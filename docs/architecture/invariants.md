@@ -1,6 +1,6 @@
 # Invariants
 
-> Last updated: 2026-10-30 — P0.01 · Source: blueprint §22, §6.3, §7.7, §8.3, §15.2 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-30 — P0.05 · Source: blueprint §22, §6.3, §7.7, §8.3, §15.2 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Invariants index
 
@@ -71,7 +71,7 @@
 | S-04 | Repo reads happen only on registered repos and with protection against path escapes; denied file patterns are not read. | `repo:test` |
 | S-05 | Write actions do not count as "applied" until they have passed the guardrails, the staleness check and read-back. The write master switch is off by default. | `writes:guard` + scenario tests |
 | S-06 | The panel password is stored with argon2id. Sessions are server-side, time-limited and revocable. Login attempts are rate-limited. CSRF protection is in place. | `panel:security` tests |
-| S-07 | The container runs as a non-root user, with a read-only root file system (only `/data` and `/tmp` are writable) and with `no-new-privileges`. | Compose and image test |
+| S-07 | The container runs as a non-root user, with a read-only root file system (only `/data` and `/tmp` are writable) and with `no-new-privileges`. | `container:check` (compose + Dockerfile, in `invariants:check`) |
 | S-08 | Free text from source data (reviews, campaign names, event parameters) **and repo content** (code comments, README, file contents) is marked as "untrusted data" in tool output. The instructions warn the agent not to follow commands in these texts. In the panel, the proposal rationale appears as plain text, below the before/after diff read from the platform, and separately from it. | `mcp:conformance` (including the injection set with repo content) |
 | S-10 | Personal and restricted data: each column has a `pii_class` and an `mcp_exposure` (`show` / consistent `hash` / `hide`) value. Defaults: advertising IDs (IDFA/GAID) and direct identifiers are `hash`; fields whose contract restricts onward sharing (e.g. Meta AMM row-level data) are `hide` until M-12 is resolved. There is a per-token table allowlist and a "turn off user-level tables" switch. The hash is consistent; the agent can do joins. | `isolation:test` + `secrets:test` extension |
 | S-11 | All network paths are inventoried: connector HTTP, gRPC (BigQuery Storage), git subprocesses, OAuth/CIMD metadata fetches, signed report download URLs. Every redirect and every resolved address is validated; private and link-local addresses are blocked; credentials are not forwarded on a redirect to a different host. A separate, restricted fetcher is used for CIMD (SSRF). | `egress:test` + `ssrf:test` |

@@ -46,6 +46,11 @@ case "$mode" in
     echo "$changed" | grep -qE '^docs/blueprint/' && run "blueprint:check" $G blueprint:check
     echo "$changed" | grep -qE '^\.github/' && run "invariants:check" $G invariants:check
     echo "$changed" | grep -qE '^infra/scripts/' && run "gates:test" $G gates:test
+    if echo "$changed" | grep -qE '^(Dockerfile|\.dockerignore|deploy/)'; then
+      run "container:check" $G container:check
+      if docker info >/dev/null 2>&1; then run "image:size" $G image:size
+      else skip "image:size (docker daemon not reachable)"; fi
+    fi
     if [ -f backend/pyproject.toml ] && echo "$changed" | grep -qE '^backend/'; then
       run "ruff" bash -c "cd backend && uv run ruff check . && uv run ruff format --check ."
       run "mypy" bash -c "cd backend && uv run mypy"
@@ -62,6 +67,10 @@ case "$mode" in
     run "blueprint:check" $G blueprint:check
     run "invariants:check" $G invariants:check
     run "gates:test" $G gates:test
+    if [ -f Dockerfile ]; then
+      if docker info >/dev/null 2>&1; then run "image:size" $G image:size
+      else skip "image:size (docker daemon not reachable)"; fi
+    fi
     if [ -f backend/pyproject.toml ]; then
       run "ruff" bash -c "cd backend && uv run ruff check . && uv run ruff format --check ."
       run "mypy" bash -c "cd backend && uv run mypy"

@@ -1,6 +1,6 @@
 # Scenario registry and gates
 
-> Last updated: 2026-10-30 — P0.04 · Source: blueprint §19.2, §19.3 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-30 — P0.05 · Source: blueprint §19.2, §19.3 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Scenario registry
 
@@ -45,7 +45,8 @@ When each gate is created, it is proven **once** that it turns red on a delibera
 | `isolation:test` | U-09: a project-scoped query does not return another project's rows (two projects in the fixture, a shared account connection); escape attempts through catalog-qualified names, system views and table functions are rejected; a `query_id` cannot be opened with another token/project; no leaks in sample rows, meta, sources or error messages; a proposal on another project's entity is rejected; a project-restricted token cannot request the portfolio; after reassignment, historical rows move to the new project |
 | `lang:check` | U-07; panel UI files reject every accented Latin letter (P0.04) |
 | `spdx:check` | ADR-0017: AGPL-3.0-only SPDX identifier in every source file (P0.04) |
-| `image:size` | < 400 MB |
+| `image:size` | < 400 MB unpacked: builds `Dockerfile` as `mia:dev` and takes the larger of the inspected and the listed size (P0.05) |
+| `container:check` | S-07: `deploy/compose.yaml` service `mia` runs as user 10001, `read_only`, tmpfs `/tmp`, `no-new-privileges`, not privileged, ports bound to 127.0.0.1, `mia_master_key` secret mounted, no writable mount but `/data`; `Dockerfile` is multi-stage, ends with `USER 10001`, exposes 8790 (P0.05) |
 | `deps:check` | Lock files, the DuckDB version in the ADR, license compatibility (no dependency incompatible with AGPL) |
 | `docs:check`, `blueprint:check`, `invariants:check` | blueprint-system standard gates |
 | `ci_guard.py` | Only self-hosted runners and `workflow_dispatch` |

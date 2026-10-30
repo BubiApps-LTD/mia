@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-only
 """Regression tests for the project gates (lang_check, blueprint_check, docs_check, invariants_check,
-spdx_check).
+spdx_check, container_check, image_size).
 Each gate must catch a deliberate violation and pass the clean case. Run: python3 test_gates.py"""
 import hashlib
 import os
@@ -10,7 +10,9 @@ import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import blueprint_check  # noqa: E402
+import container_check  # noqa: E402
 import docs_check  # noqa: E402
+import image_size  # noqa: E402
 import invariants_check  # noqa: E402
 import lang_check  # noqa: E402
 import spdx_check  # noqa: E402
@@ -93,8 +95,81 @@ def test_triggers(root):
     assert len(problems) == 1 and 'bad.yml' in problems[0], problems
 
 
+GOOD_COMPOSE = """\
+services:
+  mia:
+    image: mia:dev
+    user: "10001:10001"
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    ports:
+      - "127.0.0.1:8790:8790"
+    volumes:
+      - mia-data:/data
+    secrets:
+      - mia_master_key
+volumes:
+  mia-data: {}
+secrets:
+  mia_master_key:
+    file: ./mia_master_key
+"""
+GOOD_DOCKERFILE = 'FROM python:3.13-slim AS build\nRUN true\nFROM python:3.13-slim\nUSER 10001:10001\nEXPOSE 8790\n'
+
+
+def test_container(root):
+    # S-07: the clean compose file and Dockerfile pass; each single deviation is reported.
+    write(root, 'deploy/compose.yaml', GOOD_COMPOSE)
+    write(root, 'Dockerfile', GOOD_DOCKERFILE)
+    assert container_check.check(root) == [], container_check.check(root)
+    bad = {
+        'user': GOOD_COMPOSE.replace('"10001:10001"', '"0"'),
+        'read_only': GOOD_COMPOSE.replace('read_only: true', 'read_only: false'),
+        '/tmp': GOOD_COMPOSE.replace('      - /tmp\n', '      - /run\n'),
+        'no-new-privileges': GOOD_COMPOSE.replace('no-new-privileges:true', 'seccomp:unconfined'),
+        '127.0.0.1': GOOD_COMPOSE.replace('"127.0.0.1:8790:8790"', '"8790:8790"'),
+        'mia_master_key': GOOD_COMPOSE.replace('    secrets:\n      - mia_master_key\n', ''),
+        'writable mount': GOOD_COMPOSE.replace('      - mia-data:/data\n',
+                                               '      - mia-data:/data\n      - ./x:/app\n'),
+        'privileged': GOOD_COMPOSE.replace('read_only: true', 'read_only: true\n    privileged: true'),
+    }
+    for needle, text in bad.items():
+        write(root, 'deploy/compose.yaml', text)
+        problems = container_check.check(root)
+        assert len(problems) == 1 and needle in problems[0], (needle, problems)
+    write(root, 'deploy/compose.yaml', GOOD_COMPOSE)
+    for needle, text in {'USER': GOOD_DOCKERFILE.replace('USER 10001:10001', 'USER root'),
+                         'multi-stage': 'FROM python:3.13-slim\nUSER 10001\nEXPOSE 8790\n',
+                         'EXPOSE': GOOD_DOCKERFILE.replace('EXPOSE 8790', 'EXPOSE 80')}.items():
+        write(root, 'Dockerfile', text)
+        problems = container_check.check(root)
+        assert len(problems) == 1 and needle in problems[0], (needle, problems)
+
+
+def test_image_size(_root):
+    limit = image_size.LIMIT_BYTES
+    assert limit == 400 * 1000 * 1000
+    assert image_size.verdict(limit - 1) is None
+    assert 'exceeds' in image_size.verdict(limit)
+    assert 'exceeds' in image_size.verdict(limit + 1)
+    assert image_size.parse_human('234MB') == 234_000_000
+    assert image_size.parse_human('1.2GB') == 1_200_000_000
+    assert image_size.parse_human('512kB') == 512_000
+    try:
+        image_size.parse_human('N/A')
+    except ValueError:
+        pass
+    else:
+        raise AssertionError('parse_human accepted N/A')
+
+
 def main():
-    for test in (test_lang, test_lang_panel_ui, test_spdx, test_blueprint, test_links, test_commands, test_triggers):
+    for test in (test_lang, test_lang_panel_ui, test_spdx, test_blueprint, test_links, test_commands, test_triggers,
+                 test_container, test_image_size):
         with tempfile.TemporaryDirectory() as root:
             test(root)
     print('gate tests passed')

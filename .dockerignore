@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Only the backend and panel sources enter the build context.
+*
+!backend/pyproject.toml
+!backend/uv.lock
+!backend/mia/
+!panel/
+panel/node_modules/
+panel/dist/
+panel/test-results/
+panel/playwright-report/
+**/__pycache__/
+**/*.tsbuildinfo
