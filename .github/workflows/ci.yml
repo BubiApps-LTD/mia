@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# CI (D-16, ADR-0016): manual dispatch or a call from another workflow of this repo only, never push/PR.
+# Runs only on the self-hosted runner [self-hosted, linux, mia-ci]; the toolchain (python3, uv, corepack,
+# docker) comes from the runner machine, nothing is downloaded by setup actions. The job runs the same K2
+# command as a local merge check: verify:batch, which skips components that do not exist yet with a SKIP
+# line. CI is never a merge gate; the merge gate is local K2 (docs/development/ci.md).
+name: ci
+
+on:
+  workflow_dispatch:
+  workflow_call:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  verify-batch:
+    runs-on: [self-hosted, linux, mia-ci]
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: verify:batch (K2)
+        run: infra/scripts/gate verify:batch
