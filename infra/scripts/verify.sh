@@ -45,7 +45,7 @@ case "$mode" in
     echo "$changed" | grep -qE '\.md$' && run "docs:check" $G docs:check
     echo "$changed" | grep -qE '^docs/blueprint/' && run "blueprint:check" $G blueprint:check
     echo "$changed" | grep -qE '^\.github/' && run "invariants:check" $G invariants:check
-    echo "$changed" | grep -qE '^infra/scripts/' && run "gates:test" $G gates:test
+    echo "$changed" | grep -qE '^infra/(scripts|smoke)/' && run "gates:test" $G gates:test
     if echo "$changed" | grep -qE '^(Dockerfile|\.dockerignore|deploy/)'; then
       run "container:check" $G container:check
       if docker info >/dev/null 2>&1; then run "image:size" $G image:size

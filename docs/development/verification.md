@@ -1,6 +1,6 @@
 # Verification layers
 
-> Last updated: 2026-10-30 — P0.01 · Source: blueprint §19.1 ([frozen copy](../blueprint/mia-blueprint-v1.md)) · Decision: [ADR-0024](../architecture/adr/0024-blueprint-system-setup.md)
+> Last updated: 2026-10-30 — P0.06 · Source: blueprint §19.1 ([frozen copy](../blueprint/mia-blueprint-v1.md)) · Decision: [ADR-0024](../architecture/adr/0024-blueprint-system-setup.md)
 
 Every task closes with a real test; expensive checks run once per phase. Code leaves the machine only after the full set and a real run are green.
 
@@ -23,7 +23,9 @@ Every task closes with a real test; expensive checks run once per phase. Code le
 | Critical path | The area gate from the [AGENTS.md table](../../AGENTS.md#critical-paths) |
 
 ## K2 — `verify:smoke`
-A deterministic script (`infra/smoke/run.sh`, built in P0.06): start the container in demo mode → panel health check → call every read tool with an MCP client → create a proposal, approve it through the panel API, execute it against a fake connector and read it back → stop and remove the stack. Steps are added as the phases deliver the features. It never makes paid calls, touches real accounts or publishes anything. Until the app exists, `verify:smoke` prints `NOT RUN` with the reason.
+A deterministic script (`infra/smoke/run.sh`, built in P0.06): start the container in demo mode → panel health check → call every read tool with an MCP client → create a proposal, approve it through the panel API, execute it against a fake connector and read it back → stop and remove the stack. Steps are added as the phases deliver the features. It never makes paid calls, touches real accounts or publishes anything.
+
+Harness (P0.06): `run.sh` uses one compose project per worktree (`mia-smoke-<hash of the worktree path>`), `deploy/compose.yaml` plus the overlay `infra/smoke/compose.smoke.yaml` (ephemeral `127.0.0.1` port, fast first health probe, `t3.project=mia` label; S-07 settings unchanged), the local image `mia:dev` (`MIA_IMAGE` overrides) and a throwaway master key in a temp folder. A trap runs `docker compose down -v --remove-orphans` on every exit path. Steps today: `up --build --wait` (container health) → `GET /healthz` on the published port → `infra/smoke/runtime_check.py` inside the container (uid 10001, read-only `/` and `/app` mount, writable `/data` and `/tmp`, secret mounted, `NoNewPrivs`, no effective capabilities). Exit `0` PASS, `1` FAIL (with the last 60 container log lines), `3` NOT RUN when no Docker daemon is reachable. `gates:test` drives the script with a fake `docker` CLI.
 
 If K2 is red: find the breaking task with `git log --oneline <phase-start>..HEAD` or `git bisect run`; fix in a separate commit with a RUNLOG row. No merge while K2 is red.
 

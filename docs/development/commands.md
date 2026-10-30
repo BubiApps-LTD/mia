@@ -1,6 +1,6 @@
 # Commands
 
-> Last updated: 2026-10-30 — P0.05
+> Last updated: 2026-10-30 — P0.06
 
 Every workflow command and gate runs through one entry point: `infra/scripts/gate <command> [args]`. The names are fixed; `AGENTS.md`, `/faz` and CI call exactly these. `docs:check` fails when this table and `infra/scripts/gate` disagree.
 
@@ -9,7 +9,7 @@ Every workflow command and gate runs through one entry point: `infra/scripts/gat
 | `next` | — | `next_task.py`: next ready task with its phase's acceptance and verification blocks; `--list`, `--summary`, `--phase P3`, `--only P3.04`, `--json`, `--check-budget` |
 | `verify:task` | K1 | `lang:check` on changed files, `docs:check` if Markdown changed, `blueprint:check` if `docs/blueprint/` changed, `spdx:check` on changed files, `invariants:check` if `.github/` changed, `gates:test` if `infra/scripts/` changed, `container:check` + `image:size` if `Dockerfile`, `.dockerignore` or `deploy/` changed, backend ruff + mypy + import-linter if `backend/` changed, panel lint + typecheck + test if `panel/` changed, plus the given pytest targets (paths may start with `backend/`) |
 | `verify:batch` | K2 | `docs:check`, `blueprint:check`, `invariants:check`, `gates:test`, `image:size`, then backend (ruff, mypy, import-linter, pytest) and panel (lint, typecheck, test) once they exist |
-| `verify:smoke` | K2 | Phase-end run test (`infra/smoke/run.sh`, from P0.06); `NOT RUN` until the app exists |
+| `verify:smoke` | K2 | Phase-end run test (`infra/smoke/run.sh`): per-worktree compose stack, health, checks, always `down -v`; `NOT RUN` (exit 3) without a Docker daemon |
 | `docs:check` | K1/K2 | Links, blueprint map, ADR index, this table, doc stamps, root budgets (`doc_budget.py`), `TODO.md` budget |
 | `blueprint:check` | K2 | Frozen blueprint and Turkish draft match the SHA-256 pins in `docs/blueprint/README.md` |
 | `invariants:check` | K2 | U-07 `lang:check`, ADR-0017 `spdx:check`, S-07 `container:check`, D-16 `ci:guard` and CI trigger check; product gates join in P0 |

@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-only
 """Regression tests for the project gates (lang_check, blueprint_check, docs_check, invariants_check,
-spdx_check, container_check, image_size).
+spdx_check, container_check, image_size) and the verify:smoke harness (infra/smoke/run.sh, fake docker).
 Each gate must catch a deliberate violation and pass the clean case. Run: python3 test_gates.py"""
 import hashlib
+import http.server
 import os
+import socket
+import subprocess
 import sys
 import tempfile
+import threading
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import blueprint_check  # noqa: E402
@@ -167,9 +171,77 @@ def test_image_size(_root):
         raise AssertionError('parse_human accepted N/A')
 
 
+REPO = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))
+SMOKE = os.path.join(REPO, 'infra', 'smoke', 'run.sh')
+# A stand-in for the docker CLI: it logs every call and fails the step named in FAKE_FAIL.
+FAKE_DOCKER = """#!/usr/bin/env bash
+echo "$*" >> "$FAKE_LOG"
+case " $* " in
+  *" info "*) [ "$FAKE_FAIL" = info ] && exit 1; exit 0 ;;
+  *" up "*) [ "$FAKE_FAIL" = up ] && exit 1; exit 0 ;;
+  *" port "*) echo "127.0.0.1:$FAKE_PORT"; exit 0 ;;
+  *" exec "*) [ "$FAKE_FAIL" = exec ] && { echo "runtime FAIL: / is writable"; exit 1; }; echo "runtime ok"; exit 0 ;;
+esac
+exit 0
+"""
+
+
+class _Health(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):  # noqa: N802
+        ok = self.path == '/healthz'
+        body = b'{"status":"ok"}' if ok else b'{}'
+        self.send_response(200 if ok else 404)
+        self.send_header('Content-Type', 'application/json')
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *_args):
+        pass
+
+
+def _smoke(root, fail, port):
+    write(root, 'bin/docker', FAKE_DOCKER)
+    os.chmod(os.path.join(root, 'bin', 'docker'), 0o755)
+    log = os.path.join(root, f'docker-{fail or "ok"}.log')
+    env = dict(os.environ, PATH=os.path.join(root, 'bin') + os.pathsep + os.environ['PATH'],
+               FAKE_LOG=log, FAKE_FAIL=fail, FAKE_PORT=str(port), MIA_SMOKE_HEALTH_TIMEOUT='3')
+    r = subprocess.run(['bash', SMOKE], capture_output=True, text=True, env=env, timeout=60)
+    calls = open(log, encoding='utf-8').read().splitlines() if os.path.exists(log) else []
+    return r.returncode, r.stdout + r.stderr, calls
+
+
+def test_smoke(root):
+    # verify:smoke: per-worktree project name, health wait, checks, and `down -v` on every exit path.
+    server = http.server.HTTPServer(('127.0.0.1', 0), _Health)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    port = server.server_address[1]
+    try:
+        code, out, calls = _smoke(root, '', port)
+        assert code == 0 and 'verify:smoke PASS' in out, (code, out, calls)
+        compose = [c for c in calls if c.startswith('compose ')]
+        project = compose[0].split('-p ', 1)[1].split()[0]
+        assert project.startswith('mia-smoke-') and len(project) > len('mia-smoke-'), project
+        assert all(f'-p {project} ' in c for c in compose), compose
+        assert any(' up ' in f' {c} ' for c in compose) and any(' exec ' in f' {c} ' for c in compose), compose
+        assert ' down ' in f' {compose[-1]} ' and '-v' in compose[-1].split(), compose
+        for fail in ('up', 'exec'):
+            code, out, calls = _smoke(root, fail, port)
+            assert code == 1 and 'verify:smoke FAIL' in out, (fail, code, out)
+            last = [c for c in calls if c.startswith('compose ')][-1]
+            assert ' down ' in f' {last} ' and '-v' in last.split(), (fail, calls)
+        with socket.socket() as closed:  # bound but not listening: nothing answers /healthz
+            closed.bind(('127.0.0.1', 0))
+            code, out, _calls = _smoke(root, '', closed.getsockname()[1])
+        assert code == 1 and 'healthz' in out, (code, out)
+    finally:
+        server.shutdown()
+    code, out, calls = _smoke(root, 'info', port)
+    assert code != 0 and 'NOT RUN' in out and not any(c.startswith('compose ') for c in calls), (code, out, calls)
+
+
 def main():
     for test in (test_lang, test_lang_panel_ui, test_spdx, test_blueprint, test_links, test_commands, test_triggers,
-                 test_container, test_image_size):
+                 test_container, test_image_size, test_smoke):
         with tempfile.TemporaryDirectory() as root:
             test(root)
     print('gate tests passed')

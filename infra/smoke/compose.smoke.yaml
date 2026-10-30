@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# verify:smoke overlay on deploy/compose.yaml (infra/smoke/run.sh). It changes only what parallel worktree
+# runs need: an ephemeral loopback port instead of the fixed 8790, a fast first health probe, and the
+# t3.project label on the image and container. The S-07 runtime settings stay as shipped.
+services:
+  mia:
+    build:
+      labels:
+        t3.project: mia
+    labels:
+      t3.project: mia
+    ports: !override
+      - "127.0.0.1::8790"
+    healthcheck:
+      start_period: 20s
+      start_interval: 2s

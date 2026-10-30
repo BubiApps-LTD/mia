@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-only
+# verify:smoke (K2, docs/development/verification.md): start the compose stack under a per-worktree project
+# name, wait for health, run the checks, and always remove the stack with `docker compose down -v`.
+# Steps so far: build + start (deploy/compose.yaml + infra/smoke/compose.smoke.yaml) → container health →
+# GET /healthz on the published loopback port → S-07 runtime check inside the container.
+# Later phases add demo mode, the MCP read tools and the proposal → approve → execute → read-back flow.
+# Exit: 0 PASS · 1 FAIL · 3 NOT RUN (no docker daemon). No paid calls, no real accounts, nothing published.
+set -uo pipefail
+cd "$(dirname "$0")/../.."
+root=$(pwd -P)
+timeout=${MIA_SMOKE_HEALTH_TIMEOUT:-180}
+
+if ! docker info >/dev/null 2>&1; then
+  echo "verify:smoke NOT RUN — docker daemon not reachable"
+  exit 3
+fi
+
+# One compose project per worktree, so parallel worktrees never share containers, networks or volumes.
+project="mia-smoke-$(printf '%s' "$root" | sha256sum | cut -c1-12)"
+tmp=$(mktemp -d)
+head -c 32 /dev/urandom >"$tmp/mia_master_key"
+chmod 0400 "$tmp/mia_master_key"
+export MIA_IMAGE=${MIA_IMAGE:-mia:dev} MIA_MASTER_KEY_FILE="$tmp/mia_master_key"
+
+dc() { docker compose -p "$project" -f deploy/compose.yaml -f infra/smoke/compose.smoke.yaml "$@"; }
+cleanup() {
+  dc down -v --remove-orphans >/dev/null 2>&1 || echo "verify:smoke WARN — docker compose down -v failed for $project"
+  rm -rf "$tmp"
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM
+
+fail() {
+  echo "  ✗ $1"
+  echo "── container log (last 60 lines) ──"
+  dc logs --no-color --tail 60 2>&1 | sed 's/^/    /'
+  echo "verify:smoke FAIL — $1"
+  exit 1
+}
+ok() { echo "  ✓ $1"; }
+
+echo "verify:smoke — project $project, image $MIA_IMAGE"
+
+dc up -d --build --wait --wait-timeout "$timeout" >"$tmp/up.log" 2>&1 \
+  || { tail -40 "$tmp/up.log" | sed 's/^/    /'; fail "stack did not start healthy within ${timeout}s"; }
+ok "stack up and container healthy"
+
+addr=$(dc port mia 8790 2>/dev/null | head -1)
+[ -n "$addr" ] || fail "port 8790 is not published"
+python3 - "http://$addr/healthz" "$timeout" <<'PY' || fail "GET /healthz on $addr did not return 200 {\"status\": \"ok\"}"
+import json, sys, time, urllib.request
+url, deadline = sys.argv[1], time.monotonic() + float(sys.argv[2])
+while True:
+    try:
+        with urllib.request.urlopen(url, timeout=3) as r:
+            sys.exit(0 if r.status == 200 and json.load(r) == {"status": "ok"} else 1)
+    except OSError:
+        if time.monotonic() > deadline:
+            sys.exit(1)
+        time.sleep(1)
+PY
+ok "GET /healthz on $addr"
+
+out=$(dc exec -T mia python - <infra/smoke/runtime_check.py 2>&1) || fail "${out:-runtime check failed}"
+ok "$out (uid 10001, read-only /, writable /data and /tmp, secret mounted, no-new-privileges, no capabilities)"
+
+echo "verify:smoke PASS"
