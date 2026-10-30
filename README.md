@@ -17,7 +17,13 @@ Each project is linked to its GitHub repositories. Any AI agent (Claude, ChatGPT
 - **Human-approved writes.** Your agent can propose ad changes (pause, budget, bid, keywords, countries). MIA applies them only after you approve each one in the panel, within guardrails, and verifies the result.
 - **Project isolation.** Ask about "my Twitter video downloader app" and the agent only sees that project's data.
 
-> Status: pre-development. The blueprint is in `docs/blueprint/`. This repository stays private until the pilot on BubiApps' own apps passes.
+> Status: pre-development (P0). The frozen blueprint is [docs/blueprint/mia-blueprint-v1.md](docs/blueprint/mia-blueprint-v1.md). This repository stays private until the pilot on BubiApps' own apps passes.
+
+## Development
+
+- Agents and contributors start with [AGENTS.md](AGENTS.md); the documentation map is [docs/README.md](docs/README.md).
+- Plan and status: [TODO.md](TODO.md) (phases P0–P12, manual tasks); log: [RUNLOG.md](RUNLOG.md).
+- Every gate runs through `infra/scripts/gate <command>`, e.g. `infra/scripts/gate next` and `infra/scripts/gate verify:batch` ([commands](docs/development/commands.md)).
 
 ## License
 

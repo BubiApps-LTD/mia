@@ -1,0 +1,24 @@
+# Commands
+
+> Last updated: 2026-10-30 — P0.01
+
+Every workflow command and gate runs through one entry point: `infra/scripts/gate <command> [args]`. The names are fixed; `AGENTS.md`, `/faz` and CI call exactly these. `docs:check` fails when this table and `infra/scripts/gate` disagree.
+
+| Command | Layer | What it does |
+|---|---|---|
+| `next` | — | `next_task.py`: next ready task with its phase's acceptance and verification blocks; `--list`, `--summary`, `--phase P3`, `--only P3.04`, `--json`, `--check-budget` |
+| `verify:task` | K1 | `lang:check` on changed files, `docs:check` if Markdown changed, `blueprint:check` if `docs/blueprint/` changed, `invariants:check` if `.github/` changed, `gates:test` if `infra/scripts/` changed, plus the given pytest targets |
+| `verify:batch` | K2 | `docs:check`, `blueprint:check`, `invariants:check`, `gates:test`, then backend (ruff, mypy, pytest) and panel (lint, typecheck, test) once they exist |
+| `verify:smoke` | K2 | Phase-end run test (`infra/smoke/run.sh`, from P0.06); `NOT RUN` until the app exists |
+| `docs:check` | K1/K2 | Links, blueprint map, ADR index, this table, doc stamps, root budgets (`doc_budget.py`), `TODO.md` budget |
+| `blueprint:check` | K2 | Frozen blueprint and Turkish draft match the SHA-256 pins in `docs/blueprint/README.md` |
+| `invariants:check` | K2 | U-07 `lang:check`, D-16 `ci:guard` and CI trigger check; product gates join in P0 |
+| `lang:check` | K1/K2 | U-07: no Turkish text outside the exempt paths of ADR-0024 |
+| `ci:guard` | K1/K2 | `.github/workflows`: self-hosted literal labels only, no hosted fallback, no foreign reusable workflow, no mobile builds |
+| `gates:test` | K1/K2 | Regression tests of the gate scripts (`infra/scripts/test_*.py`) |
+
+Planned gates (built in P0, added here and to `infra/scripts/gate` when they exist): `metrics:guard`, `writes:guard`, `writes:recovery`, `sandbox:test`, `secrets:test`, `egress:test`, `ssrf:test`, `replacement:test`, `erasure:test`, `mcp:budget`, `mcp:conformance`, `isolation:test`, `catalog:check`, `connector:contract`, `warehouse:rebuild`, `migrations:test`, `instructions:lint`, `repo:test`, `oauth:test`, `deprecations:check`, `deps:check`, `image:size`, `spdx:check`, `perf:bench` ([gates](gates.md)).
+
+Maintenance:
+- `python3 infra/scripts/doc_budget.py --archive-phases` — move closed phases from `TODO.md` to `docs/todo/archive.md`.
+- `python3 infra/scripts/doc_budget.py --rotate-runlog` — keep the newest ~30 KB of `RUNLOG.md`.

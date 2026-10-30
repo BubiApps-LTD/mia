@@ -1,0 +1,78 @@
+# Documentation map
+
+> Last updated: 2026-10-30 — P0.01
+
+If you are asking …, read … . Every file traces back to a section of the frozen blueprint ([blueprint map](reference/blueprint-map.md)).
+
+## Product
+| Question | File |
+|---|---|
+| What is MIA, for whom, what is it not, license? | [product/overview.md](product/overview.md) |
+| Which owner decisions shaped it, and how was the blueprint made? | [product/owner-decisions.md](product/owner-decisions.md) |
+| Where does normalization end and computation begin? | [product/philosophy.md](product/philosophy.md) |
+| How do projects, connections and bindings isolate data? | [product/project-isolation.md](product/project-isolation.md) |
+| What are the end-to-end user journeys (J-01…J-12)? | [product/user-journeys.md](product/user-journeys.md) |
+| Which questions must the data answer (Q-01…Q-08)? | [product/core-questions.md](product/core-questions.md) |
+| What is in and out of v1? | [product/scope.md](product/scope.md) |
+| Market and competitors? | [product/market.md](product/market.md) |
+| Governance, versioning, release; site and launch? | [product/open-source.md](product/open-source.md), [product/launch.md](product/launch.md) |
+
+## Architecture and data
+| Question | File |
+|---|---|
+| Rules, trust boundaries, ADR index, deferred decisions | [../ARCHITECTURE.md](../ARCHITECTURE.md) |
+| Every invariant (U, T, V, S) and how it is enforced | [architecture/invariants.md](architecture/invariants.md) |
+| Components, processes, data flows, ports, data volume | [architecture/overview.md](architecture/overview.md) |
+| Decisions and their reasons | [architecture/adr/](architecture/adr/0001-product-name-mia.md) (0001–0024) |
+| Storage choice, layers, retention | [data/storage.md](data/storage.md) |
+| `core` tables and common columns | [data/core-tables.md](data/core-tables.md) |
+| `hist`, `link`, `meta` layers; catalog | [data/hist-layer.md](data/hist-layer.md), [data/link-layer.md](data/link-layer.md), [data/meta-layer.md](data/meta-layer.md), [data/catalog.md](data/catalog.md) |
+
+## Sources (connectors)
+| Question | File |
+|---|---|
+| Connector contract, pull loop, errors, auth types | [connectors/framework.md](connectors/framework.md) |
+| Fixtures, contract/golden tests, demo generator | [connectors/testing.md](connectors/testing.md) |
+| All 17 sources at a glance | [connectors/README.md](connectors/README.md) |
+| One source in detail | [revenuecat](connectors/revenuecat.md) · [adapty](connectors/adapty.md) · [superwall](connectors/superwall.md) · [app-store-connect](connectors/app-store-connect.md) · [google-play](connectors/google-play.md) · [ga4](connectors/ga4.md) · [bigquery-bridge](connectors/bigquery-bridge.md) · [google-ads](connectors/google-ads.md) · [meta-ads](connectors/meta-ads.md) · [apple-ads](connectors/apple-ads.md) · [tiktok-ads](connectors/tiktok-ads.md) · [admob](connectors/admob.md) · [applovin-max](connectors/applovin-max.md) · [appsflyer](connectors/appsflyer.md) · [adjust](connectors/adjust.md) · [tenjin](connectors/tenjin.md) · [ecb-fx](connectors/ecb-fx.md) |
+
+## Agent interface, writes, integrations
+| Question | File |
+|---|---|
+| MCP protocol, auth, audit | [mcp/server.md](mcp/server.md) |
+| Server instructions, prompts, resources | [mcp/instructions.md](mcp/instructions.md) |
+| Tool list and annotations | [mcp/tools.md](mcp/tools.md) |
+| Query sandbox and project scoping | [mcp/sandbox.md](mcp/sandbox.md) |
+| Proposal → approval → execution flow | [writes/approval-engine.md](writes/approval-engine.md) |
+| Which write actions exist per platform | [writes/action-catalog.md](writes/action-catalog.md) |
+| Guardrail defaults | [writes/guardrails.md](writes/guardrails.md) |
+| GitHub repos | [integrations/github.md](integrations/github.md) |
+| Panel pages and setup wizard | [panel/panel.md](panel/panel.md) |
+
+## Security and operations
+| Question | File |
+|---|---|
+| Threats and mitigations | [security/threat-model.md](security/threat-model.md) |
+| Master key, rotation, encryption | [security/secrets.md](security/secrets.md) |
+| Image, compose, install, hardware | [operations/deployment.md](operations/deployment.md) |
+| Backup and restore; upgrade and diagnostics | [operations/backup-restore.md](operations/backup-restore.md), [operations/upgrade-diagnostics.md](operations/upgrade-diagnostics.md) |
+| Performance targets | [operations/performance.md](operations/performance.md) |
+
+## Development
+| Question | File |
+|---|---|
+| How phases are executed (`/isler`, `/faz`), TODO format | [development/workflow.md](development/workflow.md) |
+| Verification layers K1–K4 | [development/verification.md](development/verification.md) |
+| Gates and scenario registry | [development/gates.md](development/gates.md) |
+| Commands (`infra/scripts/gate`) | [development/commands.md](development/commands.md) |
+| Which docs change with which change | [development/doc-protocol.md](development/doc-protocol.md) |
+| Stack and repo structure; code conventions; local setup; CI | [development/stack.md](development/stack.md), [development/conventions.md](development/conventions.md), [development/setup.md](development/setup.md), [development/ci.md](development/ci.md) |
+
+## Reference
+| Question | File |
+|---|---|
+| ID prefixes; glossary | [reference/ids.md](reference/ids.md), [reference/glossary.md](reference/glossary.md) |
+| Spikes, risks, bibliography | [reference/spikes.md](reference/spikes.md), [reference/risks.md](reference/risks.md), [reference/bibliography.md](reference/bibliography.md) |
+| Blueprint section → doc | [reference/blueprint-map.md](reference/blueprint-map.md) |
+| The frozen blueprint and its drafts | [blueprint/README.md](blueprint/README.md) |
+| Tasks, manual tasks, status | [../TODO.md](../TODO.md); log: [../RUNLOG.md](../RUNLOG.md) |

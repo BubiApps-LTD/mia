@@ -1,0 +1,34 @@
+# Verification layers
+
+> Last updated: 2026-10-30 — P0.01 · Source: blueprint §19.1 ([frozen copy](../blueprint/mia-blueprint-v1.md)) · Decision: [ADR-0024](../architecture/adr/0024-blueprint-system-setup.md)
+
+Every task closes with a real test; expensive checks run once per phase. Code leaves the machine only after the full set and a real run are green.
+
+| Layer | When | What | Who | Then |
+|---|---|---|---|---|
+| **K1 — task** | End of every task | Narrow tests of the touched unit (unit, contract, golden), lint of changed files, `docs:check` when docs changed, the area gate on a critical path: `gate verify:task [pytest targets]` | Implementing agent | Checkbox + RUNLOG row + local commit |
+| **K2 — phase end** | Once, when the phase's tasks are done | `gate verify:batch` (all lint/type/test, every gate) + `gate verify:smoke` | Test agent (does not fix code) | Review → bounded fix loop → decision layer |
+| **K3 — CI** | Only by manual dispatch | The same set on the self-hosted runner ([ci](ci.md)) | Whoever wants a clean-environment run | Never a merge gate |
+| **K4 — human** | When the owner is available | Pilot acceptance (P11), panel usability, real clients and real accounts | Product owner | Manual verification queue in `TODO.md` |
+
+## K1 — the narrowest meaningful test
+| Change | K1 |
+|---|---|
+| Backend module | Its pytest file(s): `gate verify:task backend/tests/unit/test_x.py` |
+| Connector | Its contract + golden tests and `scn_connect_source_fixture` |
+| Warehouse model | `warehouse:rebuild` for the model + `metrics:guard` + `catalog:check` |
+| Panel screen | Its component test (not the whole suite) |
+| Docs only | `docs:check` |
+| `.github/` | `invariants:check` (`ci:guard`, triggers) |
+| Critical path | The area gate from the [AGENTS.md table](../../AGENTS.md#critical-paths) |
+
+## K2 — `verify:smoke`
+A deterministic script (`infra/smoke/run.sh`, built in P0.06): start the container in demo mode → panel health check → call every read tool with an MCP client → create a proposal, approve it through the panel API, execute it against a fake connector and read it back → stop and remove the stack. Steps are added as the phases deliver the features. It never makes paid calls, touches real accounts or publishes anything. Until the app exists, `verify:smoke` prints `NOT RUN` with the reason.
+
+If K2 is red: find the breaking task with `git log --oneline <phase-start>..HEAD` or `git bisect run`; fix in a separate commit with a RUNLOG row. No merge while K2 is red.
+
+## Gates
+The gate list, what each one enforces, and the scenario registry: [gates.md](gates.md). Rule: every gate is proven **once** when it is created or its logic changes, by a deliberate violation that turns it red (recorded in RUNLOG). A command that "does not fail" is not proof that it checks anything.
+
+## K4 — manual verification queue
+Rows are added by agents and closed by the owner: `| MV-01 | P3.16 | Connect Claude Code, Cursor, Codex CLI | desktop | OPEN |`. A row does not block its task; it blocks the phase closing (or the owner accepts it explicitly). Anything `verify:smoke` can prove on the machine does not go to K4.

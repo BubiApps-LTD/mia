@@ -1,0 +1,73 @@
+# Connector framework
+
+> Last updated: 2026-10-30 — P0.01 · Source: blueprint §9.1, §9.2, §9.3, §9.4 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+
+## Contract
+
+Each connector lives under `mia/connectors/<id>/` and declares the following (Python class + `connector.yaml`):
+
+| Field | Content |
+|---|---|
+| `id`, `display_name`, `category` | E.g. `meta_ads`, "Meta Ads", `ads` |
+| `api_version` | A single pinned version (T-08) |
+| `auth` | Type (`oauth2_user` / `service_account` / `api_key` / `jwt_es256` / `none`) + credential JSON schema (the panel form is generated from it) + links to the official setup guides |
+| `egress_domains` | Allowed domain names (U-05) |
+| `discover()` | Finds accounts, apps, properties and campaigns |
+| `test_connection()` | Verifies the credential and permissions with a minimal call; reports a missing permission by name |
+| `streams[]` | List of streams (below) |
+| `live_get(entity)` | Live entity read (ad networks only) |
+| `writes[]` | Supported write actions; each has `validate()`, `build_payload()`, `apply()`, `read_back()`, `inverse()` ([§12](../writes/approval-engine.md)) |
+| `rate_limit` | Bucket policy: requests/second, requests/hour, quota headers, backoff |
+
+**Stream declaration:**
+
+| Field | Meaning |
+|---|---|
+| `name` | E.g. `insights_daily_country` |
+| `cursor` | `date_window` / `updated_since` / `file_listing` / `report_instance` / `full_snapshot` |
+| `max_window` | Maximum number of days in a single request (TikTok 30, Apple Ads daily 90, MAX 45…) |
+| `backfill_depth` | Oldest date the source allows (Meta 37 months, ASC Sales daily 365 days…) |
+| `restatement_days` | Number of days re-read backward on each pull (publication delay and the source's restatement policy) |
+| `replacement` | `append` / `keyed_upsert` / `replace_scope` + scope definition (e.g. `account × source_date`) and the `source_revision` field (V-02) |
+| `attribution_lookback` | Attribution/conversion window at the source (e.g. up to 90 days per conversion action in Google). The restatement window is **separate** from this: publication delay ≠ attribution maturity. Where possible, the window is derived from the user's actual settings (e.g. `ConversionAction.click_through_lookback_window_days`). |
+| `deep_reconcile` | Infrequent deep re-pull for older periods outside the restatement window (default: once a month, last 90 days); differences enter `hist` as a new revision |
+| `schedule` | Default frequency (e.g. every 6 hours) and the source's data publication time (e.g. ASC daily reports ~08:00 PT) |
+| `retention_window` | Period after which data disappears at the source (V-06) |
+| `schema` | Arrow schema + raw field mapping |
+| `caveats` | `meta.caveats` text |
+
+## Pull loop
+
+1. When a stream's `next_due` time arrives, the scheduler queues the job.
+2. The window is computed: `[last_successful_end − restatement_days, today]`, split into `max_window` chunks.
+3. `fetch` is called for each chunk. Arrow batches stream to the lake writer (the full data set is not held in memory).
+4. A successful chunk is written to `meta.pulls`, and the cursor advances.
+5. When all chunks of the stream are done, the warehouse builder runs the related models incrementally.
+6. Backfill proceeds backward from the newest day, at low priority. This way a new user sees current data in the first hour.
+7. **Gap scan:** Daily, `meta.coverage` is compared with the expected days; missing days are re-queued (V-06).
+
+## Errors and retries
+
+| Situation | Behavior |
+|---|---|
+| Rate limit (429, `RESOURCE_EXHAUSTED`, Meta BUC, TikTok 40100) | Wait according to the source's header (`Retry-After`, `RateLimit-Reset`, `X-FB-Ads-Insights-Throttle`); adapt the bucket policy |
+| Transient error (5xx, timeout) | Exponential backoff + jitter, at most 5 attempts |
+| Credential error (401/403, revoked token) | Stop the stream; set the source status to `auth_error`; the panel and `mia_overview` report it (J-09) |
+| Missing permission | `test_connection` message + the name of the missing permission |
+| Schema change (unexpected column) | Raw data is still written (flexible types); the normalized model ignores the unknown column; `meta.pulls.warnings` |
+| Report not ready yet (ASC 404, MAX before 08:00 UTC) | "Not yet published" status; retry at the next publication time |
+
+## Authentication types
+
+| Type | Sources | Panel flow |
+|---|---|---|
+| OAuth2 (the user's own Google Cloud OAuth client) | Google Ads, AdMob, (optional) GA4/BigQuery | The user creates their own OAuth client (guide). MIA performs the redirect with loopback/PKCE and stores the refresh token. In a remote install, the redirect address is set up through the "public URL". |
+| Service account JSON | GA4, BigQuery, Google Play (GCS + Reporting API + Publisher API) | Upload the file; MIA lists the required roles and tests them |
+| ES256 JWT | App Store Connect (API key), Apple Ads (client secret JWT) | Upload or paste the `.p8` + IDs; MIA regenerates the token on every run |
+| Long-lived token | Meta (system user), TikTok (advertiser OAuth → permanent token), RevenueCat v2 secret, Adapty, Superwall, MAX report key, AppsFlyer v2, Adjust, Tenjin, GitHub fine-grained PAT | Paste + test |
+| Cloud bucket credential | RevenueCat Scheduled Export, Adapty S3/GCS, Adjust raw | Read-only credential for the user's own bucket (S3/GCS/Azure) |
+| None | ECB FX | — |
+
+**Connection level ([§3.4](../product/project-isolation.md)):** Each connector declares `connection_level` (`account` or `project`). An account-level connection is set up once and can be bound to many projects; the pull runs once per connection, and rows get a `project_id` according to the bindings. A project-level connection writes only to the project that owns it.
+
+**Write credentials are separate (D-13).** Different tokens or scopes can be kept for reading and writing. The write scope is requested only when the user completes the "enable writing" step. Examples: Meta `ads_management`, the Apple Ads "API Read & Write" role, Google Ads OAuth (same scope; writing can be disabled per action).

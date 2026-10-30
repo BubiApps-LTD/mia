@@ -1,0 +1,33 @@
+# Source catalog
+
+> Last updated: 2026-10-30 — P0.01 · Source: blueprint §10, §10.1, §10.2 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+
+The information in this section was verified against official documentation on 2026-10-30 (references [§29](../reference/bibliography.md)). The "(SP-xx)" mark indicates a point that could not be verified and will be closed by a spike. Each connector's `connector.yaml` file is generated from this section; changes require an ADR.
+
+## Summary table
+
+| # | Source | Category | Credential | Main streams | History | Restatement | Write | Phase |
+|---|---|---|---|---|---|---|---|---|
+| C-01 | RevenueCat | Revenue | v2 secret key (+ bucket) | Export files / customers, subscriptions, transactions, attributes; Charts (vendor) | As much as the export contains; REST: all | Export `updated_at`; REST 7 days | — | P4 |
+| C-02 | Adapty | Revenue | API key + bucket | S3/GCS daily events; analytics export (vendor) | Manual date-range export | 3 days | — | P6 |
+| C-03 | Superwall | Paywall + revenue | Org API key (`data:read`) | Query API (ClickHouse SQL): events, transactions, subscription status | As much as the provider retains (SP-14) | 48 hours | — | P6 |
+| C-04 | App Store Connect | Store | ES256 API key | Sales & Trends, Analytics Reports, Finance, reviews | Daily sales 365 days; Analytics ~35 days (SP-06) | Analytics: the newest `processingDate` applies | — | P4 |
+| C-05 | Google Play | Store | Service account | GCS report bucket, Reporting API (vitals), voided purchases, reviews | Everything in the bucket | The month file changes entirely | — | P4 |
+| C-06 | Firebase / GA4 (standard mode) | Analytics | Service account / OAuth | runReport (report definitions), runFunnelReport (alpha), cohort | Aggregate reports can also be older than 14 months; funnels are limited by the retention period | 14 days | — | P5 |
+| C-07 | Firebase / BigQuery bridge (deep mode) | Analytics | Service account | `events_YYYYMMDD` → Parquet | Whatever is in BigQuery | D-1…D-3 | — | P5 |
+| C-08 | Google Ads | Ads | OAuth (the user's Cloud project) | GAQL: campaign, ad group, asset, country, conversion action, SKAN | Daily 37 months | 30 days | ✓ | P4 |
+| C-09 | Meta Ads | Ads | System user token | Insights (async): account, campaign, set, ad × country × action; entities | 37 months | 28 days | ✓ | P4 |
+| C-10 | Apple Ads | Ads | OAuth client credentials (ES256 JWT) | Campaign, ad group, ad, keyword and search term reports; impression share | Daily chunks 90 days/request; hourly 365 days | 7 days | ✓ | P4 |
+| C-11 | TikTok Ads | Ads | Advertiser OAuth → permanent token | Integrated report (campaign, set, ad × country) | SP-11 | 2 days | ✓ | P6 |
+| C-12 | AdMob | Ad revenue | OAuth | Network and mediation reports | SP-13 | 30 days | — | P5 |
+| C-13 | AppLovin MAX | Ad revenue | Report key | Revenue Reporting, User-Level Ad Revenue | **45 days** (V-06) | 7 days | — | P5 |
+| C-14 | AppsFlyer | MMP | v2 bearer token | Aggregate (geo-by-date, partners-by-date), raw installs and events (if the plan allows) | Aggregate 25 months; raw 31-60/90 days | 14 days | — | P6 |
+| C-15 | Adjust | MMP | API token (+ bucket) | Report Service (Parquet); raw data from the user's bucket | SP-15 | 14 days | — | P6 |
+| C-16 | Tenjin | MMP | API token | Reporting Metrics API tables | SP-15 | 7 days (cohort 37) | — | P6 |
+| C-17 | ECB FX | Reference | — | Daily reference rates | Since 1999 | — | — | P4 |
+
+## Common notes
+
+- **Source schedule:** Each stream is scheduled according to the source's data publication time. No unnecessary calls are made; quota is preserved.
+- **Priority on first connection:** Short-retention streams and streams that "accumulate from today on" (ASC Analytics ONGOING request, MAX user-level) are started at connection time. The panel states this clearly.
+- **App discovery:** Each connector's `discover()` result produces candidates for `link.store_app` and `link.campaign_app`. The user approves them in the panel (J-03).

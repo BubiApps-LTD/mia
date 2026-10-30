@@ -1,0 +1,109 @@
+# `core` tables and common columns
+
+> Last updated: 2026-10-30 — P0.01 · Source: blueprint §8.4, §8.5 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+
+## Common columns (in every fact table)
+
+| Column | Type | Meaning |
+|---|---|---|
+| `project_id` | VARCHAR | The project's ID (`core.projects`). **Only in `core`/`hist`/`link`**; derived from bindings during modeling; not present in the raw layer. NULL if unassigned; NULL rows appear only in portfolio scope, as "unassigned". |
+| `app_id` | VARCHAR | MIA's internal app ID (`core.apps`); NULL if unmatched |
+| `source` | VARCHAR | Connector ID (`meta_ads`, `revenuecat`…) |
+| `stream` | VARCHAR | Stream name |
+| `account_id` | VARCHAR | Account, project or property ID in the source |
+| `source_date` | DATE | The day the source reports (in the source's time zone) |
+| `source_tz` | VARCHAR | IANA time zone |
+| `pulled_at` | TIMESTAMPTZ | Pull time |
+| `pull_id` | UUID | Reference to `meta.pulls` |
+| `vendor_computed` | BOOLEAN | Whether the value is the source's own computation (D-10) |
+
+## `core` tables
+
+The grain and natural key of each table are defined in the catalog. The list below is the complete list for v1.
+
+**Entities and mapping**
+
+| Table | Grain | Important columns |
+|---|---|---|
+| `core.projects` | Project | `project_id`, `name`, `aliases` (list), `description`, `reporting_currency_hint`, `created_at` |
+| `core.connections` | Connection (view without secrets) | `connection_id`, `source`, `level` (account/project), `owner_project_id` (if project-level), `display_name`, `status`, `expires_at` |
+| `core.project_bindings` | Project × connection × part | `project_id`, `connection_id`, `source`, `selector_type` (store_app / ad_account / campaign / rc_project / ga4_property / bq_dataset / ad_unit / mmp_app / repo), `selector_value`, `method` (auto/manual) |
+| `core.apps` | App | `app_id`, `project_id`, `name`, `platform` (ios/android), `bundle_id`/`package_name`, `apple_adam_id`, `play_package`, `revenuecat_app_id`, `adapty_app_id`, `superwall_app_id`, `ga4_property_id`, `ga4_stream_id`, `bq_dataset`, `admob_app_id`, `max_package`, `appsflyer_app_id`, `adjust_app_token`, `tenjin_app_id`, `reporting_tz` (informational) |
+| `core.project_repos` | Project × repo | `project_id`, `repo`, `default_branch`, `paths` (monorepo subpath), `role` (app/backend/shared) |
+| `core.ad_accounts` | Ad account | `platform`, `account_id`, `name`, `currency`, `timezone`, `status` |
+| `core.ad_campaigns` | Campaign (current state) | `platform`, `campaign_id`, `name`, `status`, `objective`, `bid_strategy`, `target_roas`, `target_cpa`, `daily_budget`, `budget_level` (campaign/adset), `countries`, `promoted_app_ref`, `app_id`, `smart_promotion_type`, `advantage_state` (Meta), `cpa_goal`, `search_match` (Apple Ads), `config` (JSON) |
+| `core.ad_sets` | Ad set / ad group | `platform`, `adset_id`, `campaign_id`, `status`, `effective_status`, `daily_budget`, `bid_amount`, `bid_strategy`, `countries`, `optimization_goal`, `optimization_event`, `attribution_setting`, `learning_stage`, `config` (JSON; the platform's full configuration) |
+| `core.ads` | Ad / creative | `platform`, `ad_id`, `adset_id`, `status`, `creative_ref`, `format` |
+| `core.creatives` | Creative / asset | `platform`, `creative_id`, `name`, `type` (video/image/text/playable), text fields (headline, body, CTA), media hashes and URLs, duration, thumbnail, language; free text is untrusted data under S-08 |
+| `core.ad_creative_map` | ad × creative/asset (versioned) | Which ad uses which creatives and assets; the ad group × asset relationship in Google App campaigns |
+| `core.google_asset_perf_daily` | ad group × asset × day | `ad_group_ad_asset_view` metrics and `performance_label` (`vendor_reported`); the catalog states that asset results cannot be summed independently |
+| `core.conversion_actions` | conversion action (versioned) | Google `ConversionAction` settings (counting, lookback window, attribution model, value rule, primary/secondary), the App campaign's `selective_optimization` list; Meta ad set `promoted_object.custom_event_type` and `attribution_spec` |
+| `core.asa_keywords` | Apple Ads keyword | `keyword_id`, `adgroup_id`, `text`, `match_type`, `status`, `bid` |
+| `core.asa_negative_keywords` | Negative keyword | Campaign or ad group level |
+| `core.products` | Subscription and product | `provider`, `store`, `product_id`, `period`, `type`, `price` + `currency` (from the store catalog; if available) |
+
+**Ad performance (values reported by sources)**
+
+| Table | Grain | Important columns |
+|---|---|---|
+| `core.ad_perf_{campaign,adset,ad,keyword}_daily` | A **separate table** per level: platform × entity × `source_date` (country breakdown in separate tables: `core.ad_perf_*_country_daily`). This way, levels and rows with and without country are not mixed in the same table; summing does not double count. | `entity_id`, `spend`, `currency`, `impressions`, `clicks`, `installs_reported`, `taps` (ASA); unique counts (reach, frequency) are marked `not_additive` |
+| `core.ad_conversions_daily` | platform × level × entity × day × country × `action_type` × `attribution_window` × `measurement_product` (e.g. Google modeled / ICM / SKAN; **not summed** with each other) | `value_count`, `value_amount`, `currency`, `conversion_date_basis` (click/conversion) |
+| `core.ad_apple_attribution_daily` | source (network/MMP) × campaign × day × postback | `framework` (`skan` / `aak`), `version`, `postback_sequence`, `coarse_value`, `fine_value`, `source_identifier` (hierarchical), `winning`, `conversion_type` (download / re-engagement), `date_basis`; unsupported fields are NULL and stated explicitly in the catalog |
+| `hist.conversion_value_schemas` | app × schema version × validity range | SKAN/AAK conversion value schema (from the GA4 Admin API, the MMP or entered by the user); what a value such as `24` meant on that date |
+| `core.asa_search_terms_daily` | ad group × search term × day × country | `impressions`, `taps`, `installs_reported`, `spend` |
+| `core.asa_impression_share` | app × search term × week/day × country | `share_low`, `share_high`, `rank`, `search_popularity` (as Apple provides it) |
+| `core.asa_search_term_popularity` | search term × country × genre × period | Apple Ads Platform API search term popularity: rank and popularity (1-5 and 1-100 scales in separate columns); for seeing keyword candidates **outside** the existing campaigns; `vendor_computed` |
+| `core.ad_change_events` | platform × event | The platforms' own change history: Google Ads `change_event` (last 30 days), Apple Ads audit/change history (6 months), Meta account `activities`. Columns: `effective_at`, `actor_type` (ui/api/automation), `actor`, `entity`, `field`, `old_value`, `new_value`, `client_type` |
+
+**Store**
+
+| Table | Grain | Source |
+|---|---|---|
+| `core.store_engagement_daily` | app × day × country × source type (`source_type`) | ASC Analytics (impressions, page views, taps), Play `store_performance` (visitors, acquisitions) |
+| `core.store_installs_daily` | app × day × country × dimension (device, version, source; whichever the store provides) | ASC Analytics Downloads, Play `installs` |
+| `core.store_sales` | sales row (ASC Sales & Trends / Play sales/earnings) | Units, `proceeds`, `currency`, country, SKU |
+| `core.store_reviews` | review | Rating, text, country, version, date, reply |
+| `core.store_vitals_daily` | app × day × metric | Play Vitals, ASC Crashes (opt-in) |
+
+**Revenue and subscriptions (provider-independent unified schema + provider-specific tables)**
+
+| Table | Grain | Note |
+|---|---|---|
+| `core.transactions` | store transaction × observation revision | A **mutable** observation of the transaction (e.g. a RevenueCat export row is updated after a refund): `provider`, `store_transaction_id`, `original_store_transaction_id`, `purchased_at`, `refunded_at`, `price` and `purchase_price` (with their post-refund distinction), tax/commission percentages, `is_trial_period`, `is_trial_conversion`, `renewal_number`, `presented_offering`, `offer`, `rc_original_app_user_id`, `rc_last_seen_app_user_id_alias`; `keyed_upsert` |
+| `link.transaction_xref` | records of the same store transaction in different sources | Links the copies in RevenueCat, Superwall, Adapty and the store report through `store_transaction_id`; unresolved ones are explicitly marked. The agent chooses which basis to use; double counting is prevented |
+| `core.revenue_events` | lifecycle event (immutable) | `provider` (revenuecat/adapty/superwall/store), `user_key`, `event_type` (common enum: `trial_start`, `trial_convert`, `initial_purchase`, `renewal`, `cancellation`, `uncancellation`, `expiration`, `billing_issue`, `refund`, `product_change`, `non_renewing_purchase`), `raw_event_type`, `product_id`, `store`, `environment`, `price` + `currency`, `proceeds`, `tax`, `commission` (as the provider gives them), `*_usd` (`vendor_reported`), `country`, `renewal_number`, `period_type`, `occurred_at`, `transaction_id`, `original_transaction_id`, `amount_semantics` (e.g. whether the amount is negative in a refund event, whether it is net in a transaction observation). **Not summed** with transaction observations (in the catalog: `overlaps_with:core.transactions`) |
+| `core.subscriptions` | subscription (current state) | Status, period dates, auto-renewal |
+| `core.customers` | provider customer | `first_seen_at`, `last_seen_at`, country, platform, app version |
+| `core.customer_attributes` | customer × key | `key`, `value`, `updated_at`. RevenueCat `$mediaSource`, `$campaign`, `$adGroup`, `$keyword`, `$appleAds*`, `$firebaseAppInstanceId`… |
+| `core.paywall_events` | event | Superwall/Adapty paywall view, close and conversion events; placement, paywall, experiment |
+| `core.experiments` | experiment × variant | RevenueCat/Superwall/Adapty experiment definitions (if the provider supplies them) |
+| `core.experiment_enrollments` | user × experiment × variant | Enrollment and exposure records are separate; RevenueCat `enrolled_experiments_by_layer`, Superwall and Adapty events |
+| `core.vendor_charts` | provider chart × day × segment | RevenueCat Charts, Adapty analytics export; **always `vendor_computed = true`** |
+
+**Analytics (Firebase / GA4)**
+
+| Table | Grain | Note |
+|---|---|---|
+| `core.ga4_report_rows` | report definition × row | `report_def_id`, `dimensions` (STRUCT/MAP), `metrics`, `thresholded`, `sampled`, `other_row_loss`; definitions in `meta.ga4_report_defs` |
+| `core.firebase_events` | event (deep mode) | `event_ts`, `event_name`, `user_pseudo_id`, `user_id`, `platform`, `app_version`, `country`, `traffic_source_*`, `params` (MAP), `user_props` (MAP); partitioned by `app_id/date` |
+
+**Ad revenue**
+
+| Table | Grain | Source |
+|---|---|---|
+| `core.ad_revenue_daily` | app × day × country × format × network × ad unit | AdMob (network/mediation), MAX Revenue Reporting |
+| `core.user_ad_revenue` | user × day × ad unit | MAX User-Level (IDFA/GAID, IDFV, `user_id`, impressions, revenue) |
+
+**MMP**
+
+| Table | Grain | Source |
+|---|---|---|
+| `core.mmp_aggregate_daily` | MMP × app × day × media source × campaign × country | AppsFlyer aggregate, Adjust Report Service, Tenjin |
+| `core.mmp_installs` | attributed install (raw) | AppsFlyer raw, Adjust bucket |
+| `core.mmp_events` | in-app event (raw) | Same |
+
+**Other**
+
+| Table | Note |
+|---|---|
+| `core.fx_rates` | ECB daily reference rates (`date`, `base`, `quote`, `rate`). A source that requires no credentials (C-17). |
