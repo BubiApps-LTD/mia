@@ -47,6 +47,8 @@ case "$mode" in
     echo "$changed" | grep -qE '^\.github/' && run "invariants:check" $G invariants:check
     echo "$changed" | grep -qE '^(warehouse/|infra/scripts/metrics_guard)' && run "metrics:guard" $G metrics:guard
     echo "$changed" | grep -qE '^infra/(scripts|smoke)/' && run "gates:test" $G gates:test
+    echo "$changed" | grep -qE '^backend/(mia/(actions|mcp)/|mia/connectors/[^/]+/writes\.py|tests/gates/test_writes_guard|pyproject\.toml)' \
+      && run "writes:guard" $G writes:guard
     if echo "$changed" | grep -qE '^(Dockerfile|\.dockerignore|deploy/)'; then
       run "container:check" $G container:check
       if docker info >/dev/null 2>&1; then run "image:size" $G image:size
@@ -76,6 +78,7 @@ case "$mode" in
       run "ruff" bash -c "cd backend && uv run ruff check . && uv run ruff format --check ."
       run "mypy" bash -c "cd backend && uv run mypy"
       run "import-linter" bash -c "cd backend && uv run lint-imports"
+      run "writes:guard" $G writes:guard
       run "pytest" bash -c "cd backend && uv run pytest -q"
     else skip "backend (not present yet)"; fi
     if [ -f panel/package.json ]; then panel_steps

@@ -62,3 +62,21 @@ type = "forbidden"
 source_modules = ["mia"]
 forbidden_modules = ["httpx", "requests", "urllib3", "aiohttp"]
 allow_indirect_imports = true
+
+# U-02/S-05 (writes:guard): the executor is reachable only through ApprovalService.
+[[tool.importlinter.contracts]]
+id = "writes-executor-only-from-approval"
+name = "U-02 only ApprovalService (mia.actions.approval) imports the executor"
+type = "protected"
+protected_modules = ["mia.actions.executor"]
+allowed_importers = ["mia.actions.approval"]
+as_packages = false
+
+# U-02: MCP has no approval or execution path, not even indirectly.
+[[tool.importlinter.contracts]]
+id = "writes-mcp-no-approval"
+name = "U-02 MCP never imports the approval service or the executor"
+type = "forbidden"
+source_modules = ["mia.mcp"]
+forbidden_modules = ["mia.actions.approval", "mia.actions.executor"]
+allow_indirect_imports = false

@@ -1,6 +1,6 @@
 # Scenario registry and gates
 
-> Last updated: 2026-10-30 — P0.07 · Source: blueprint §19.2, §19.3 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-30 — P0.08 · Source: blueprint §19.2, §19.3 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Scenario registry
 
@@ -26,7 +26,7 @@ When each gate is created, it is proven **once** that it turns red on a delibera
 | Gate | What it enforces |
 |---|---|
 | `metrics:guard` | U-01: forbidden column names (`roas`, `ltv`, `arpu`, `cpi`, `cpa`, `ctr`, `cvr`, `retention`, `churn`, `score`, `signal`, `forecast`, `predicted`…) and division/ratio expressions between columns in `warehouse/sql` and `catalog`. Exception: a `vendor_computed` source field that is explicitly marked in the catalog. Implementation (`infra/scripts/metrics_guard.py`): identifiers are split into word tokens (`d7_ROAS`, `churnScore`, `daily_roas` all fail); comments and string literals are ignored; a division passes only when the divisor is a numeric literal (unit conversion such as `amount_micros / 1000000`); the exception is per table: model `warehouse/sql/<layer>/<model>.sql` is table `<layer>.<model>`, and its catalog file (`table:` key, else the file path) must list the column with `vendor_computed: true`. Ratio expressions have no exception; catalog `expression`/`formula`/`sql`/`derivation` values are scanned too. Data-retention names (`retention_days`, `retention_policy`, `retention_until`) are operational and allowed. |
-| `writes:guard` | U-02/S-05: executor call graph; no approval/execution tool in the MCP tool list |
+| `writes:guard` | U-02/S-05: executor call graph; no approval/execution tool in the MCP tool list. Implementation (`infra/scripts/gate writes:guard`): two import-linter contracts in `backend/pyproject.toml` — `writes-executor-only-from-approval` (protected: only `mia.actions.approval`, home of `ApprovalService`, may import `mia.actions.executor`) and `writes-mcp-no-approval` (forbidden: `mia.mcp` may not import the approval service or the executor, not even indirectly) — then `backend/tests/gates/test_writes_guard.py`: the tool names of the `mia.mcp.tools` registry contain no approve/approval/apply/execute/execution/executor/dispatch word token (snake_case or camelCase), and both contracts are re-run against a throwaway package tree with a planted import and must fail. Scenario tests (`scn_propose_approve_execute`) join in P9.03. |
 | `sandbox:test` | S-02 malicious query set |
 | `secrets:test` | S-01: log redaction; secret scanning in API and MCP responses; gitleaks |
 | `egress:test` | U-05/S-11: no outbound connections in demo mode; calls and redirects outside the allowlist are rejected on the connector, git, gRPC and OAuth paths |
