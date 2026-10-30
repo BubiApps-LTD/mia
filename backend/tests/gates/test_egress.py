@@ -1,0 +1,170 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+
+"""egress:test (U-05, S-11): acceptance test for P0.09.
+
+1. Network path inventory (static): no module in ``mia`` imports a network or subprocess module unless it
+   sits in a package listed in ``NETWORK_PATHS``. Adding a network path means adding it here, on purpose.
+2. Demo mode makes no outbound connection (runtime): the app starts, every parameterless GET route is
+   called, and a socket guard records every connect and name lookup; there must be none.
+
+Each check is proven to turn red on a planted violation. P1.11 extends this suite with the connector
+``egress_domains`` allowlist (calls and redirects outside it are rejected).
+"""
+
+import socket
+import urllib.request
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi import FastAPI
+from fastapi.routing import APIRoute
+from fastapi.testclient import TestClient
+
+import mia
+from mia.app import create_app
+from tests.gates._imports import banned_imports, plant
+
+MIA_ROOT = Path(mia.__file__).resolve().parent
+
+NETWORK_MODULES = frozenset(
+    {
+        "socket",
+        "ssl",
+        "http.client",
+        "urllib.request",
+        "urllib3",
+        "httpx",
+        "requests",
+        "aiohttp",
+        "grpc",
+        "websockets",
+        "smtplib",
+        "ftplib",
+        "xmlrpc.client",
+        "subprocess",  # git subprocesses are a network path (S-11)
+    }
+)
+
+# The S-11 network path inventory: package -> why it may open connections. Empty until P1.11
+# (connectors/base), P8 (repos: git) and P10 (oauth: CIMD fetcher) add their entries.
+NETWORK_PATHS: dict[str, str] = {}
+
+
+class EgressAttemptError(OSError):
+    """Raised by the guard instead of opening a connection."""
+
+
+class SocketGuard:
+    """Records and blocks every outbound connect and DNS lookup while installed."""
+
+    def __init__(self) -> None:
+        self.attempts: list[str] = []
+
+    def _block(self, what: str) -> None:
+        self.attempts.append(what)
+        raise EgressAttemptError(f"egress blocked: {what}")
+
+    def install(self, mp: pytest.MonkeyPatch) -> None:
+        guard = self
+
+        def connect(sock: socket.socket, address: Any) -> None:
+            if sock.family == socket.AF_UNIX:
+                raise EgressAttemptError("unix sockets are not used in demo mode")
+            guard._block(f"connect {address!r}")
+
+        def connect_ex(sock: socket.socket, address: Any) -> int:
+            connect(sock, address)
+            return 0
+
+        def getaddrinfo(host: Any, *args: Any, **kwargs: Any) -> Any:
+            guard._block(f"getaddrinfo {host!r}")
+
+        def create_connection(address: Any, *args: Any, **kwargs: Any) -> Any:
+            guard._block(f"create_connection {address!r}")
+
+        mp.setattr(socket.socket, "connect", connect)
+        mp.setattr(socket.socket, "connect_ex", connect_ex)
+        mp.setattr(socket, "getaddrinfo", getaddrinfo)
+        mp.setattr(socket, "create_connection", create_connection)
+
+
+@pytest.fixture
+def guard(monkeypatch: pytest.MonkeyPatch) -> SocketGuard:
+    g = SocketGuard()
+    g.install(monkeypatch)
+    return g
+
+
+def exercise(app: FastAPI) -> None:
+    """Start the app (lifespan) and call every GET route that takes no path parameter."""
+    with TestClient(app, raise_server_exceptions=False) as client:
+        for route in app.routes:
+            if isinstance(route, APIRoute) and "GET" in (route.methods or set()) and "{" not in route.path:
+                client.get(route.path)
+        for path in ("/openapi.json", "/docs", "/redoc"):
+            client.get(path)
+
+
+# --- 1. static network path inventory -------------------------------------------------------------
+
+
+def test_mia_has_no_network_import_outside_the_inventory() -> None:
+    violations = banned_imports(MIA_ROOT, NETWORK_MODULES, set(NETWORK_PATHS))
+    assert violations == [], "\n".join(map(str, violations))
+
+
+@pytest.mark.parametrize(
+    ("module", "source"),
+    [
+        ("mia.telemetry", "import socket\n"),
+        ("mia.app", "from urllib.request import urlopen\n"),
+        ("mia.mcp.server", "import httpx\n"),
+        ("mia.repos.clone", "import subprocess\n"),
+        ("mia.updates", "import importlib\nimportlib.import_module('http.client')\n"),
+        ("mia.connectors.meta.client", "from requests import Session\n"),
+    ],
+)
+def test_inventory_check_fails_on_a_planted_import(tmp_path: Path, module: str, source: str) -> None:
+    root = plant(tmp_path, {"mia.ok": "import json\n", module: source})
+    violations = banned_imports(root, NETWORK_MODULES, set(NETWORK_PATHS))
+    assert [v.module for v in violations] == [module]
+
+
+def test_inventory_allows_a_listed_network_path(tmp_path: Path) -> None:
+    root = plant(tmp_path, {"mia.connectors.base.http": "import httpx\nimport socket\n"})
+    assert banned_imports(root, NETWORK_MODULES, {"mia.connectors.base"}) == []
+
+
+# --- 2. demo mode makes no outbound connection ----------------------------------------------------
+
+
+def test_demo_mode_makes_no_outbound_connection(guard: SocketGuard) -> None:
+    exercise(create_app())
+    assert guard.attempts == []
+
+
+def test_guard_fails_on_a_planted_outbound_call(guard: SocketGuard) -> None:
+    app = create_app()
+
+    @app.get("/phone-home")
+    async def phone_home() -> dict[str, str]:
+        socket.create_connection(("203.0.113.10", 443), timeout=0.01)
+        return {}
+
+    @app.get("/update-check")
+    def update_check() -> dict[str, str]:
+        urllib.request.urlopen("https://updates.example.invalid/latest")
+        return {}
+
+    @app.get("/raw-socket")
+    def raw_socket() -> dict[str, str]:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            s.connect(("198.51.100.7", 80))
+        return {}
+
+    exercise(app)
+    assert len(guard.attempts) == 3, guard.attempts
+    assert any("203.0.113.10" in a for a in guard.attempts)
+    assert any("updates.example.invalid" in a for a in guard.attempts)
+    assert any("198.51.100.7" in a for a in guard.attempts)

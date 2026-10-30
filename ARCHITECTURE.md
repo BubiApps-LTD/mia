@@ -1,6 +1,6 @@
 # ARCHITECTURE.md — MIA architecture rules, ADR index, deferred decisions
 
-> Last updated: 2026-10-30 — P0.01 · Not auto-loaded. Details: [docs/architecture/overview.md](docs/architecture/overview.md), invariants: [docs/architecture/invariants.md](docs/architecture/invariants.md).
+> Last updated: 2026-10-30 — P0.09 · Not auto-loaded. Details: [docs/architecture/overview.md](docs/architecture/overview.md), invariants: [docs/architecture/invariants.md](docs/architecture/invariants.md).
 
 ## MUST
 - Pull, store, link, serve and apply approved changes — nothing else ([philosophy](docs/product/philosophy.md)).
@@ -32,7 +32,8 @@
 ## Module boundaries
 - `connectors/*` are the only modules that make external HTTP calls, and only through `connectors/base` (T-07, import-linter).
 - `actions/executor.py` is callable only from `ApprovalService.execute` (U-02, `writes:guard`).
-- `mcp/sandbox/**` is the only path from agent SQL to DuckDB (S-02).
+- `mcp/sandbox/**` is the only path from agent SQL to DuckDB (S-02); only `lake`, `warehouse` and `mcp/sandbox` import `duckdb` (`sandbox:test`).
+- Every network or subprocess import is listed in the `egress:test` inventory; every outbound URL passes the `net/ssrf.py` policy first (S-11).
 - `warehouse/sql/**` holds models only: deterministic, no business metrics (T-04, U-01).
 - Critical paths and their gates: the table in [AGENTS.md](AGENTS.md#critical-paths).
 

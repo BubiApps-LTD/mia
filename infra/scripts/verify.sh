@@ -49,6 +49,15 @@ case "$mode" in
     echo "$changed" | grep -qE '^infra/(scripts|smoke)/' && run "gates:test" $G gates:test
     echo "$changed" | grep -qE '^backend/(mia/(actions|mcp)/|mia/connectors/[^/]+/writes\.py|tests/gates/test_writes_guard|pyproject\.toml)' \
       && run "writes:guard" $G writes:guard
+    if [ -f backend/pyproject.toml ]; then
+      echo "$changed" | grep -qE '^backend/(mia/|tests/gates/(_imports|test_egress))' && run "egress:test" $G egress:test
+      echo "$changed" | grep -qE '^backend/(mia/(lake|warehouse|mcp/sandbox)/|tests/gates/(_imports|test_sandbox))' \
+        && run "sandbox:test" $G sandbox:test
+      echo "$changed" | grep -qE '^(backend/(mia/(vault|app)|tests/gates/test_secrets)|infra/scripts/gitleaks_scan)' \
+        && run "secrets:test" $G secrets:test
+      echo "$changed" | grep -qE '^backend/(mia/(net|oauth|connectors/base)/|tests/gates/test_ssrf)' \
+        && run "ssrf:test" $G ssrf:test
+    fi
     if echo "$changed" | grep -qE '^(Dockerfile|\.dockerignore|deploy/)'; then
       run "container:check" $G container:check
       if docker info >/dev/null 2>&1; then run "image:size" $G image:size
@@ -79,6 +88,10 @@ case "$mode" in
       run "mypy" bash -c "cd backend && uv run mypy"
       run "import-linter" bash -c "cd backend && uv run lint-imports"
       run "writes:guard" $G writes:guard
+      run "sandbox:test" $G sandbox:test
+      run "secrets:test" $G secrets:test
+      run "egress:test" $G egress:test
+      run "ssrf:test" $G ssrf:test
       run "pytest" bash -c "cd backend && uv run pytest -q"
     else skip "backend (not present yet)"; fi
     if [ -f panel/package.json ]; then panel_steps

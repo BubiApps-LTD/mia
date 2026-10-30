@@ -21,6 +21,15 @@ case "$name" in
                     uv run lint-imports --no-logo --no-cache --contract writes-executor-only-from-approval \
                       --contract writes-mcp-no-approval || exit 1
                     exec uv run pytest -q tests/gates/test_writes_guard.py "$@" ;;
+  sandbox:test)     cd backend || exit 1
+                    exec uv run pytest -q tests/gates/test_sandbox.py "$@" ;;
+  secrets:test)     python3 infra/scripts/gitleaks_scan.py || exit 1
+                    cd backend || exit 1
+                    exec uv run pytest -q tests/gates/test_secrets.py "$@" ;;
+  egress:test)      cd backend || exit 1
+                    exec uv run pytest -q tests/gates/test_egress.py "$@" ;;
+  ssrf:test)        cd backend || exit 1
+                    exec uv run pytest -q tests/gates/test_ssrf.py "$@" ;;
   ci:guard)         exec python3 infra/scripts/ci_guard.py "$@" ;;
   container:check)  exec python3 infra/scripts/container_check.py "$@" ;;
   image:size)       exec python3 infra/scripts/image_size.py "$@" ;;
