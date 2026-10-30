@@ -1,6 +1,6 @@
 # Query sandbox
 
-> Last updated: 2026-10-30 — P0.15 · Source: blueprint §11.4 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-30 — P0.16 · Source: blueprint §11.4 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 - **Where it runs:** The query worker process, on the published generation ([§7.3](../architecture/overview.md)). Only the `raw`, `core`, `hist`, `link` and `meta` schemas exist. `state.sqlite` is never ATTACHed.
 - **DuckDB settings** (applied once when the worker instance is opened, then `lock_configuration = true`):
@@ -14,6 +14,7 @@
   - **Cache and handles:** `query_id` and cached results are bound to the token + project + permission version; they cannot be opened with another token or project.
   - **Out-of-scope surfaces:** `catalog_describe` sample rows, `meta.*`, MCP resources, proposal evidence and error messages also pass through the project filter.
   - `scope: "portfolio"` is possible only with a token that has portfolio permission.
+- **`as_of`:** With `as_of`, the compiler rewrites each `core.<table>` reference into `core_as_of.<table>(TIMESTAMPTZ '<as_of>')`, a table macro persisted in the generation that filters the `hist` versions on their validity interval ([hist layer](../data/hist-layer.md), [ADR-0026](../architecture/adr/0026-sp07-as-of-validity-intervals-and-table-macros.md)). The macros are allowlisted only through this rewrite; agents do not call them by name. No session variable is used (a forgotten variable returns an empty result silently).
 - **SQL pre-check:** Single-statement check with the parser. Only `SELECT`/`WITH`/`DESCRIBE`/`SUMMARIZE`/`EXPLAIN` are allowed. `COPY`, `ATTACH`, `INSTALL`, `LOAD`, `PRAGMA`, `SET`, `CREATE`, `INSERT`, `UPDATE`, `DELETE`, `EXPORT`, `CALL` are forbidden. File reading functions (`read_*`, `glob`) are rejected.
 - **Limits:**
   - Timeout: default 30 s, maximum 120 s. The locked `max_execution_time` is the instance-wide ceiling (120 s); a shorter per-query timeout uses `interrupt()` from the worker (the setting cannot change after the lock).

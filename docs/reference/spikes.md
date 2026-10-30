@@ -1,6 +1,6 @@
 # Spikes (assumptions to validate)
 
-> Last updated: 2026-10-30 — P0.15 · Source: blueprint §26 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-30 — P0.16 · Source: blueprint §26 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 | # | Question | Method | Success criterion | If it fails | Phase |
 |---|---|---|---|---|---|
@@ -27,3 +27,4 @@
 | # | Outcome | Record |
 |---|---|---|
 | SP-01 | Design confirmed: ingestion is not affected by worker queries, a killed worker or a worker OOM; locked settings and Parquet reads under the lake root hold; `max_execution_time` interrupts. Publish < 30 s at 10 GB **not met** on the test host (143 s with `COPY FROM DATABASE`, disk-bound); generations kept, revisit trigger set | [ADR-0025](../architecture/adr/0025-sp01-generation-publish-and-worker-settings.md) |
+| SP-07 | Table macros over validity intervals on `hist` versions chosen: correct against an oracle of the replacement rule, 0.99–1.24x of `core` at demo x10. Query-time resolve 3–14x, DuckLake 4–26x (and a bundled extension, multi-file generation); schema redirection as fast but fails silently without its variable | [ADR-0026](../architecture/adr/0026-sp07-as-of-validity-intervals-and-table-macros.md) |
