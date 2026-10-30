@@ -12,14 +12,14 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-from mia.vault import MasterKeyError, MemoryRecordStore, RecordStore, VaultError, master_key_path
+from mia.state import MigrationError, SqliteRecordStore, open_state, state_path
+from mia.vault import MasterKeyError, RecordStore, VaultError, master_key_path
 from mia.vault.rotate import rotate_key
 
 
-def _open_record_store() -> RecordStore:
-    # The credential table in state.sqlite arrives with P1.03; until then no credential is persisted,
-    # so rotation has no record to re-wrap and only switches the key file.
-    return MemoryRecordStore()
+def _open_record_store(data_dir: str | None) -> RecordStore:
+    """The vault records in ``<data dir>/state.sqlite`` (upgraded to the head revision first)."""
+    return SqliteRecordStore(open_state(state_path(Path(data_dir) if data_dir else None)))
 
 
 def _rotate_key(args: argparse.Namespace, store: RecordStore) -> int:
@@ -49,6 +49,9 @@ def _parser() -> argparse.ArgumentParser:
         action="store_true",
         help="keep the old key next to the key file as <file>.<key_id>.retired so older backups still open",
     )
+    rotate.add_argument(
+        "--data-dir", help="data folder holding state.sqlite (default: $MIA_DATA_DIR or /data)"
+    )
     return parser
 
 
@@ -56,8 +59,8 @@ def main(argv: Sequence[str] | None = None, *, store: RecordStore | None = None)
     args = _parser().parse_args(argv)
     try:
         if args.command == "rotate-key":
-            return _rotate_key(args, store if store is not None else _open_record_store())
-    except (MasterKeyError, VaultError, OSError) as exc:
+            return _rotate_key(args, store if store is not None else _open_record_store(args.data_dir))
+    except (MasterKeyError, VaultError, MigrationError, OSError) as exc:
         detail = exc.strerror if isinstance(exc, OSError) and exc.strerror else str(exc)
         print(f"mia {args.command}: {detail}", file=sys.stderr)
         return 1

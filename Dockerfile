@@ -20,7 +20,11 @@ WORKDIR /src/backend
 COPY backend/pyproject.toml backend/uv.lock ./
 RUN uv sync --frozen --no-dev --no-install-project
 COPY backend/mia ./mia
+COPY backend/migrations ./migrations
 RUN uv sync --frozen --no-dev --no-editable
+# Debug symbols are not needed at runtime; stripping native extensions keeps image:size under 400 MB.
+RUN apt-get update && apt-get install -y --no-install-recommends binutils \
+ && find /app/.venv -name '*.so' -exec strip --strip-unneeded {} +
 
 # --- runtime -------------------------------------------------------------------------------------------
 FROM python:3.13-slim AS runtime

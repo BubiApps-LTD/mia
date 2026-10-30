@@ -1,6 +1,6 @@
 # Commands
 
-> Last updated: 2026-10-30 — P0.11
+> Last updated: 2026-10-30 — P1.03
 
 Every workflow command and gate runs through one entry point: `infra/scripts/gate <command> [args]`. The names are fixed; `AGENTS.md`, `/faz` and CI call exactly these. `docs:check` fails when this table and `infra/scripts/gate` disagree.
 
@@ -32,7 +32,7 @@ Every workflow command and gate runs through one entry point: `infra/scripts/gat
 | `isolation:test` | K1/K2 | U-09: two projects on one shared account; no cross-project rows, handles, samples, errors, proposals or portfolio; against `mia.mcp.scope.make_service` from P3.11 ([gates](gates.md)) |
 | `connector:contract` | K1/K2 | T-02/T-08/U-05: API version, pagination, window split, idempotency, error kinds, egress refusal; against every connector in `mia.connectors.registry` from P1.11/P1.12 ([gates](gates.md)) |
 | `warehouse:rebuild` | K1/K2 | U-04/T-04: full build = incremental build for every split, deterministic, raw-order independent; against `mia.warehouse.builder.BUILDER` from P1.06 ([gates](gates.md)) |
-| `migrations:test` | K1/K2 | T-05: no working Alembic `downgrade`, unique revisions; the previous version's fixture upgrades to the fresh schema with its data; against `mia.state.migrations.upgrade` from P1.03 ([gates](gates.md)) |
+| `migrations:test` | K1/K2 | T-05: no working Alembic `downgrade`, unique revisions; the previous version's fixture upgrades to the fresh schema with its data; against `mia.state.migrations.upgrade` and `tests/fixtures/state/previous.sql` ([gates](gates.md)) |
 | `ci:guard` | K1/K2 | `.github/workflows`: self-hosted literal labels only, no hosted fallback, no foreign reusable workflow, no mobile builds |
 | `container:check` | K1/K2 | S-07: the locked-down settings of `deploy/compose.yaml` and the `Dockerfile` runtime stage ([gates](gates.md)) |
 | `image:size` | K1/K2 | Builds the image as `mia:dev` (`--no-build` inspects an existing tag) and fails at 400 MB unpacked or more; skipped with a SKIP line when no Docker daemon is reachable |
