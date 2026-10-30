@@ -1,6 +1,6 @@
 # Spikes (assumptions to validate)
 
-> Last updated: 2026-10-30 — P0.16 · Source: blueprint §26 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-30 — P0.17 · Source: blueprint §26 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 | # | Question | Method | Success criterion | If it fails | Phase |
 |---|---|---|---|---|---|
@@ -28,3 +28,4 @@
 |---|---|---|
 | SP-01 | Design confirmed: ingestion is not affected by worker queries, a killed worker or a worker OOM; locked settings and Parquet reads under the lake root hold; `max_execution_time` interrupts. Publish < 30 s at 10 GB **not met** on the test host (143 s with `COPY FROM DATABASE`, disk-bound); generations kept, revisit trigger set | [ADR-0025](../architecture/adr/0025-sp01-generation-publish-and-worker-settings.md) |
 | SP-07 | Table macros over validity intervals on `hist` versions chosen: correct against an oracle of the replacement rule, 0.99–1.24x of `core` at demo x10. Query-time resolve 3–14x, DuckLake 4–26x (and a bundled extension, multi-file generation); schema redirection as fast but fails silently without its variable | [ADR-0026](../architecture/adr/0026-sp07-as-of-validity-intervals-and-table-macros.md) |
+| SP-08 | SDK `mcp` 2.3.0 used as shipped: mounted at `/` in FastAPI with `session_manager.run()` in the FastAPI lifespan, bearer through the SDK `TokenVerifier` hook (`resource_server_url=None` until P10), explicit Host/Origin allowlist; one stateless endpoint serves 2025-06-18/2025-11-25 handshakes and 2026-07-28. Claude Code (2026-07-28) and Codex CLI (2025-06-18) called the tool; Gemini CLI connected and listed tools (model call MV-02); Cursor MV-01. Fallback middleware not needed | [ADR-0027](../architecture/adr/0027-sp08-mcp-sdk-2-fastapi-mount-and-bearer-hook.md) |

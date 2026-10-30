@@ -7,6 +7,7 @@ requires-python = ">=3.13,<3.14"
 dependencies = [
     "duckdb==2.0.0",
     "fastapi>=0.115",
+    "mcp==2.3.0",
     "uvicorn[standard]>=0.32",
 ]
 
@@ -64,7 +65,7 @@ include_external_packages = true
 name = "T-07 external HTTP clients only in the connector layer"
 type = "forbidden"
 source_modules = ["mia"]
-forbidden_modules = ["httpx", "requests", "urllib3", "aiohttp"]
+forbidden_modules = ["httpx", "httpx2", "requests", "urllib3", "aiohttp"]
 allow_indirect_imports = true
 
 # U-02/S-05 (writes:guard): the executor is reachable only through ApprovalService.
