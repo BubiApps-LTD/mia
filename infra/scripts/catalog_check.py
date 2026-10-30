@@ -1,0 +1,217 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-only
+"""catalog:check (blueprint §8.10, V-02): no undocumented table or column; grain/keys headers agree.
+
+Warehouse models are `warehouse/sql/<layer>/<model>.sql` (table `<layer>.<model>`); the data dictionary
+is `warehouse/catalog/**/*.y*ml`, one file per table, named by its `table:` key or by its path
+(`catalog/<layer>/<t>.yaml` or `catalog/<layer>.<t>.yaml`), the same resolution as metrics:guard.
+
+Every model:
+  - starts with a header comment block carrying `-- grain: <text>` and `-- keys: <col>, <col>`;
+  - selects an explicit column list in its outermost SELECT (no `*`, every expression has `AS name`).
+Every model in a documented layer (core, hist, link, meta) has a catalog file, and that file:
+  - has a non-empty `description`, `grain`, `keys` (list or comma string; `key` is accepted) and `columns`;
+  - documents every column with a non-empty `description` (columns as a list of mappings or a mapping);
+  - has the same grain text as the SQL header (case and whitespace ignored) and the same key set;
+  - lists exactly the columns the model selects (no undocumented column, no stale one);
+  - names only keys that are columns.
+A catalog file without a model (a table the builder writes from Python) is checked on its own.
+
+Usage: catalog_check.py [--root .]   Exit: 0 clean · 1 violation
+"""
+import argparse
+import os
+import re
+import sys
+
+from metrics_guard import CATALOG_DIR, SQL_DIR, _walk, catalog_columns, catalog_table, sql_table
+
+DOCUMENTED_LAYERS = {'core', 'hist', 'link', 'meta'}
+_HEADER = re.compile(r'^\s*--\s*(grain|keys)\s*:\s*(.*?)\s*$', re.I)
+_SCAN = re.compile(r"""
+    (?P<comment>--[^\n]*|/\*.*?\*/)
+  | (?P<string>'(?:[^']|'')*')
+  | (?P<quoted>"(?:[^"]|"")*")
+  | (?P<word>[A-Za-z_][A-Za-z0-9_$]*)
+  | (?P<open>\()
+  | (?P<close>\))
+  | (?P<comma>,)
+  | (?P<other>\S)
+""", re.S | re.X)
+_END_OF_LIST = {'from', 'where', 'group', 'order', 'limit', 'union', 'except', 'intersect', 'qualify',
+                'window', 'having'}
+_SELECT_MODIFIERS = {'distinct', 'all'}
+
+
+def norm(text):
+    return ' '.join(str(text).lower().split())
+
+
+def split_keys(value):
+    if isinstance(value, list):
+        return [str(v).strip() for v in value if str(v).strip()]
+    if isinstance(value, str):
+        return [v.strip() for v in value.split(',') if v.strip()]
+    return []
+
+
+def sql_header(sql):
+    """{'grain': text, 'keys': text} from the leading comment block of a model."""
+    found = {}
+    for line in sql.splitlines():
+        if not line.strip():
+            continue
+        if not line.lstrip().startswith('--'):
+            break
+        m = _HEADER.match(line)
+        if m:
+            found[m.group(1).lower()] = m.group(2)
+    return found
+
+
+def select_columns(sql):
+    """Output column names of the outermost SELECT, or raise ValueError with the reason."""
+    toks = []
+    depth = 0
+    for m in _SCAN.finditer(sql):
+        kind = m.lastgroup
+        if kind == 'comment':
+            continue
+        if kind == 'open':
+            depth += 1
+        elif kind == 'close':
+            depth -= 1
+        toks.append((kind, m.group(), depth if kind != 'close' else depth + 1))
+    start = next((i for i, (k, v, d) in enumerate(toks) if k == 'word' and v.lower() == 'select' and d == 0),
+                 None)
+    if start is None:
+        raise ValueError('no top-level SELECT')
+    items, cur = [], []
+    i = start + 1
+    while i < len(toks) and toks[i][0] == 'word' and toks[i][1].lower() in _SELECT_MODIFIERS and not cur:
+        i += 1
+    for kind, value, d in toks[i:]:
+        if d == 0 and (kind == 'word' and value.lower() in _END_OF_LIST or value == ';'):
+            break
+        if d == 0 and kind == 'comma':
+            items.append(cur)
+            cur = []
+            continue
+        cur.append((kind, value))
+    items.append(cur)
+    names = []
+    for item in items:
+        if not item:
+            raise ValueError('empty select item')
+        text = ' '.join(v for _k, v in item)
+        if item[0][1] == '*' or any(item[j][1] == '*' and item[j - 1][1] == '.' for j in range(1, len(item))):
+            raise ValueError(f'`{text}`: SELECT * is not allowed; list the columns explicitly')
+        if len(item) >= 3 and item[-2][0] == 'word' and item[-2][1].lower() == 'as':
+            names.append(_ident(item[-1]))
+        elif all(k in ('word', 'quoted') or v == '.' for k, v in item) and item[-1][0] in ('word', 'quoted'):
+            names.append(_ident(item[-1]))  # plain or qualified column reference
+        else:
+            raise ValueError(f'`{text}`: an expression needs an `AS name` alias')
+    return names
+
+
+def _ident(tok):
+    kind, value = tok
+    return value[1:-1].replace('""', '"').lower() if kind == 'quoted' else value.lower()
+
+
+def check(root):
+    import yaml
+    problems = []
+    catalog = {}
+    for rel in _walk(root, CATALOG_DIR, ('.yaml', '.yml')):
+        with open(os.path.join(root, rel), encoding='utf-8') as f:
+            try:
+                data = yaml.safe_load(f) or {}
+            except yaml.YAMLError as e:
+                problems.append(f'{rel}: invalid YAML ({e.__class__.__name__})')
+                continue
+        if not isinstance(data, dict):
+            problems.append(f'{rel}: a catalog file must be a mapping')
+            continue
+        table = catalog_table(rel, data)
+        if table in catalog:
+            problems.append(f'{rel}: table {table} is already documented in {catalog[table][0]}')
+            continue
+        catalog[table] = (rel, data)
+
+    for table, (rel, data) in sorted(catalog.items()):
+        for key in ('description', 'grain'):
+            if not str(data.get(key) or '').strip():
+                problems.append(f'{rel}: {table} has no `{key}`')
+        keys = split_keys(data.get('keys', data.get('key')))
+        if not keys:
+            problems.append(f'{rel}: {table} has no `keys`')
+        cols = catalog_columns(data)
+        if not cols:
+            problems.append(f'{rel}: {table} documents no `columns`')
+        names = [n.lower() for n, _ in cols]
+        for dup in sorted({n for n in names if names.count(n) > 1}):
+            problems.append(f'{rel}: column {dup} is documented twice')
+        for name, spec in cols:
+            if not str(spec.get('description') or '').strip():
+                problems.append(f'{rel}: column {table}.{name} has no description')
+        for k in keys:
+            if cols and k.lower() not in names:
+                problems.append(f'{rel}: key `{k}` is not a documented column of {table}')
+
+    for rel in _walk(root, SQL_DIR, ('.sql',)):
+        table = sql_table(rel)
+        with open(os.path.join(root, rel), encoding='utf-8') as f:
+            sql = f.read()
+        header = sql_header(sql)
+        for key in ('grain', 'keys'):
+            if not header.get(key):
+                problems.append(f'{rel}: header comment `-- {key}:` is missing')
+        try:
+            out = select_columns(sql)
+        except ValueError as e:
+            problems.append(f'{rel}: {e}')
+            out = None
+        if out is not None:
+            for dup in sorted({n for n in out if out.count(n) > 1}):
+                problems.append(f'{rel}: column {dup} is selected twice')
+        layer = table.split('.', 1)[0]
+        if table not in catalog:
+            if layer in DOCUMENTED_LAYERS:
+                problems.append(f'{rel}: table {table} is not documented in {CATALOG_DIR}')
+            continue
+        crel, data = catalog[table]
+        if header.get('grain') and data.get('grain') and norm(header['grain']) != norm(data['grain']):
+            problems.append(f'{rel}: grain `{header["grain"]}` differs from {crel} (`{data["grain"]}`)')
+        cat_keys = {k.lower() for k in split_keys(data.get('keys', data.get('key')))}
+        sql_keys = {k.lower() for k in split_keys(header.get('keys', ''))}
+        if header.get('keys') and cat_keys and sql_keys != cat_keys:
+            problems.append(f'{rel}: keys {sorted(sql_keys)} differ from {crel} ({sorted(cat_keys)})')
+        if out is not None:
+            documented = {n.lower() for n, _ in catalog_columns(data)}
+            for name in sorted(set(out) - documented):
+                problems.append(f'{rel}: column {table}.{name} is not documented in {crel}')
+            for name in sorted(documented - set(out)):
+                problems.append(f'{crel}: column {table}.{name} is documented but {rel} does not select it')
+            for k in sorted(sql_keys - set(out)):
+                problems.append(f'{rel}: key `{k}` is not a selected column')
+    return problems
+
+
+def main():
+    ap = argparse.ArgumentParser(description='catalog:check: every table and column is documented')
+    ap.add_argument('--root', default='.')
+    a = ap.parse_args()
+    problems = check(os.path.abspath(a.root))
+    for p in problems:
+        print(f'✗ {p}')
+    if problems:
+        print(f'catalog:check FAIL: {len(problems)} problem(s)')
+        return 1
+    print('catalog:check PASS')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

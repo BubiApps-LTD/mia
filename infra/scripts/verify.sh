@@ -30,8 +30,12 @@ skip() { summary+=("SKIP $1"); }
 # pnpm comes from PATH, else from corepack with the version pinned in panel/package.json.
 if command -v pnpm >/dev/null 2>&1; then PNPM="pnpm"; else PNPM="corepack pnpm"; fi
 export COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+panel_install() {
+  [ ! -f panel/package.json ] || [ -d panel/node_modules ] \
+    || run "panel install" bash -c "cd panel && $PNPM install --frozen-lockfile"
+}
 panel_steps() {
-  [ -d panel/node_modules ] || run "panel install" bash -c "cd panel && $PNPM install --frozen-lockfile"
+  panel_install
   run "panel lint" bash -c "cd panel && $PNPM -s lint"
   run "panel typecheck" bash -c "cd panel && $PNPM -s typecheck"
   run "panel test" bash -c "cd panel && $PNPM -s test"
@@ -47,6 +51,14 @@ case "$mode" in
     echo "$changed" | grep -qE '^\.github/' && run "invariants:check" $G invariants:check
     echo "$changed" | grep -qE '^(warehouse/|infra/scripts/metrics_guard)' && run "metrics:guard" $G metrics:guard
     echo "$changed" | grep -qE '^infra/(scripts|smoke)/' && run "gates:test" $G gates:test
+    echo "$changed" | grep -qE '^(warehouse/|infra/scripts/(catalog_check|metrics_guard))' \
+      && run "catalog:check" $G catalog:check
+    echo "$changed" | grep -qE '^(backend/mia/mcp/(instructions\.md|prompts/)|infra/scripts/instructions_lint)' \
+      && run "instructions:lint" $G instructions:lint
+    echo "$changed" | grep -qE '^(docs/deprecations\.yaml|backend/mia/connectors/|infra/scripts/deprecations_check)' \
+      && run "deprecations:check" $G deprecations:check
+    echo "$changed" | grep -qE '^(backend/(pyproject\.toml|uv\.lock)|panel/(package\.json|pnpm-lock\.yaml)|Dockerfile|docs/architecture/adr/0003-|infra/scripts/deps_check)' \
+      && { panel_install; run "deps:check" $G deps:check; }
     echo "$changed" | grep -qE '^backend/(mia/(actions|mcp)/|mia/connectors/[^/]+/writes\.py|tests/gates/test_writes_guard|pyproject\.toml)' \
       && run "writes:guard" $G writes:guard
     if [ -f backend/pyproject.toml ]; then
@@ -95,6 +107,9 @@ case "$mode" in
     run "blueprint:check" $G blueprint:check
     run "invariants:check" $G invariants:check
     run "gates:test" $G gates:test
+    run "catalog:check" $G catalog:check
+    run "instructions:lint" $G instructions:lint
+    run "deprecations:check" $G deprecations:check
     if [ -f Dockerfile ]; then
       if docker info >/dev/null 2>&1; then run "image:size" $G image:size
       else skip "image:size (docker daemon not reachable)"; fi
@@ -114,6 +129,7 @@ case "$mode" in
     else skip "backend (not present yet)"; fi
     if [ -f panel/package.json ]; then panel_steps
     else skip "panel (not present yet)"; fi
+    run "deps:check" $G deps:check
     ;;
   *) echo "usage: verify.sh task|batch [pytest targets]" >&2; exit 2 ;;
 esac

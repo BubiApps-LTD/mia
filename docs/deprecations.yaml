@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# External API versions in use and their announced shutdowns (R-01, T-08).
+# deprecations:check compares this list with the API_VERSION constants in backend/mia/connectors/<id>/.
+# One entry per (connector, api); a version migration updates the constant and this entry in one PR.
+#
+#   - connector: meta_ads              # connector id (folder name)
+#     api: Marketing API               # the external API the constant pins
+#     version: v24.0                   # value of the API_VERSION constant
+#     owner: maintainer                # who follows this API's changelog
+#     checked: 2026-10-30              # last time the vendor notice was read
+#     shutdown: 2027-05-01             # announced shutdown date, or null
+#     source: https://vendor.example/changelog   # vendor notice for the shutdown date
+#
+# Empty until the first connector with an API_VERSION constant lands.
+apis: []

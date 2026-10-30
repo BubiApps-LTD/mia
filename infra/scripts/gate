@@ -17,6 +17,10 @@ case "$name" in
   lang:check)       exec python3 infra/scripts/lang_check.py "$@" ;;
   spdx:check)       exec python3 infra/scripts/spdx_check.py "$@" ;;
   metrics:guard)    exec python3 infra/scripts/metrics_guard.py "$@" ;;
+  catalog:check)    exec python3 infra/scripts/catalog_check.py "$@" ;;
+  instructions:lint) exec python3 infra/scripts/instructions_lint.py "$@" ;;
+  deprecations:check) exec python3 infra/scripts/deprecations_check.py "$@" ;;
+  deps:check)       exec python3 infra/scripts/deps_check.py "$@" ;;
   writes:guard)     cd backend || exit 1
                     uv run lint-imports --no-logo --no-cache --contract writes-executor-only-from-approval \
                       --contract writes-mcp-no-approval || exit 1

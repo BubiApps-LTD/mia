@@ -7,6 +7,9 @@
   ADR-0017  spdx_check.py (every source file carries the AGPL-3.0-only SPDX identifier)
   S-07  container_check.py (deploy/compose.yaml and Dockerfile keep the runtime locked down)
   D-16  ci_guard.py (self-hosted runners only) + CI triggers are only workflow_dispatch/workflow_call
+  V-02  catalog_check.py (every warehouse table and column documented, grain/keys agree)
+  ADR-0011  instructions_lint.py (no rule tables, thresholds, decisions or formulas in MCP text)
+  R-01/T-08  deprecations_check.py (docs/deprecations.yaml matches the connector API version constants)
 
 Further product gates (writes:guard, sandbox:test…) join this list in P0 as they are built.
 Usage: invariants_check.py [--root .]   Exit: 0 clean · 1 violation
@@ -61,7 +64,13 @@ def main():
                       ('ADR-0017 spdx:check', [sys.executable, os.path.join(HERE, 'spdx_check.py'), '--root', root]),
                       ('S-07 container:check', [sys.executable, os.path.join(HERE, 'container_check.py'),
                                                 '--root', root]),
-                      ('D-16 ci:guard', [sys.executable, os.path.join(HERE, 'ci_guard.py'), '--root', root])):
+                      ('D-16 ci:guard', [sys.executable, os.path.join(HERE, 'ci_guard.py'), '--root', root]),
+                      ('V-02 catalog:check', [sys.executable, os.path.join(HERE, 'catalog_check.py'),
+                                              '--root', root]),
+                      ('ADR-0011 instructions:lint', [sys.executable, os.path.join(HERE, 'instructions_lint.py'),
+                                                      '--root', root]),
+                      ('R-01 deprecations:check', [sys.executable, os.path.join(HERE, 'deprecations_check.py'),
+                                                   '--root', root])):
         rc, out = run(cmd, root)
         print(f"{'PASS' if rc == 0 else 'FAIL'} {name}")
         if rc:
