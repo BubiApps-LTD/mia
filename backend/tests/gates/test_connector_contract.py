@@ -16,13 +16,22 @@ The contract runs against a reference connector and client, and must catch a con
 the first page, one that does not split windows, one that leaks raw errors and a client without an
 allowlist. P1.11/P1.12 create ``mia.connectors.base.make_client`` and ``mia.connectors.registry.CONNECTORS``
 (factories of the ``Connector`` protocol below); from then on every registered connector runs it.
+
+Recorded fixtures (P1.12, ``mia dev record``): every committed fixture under ``tests/fixtures/connectors``
+passes the recorder's leak scan (probe: a planted e-mail, token and credential header are caught), and the
+fake connector's committed fixture is exactly what the recorder writes today and replays to the rows of
+the live fake API (pagination and idempotency through the replay transport).
 """
 
+import copy
 import itertools
+import json
+import os
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import date, timedelta
-from typing import Protocol
+from pathlib import Path
+from typing import Any, Protocol
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -197,6 +206,7 @@ def open_client(allow: frozenset[str], transport: Transport) -> Client:
 
 
 class FakeConnector:
+    id = "fake"
     API_VERSION = "v21.0"
     egress_domains = frozenset({"graph.fake.example"})
     max_window_days = 30
@@ -272,3 +282,79 @@ async def test_contract_fails_on_a_broken_connector(
     connector: Connector, make_client: MakeClient, caught: str
 ) -> None:
     assert caught in await violations(connector, make_client)
+
+
+# --- recorded fixtures (P1.12) ------------------------------------------------------------------------
+
+FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "connectors"
+FAKE_FIXTURE = FIXTURES / "fake" / "2026-01-01_2026-01-10.json"
+FAKE_WINDOW = (date(2026, 1, 1), date(2026, 1, 10))
+FIXED_SALT = b"connector-contract-fake-fixture"  # the committed fixture holds no personal data to protect
+
+
+def committed_fixtures() -> list[Path]:
+    return sorted(p for p in FIXTURES.rglob("*.json") if p.is_file())
+
+
+def test_committed_fixtures_carry_no_secret_or_personal_data() -> None:
+    from mia.connectors.base.recorder import fixture_leaks, load_fixture
+
+    fixtures = committed_fixtures()
+    assert FAKE_FIXTURE in fixtures
+    assert {str(p.relative_to(FIXTURES)): fixture_leaks(load_fixture(p)) for p in fixtures} == {
+        str(p.relative_to(FIXTURES)): [] for p in fixtures
+    }
+
+
+@pytest.mark.parametrize(
+    "plant",
+    [
+        lambda d: d["exchanges"][0]["response"]["json"]["rows"].append({"email": "a.person@mail.example"}),
+        lambda d: d["exchanges"][0]["request"]["headers"].update(
+            {"Authorization": "Bearer abcdefgh12345678"}
+        ),
+        lambda d: d["exchanges"][0]["request"].update(
+            {"url": d["exchanges"][0]["request"]["url"] + "&key=AIzaX1"}
+        ),
+        lambda d: d["exchanges"][0]["response"]["json"].update({"note": "contact ops@vendor.example"}),
+        lambda d: d.update({"redacted": False}),
+    ],
+)
+def test_leak_scan_catches_a_planted_leak(plant: Callable[[dict[str, Any]], None]) -> None:
+    from mia.connectors.base.recorder import fixture_leaks, load_fixture
+
+    planted = copy.deepcopy(load_fixture(FAKE_FIXTURE))
+    plant(planted)
+    assert fixture_leaks(planted) != []
+
+
+async def test_fake_fixture_is_the_recorders_output(tmp_path: Path) -> None:
+    from mia.connectors.base.recorder import record
+
+    out = await record(
+        FakeConnector(),
+        *FAKE_WINDOW,
+        tmp_path / "f.json",
+        transport=FakeApi("graph.fake.example"),
+        salt=FIXED_SALT,
+    )
+    if os.environ.get("MIA_REGENERATE_FIXTURES") == "1":
+        FAKE_FIXTURE.parent.mkdir(parents=True, exist_ok=True)
+        FAKE_FIXTURE.write_text(out.read_text(encoding="utf-8"), encoding="utf-8")
+    assert json.loads(out.read_text(encoding="utf-8")) == json.loads(FAKE_FIXTURE.read_text(encoding="utf-8"))
+
+
+async def test_fake_connector_replays_its_fixture() -> None:
+    from mia.connectors.base import make_client
+    from mia.connectors.base.recorder import ReplayTransport, load_fixture
+
+    live = await FakeConnector().pull(
+        make_client(FakeConnector.egress_domains, FakeApi("graph.fake.example")), *FAKE_WINDOW
+    )
+    replay = ReplayTransport(load_fixture(FAKE_FIXTURE))
+    client = make_client(FakeConnector.egress_domains, replay)
+    first = await FakeConnector().pull(client, *FAKE_WINDOW)
+    assert first == live
+    assert len(live) == 20
+    assert sorted(await FakeConnector().pull(client, *FAKE_WINDOW)) == sorted(first)  # T-02
+    assert sorted(await FirstPageOnly().pull(client, *FAKE_WINDOW)) != sorted(live)  # the probe still fails

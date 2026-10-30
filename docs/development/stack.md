@@ -1,6 +1,6 @@
 # Technology stack and repo structure
 
-> Last updated: 2026-10-30 — P1.11 · Source: blueprint §18.1, §18.2 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-30 — P1.12 · Source: blueprint §18.1, §18.2 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Stack (D-05)
 
@@ -40,13 +40,14 @@ mia/
 │   ├── mia/
 │   │   ├── app.py                 # FastAPI setup, lifespan, mounts
 │   │   ├── config.py
-│   │   ├── cli.py                 # mia init|backup|restore|rotate-key|doctor|demo|rebuild-warehouse|compact
+│   │   ├── cli.py                 # mia init|backup|restore|rotate-key|doctor|demo|rebuild-warehouse|compact|dev record
 │   │   ├── vault/                 # S-01
 │   │   ├── scheduler/
 │   │   ├── lake/                  # Parquet writer, manifest, retention
 │   │   ├── warehouse/             # Model runner, as-of, catalog loader
 │   │   ├── connectors/
-│   │   │   ├── base/              # Contract, http wrapper, rate limit, window splitting
+│   │   │   ├── base/              # Contract, http wrapper, rate limit, window splitting, fixture recorder
+│   │   │   ├── registry.py        # CONNECTORS: every shipped connector (connector:contract, mia dev record)
 │   │   │   ├── revenuecat/ adapty/ superwall/ appstoreconnect/ googleplay/
 │   │   │   ├── ga4/ bigquery_bridge/ googleads/ meta/ appleads/ tiktok/
 │   │   │   ├── admob/ applovin_max/ appsflyer/ adjust/ tenjin/ ecb_fx/
