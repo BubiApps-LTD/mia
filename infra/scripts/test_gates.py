@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-only
 """Regression tests for the project gates (lang_check, blueprint_check, docs_check, invariants_check,
-spdx_check, container_check, image_size) and the verify:smoke harness (infra/smoke/run.sh, fake docker).
+spdx_check, container_check, image_size, metrics_guard) and the verify:smoke harness (infra/smoke/run.sh, fake docker).
 Each gate must catch a deliberate violation and pass the clean case. Run: python3 test_gates.py"""
 import hashlib
 import http.server
@@ -19,6 +19,7 @@ import docs_check  # noqa: E402
 import image_size  # noqa: E402
 import invariants_check  # noqa: E402
 import lang_check  # noqa: E402
+import metrics_guard  # noqa: E402
 import spdx_check  # noqa: E402
 
 TR = '\u015fu \u0131\u015f'  # a Turkish phrase, written with escapes so this file stays English
@@ -66,6 +67,48 @@ def test_spdx(root):
              'infra/scripts/tool', 'infra/scripts/next_task.py', 'panel/package.json', 'docs/a.md']
     missing = spdx_check.check(root, files)
     assert missing == ['backend/b.py', 'panel/src/b.ts', 'infra/scripts/tool'], missing
+
+
+def test_metrics_guard(root):
+    # U-01: a planted `roas` column fails in SQL and catalog; vendor_computed in the catalog is the only
+    # exception; a cross-column ratio fails; unit conversion by a literal passes.
+    write(root, 'warehouse/sql/core/ad_stats.sql',
+          '-- grain: campaign x day (roas is not computed here)\n'
+          'SELECT campaign_id, spend_micros / 1000000 AS spend, installs, \'ltv\' AS label\nFROM raw\n')
+    write(root, 'warehouse/catalog/core.ad_stats.yaml',
+          'table: core.ad_stats\ncolumns:\n  - name: spend\n    description: ROAS inputs only\n')
+    assert metrics_guard.check(root) == []
+    write(root, 'warehouse/sql/core/ad_stats.sql', 'SELECT campaign_id, revenue AS roas FROM raw\n')
+    hits = metrics_guard.check(root)
+    assert len(hits) == 1 and 'ad_stats.sql:1' in hits[0] and '`roas`' in hits[0], hits
+    write(root, 'warehouse/catalog/core.ad_stats.yaml',
+          'table: core.ad_stats\ncolumns:\n  - name: roas\n')
+    hits = metrics_guard.check(root)
+    assert len(hits) == 2 and any('core.ad_stats.roas' in h for h in hits), hits
+    write(root, 'warehouse/catalog/core.ad_stats.yaml',
+          'table: core.ad_stats\ncolumns:\n  - name: roas\n    vendor_computed: true\n')
+    assert metrics_guard.check(root) == []
+    # the exception is per table: the same name in another model still fails
+    write(root, 'warehouse/sql/core/other.sql', 'SELECT "d7_ROAS", churnScore FROM raw\n')
+    hits = metrics_guard.check(root)
+    assert len(hits) == 2 and all('other.sql' in h for h in hits), hits
+    assert metrics_guard.check(root, ['warehouse/sql/core/ad_stats.sql']) == []
+    os.remove(os.path.join(root, 'warehouse/sql/core/other.sql'))
+    for bad in ('SELECT revenue / spend AS x FROM raw', 'SELECT sum(a) // NULLIF(sum(b), 0) AS x FROM raw',
+                'SELECT divide(a, 100) AS x FROM raw', 'SELECT a\n  / (b) AS x FROM raw'):
+        write(root, 'warehouse/sql/core/r.sql', bad + '\n')
+        hits = metrics_guard.check(root)
+        assert len(hits) == 1 and 'ratio' in hits[0], (bad, hits)
+    write(root, 'warehouse/sql/core/r.sql', 'SELECT a / 1e6, b / (100.0), c FROM raw /* a / b */\n')
+    assert metrics_guard.check(root) == []
+    write(root, 'warehouse/sql/core/daily_roas.sql', 'SELECT 1\n')
+    assert any('model name' in h for h in metrics_guard.check(root))
+    os.remove(os.path.join(root, 'warehouse/sql/core/daily_roas.sql'))
+    write(root, 'warehouse/catalog/meta.sources.yaml',
+          'table: meta.sources\ncolumns:\n  retention_days: {}\n  forecasts: {}\n'
+          'join_recipes:\n  - formula: revenue / spend\n')
+    hits = metrics_guard.check(root)
+    assert len(hits) == 2 and any('forecasts' in h for h in hits) and any('formula' in h for h in hits), hits
 
 
 def test_blueprint(root):
@@ -240,7 +283,8 @@ def test_smoke(root):
 
 
 def main():
-    for test in (test_lang, test_lang_panel_ui, test_spdx, test_blueprint, test_links, test_commands, test_triggers,
+    for test in (test_lang, test_lang_panel_ui, test_spdx, test_metrics_guard, test_blueprint, test_links,
+                 test_commands, test_triggers,
                  test_container, test_image_size, test_smoke):
         with tempfile.TemporaryDirectory() as root:
             test(root)
