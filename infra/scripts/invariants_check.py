@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-only
 """invariants:check: repository-wide scans for invariants that can be enforced without the app.
 
   U-07  lang_check.py (no Turkish text outside the exempt paths)
+  ADR-0017  spdx_check.py (every source file carries the AGPL-3.0-only SPDX identifier)
   D-16  ci_guard.py (self-hosted runners only) + CI triggers are only workflow_dispatch/workflow_call
 
 Product gates (metrics:guard, writes:guard, sandbox:test…) join this list in P0 as they are built.
@@ -52,6 +54,7 @@ def main():
     root = os.path.abspath(a.root)
     fail = 0
     for name, cmd in (('U-07 lang:check', [sys.executable, os.path.join(HERE, 'lang_check.py'), '--root', root]),
+                      ('ADR-0017 spdx:check', [sys.executable, os.path.join(HERE, 'spdx_check.py'), '--root', root]),
                       ('D-16 ci:guard', [sys.executable, os.path.join(HERE, 'ci_guard.py'), '--root', root])):
         rc, out = run(cmd, root)
         print(f"{'PASS' if rc == 0 else 'FAIL'} {name}")

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
 export function HomePage() {
   return (
     <section className="space-y-2">

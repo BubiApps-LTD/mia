@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-only
 """blueprint:check: the frozen blueprint and its Turkish provenance draft are byte-identical to the
 SHA-256 values recorded in docs/blueprint/README.md. Changing either needs an ADR, not an edit.
 

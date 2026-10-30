@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
 import { defineConfig, devices } from "@playwright/test";
 
 // E2E skeleton. Browsers are not installed by default; run `pnpm exec playwright install chromium`

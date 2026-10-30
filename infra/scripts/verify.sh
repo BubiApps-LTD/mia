@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-only
 # K1 (task) and K2 (batch). Output: a summary plus the tail of failed steps only.
 # Components that do not exist yet are skipped with a SKIP line; later phases add their steps here
 # (backend: ruff/mypy/pytest, panel: eslint/tsc/vitest, product gates) — see docs/development/verification.md.
@@ -40,6 +41,7 @@ case "$mode" in
   task)
     changed=$( { git diff --name-only HEAD; git ls-files --others --exclude-standard; } | sort -u)
     run "lang:check" $G lang:check $changed
+    run "spdx:check" $G spdx:check $changed
     echo "$changed" | grep -qE '\.md$' && run "docs:check" $G docs:check
     echo "$changed" | grep -qE '^docs/blueprint/' && run "blueprint:check" $G blueprint:check
     echo "$changed" | grep -qE '^\.github/' && run "invariants:check" $G invariants:check

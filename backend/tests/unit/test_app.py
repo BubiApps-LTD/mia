@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """Acceptance test for P0.02: the app factory serves /healthz."""
 
 import httpx

@@ -1,6 +1,6 @@
 # Scenario registry and gates
 
-> Last updated: 2026-10-30 — P0.01 · Source: blueprint §19.2, §19.3 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-30 — P0.04 · Source: blueprint §19.2, §19.3 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Scenario registry
 
@@ -43,7 +43,8 @@ When each gate is created, it is proven **once** that it turns red on a delibera
 | `instructions:lint` | Forbidden patterns in `instructions.md` and prompts (threshold numbers, "turn off/scale" decisions, formulas) |
 | `repo:test` | S-04 path escape, rejected files |
 | `isolation:test` | U-09: a project-scoped query does not return another project's rows (two projects in the fixture, a shared account connection); escape attempts through catalog-qualified names, system views and table functions are rejected; a `query_id` cannot be opened with another token/project; no leaks in sample rows, meta, sources or error messages; a proposal on another project's entity is rejected; a project-restricted token cannot request the portfolio; after reassignment, historical rows move to the new project |
-| `lang:check` | U-07 |
+| `lang:check` | U-07; panel UI files reject every accented Latin letter (P0.04) |
+| `spdx:check` | ADR-0017: AGPL-3.0-only SPDX identifier in every source file (P0.04) |
 | `image:size` | < 400 MB |
 | `deps:check` | Lock files, the DuckDB version in the ADR, license compatibility (no dependency incompatible with AGPL) |
 | `docs:check`, `blueprint:check`, `invariants:check` | blueprint-system standard gates |

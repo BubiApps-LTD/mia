@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Regression tests for the project gates (lang_check, blueprint_check, docs_check, invariants_check).
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Regression tests for the project gates (lang_check, blueprint_check, docs_check, invariants_check,
+spdx_check).
 Each gate must catch a deliberate violation and pass the clean case. Run: python3 test_gates.py"""
 import hashlib
 import os
@@ -11,8 +13,11 @@ import blueprint_check  # noqa: E402
 import docs_check  # noqa: E402
 import invariants_check  # noqa: E402
 import lang_check  # noqa: E402
+import spdx_check  # noqa: E402
 
 TR = '\u015fu \u0131\u015f'  # a Turkish phrase, written with escapes so this file stays English
+TR_PLAIN = 'G\u00f6nder \u00e7\u00fcnk\u00fc'  # Turkish without the four Turkish-only letters
+SPDX = '// SPDX-License-Identifier: AGPL-3.0-only\n'
 
 
 def write(root, rel, text):
@@ -28,6 +33,33 @@ def test_lang(root):
     write(root, 'TODO.md', f'{TR}\n')
     hits = lang_check.scan(root, ['docs/a.md', 'docs/b.md', 'TODO.md'])
     assert [h[0] for h in hits] == ['docs/a.md'], hits
+
+
+def test_lang_panel_ui(root):
+    # Panel UI strings may not carry any accented letter; elsewhere only Turkish-only letters fail.
+    write(root, 'panel/src/routes/x.tsx', f'export const X = () => <p>{TR_PLAIN}</p>;\n')
+    write(root, 'panel/src/ok.tsx', 'export const Ok = () => <p>Send \u2014 \u00d7 2</p>;\n')
+    write(root, 'panel/index.html', f'<title>{TR_PLAIN}</title>\n')
+    write(root, 'docs/name.md', f'{TR_PLAIN}\n')
+    files = ['panel/src/routes/x.tsx', 'panel/src/ok.tsx', 'panel/index.html', 'docs/name.md']
+    hits = lang_check.scan(root, files)
+    assert sorted(h[0] for h in hits) == ['panel/index.html', 'panel/src/routes/x.tsx'], hits
+
+
+def test_spdx(root):
+    write(root, 'backend/a.py', '# SPDX-License-Identifier: AGPL-3.0-only\n"""Doc."""\n')
+    write(root, 'backend/b.py', '"""No header."""\n')
+    write(root, 'panel/src/a.tsx', SPDX + 'export {};\n')
+    write(root, 'panel/src/b.ts', 'export {};\n' * 6 + SPDX)  # header too late
+    write(root, 'panel/src/c.css', '/* SPDX-License-Identifier: AGPL-3.0-only */\n')
+    write(root, 'infra/scripts/tool', '#!/usr/bin/env bash\necho hi\n')  # shebang, no extension
+    write(root, 'infra/scripts/next_task.py', 'vendored\n')  # exempt
+    write(root, 'panel/package.json', '{}\n')  # not a source file
+    write(root, 'docs/a.md', '# A\n')
+    files = ['backend/a.py', 'backend/b.py', 'panel/src/a.tsx', 'panel/src/b.ts', 'panel/src/c.css',
+             'infra/scripts/tool', 'infra/scripts/next_task.py', 'panel/package.json', 'docs/a.md']
+    missing = spdx_check.check(root, files)
+    assert missing == ['backend/b.py', 'panel/src/b.ts', 'infra/scripts/tool'], missing
 
 
 def test_blueprint(root):
@@ -62,7 +94,7 @@ def test_triggers(root):
 
 
 def main():
-    for test in (test_lang, test_blueprint, test_links, test_commands, test_triggers):
+    for test in (test_lang, test_lang_panel_ui, test_spdx, test_blueprint, test_links, test_commands, test_triggers):
         with tempfile.TemporaryDirectory() as root:
             test(root)
     print('gate tests passed')
