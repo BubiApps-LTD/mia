@@ -11,7 +11,7 @@ NOT_STARTED · IN_PROGRESS (at least one task done) · BLOCKED (only manual task
 ## Status summary
 | Phase | Status | Theme | Next open task |
 |---|---|---|---|
-| P0 | IN_PROGRESS | Foundation, gates and desk spikes | P0.09 |
+| P0 | BLOCKED | Foundation, gates and desk spikes | P0.13 (⏸M03) |
 | P1 | NOT_STARTED | Core platform | P1.01 |
 | P2 | NOT_STARTED | Panel shell and setup wizard | P2.01 |
 | P3 | NOT_STARTED | MCP core | P3.01 |
@@ -30,7 +30,7 @@ NOT_STARTED · IN_PROGRESS (at least one task done) · BLOCKED (only manual task
 
 ## P0 — Foundation, gates and desk spikes
 
-- **Durum:** IN_PROGRESS
+- **Durum:** BLOCKED
 - **Bağımlılık:** —
 - **Amaç:** Repo skeleton, toolchain, machine gates, the demo identity seed and the desk spikes, so that every later phase is built against enforced rules.
 
