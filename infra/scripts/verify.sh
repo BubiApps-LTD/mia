@@ -34,8 +34,13 @@ case "$mode" in
     echo "$changed" | grep -qE '^docs/blueprint/' && run "blueprint:check" $G blueprint:check
     echo "$changed" | grep -qE '^\.github/' && run "invariants:check" $G invariants:check
     echo "$changed" | grep -qE '^infra/scripts/' && run "gates:test" $G gates:test
+    if [ -f backend/pyproject.toml ] && echo "$changed" | grep -qE '^backend/'; then
+      run "ruff" bash -c "cd backend && uv run ruff check . && uv run ruff format --check ."
+      run "mypy" bash -c "cd backend && uv run mypy"
+      run "import-linter" bash -c "cd backend && uv run lint-imports"
+    fi
     if [ $# -gt 0 ]; then
-      if [ -f backend/pyproject.toml ]; then run "pytest $*" bash -c "cd backend && uv run pytest -q $*"
+      if [ -f backend/pyproject.toml ]; then run "pytest $*" bash -c "cd backend && uv run pytest -q ${*#backend/}"
       else skip "pytest $* (backend/ not present yet)"; fi
     fi
     ;;
@@ -46,7 +51,8 @@ case "$mode" in
     run "gates:test" $G gates:test
     if [ -f backend/pyproject.toml ]; then
       run "ruff" bash -c "cd backend && uv run ruff check . && uv run ruff format --check ."
-      run "mypy" bash -c "cd backend && uv run mypy mia"
+      run "mypy" bash -c "cd backend && uv run mypy"
+      run "import-linter" bash -c "cd backend && uv run lint-imports"
       run "pytest" bash -c "cd backend && uv run pytest -q"
     else skip "backend (not present yet)"; fi
     if [ -f panel/package.json ]; then

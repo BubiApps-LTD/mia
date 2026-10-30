@@ -1,6 +1,6 @@
 # Technology stack and repo structure
 
-> Last updated: 2026-10-30 — P0.01 · Source: blueprint §18.1, §18.2 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-30 — P0.02 · Source: blueprint §18.1, §18.2 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Stack (D-05)
 
@@ -20,6 +20,10 @@
 | Lint and format | ruff, mypy (strict), import-linter (T-07); eslint, prettier, tsc | |
 | Packaging | Multi-stage Dockerfile (panel build → Python wheel → distroless-like runtime image); buildx multi-arch | < 400 MB |
 | Documentation site | Astro Starlight (getmia.dev) | Static; `site/` in the repo |
+
+## Backend toolchain
+
+`backend/pyproject.toml` pins Python 3.13 (`.python-version`) and holds every tool's config; `uv.lock` is committed. `cd backend && uv sync` installs the app and the `dev` group. Configured there: ruff (lint + format), mypy `strict` over `mia` and `tests`, pytest with `asyncio_mode = "auto"` and hypothesis, and import-linter contracts (`lint-imports`; T-07 forbids `httpx`/`requests`/`urllib3`/`aiohttp` in `mia` until P1.11 opens `connectors/base`). `mia.app.create_app()` is the FastAPI factory; `/healthz` returns `{"status": "ok"}`. `gate verify:task` and `gate verify:batch` run the set ([commands](commands.md)).
 
 ## Repo structure
 

@@ -1,14 +1,14 @@
 # Commands
 
-> Last updated: 2026-10-30 — P0.01
+> Last updated: 2026-10-30 — P0.02
 
 Every workflow command and gate runs through one entry point: `infra/scripts/gate <command> [args]`. The names are fixed; `AGENTS.md`, `/faz` and CI call exactly these. `docs:check` fails when this table and `infra/scripts/gate` disagree.
 
 | Command | Layer | What it does |
 |---|---|---|
 | `next` | — | `next_task.py`: next ready task with its phase's acceptance and verification blocks; `--list`, `--summary`, `--phase P3`, `--only P3.04`, `--json`, `--check-budget` |
-| `verify:task` | K1 | `lang:check` on changed files, `docs:check` if Markdown changed, `blueprint:check` if `docs/blueprint/` changed, `invariants:check` if `.github/` changed, `gates:test` if `infra/scripts/` changed, plus the given pytest targets |
-| `verify:batch` | K2 | `docs:check`, `blueprint:check`, `invariants:check`, `gates:test`, then backend (ruff, mypy, pytest) and panel (lint, typecheck, test) once they exist |
+| `verify:task` | K1 | `lang:check` on changed files, `docs:check` if Markdown changed, `blueprint:check` if `docs/blueprint/` changed, `invariants:check` if `.github/` changed, `gates:test` if `infra/scripts/` changed, backend ruff + mypy + import-linter if `backend/` changed, plus the given pytest targets (paths may start with `backend/`) |
+| `verify:batch` | K2 | `docs:check`, `blueprint:check`, `invariants:check`, `gates:test`, then backend (ruff, mypy, import-linter, pytest) and panel (lint, typecheck, test) once they exist |
 | `verify:smoke` | K2 | Phase-end run test (`infra/smoke/run.sh`, from P0.06); `NOT RUN` until the app exists |
 | `docs:check` | K1/K2 | Links, blueprint map, ADR index, this table, doc stamps, root budgets (`doc_budget.py`), `TODO.md` budget |
 | `blueprint:check` | K2 | Frozen blueprint and Turkish draft match the SHA-256 pins in `docs/blueprint/README.md` |
