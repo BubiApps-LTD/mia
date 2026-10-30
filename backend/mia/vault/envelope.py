@@ -97,6 +97,11 @@ def _wrap_aad(record_id: str, key_id: str) -> bytes:
     return _WRAP_AAD + key_id.encode() + b"\0" + record_id.encode()
 
 
+def wrap_data_key(record_id: str, data_key: bytes, master: MasterKey) -> bytes:
+    """``nonce || AES-GCM(master key, data key)`` bound to ``record_id`` and the master ``key_id``."""
+    return _seal(master.material(), data_key, _wrap_aad(record_id, master.key_id))
+
+
 def seal(record_id: str, value: Secret, master: MasterKey) -> SealedRecord:
     """Encrypt ``value`` under a new data key wrapped by ``master``."""
     if not record_id:
@@ -105,7 +110,7 @@ def seal(record_id: str, value: Secret, master: MasterKey) -> SealedRecord:
     return SealedRecord(
         record_id=record_id,
         key_id=master.key_id,
-        wrapped_key=_seal(master.material(), data_key, _wrap_aad(record_id, master.key_id)),
+        wrapped_key=wrap_data_key(record_id, data_key, master),
         ciphertext=_seal(data_key, value.reveal().encode(), _value_aad(record_id)),
     )
 

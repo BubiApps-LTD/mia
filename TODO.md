@@ -72,7 +72,7 @@ infra/scripts/gate next --check-budget
 
 ### Tasks
 - [x] **P1.01 — Vault (S-01).** Envelope encryption: per-record data key, AES-256-GCM, wrapped by the master key with `key_id`; master key file `0400`, generated on first start; secrets never logged. `secrets:test` covers redaction. Kritik yol.
-- [ ] ⛓P1.01 **P1.02 — mia rotate-key.** Re-wrap every data key with a new master key; optionally keep the old key for old backups; test that rotated secrets decrypt and old ones do not with a wrong key. Kritik yol.
+- [x] ⛓P1.01 **P1.02 — mia rotate-key.** Re-wrap every data key with a new master key; optionally keep the old key for old backups; test that rotated secrets decrypt and old ones do not with a wrong key. Kritik yol.
 - [ ] **P1.03 — State schema and migrations.** `state.sqlite` (WAL) with SQLAlchemy Core + Alembic, forward-only; `migrations:test` upgrades a fixture of the previous version. Kritik yol.
 - [ ] **P1.04 — Lake writer.** Arrow → Parquet (ZSTD), hive layout of [overview](docs/architecture/overview.md#directory-layout-data-volume), tmp → rename, pull manifest, one file per pull, no file for unchanged content (V-01, V-08). Kritik yol.
 - [ ] ⛓P1.04 **P1.05 — Replacement rules (V-02).** `append` / `keyed_upsert` / `replace_scope` by source revision, explicit empty scope, truncated pagination never published, `retracted_at` in hist; `replacement:test` real. Kritik yol.

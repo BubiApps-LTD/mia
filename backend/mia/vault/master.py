@@ -32,6 +32,8 @@ log = logging.getLogger("mia.vault")
 KEY_BYTES: Final = 32
 DEFAULT_MASTER_KEY_PATH: Final = Path("/run/secrets/mia_master_key")
 MASTER_KEY_ENV: Final = "MIA_MASTER_KEY"
+# Overrides the master key file location (default: the Docker secret); full app settings arrive in P1.14.
+MASTER_KEY_PATH_ENV: Final = "MIA_MASTER_KEY_PATH"
 FILE_MODE: Final = 0o400
 
 
@@ -94,7 +96,13 @@ class LoadedMasterKey:
         return self.source is MasterKeySource.GENERATED
 
 
-def _read_file(path: Path) -> MasterKey:
+def master_key_path(environ: Mapping[str, str] | None = None) -> Path:
+    """The configured key file: ``MIA_MASTER_KEY_PATH`` or the Docker secret default."""
+    env = os.environ if environ is None else environ
+    return Path(env.get(MASTER_KEY_PATH_ENV) or DEFAULT_MASTER_KEY_PATH)
+
+
+def read_key_file(path: Path) -> MasterKey:
     try:
         mode = path.stat().st_mode
         data = path.read_bytes()
@@ -109,8 +117,8 @@ def _read_file(path: Path) -> MasterKey:
     return MasterKey(data)
 
 
-def _write_new(path: Path) -> MasterKey:
-    key = MasterKey.generate()
+def write_key_file(path: Path, key: MasterKey) -> None:
+    """Create ``path`` holding ``key`` with mode 0400; an existing file or symlink is never overwritten."""
     try:
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, FILE_MODE)
@@ -122,6 +130,11 @@ def _write_new(path: Path) -> MasterKey:
     finally:
         os.close(fd)
     os.chmod(path, FILE_MODE)  # the umask may have narrowed it further; make it exact
+
+
+def _write_new(path: Path) -> MasterKey:
+    key = MasterKey.generate()
+    write_key_file(path, key)
     return key
 
 
@@ -150,7 +163,7 @@ def load_master_key(
     if path.exists() or path.is_symlink():
         if env_value:
             log.warning("%s is set but ignored: the master key file %s exists", MASTER_KEY_ENV, path)
-        return LoadedMasterKey(_read_file(path), MasterKeySource.FILE, path)
+        return LoadedMasterKey(read_key_file(path), MasterKeySource.FILE, path)
     if env_value:
         key = _from_environment(env_value)
         log.warning(

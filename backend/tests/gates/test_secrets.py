@@ -9,8 +9,8 @@ stdout/stderr, or on the MCP surface. The scanner is proven to catch planted lea
 the gate (history plus working tree) runs in ``infra/scripts/gitleaks_scan.py``; its planted-secret probe
 is here too. P1.01 vault cases: a stored canary round-trips but never appears in a sealed record, a
 repr or an error; once the vault has seen a value, no log record (message, arguments, traceback, any
-encoding) carries it; a master key from the environment is redacted even when malformed. P3 adds MCP
-responses.
+encoding) carries it; a master key from the environment is redacted even when malformed. P1.02:
+``mia rotate-key`` prints and logs neither a value nor key material. P3 adds MCP responses.
 """
 
 import base64
@@ -31,6 +31,7 @@ from fastapi import FastAPI
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 
+from mia import cli
 from mia.app import create_app
 from mia.mcp.tools import tool_names
 from mia.vault import (
@@ -294,3 +295,32 @@ def test_master_key_file_is_never_logged(
     texts = [*_record_texts(caplog), repr(loaded), str(loaded.key)]
     assert raw.hex() not in "".join(texts)
     assert base64.b64encode(raw).decode() not in "".join(texts)
+
+
+# --- rotation (P1.02) -------------------------------------------------------------------------------
+
+
+def test_rotate_key_never_shows_a_value_or_key_material(
+    canaries: list[str],
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    path = tmp_path / "secrets" / "mia_master_key"
+    old = load_master_key(path, environ={}).key
+    store = MemoryRecordStore()
+    vault = Vault(old, store)
+    for i, value in enumerate(canaries):
+        vault.put(f"conn-{i}/token", value)
+    capfd.readouterr()
+    assert cli.main(["rotate-key", "--key-file", str(path), "--keep-old-key"], store=store) == 0
+    new_raw = path.read_bytes()
+    texts = [*_record_texts(caplog), *capfd.readouterr()]
+    sealed = [r for rid in store.record_ids() if (r := store.load(rid)) is not None]
+    texts += [r.wrapped_key.hex() + r.ciphertext.hex() for r in sealed]
+    assert leaks(texts, canaries) == []
+    for raw in (old.material(), new_raw):
+        assert leaks(texts, [raw.hex()]) == []
+        assert not any(form in "\n".join(texts) for form in _b64_forms(raw))
+    assert [Vault(MasterKey(new_raw), store).get(f"conn-{i}/token").reveal() for i in range(3)] == canaries
