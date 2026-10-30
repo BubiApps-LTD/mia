@@ -1,6 +1,6 @@
 # Connector framework
 
-> Last updated: 2026-10-30 — P0.01 · Source: blueprint §9.1, §9.2, §9.3, §9.4 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-30 — P1.10 · Source: blueprint §9.1, §9.2, §9.3, §9.4 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Contract
 
@@ -45,6 +45,16 @@ Each connector lives under `mia/connectors/<id>/` and declares the following (Py
 5. When all chunks of the stream are done, the warehouse builder runs the related models incrementally.
 6. Backfill proceeds backward from the newest day, at low priority. This way a new user sees current data in the first hour.
 7. **Gap scan:** Daily, `meta.coverage` is compared with the expected days; missing days are re-queued (V-06).
+
+## Scheduler
+
+Implementation: `backend/mia/scheduler/` (P1.10; ADR-0004). The queue is the `jobs` table in `state.sqlite`; the loop runs in the writer process.
+
+- **Priorities** (lower runs first): manual `sync_request` 0 · scheduled pull 10 · gap fill 20 · daily gap scan 30 · backfill 40. Within a priority the newest window runs first.
+- **Per-source buckets:** each source has a token bucket on job starts plus a concurrency limit (default: 1 start per minute, 1 running job), so one source never starves the others. A `RetryLater` from a handler (rate limit, report not yet published) re-queues the job after the wait without using an attempt and blocks new starts for that source for the same time. Request-level rate limits inside a job belong to `connectors/base`.
+- **Backfill:** split into `max_window` chunks and queued at the lowest priority, newest chunk first.
+- **Retries:** any other error is transient: exponential backoff from 30 s plus jitter, failed after 5 attempts. `StopJob` (credential error, missing permission) fails at once. The stored error text passes the vault redactor (S-01). Jobs left `running` by a crash go back to the queue at startup (T-02 makes the re-run safe).
+- **Daily gap scan (V-06):** compares the covered days of every stream with the expected days (`expected_from` or the oldest covered day, up to today minus the publication lag). A missing day still inside the source's `retention_window` is recorded as an `open` gap and re-queued as a gap-fill job; one older than the window becomes a `permanent` gap, which never reopens. Covered days close their open gaps. The records live in the `gaps` table of `state.sqlite` and are what `meta.gaps` publishes.
 
 ## Errors and retries
 

@@ -119,7 +119,8 @@ def violations(upgrade: Upgrade, previous_fixture: str) -> list[str]:
     upgrade(fresh)
     old = sqlite3.connect(":memory:")
     old.executescript(previous_fixture)
-    columns = columns_of(old)
+    # The migration tool's own revision row is expected to change; every other row must survive.
+    columns = {t: c for t, c in columns_of(old).items() if t != "alembic_version"}
     before = snapshot(old, columns)
     if not any(before.values()):
         found.append("fixture has no data")

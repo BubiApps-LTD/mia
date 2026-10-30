@@ -1,6 +1,6 @@
 # Storage, layers and retention
 
-> Last updated: 2026-10-30 — P1.03 · Source: blueprint §8.1, §8.2, §8.9 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-30 — P1.10 · Source: blueprint §8.1, §8.2, §8.9 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Why DuckDB + Parquet + SQLite (D-03)
 
@@ -36,7 +36,7 @@
 - `<data dir>/state.sqlite` (`$MIA_DATA_DIR`, `/data` in the image), created `0600`; SQLite in WAL mode with `synchronous = NORMAL`, foreign keys on and a 5 s busy timeout. Code queries it through SQLAlchemy Core (`backend/mia/state/schema.py`).
 - Schema changes are Alembic revisions in `backend/migrations/versions` (shipped in the wheel as `mia/_migrations`), forward-only (T-05): `downgrade` only raises. Each revision runs in one transaction with its `alembic_version` update, so a failed or interrupted upgrade leaves the previous revision intact and the next start resumes.
 - The app upgrades the database to the head revision on startup, before serving; `mia` CLI commands that open it do the same. A database written by a newer version (unknown revision) stops startup instead of being downgraded.
-- Tables at revision `0001`: `settings` (key, JSON value, `updated_at`) and `vault_records` (sealed credentials, [secrets](../security/secrets.md)). The job queue, generation pointer, proposals and audit log arrive as new revisions with their tasks.
+- Tables at revision `0001`: `settings` (key, JSON value, `updated_at`) and `vault_records` (sealed credentials, [secrets](../security/secrets.md)). Revision `0002` (P1.10) adds the scheduler's `jobs` (queue; one active job per dedupe key), `stream_schedule` (`next_due` per stream) and `gaps` (the records behind `meta.gaps`), see [connector framework](../connectors/framework.md#scheduler). The generation pointer, proposals and audit log arrive as new revisions with their tasks.
 - `migrations:test` upgrades the previous release's fixture ([gates](../development/gates.md)).
 
 ## Retention and size

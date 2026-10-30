@@ -1,6 +1,6 @@
 # `meta` layer
 
-> Last updated: 2026-10-30 — P0.01 · Source: blueprint §8.8 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-30 — P1.10 · Source: blueprint §8.8 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 | Table | Contents |
 |---|---|
@@ -9,7 +9,7 @@
 | `meta.sources` | Connected sources, accounts, status (including token expiry) |
 | `meta.streams` | Stream: cursor, last success, restatement window, history depth, backfill progress, schedule |
 | `meta.pulls` | Each pull: window, row count, duration, error, warnings, API version |
-| `meta.gaps` | Permanent or temporary gaps (source, stream, date, reason) |
+| `meta.gaps` | Permanent or temporary gaps (source, stream, date, reason); written by the scheduler's daily gap scan into `state.sqlite` `gaps` ([scheduler](../connectors/framework.md#scheduler)) |
 | `meta.caveats` | Known limits per source (in natural language, in English): thresholding, latency, restatement |
 | `meta.coverage` | Source × app × date range: which data exists for which day (plain counts; not a business metric) |
 | `meta.capabilities` | Source × platform × question type: `user_level_join`, `aggregate_only`, `campaign_cohort_ad_revenue`, `ios_user_level_attribution`… → `available` / `restricted` / `observed` / `vendor_modeled` / `unavailable`, effective date, evidence link. Filled automatically from the user's connections and plan detection. |

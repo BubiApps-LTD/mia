@@ -2,7 +2,7 @@
 
 """Application state in ``<data dir>/state.sqlite`` (SQLite in WAL mode, SQLAlchemy Core, Alembic).
 
-Holds settings and the credential vault records; later tasks add the job queue, the generation pointer,
+Holds settings, the credential vault records and the scheduler queue; later tasks add the generation pointer,
 proposals and the audit log as new forward-only revisions under ``backend/migrations/versions`` (T-05).
 The state database is never attached to DuckDB or reachable from agent SQL (S-02).
 """
