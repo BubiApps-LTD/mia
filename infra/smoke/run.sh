@@ -20,7 +20,9 @@ fi
 project="mia-smoke-$(printf '%s' "$root" | sha256sum | cut -c1-12)"
 tmp=$(mktemp -d)
 head -c 32 /dev/urandom >"$tmp/mia_master_key"
-chmod 0400 "$tmp/mia_master_key"
+# The app reads the key on startup as uid 10001; a compose file secret keeps the host owner, so this
+# throwaway key is world-readable (the loader warns). A real install chowns a 0400 key to 10001.
+chmod 0444 "$tmp/mia_master_key"
 export MIA_IMAGE=${MIA_IMAGE:-mia:dev} MIA_MASTER_KEY_FILE="$tmp/mia_master_key"
 
 dc() { docker compose -p "$project" -f deploy/compose.yaml -f infra/smoke/compose.smoke.yaml "$@"; }
