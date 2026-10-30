@@ -30,6 +30,22 @@ case "$name" in
                     exec uv run pytest -q tests/gates/test_egress.py "$@" ;;
   ssrf:test)        cd backend || exit 1
                     exec uv run pytest -q tests/gates/test_ssrf.py "$@" ;;
+  replacement:test) cd backend || exit 1
+                    exec uv run pytest -q tests/gates/test_replacement.py "$@" ;;
+  erasure:test)     cd backend || exit 1
+                    exec uv run pytest -q tests/gates/test_erasure.py "$@" ;;
+  writes:recovery)  cd backend || exit 1
+                    exec uv run pytest -q tests/gates/test_writes_recovery.py "$@" ;;
+  mcp:budget)       cd backend || exit 1
+                    exec uv run pytest -q tests/gates/test_mcp_budget.py "$@" ;;
+  isolation:test)   cd backend || exit 1
+                    exec uv run pytest -q tests/gates/test_isolation.py "$@" ;;
+  connector:contract) cd backend || exit 1
+                    exec uv run pytest -q tests/gates/test_connector_contract.py "$@" ;;
+  warehouse:rebuild) cd backend || exit 1
+                    exec uv run pytest -q tests/gates/test_warehouse_rebuild.py "$@" ;;
+  migrations:test)  cd backend || exit 1
+                    exec uv run pytest -q tests/gates/test_migrations.py "$@" ;;
   ci:guard)         exec python3 infra/scripts/ci_guard.py "$@" ;;
   container:check)  exec python3 infra/scripts/container_check.py "$@" ;;
   image:size)       exec python3 infra/scripts/image_size.py "$@" ;;

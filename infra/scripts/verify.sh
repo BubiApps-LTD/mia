@@ -57,6 +57,22 @@ case "$mode" in
         && run "secrets:test" $G secrets:test
       echo "$changed" | grep -qE '^backend/(mia/(net|oauth|connectors/base)/|tests/gates/test_ssrf)' \
         && run "ssrf:test" $G ssrf:test
+      # P0.10 data and write suites: each on its own area, its suite or the shared _real.py hook.
+      R='tests/gates/_real'
+      echo "$changed" | grep -qE "^backend/(mia/lake/|$R|tests/gates/test_replacement)" \
+        && run "replacement:test" $G replacement:test
+      echo "$changed" | grep -qE "^backend/(mia/lake/|$R|tests/gates/test_erasure)" && run "erasure:test" $G erasure:test
+      echo "$changed" | grep -qE "^backend/(mia/actions/|mia/connectors/[^/]+/writes\.py|$R|tests/gates/test_writes_recovery)" \
+        && run "writes:recovery" $G writes:recovery
+      echo "$changed" | grep -qE "^backend/(mia/mcp/|$R|tests/gates/test_mcp_budget)" && run "mcp:budget" $G mcp:budget
+      echo "$changed" | grep -qE "^backend/(mia/(mcp|actions)/|$R|tests/gates/test_isolation)" \
+        && run "isolation:test" $G isolation:test
+      echo "$changed" | grep -qE "^backend/(mia/connectors/|$R|tests/gates/test_connector_contract)" \
+        && run "connector:contract" $G connector:contract
+      echo "$changed" | grep -qE "^(warehouse/|backend/(mia/warehouse/|$R|tests/gates/test_warehouse_rebuild))" \
+        && run "warehouse:rebuild" $G warehouse:rebuild
+      echo "$changed" | grep -qE "^backend/(migrations/|mia/state/|$R|tests/gates/test_migrations)" \
+        && run "migrations:test" $G migrations:test
     fi
     if echo "$changed" | grep -qE '^(Dockerfile|\.dockerignore|deploy/)'; then
       run "container:check" $G container:check
@@ -92,6 +108,8 @@ case "$mode" in
       run "secrets:test" $G secrets:test
       run "egress:test" $G egress:test
       run "ssrf:test" $G ssrf:test
+      for g in replacement:test erasure:test writes:recovery mcp:budget isolation:test connector:contract \
+        warehouse:rebuild migrations:test; do run "$g" $G "$g"; done
       run "pytest" bash -c "cd backend && uv run pytest -q"
     else skip "backend (not present yet)"; fi
     if [ -f panel/package.json ]; then panel_steps

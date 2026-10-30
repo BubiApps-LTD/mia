@@ -1,0 +1,144 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+
+"""mcp:budget (U-03, docs/mcp/sandbox.md): acceptance test for P0.10.
+
+A query result rendered for an agent fits the token budget (about 8,000 tokens by default, at most about
+20,000 even when more is asked for); the rest is paged with a ``query_id`` and a "filter or aggregate in
+SQL" warning; the short provenance form is at the start of the response, so truncation never drops it;
+a small result is returned whole.
+
+Tokens are counted conservatively as one token per three UTF-8 bytes (no tokenizer dependency).
+
+The checks run against a reference renderer and must catch a renderer without a budget and a renderer
+that puts provenance last. P3.06 creates ``mia.mcp.budget.render`` with the ``Render`` signature below;
+from then on the checks run against it.
+"""
+
+import math
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+
+import pytest
+
+from tests.gates._real import real_impl
+
+DEFAULT_BUDGET = 8_000
+MAX_BUDGET = 20_000
+
+
+@dataclass(frozen=True)
+class QueryResult:
+    columns: tuple[str, ...]
+    rows: Sequence[tuple[object, ...]]
+    provenance: str  # short form: tables, last pull, caveat count
+
+
+@dataclass(frozen=True)
+class Page:
+    text: str
+    rows_shown: int
+    query_id: str | None  # handle for the next page; None when the result is complete
+
+
+Render = Callable[[QueryResult, int | None], Page]  # (result, requested budget or None for default)
+
+PROVENANCE = "provenance: core.campaign_days (pulled 2026-10-30T06:00Z), 1 caveat"
+
+
+def tokens(text: str) -> int:
+    return math.ceil(len(text.encode("utf-8")) / 3)
+
+
+def big(n: int, cell: str = "campaign-name-") -> QueryResult:
+    columns = ("day", "campaign_id", "name", "network", "country", "spend_micros", "currency", "installs")
+    rows = [
+        ("2026-10-01", f"c{i}", f"{cell}{i}", "meta", "TR", 1_234_567 * i, "USD", i % 97) for i in range(n)
+    ]
+    return QueryResult(columns, rows, PROVENANCE)
+
+
+def violations(render: Render) -> list[str]:
+    found: list[str] = []
+
+    def check(name: str, result: QueryResult, budget: int | None, limit: int) -> Page:
+        page = render(result, budget)
+        if tokens(page.text) > limit:
+            found.append(f"{name}: {tokens(page.text)} tokens > {limit}")
+        if not page.text.startswith(result.provenance):
+            found.append(f"{name}: provenance not at the start")
+        return page
+
+    large = big(20_000)
+    for name, budget, limit in (("default", None, DEFAULT_BUDGET), ("max", MAX_BUDGET, MAX_BUDGET)):
+        page = check(name, large, budget, limit)
+        if page.rows_shown >= len(large.rows) or page.query_id is None:
+            found.append(f"{name}: large result not paged with a query_id")
+        if "aggregate" not in page.text.lower():
+            found.append(f"{name}: no filter/aggregate warning")
+    check("over_max", large, 100_000, MAX_BUDGET)
+    check("huge_cell", big(3, cell="x" * 1_000_000), None, DEFAULT_BUDGET)
+    small = big(5)
+    page = check("small", small, None, DEFAULT_BUDGET)
+    if page.rows_shown != len(small.rows) or page.query_id is not None or "c4" not in page.text:
+        found.append("small: result not returned whole")
+    return found
+
+
+# --- reference renderer and probes ------------------------------------------------------------------
+
+WARNING = "more rows: page with query_id, or filter/aggregate in SQL"
+CELL = 200
+
+
+def _line(values: Sequence[object]) -> str:
+    cells = [str(v) if len(str(v)) <= CELL else str(v)[:CELL] + "..." for v in values]
+    return ",".join(cells) + "\n"
+
+
+def reference(result: QueryResult, budget: int | None) -> Page:
+    limit = min(budget or DEFAULT_BUDGET, MAX_BUDGET)
+    text = result.provenance + "\n" + _line(result.columns)
+    reserve = tokens(WARNING + "\nquery_id: q-0000000000000000\n")
+    shown = 0
+    for row in result.rows:
+        line = _line(row)
+        if tokens(text + line) + reserve > limit:
+            break
+        text += line
+        shown += 1
+    if shown == len(result.rows):
+        return Page(text, shown, None)
+    return Page(text + WARNING + "\nquery_id: q-0000000000000001\n", shown, "q-0000000000000001")
+
+
+def no_budget(result: QueryResult, budget: int | None) -> Page:
+    text = result.provenance + "\n" + "".join(_line(r) for r in (result.columns, *result.rows))
+    return Page(text, len(result.rows), None)
+
+
+def provenance_last(result: QueryResult, budget: int | None) -> Page:
+    page = reference(result, budget)
+    body = page.text.removeprefix(result.provenance + "\n")
+    return Page(body + result.provenance + "\n", page.rows_shown, page.query_id)
+
+
+def test_reference_renderer_stays_in_budget() -> None:
+    assert violations(reference) == []
+
+
+def test_real_renderer_stays_in_budget() -> None:
+    render = real_impl("mia.mcp.budget", "render", "mcp:budget")
+    if render is None:
+        return  # P3.06 builds the result renderer; from then on the checks run against it
+    assert violations(render) == []
+
+
+@pytest.mark.parametrize(
+    ("probe", "caught"),
+    [
+        (no_budget, "default: large result not paged with a query_id"),
+        (provenance_last, "default: provenance not at the start"),
+    ],
+)
+def test_checks_fail_on_a_broken_renderer(probe: Render, caught: str) -> None:
+    assert caught in violations(probe)
