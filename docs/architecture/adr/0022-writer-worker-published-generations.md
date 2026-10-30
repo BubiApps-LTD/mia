@@ -1,0 +1,18 @@
+# ADR-0022: Writer process + query worker + read-only published generations
+
+> Last updated: 2026-10-30 — P0.01 · Status: Accepted · Blueprint decision D-22 ([frozen copy](../../blueprint/mia-blueprint-v1.md))
+
+## Context
+DuckDB settings are global; agent queries must not choke ingestion, and sandbox settings must not restrict the writer; generations also give a boundary for backup consistency and for `as_of`. See [architecture overview](../../architecture/overview.md#process-model).
+
+## Decision
+Writer process + separate query worker process + read-only published generations (single container).
+
+## Alternatives
+Rejected: Single process + connection pool (not feasible), client/server with Quack (SP-01 fallback).
+
+## Consequences
+Agent SQL runs only in the worker on a published generation; a worker crash never stops ingestion. SP-01 confirms or replaces the design.
+
+## Enforcement
+Architecture test + `sandbox:test` + SP-01 (worker OOM does not stop ingestion), T-01.

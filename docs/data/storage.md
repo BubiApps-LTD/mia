@@ -1,0 +1,41 @@
+# Storage, layers and retention
+
+> Last updated: 2026-10-30 — P0.01 · Source: blueprint §8.1, §8.2, §8.9 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+
+## Why DuckDB + Parquet + SQLite (D-03)
+
+| Requirement | How it is met |
+|---|---|
+| Analytical workload: funnel, cohort, campaign × day × country | DuckDB is columnar and vectorized. For these queries it is 10-100 times faster than row-based Postgres, and it stores data much more compactly. |
+| Easy self-hosting | No separate server; one file and one folder |
+| Dated, orderly raw archive | Hive-partitioned Parquet: source/stream/account/date. The folder structure is readable on its own. It can also be opened with other tools (Python, Spark, ClickHouse). |
+| Historical versions | Each pull is a separate file; `hist` views |
+| Application state (OLTP) | SQLite: small and frequent writes, WAL |
+| Large deep mode data | Parquet partition pruning + DuckDB's out-of-core execution |
+
+**Rejected:**
+
+- **Postgres:** Requires an additional service; slow for analytical queries.
+- **ClickHouse:** Additional service, high RAM requirement; unnecessary at single-user scale.
+- **NoSQL:** Does not fit the need for relational joins and analytical SQL.
+- **DuckLake:** Time travel is nice, but it takes ownership of the files and does not work with an encrypted catalog. v1 uses plain hive Parquet; DuckLake is a deferred decision.
+
+## Layers
+
+| Schema | Contents | Agent access |
+|---|---|---|
+| `raw` | Views over lake files (one `raw.<source>__<stream>` per stream), all pulls, raw columns | Read (for debugging and special needs) |
+| `core` | Normalized, replacement rule applied (V-02), common schema; **the agent's main workspace** | Read |
+| `hist` | All pull versions of facts (`*_versions`) and SCD2 history of entities | Read |
+| `link` | Cross-source matches and attribution claims | Read |
+| `meta` | Catalog, column dictionary, pull records, stream status, source caveats, coverage | Read |
+| `state` (SQLite, not ATTACHed) | Secrets, proposals, settings | **None** (S-02) |
+
+## Retention and size
+
+- **Default:** The raw and normalized layers are retained indefinitely.
+- **Deep mode Firebase events:** Default 25 months, configurable in the panel. Deletion is recorded according to V-01.
+- **Compaction (V-08, on by default):** For months whose windows have closed, pull files are merged in the background into one file per month (new object + manifest record; content and version information are preserved). No new file is written for a pull whose content is identical to the previous pull; "unchanged" (content hash) is recorded in `meta.pulls`. Reducing the intermediate versions in `hist.*_versions` to "first and last" is optional (`mia compact --versions`).
+- **Size estimate** (to be validated with SP-12):
+  - Ad, revenue and store data: hundreds of MB per app per year.
+  - Deep mode: ~60-150 bytes per event in ZSTD Parquet. 1M events per day (the daily export limit of a standard GA4 property) ≈ ~2-4 GB per month; larger volumes only on properties without that limit (GA4 360).

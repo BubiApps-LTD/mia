@@ -1,0 +1,82 @@
+# ARCHITECTURE.md — MIA architecture rules, ADR index, deferred decisions
+
+> Last updated: 2026-10-30 — P0.01 · Not auto-loaded. Details: [docs/architecture/overview.md](docs/architecture/overview.md), invariants: [docs/architecture/invariants.md](docs/architecture/invariants.md).
+
+## MUST
+- Pull, store, link, serve and apply approved changes — nothing else ([philosophy](docs/product/philosophy.md)).
+- Keep raw Parquet append-only and the source of truth; rebuild DuckDB from it at any time (U-04, T-04, V-01).
+- Carry `source`, `stream`, `account_id`, `pulled_at`, `pull_id`, `source_revision` on every fact row and declare a replacement rule per stream (V-02).
+- Store time as UTC `TIMESTAMPTZ` plus `source_date`/`source_tz`, money as `DECIMAL(38,9)` + ISO currency (V-03, V-04).
+- Derive `project_id` in models from bindings; scope every MCP data tool and every proposal to one project unless portfolio scope is explicitly granted (U-09, D-21).
+- Attach provenance (tables, freshness, restatement window, caveats) to every result served to an agent (U-03).
+- Route every outbound call through the connector layer's allowlisted HTTP wrapper with one API version constant per connector (U-05, T-07, T-08, S-11).
+- Require authentication on MCP and panel in every configuration; HTTPS for remote access (S-03, S-09).
+
+## MUST NOT
+- Compute business metrics, scores, signals, forecasts or metric summary tables (U-01, D-02).
+- Write to an ad account without a per-action human approval recorded in the panel; expose an approve/execute tool over MCP (U-02, S-05).
+- Run agent SQL anywhere except the query worker sandbox on a published generation; attach `state.sqlite` to it (S-02, T-01).
+- Show a stored credential again, log it, or return it over MCP (U-08, S-01).
+- Match identities probabilistically (V-07); arbitrate attribution between sources.
+- Send telemetry or call home (U-05); write to user repos (S-04).
+
+## Trust boundaries
+| Boundary | Inside | Outside | Guard |
+|---|---|---|---|
+| Agent ↔ MIA | MCP tools, sandboxed SQL | Agent, its LLM provider | Bearer/OAuth, scopes, project scope, `mcp_exposure`, untrusted-data marking (S-03, S-08, S-10) |
+| User ↔ panel | Panel API, approvals | Browser | argon2id, sessions, CSRF, re-auth for high-risk actions (S-06) |
+| MIA ↔ sources | Connectors | Ad/store/revenue/analytics APIs, user buckets | Allowlist, SSRF guards, separate write credentials (U-05, S-11, D-13) |
+| Writer ↔ worker | Writer owns `mia.duckdb` | Worker reads published generations only | Locked DuckDB settings, process isolation (D-22) |
+| Data ↔ secrets | `state.sqlite` vault | DuckDB, lake, logs | Envelope encryption, separate master key file (S-01) |
+
+## Module boundaries
+- `connectors/*` are the only modules that make external HTTP calls, and only through `connectors/base` (T-07, import-linter).
+- `actions/executor.py` is callable only from `ApprovalService.execute` (U-02, `writes:guard`).
+- `mcp/sandbox/**` is the only path from agent SQL to DuckDB (S-02).
+- `warehouse/sql/**` holds models only: deterministic, no business metrics (T-04, U-01).
+- Critical paths and their gates: the table in [AGENTS.md](AGENTS.md#critical-paths).
+
+## ADR index
+| ADR | Title | Blueprint |
+|---|---|---|
+| [0001](docs/architecture/adr/0001-product-name-mia.md) | Product name MIA | D-01 |
+| [0002](docs/architecture/adr/0002-mia-does-not-compute.md) | MIA does not compute metrics | D-02 |
+| [0003](docs/architecture/adr/0003-duckdb-parquet-sqlite-storage.md) | Storage: DuckDB + hive Parquet lake + SQLite | D-03 |
+| [0004](docs/architecture/adr/0004-in-process-scheduler.md) | In-process scheduler, no external queue | D-04 |
+| [0005](docs/architecture/adr/0005-python-backend-react-panel.md) | Python backend + React panel in one image | D-05 |
+| [0006](docs/architecture/adr/0006-single-user.md) | Single user; no roles, no multi-tenancy | D-06 |
+| [0007](docs/architecture/adr/0007-chat-only-through-mcp.md) | Chat only through MCP; no LLM in the panel | D-07 |
+| [0008](docs/architecture/adr/0008-firebase-ga4-and-bigquery-bridge.md) | Firebase via GA4 Data API plus optional BigQuery bridge; no SDK | D-08 |
+| [0009](docs/architecture/adr/0009-no-attribution-recipes.md) | No attribution setup recipes | D-09 |
+| [0010](docs/architecture/adr/0010-vendor-computed-values.md) | Source-computed values stored raw with `vendor_computed` | D-10 |
+| [0011](docs/architecture/adr/0011-mcp-prompts-are-method-templates.md) | MCP prompts are optional method templates | D-11 |
+| [0012](docs/architecture/adr/0012-optional-duckdb-encryption.md) | DuckDB encryption optional; disk encryption recommended | D-12 |
+| [0013](docs/architecture/adr/0013-separate-read-write-credentials.md) | Separate read and write credentials | D-13 |
+| [0014](docs/architecture/adr/0014-apple-ads-platform-api-only.md) | Apple Ads: Platform API 1.0 only | D-14 |
+| [0015](docs/architecture/adr/0015-private-first-public-after-pilot.md) | Private repo first; public after pilot acceptance | D-15 |
+| [0016](docs/architecture/adr/0016-self-hosted-ci-dispatch-only.md) | CI: self-hosted runners only, `workflow_dispatch` only | D-16 |
+| [0017](docs/architecture/adr/0017-agpl-plus-cla.md) | License AGPL-3.0-only + CLA | D-17 |
+| [0018](docs/architecture/adr/0018-mcp-auth-bearer-then-oauth.md) | MCP auth: bearer first, OAuth 2.1 + CIMD later | D-18 |
+| [0019](docs/architecture/adr/0019-local-clone-and-ripgrep.md) | Repo reading through local shallow clones and ripgrep | D-19 |
+| [0020](docs/architecture/adr/0020-no-notifications.md) | No notifications | D-20 |
+| [0021](docs/architecture/adr/0021-project-as-main-unit.md) | The project is the main unit; account/project-level connections and bindings | D-21 |
+| [0022](docs/architecture/adr/0022-writer-worker-published-generations.md) | Writer process + query worker + read-only published generations | D-22 |
+| [0023](docs/architecture/adr/0023-honest-privacy-promise.md) | Honest privacy promise and per-field `mcp_exposure` | D-23 |
+| [0024](docs/architecture/adr/0024-blueprint-system-setup.md) | blueprint-system v3 setup — layered verification, phase workflow, root budget | — |
+
+## Deferred decisions and their triggers
+Source: blueprint §23.2. A deferred decision becomes an ADR when its trigger fires.
+
+| Topic | Trigger |
+|---|---|
+| Multiple users and roles | Demand for team use (≥ 10 votes in Discussions) |
+| Multi-tenant agency mode | Concrete demand from agency users |
+| Paid version: hosted MIA and/or team-enterprise features (multiple users, roles, SSO, audit export) | When the star count and enterprise demand rise clearly (product owner decision). Thanks to the CLA, there is no license obstacle. No feature is withdrawn from the open source core. |
+| Multiple processes with ClickHouse or Quack | > 2 billion events in deep mode, or the p95 target is missed |
+| Time travel with DuckLake | If `hist` views are not enough for the `as_of` need |
+| GitHub App | Demand from users with multiple organizations |
+| Unity Ads, ironSource, Mintegral, Snap, Reddit Ads connectors | Community demand or contribution |
+| Tenjin DataVault, AppsFlyer Data Locker | User demand |
+| Campaign and creative creation | Re-evaluation after the write engine has run without problems for 6 months |
+| Coolify, Railway, Render templates | Demand after P12 |
+| Exchange rate source other than ECB | Demand for a currency that is not in ECB |

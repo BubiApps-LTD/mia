@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+# K1 (task) and K2 (batch). Output: a summary plus the tail of failed steps only.
+# Components that do not exist yet are skipped with a SKIP line; later phases add their steps here
+# (backend: ruff/mypy/pytest, panel: eslint/tsc/vitest, product gates) — see docs/development/verification.md.
+set -uo pipefail
+cd "$(dirname "$0")/../.."
+mode=${1:-task}
+shift || true
+fail=0
+summary=()
+logdir=$(mktemp -d)
+trap 'rm -rf "$logdir"' EXIT
+G=infra/scripts/gate
+
+run() {
+  local name=$1; shift
+  local t0=$SECONDS log="$logdir/${name//[^a-zA-Z0-9]/_}.log"
+  if "$@" >"$log" 2>&1; then
+    summary+=("PASS $name ($((SECONDS - t0))s)")
+  else
+    summary+=("FAIL $name ($((SECONDS - t0))s)")
+    fail=1
+    echo "── $name (last 40 lines) ──"
+    tail -40 "$log"
+  fi
+}
+skip() { summary+=("SKIP $1"); }
+
+case "$mode" in
+  task)
+    changed=$( { git diff --name-only HEAD; git ls-files --others --exclude-standard; } | sort -u)
+    run "lang:check" $G lang:check $changed
+    echo "$changed" | grep -qE '\.md$' && run "docs:check" $G docs:check
+    echo "$changed" | grep -qE '^docs/blueprint/' && run "blueprint:check" $G blueprint:check
+    echo "$changed" | grep -qE '^\.github/' && run "invariants:check" $G invariants:check
+    echo "$changed" | grep -qE '^infra/scripts/' && run "gates:test" $G gates:test
+    if [ $# -gt 0 ]; then
+      if [ -f backend/pyproject.toml ]; then run "pytest $*" bash -c "cd backend && uv run pytest -q $*"
+      else skip "pytest $* (backend/ not present yet)"; fi
+    fi
+    ;;
+  batch)
+    run "docs:check" $G docs:check
+    run "blueprint:check" $G blueprint:check
+    run "invariants:check" $G invariants:check
+    run "gates:test" $G gates:test
+    if [ -f backend/pyproject.toml ]; then
+      run "ruff" bash -c "cd backend && uv run ruff check . && uv run ruff format --check ."
+      run "mypy" bash -c "cd backend && uv run mypy mia"
+      run "pytest" bash -c "cd backend && uv run pytest -q"
+    else skip "backend (not present yet)"; fi
+    if [ -f panel/package.json ]; then
+      run "panel lint" bash -c "cd panel && pnpm -s lint"
+      run "panel typecheck" bash -c "cd panel && pnpm -s typecheck"
+      run "panel test" bash -c "cd panel && pnpm -s test"
+    else skip "panel (not present yet)"; fi
+    ;;
+  *) echo "usage: verify.sh task|batch [pytest targets]" >&2; exit 2 ;;
+esac
+printf '%s\n' "${summary[@]}"
+exit $fail

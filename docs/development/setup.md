@@ -1,0 +1,11 @@
+# Environments and local setup
+
+> Last updated: 2026-10-30 — P0.01 · Source: blueprint §18.5 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+
+- **Development:** `make dev`. Backend `uvicorn --reload`, panel `vite`, demo data. No credentials needed.
+- **Live check:** `mia dev live-check` with the developer's own credentials (local, manual).
+- **Pilot (P11):** A real installation on BubiApps' own server (M-04).
+
+## Current state (2026-10-30)
+
+There is no application code yet; P0 creates `backend/`, `panel/` and `deploy/`. Today a working copy needs only `git`, Python 3 and PyYAML to run the gates (`infra/scripts/gate verify:batch`). The planned toolchain: Python 3.13 with `uv`, Node with `pnpm`, Docker with compose ([stack](stack.md)). Long-running dev servers and emulators on the shared machine start through the machine's resource manager, never as stray background processes.

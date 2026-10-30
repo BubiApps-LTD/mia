@@ -1,0 +1,50 @@
+# Scenario registry and gates
+
+> Last updated: 2026-10-30 — P0.01 · Source: blueprint §19.2, §19.3 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+
+## Scenario registry
+
+| Scenario | Journey | Phase where it is a gate |
+|---|---|---|
+| `scn_install_demo` | J-01 | P3 |
+| `scn_connect_source_fixture` (with a fixture server for each connector) | J-02 | P4 |
+| `scn_app_registry_mapping` | J-03 | P2 |
+| `scn_project_isolation` | J-12 | P3 (query), P9 (write) |
+| `scn_agent_troas_data_path` (the MCP client finds the tables needed for Q-01 in the demo data, queries them and gets provenance) | J-04 | P7 |
+| `scn_propose_approve_execute` (fake ad API; staleness, guardrail, read-back, rollback) | J-05 | P9 |
+| `scn_funnel_with_repo` (GA4 fixture + repo fixture) | J-06 | P8 |
+| `scn_expired_credential_recovery` | J-09 | P4 |
+| `scn_backup_restore_upgrade` (restore after the original volume is destroyed; crash between ingestion steps) | J-10 | P10 (before P11) |
+| `scn_as_of_query` | J-11 | P7 |
+| `scn_oauth_remote_client` (write tools cannot be reached with a read-only token) | — | P10 |
+| `eval_agent_pack` (a fixed agent answers questions Q-01…Q-08 over MCP on the demo data; an external evaluator compares the numbers with the known truths; expected refusal on unsupported questions) | J-04, J-06, J-07 | P11 |
+
+## Gates and their evidence
+
+When each gate is created, it is proven **once** that it turns red on a deliberate violation (RUNLOG entry).
+
+| Gate | What it enforces |
+|---|---|
+| `metrics:guard` | U-01: forbidden column names (`roas`, `ltv`, `arpu`, `cpi`, `cpa`, `ctr`, `cvr`, `retention`, `churn`, `score`, `signal`, `forecast`, `predicted`…) and division/ratio expressions between columns in `warehouse/sql` and `catalog`. Exception: a `vendor_computed` source field that is explicitly marked in the catalog. |
+| `writes:guard` | U-02/S-05: executor call graph; no approval/execution tool in the MCP tool list |
+| `sandbox:test` | S-02 malicious query set |
+| `secrets:test` | S-01: log redaction; secret scanning in API and MCP responses; gitleaks |
+| `egress:test` | U-05/S-11: no outbound connections in demo mode; calls and redirects outside the allowlist are rejected on the connector, git, gRPC and OAuth paths |
+| `ssrf:test` | S-11: private address, redirect and DNS rebinding attempts in CIMD and download URLs are rejected |
+| `erasure:test` | V-01 exception: after erasure, no record remains in the lake, core, cache, evidence or logs; it does not come back after a restore or a re-pull |
+| `replacement:test` | V-02: missing row, truncated pagination, out-of-order download, empty scope, `as_of` |
+| `writes:recovery` | [§12.4](../writes/approval-engine.md) crash and ambiguous outcome scenarios; no double application |
+| `mcp:budget` | [§11.4](../mcp/sandbox.md): a large query result stays under the token budget; provenance information is always at the start of the response |
+| `catalog:check` | No undocumented table or column; `grain`/`keys` headers are consistent |
+| `connector:contract` | [§9.5](../connectors/testing.md) |
+| `warehouse:rebuild` | Build from raw from scratch = incremental build (same result) |
+| `migrations:test` | Upgrade from the previous version's fixture data |
+| `mcp:conformance` | Deterministic tool list, valid schemas, correct annotations, unauthenticated request gets 401, provenance attachment present |
+| `instructions:lint` | Forbidden patterns in `instructions.md` and prompts (threshold numbers, "turn off/scale" decisions, formulas) |
+| `repo:test` | S-04 path escape, rejected files |
+| `isolation:test` | U-09: a project-scoped query does not return another project's rows (two projects in the fixture, a shared account connection); escape attempts through catalog-qualified names, system views and table functions are rejected; a `query_id` cannot be opened with another token/project; no leaks in sample rows, meta, sources or error messages; a proposal on another project's entity is rejected; a project-restricted token cannot request the portfolio; after reassignment, historical rows move to the new project |
+| `lang:check` | U-07 |
+| `image:size` | < 400 MB |
+| `deps:check` | Lock files, the DuckDB version in the ADR, license compatibility (no dependency incompatible with AGPL) |
+| `docs:check`, `blueprint:check`, `invariants:check` | blueprint-system standard gates |
+| `ci_guard.py` | Only self-hosted runners and `workflow_dispatch` |

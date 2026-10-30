@@ -1,0 +1,60 @@
+# Technology stack and repo structure
+
+> Last updated: 2026-10-30 — P0.01 · Source: blueprint §18.1, §18.2 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+
+## Stack (D-05)
+
+| Layer | Choice | Rationale |
+|---|---|---|
+| Language (backend) | Python 3.13, `uv` | Data ecosystem; Google, Meta and Apple API examples; first-class Arrow/DuckDB/Parquet; official MCP Python SDK |
+| Web | FastAPI + Uvicorn | ASGI; the MCP SDK is mounted into the same app |
+| MCP | `mcp` 2.x (`MCPServer`, streamable HTTP) | Official SDK; 2026-07-28 + 2025-11-25 |
+| Analytics | DuckDB 2.0.0 (locked by ADR; patch versions after tests), PyArrow | [§8.1](../data/storage.md) |
+| State | SQLite (WAL) + SQLAlchemy Core + Alembic | Small and robust; migrations |
+| HTTP | `httpx` (async) | Uniform client; allowlist wrapper (U-05). Official SDKs only where the protocol requires them: BigQuery Storage Read API (`google-cloud-bigquery-storage`). |
+| Encryption | `cryptography` (AESGCM), `argon2-cffi` | S-01, S-06 |
+| Scheduler | In-process asyncio + `state.sqlite` job table | No extra service (U-06) |
+| Panel | React 19 + Vite + TypeScript (strict) + Tailwind + shadcn/ui + TanStack Router/Query | Static build; served by FastAPI |
+| Panel ↔ API | OpenAPI → generated TypeScript client | Type safety |
+| Test | pytest, pytest-asyncio, hypothesis (normalization models), Playwright (panel E2E), MCP SDK client (end-to-end tool tests) | [§19](verification.md) |
+| Lint and format | ruff, mypy (strict), import-linter (T-07); eslint, prettier, tsc | |
+| Packaging | Multi-stage Dockerfile (panel build → Python wheel → distroless-like runtime image); buildx multi-arch | < 400 MB |
+| Documentation site | Astro Starlight (getmia.dev) | Static; `site/` in the repo |
+
+## Repo structure
+
+```
+mia/
+├── AGENTS.md · CLAUDE.md · TODO.md · RUNLOG.md · ARCHITECTURE.md      # blueprint-system skeleton
+├── README.md · LICENSE (AGPL-3.0) · SECURITY.md · CONTRIBUTING.md · CODE_OF_CONDUCT.md
+├── backend/
+│   ├── pyproject.toml · uv.lock
+│   ├── mia/
+│   │   ├── app.py                 # FastAPI setup, lifespan, mounts
+│   │   ├── config.py
+│   │   ├── cli.py                 # mia init|backup|restore|rotate-key|doctor|demo|rebuild-warehouse|compact
+│   │   ├── vault/                 # S-01
+│   │   ├── scheduler/
+│   │   ├── lake/                  # Parquet writer, manifest, retention
+│   │   ├── warehouse/             # Model runner, as-of, catalog loader
+│   │   ├── connectors/
+│   │   │   ├── base/              # Contract, http wrapper, rate limit, window splitting
+│   │   │   ├── revenuecat/ adapty/ superwall/ appstoreconnect/ googleplay/
+│   │   │   ├── ga4/ bigquery_bridge/ googleads/ meta/ appleads/ tiktok/
+│   │   │   ├── admob/ applovin_max/ appsflyer/ adjust/ tenjin/ ecb_fx/
+│   │   ├── mcp/                   # MCPServer, tools, sandbox, instructions.md, prompts/
+│   │   ├── actions/               # Proposal, validation, guardrails, approval, executor, audit
+│   │   ├── repos/                 # Git sync, ripgrep, path protection
+│   │   ├── panel_api/             # Panel REST endpoints
+│   │   ├── oauth/                 # P10: authorization server
+│   │   └── demo/                  # Synthetic data generator
+│   └── tests/ (unit · contract · golden · scenario · sandbox · perf)
+├── warehouse/
+│   ├── sql/<layer>/<model>.sql    # core, hist, link models
+│   └── catalog/<table>.yaml       # Data dictionary
+├── panel/                         # React SPA
+├── deploy/ (Dockerfile · compose.yaml · Caddyfile · install.sh)
+├── site/                          # getmia.dev (Astro Starlight)
+├── docs/                          # blueprint-system docs tree (English)
+└── infra/scripts/                 # Gates: next_task.py, doc_budget.py, ci_guard.py, metrics_guard.py…
+```
