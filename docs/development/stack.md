@@ -1,6 +1,6 @@
 # Technology stack and repo structure
 
-> Last updated: 2026-10-30 — P0.03 · Source: blueprint §18.1, §18.2 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-30 — P1.11 · Source: blueprint §18.1, §18.2 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Stack (D-05)
 
@@ -23,7 +23,7 @@
 
 ## Backend toolchain
 
-`backend/pyproject.toml` pins Python 3.13 (`.python-version`) and holds every tool's config; `uv.lock` is committed. `cd backend && uv sync` installs the app and the `dev` group. Configured there: ruff (lint + format), mypy `strict` over `mia` and `tests`, pytest with `asyncio_mode = "auto"` and hypothesis, and import-linter contracts (`lint-imports`; T-07 forbids `httpx`/`requests`/`urllib3`/`aiohttp` in `mia` until P1.11 opens `connectors/base`). `mia.app.create_app()` is the FastAPI factory; `/healthz` returns `{"status": "ok"}`. `gate verify:task` and `gate verify:batch` run the set ([commands](commands.md)).
+`backend/pyproject.toml` pins Python 3.13 (`.python-version`) and holds every tool's config; `uv.lock` is committed. `cd backend && uv sync` installs the app and the `dev` group. Configured there: ruff (lint + format), mypy `strict` over `mia` and `tests`, pytest with `asyncio_mode = "auto"` and hypothesis, and import-linter contracts (`lint-imports`; T-07 forbids `httpx`/`httpx2`/`requests`/`urllib3`/`aiohttp` in `mia` except `mia.connectors.base.http`, which only `mia.connectors.*` may import). `mia.app.create_app()` is the FastAPI factory; `/healthz` returns `{"status": "ok"}`. `gate verify:task` and `gate verify:batch` run the set ([commands](commands.md)).
 
 ## Panel toolchain
 

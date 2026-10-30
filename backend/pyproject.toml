@@ -9,7 +9,9 @@ dependencies = [
     "cryptography>=46",
     "duckdb==2.0.0",
     "fastapi>=0.115",
+    "httpx>=0.28",
     "mcp==2.3.0",
+    "pyyaml>=6.0",
     "sqlalchemy>=2.0",
     "uvicorn[standard]>=0.32",
 ]
@@ -19,7 +21,7 @@ mia = "mia.cli:main"
 
 [dependency-groups]
 dev = [
-    "httpx>=0.28",
+    "types-pyyaml>=6.0",
     "hypothesis>=6.120",
     "import-linter>=2.1",
     "mypy>=1.13",
@@ -69,14 +71,24 @@ xfail_strict = true
 root_packages = ["mia"]
 include_external_packages = true
 
-# T-07: only the connector layer opens external HTTP clients, and only through connectors/base.
-# P1.11 adds the connectors/base exception and the allowlist wrapper; until then no module may import one.
+# T-07: only the connector layer opens external HTTP clients, and only through connectors/base: its
+# allowlist wrapper (mia.connectors.base.http) is the single exception (U-05).
 [[tool.importlinter.contracts]]
 name = "T-07 external HTTP clients only in the connector layer"
 type = "forbidden"
 source_modules = ["mia"]
 forbidden_modules = ["httpx", "httpx2", "requests", "urllib3", "aiohttp"]
+ignore_imports = ["mia.connectors.base.http -> httpx"]
 allow_indirect_imports = true
+
+# T-07: connectors reach the network only through the base client, never through the transport module's
+# internals from outside the connector layer.
+[[tool.importlinter.contracts]]
+name = "T-07 only the connector layer imports the base HTTP client"
+type = "protected"
+protected_modules = ["mia.connectors.base.http"]
+allowed_importers = ["mia.connectors"]
+as_packages = true
 
 # U-02/S-05 (writes:guard): the executor is reachable only through ApprovalService.
 [[tool.importlinter.contracts]]

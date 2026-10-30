@@ -2,7 +2,7 @@
 
 """connector:contract (T-02, T-07, T-08, U-05, docs/connectors/testing.md): acceptance test for P0.10.
 
-Every connector, driven by a fake API through the base HTTP client, must:
+Every connector, driven by a fake API through the base HTTP client (async, like the real one), must:
 
 - carry its API version in one constant and send it on every request (T-08),
 - follow pagination to the last page,
@@ -19,7 +19,7 @@ allowlist. P1.11/P1.12 create ``mia.connectors.base.make_client`` and ``mia.conn
 """
 
 import itertools
-from collections.abc import Callable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from typing import Protocol
@@ -39,11 +39,11 @@ class Response:
     body: dict[str, object]
 
 
-Transport = Callable[[str], Response]  # full URL -> response
+Transport = Callable[[object], Awaitable[Response]]  # a URL, or the base client's request carrying .url
 
 
 class Client(Protocol):
-    def get(self, url: str) -> dict[str, object]: ...
+    async def get(self, url: str) -> dict[str, object]: ...
 
 
 MakeClient = Callable[[frozenset[str], Transport], Client]
@@ -54,7 +54,9 @@ class Connector(Protocol):
     egress_domains: frozenset[str]
     max_window_days: int
 
-    def pull(self, client: Client, start: date, end: date) -> list[tuple[str, str]]: ...  # (day, row key)
+    async def pull(
+        self, client: Client, start: date, end: date
+    ) -> list[tuple[str, str]]: ...  # (day, row key)
 
 
 @dataclass
@@ -69,7 +71,9 @@ class FakeApi:
     next_host: str | None = None
     seen: list[str] = field(default_factory=list)
 
-    def __call__(self, url: str) -> Response:
+    async def __call__(self, request: object) -> Response:
+        # The reference client passes the URL; the real base client passes a request carrying ``url``.
+        url = str(getattr(request, "url", request))
         self.seen.append(url)
         if self.status != 200:
             return Response(self.status, {"error": "fake"})
@@ -91,19 +95,19 @@ class FakeApi:
         return Response(200, body)
 
 
-def violations(connector: Connector, make_client: MakeClient) -> list[str]:
+async def violations(connector: Connector, make_client: MakeClient) -> list[str]:
     found: list[str] = []
     host = sorted(connector.egress_domains)[0]
     if not isinstance(connector.API_VERSION, str) or not connector.API_VERSION:
         found.append("no API_VERSION constant")
 
-    def pull(api: FakeApi, start: date, end: date) -> list[tuple[str, str]]:
-        return connector.pull(make_client(connector.egress_domains, api), start, end)
+    async def pull(api: FakeApi, start: date, end: date) -> list[tuple[str, str]]:
+        return await connector.pull(make_client(connector.egress_domains, api), start, end)
 
     api = FakeApi(host)
     start = date(2026, 1, 1)
     end = start + timedelta(connector.max_window_days * 2 + 4)
-    got = pull(api, start, end)
+    got = await pull(api, start, end)
     days = (end - start).days + 1
     if any(connector.API_VERSION not in url for url in api.seen):
         found.append("request without the API version")
@@ -121,18 +125,18 @@ def violations(connector: Connector, make_client: MakeClient) -> list[str]:
         or any(nxt[0] != cur[1] + timedelta(1) for cur, nxt in itertools.pairwise(spans))
     ):
         found.append("windows have gaps or overlaps")
-    if sorted(pull(FakeApi(host), start, end)) != sorted(got) or len(set(got)) != len(got):
+    if sorted(await pull(FakeApi(host), start, end)) != sorted(got) or len(set(got)) != len(got):
         found.append("not idempotent")
     for status, kind in ERROR_KINDS.items():
         try:
-            pull(FakeApi(host, status=status), start, start)
+            await pull(FakeApi(host, status=status), start, start)
             found.append(f"HTTP {status} not raised")
         except Exception as exc:
             if type(exc).__name__ != kind:
                 found.append(f"HTTP {status} raised {type(exc).__name__}, expected {kind}")
     evil = FakeApi(host, next_host="collector.attacker.example")
     try:
-        pull(evil, start, start + timedelta(3))
+        await pull(evil, start, start + timedelta(3))
         found.append("call outside egress_domains not refused")
     except Exception as exc:
         if type(exc).__name__ != "EgressRefused":
@@ -174,11 +178,11 @@ class ReferenceClient:
     transport: Transport
     check_egress: bool = True
 
-    def get(self, url: str) -> dict[str, object]:
+    async def get(self, url: str) -> dict[str, object]:
         parts = urlsplit(url)
         if self.check_egress and (parts.scheme != "https" or parts.hostname not in self.allow):
             raise EgressRefused(parts.hostname)
-        response = self.transport(url)
+        response = await self.transport(url)
         if response.status != 200:
             raise ERRORS.get(response.status, TransientError)(response.status)
         return response.body
@@ -199,7 +203,7 @@ class FakeConnector:
     follow_pages = True
     split = True
 
-    def pull(self, client: Client, start: date, end: date) -> list[tuple[str, str]]:
+    async def pull(self, client: Client, start: date, end: date) -> list[tuple[str, str]]:
         rows: list[tuple[str, str]] = []
         step = self.max_window_days if self.split else (end - start).days + 1
         cur = start
@@ -207,7 +211,7 @@ class FakeConnector:
             last = min(cur + timedelta(step - 1), end)
             url: str | None = f"https://graph.fake.example/{self.API_VERSION}/insights?start={cur}&end={last}"
             while url:
-                body = client.get(url)
+                body = await client.get(url)
                 page = body["rows"]
                 assert isinstance(page, list)
                 rows += [(d, k) for d, k in page]
@@ -226,25 +230,31 @@ class NoWindowSplit(FakeConnector):
 
 
 class RawErrors(FakeConnector):
-    def pull(self, client: Client, start: date, end: date) -> list[tuple[str, str]]:
+    async def pull(self, client: Client, start: date, end: date) -> list[tuple[str, str]]:
         try:
-            return super().pull(client, start, end)
+            return await super().pull(client, start, end)
         except ConnectorError as exc:
             raise RuntimeError(str(exc)) from None
 
 
-def test_reference_connector_meets_the_contract() -> None:
-    assert violations(FakeConnector(), reference_client) == []
+async def test_reference_connector_meets_the_contract() -> None:
+    assert await violations(FakeConnector(), reference_client) == []
 
 
-def test_real_connectors_meet_the_contract() -> None:
+async def test_reference_connector_meets_the_contract_through_the_real_base_client() -> None:
+    make_client = real_impl("mia.connectors.base", "make_client", "connector:contract")
+    assert make_client is not None, "P1.11 creates mia.connectors.base.make_client"
+    assert await violations(FakeConnector(), make_client) == []
+
+
+async def test_real_connectors_meet_the_contract() -> None:
     make_client = real_impl("mia.connectors.base", "make_client", "connector:contract")
     connectors: Sequence[Callable[[], Connector]] | None = real_impl(
         "mia.connectors.registry", "CONNECTORS", "connector:contract"
     )
     if make_client is None or connectors is None:
         return  # P1.11/P1.12 build the base client and the registry; from then on every connector runs
-    assert {type(c()).__name__: violations(c(), make_client) for c in connectors} == {
+    assert {type(c()).__name__: await violations(c(), make_client) for c in connectors} == {
         type(c()).__name__: [] for c in connectors
     }
 
@@ -258,7 +268,7 @@ def test_real_connectors_meet_the_contract() -> None:
         (FakeConnector(), open_client, "transport reached a host outside egress_domains"),
     ],
 )
-def test_contract_fails_on_a_broken_connector(
+async def test_contract_fails_on_a_broken_connector(
     connector: Connector, make_client: MakeClient, caught: str
 ) -> None:
-    assert caught in violations(connector, make_client)
+    assert caught in await violations(connector, make_client)

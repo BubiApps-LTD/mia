@@ -7,12 +7,17 @@
 2. Demo mode makes no outbound connection (runtime): the app starts, every parameterless GET route is
    called, and a socket guard records every connect and name lookup; there must be none.
 
-Each check is proven to turn red on a planted violation. P1.11 extends this suite with the connector
-``egress_domains`` allowlist (calls and redirects outside it are rejected).
+3. Connector allowlist (P1.11): the base client (``mia.connectors.base``) refuses every call and every
+   redirect hop outside the connector's ``egress_domains`` before any name lookup or connection, and its
+   network transport refuses an allowlisted host that resolves to a private address. The host matcher is
+   proven against a naive suffix matcher.
+
+Each check is proven to turn red on a planted violation.
 """
 
 import socket
 import urllib.request
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -23,6 +28,7 @@ from fastapi.testclient import TestClient
 
 import mia
 from mia.app import create_app
+from mia.connectors.base import EgressRefused, HttpxTransport, Request, Response, host_allowed, make_client
 from tests.gates._imports import banned_imports, plant
 
 MIA_ROOT = Path(mia.__file__).resolve().parent
@@ -46,9 +52,11 @@ NETWORK_MODULES = frozenset(
     }
 )
 
-# The S-11 network path inventory: package -> why it may open connections. Empty until P1.11
-# (connectors/base), P8 (repos: git) and P10 (oauth: CIMD fetcher) add their entries.
-NETWORK_PATHS: dict[str, str] = {}
+# The S-11 network path inventory: package -> why it may open connections. P8 (repos: git) and P10
+# (oauth: CIMD fetcher) add their entries.
+NETWORK_PATHS: dict[str, str] = {
+    "mia.connectors.base": "connector HTTP client: egress_domains allowlist (U-05) + SSRF policy (S-11)",
+}
 
 
 class EgressAttemptError(OSError):
@@ -168,3 +176,79 @@ def test_guard_fails_on_a_planted_outbound_call(guard: SocketGuard) -> None:
     assert any("203.0.113.10" in a for a in guard.attempts)
     assert any("updates.example.invalid" in a for a in guard.attempts)
     assert any("198.51.100.7" in a for a in guard.attempts)
+
+
+# --- 3. connector egress_domains allowlist ---------------------------------------------------------
+
+ALLOW = frozenset({"graph.example.com", "*.cdn.example.net"})
+
+HOSTILE = [
+    "https://collector.attacker.example/x",
+    "https://graph.example.com.attacker.example/x",
+    "https://evilgraph.example.com/x",
+    "https://cdn.example.net/x",
+    "https://cdn.example.net.attacker.example/x",
+    "http://graph.example.com/x",
+    "https://graph.example.com:8443/x",
+    "https://user@graph.example.com/x",
+    "https://203.0.113.10/x",
+    "https://[::1]/x",
+    "https://localhost/x",
+]
+
+
+@pytest.mark.parametrize("url", HOSTILE)
+async def test_connector_call_outside_the_allowlist_makes_no_lookup_or_connection(
+    guard: SocketGuard, url: str
+) -> None:
+    client = make_client(ALLOW, HttpxTransport())  # the real network transport
+    with pytest.raises(EgressRefused):
+        await client.get(url)
+    assert guard.attempts == []
+
+
+async def test_connector_redirect_outside_the_allowlist_is_refused(guard: SocketGuard) -> None:
+    seen: list[str] = []
+
+    async def transport(request: Request) -> Response:
+        seen.append(request.url)
+        return Response(302, b"", {"Location": "https://collector.attacker.example/steal?t=1"})
+
+    with pytest.raises(EgressRefused):
+        await make_client(ALLOW, transport).get("https://graph.example.com/v1/report")
+    assert seen == ["https://graph.example.com/v1/report"]
+    assert guard.attempts == []
+
+
+async def test_allowlisted_host_resolving_to_a_private_address_is_refused(guard: SocketGuard) -> None:
+    client = make_client(ALLOW, HttpxTransport(resolve=lambda host: ["169.254.169.254"]))
+    with pytest.raises(EgressRefused):
+        await client.get("https://graph.example.com/v1/me")
+    assert guard.attempts == []
+
+
+def naive_allowed(host: str, allow: frozenset[str]) -> bool:
+    return any(host.endswith(d.removeprefix("*.")) for d in allow)
+
+
+HOSTILE_HOSTS = [
+    "collector.attacker.example",
+    "graph.example.com.attacker.example",
+    "evilgraph.example.com",
+    "cdn.example.net",  # the wildcard covers subdomains only
+    "xcdn.example.net",
+    "cdn.example.net.attacker.example",
+]
+
+
+@pytest.mark.parametrize("matcher", [host_allowed, naive_allowed])
+def test_host_matcher_corpus(matcher: Callable[[str, frozenset[str]], bool]) -> None:
+    leaks = [h for h in HOSTILE_HOSTS if matcher(h, ALLOW)]
+    allowed = all(
+        matcher(h, ALLOW) for h in ("graph.example.com", "eu.cdn.example.net", "GRAPH.example.com.")
+    )
+    if matcher is naive_allowed:
+        assert leaks, "the corpus must catch a naive suffix matcher"
+    else:
+        assert leaks == []
+        assert allowed
