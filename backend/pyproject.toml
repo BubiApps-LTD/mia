@@ -5,6 +5,7 @@ description = "Self-hosted, open source data layer for mobile developers, served
 license = "AGPL-3.0-only"
 requires-python = ">=3.13,<3.14"
 dependencies = [
+    "duckdb==2.0.0",
     "fastapi>=0.115",
     "uvicorn[standard]>=0.32",
 ]
@@ -36,12 +37,15 @@ select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF", "ASYNC", "S", "N", "PT", 
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S101"]
+# Spike harnesses build SQL from module constants and their own scratch paths, never from input.
+"spikes/**" = ["S101", "S608"]
+"tests/spikes/**" = ["S101", "S608"]
 
 [tool.mypy]
 python_version = "3.13"
 strict = true
 warn_unreachable = true
-files = ["mia", "tests"]
+files = ["mia", "spikes", "tests"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -1,6 +1,6 @@
 # System architecture
 
-> Last updated: 2026-10-30 — P0.01 · Source: blueprint §7.1, §7.2, §7.3, §7.4, §7.5, §7.6 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-30 — P0.15 · Source: blueprint §7.1, §7.2, §7.3, §7.4, §7.5, §7.6 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Overview
 
@@ -43,7 +43,7 @@
 
 - **Two processes, one container (T-01, D-22).** DuckDB settings (`memory_limit`, `threads`, `enable_external_access`, `allowed_directories`, `lock_configuration`, `max_execution_time`) are **global** for a DuckDB instance; separate limits and sandboxing per connection are not possible (verified on 2026-10-30). Therefore:
   - The **writer process** (API, scheduler, connectors, lake writer, warehouse builder) is the sole owner of `mia.duckdb`.
-  - After each successful warehouse run, the writer publishes a consistent **published generation** of `core/hist/link/meta` (`/data/published/gen-<n>.duckdb`, checkpoint + atomic copy or a new file) and atomically switches the "current generation" pointer in `state.sqlite`.
+  - After each successful warehouse run, the writer publishes a consistent **published generation** of `core/hist/link/meta` (`/data/published/gen-<n>.duckdb`: `ATTACH` of a hidden partial file + `COPY FROM DATABASE` from a transaction snapshot, so warehouse writes continue during the copy; then fsync and rename; [ADR-0025](adr/0025-sp01-generation-publish-and-worker-settings.md)) and atomically switches the "current generation" pointer in `state.sqlite`. A worker cannot open `mia.duckdb` itself, not even `READ_ONLY`, while the writer holds it (file lock), which is why generations exist.
   - The **query worker process** (under a supervisor, in the same container) opens the current generation `READ_ONLY`; it runs with its own `memory_limit`, `threads`, `max_execution_time` values and locked security settings. Access to raw Parquet is possible only through `allowed_directories = lake root`.
   - Old generations are deleted once no query is using them (by default, the last 2 generations are kept).
   - If the worker crashes (OOM), the writer and ingestion are not affected; the supervisor restarts it.

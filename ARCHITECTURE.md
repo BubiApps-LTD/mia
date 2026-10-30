@@ -1,6 +1,6 @@
 # ARCHITECTURE.md — MIA architecture rules, ADR index, deferred decisions
 
-> Last updated: 2026-10-30 — P0.09 · Not auto-loaded. Details: [docs/architecture/overview.md](docs/architecture/overview.md), invariants: [docs/architecture/invariants.md](docs/architecture/invariants.md).
+> Last updated: 2026-10-30 — P0.15 · Not auto-loaded. Details: [docs/architecture/overview.md](docs/architecture/overview.md), invariants: [docs/architecture/invariants.md](docs/architecture/invariants.md).
 
 ## MUST
 - Pull, store, link, serve and apply approved changes — nothing else ([philosophy](docs/product/philosophy.md)).
@@ -64,6 +64,7 @@
 | [0022](docs/architecture/adr/0022-writer-worker-published-generations.md) | Writer process + query worker + read-only published generations | D-22 |
 | [0023](docs/architecture/adr/0023-honest-privacy-promise.md) | Honest privacy promise and per-field `mcp_exposure` | D-23 |
 | [0024](docs/architecture/adr/0024-blueprint-system-setup.md) | blueprint-system v3 setup — layered verification, phase workflow, root budget | — |
+| [0025](docs/architecture/adr/0025-sp01-generation-publish-and-worker-settings.md) | SP-01 result: keep generations, publish with `COPY FROM DATABASE`, worker settings order; 10 GB publish misses 30 s | — |
 
 ## Deferred decisions and their triggers
 Source: blueprint §23.2. A deferred decision becomes an ADR when its trigger fires.

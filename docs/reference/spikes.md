@@ -1,6 +1,6 @@
 # Spikes (assumptions to validate)
 
-> Last updated: 2026-10-30 — P0.01 · Source: blueprint §26 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-30 — P0.15 · Source: blueprint §26 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 | # | Question | Method | Success criterion | If it fails | Phase |
 |---|---|---|---|---|---|
@@ -21,3 +21,9 @@
 | SP-15 | Adjust and Tenjin: API access per plan, endpoints, history; Adapty export plan requirement | Documentation + trial account | Documented | Mark the connector "experimental" | P6 |
 | SP-16 | Are Apple custom product pages and Product Page Optimization results, and Google Play store listing experiments, available in the API or in analytics reports? Do Apple Ads ads come with a product page reference? | Documentation + real account | Documented; a stream if available, otherwise a `meta.caveats` + `meta.capabilities` record | Documented as out of scope | P4 |
 | SP-17 | SKAN/AAK report streams of the MMPs (AppsFlyer, Adjust, Tenjin), and access to Meta AMM data through the MMP and its terms of use | Documentation + trial account | Stream definitions + restriction notes | Only the networks' own SKAN data | P6 |
+
+## Outcomes
+
+| # | Outcome | Record |
+|---|---|---|
+| SP-01 | Design confirmed: ingestion is not affected by worker queries, a killed worker or a worker OOM; locked settings and Parquet reads under the lake root hold; `max_execution_time` interrupts. Publish < 30 s at 10 GB **not met** on the test host (143 s with `COPY FROM DATABASE`, disk-bound); generations kept, revisit trigger set | [ADR-0025](../architecture/adr/0025-sp01-generation-publish-and-worker-settings.md) |
