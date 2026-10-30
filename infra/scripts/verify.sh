@@ -26,6 +26,16 @@ run() {
 }
 skip() { summary+=("SKIP $1"); }
 
+# pnpm comes from PATH, else from corepack with the version pinned in panel/package.json.
+if command -v pnpm >/dev/null 2>&1; then PNPM="pnpm"; else PNPM="corepack pnpm"; fi
+export COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+panel_steps() {
+  [ -d panel/node_modules ] || run "panel install" bash -c "cd panel && $PNPM install --frozen-lockfile"
+  run "panel lint" bash -c "cd panel && $PNPM -s lint"
+  run "panel typecheck" bash -c "cd panel && $PNPM -s typecheck"
+  run "panel test" bash -c "cd panel && $PNPM -s test"
+}
+
 case "$mode" in
   task)
     changed=$( { git diff --name-only HEAD; git ls-files --others --exclude-standard; } | sort -u)
@@ -39,6 +49,7 @@ case "$mode" in
       run "mypy" bash -c "cd backend && uv run mypy"
       run "import-linter" bash -c "cd backend && uv run lint-imports"
     fi
+    if [ -f panel/package.json ] && echo "$changed" | grep -qE '^panel/'; then panel_steps; fi
     if [ $# -gt 0 ]; then
       if [ -f backend/pyproject.toml ]; then run "pytest $*" bash -c "cd backend && uv run pytest -q ${*#backend/}"
       else skip "pytest $* (backend/ not present yet)"; fi
@@ -55,10 +66,7 @@ case "$mode" in
       run "import-linter" bash -c "cd backend && uv run lint-imports"
       run "pytest" bash -c "cd backend && uv run pytest -q"
     else skip "backend (not present yet)"; fi
-    if [ -f panel/package.json ]; then
-      run "panel lint" bash -c "cd panel && pnpm -s lint"
-      run "panel typecheck" bash -c "cd panel && pnpm -s typecheck"
-      run "panel test" bash -c "cd panel && pnpm -s test"
+    if [ -f panel/package.json ]; then panel_steps
     else skip "panel (not present yet)"; fi
     ;;
   *) echo "usage: verify.sh task|batch [pytest targets]" >&2; exit 2 ;;
