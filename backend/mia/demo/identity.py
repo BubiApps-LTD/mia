@@ -1,0 +1,302 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+
+"""Deterministic demo identity seed (P0.14), the input of the demo generator (P1.13).
+
+The seed fixes *who* exists in the synthetic world: 3 projects with an iOS and an Android app each,
+4 ad networks with their connections, ad accounts and campaigns. It holds no facts (spend, installs,
+revenue); the generator writes those, and the known truths, on top of this seed.
+
+Rules the seed keeps so later phases can rely on them:
+
+- Same seed in, byte-identical JSON out (``build_identity(seed).to_json()``).
+- Campaigns point at apps only through the key the source itself reports (``promoted_key``): the
+  Apple Ads ``promotedObjectId`` (Adam ID), the Google Ads ``app_id`` (store ID), the Meta store URL
+  and the TikTok ``app_id`` (V-07). ``project_id`` never appears on a source-side object.
+- At least one account-level connection spans several projects, ad accounts use mixed currencies
+  and time zones, and some campaigns cannot be assigned to any app (the "Unassigned" list).
+- Synthetic names only; no real account, app or customer identifier.
+"""
+
+import dataclasses
+import json
+import random
+import re
+from collections.abc import Iterable
+from dataclasses import dataclass
+from typing import Literal
+from zoneinfo import ZoneInfo
+
+DEFAULT_SEED = 20260101
+AD_NETWORKS: tuple[str, ...] = ("apple_ads", "google_ads", "meta_ads", "tiktok_ads")
+
+Platform = Literal["ios", "android"]
+Level = Literal["account", "project"]
+
+_CURRENCY = re.compile(r"^[A-Z]{3}$")
+
+
+@dataclass(frozen=True, slots=True)
+class DemoProject:
+    project_id: str
+    name: str
+    aliases: tuple[str, ...]
+    reporting_currency_hint: str
+
+
+@dataclass(frozen=True, slots=True)
+class DemoApp:
+    app_id: str
+    project_id: str
+    name: str
+    platform: Platform
+    bundle_id: str | None
+    play_package: str | None
+    apple_adam_id: str | None
+    tiktok_app_id: str
+    reporting_tz: str
+
+
+@dataclass(frozen=True, slots=True)
+class DemoConnection:
+    connection_id: str
+    source: str
+    level: Level
+    display_name: str
+    owner_project_id: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class DemoAdAccount:
+    source: str
+    account_id: str
+    connection_id: str
+    name: str
+    currency: str
+    timezone: str
+
+
+@dataclass(frozen=True, slots=True)
+class DemoCampaign:
+    source: str
+    campaign_id: str
+    account_id: str
+    name: str
+    promoted_key: str | None
+    """The source-reported app key, or None when the source reports no app (web traffic etc.)."""
+
+
+@dataclass(frozen=True, slots=True)
+class DemoBinding:
+    project_id: str
+    connection_id: str
+    source: str
+    selector_type: str
+    selector_value: str
+
+
+def source_key(app: DemoApp, source: str) -> str | None:
+    """The key ``source`` reports for ``app`` on a promoting campaign; None if it cannot promote it."""
+    if source == "apple_ads":
+        return app.apple_adam_id if app.platform == "ios" else None
+    if source == "google_ads":
+        return app.apple_adam_id if app.platform == "ios" else app.play_package
+    if source == "meta_ads":
+        if app.platform == "ios":
+            return f"https://apps.apple.com/app/id{app.apple_adam_id}"
+        return f"https://play.google.com/store/apps/details?id={app.play_package}"
+    if source == "tiktok_ads":
+        return app.tiktok_app_id
+    raise ValueError(f"unknown ad network: {source}")
+
+
+@dataclass(frozen=True, slots=True)
+class DemoIdentity:
+    seed: int
+    projects: tuple[DemoProject, ...]
+    apps: tuple[DemoApp, ...]
+    connections: tuple[DemoConnection, ...]
+    ad_accounts: tuple[DemoAdAccount, ...]
+    campaigns: tuple[DemoCampaign, ...]
+    bindings: tuple[DemoBinding, ...]
+
+    def apps_by_source_key(self) -> dict[tuple[str, str], DemoApp]:
+        out: dict[tuple[str, str], DemoApp] = {}
+        for app in self.apps:
+            for source in AD_NETWORKS:
+                key = source_key(app, source)
+                if key is not None:
+                    out[(source, key)] = app
+        return out
+
+    def to_json(self) -> str:
+        return json.dumps(dataclasses.asdict(self), indent=2, sort_keys=True, ensure_ascii=True) + "\n"
+
+    def validate(self) -> None:
+        """Raise ValueError when references dangle, IDs repeat or a source rule is broken."""
+        _unique("project_id", (p.project_id for p in self.projects))
+        _unique("app_id", (a.app_id for a in self.apps))
+        _unique("connection_id", (c.connection_id for c in self.connections))
+        _unique("ad account", ((a.source, a.account_id) for a in self.ad_accounts))
+        _unique("campaign", ((c.source, c.campaign_id) for c in self.campaigns))
+        project_ids = {p.project_id for p in self.projects}
+        connections = {c.connection_id: c for c in self.connections}
+        accounts = {(a.source, a.account_id): a for a in self.ad_accounts}
+        apps_by_key = self.apps_by_source_key()
+        for project in self.projects:
+            _check_currency(project.reporting_currency_hint)
+        for app in self.apps:
+            if app.project_id not in project_ids:
+                raise ValueError(f"app {app.app_id}: unknown project {app.project_id}")
+            ZoneInfo(app.reporting_tz)
+        for connection in self.connections:
+            if connection.source not in AD_NETWORKS:
+                raise ValueError(f"connection {connection.connection_id}: unknown source")
+            if (connection.level == "project") != (connection.owner_project_id is not None):
+                raise ValueError(f"connection {connection.connection_id}: owner does not match level")
+        for account in self.ad_accounts:
+            conn = connections.get(account.connection_id)
+            if conn is None or conn.source != account.source:
+                raise ValueError(f"ad account {account.account_id}: unknown connection")
+            _check_currency(account.currency)
+            ZoneInfo(account.timezone)
+        for campaign in self.campaigns:
+            if (campaign.source, campaign.account_id) not in accounts:
+                raise ValueError(f"campaign {campaign.campaign_id}: unknown ad account {campaign.account_id}")
+            if (
+                campaign.promoted_key is not None
+                and (campaign.source, campaign.promoted_key) not in apps_by_key
+            ):
+                raise ValueError(f"campaign {campaign.campaign_id}: promoted key matches no app")
+        for binding in self.bindings:
+            if binding.project_id not in project_ids or binding.connection_id not in connections:
+                raise ValueError(f"binding {binding}: unknown project or connection")
+
+
+def _unique(label: str, values: Iterable[object]) -> None:
+    seen: set[object] = set()
+    for value in values:
+        if value in seen:
+            raise ValueError(f"duplicate {label}: {value}")
+        seen.add(value)
+
+
+def _check_currency(code: str) -> None:
+    if not _CURRENCY.match(code):
+        raise ValueError(f"bad currency code: {code}")
+
+
+# (slug, display name, reporting currency hint, reporting tz)
+_PROJECTS = (
+    ("puzzle-pals", "Puzzle Pals", "USD", "America/Los_Angeles"),
+    ("habit-harbor", "Habit Harbor", "EUR", "Europe/Berlin"),
+    ("snap-recipes", "Snap Recipes", "TRY", "Europe/Istanbul"),
+)
+
+# (source, account key, currency, timezone, project indexes it promotes)
+_ACCOUNTS = (
+    ("apple_ads", "org", "USD", "America/Los_Angeles", (0, 1, 2)),
+    ("google_ads", "us", "USD", "America/New_York", (0, 1)),
+    ("google_ads", "eu", "EUR", "Europe/Berlin", (2,)),
+    ("meta_ads", "main", "USD", "America/Los_Angeles", (0, 2)),
+    ("meta_ads", "tr", "TRY", "Europe/Istanbul", (1,)),
+    ("tiktok_ads", "sea", "USD", "Asia/Singapore", (0, 1)),
+)
+
+_ID_DIGITS = {"apple_ads": 8, "google_ads": 10, "meta_ads": 15, "tiktok_ads": 19}
+_CAMPAIGN_DIGITS = {"apple_ads": 10, "google_ads": 11, "meta_ads": 17, "tiktok_ads": 19}
+
+
+class _Ids:
+    def __init__(self, seed: int) -> None:
+        self._rng = random.Random(seed)  # noqa: S311 - synthetic IDs, not security
+        self._seen: set[str] = set()
+
+    def digits(self, n: int) -> str:
+        while True:
+            value = str(self._rng.randint(10 ** (n - 1), 10**n - 1))
+            if value not in self._seen:
+                self._seen.add(value)
+                return value
+
+
+def build_identity(seed: int = DEFAULT_SEED) -> DemoIdentity:
+    ids = _Ids(seed)
+    projects: list[DemoProject] = []
+    apps: list[DemoApp] = []
+    for slug, name, currency, tz in _PROJECTS:
+        project_id = f"prj-{slug}"
+        projects.append(DemoProject(project_id, name, (slug.replace("-", " "),), currency))
+        reverse = "com.demostudio." + slug.replace("-", "")
+        apps.append(
+            DemoApp(
+                app_id=f"app-{slug}-ios",
+                project_id=project_id,
+                name=name,
+                platform="ios",
+                bundle_id=reverse,
+                play_package=None,
+                apple_adam_id=ids.digits(10),
+                tiktok_app_id=ids.digits(19),
+                reporting_tz=tz,
+            )
+        )
+        apps.append(
+            DemoApp(
+                app_id=f"app-{slug}-android",
+                project_id=project_id,
+                name=name,
+                platform="android",
+                bundle_id=None,
+                play_package=reverse,
+                apple_adam_id=None,
+                tiktok_app_id=ids.digits(19),
+                reporting_tz=tz,
+            )
+        )
+
+    connections = tuple(
+        DemoConnection(f"conn-{source}", source, "account", f"Demo Studio {source}", None)
+        for source in AD_NETWORKS
+    )
+    accounts: list[DemoAdAccount] = []
+    campaigns: list[DemoCampaign] = []
+    bindings: list[DemoBinding] = []
+    for source, key, currency, tz, promoted in _ACCOUNTS:
+        account_id = ids.digits(_ID_DIGITS[source])
+        if source == "meta_ads":
+            account_id = f"act_{account_id}"
+        accounts.append(DemoAdAccount(source, account_id, f"conn-{source}", f"Demo {key}", currency, tz))
+        for index in promoted:
+            project_id = projects[index].project_id
+            bindings.append(DemoBinding(project_id, f"conn-{source}", source, "ad_account", account_id))
+            for app in (a for a in apps if a.project_id == project_id):
+                promoted_key = source_key(app, source)
+                if promoted_key is None:
+                    continue
+                campaigns.append(
+                    DemoCampaign(
+                        source=source,
+                        campaign_id=ids.digits(_CAMPAIGN_DIGITS[source]),
+                        account_id=account_id,
+                        name=f"{app.name} {app.platform} {key}",
+                        promoted_key=promoted_key,
+                    )
+                )
+        if source in ("google_ads", "meta_ads") and key in ("us", "main"):
+            campaigns.append(
+                DemoCampaign(
+                    source, ids.digits(_CAMPAIGN_DIGITS[source]), account_id, "Website traffic", None
+                )
+            )
+
+    identity = DemoIdentity(
+        seed=seed,
+        projects=tuple(projects),
+        apps=tuple(apps),
+        connections=connections,
+        ad_accounts=tuple(accounts),
+        campaigns=tuple(campaigns),
+        bindings=tuple(bindings),
+    )
+    identity.validate()
+    return identity
