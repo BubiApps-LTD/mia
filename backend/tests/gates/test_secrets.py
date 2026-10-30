@@ -7,7 +7,10 @@ can come from); the app is started and every parameterless GET route is called. 
 plain, URL-encoded, hex or base64 form, in a response body or header, in a log record (DEBUG and up), on
 stdout/stderr, or on the MCP surface. The scanner is proven to catch planted leaks. The gitleaks half of
 the gate (history plus working tree) runs in ``infra/scripts/gitleaks_scan.py``; its planted-secret probe
-is here too. P1.01 adds the vault round-trip and log redaction cases; P3 adds MCP responses.
+is here too. P1.01 vault cases: a stored canary round-trips but never appears in a sealed record, a
+repr or an error; once the vault has seen a value, no log record (message, arguments, traceback, any
+encoding) carries it; a master key from the environment is redacted even when malformed. P3 adds MCP
+responses.
 """
 
 import base64
@@ -30,6 +33,18 @@ from fastapi.testclient import TestClient
 
 from mia.app import create_app
 from mia.mcp.tools import tool_names
+from mia.vault import (
+    REDACTOR,
+    MasterKey,
+    MasterKeyError,
+    MemoryRecordStore,
+    Secret,
+    Vault,
+    VaultError,
+    install_log_redaction,
+    load_master_key,
+    uninstall_log_redaction,
+)
 
 REPO = Path(__file__).resolve().parents[3]
 GITLEAKS = REPO / "infra" / "scripts" / "gitleaks_scan.py"
@@ -176,3 +191,106 @@ def test_gitleaks_passes_a_clean_directory(tmp_path: Path) -> None:
         [sys.executable, str(GITLEAKS), "--dir", str(tmp_path)], capture_output=True, text=True, check=False
     )
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+# --- vault (P1.01) -----------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def redaction() -> Iterable[None]:
+    install_log_redaction()
+    yield
+    REDACTOR.clear()
+
+
+def _record_texts(caplog: pytest.LogCaptureFixture) -> list[str]:
+    formatter = logging.Formatter("%(message)s")
+    return [formatter.format(r) for r in caplog.records] + [repr(r.exc_info) for r in caplog.records]
+
+
+def test_vault_round_trip_never_exposes_the_value(canaries: list[str]) -> None:
+    store = MemoryRecordStore()
+    vault = Vault(MasterKey.generate(), store)
+    sealed = [vault.put(f"conn-{i}/token", value) for i, value in enumerate(canaries)]
+    assert [vault.get(f"conn-{i}/token").reveal() for i in range(len(canaries))] == canaries
+    texts = [repr(vault), *map(repr, sealed), *(repr(vault.get(r.record_id)) for r in sealed)]
+    texts += [f"{vault.get(r.record_id)}" for r in sealed]
+    texts += [r.wrapped_key.hex() + r.ciphertext.hex() for r in sealed]
+    texts += [r.wrapped_key.decode("latin-1") + r.ciphertext.decode("latin-1") for r in sealed]
+    assert leaks(texts, canaries) == []
+
+
+def test_vault_errors_never_carry_the_value(canaries: list[str]) -> None:
+    store = MemoryRecordStore()
+    vault = Vault(MasterKey.generate(), store)
+    vault.put("conn/token", canaries[0])
+    errors: list[str] = []
+    wrong_key = Vault(MasterKey.generate(), store)
+    for target, record_id in ((wrong_key, "conn/token"), (vault, "conn/missing")):
+        with pytest.raises(VaultError) as info:
+            target.get(record_id)
+        errors.append("".join(traceback.format_exception(info.value)))
+    assert leaks(errors, canaries) == []
+
+
+def test_logs_are_redacted_once_the_vault_has_seen_a_value(
+    canaries: list[str], redaction: None, caplog: pytest.LogCaptureFixture, capfd: pytest.CaptureFixture[str]
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    vault = Vault(MasterKey.generate(), MemoryRecordStore())
+    token, oauth = canaries[1], canaries[2]
+    vault.put("conn/token", token)
+    vault.put("conn/oauth", Secret(oauth))
+    opened = vault.get("conn/token").reveal()
+    log = logging.getLogger("mia.connectors.planted")
+    log.debug("calling with Authorization: Bearer %s", opened)
+    log.info(f"query string ?token={quote(oauth, safe='')}")
+    log.warning("header %s", base64.b64encode(f"Bearer {opened}".encode()))
+    log.error("hex body %s", oauth.encode().hex())
+    try:
+        raise RuntimeError(f"token exchange failed for {oauth}")
+    except RuntimeError:
+        log.exception("refresh failed")
+    logging.getLogger("uvicorn.error").info("request carried %s", token, stack_info=True)
+    out, err = capfd.readouterr()
+    assert len(caplog.records) == 6
+    assert leaks([*_record_texts(caplog), out, err], [token, oauth]) == []
+
+
+def test_redaction_probe_without_the_filter_the_scanner_catches_the_log(
+    canaries: list[str], caplog: pytest.LogCaptureFixture
+) -> None:
+    uninstall_log_redaction()
+    try:
+        caplog.set_level(logging.DEBUG)
+        vault = Vault(MasterKey.generate(), MemoryRecordStore())
+        vault.put("conn/token", canaries[1])
+        logging.getLogger("mia.planted").debug("Bearer %s", vault.get("conn/token").reveal())
+        assert leaks(_record_texts(caplog), canaries) == [1]
+    finally:
+        REDACTOR.clear()
+        install_log_redaction()
+
+
+def test_master_key_from_a_malformed_environment_is_not_echoed(
+    canaries: list[str], redaction: None, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    with pytest.raises(MasterKeyError) as info:
+        load_master_key(tmp_path / "missing" / "mia_master_key")
+    logging.getLogger("mia.planted").error("startup env %s", os.environ["MIA_MASTER_KEY"])
+    texts = ["".join(traceback.format_exception(info.value)), *_record_texts(caplog)]
+    assert leaks(texts, canaries[:1]) == []
+
+
+def test_master_key_file_is_never_logged(
+    redaction: None, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    path = tmp_path / "secrets" / "mia_master_key"
+    loaded = load_master_key(path, environ={})
+    raw = path.read_bytes()
+    assert loaded.generated
+    texts = [*_record_texts(caplog), repr(loaded), str(loaded.key)]
+    assert raw.hex() not in "".join(texts)
+    assert base64.b64encode(raw).decode() not in "".join(texts)

@@ -5,6 +5,7 @@ description = "Self-hosted, open source data layer for mobile developers, served
 license = "AGPL-3.0-only"
 requires-python = ">=3.13,<3.14"
 dependencies = [
+    "cryptography>=46",
     "duckdb==2.0.0",
     "fastapi>=0.115",
     "mcp==2.3.0",

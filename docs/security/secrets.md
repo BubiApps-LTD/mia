@@ -1,7 +1,14 @@
 # Secrets and keys
 
-> Last updated: 2026-10-30 — P0.01 · Source: blueprint §15.3 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-30 — P1.01 · Source: blueprint §15.3 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 - **Master key:** A 32-byte random value, `/run/secrets/mia_master_key` (Docker secret or bind mount, `0400`). An environment variable is accepted only if the user insists, and with a warning.
 - **Rotation:** `mia rotate-key` rewraps all data keys with the new key. The old key is kept, if the user chooses, so that old backups can be opened.
 - **DuckDB encryption (optional, D-12):** AES-256-GCM with `ATTACH … (ENCRYPTION_KEY …)` (file, WAL and temporary files). Parquet lake files are not encrypted by DuckDB; disk encryption (LUKS/FileVault) is recommended. Note: DuckDB encryption is not NIST-compliant yet.
+
+## Vault implementation (P1.01, `backend/mia/vault/`)
+
+- **Envelope (`envelope.py`):** every record gets a fresh 256-bit data key. The value is sealed with AES-256-GCM under the data key (`nonce ‖ ciphertext`, associated data `mia-vault/v1/value\0<record_id>`); the data key is wrapped with AES-256-GCM under the master key (associated data binds `key_id` and `record_id`). A `SealedRecord` holds `record_id`, `key_id`, `wrapped_key`, `ciphertext` and the format version; a value, a wrapped key or a record id moved onto another record does not open. A wrong master key, a foreign `key_id` or tampering raises `VaultError`, whose message names the record and `key_id` only. Persistence goes through the `RecordStore` protocol; `state.sqlite` implements it from P1.03 (`MemoryRecordStore` for tests).
+- **Master key (`master.py`):** `load_master_key()` reads the 32 raw bytes of the key file (default `/run/secrets/mia_master_key`; any other size is refused; a file readable by group or others logs a warning). A missing file is generated on first start with an exclusive, no-follow create and mode `0400`, and the result reports `generated` so the panel can show the backup warning. `MIA_MASTER_KEY` (base64 of 32 bytes) is used only when no key file exists, always with a warning; the file wins when both exist. `key_id` is `mk_` + the first 16 hex characters of SHA-256 over a fixed label and the key. The app calls the loader at startup once it has its settings (P1.14).
+- **Secret type (`secret.py`):** `Secret` renders as a fixed mask in `str`, `repr` and formatting; only `reveal()` returns the value; it cannot be pickled or hashed.
+- **Log redaction (`redact.py`):** values the vault stores or opens, and a `MIA_MASTER_KEY` value, are registered with the process redactor. `create_app()` installs a log record factory that scrubs every record of every logger at creation: the formatted message (arguments are dropped), the traceback and the stack info, in plain, URL-encoded, hex and base64 (any alignment) form. Values shorter than 8 bytes are matched only in plain form. `secrets:test` proves it with canaries and a probe without the factory.

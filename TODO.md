@@ -12,7 +12,7 @@ NOT_STARTED · IN_PROGRESS (at least one task done) · BLOCKED (only manual task
 | Phase | Status | Theme | Next open task |
 |---|---|---|---|
 | P0 | BLOCKED | Foundation, gates and desk spikes | P0.13 (⏸M03) |
-| P1 | NOT_STARTED | Core platform | P1.01 |
+| P1 | IN_PROGRESS | Core platform | P1.02 |
 | P2 | NOT_STARTED | Panel shell and setup wizard | P2.01 |
 | P3 | NOT_STARTED | MCP core | P3.01 |
 | P4 | NOT_STARTED | Connector wave 1 | P4.02 |
@@ -71,7 +71,7 @@ infra/scripts/gate next --check-budget
 - **Amaç:** The skeleton in which data is written, modeled and read safely: vault, state, lake, warehouse, project model, writer/worker processes, scheduler, connector base, demo data and CLI.
 
 ### Tasks
-- [ ] **P1.01 — Vault (S-01).** Envelope encryption: per-record data key, AES-256-GCM, wrapped by the master key with `key_id`; master key file `0400`, generated on first start; secrets never logged. `secrets:test` covers redaction. Kritik yol.
+- [x] **P1.01 — Vault (S-01).** Envelope encryption: per-record data key, AES-256-GCM, wrapped by the master key with `key_id`; master key file `0400`, generated on first start; secrets never logged. `secrets:test` covers redaction. Kritik yol.
 - [ ] ⛓P1.01 **P1.02 — mia rotate-key.** Re-wrap every data key with a new master key; optionally keep the old key for old backups; test that rotated secrets decrypt and old ones do not with a wrong key. Kritik yol.
 - [ ] **P1.03 — State schema and migrations.** `state.sqlite` (WAL) with SQLAlchemy Core + Alembic, forward-only; `migrations:test` upgrades a fixture of the previous version. Kritik yol.
 - [ ] **P1.04 — Lake writer.** Arrow → Parquet (ZSTD), hive layout of [overview](docs/architecture/overview.md#directory-layout-data-volume), tmp → rename, pull manifest, one file per pull, no file for unchanged content (V-01, V-08). Kritik yol.
