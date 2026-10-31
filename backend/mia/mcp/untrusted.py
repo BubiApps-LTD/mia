@@ -14,8 +14,9 @@ keeps that text from posing as MIA's own output:
   breaks included) and invisible Unicode format characters (bidirectional overrides, zero-width marks) are
   written as ``\\n`` / ``\\u202e`` escapes, so a value can neither start a line of its own (a forged
   ``provenance:`` line, a fake heading) nor hide or reorder text;
-- ``text_columns(width, rows)``: the columns of a result that hold text values. Any text column may come
-  from a source, so every one of them is marked; numbers, dates and booleans are not text.
+- ``text_columns(width, rows)``: the columns of a result that hold text values, also nested in a list,
+  struct or map value. Any text column may come from a source, so every one of them is marked; numbers,
+  dates and booleans are not text.
 
 The structured form keeps the exact values (JSON escapes them); only the text form is escaped.
 """
@@ -60,12 +61,29 @@ def _name(column: object) -> str:
     return text if len(text) <= NAME_CHARS else text[:NAME_CHARS] + "..."
 
 
+def holds_text(value: object) -> bool:
+    """Whether ``value`` is text or a list, tuple or dict (DuckDB LIST, STRUCT, MAP) with text inside.
+
+    Dict keys count too: a MAP can be keyed by source text, and a STRUCT cannot be told apart from it here.
+    """
+    if isinstance(value, str):
+        return True
+    if isinstance(value, list | tuple):
+        return any(holds_text(v) for v in value)
+    if isinstance(value, dict):
+        return any(holds_text(k) or holds_text(v) for k, v in value.items())
+    return False
+
+
 def text_columns(width: int, rows: Iterable[Sequence[object]]) -> list[int]:
-    """Positions of the columns (of ``width``) that hold a text value in any row, in column order."""
+    """Positions of the columns (of ``width``) that hold text in any row, in column order.
+
+    A list, struct or map column counts when text is nested in it (``array_agg(campaign_name)``).
+    """
     found: set[int] = set()
     for row in rows:
         for i, value in enumerate(row[:width]):
-            if i not in found and isinstance(value, str):
+            if i not in found and holds_text(value):
                 found.add(i)
         if len(found) == width:
             break
