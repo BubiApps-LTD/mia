@@ -14,6 +14,7 @@ import {
 } from "@/api/client";
 import { expiryText } from "@/connections/shared";
 import { createAppRouter } from "@/router";
+import { expectAccessible } from "@/test/axe";
 
 const SECRET = "panel-test-credential-value";
 
@@ -245,5 +246,18 @@ describe("connections", () => {
     expect(expiryText("2026-01-01T00:00:00Z", new Date("2026-10-31T00:00:00Z"))).toBe(
       "Expired on 2026-01-01 00:00 UTC",
     );
+  });
+});
+
+describe("connections accessibility (P2.10)", () => {
+  it("has no critical or serious axe findings on the list and a connection page", async () => {
+    const view = renderPanel(new FakeConnections(), "/connections");
+    await screen.findByRole("table", { name: "Saved connections" });
+    await expectAccessible();
+    view.unmount();
+
+    renderPanel(new FakeConnections(), "/connections/conn-ex");
+    await screen.findByRole("heading", { level: 1, name: "Example Ads (Studio)" });
+    await expectAccessible();
   });
 });

@@ -12,6 +12,7 @@ import {
   type UnassignedList,
 } from "@/api/client";
 import { createAppRouter } from "@/router";
+import { expectAccessible } from "@/test/axe";
 
 function item(overrides: Partial<UnassignedItem>): UnassignedItem {
   return {
@@ -205,5 +206,13 @@ describe("unassigned", () => {
       "href",
       "/unassigned",
     );
+  });
+});
+
+describe("unassigned accessibility (P2.10)", () => {
+  it("has no critical or serious axe findings", async () => {
+    renderPanel(new FakeUnassigned());
+    await screen.findByRole("list", { name: "Campaigns" });
+    await expectAccessible();
   });
 });

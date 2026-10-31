@@ -194,7 +194,7 @@ function CredentialInput({
         rows={5}
         autoComplete="off"
         spellCheck={false}
-        className="flex w-full rounded-md border border-border bg-background px-3 py-2 font-mono text-xs focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+        className="flex w-full rounded-md border border-input bg-background px-3 py-2 font-mono text-xs focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
         value={value}
         onChange={(event) => {
           onChange(event.target.value);

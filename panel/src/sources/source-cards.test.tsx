@@ -12,6 +12,7 @@ import {
 } from "@/api/client";
 import { ApiContext } from "@/api/context";
 import { SourceCards } from "@/sources/source-cards";
+import { expectAccessible } from "@/test/axe";
 
 const GUIDE = "https://developers.example.com/docs/api-tokens";
 
@@ -265,5 +266,13 @@ describe("source cards", () => {
         .map((h) => h.textContent),
     ).toEqual(["Revenue", "Store", "Ads", "Analytics", "Ad revenue", "MMP"]);
     expect(within(list).getAllByText("No connector in this build yet.")).toHaveLength(6);
+  });
+});
+
+describe("source cards accessibility (P2.10)", () => {
+  it("has no critical or serious axe findings", async () => {
+    renderCards(new FakeSources());
+    await screen.findByRole("article", { name: "Example Ads" });
+    await expectAccessible();
   });
 });

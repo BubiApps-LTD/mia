@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
 
 import { App } from "@/app";
@@ -15,6 +15,7 @@ import {
   setCsrfToken,
 } from "@/api/client";
 import { createAppRouter } from "@/router";
+import { expectAccessible } from "@/test/axe";
 
 /** An in-memory stand-in for the P2.04 projects API (one shared account connection, one project-level). */
 class FakeProjects {
@@ -261,5 +262,24 @@ describe("projects", () => {
   it("shows a missing project as an error", async () => {
     renderPanel(new FakeProjects(), "/projects/p-9");
     expect(await screen.findByRole("alert")).toHaveTextContent("project p-9 does not exist");
+  });
+});
+
+describe("projects accessibility (P2.10)", () => {
+  it("has no critical or serious axe findings on the list and a project page", async () => {
+    const server = new FakeProjects();
+    server.add("Snap Notes", ["notes"]);
+    renderPanel(server, "/");
+    await screen.findByRole("list", { name: "Projects" });
+    await expectAccessible();
+    cleanup();
+
+    renderPanel(server, "/projects/p-1");
+    await screen.findByRole("heading", { level: 1, name: "Snap Notes" });
+    await expectAccessible();
+    for (const tab of ["Sources", "Repos"]) {
+      fireEvent.click(screen.getByRole("tab", { name: tab }));
+      await expectAccessible();
+    }
   });
 });

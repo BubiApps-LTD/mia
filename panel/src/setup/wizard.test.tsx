@@ -14,6 +14,7 @@ import {
 } from "@/api/client";
 import { createAppRouter } from "@/router";
 import { resumeStep } from "@/setup/steps";
+import { expectAccessible } from "@/test/axe";
 
 const PASSWORD = "correct horse battery staple";
 const KEY_BYTES = new Uint8Array(32).fill(7);
@@ -234,8 +235,11 @@ function renderPanel(panel: FakePanel, path = "/setup") {
   render(<App router={createAppRouter({ initialPath: path })} client={client} />);
 }
 
+// Every wizard step is audited with axe on arrival (P2.10).
 async function step(name: string, timeout = 3000) {
-  return screen.findByRole("heading", { level: 1, name }, { timeout });
+  const heading = await screen.findByRole("heading", { level: 1, name }, { timeout });
+  await expectAccessible();
+  return heading;
 }
 
 function click(name: string | RegExp) {

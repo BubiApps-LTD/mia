@@ -39,6 +39,7 @@ panel_steps() {
   run "panel lint" bash -c "cd panel && $PNPM -s lint"
   run "panel typecheck" bash -c "cd panel && $PNPM -s typecheck"
   run "panel test" bash -c "cd panel && $PNPM -s test"
+  run "panel budget" bash -c "cd panel && $PNPM -s budget"
 }
 
 case "$mode" in

@@ -14,6 +14,7 @@ import {
   type TableDetail,
 } from "@/api/client";
 import { createAppRouter } from "@/router";
+import { expectAccessible } from "@/test/axe";
 
 const HOSTILE = "<img src=x onerror=alert(1)>";
 
@@ -274,5 +275,17 @@ describe("data page", () => {
     renderPanel(new FakeData(), "/");
     const nav = await screen.findByRole("navigation", { name: "Panel sections" });
     expect(within(nav).getByRole("link", { name: "Data" })).toHaveAttribute("href", "/data");
+  });
+});
+
+describe("data page accessibility (P2.10)", () => {
+  it("has no critical or serious axe findings with a table open", async () => {
+    renderPanel(new FakeData());
+    const tables = await screen.findByRole("list", { name: "Tables" });
+    await expectAccessible();
+    fireEvent.click(within(tables).getByRole("button", { name: "core.ad_campaigns" }));
+    await screen.findByRole("table", { name: "Column dictionary" });
+    await screen.findByRole("table", { name: "Preview of core.ad_campaigns" });
+    await expectAccessible();
   });
 });

@@ -6,6 +6,8 @@ import { afterEach } from "vitest";
 
 // jsdom does not implement scrolling; the router restores scroll positions on navigation.
 window.scrollTo = () => undefined;
+// jsdom has no canvas; axe probes it for icon fonts and copes with null.
+HTMLCanvasElement.prototype.getContext = () => null;
 
 afterEach(() => {
   cleanup();

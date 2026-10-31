@@ -1,12 +1,12 @@
 # Panel
 
-> Last updated: 2026-10-31 — P2.09 · Source: blueprint §14.1, §14.2, §14.3 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P2.10 · Source: blueprint §14.1, §14.2, §14.3 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Principles
 
 - The panel is a **setup and control** surface; it is not an analysis surface. It has no business metric charts (U-01). It has only operational visuals: freshness, row counts, storage, quota.
 - Single user. The session cookie is `HttpOnly`, `Secure` (on HTTPS), `SameSite=Strict`. Optional TOTP.
-- Accessible (WCAG 2.2 AA), usable with the keyboard, light/dark theme.
+- Accessible (WCAG 2.2 AA), usable with the keyboard, light/dark theme; see [Theme, accessibility and budget](#theme-accessibility-and-budget).
 
 ## Panel API and client
 
@@ -149,6 +149,17 @@ P2.09; code in `backend/mia/panel_api/settings.py`, `logs.py` and `panel/src/set
 - **Security:** the password, TOTP and sessions use the [auth](#authentication) routes (a password change signs every other session out). The master key is rotated with `mia rotate-key` on the server ([secrets](../security/secrets.md)), because the service holds the key in memory and must restart; the page shows the command (`--new-key-file <data dir>/mia_master_key.new` when the key folder is read-only, as with a Docker secret), and the state from the vault's key fence: `ready`, `rotating` (an interrupted run), `restart_required` (rotated, this service still has the old key) or `environment` (a key from `MIA_MASTER_KEY` is not rotated in place). Key material is never returned (U-08).
 - **Logs:** `LogBuffer` is a handler on the root logger for the app's lifetime that keeps the newest 1,000 records in memory (no log file, no extra service, U-06). Records are already scrubbed by the process-wide redaction and the buffer redacts once more (S-01); a message is cut at 4,000 characters; the page renders it as plain text (S-08).
 - All values are JSON in `state.sqlite` → `settings`; the body fields are strict (no `"7"` for a number, no `1` for a boolean).
+
+## Theme, accessibility and budget
+
+P2.10; code in `panel/src/theme/` and `panel/src/index.css`.
+
+- **Tokens only:** `index.css` holds the only colour values: a light and a dark token block (`background`, `foreground`, `muted`, `muted-foreground`, `primary`, `primary-foreground`, `border`, `input`, `ring`, `destructive`). Components use the token utilities; `border` is for decorative separators, `input` for the boundary of form controls. A test fails on any raw palette class, hex, `rgb()`/`oklch()` value or arbitrary colour in `panel/src`.
+- **Contrast:** the theme test converts every token to sRGB and holds both themes to WCAG 2.2 AA: text pairs (foreground and muted-foreground on background and muted, primary-foreground on primary, destructive on background and muted) at 4.5:1, control boundaries (`input`), the focus ring and primary at 3:1.
+- **Theme choice:** a Theme selector (System, Light, Dark) sits in the panel header. System follows `prefers-color-scheme` live; a pick is stored in this browser only (`localStorage` key `mia.theme`, nothing goes to the server) and applied to `<html data-theme>` before the first paint. Tailwind's `dark:` variant follows the chosen theme.
+- **Keyboard:** the first tab stop is a "Skip to main content" link to `<main id="main">`; every shared control (button, input, select, textarea) shows a `focus-visible` ring; forms use native elements and the project tabs use the ARIA tab roles.
+- **axe audit:** `axe-core` runs in the panel unit tests (WCAG 2.0/2.1/2.2 A and AA plus best practices) on the shell, every setup wizard step of the demo run, Projects (list and each project tab), Connections (list and a connection), source cards, Unassigned, Data (with a table open) and Settings. A critical or serious finding fails the test. jsdom cannot paint, so `color-contrast` is covered by the token contrast test instead.
+- **Budget:** `pnpm budget` builds the panel and gzips every JavaScript file of `dist/`; together they stay under 300 KB (first measurement 135.7 KB). It runs in `verify:task` and `verify:batch` with the other panel steps.
 
 ## Information architecture
 

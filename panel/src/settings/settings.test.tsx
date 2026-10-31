@@ -13,6 +13,7 @@ import {
   type SettingsState,
 } from "@/api/client";
 import { createAppRouter } from "@/router";
+import { expectAccessible } from "@/test/axe";
 
 const HOSTILE = "<img src=x onerror=alert(1)>";
 
@@ -349,5 +350,15 @@ describe("settings page", () => {
       "href",
       "/settings",
     );
+  });
+});
+
+describe("settings page accessibility (P2.10)", () => {
+  it("has no critical or serious axe findings", async () => {
+    renderPanel(new FakeSettings());
+    await screen.findByRole("heading", { level: 1, name: "Settings" });
+    await section("Public URL");
+    await screen.findByRole("heading", { name: "About" });
+    await expectAccessible();
   });
 });
