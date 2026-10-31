@@ -14,10 +14,12 @@
 """
 
 import json
+import shlex
 import socket
 import sqlite3
 import threading
 import time
+import tomllib
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -284,6 +286,24 @@ def test_client_snippets_carry_endpoint_and_token() -> None:
     assert f'url = "{url}"' in snippets["codex"]
     assert 'bearer_token_env_var = "MIA_MCP_TOKEN"' in snippets["codex"]
     assert f"export MIA_MCP_TOKEN={token}" in snippets["codex"]
+
+
+def test_client_snippets_parse_to_the_configurations_real_clients_accepted() -> None:
+    """P3.16 (K4): the printed snippets parse to the shapes Claude Code and Codex CLI connected with."""
+    token = "mia_" + "Z" * 43
+    snippets = client_snippets(LOCAL_ENDPOINT, token)
+    # Claude Code: the shell line is one `claude mcp add` call with the bearer header as a single argument.
+    assert shlex.split(snippets["claude_code"]) == [
+        "claude", "mcp", "add", "--transport", "http", "mia", LOCAL_ENDPOINT,
+        "--header", f"Authorization: Bearer {token}",
+    ]  # fmt: skip
+    # Codex CLI: the config.toml part is valid TOML; the token stays out of the file (env var only).
+    toml_part, profile = snippets["codex"].split("\n\n# shell profile\n")
+    assert tomllib.loads(toml_part) == {
+        "mcp_servers": {"mia": {"url": LOCAL_ENDPOINT, "bearer_token_env_var": "MIA_MCP_TOKEN"}}
+    }
+    assert token not in toml_part
+    assert shlex.split(profile) == ["export", f"MIA_MCP_TOKEN={token}"]
 
 
 def test_cli_prints_the_token_once_and_never_lists_it(

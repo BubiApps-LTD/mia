@@ -1,6 +1,6 @@
 # MCP server: protocol, authentication, audit
 
-> Last updated: 2026-10-31 — P3.13 · Source: blueprint §11.1, §11.2, §11.7 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P3.16 · Source: blueprint §11.1, §11.2, §11.7 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Protocol and connection
 
@@ -12,7 +12,7 @@
   - An HTTP refusal (401 names `MIA_MCP_TOKEN`, 403, 421) or an unreachable endpoint becomes a JSON-RPC error (`-32000`) for that request; a JSON-RPC error body from the server is relayed unchanged; a non-JSON line gets `-32700`.
   - Use from the container: `docker exec -i -e MIA_MCP_TOKEN mia mia mcp-stdio` (e.g. Claude Desktop `"command": "docker", "args": ["exec", "-i", "-e", "MIA_MCP_TOKEN", "mia", "mia", "mcp-stdio"], "env": {"MIA_MCP_TOKEN": "mia_…"}`).
   - `.mcpb`: `mia mcp-bundle [--out mia.mcpb]` (`mia.mcp.mcpb`) writes a deterministic MCP Bundle (manifest `0.3`, `server.type` `python`): `manifest.json` + `server/mia_bridge.py` (the bridge source unchanged), run with the local `python3`. Install settings: `mcp_url` (default loopback URL) and `mcp_token` (`sensitive`, no default), passed as `MIA_MCP_URL`/`MIA_MCP_TOKEN`. The bundle carries no token or user data.
-  - Acceptance: `backend/tests/unit/test_mcp_stdio.py` (SDK stdio client in legacy and 2026-07-28 mode over a real socket: tools, a project query with provenance, a foreign-project refusal, the audit row under the token; raw legacy lines; revoked/unknown token → JSON-RPC 401 error without the token; no token and remote http refused at start; unreachable endpoint answered; bundle manifest, determinism and the extracted bridge running alone under `python -I`). Real-client check with Claude Desktop/Code, Cursor and Codex CLI is K4 (P3.16).
+  - Acceptance: `backend/tests/unit/test_mcp_stdio.py` (SDK stdio client in legacy and 2026-07-28 mode over a real socket: tools, a project query with provenance, a foreign-project refusal, the audit row under the token; raw legacy lines; revoked/unknown token → JSON-RPC 401 error without the token; no token and remote http refused at start; unreachable endpoint answered; bundle manifest, determinism and the extracted bridge running alone under `python -I`). Real-client check: see [Real clients](#real-clients-p316-k4).
 - **Transport:** Streamable HTTP only, `/mcp`. The old HTTP+SSE transport is not supported. It is mounted into FastAPI with `mcp.streamable_http_app(streamable_http_path="/mcp", stateless_http=True, json_response=True)` and routed for the exact path `/mcp` only (`Route("/mcp", endpoint=<MCP app>)`, P3.01 amendment of ADR-0027: a root mount would swallow every route added later and every unknown path); `session_manager.run()` runs inside the FastAPI lifespan (a mounted app's own lifespan never runs). One endpoint serves the 2025-06-18/2025-11-25 `initialize` handshake and the 2026-07-28 stateless envelope ([ADR-0027](../architecture/adr/0027-sp08-mcp-sdk-2-fastapi-mount-and-bearer-hook.md)).
 - **Host/Origin:** DNS-rebinding protection always on with explicit settings: loopback hosts (`127.0.0.1:*`, `localhost:*`, `[::1]:*`) plus the configured public host and its `https://` origin. Foreign Host → 421, foreign Origin → 403; authentication is checked first. The public URL is the `server.public_url` setting in `state.sqlite` (written by the panel's Settings page): stored normalized as `https://host[:port]` (http, user info, path, query and fragment refused, S-09) and read on startup; on the default port both `host` and `host:443` are admitted. `mia.mcp.server.apply_public_url` refills the allowlist when the setting changes.
 - **Statelessness and handles:** State between calls is carried only through explicit IDs: `proposal_id`, `query_id` (pages of a large result), `report_run_id`. This matches the stateless spec exactly.
@@ -36,6 +36,18 @@
 - Acceptance: `backend/tests/unit/test_mcp_tokens.py` (401 for missing, malformed, non-bearer, unknown, hashed and revoked credentials on POST/GET/DELETE, with and without tokens, with the public Host and a foreign Host).
 
 **Rule (S-03):** The MCP endpoint is never exposed without authentication, in any configuration. This includes local installations.
+
+### Real clients (P3.16, K4)
+Local demo install (`mia init` → `mia demo` → `mia rebuild-warehouse` → `mia mcp-token create`, `uvicorn mia.app:create_app --factory` on `127.0.0.1:8790`), 2026-10-31; each call is in `mia mcp-calls` under the token:
+
+| Client | Configuration | Result |
+|---|---|---|
+| Claude Code 2.1.308 | printed snippet as `--mcp-config` JSON (`type: http`, `headers.Authorization`) | connected; the model called `projects_list` and `sql_query` (provenance first, structured content shown) |
+| Claude Code 2.1.308 (stdio) | `mia mcp-stdio` with `MIA_MCP_TOKEN` | connected through the bridge; `projects_list` called |
+| Codex CLI 0.165.0 | `mcp_servers.mia.url` + `bearer_token_env_var = "MIA_MCP_TOKEN"` | connected; the model called `projects_list` and `sql_query` (text page with provenance line) |
+| Cursor | `.cursor/mcp.json` | not installed on this machine → MV-03 (with screenshots of all three clients) |
+
+`claude mcp add … -s project` from the printed line writes the same `.mcp.json` shape; a project-scope server waits for the interactive trust prompt. `test_mcp_tokens.py` checks that the printed snippets parse to these shapes (shell line, Codex TOML without the token).
 
 ## Untrusted data
 
