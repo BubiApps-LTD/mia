@@ -931,9 +931,10 @@ class ReadService:
                 (sid, stream), {"next_due": None, "jobs": {}, "last_error": None, "gaps": {}}
             )
 
-        failed = 0
         open_gaps = 0
-        failing: set[tuple[str, str]] = set()  # streams whose most recent finished job failed
+        # streams whose most recent finished job failed, with their failed jobs since the last done job:
+        # a later successful job clears the stream's failure state and last_error (J-09)
+        failing: dict[tuple[str, str], int] = {}
         with self._engine().connect() as conn:
             for r in conn.execute(select(stream_schedule)).all():
                 if visible(r.source_id):
@@ -945,11 +946,11 @@ class ReadService:
                 key = f"{r.kind}_{r.status}"
                 e["jobs"][key] = e["jobs"].get(key, 0) + 1
                 if r.status == "failed":
-                    failed += 1
                     e["last_error"] = None if r.error is None else escape(str(r.error))
-                    failing.add((r.source_id, r.stream))
+                    failing[(r.source_id, r.stream)] = failing.get((r.source_id, r.stream), 0) + 1
                 elif r.status == "done":
-                    failing.discard((r.source_id, r.stream))
+                    e["last_error"] = None
+                    failing.pop((r.source_id, r.stream), None)
             for r in conn.execute(select(gaps).order_by(gaps.c.source_date)).all():
                 if not visible(r.source_id):
                     continue
@@ -959,10 +960,10 @@ class ReadService:
                     open_gaps += 1
         return {
             "streams": streams if detail else {},
-            "failed": failed,
+            "failed": sum(failing.values()),
             "open_gaps": open_gaps,
             "all": streams,
-            "failing": failing,
+            "failing": set(failing),
         }
 
     @staticmethod

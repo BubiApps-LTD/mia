@@ -264,7 +264,10 @@ async def test_scn_expired_credential_recovery(panel: TestClient, api: FakeMetaA
     overview = service.mia_overview(READER)
     assert overview["warnings"] == []
     assert overview["open_gaps"] == 0
+    assert overview["failed_jobs"] == 0  # the recovered stream is no longer counted as failing
     status = service.sync_status(READER, "prj-weather")
     [stream] = [s for s in status["streams"] if s["stream"] == STREAM]
+    assert stream["last_error"] is None  # cleared by the later successful pull
+    assert stream["jobs"]["pull_failed"] == 1  # the job history stays
     assert stream["gaps"].get("open", 0) == 0
     assert stream["jobs"].get("gap_fill_done", 0) >= 1
