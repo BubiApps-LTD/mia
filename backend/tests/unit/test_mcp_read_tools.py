@@ -38,7 +38,7 @@ from mcp.types import CallToolResult
 from mia.app import create_app
 from mia.demo.generator import write_demo
 from mia.mcp.read_tools import READ_TOOLS
-from mia.mcp.reader import match_score
+from mia.mcp.reader import bind_params, match_score
 from mia.mcp.server import MCP_PATH
 from mia.mcp.tokens import TokenStore
 from mia.mcp.tools import forbidden_tool_names, tool_names
@@ -286,6 +286,34 @@ async def test_params_are_bound_as_literals(site: dict[str, str]) -> None:
         await call(site, "all", "sql_query", project=PUZZLE, sql="SELECT $2", params=["a"])
     )
     assert "placeholders" in error(await call(site, "all", "sql_query", project=PUZZLE, sql="SELECT $1"))
+
+
+@pytest.mark.parametrize("head", ["EXPLAIN", "EXPLAIN ANALYZE", "DESCRIBE", "SUMMARIZE"])
+def test_bind_params_keeps_the_statement_keyword(head: str) -> None:
+    sql = f"{head} SELECT campaign_id FROM {AD_TABLE} WHERE project_id = $1"  # noqa: S608 - fixed name
+    bound = bind_params(sql, [PUZZLE])
+    assert bound.startswith(f"{head} SELECT ")
+    assert f"'{PUZZLE}'" in bound
+    assert bind_params(f"{head.lower()} SELECT $p AS a", {"p": 1}).startswith(f"{head} SELECT ")
+    assert bind_params(f"{head} SELECT 1 AS a", None) == f"{head} SELECT 1 AS a"
+
+
+async def test_explain_describe_summarize_give_the_same_kind_of_result_with_params(
+    site: dict[str, str],
+) -> None:
+    where = f"FROM {AD_TABLE} WHERE project_id"
+    for head in ("EXPLAIN", "EXPLAIN ANALYZE", "DESCRIBE", "SUMMARIZE"):
+        plain, bound = await _with(
+            site,
+            "all",
+            [
+                ("sql_query", {"project": PUZZLE, "sql": f"{head} SELECT campaign_id {where} = '{PUZZLE}'"}),
+                ("sql_query", {"project": PUZZLE, "sql": f"{head} SELECT campaign_id {where} = $1",
+                               "params": [PUZZLE]}),
+            ],
+        )  # fmt: skip
+        assert ok(bound)["columns"] == ok(plain)["columns"], head
+        assert ok(bound)["columns"] != ["campaign_id"], head  # a plan or a column summary, not the rows
 
 
 async def test_large_results_page_by_query_id_bound_to_token_and_project(site: dict[str, str]) -> None:

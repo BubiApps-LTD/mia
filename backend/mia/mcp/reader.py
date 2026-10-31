@@ -1067,13 +1067,17 @@ def _query_error(exc: QueryError) -> str:
 
 
 def bind_params(sql: str, params: Sequence[object] | Mapping[str, object] | None) -> str:
-    """Replace ``$1``/``$name`` placeholders with literals built by the parser (never string formatting)."""
+    """Replace ``$1``/``$name`` placeholders with literals built by the parser (never string formatting).
+
+    The statement keyword (``EXPLAIN [ANALYZE]``, ``DESCRIBE``, ``SUMMARIZE``) is kept in front of the
+    re-rendered query, so a bound statement returns the same kind of result as an unbound one."""
     if not isinstance(sql, str) or not sql.strip():
         raise ReadError("sql is required")
     try:
-        tree = precheck(sql).tree.copy()
+        checked = precheck(sql)
     except SandboxRejected as exc:
         raise ReadError(f"query rejected: {exc}") from exc
+    tree = checked.tree.copy()
     holders = list(tree.find_all(exp.Placeholder))
     if not holders:
         if params:
@@ -1094,7 +1098,8 @@ def bind_params(sql: str, params: Sequence[object] | Mapping[str, object] | None
                 raise ReadError(f"no value for ${key}")
             value = params[int(str(key)) - 1]
         holder.replace(_literal(value))
-    return tree.sql(dialect=DIALECT)
+    body = tree.sql(dialect=DIALECT)
+    return f"{checked.head} {body}" if checked.head else body
 
 
 def dumps(data: Mapping[str, Any]) -> str:

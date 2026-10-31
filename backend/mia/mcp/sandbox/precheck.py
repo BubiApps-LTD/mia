@@ -100,6 +100,7 @@ class Checked:
     kind: str  # one of ALLOWED_STATEMENTS
     sql: str  # the regenerated text the worker runs
     tree: exp.Expr  # the parsed query (for DESCRIBE/SUMMARIZE of a table: the table)
+    head: str = ""  # the statement keyword before ``tree`` ("EXPLAIN ANALYZE", "DESCRIBE" …); "" for a query
 
 
 def precheck(sql: str) -> Checked:
@@ -120,10 +121,10 @@ def precheck(sql: str) -> Checked:
     if kind in {"DESCRIBE", "SUMMARIZE"} and not _looks_like_query(rest):
         table = _parse_table(rest)
         _check_tree(table)
-        return Checked(kind, f"{head} {table.sql(dialect=DIALECT, comments=False)}", table)
+        return Checked(kind, f"{head} {table.sql(dialect=DIALECT, comments=False)}", table, head)
     tree = _parse_query(rest)
     _check_tree(tree)
-    return Checked(kind, f"{head} {tree.sql(dialect=DIALECT, comments=False)}", tree)
+    return Checked(kind, f"{head} {tree.sql(dialect=DIALECT, comments=False)}", tree, head)
 
 
 # --- parsing ---------------------------------------------------------------------------------------------
