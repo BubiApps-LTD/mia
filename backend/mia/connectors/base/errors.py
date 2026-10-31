@@ -28,11 +28,17 @@ class AuthError(ConnectorError):
 
 
 class PermissionMissing(AuthError):  # noqa: N818 - shared error kind name
-    """The credential is valid but lacks a permission (403); ``permission`` names it when known."""
+    """The credential is valid but lacks a permission (403); ``permission`` names it when known.
 
-    def __init__(self, message: str, permission: str | None = None) -> None:
+    ``optional`` is true when the permission only serves an optional stream of the connection (RevenueCat
+    Charts, its export bucket): that stream's job stops, but the connection is not put on ``auth_error``
+    hold, so its other streams keep being pulled (``credential_guard``).
+    """
+
+    def __init__(self, message: str, permission: str | None = None, *, optional: bool = False) -> None:
         super().__init__(message)
         self.permission = permission
+        self.optional = optional
 
 
 class RateLimited(ConnectorError):  # noqa: N818 - shared error kind name (connector:contract)

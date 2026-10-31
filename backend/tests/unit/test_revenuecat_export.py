@@ -177,6 +177,7 @@ async def test_a_wrong_bucket_key_is_a_missing_export_permission(tmp_path: Path)
     with pytest.raises(PermissionMissing) as caught:
         await connector.pull_export_to_lake(client(world(fake)), LakeWriter(tmp_path / "lake"), PROJECT)
     assert caught.value.permission == PERMISSION_EXPORT
+    assert caught.value.optional  # the REST scan of the connection goes on (P4 review r1)
     assert not list((tmp_path / "lake").rglob("*.parquet"))
 
 
@@ -344,7 +345,47 @@ async def test_charts_without_permission_name_it_and_write_nothing(tmp_path: Pat
             client(world(api=api)), LakeWriter(tmp_path / "lake"), PROJECT, date(2026, 1, 8), date(2026, 1, 9)
         )
     assert caught.value.permission == PERMISSION_CHARTS
+    assert caught.value.optional  # the REST scan of the connection goes on (P4 review r1)
     assert not list((tmp_path / "lake").rglob("*.parquet"))
+
+
+async def test_a_denied_optional_stream_does_not_hold_the_connection(tmp_path: Path) -> None:
+    """P4 review r1: a key without the Charts permission or an unreadable export bucket stops only that
+    stream's job; the connection keeps its status, so customers and subscriptions are still pulled."""
+    from mia.connectors.base.jobs import credential_guard, credential_hold
+    from mia.scheduler import Job, JobKind, JobStatus
+    from mia.scheduler.runner import StopJob
+
+    class Statuses:
+        def __init__(self) -> None:
+            self.status = {"conn-rc": "active"}
+
+        def connection_status(self, connection_id: str) -> str | None:
+            return self.status.get(connection_id)
+
+        def set_connection_status(self, connection_id: str, status: str) -> None:
+            self.status[connection_id] = status
+
+    fake = FakeExportBucket()
+    api = FakeRevenueCatApi(forbidden=frozenset({PERMISSION_CHARTS}))
+    writer = LakeWriter(tmp_path / "lake")
+
+    async def charts(_: Job) -> None:
+        await rc(world(api=api)).pull_charts_to_lake(
+            client(world(api=api)), writer, PROJECT, date(2026, 1, 8), date(2026, 1, 9)
+        )
+
+    async def export(_: Job) -> None:
+        connector = rc(world(fake), docs_credential(fake, export_access_id="AKIAWRONG"))
+        await connector.pull_export_to_lake(client(world(fake)), writer, PROJECT)
+
+    statuses = Statuses()
+    for stream, handler in (("charts", charts), ("transactions", export)):
+        job = Job(1, JobKind.PULL, "conn-rc", stream, None, None, 10, 1, JobStatus.RUNNING)
+        with pytest.raises(StopJob, match="PermissionMissing"):
+            await credential_guard(handler, statuses)(job)
+        assert statuses.status["conn-rc"] == "active"
+        assert not credential_hold(statuses)("conn-rc")
 
 
 def test_charts_have_their_own_slower_client() -> None:

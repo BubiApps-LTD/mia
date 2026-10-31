@@ -9,7 +9,9 @@
 - an ``AuthError`` (401, revoked or expired token, missing permission) also records the connection's status
   ``auth_error``: the source card turns red, ``mia_overview`` and ``sync_status`` report it, and
   ``credential_hold`` holds the connection in the scheduler, so none of its streams is pulled again with the
-  rejected credential.
+  rejected credential;
+- a ``PermissionMissing`` marked ``optional`` (a 403 on an optional stream, such as RevenueCat Charts) stops
+  only that job: the credential is valid, so the connection keeps its status and its other streams.
 
 Renewal ends the hold: saving a new credential sets the status ``untested`` and a passed connection test
 ``active`` (panel, P2.05/P2.06). On the next tick the scheduler gap-scans the connection and the scheduled
@@ -20,7 +22,7 @@ again and no day is left out.
 from collections.abc import Callable
 from typing import Final, Protocol
 
-from mia.connectors.base.errors import AuthError, ConnectorError, job_signal
+from mia.connectors.base.errors import AuthError, ConnectorError, PermissionMissing, job_signal
 from mia.scheduler.model import Job
 from mia.scheduler.runner import Handler
 
@@ -44,7 +46,8 @@ def credential_guard(handler: Handler, statuses: ConnectionStatuses) -> Handler:
         try:
             await handler(job)
         except AuthError as exc:
-            if statuses.connection_status(job.source_id) != AUTH_ERROR:
+            optional = isinstance(exc, PermissionMissing) and exc.optional
+            if not optional and statuses.connection_status(job.source_id) != AUTH_ERROR:
                 statuses.set_connection_status(job.source_id, AUTH_ERROR)
             raise job_signal(exc) from exc
         except ConnectorError as exc:

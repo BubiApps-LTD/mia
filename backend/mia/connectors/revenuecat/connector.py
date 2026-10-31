@@ -490,6 +490,17 @@ class RevenueCatConnector:
                 raise
             raise PermissionMissing(f"{exc} (needs {permission})", permission=permission) from None
 
+    @staticmethod
+    @asynccontextmanager
+    async def _optional_stream() -> AsyncIterator[None]:
+        """Mark a 403 of an optional stream (Charts, export bucket): it does not hold the connection."""
+        try:
+            yield
+        except PermissionMissing as exc:
+            if exc.optional:
+                raise
+            raise PermissionMissing(str(exc), permission=exc.permission, optional=True) from None
+
     async def _pages(
         self, client: HttpClient, key: str, path: str, permission: str, *, limit: int = PAGE_LIMIT
     ) -> AsyncGenerator[list[object]]:
@@ -600,14 +611,14 @@ class RevenueCatConnector:
         bucket = self.export_bucket()
         if bucket is None:
             raise AuthError("the credential configures no export bucket")
-        async with self._needs(PERMISSION_EXPORT):
+        async with self._optional_stream(), self._needs(PERMISSION_EXPORT):
             listing = await bucket.list_exports(client)
         records: list[PullRecord] = []
         read: list[str] = []
         for obj in listing:
             if obj.file_id in already_read:
                 continue
-            async with self._needs(PERMISSION_EXPORT):
+            async with self._optional_stream(), self._needs(PERMISSION_EXPORT):
                 data = await bucket.download(client, obj)
             rows = read_export_file(obj.key, data)
             meta = PullMeta(
@@ -652,7 +663,8 @@ class RevenueCatConnector:
         skipped: list[str] = []
         for name in charts:
             try:
-                rows += await self.chart(client, project_id, name, start, end, key)
+                async with self._optional_stream():
+                    rows += await self.chart(client, project_id, name, start, end, key)
             except RequestRejected as exc:
                 if exc.status != 404:
                     raise

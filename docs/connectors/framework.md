@@ -88,7 +88,7 @@ Implementation: `mia.connectors.base.jobs` (P4.13). A connection's pull handler 
 3. Saving a new credential sets the status `untested` (the hold ends); a passed connection test sets `active`.
 4. On the first tick after the hold ends, the scheduler gap-scans the connection at once: the missed days still inside the source's retention window are recorded as open gaps and queued as gap fills, older ones as permanent gaps. The overdue scheduled pull re-reads from its last successful day (`pull_window`: restatement window). The next daily gap scan closes the gaps the fills covered, so no day is left out.
 
-A restart while held forgets which connections were held; the daily gap scan then re-queues their missed days instead of the first tick. Other connector errors only become their scheduler signal (`job_signal`). Scenario: `scn_expired_credential_recovery`.
+A `PermissionMissing` marked `optional` (a 403 on a stream the connection can run without, such as RevenueCat Charts or its export bucket) stops only that job: the credential is valid, so the connection keeps its status and its other streams keep being pulled. A restart while held forgets which connections were held; the daily gap scan then re-queues their missed days instead of the first tick. Other connector errors only become their scheduler signal (`job_signal`). Scenario: `scn_expired_credential_recovery`.
 
 ## Authentication types
 

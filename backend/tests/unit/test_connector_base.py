@@ -589,3 +589,23 @@ async def test_credential_guard_holds_a_connection_whose_credential_is_rejected(
     statuses.status["conn-a"] = "untested"  # a new credential was saved
     assert not held("conn-a")
     assert not held("conn-unknown")
+
+
+async def test_credential_guard_does_not_hold_a_connection_for_an_optional_stream() -> None:
+    """P4 review r1: a 403 on an optional stream (``PermissionMissing(optional=True)``) stops that job but
+    leaves the connection's status alone, so its other streams keep being pulled."""
+    from mia.connectors.base.jobs import credential_guard, credential_hold
+    from mia.scheduler import Job, JobKind, JobStatus
+
+    statuses = Statuses()
+    statuses.status["conn-a"] = "active"
+    job = Job(1, JobKind.PULL, "conn-a", "charts", None, None, 10, 1, JobStatus.RUNNING)
+
+    async def optional_denied(_: Job) -> None:
+        raise PermissionMissing("403", "charts_metrics:charts:read", optional=True)
+
+    with pytest.raises(StopJob, match="PermissionMissing"):
+        await credential_guard(optional_denied, statuses)(job)
+    assert statuses.status["conn-a"] == "active"
+    assert not credential_hold(statuses)("conn-a")
+    assert PermissionMissing("403", "ads_read").optional is False  # required unless a connector says so
