@@ -130,7 +130,7 @@ async def test_paths_never_leave_the_build_folder(spa: httpx.AsyncClient, path: 
 async def test_api_and_health_are_not_shadowed(spa: httpx.AsyncClient) -> None:
     assert (await spa.get("/api/system")).json()["name"] == "MIA"
     assert (await spa.get("/healthz")).json() == {"status": "ok"}
-    for path in ("/api", "/api/", "/api/does-not-exist", "/api/projects/x"):
+    for path in ("/api", "/api/", "/api/does-not-exist", "/api/no-such-page/x"):
         response = await spa.get(path)
         assert response.status_code == 404, path
         assert response.headers["content-type"] == "application/json", path

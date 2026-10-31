@@ -2,11 +2,22 @@
 
 import { useQuery } from "@tanstack/react-query";
 
-import { type AuthStatus, type SetupState, setCsrfToken } from "@/api/client";
+import {
+  type AuthStatus,
+  type ProjectDetail,
+  type ProjectInfo,
+  type SetupState,
+  setCsrfToken,
+} from "@/api/client";
 import { errorMessage, useApi } from "@/api/context";
 
 export const AUTH_QUERY_KEY = ["auth-status"] as const;
 export const SETUP_QUERY_KEY = ["setup"] as const;
+export const PROJECTS_QUERY_KEY = ["projects"] as const;
+
+export function projectQueryKey(projectId: string) {
+  return ["projects", projectId] as const;
+}
 
 /** Whether the admin password is set and this browser is signed in; remembers the session's CSRF token. */
 export function useAuthStatus() {
@@ -32,6 +43,37 @@ export function useSetupState(enabled: boolean) {
       const { data, error } = await client.GET("/api/setup");
       if (data === undefined)
         throw new Error(errorMessage(error, "The setup state is not available."));
+      return data;
+    },
+  });
+}
+
+/** Every project with its apps (the Projects page). */
+export function useProjects(enabled = true) {
+  const client = useApi();
+  return useQuery({
+    queryKey: PROJECTS_QUERY_KEY,
+    enabled,
+    queryFn: async (): Promise<ProjectInfo[]> => {
+      const { data, error } = await client.GET("/api/projects");
+      if (data === undefined)
+        throw new Error(errorMessage(error, "The projects are not available."));
+      return data;
+    },
+  });
+}
+
+/** One project with its apps, source bindings and the connections it may use. */
+export function useProject(projectId: string) {
+  const client = useApi();
+  return useQuery({
+    queryKey: projectQueryKey(projectId),
+    retry: false, // a missing project is shown at once; the next mount or focus asks again
+    queryFn: async (): Promise<ProjectDetail> => {
+      const { data, error } = await client.GET("/api/projects/{project_id}", {
+        params: { path: { project_id: projectId } },
+      });
+      if (data === undefined) throw new Error(errorMessage(error, "The project is not available."));
       return data;
     },
   });

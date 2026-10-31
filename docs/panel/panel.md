@@ -1,6 +1,6 @@
 # Panel
 
-> Last updated: 2026-10-31 — P2.03 · Source: blueprint §14.1, §14.2, §14.3 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P2.04 · Source: blueprint §14.1, §14.2, §14.3 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Principles
 
@@ -10,7 +10,7 @@
 
 ## Panel API and client
 
-- **Endpoints** live in `backend/mia/panel_api/` under `/api` (P2.01: `GET /api/system` → product name and version; P2.02: `/api/auth/*`, see [Authentication](#authentication)). Unknown `/api/*` paths are JSON 404s, never the SPA.
+- **Endpoints** live in `backend/mia/panel_api/` under `/api` (P2.01: `GET /api/system` → product name and version; P2.02: `/api/auth/*`, see [Authentication](#authentication); P2.03: `/api/setup/*`; P2.04: `/api/projects/*`, see [Projects](#projects)). Unknown `/api/*` paths are JSON 404s, never the SPA.
 - **No runtime API docs:** the app serves no `/openapi.json`, `/docs` or `/redoc`. The OpenAPI 3.1 document of the panel routes is written into the repo as `panel/openapi.json` (`cd backend && uv run python -m mia.panel_api.openapi ../panel/openapi.json`; `--check` fails on drift).
 - **Generated client:** `openapi-typescript` turns `openapi.json` into `panel/src/api/schema.d.ts` (`pnpm api:generate`); `src/api/client.ts` wraps it with `openapi-fetch` (same origin, `credentials: "same-origin"`). Two tests keep the chain in step: the backend test compares `openapi.json` with the code, the panel test compares `schema.d.ts` with `openapi.json`.
 - **SPA serving:** with `MIA_PANEL_DIR` (the image sets `/app/panel`) or `create_app(panel_dir=...)`, a GET of an existing build file returns it (`assets/*` cached as immutable, everything else `no-cache`), a client route (last segment without a dot) returns `index.html`, and a missing file is 404. `/api*`, `/mcp/*` and `/healthz` are never shadowed, `/mcp` stays exact (ADR-0027) and paths cannot leave the build folder. A configured folder without `index.html` stops startup.
@@ -47,11 +47,31 @@ S-06, P2.02; code in `backend/mia/panel_api/auth.py` (routes, guard) and `securi
 | `GET /api/setup` | all | Master key (`generated`, `downloadable`), mode, demo load status, first project, completion |
 | `POST /api/setup/master-key` | 3 | The generated key file (`mia_master_key`, 32 raw bytes), once; 410 afterwards or for a key the owner supplied ([secrets](../security/secrets.md)) |
 | `POST /api/setup/mode` | 4 | `demo` loads the demo set on a background thread of the writer process (`mia demo` + `mia rebuild-warehouse` + publish, T-01; idempotent, a failure is shown and can be retried); `connect` goes to step 5. The other mode is refused once demo data or a project exists |
-| `POST /api/setup/project` | 5 | Connect mode: the first project's name and aliases |
+| `POST /api/setup/project` | 5 | Connect mode: the first project's name and aliases; its apps then go through `POST /api/projects/{id}/apps` ([Projects](#projects)) |
 | `POST /api/setup/agent-token` | 8 | A `read` token for all projects with the client snippets, shown once (`no-store`) |
 | `POST /api/setup/complete` | 9 | Needs the demo data loaded or the first project; afterwards the mode, project and token routes answer 409 |
 
-In demo mode steps 5-7 are skipped (marked in the progress list): the demo world brings its projects, connections and bindings. Until their tasks land, step 5 creates name and aliases only (apps: P2.04), step 6 lists the source categories in order (cards: P2.06; no connector ships yet) and step 7 is a skip (GitHub: P8.01); step 8's token flow moves to the MCP tab's endpoints with P2.12.
+In demo mode steps 5-7 are skipped (marked in the progress list): the demo world brings its projects, connections and bindings. Step 5 creates the name and aliases, then shows the same apps editor as the project's Apps tab (P2.04; a reload resumes at step 6, apps stay editable on the Apps tab); until their tasks land, step 6 lists the source categories in order (cards: P2.06; no connector ships yet) and step 7 is a skip (GitHub: P8.01); step 8's token flow moves to the MCP tab's endpoints with P2.12.
+
+## Projects
+
+P2.04, J-03; code in `backend/mia/panel_api/projects.py` and `panel/src/projects/`; every route behind `require_session`. The home page (`/`) lists the projects once the setup is complete; `/projects/{id}` is the project page.
+
+| Endpoint | Behaviour |
+|---|---|
+| `GET /api/projects` | Every project with its apps (the cards) |
+| `POST /api/projects` | New project: name, aliases, optional description and reporting currency hint |
+| `GET /api/projects/{id}` | The project, its apps, its bindings and the connections it may use: account-level ones and its own project-level ones, never a credential (U-08) |
+| `PATCH /api/projects/{id}` | Edit name, aliases, description, currency hint (only the sent fields; `null` clears the optional ones) |
+| `POST /api/projects/{id}/apps` | An iOS app by bundle ID (optional numeric App Store ID) or an Android app by package name. Picked through a connection, it also binds that connection's `store_app` part (App Store ID for iOS, which is then required; package name for Android) |
+| `DELETE /api/projects/{id}/apps/{app_id}` | Removes the app and the `store_app` binding it created |
+| `POST /api/projects/{id}/bindings`, `DELETE …/bindings?connection_id&selector_type&selector_value` | Mark or unmark the part of a connection that belongs to the project (`method = manual`) |
+
+- **Isolation (U-09):** a store key (bundle ID, package name, App Store ID) belongs to one project (409 for a second registration); another project's project-level connection cannot be bound (422); a campaign stays bound to one project per connection (409; moving it is the Unassigned flow, P2.07).
+- **Errors:** 404 unknown project, app, connection or binding; 409 conflict; 422 invalid input (bundle ID `com.example.app` form, package name Java-identifier segments, App Store ID digits).
+- **Warehouse:** the rows live in `state.sqlite` (`apps`, revision `0009`); the next warehouse run copies them into `core.apps` and `core.project_bindings` ([core tables](../data/core-tables.md)). The demo world registers its apps the same way.
+- **Project page tabs (P2.04):** **Apps** (list, remove, add form: platform, optional store connection, name, bundle ID/package name, App Store ID), **Sources** (bindings table with unbind; bind form: connection, part type, part ID), **Repos** (placeholder until the GitHub integration, P8.01). Campaigns, Actions and Data tabs arrive with P2.07/P7.01, P9 and P2.08. Tabs follow the WAI-ARIA tabs pattern (arrow keys, Home/End). Name, aliases and description are edited above the tabs.
+- Account connections are created on the Connections page and source cards (P2.05, P2.06); campaign assignment is P7.01/P7.10.
 
 ## Information architecture
 

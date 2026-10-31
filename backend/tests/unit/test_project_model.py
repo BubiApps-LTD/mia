@@ -190,6 +190,7 @@ def test_publish_writes_the_core_tables_without_credentials(tmp_path: Path) -> N
         "core.projects": ALL,
         "core.connections": ALL,
         "core.project_bindings": ALL,
+        "core.apps": ALL,
     }
     assert conn.execute("SELECT project_id, name, aliases FROM core.projects ORDER BY 1").fetchall() == [
         ("p1", "Twitter Video Downloader", ["tw", "twitter indirici"]),

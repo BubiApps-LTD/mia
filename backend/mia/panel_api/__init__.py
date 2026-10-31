@@ -10,7 +10,7 @@ from fastapi import APIRouter
 from pydantic import BaseModel, ConfigDict
 
 from mia import __version__
-from mia.panel_api import auth, setup
+from mia.panel_api import auth, projects, setup
 
 __all__ = ["API_PREFIX", "SystemInfo", "router"]
 
@@ -39,3 +39,5 @@ router.include_router(auth.router)
 router.include_router(auth.session_router)
 # P2.03: the setup wizard (steps 3-9; steps 1-2 are the auth routes above).
 router.include_router(setup.router)
+# P2.04: the Projects page (projects, apps, source bindings).
+router.include_router(projects.router)

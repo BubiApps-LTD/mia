@@ -140,6 +140,38 @@ project_bindings = Table(
     ),
 )
 
+# --- app registry (revision 0009, P2.04, J-03) ---------------------------------------------------------
+# A project's apps, entered in the panel by bundle ID/package name or picked through an account connection.
+# An app belongs to one project: a store key is unique across projects (U-09). The writer copies the rows
+# into core.apps on every warehouse run.
+
+apps = Table(
+    "apps",
+    metadata,
+    Column("app_id", Text, primary_key=True),
+    Column("project_id", Text, ForeignKey("projects.project_id", ondelete="RESTRICT"), nullable=False),
+    Column("name", Text, nullable=False),
+    Column("platform", Text, nullable=False),  # ios / android
+    Column("bundle_id", Text),  # iOS bundle ID
+    Column("package_name", Text),  # Android package name
+    Column("apple_adam_id", Text),  # numeric App Store ID (iOS), optional
+    Column("connection_id", Text, ForeignKey("connections.connection_id", ondelete="RESTRICT")),
+    Column("created_at", Text, nullable=False),  # ISO 8601 UTC
+    CheckConstraint("platform IN ('ios', 'android')", name="ck_apps_platform"),
+    CheckConstraint(
+        "(platform = 'ios' AND bundle_id IS NOT NULL AND package_name IS NULL)"
+        " OR (platform = 'android' AND package_name IS NOT NULL AND bundle_id IS NULL"
+        " AND apple_adam_id IS NULL)",
+        name="ck_apps_store_key",
+    ),
+    Index("ix_apps_project_id", "project_id"),
+    Index("ux_apps_bundle_id", "bundle_id", unique=True, sqlite_where=text("bundle_id IS NOT NULL")),
+    Index("ux_apps_package_name", "package_name", unique=True, sqlite_where=text("package_name IS NOT NULL")),
+    Index(
+        "ux_apps_apple_adam_id", "apple_adam_id", unique=True, sqlite_where=text("apple_adam_id IS NOT NULL")
+    ),
+)
+
 # --- published generations (revision 0004, P1.09, T-01) ------------------------------------------------
 # The writer publishes a read-only copy of mia.duckdb as published/gen-<n>.duckdb and switches the pointer
 # in one transaction; the query worker opens only the generation the pointer names (ADR-0022, ADR-0025).

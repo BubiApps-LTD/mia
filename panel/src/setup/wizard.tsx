@@ -11,9 +11,12 @@ import {
   type TotpEnrollmentInfo,
 } from "@/api/client";
 import { errorMessage, useApi } from "@/api/context";
-import { SETUP_QUERY_KEY } from "@/api/queries";
+import { SETUP_QUERY_KEY, useProject } from "@/api/queries";
+import { ErrorText, Field } from "@/components/form";
+import { splitList } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { AppsEditor } from "@/projects/apps-editor";
 import { PROJECT_STEPS, SOURCE_CATEGORIES, STEPS, type StepNumber } from "@/setup/steps";
 
 const PASSWORD_MIN = 12;
@@ -25,40 +28,6 @@ const CLIENT_LABELS: Record<string, string> = {
   codex: "Codex",
   gemini_cli: "Gemini CLI",
 };
-
-function ErrorText({ children }: { children: ReactNode }) {
-  return (
-    <p role="alert" className="text-sm font-medium text-destructive">
-      {children}
-    </p>
-  );
-}
-
-function Field({
-  label,
-  children,
-  hint,
-}: {
-  label: string;
-  hint?: string;
-  children: (id: string, hintId: string | undefined) => ReactNode;
-}) {
-  const id = useId();
-  const hintId = hint === undefined ? undefined : `${id}-hint`;
-  return (
-    <div className="space-y-1">
-      <label htmlFor={id} className="block text-sm font-medium">
-        {label}
-      </label>
-      {children(id, hintId)}
-      {hint === undefined ? null : (
-        <p id={hintId} className="text-sm text-muted-foreground">
-          {hint}
-        </p>
-      )}
-    </div>
-  );
-}
 
 function Progress({ step, demo }: { step: StepNumber; demo: boolean }) {
   return (
@@ -436,9 +405,11 @@ function ModeStep({
 // --- 5. first project ------------------------------------------------------------------------------------------
 
 function ProjectStep({
+  projectId,
   onSetup,
   onNext,
 }: {
+  projectId: string | null;
   onSetup: (state: SetupState) => void;
   onNext: () => void;
 }) {
@@ -447,6 +418,8 @@ function ProjectStep({
   const [aliases, setAliases] = useState("");
   const [error, setError] = useState<string | null>(null);
 
+  if (projectId !== null) return <FirstProjectApps projectId={projectId} onNext={onNext} />;
+
   async function submit(event: SyntheticEvent) {
     event.preventDefault();
     setError(null);
@@ -454,19 +427,14 @@ function ProjectStep({
       setError("Enter the project's name.");
       return;
     }
-    const list = aliases
-      .split(",")
-      .map((alias) => alias.trim())
-      .filter((alias) => alias !== "");
     const { data, error: failure } = await client.POST("/api/setup/project", {
-      body: { name: name.trim(), aliases: list },
+      body: { name: name.trim(), aliases: splitList(aliases) },
     });
     if (data === undefined) {
       setError(errorMessage(failure, "The project could not be created."));
       return;
     }
     onSetup(data);
-    onNext();
   }
 
   return (
@@ -499,12 +467,27 @@ function ProjectStep({
         )}
       </Field>
       <p className="text-sm text-muted-foreground">
-        The project&apos;s iOS and Android apps are added on its Apps tab, from a store connection
-        or by bundle/package name.
+        Next you add the project&apos;s iOS and Android apps.
       </p>
       {error === null ? null : <ErrorText>{error}</ErrorText>}
       <Button type="submit">Create the project</Button>
     </form>
+  );
+}
+
+/** Step 5, second half: the project's apps, with the same editor as the project's Apps tab. */
+function FirstProjectApps({ projectId, onNext }: { projectId: string; onNext: () => void }) {
+  const project = useProject(projectId);
+  return (
+    <div className="space-y-4">
+      <p>
+        Add the project&apos;s iOS and Android apps, from a store connection or by bundle/package
+        name. You can add more later on the project&apos;s Apps tab.
+      </p>
+      {project.isError ? <ErrorText>{project.error.message}</ErrorText> : null}
+      {project.data === undefined ? null : <AppsEditor detail={project.data} />}
+      <Button onClick={onNext}>Continue</Button>
+    </div>
   );
 }
 
@@ -722,6 +705,7 @@ export function SetupWizard({
   } else if (step === 5) {
     body = (
       <ProjectStep
+        projectId={setup.project_id}
         onSetup={setSetup}
         onNext={() => {
           setStep(6);

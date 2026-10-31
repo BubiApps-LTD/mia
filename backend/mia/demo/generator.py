@@ -720,7 +720,7 @@ def write_pulls(lake: Path, pulls: Iterable[DemoPull]) -> tuple[list[PullRecord]
 
 
 def register_projects(store: ProjectStore, world: DemoWorld) -> int:
-    """Projects, connections and bindings of the demo world in ``state.sqlite``; existing rows are kept.
+    """Projects, connections, bindings and apps of the demo world in ``state.sqlite``; existing rows are kept.
 
     Campaign bindings are ``auto``: they follow the source-reported promoted app (V-07); campaigns that
     promote no app stay unassigned.
@@ -787,6 +787,22 @@ def register_projects(store: ProjectStore, world: DemoWorld) -> int:
             & have_bindings
         ):
             store.bind(project_id, connection_id, selector_type, value, method="auto")
+    # the app registry (P2.04): each demo app, picked through its store connection
+    have_apps = {a.app_id for a in snapshot.apps}
+    for app in identity.apps:
+        if app.app_id in have_apps:
+            continue
+        account = asc if app.platform == "ios" else play
+        store.add_app(
+            app.project_id,
+            app_id=app.app_id,
+            platform=app.platform,
+            name=app.name,
+            bundle_id=app.bundle_id,
+            package_name=app.play_package,
+            apple_adam_id=app.apple_adam_id,
+            connection_id=account.connection_id,
+        )
     return created
 
 

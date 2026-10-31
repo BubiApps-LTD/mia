@@ -78,7 +78,7 @@ infra/scripts/gate next --check-budget
 - [x] **P2.01 — Panel API and client.** Panel REST endpoints, OpenAPI → generated TypeScript client, FastAPI serves the built SPA.
 - [x] **P2.02 — Panel auth (S-06).** argon2id password, server-side expiring and revocable sessions, rate-limited login, CSRF, `HttpOnly`/`Secure`/`SameSite=Strict` cookies, optional TOTP; `panel:security` tests.
 - [x] ⛓P2.02 **P2.03 — Setup wizard.** The nine steps of [panel](docs/panel/panel.md#setup-wizard-first-launch) incl. one-time master key download and demo/connect choice.
-- [ ] **P2.04 — Projects.** Create/edit with aliases, apps (from an account connection or bundle/package name), project sources and bindings, repos tab placeholder; `scn_app_registry_mapping` (J-03) basic path; wizard step 5 adds apps with the same flow.
+- [x] **P2.04 — Projects.** Create/edit with aliases, apps (from an account connection or bundle/package name), project sources and bindings, repos tab placeholder; `scn_app_registry_mapping` (J-03) basic path; wizard step 5 adds apps with the same flow.
 - [ ] **P2.05 — Connections.** Account-level connections and their project assignments, hidden credentials with replace-only (U-08), streams on/off and schedule, backfill progress, last errors, token expiry.
 - [ ] **P2.06 — Source card framework.** Form generated from the connector JSON schema, step-by-step official-console guide, test, discovery, readable error with fix link (J-02); wizard step 6 shows the same cards in category order.
 - [ ] **P2.07 — Unassigned.** Unassigned campaigns, store apps and ad units with one-click assignment to a project.

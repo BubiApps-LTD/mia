@@ -30,7 +30,33 @@ class FakePanel {
   projectId: string | null = null;
   completed = false;
   tokens = 0;
+  apps: { platform: "ios" | "android"; name: string; bundle_id?: string; package_name?: string }[] =
+    [];
   csrfMissing: string[] = [];
+
+  project() {
+    return {
+      project: {
+        project_id: "p-abc",
+        name: "Snap Notes",
+        aliases: ["notes", "snap"],
+        description: null,
+        reporting_currency_hint: null,
+        created_at: "2026-10-31T12:00:00Z",
+        apps: this.apps.map((app, index) => ({
+          app_id: `a-${String(index)}`,
+          name: app.name,
+          platform: app.platform,
+          bundle_id: app.bundle_id ?? null,
+          package_name: app.package_name ?? null,
+          apple_adam_id: null,
+          connection_id: null,
+        })),
+      },
+      bindings: [],
+      connections: [],
+    };
+  }
 
   auth(): AuthStatus {
     return {
@@ -106,6 +132,11 @@ class FakePanel {
         expect(body).toEqual({ name: "Snap Notes", aliases: ["notes", "snap"] });
         this.projectId = "p-abc";
         return json(this.setup(), 201);
+      case "GET /api/projects/p-abc":
+        return json(this.project());
+      case "POST /api/projects/p-abc/apps":
+        this.apps.push(body as FakePanel["apps"][number]);
+        return json(this.project(), 201);
       case "POST /api/setup/agent-token":
         this.tokens += 1;
         return json(
@@ -272,7 +303,7 @@ describe("setup wizard", () => {
     expect(panel.csrfMissing).toEqual([]);
   });
 
-  it("creates the first project in connect mode and walks the source and GitHub steps", async () => {
+  it("creates the first project with its apps in connect mode and walks the source and GitHub steps", async () => {
     const panel = new FakePanel();
     panel.passwordSet = true;
     panel.signedIn = true;
@@ -290,6 +321,23 @@ describe("setup wizard", () => {
     type("Project name", "Snap Notes");
     type("Aliases", "notes, snap");
     click("Create the project");
+
+    // still step 5: the project's apps, with the same editor as the project's Apps tab
+    await screen.findByRole("form", { name: "Add an app" });
+    expect(screen.getByRole("heading", { level: 1, name: "First project" })).toBeInTheDocument();
+    expect(screen.getByLabelText("App name")).toHaveValue("Snap Notes");
+    type("Bundle ID", "com.example.snapnotes");
+    click("Add the app");
+    expect(await screen.findByText("com.example.snapnotes")).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText("Android"));
+    type("Package name", "com.example.snapnotes.android");
+    click("Add the app");
+    expect(await screen.findByText("com.example.snapnotes.android")).toBeInTheDocument();
+    expect(panel.apps).toEqual([
+      { platform: "ios", name: "Snap Notes", bundle_id: "com.example.snapnotes" },
+      { platform: "android", name: "Snap Notes", package_name: "com.example.snapnotes.android" },
+    ]);
+    click("Continue");
 
     await step("Sources");
     const categories = screen.getAllByRole("listitem").map((item) => item.textContent);

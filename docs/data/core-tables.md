@@ -1,6 +1,6 @@
 # `core` tables and common columns
 
-> Last updated: 2026-10-31 — P1.13 · Source: blueprint §8.4, §8.5 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P2.04 · Source: blueprint §8.4, §8.5 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Common columns (in every fact table)
 
@@ -25,14 +25,14 @@ The grain and natural key of each table are defined in the catalog. The list bel
 
 **Entities and mapping**
 
-`core.projects`, `core.connections` and `core.project_bindings` are written from `state.sqlite` on every warehouse run (`mia.warehouse.projects`, P1.08); `core.project_bindings` also carries the connection's `source`. A campaign binding exists at most once per connection; fact models take `project_id` from `link.campaign_app` ([link layer](link-layer.md)).
+`core.projects`, `core.connections`, `core.project_bindings` and `core.apps` (P2.04) are written from `state.sqlite` on every warehouse run (`mia.warehouse.projects`, P1.08); `core.project_bindings` also carries the connection's `source`. A campaign binding exists at most once per connection; fact models take `project_id` from `link.campaign_app` ([link layer](link-layer.md)).
 
 | Table | Grain | Important columns |
 |---|---|---|
 | `core.projects` | Project | `project_id`, `name`, `aliases` (list), `description`, `reporting_currency_hint`, `created_at` |
 | `core.connections` | Connection (view without secrets) | `connection_id`, `source`, `level` (account/project), `owner_project_id` (if project-level), `display_name`, `status`, `expires_at` |
 | `core.project_bindings` | Project × connection × part | `project_id`, `connection_id`, `source`, `selector_type` (store_app / ad_account / campaign / rc_project / ga4_property / bq_dataset / ad_unit / mmp_app / repo), `selector_value`, `method` (auto/manual) |
-| `core.apps` | App | `app_id`, `project_id`, `name`, `platform` (ios/android), `bundle_id`/`package_name`, `apple_adam_id`, `play_package`, `revenuecat_app_id`, `adapty_app_id`, `superwall_app_id`, `ga4_property_id`, `ga4_stream_id`, `bq_dataset`, `admob_app_id`, `max_package`, `appsflyer_app_id`, `adjust_app_token`, `tenjin_app_id`, `reporting_tz` (informational) |
+| `core.apps` | App | `app_id`, `project_id`, `name`, `platform` (ios/android), `bundle_id`/`package_name`, `apple_adam_id`, `play_package`, `revenuecat_app_id`, `adapty_app_id`, `superwall_app_id`, `ga4_property_id`, `ga4_stream_id`, `bq_dataset`, `admob_app_id`, `max_package`, `appsflyer_app_id`, `adjust_app_token`, `tenjin_app_id`, `reporting_tz` (informational). Built since P2.04 from the panel's app registry: `app_id`, `project_id`, `name`, `platform`, `bundle_id`, `package_name`, `apple_adam_id`, `created_at`; the other source IDs arrive with their sources (P7.02) |
 | `core.project_repos` | Project × repo | `project_id`, `repo`, `default_branch`, `paths` (monorepo subpath), `role` (app/backend/shared) |
 | `core.ad_accounts` | Ad account | `platform`, `account_id`, `name`, `currency`, `timezone`, `status` |
 | `core.ad_campaigns` | Campaign (current state) | `platform`, `campaign_id`, `name`, `status`, `objective`, `bid_strategy`, `target_roas`, `target_cpa`, `daily_budget`, `budget_level` (campaign/adset), `countries`, `promoted_app_ref`, `app_id`, `smart_promotion_type`, `advantage_state` (Meta), `cpa_goal`, `search_match` (Apple Ads), `config` (JSON) |

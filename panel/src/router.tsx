@@ -10,6 +10,7 @@ import {
 import { HomePage } from "@/routes/home";
 import { LoginPage } from "@/routes/login";
 import { NotFoundPage } from "@/routes/not-found";
+import { ProjectRoute } from "@/routes/project";
 import { RootLayout } from "@/routes/root";
 import { SetupPage } from "@/routes/setup";
 
@@ -36,7 +37,16 @@ const loginRoute = createRoute({
   component: LoginPage,
 });
 
-const routeTree = rootRoute.addChildren([homeRoute, setupRoute, loginRoute]);
+const projectRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/projects/$projectId",
+  component: function ProjectRouteComponent() {
+    const { projectId } = projectRoute.useParams();
+    return <ProjectRoute projectId={projectId} />;
+  },
+});
+
+const routeTree = rootRoute.addChildren([homeRoute, setupRoute, loginRoute, projectRoute]);
 
 interface CreateAppRouterOptions {
   /** Start at this path with in-memory history (tests); browser history otherwise. */

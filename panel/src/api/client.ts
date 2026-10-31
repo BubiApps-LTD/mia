@@ -43,6 +43,13 @@ export type AuthStatus = components["schemas"]["AuthStatus"];
 export type SetupState = components["schemas"]["SetupState"];
 export type AgentToken = components["schemas"]["AgentToken"];
 export type TotpEnrollmentInfo = components["schemas"]["TotpEnrollmentInfo"];
+export type ProjectInfo = components["schemas"]["ProjectInfo"];
+export type ProjectDetail = components["schemas"]["ProjectDetail"];
+export type AppInfo = components["schemas"]["AppInfo"];
+export type AppCreate = components["schemas"]["AppCreate"];
+export type BindingInfo = components["schemas"]["BindingInfo"];
+export type BindingCreate = components["schemas"]["BindingCreate"];
+export type ConnectionInfo = components["schemas"]["ConnectionInfo"];
 
 let currentCsrfToken: string | null = null;
 

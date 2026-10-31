@@ -8,7 +8,7 @@ import { createApiClient } from "@/api/client";
 import { App } from "./app";
 import { createAppRouter } from "./router";
 
-// A signed-in panel whose setup is complete: the home route renders instead of redirecting.
+// A signed-in panel whose setup is complete: the home route renders the Projects page.
 const COMPLETE: Record<string, unknown> = {
   "/api/auth/status": {
     setup_required: false,
@@ -17,6 +17,7 @@ const COMPLETE: Record<string, unknown> = {
     csrf_token: "t",
   },
   "/api/setup": { completed: true },
+  "/api/projects": [],
 };
 const client = createApiClient({
   baseUrl: "http://panel.test",
@@ -34,7 +35,7 @@ describe("panel shell", () => {
     const router = createAppRouter({ initialPath: "/" });
     render(<App router={router} client={client} />);
 
-    expect(await screen.findByRole("heading", { level: 1, name: "MIA" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 1, name: "Projects" })).toBeInTheDocument();
     expect(screen.getByRole("main")).toBeInTheDocument();
   });
 

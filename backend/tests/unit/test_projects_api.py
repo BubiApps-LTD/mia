@@ -1,0 +1,265 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+
+"""P2.04: the Projects page API and the app registry in ``state.sqlite``.
+
+Create and edit projects with aliases; apps by bundle ID/package name or through a connection (which binds
+the connection's ``store_app`` part); source bindings; every route behind the session and CSRF; a store
+key and a project-level connection stay in one project (U-09); the demo world registers its apps.
+"""
+
+import typing
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+
+from mia.app import create_app
+from mia.demo.generator import build_world, register_projects
+from mia.panel_api.projects import SelectorType
+from mia.panel_api.security import CSRF_HEADER, SESSION_COOKIE, csrf_token
+from mia.state import open_state
+from mia.state.projects import (
+    SELECTOR_TYPES,
+    ProjectConflictError,
+    ProjectModelError,
+    ProjectNotFoundError,
+    ProjectStore,
+)
+
+PASSWORD = "correct horse battery staple"  # noqa: S105 - a test password
+
+
+def _headers(client: TestClient) -> dict[str, str]:
+    token = client.cookies.get(SESSION_COOKIE)
+    assert token is not None
+    return {CSRF_HEADER: csrf_token(token)}
+
+
+def _post(client: TestClient, path: str, body: object) -> Any:
+    return client.post(path, json=body, headers=_headers(client))
+
+
+@pytest.fixture
+def client() -> Iterator[TestClient]:
+    with TestClient(create_app()) as c:
+        assert c.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        yield c
+
+
+@pytest.fixture
+def store(client: TestClient) -> ProjectStore:
+    return ProjectStore(client.app.state.state_engine)  # type: ignore[attr-defined]
+
+
+def test_routes_need_a_session_and_csrf(data_dir: Path) -> None:
+    with TestClient(create_app()) as c:
+        assert c.get("/api/projects").status_code == 401
+        assert c.post("/api/projects", json={"name": "X"}).status_code == 401
+        assert c.patch("/api/projects/p1", json={"name": "X"}).status_code == 401
+        assert c.delete("/api/projects/p1/apps/a1").status_code == 401
+        assert c.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        assert c.get("/api/projects").json() == []
+        assert c.post("/api/projects", json={"name": "X"}).status_code == 403
+        assert c.patch("/api/projects/p1", json={"name": "X"}).status_code == 403
+
+
+def test_create_list_and_edit_a_project(client: TestClient) -> None:
+    created = _post(
+        client,
+        "/api/projects",
+        {"name": " Snap Notes ", "aliases": ["snap", "notes", "snap"], "reporting_currency_hint": "EUR"},
+    )
+    assert created.status_code == 201
+    project = created.json()["project"]
+    pid = project["project_id"]
+    assert (project["name"], project["aliases"], project["reporting_currency_hint"]) == (
+        "Snap Notes",
+        ["notes", "snap"],
+        "EUR",
+    )
+    assert [p["project_id"] for p in client.get("/api/projects").json()] == [pid]
+    assert client.get(f"/api/projects/{pid}").json()["project"] == project
+
+    patch = client.patch(
+        f"/api/projects/{pid}",
+        json={"name": "Snap", "description": "Notes app", "aliases": []},
+        headers=_headers(client),
+    ).json()["project"]
+    assert (patch["name"], patch["aliases"], patch["description"], patch["reporting_currency_hint"]) == (
+        "Snap",
+        [],
+        "Notes app",
+        "EUR",
+    )
+    cleared = client.patch(
+        f"/api/projects/{pid}",
+        json={"description": None, "reporting_currency_hint": None},
+        headers=_headers(client),
+    ).json()["project"]
+    assert (cleared["name"], cleared["description"], cleared["reporting_currency_hint"]) == (
+        "Snap",
+        None,
+        None,
+    )
+
+    assert (
+        client.patch(f"/api/projects/{pid}", json={"name": "  "}, headers=_headers(client)).status_code == 422
+    )
+    assert (
+        client.patch(f"/api/projects/{pid}", json={"name": None}, headers=_headers(client)).status_code == 422
+    )
+    assert client.patch("/api/projects/nope", json={"name": "X"}, headers=_headers(client)).status_code == 404
+    assert client.get("/api/projects/nope").status_code == 404
+    assert _post(client, "/api/projects", {"name": "X", "reporting_currency_hint": "eur"}).status_code == 422
+    assert _post(client, "/api/projects", {"name": "X", "extra": 1}).status_code == 422
+
+
+def test_apps_by_store_key_and_through_a_connection(client: TestClient, store: ProjectStore) -> None:
+    pid = _post(client, "/api/projects", {"name": "Snap"}).json()["project"]["project_id"]
+    store.add_connection("asc", source="app_store_connect", level="account", display_name="ASC")
+    apps = f"/api/projects/{pid}/apps"
+
+    # invalid keys and platform mix-ups are refused
+    for body in (
+        {"platform": "ios", "name": "A", "bundle_id": "not a bundle"},
+        {"platform": "ios", "name": "A"},
+        {"platform": "ios", "name": "A", "bundle_id": "com.a.b", "package_name": "com.a.b"},
+        {"platform": "android", "name": "A", "package_name": "1com.bad"},
+        {"platform": "android", "name": "A", "package_name": "com.a.b", "apple_adam_id": "123"},
+        {"platform": "ios", "name": "A", "bundle_id": "com.a.b", "apple_adam_id": "12x"},
+        # an iOS app picked through a connection needs the App Store ID the connection reports
+        {"platform": "ios", "name": "A", "bundle_id": "com.a.b", "connection_id": "asc"},
+        {"platform": "windows", "name": "A", "bundle_id": "com.a.b"},
+    ):
+        assert _post(client, apps, body).status_code == 422, body
+    assert (
+        _post(
+            client,
+            apps,
+            {
+                "platform": "ios",
+                "name": "A",
+                "bundle_id": "com.a.b",
+                "apple_adam_id": "1",
+                "connection_id": "x",
+            },
+        ).status_code
+        == 404
+    )
+    assert (
+        _post(
+            client, "/api/projects/nope/apps", {"platform": "ios", "name": "A", "bundle_id": "com.a.b"}
+        ).status_code
+        == 404
+    )
+
+    detail = _post(
+        client,
+        apps,
+        {
+            "platform": "ios",
+            "name": "Snap",
+            "bundle_id": "com.a.snap",
+            "apple_adam_id": "6450000001",
+            "connection_id": "asc",
+        },
+    ).json()
+    (app,) = detail["project"]["apps"]
+    assert app["apple_adam_id"] == "6450000001"
+    assert detail["bindings"] == [
+        {
+            "connection_id": "asc",
+            "source": "app_store_connect",
+            "selector_type": "store_app",
+            "selector_value": "6450000001",
+            "method": "manual",
+        }
+    ]
+    # the same store key again, by any key, is a conflict
+    assert _post(client, apps, {"platform": "ios", "name": "B", "bundle_id": "com.a.snap"}).status_code == 409
+    assert (
+        _post(
+            client,
+            apps,
+            {"platform": "ios", "name": "B", "bundle_id": "com.a.other", "apple_adam_id": "6450000001"},
+        ).status_code
+        == 409
+    )
+
+    # removing the app removes the store binding it created
+    removed = client.delete(f"{apps}/{app['app_id']}", headers=_headers(client)).json()
+    assert removed["project"]["apps"] == []
+    assert removed["bindings"] == []
+    assert client.delete(f"{apps}/{app['app_id']}", headers=_headers(client)).status_code == 404
+
+
+def test_source_bindings(client: TestClient, store: ProjectStore) -> None:
+    p1 = _post(client, "/api/projects", {"name": "One"}).json()["project"]["project_id"]
+    p2 = _post(client, "/api/projects", {"name": "Two"}).json()["project"]["project_id"]
+    store.add_connection("meta", source="meta_ads", level="account", display_name="Meta")
+    store.add_connection("rc1", source="revenuecat", level="project", display_name="RC", owner_project_id=p1)
+    assert {c["connection_id"] for c in client.get(f"/api/projects/{p1}").json()["connections"]} == {
+        "meta",
+        "rc1",
+    }
+    assert {c["connection_id"] for c in client.get(f"/api/projects/{p2}").json()["connections"]} == {"meta"}
+    connection = client.get(f"/api/projects/{p1}").json()["connections"][0]
+    assert set(connection) == {"connection_id", "source", "level", "display_name", "status"}
+
+    bindings = f"/api/projects/{p1}/bindings"
+    account = {"connection_id": "meta", "selector_type": "ad_account", "selector_value": "act_1"}
+    assert _post(client, bindings, account).status_code == 201
+    assert _post(client, bindings, account).status_code == 409
+    # a shared ad account may serve several projects; a campaign belongs to one
+    assert _post(client, f"/api/projects/{p2}/bindings", account).status_code == 201
+    campaign = {"connection_id": "meta", "selector_type": "campaign", "selector_value": "c1"}
+    assert _post(client, bindings, campaign).status_code == 201
+    assert _post(client, f"/api/projects/{p2}/bindings", campaign).status_code == 409
+    # another project's project-level connection is refused (U-09)
+    rc = {"connection_id": "rc1", "selector_type": "rc_project", "selector_value": "x"}
+    assert _post(client, f"/api/projects/{p2}/bindings", rc).status_code == 422
+    assert _post(client, bindings, {**rc, "selector_type": "nonsense"}).status_code == 422
+    assert _post(client, bindings, {**rc, "connection_id": "missing"}).status_code == 404
+
+    query = {"connection_id": "meta", "selector_type": "ad_account", "selector_value": "act_1"}
+    left = client.delete(bindings, params=query, headers=_headers(client)).json()["bindings"]
+    assert [b["selector_type"] for b in left] == ["campaign"]
+    assert client.delete(bindings, params=query, headers=_headers(client)).status_code == 404
+
+
+def test_the_api_selector_types_match_the_store() -> None:
+    assert typing.get_args(SelectorType) == SELECTOR_TYPES
+
+
+def test_store_errors_carry_their_kind(tmp_path: Path) -> None:
+    s = ProjectStore(open_state(tmp_path / "state.sqlite"))
+    pid = s.create_project("One", project_id="p1")
+    with pytest.raises(ProjectConflictError):
+        s.create_project("Again", project_id="p1")
+    with pytest.raises(ProjectNotFoundError):
+        s.update_project("p9", name="X")
+    with pytest.raises(ProjectModelError):
+        s.update_project(pid, clear=["name"])
+    s.add_app(pid, platform="android", name="A", package_name="com.a.b")
+    with pytest.raises(ProjectConflictError):
+        s.add_app(pid, platform="android", name="A", package_name="com.a.b")
+    with pytest.raises(ProjectNotFoundError):
+        s.remove_app("p1", "a-missing")
+
+
+def test_the_demo_world_registers_its_apps(tmp_path: Path) -> None:
+    s = ProjectStore(open_state(tmp_path / "state.sqlite"))
+    world = build_world()
+    register_projects(s, world)
+    register_projects(s, world)  # idempotent
+    snapshot = s.snapshot()
+    assert {a.app_id for a in snapshot.apps} == {a.app_id for a in world.identity.apps}
+    store_apps = {
+        (b.project_id, b.selector_value) for b in snapshot.bindings if b.selector_type == "store_app"
+    }
+    for app in snapshot.apps:
+        assert app.connection_id is not None
+        ref = app.apple_adam_id if app.platform == "ios" else app.package_name
+        assert (app.project_id, ref) in store_apps

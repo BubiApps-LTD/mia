@@ -205,6 +205,118 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Projects
+         * @description Every project with its apps, in project id order.
+         */
+        get: operations["listProjects"];
+        put?: never;
+        /**
+         * Create Project
+         * @description A new project; its apps and sources are added next.
+         */
+        post: operations["createProject"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Project
+         * @description The project with its apps, source bindings and the connections it may use.
+         */
+        get: operations["getProject"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Update Project
+         * @description Edit the name, aliases, description or reporting currency hint.
+         */
+        patch: operations["updateProject"];
+        trace?: never;
+    };
+    "/api/projects/{project_id}/apps": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add App
+         * @description An app by bundle ID/package name, or picked through a connection (binds its ``store_app`` part).
+         */
+        post: operations["addProjectApp"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/apps/{app_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove App
+         * @description Remove the app; a store binding it created through a connection goes with it.
+         */
+        delete: operations["removeProjectApp"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/bindings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add Binding
+         * @description Mark one part of a connection (an ad account, a RevenueCat project...) as this project's.
+         */
+        post: operations["addProjectBinding"];
+        /**
+         * Remove Binding
+         * @description Unmark a part of a connection; 404 when the project has no such binding.
+         */
+        delete: operations["removeProjectBinding"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/setup": {
         parameters: {
             query?: never;
@@ -377,6 +489,44 @@ export interface components {
              */
             name: string;
         };
+        /** AppCreate */
+        AppCreate: {
+            /** Apple Adam Id */
+            apple_adam_id?: string | null;
+            /** Bundle Id */
+            bundle_id?: string | null;
+            /** Connection Id */
+            connection_id?: string | null;
+            /** Name */
+            name: string;
+            /** Package Name */
+            package_name?: string | null;
+            /**
+             * Platform
+             * @enum {string}
+             */
+            platform: "ios" | "android";
+        };
+        /** AppInfo */
+        AppInfo: {
+            /** App Id */
+            app_id: string;
+            /** Apple Adam Id */
+            apple_adam_id: string | null;
+            /** Bundle Id */
+            bundle_id: string | null;
+            /** Connection Id */
+            connection_id: string | null;
+            /** Name */
+            name: string;
+            /** Package Name */
+            package_name: string | null;
+            /**
+             * Platform
+             * @enum {string}
+             */
+            platform: "ios" | "android";
+        };
         /**
          * AuthStatus
          * @description What the panel needs to route: setup, login or the app; the CSRF token of the current session.
@@ -390,6 +540,53 @@ export interface components {
             setup_required: boolean;
             /** Totp Enabled */
             totp_enabled: boolean;
+        };
+        /** BindingCreate */
+        BindingCreate: {
+            /** Connection Id */
+            connection_id: string;
+            /**
+             * Selector Type
+             * @enum {string}
+             */
+            selector_type: "store_app" | "ad_account" | "campaign" | "rc_project" | "ga4_property" | "bq_dataset" | "ad_unit" | "mmp_app" | "repo";
+            /** Selector Value */
+            selector_value: string;
+        };
+        /** BindingInfo */
+        BindingInfo: {
+            /** Connection Id */
+            connection_id: string;
+            /**
+             * Method
+             * @enum {string}
+             */
+            method: "auto" | "manual";
+            /** Selector Type */
+            selector_type: string;
+            /** Selector Value */
+            selector_value: string;
+            /** Source */
+            source: string;
+        };
+        /**
+         * ConnectionInfo
+         * @description A connection without any credential (U-08).
+         */
+        ConnectionInfo: {
+            /** Connection Id */
+            connection_id: string;
+            /** Display Name */
+            display_name: string;
+            /**
+             * Level
+             * @enum {string}
+             */
+            level: "account" | "project";
+            /** Source */
+            source: string;
+            /** Status */
+            status: string;
         };
         /** DemoState */
         DemoState: {
@@ -455,6 +652,56 @@ export interface components {
         PasswordSetup: {
             /** Password */
             password: string;
+        };
+        /** ProjectCreate */
+        ProjectCreate: {
+            /** Aliases */
+            aliases?: string[];
+            /** Description */
+            description?: string | null;
+            /** Name */
+            name: string;
+            /** Reporting Currency Hint */
+            reporting_currency_hint?: string | null;
+        };
+        /** ProjectDetail */
+        ProjectDetail: {
+            /** Bindings */
+            bindings: components["schemas"]["BindingInfo"][];
+            /** Connections */
+            connections: components["schemas"]["ConnectionInfo"][];
+            project: components["schemas"]["ProjectInfo"];
+        };
+        /** ProjectInfo */
+        ProjectInfo: {
+            /** Aliases */
+            aliases: string[];
+            /** Apps */
+            apps: components["schemas"]["AppInfo"][];
+            /** Created At */
+            created_at: string;
+            /** Description */
+            description: string | null;
+            /** Name */
+            name: string;
+            /** Project Id */
+            project_id: string;
+            /** Reporting Currency Hint */
+            reporting_currency_hint: string | null;
+        };
+        /**
+         * ProjectUpdate
+         * @description Only the fields sent change; ``null`` clears the description or the currency hint.
+         */
+        ProjectUpdate: {
+            /** Aliases */
+            aliases?: string[] | null;
+            /** Description */
+            description?: string | null;
+            /** Name */
+            name?: string | null;
+            /** Reporting Currency Hint */
+            reporting_currency_hint?: string | null;
         };
         /** SessionInfo */
         SessionInfo: {
@@ -806,6 +1053,262 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TotpEnrollmentInfo"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    listProjects: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectInfo"][];
+                };
+            };
+        };
+    };
+    createProject: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProjectCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getProject: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    updateProject: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProjectUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    addProjectApp: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AppCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    removeProjectApp: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                app_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    addProjectBinding: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BindingCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    removeProjectBinding: {
+        parameters: {
+            query: {
+                connection_id: string;
+                selector_type: "store_app" | "ad_account" | "campaign" | "rc_project" | "ga4_property" | "bq_dataset" | "ad_unit" | "mmp_app" | "repo";
+                selector_value: string;
+            };
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectDetail"];
                 };
             };
             /** @description Validation Error */
