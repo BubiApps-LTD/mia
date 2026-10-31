@@ -279,3 +279,157 @@ def test_registry_ids_are_unique() -> None:
     assert len(ids) == len(set(ids))
     with pytest.raises(KeyError):
         connector_by_id("not-a-connector")
+
+
+# --- P1 review r1: form bodies, URLs inside values, arrays, personal query parameters ------------------
+
+
+def _exchange(request: Request, body: object, ctype: str = "application/json") -> dict[str, Any]:
+    raw = json.dumps(body).encode() if not isinstance(body, bytes) else body
+    return FixtureRedactor().exchange(request, Response(200, raw, {"Content-Type": ctype}))
+
+
+def _saved(tmp_path: Path, exchanges: list[dict[str, Any]]) -> str:
+    recording = RecordingTransport(FakeSource(), FixtureRedactor())
+    recording.exchanges.extend(exchanges)
+    return text_of(save_fixture(tmp_path / "f.json", "fake_ads", recording))
+
+
+def test_form_encoded_request_fields_are_redacted(tmp_path: Path) -> None:
+    form = "Content-Type"
+    request = Request(
+        "POST",
+        "https://api.fake.example/oauth/token",
+        {form: "application/x-www-form-urlencoded"},
+        b"client_secret=review-canary-form-secret&grant_type=client_credentials&user_id=review-person-1",
+    )
+    exchange = _exchange(request, {"ok": True})
+    text = exchange["request"]["body"]["text"]
+    fields = parse_qs(text)
+    assert fields["client_secret"] == [REDACTED]
+    assert fields["grant_type"] == ["client_credentials"]
+    assert fields["user_id"][0].startswith("pii:")
+    raw = _saved(tmp_path, [exchange])
+    assert "review-canary-form-secret" not in raw
+    assert "review-person-1" not in raw
+
+
+def test_leak_scan_catches_an_unredacted_form_body() -> None:
+    exchange = {
+        "request": {
+            "method": "POST",
+            "url": "https://api.fake.example/oauth/token",
+            "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+            "body": {"text": "client_secret=review-canary-form-secret&grant_type=client_credentials"},
+        },
+        "response": {"status": 200, "headers": {}, "json": {}},
+    }
+    leaks = "\n".join(fixture_leaks(fixture_document("fake_ads", [exchange])))
+    assert "client_secret" in leaks
+
+
+def test_credentials_in_urls_inside_response_values_are_redacted(tmp_path: Path) -> None:
+    request = Request("GET", "https://api.fake.example/v1/data")
+    body = {
+        "paging": {
+            "next": "https://api.fake.example/data?after=c2&access_token=review-pagination-token",
+            "relative": "/data?user_id=review-person-9&page_token=3",
+        }
+    }
+    exchange = _exchange(request, body)
+    paging = exchange["response"]["json"]["paging"]
+    next_query = parse_qs(urlsplit(paging["next"]).query)
+    assert next_query["access_token"] == [REDACTED]
+    assert next_query["after"] == ["c2"]
+    rel_query = parse_qs(urlsplit(paging["relative"]).query)
+    assert rel_query["user_id"][0].startswith("pii:")
+    assert rel_query["page_token"] == ["3"]
+    raw = _saved(tmp_path, [exchange])
+    assert "review-pagination-token" not in raw
+    assert "review-person-9" not in raw
+
+
+def test_leak_scan_catches_a_credential_in_a_url_inside_a_value() -> None:
+    exchange = {
+        "request": {"method": "GET", "url": "https://api.fake.example/v1/data", "headers": {}},
+        "response": {
+            "status": 200,
+            "headers": {},
+            "json": {
+                "paging": {"next": "https://api.fake.example/data?access_token=review-pagination-token"}
+            },
+        },
+    }
+    leaks = "\n".join(fixture_leaks(fixture_document("fake_ads", [exchange])))
+    assert "access_token" in leaks
+
+
+def test_sensitive_fields_holding_arrays_are_redacted(tmp_path: Path) -> None:
+    request = Request("GET", "https://api.fake.example/v1/data")
+    body = {
+        "user_id": ["review-person-123", "review-person-124"],
+        "access_token": ["review-array-token", ["review-nested-token"]],
+        "campaigns": ["c-1", "c-2"],
+    }
+    exchange = _exchange(request, body)
+    out = exchange["response"]["json"]
+    assert all(v.startswith("pii:") for v in out["user_id"])
+    assert out["access_token"] == [REDACTED, [REDACTED]]
+    assert out["campaigns"] == ["c-1", "c-2"]
+    raw = _saved(tmp_path, [exchange])
+    for leak in ("review-person-123", "review-array-token", "review-nested-token"):
+        assert leak not in raw
+
+
+def test_leak_scan_catches_sensitive_arrays() -> None:
+    exchange = {
+        "request": {"method": "GET", "url": "https://api.fake.example/v1/data", "headers": {}},
+        "response": {
+            "status": 200,
+            "headers": {},
+            "json": {"user_id": ["review-person-123"], "access_token": ["review-array-token"]},
+        },
+    }
+    leaks = "\n".join(fixture_leaks(fixture_document("fake_ads", [exchange])))
+    assert "user_id" in leaks
+    assert "access_token" in leaks
+
+
+def test_personal_query_parameters_are_pseudonymised(tmp_path: Path) -> None:
+    redactor = FixtureRedactor()
+    url = redactor.url("https://api.fake.example/users?user_id=review-person-456&fields=name")
+    query = parse_qs(urlsplit(url).query)
+    assert query["user_id"][0].startswith("pii:")
+    assert query["fields"] == ["name"]
+    assert redactor.url(url) == url  # idempotent: a pseudonym is not hashed again
+    assert query["user_id"][0] == redactor.pseudonym("review-person-456")  # joins with JSON fields
+    request = Request("GET", "https://api.fake.example/users?user_id=review-person-456")
+    raw = _saved(tmp_path, [_exchange(request, {"ok": True})])
+    assert "review-person-456" not in raw
+
+
+def test_leak_scan_catches_a_personal_query_parameter() -> None:
+    exchange = {
+        "request": {"method": "GET", "url": "https://api.fake.example/users?user_id=review-person-456"},
+        "response": {"status": 200, "headers": {}, "json": {}},
+    }
+    leaks = "\n".join(fixture_leaks(fixture_document("fake_ads", [exchange])))
+    assert "user_id" in leaks
+
+
+async def test_replay_matches_requests_with_personal_query_parameters(tmp_path: Path) -> None:
+    async def source(request: Request) -> Response:
+        return Response(200, b'{"data": [{"date": "2026-01-01", "campaign_id": "c-1"}]}', {})
+
+    class ByUser(FakeConnector):
+        async def pull(self, client: HttpClient, start: date, end: date) -> list[tuple[str, str]]:
+            body = await client.get("https://api.fake.example/v1/users", params={"user_id": "u-7"})
+            data = body["data"]
+            assert isinstance(data, list)
+            return [(r["date"], r["campaign_id"]) for r in data]
+
+    start = date(2026, 1, 1)
+    out = await record(ByUser(), start, start, tmp_path / "f.json", transport=source)
+    assert "u-7" not in text_of(out)
+    client = make_client(FakeConnector.egress_domains, ReplayTransport(load_fixture(out)))
+    assert await ByUser().pull(client, start, start) == [("2026-01-01", "c-1")]

@@ -12,11 +12,13 @@ Redaction rules:
 - **Known secret values** (the credential the developer recorded with) are replaced everywhere, in plain,
   URL-encoded, hex and base64 form (the vault redactor).
 - **Credential carriers** keep their name and lose their value: request and response headers whose name
-  says it carries a credential, query parameters such as ``access_token`` or ``key``, and JSON keys such
-  as ``client_secret``.
-- **Personal data** (JSON keys and CSV columns such as ``email``, ``user_id``, ``idfa``, ``ip_address``)
-  becomes a pseudonym ``pii:<12 hex>``: an HMAC of the value under a random per-recording salt, so equal
-  values stay equal inside one fixture (joins still work) and cannot be recovered.
+  says it carries a credential, query parameters such as ``access_token`` or ``key`` (in the request URL,
+  in any URL or query string inside a header or body value, and in form-encoded bodies), and JSON keys
+  such as ``client_secret`` (every scalar inside an array under such a key too).
+- **Personal data** (JSON keys, CSV columns, query parameters and form fields such as ``email``,
+  ``user_id``, ``idfa``, ``ip_address``, arrays under such keys included) becomes a pseudonym
+  ``pii:<12 hex>``: an HMAC of the value under a random per-recording salt, so equal values stay equal
+  inside one fixture (joins still work) and cannot be recovered. A pseudonym is never hashed again.
 - **Patterns** in any text: e-mail addresses, bearer tokens and JWTs.
 - A body that is not text (an archive, an image) cannot be checked and is refused.
 
@@ -31,12 +33,12 @@ import io
 import json
 import re
 import secrets
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
 from typing import Any, Final, Protocol
-from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, quote, unquote_plus, urlencode, urlsplit, urlunsplit
 
 from mia.connectors.base.http import (
     DEFAULT_RATE_LIMIT,
@@ -122,6 +124,11 @@ _PATTERNS: Final = (
     re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"),  # JWT
 )
 _TEXT_TYPES: Final = ("json", "text/", "csv", "xml", "javascript", "x-www-form-urlencoded")
+FORM_TYPE: Final = "x-www-form-urlencoded"
+# A ``name=value`` pair of a query string: after ``?`` or ``&`` anywhere in a text (URLs inside values,
+# ``Link`` headers), or at the very start of a text (a bare query string or form body).
+_PARAM: Final = re.compile(r"(?:(?<=[?&])|^)([A-Za-z0-9_.~%\[\]-]+)=([^&#\s\"'<>]*)")
+_REDACTED_FORMS: Final = frozenset({"", REDACTED, quote(REDACTED)})
 
 
 class RecordingRefused(Exception):  # noqa: N818 - the recorder's refusal, named like the other kinds
@@ -158,23 +165,58 @@ class FixtureRedactor:
     def pseudonym(self, value: object) -> str | None:
         if value is None or value == "":
             return None
+        if PSEUDONYM.match(str(value)):
+            return str(value)  # already redacted: a second pass keeps it (and joins with it)
         digest = hmac.new(self.salt, str(value).encode(), hashlib.sha256).hexdigest()
         return f"pii:{digest[:12]}"
+
+    def field(self, name: str, value: str) -> str:
+        """The redacted value of a query parameter or form field (``value`` already decoded)."""
+        key = _norm(name)
+        if key in self._secret:
+            return REDACTED if value not in ("", REDACTED) else value
+        if key in self._personal:
+            return self.pseudonym(value) or ""
+        return value
+
+    def _param(self, match: re.Match[str]) -> str:
+        name, value = match.group(1), match.group(2)
+        key = _norm(unquote_plus(name))
+        if key not in self._secret and key not in self._personal:
+            return match.group(0)
+        return f"{name}={quote(self.field(unquote_plus(name), unquote_plus(value)), safe=':[]')}"
 
     def text(self, value: str) -> str:
         value = self._values.redact(value)
         for pattern in _PATTERNS:
             value = pattern.sub(lambda m: self.pseudonym(m.group(0)) or "", value)
-        return value
+        return _PARAM.sub(self._param, value)
+
+    def query(self, query: str) -> str:
+        pairs = [(k, self.field(k, v)) for k, v in parse_qsl(query, keep_blank_values=True)]
+        return urlencode(pairs, safe=":/,[]*")
 
     def url(self, url: str) -> str:
         parts = urlsplit(self.text(url))
-        query = [
-            (k, REDACTED if _norm(k) in self._secret else v)
+        netloc = parts.netloc.rsplit("@", 1)[-1]  # user info never reaches a fixture
+        return urlunsplit((parts.scheme, netloc, parts.path, self.query(parts.query), ""))
+
+    def match_url(self, url: str) -> str:
+        """``url`` redacted, with personal query values blanked: replay matching across salts."""
+        parts = urlsplit(self.url(url))
+        pairs = [
+            (k, "pii" if _norm(k) in self._personal else v)
             for k, v in parse_qsl(parts.query, keep_blank_values=True)
         ]
-        netloc = parts.netloc.rsplit("@", 1)[-1]  # user info never reaches a fixture
-        return urlunsplit((parts.scheme, netloc, parts.path, urlencode(query, safe=":/,[]*"), ""))
+        return urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(pairs, safe=":/,[]*"), ""))
+
+    def _leaves(self, value: Any, scalar: Callable[[Any], Any]) -> Any:
+        """``scalar`` applied to every scalar of an array under a sensitive key; objects recurse as usual."""
+        if isinstance(value, list):
+            return [self._leaves(v, scalar) for v in value]
+        if isinstance(value, Mapping):
+            return self.json(value)
+        return scalar(value)
 
     def headers(self, headers: Mapping[str, str]) -> dict[str, str]:
         return {k: REDACTED if secret_header(k) else self.text(v) for k, v in sorted(headers.items())}
@@ -184,10 +226,10 @@ class FixtureRedactor:
             out: dict[str, Any] = {}
             for k, v in value.items():
                 key = str(k)
-                if _norm(key) in self._secret and not isinstance(v, Mapping | list):
-                    out[key] = REDACTED if v not in (None, "") else v
-                elif _norm(key) in self._personal and not isinstance(v, Mapping | list):
-                    out[key] = self.pseudonym(v)
+                if _norm(key) in self._secret and not isinstance(v, Mapping):
+                    out[key] = self._leaves(v, lambda x: REDACTED if x not in (None, "") else x)
+                elif _norm(key) in self._personal and not isinstance(v, Mapping):
+                    out[key] = self._leaves(v, self.pseudonym)
                 else:
                     out[key] = self.json(v)
             return out
@@ -245,6 +287,8 @@ class FixtureRedactor:
             return {"json": self.json(decoded)}
         if "csv" in ctype or "tab-separated" in ctype:
             return {"text": self.delimited(text, "\t" if "tab" in ctype else ",")}
+        if FORM_TYPE in ctype:
+            return {"text": self.query(self.text(text))}
         return {"text": self.text(text)}
 
     def exchange(self, request: Request, response: ResponseLike) -> dict[str, Any]:
@@ -291,6 +335,34 @@ def fixture_document(connector: str, exchanges: Sequence[Mapping[str, Any]]) -> 
     }
 
 
+def _scalars(value: Any) -> Iterable[Any]:
+    """The scalars of ``value`` through nested arrays (objects are checked by their own keys)."""
+    if isinstance(value, list):
+        for v in value:
+            yield from _scalars(v)
+    elif not isinstance(value, Mapping):
+        yield value
+
+
+def _check_params(
+    pairs: Iterable[tuple[str, str]],
+    where: str,
+    found: list[str],
+    secret: frozenset[str],
+    personal: frozenset[str],
+) -> None:
+    for k, v in pairs:
+        name = _norm(k)
+        if name in secret and v not in _REDACTED_FORMS:
+            found.append(f"{where}: query parameter {k} not redacted")
+        elif name in personal and v != "" and not PSEUDONYM.match(v):
+            found.append(f"{where}: personal query parameter {k} not pseudonymised")
+
+
+def _text_params(text: str) -> list[tuple[str, str]]:
+    return [(unquote_plus(m.group(1)), unquote_plus(m.group(2))) for m in _PARAM.finditer(text)]
+
+
 def _walk_json(
     value: Any, path: str, found: list[str], secret: frozenset[str], personal: frozenset[str]
 ) -> None:
@@ -298,15 +370,16 @@ def _walk_json(
         for k, v in value.items():
             here = f"{path}.{k}"
             name = _norm(str(k))
-            scalar = not isinstance(v, Mapping | list)
-            if scalar and name in secret and v not in (None, "", REDACTED):
+            if name in secret and any(x not in (None, "", REDACTED) for x in _scalars(v)):
                 found.append(f"{here}: secret field not redacted")
-            elif scalar and name in personal and v is not None and not PSEUDONYM.match(str(v)):
+            elif name in personal and any(x is not None and not PSEUDONYM.match(str(x)) for x in _scalars(v)):
                 found.append(f"{here}: personal field not pseudonymised")
             _walk_json(v, here, found, secret, personal)
     elif isinstance(value, list):
         for i, v in enumerate(value):
             _walk_json(v, f"{path}[{i}]", found, secret, personal)
+    elif isinstance(value, str):
+        _check_params(_text_params(value), path, found, secret, personal)
 
 
 def fixture_leaks(
@@ -340,20 +413,30 @@ def fixture_leaks(
         where = f"exchanges[{i}]"
         for side in ("request", "response"):
             part = exchange.get(side, {}) if isinstance(exchange, Mapping) else {}
-            for name, value in (part.get("headers") or {}).items():
+            headers = part.get("headers") or {}
+            for name, value in headers.items():
                 if secret_header(name) and value != REDACTED:
                     found.append(f"{where}.{side}.headers.{name}: credential header not redacted")
-            if "json" in part:
-                _walk_json(part["json"], f"{where}.{side}.json", found, secret, personal)
-            if isinstance(part.get("body"), Mapping) and "json" in part["body"]:
-                _walk_json(part["body"]["json"], f"{where}.{side}.body", found, secret, personal)
+                else:
+                    _walk_json(value, f"{where}.{side}.headers.{name}", found, secret, personal)
+            ctype = next((str(v) for k, v in headers.items() if k.lower() == "content-type"), "").lower()
+            for body in (part, part.get("body")):
+                if not isinstance(body, Mapping):
+                    continue
+                at = f"{where}.{side}" + (".body" if body is not part else "")
+                if "json" in body:
+                    _walk_json(body["json"], f"{at}.json", found, secret, personal)
+                if isinstance(body.get("text"), str):
+                    _walk_json(body["text"], f"{at}.text", found, secret, personal)
+                    if FORM_TYPE in ctype:
+                        pairs = parse_qsl(body["text"], keep_blank_values=True)
+                        _check_params(pairs, f"{at}.text", found, secret, personal)
         request = exchange.get("request", {}) if isinstance(exchange, Mapping) else {}
         parts = urlsplit(str(request.get("url", "")))
         if parts.username or parts.password:
             found.append(f"{where}.request.url: user info in URL")
-        for k, v in parse_qsl(parts.query, keep_blank_values=True):
-            if _norm(k) in secret and v not in ("", REDACTED):
-                found.append(f"{where}.request.url: query parameter {k} not redacted")
+        pairs = parse_qsl(parts.query, keep_blank_values=True)
+        _check_params(pairs, f"{where}.request.url", found, secret, personal)
     return found
 
 
@@ -404,14 +487,14 @@ class ReplayTransport:
         self._redactor = FixtureRedactor(salt=b"replay")
         self._answers: dict[tuple[str, str], list[Mapping[str, Any]]] = {}
         for exchange in document["exchanges"]:
-            key = (exchange["request"]["method"], exchange["request"]["url"])
+            key = (exchange["request"]["method"], self._redactor.match_url(exchange["request"]["url"]))
             self._answers.setdefault(key, []).append(exchange["response"])
         self._served: dict[tuple[str, str], int] = {}
         self.seen: list[str] = []
 
     async def __call__(self, request: Request) -> Response:
         self.seen.append(request.url)
-        key = (request.method.upper(), self._redactor.url(request.url))
+        key = (request.method.upper(), self._redactor.match_url(request.url))
         answers = self._answers.get(key)
         if not answers:
             raise LookupError(f"no recorded exchange for {key[0]} {key[1]}")
