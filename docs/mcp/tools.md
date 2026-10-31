@@ -1,6 +1,6 @@
 # MCP tools
 
-> Last updated: 2026-10-30 — P0.01 · Source: blueprint §11.5 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P3.07 · Source: blueprint §11.5 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 All data tools (except `catalog_*`) take a mandatory `project` field; its value is a project ID or (if permitted) `"portfolio"`. All tools have an `inputSchema` and an `outputSchema`. Structured content (`structuredContent`) and the text form of the same JSON are returned together. Annotations reflect actual behavior. ChatGPT treats a tool without `readOnlyHint` as a write; this hint is mandatory on read tools.
 
@@ -30,3 +30,17 @@ All data tools (except `catalog_*`) take a mandatory `project` field; its value 
 | `actions_cancel` | propose | idempotent | Cancels a pending proposal |
 
 **Deliberately absent tool:** `actions_approve` / `actions_execute`. Approval is given only in the panel (U-02).
+
+## Read tools as built (P3.07)
+
+`mia.mcp.read_tools` registers the first ten read tools of the table (`mia_overview` to `entity_history`) on the server in `mia.app.create_app`; the logic is `mia.mcp.reader.ReadService`.
+
+- **Contract:** every tool has `inputSchema`, `outputSchema` (pydantic models) and the annotations `readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`, `openWorldHint: false`. The token needs the `read` scope. `project_overview`, `sql_query`, `sql_page`, `sync_status` and `entity_history` require `project` (a project ID or `"portfolio"`, which only a token for all projects may use); `catalog_describe` takes an optional `project` for sample rows. `mia_overview`, `projects_list`, `project_resolve` and `catalog_list` show only the projects, connections and sources the token may read.
+- **Provenance first (U-03):** the JSON tools return `structuredContent` and the same JSON as text, `provenance` first (what was read and when). `sql_query`, `sql_page` and `entity_history` return a result page (`mia.mcp.budget`): text = provenance line + CSV page, `structuredContent` = the page's structured form.
+- **Sources:** the project model, schedule, jobs and gaps come from `state.sqlite`; tables, catalog (`meta.datasets`, `meta.columns`) and pulls (`meta.pulls`) from the published generation through the query worker. A table's freshness is the last complete pull of the `<source>/<stream>` entries in its catalog `sources` (in project scope only the sources bound to the project); tables built from MIA's own state carry the generation's publish time; caveats are the table's catalog pitfalls until `meta.caveats` exists.
+- **`project_resolve`:** matches the text against name, aliases, project ID, `store_app`/`mmp_app` selectors (bundle or package names) and `repo` selectors: exact, word-prefix, run-together and spelling matches give a confidence 0..1. Status `resolved` only when the best project is confident and clearly ahead of the next; otherwise `ambiguous` with up to five candidates, or `no_match`. It never guesses.
+- **`sql_query`:** compiled for the scope (`mia.mcp.sandbox.compiler`), run in the worker with the sandbox timeout (`timeout_s`, 30 s default, 120 s max), `max_rows` 10,000 by default (at most 100,000). `params` fill `$1…` (list) or `$name` (object) placeholders with literals built by the SQL parser; `?` is refused. `as_of` is refused until the hist rewrite exists (P7.06). `sql_page` opens a `query_id` only with the same token, project and permission version.
+- **`catalog_describe` samples:** three rows of the project, only columns whose `mcp_exposure` is `show` (the full exposure policy is P3.09).
+- **`entity_history`:** reads `hist.ad_entity_changes` in the project scope; while the warehouse has no such table it returns an empty page with a warning.
+- **Pending proposals** are reported as 0 until proposals exist (P9).
+- Acceptance: `backend/tests/unit/test_mcp_read_tools.py` (demo data in a published generation, real socket, issued tokens).

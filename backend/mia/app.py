@@ -2,6 +2,7 @@
 
 """FastAPI application factory: the panel API routes plus the MCP endpoint at ``/mcp`` (P3.01, ADR-0027)."""
 
+import threading
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -12,10 +13,13 @@ from sqlalchemy import Engine
 from starlette.routing import Route
 
 from mia import __version__
+from mia.mcp.reader import ReadService, generation_path
 from mia.mcp.server import MCP_PATH, apply_public_url, build_server, mount_app
 from mia.mcp.tokens import StateTokenVerifier
+from mia.state import data_dir as configured_data_dir
 from mia.state import open_state, state_path
 from mia.state.settings import public_url
+from mia.supervisor import QueryWorkerSupervisor
 from mia.vault import MASTER_KEY_PATH_ENV, install_log_redaction, load_master_key
 from mia.vault import master_key_path as configured_master_key_path
 
@@ -39,7 +43,25 @@ def create_app(
     verifier = (
         token_verifier if token_verifier is not None else StateTokenVerifier(lambda: app_state.get("engine"))
     )
-    mcp_server = build_server(verifier)
+    folder = data_dir if data_dir is not None else configured_data_dir()
+    workers: dict[str, QueryWorkerSupervisor] = {}
+    workers_lock = threading.Lock()
+
+    def worker() -> QueryWorkerSupervisor | None:
+        # The query worker (T-01) starts on the first warehouse read and stops with the app.
+        if "engine" not in app_state:
+            return None
+        with workers_lock:
+            if "query" not in workers:
+                workers["query"] = QueryWorkerSupervisor(
+                    folder / "lake",
+                    folder / "tmp" / "query",
+                    generation_path(lambda: app_state.get("engine"), folder),
+                )
+            return workers["query"]
+
+    reader = ReadService(lambda: app_state.get("engine"), worker)
+    mcp_server = build_server(verifier, reader)
     mcp_app = mount_app(mcp_server)
 
     @asynccontextmanager
@@ -59,6 +81,9 @@ def create_app(
                 yield
         finally:
             app_state.pop("engine", None)
+            running = workers.pop("query", None)
+            if running is not None:
+                running.stop()
             app.state.state_engine.dispose()
 
     app = FastAPI(title="MIA", version=__version__, lifespan=lifespan)

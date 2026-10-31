@@ -9,7 +9,19 @@ execution happen only in the panel, so no tool name may contain an approve/execu
 
 import re
 
-TOOLS: tuple[str, ...] = ()
+TOOLS: tuple[str, ...] = (
+    "mia_overview",
+    "projects_list",
+    "project_resolve",
+    "project_overview",
+    "catalog_list",
+    "catalog_describe",
+    "sql_query",
+    "sql_page",
+    "sync_status",
+    "entity_history",
+)
+"""Registered tool names; the read tools (P3.07) match ``mia.mcp.read_tools.READ_TOOLS``."""
 
 FORBIDDEN_WORDS = frozenset(
     {

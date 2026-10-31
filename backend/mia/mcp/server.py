@@ -15,6 +15,8 @@
 - The server instructions (P3.03, docs/mcp/instructions.md) are the packaged ``instructions.md``; the SDK
   returns them in the ``initialize`` result and in ``server/discover``. ``instructions:lint`` keeps them
   method-only, within 2,500 tokens and under the ten fixed headings.
+- The read tools (P3.07, ``mia.mcp.read_tools``) are registered when a ``ReadService`` is given;
+  ``mia.app.create_app`` always gives one.
 - Host/Origin validation (DNS rebinding) is always on: loopback hosts plus the configured public URL
   (``server.public_url``, https only, S-09).
 """
@@ -32,6 +34,8 @@ from pydantic import AnyHttpUrl
 from starlette.applications import Starlette
 
 from mia import __version__
+from mia.mcp.read_tools import register_read_tools
+from mia.mcp.reader import ReadService
 
 MCP_PATH = "/mcp"
 SERVER_NAME = "mia"
@@ -71,9 +75,11 @@ class MiaMCPServer(MCPServer):
         return sorted(await super().list_tools(), key=lambda tool: tool.name)
 
 
-def build_server(token_verifier: TokenVerifier | None = None) -> MiaMCPServer:
+def build_server(
+    token_verifier: TokenVerifier | None = None, reader: ReadService | None = None
+) -> MiaMCPServer:
     """The MIA MCP server with its instructions and the bearer hook on (no verifier = no token admitted)."""
-    return MiaMCPServer(
+    server = MiaMCPServer(
         SERVER_NAME,
         version=__version__,
         instructions=load_instructions(),
@@ -83,6 +89,9 @@ def build_server(token_verifier: TokenVerifier | None = None) -> MiaMCPServer:
         auth=AuthSettings(issuer_url=AnyHttpUrl(LOCAL_ISSUER_URL), resource_server_url=None),
         cache_hints=LIST_CACHE_HINTS,
     )
+    if reader is not None:
+        register_read_tools(server, reader)
+    return server
 
 
 def transport_security(public_url: str | None) -> TransportSecuritySettings:

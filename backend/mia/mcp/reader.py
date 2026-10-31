@@ -1,0 +1,1007 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+
+"""The service behind the MCP read tools (P3.07, docs/mcp/tools.md): the project model, the catalog, sync
+state and sandboxed SQL, always within what the calling token may read (U-09).
+
+Where each answer comes from:
+
+- the project model (``projects_list``, ``project_resolve``, ``project_overview``, ``mia_overview``) and the
+  sync state (jobs, schedule, gaps) are read from ``state.sqlite``; a token restricted to some projects
+  sees only those projects and the connections and sources bound to them;
+- everything read from the warehouse goes through the query worker, which has the published generation
+  open READ_ONLY (T-01). Agent SQL (``sql_query``, ``entity_history``, ``catalog_describe`` samples) is
+  compiled for the requested scope by the permission-aware compiler (U-09, S-02) and rendered within the
+  token budget with its provenance first (U-03, ``mia.mcp.budget``); the fixed metadata queries of this
+  module (``duckdb_columns()``, ``meta.datasets``, ``meta.columns``, ``meta.pulls``) carry no agent text;
+- freshness is the last complete pull of each ``<source>/<stream>`` a table is built from; in project scope
+  only the sources bound to the project count. Tables built from MIA's own state carry the generation's
+  publish time. Caveats are the table's documented pitfalls from the catalog.
+
+Nothing here computes a metric (U-01): counts of bindings, pulls, jobs and gaps are bookkeeping, and the
+SQL an agent sends is the only analysis.
+"""
+
+import difflib
+import json
+import re
+import threading
+import unicodedata
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any, Final
+
+from mcp.server.auth.provider import AccessToken
+from sqlalchemy import Engine, select
+from sqlglot import exp
+
+from mia import __version__
+from mia.mcp.budget import Binding, Page, QueryIdDenied, QueryResult, ResultCache, binding_for
+from mia.mcp.provenance import Caveat, Freshness, build_provenance
+from mia.mcp.sandbox.compiler import Relations, Scope, compile_query, resolve_scope
+from mia.mcp.sandbox.precheck import DIALECT, SCHEMAS, SandboxRejected, precheck
+from mia.mcp.sandbox.runner import QuerySandbox, Worker
+from mia.mcp.tokens import MiaAccessToken
+from mia.state.generations import Generation, GenerationStore
+from mia.state.projects import ProjectSnapshot, ProjectStore
+from mia.state.schema import gaps, jobs, stream_schedule
+from mia.supervisor import QueryError
+
+READ_SCOPE: Final = "read"
+PORTFOLIO: Final = "portfolio"
+DEFAULT_MAX_ROWS: Final = 10_000
+MAX_ROWS: Final = 100_000
+SAMPLE_ROWS: Final = 3
+HISTORY_ROWS: Final = 1_000
+CANDIDATES: Final = 5
+RESOLVE_AT: Final = 0.75
+"""Lowest match score that resolves a project on its own; below it only candidates are returned."""
+RESOLVE_MARGIN: Final = 0.15
+"""How far the best match must lead the next project to be resolved; closer matches are ambiguous."""
+CANDIDATE_AT: Final = 0.3
+APP_SELECTORS: Final = ("store_app", "mmp_app")
+STATE_SOURCES: Final = ("state/", "lake/", "warehouse/", "core.", "link.", "meta.", "hist.")
+"""``sources`` entries that name MIA's own inputs rather than a pulled ``<source>/<stream>``."""
+ENTITY_HISTORY: Final = "hist.ad_entity_changes"
+_DAYS: Final = re.compile(r"(\d+)\s*day", re.IGNORECASE)
+_WORD: Final = re.compile(r"[a-z0-9]+")
+_COLUMNS_SQL: Final = (
+    "SELECT schema_name, table_name, column_name, data_type FROM duckdb_columns() "
+    "WHERE database_name = current_database() AND schema_name IN ({schemas}) "
+    "ORDER BY schema_name, table_name, column_index"
+)
+_DATASETS_SQL: Final = (
+    "SELECT dataset, layer, description, grain, keys, sources, join_recipes, pitfalls, restatement_window "
+    "FROM meta.datasets ORDER BY dataset"
+)
+_CATALOG_COLUMNS_SQL: Final = (
+    "SELECT dataset, column_name, data_type, description, unit, example, vendor_computed, source_field, "
+    "additivity, pii_class, mcp_exposure FROM meta.columns ORDER BY dataset, ordinal"
+)
+_PULLS_SQL: Final = (
+    "SELECT source, stream, count(*) AS pulls, epoch_ms(max(pulled_at)) AS last_pull_ms, "
+    "epoch_ms(max(pulled_at) FILTER (WHERE complete)) AS last_complete_ms, "
+    "arg_max(status, pulled_at) AS last_status, "
+    "CAST(max(window_end) FILTER (WHERE complete) AS VARCHAR) AS covered_through, "
+    "count(*) FILTER (WHERE NOT complete) AS truncated "
+    "FROM meta.pulls GROUP BY source, stream ORDER BY source, stream"
+)
+
+
+class ReadError(Exception):
+    """A request the read tools refuse; the message is safe to show to the agent."""
+
+
+# --- the caller ------------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Caller:
+    """What the bearer token allows: token ID, scopes and projects (``None`` = all, portfolio included)."""
+
+    token_id: str
+    scopes: tuple[str, ...]
+    projects: tuple[str, ...] | None
+
+    @classmethod
+    def of(cls, token: AccessToken | None) -> "Caller":
+        if token is None:
+            raise ReadError("not authenticated")
+        if isinstance(token, MiaAccessToken):
+            projects = None if token.projects is None else tuple(token.projects)
+            return cls(token.token_id, tuple(token.scopes), projects)
+        return cls(token.client_id or "", tuple(token.scopes), None)
+
+    def require_read(self) -> None:
+        if READ_SCOPE not in self.scopes:
+            raise ReadError("this token has no read scope")
+
+    def may_read(self, project_id: str) -> bool:
+        return self.projects is None or project_id in self.projects
+
+    def access_token(self) -> MiaAccessToken:
+        return MiaAccessToken(
+            token=self.token_id,
+            client_id=self.token_id,
+            token_id=self.token_id,
+            scopes=list(self.scopes),
+            projects=None if self.projects is None else list(self.projects),
+        )
+
+
+# --- the published generation ----------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Dataset:
+    name: str
+    layer: str
+    description: str
+    grain: str | None
+    keys: tuple[str, ...]
+    sources: tuple[str, ...]
+    join_recipes: tuple[str, ...]
+    pitfalls: tuple[str, ...]
+    restatement_window: str | None
+
+    @property
+    def restatement_days(self) -> int | None:
+        found = _DAYS.search(self.restatement_window or "")
+        return int(found.group(1)) if found else None
+
+    @property
+    def streams(self) -> tuple[tuple[str, str], ...]:
+        out = []
+        for item in self.sources:
+            if item.startswith(STATE_SOURCES) or "/" not in item:
+                continue
+            source, _, stream = item.partition("/")
+            out.append((source, stream))
+        return tuple(out)
+
+
+@dataclass(frozen=True)
+class StreamPulls:
+    source: str
+    stream: str
+    pulls: int
+    last_pull: datetime | None
+    last_complete: datetime | None
+    last_status: str | None
+    covered_through: str | None
+    truncated: int
+
+
+@dataclass(frozen=True)
+class GenerationMeta:
+    """What the read tools need from one published generation, read once per generation."""
+
+    n: int
+    published_at: datetime
+    columns: Mapping[str, tuple[tuple[str, str], ...]]  # relation -> ((column, type), ...)
+    relations: Relations
+    datasets: Mapping[str, Dataset]
+    catalog_columns: Mapping[str, tuple[dict[str, Any], ...]]
+    pulls: tuple[StreamPulls, ...]
+
+
+def _ms(value: object) -> datetime | None:
+    return None if value is None else datetime.fromtimestamp(int(str(value)) / 1000, tz=UTC)
+
+
+def _iso(moment: datetime | None) -> str | None:
+    return None if moment is None else moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _strings(value: object) -> tuple[str, ...]:
+    if value is None:
+        return ()
+    if isinstance(value, list | tuple):
+        return tuple(str(v) for v in value)
+    return (str(value),)
+
+
+def _literal(value: object) -> exp.Expr:
+    """A SQL literal built by the parser library (quoted and escaped), never by string formatting."""
+    if value is None or isinstance(value, bool | int | float | str):
+        return exp.convert(value)
+    raise ReadError("parameters must be strings, numbers, booleans or null")
+
+
+def _quote(value: str) -> str:
+    return _literal(value).sql(dialect=DIALECT)
+
+
+class FreshnessLookup:
+    """``ProvenanceLookup`` over one generation, limited to the sources a scope may see."""
+
+    def __init__(self, meta: GenerationMeta, sources: Collection[str] | None) -> None:
+        self._meta = meta
+        self._last: dict[tuple[str, str], datetime] = {}
+        for p in meta.pulls:
+            if p.last_complete is not None and (sources is None or p.source in sources):
+                self._last[(p.source, p.stream)] = p.last_complete
+
+    def _dataset(self, table: str) -> Dataset | None:
+        return self._meta.datasets.get(table)
+
+    def freshness(self, table: str) -> Freshness | None:
+        dataset = self._dataset(table)
+        if dataset is None:
+            schema, _, name = table.partition(".")
+            if schema == "raw" and "__" in name:
+                source, _, stream = name.partition("__")
+                return Freshness(self._last.get((source, stream)))
+            return None
+        streams = dataset.streams
+        if not streams:  # built from MIA's own state or catalog: as fresh as the generation
+            return Freshness(self._meta.published_at, dataset.restatement_days)
+        times = [self._last[s] for s in streams if s in self._last]
+        return Freshness(max(times) if times else None, dataset.restatement_days)
+
+    def caveats(self, table: str) -> Sequence[Caveat]:
+        dataset = self._dataset(table)
+        return () if dataset is None else tuple(Caveat(f"catalog {table}", p) for p in dataset.pitfalls)
+
+
+# --- fuzzy project matching ------------------------------------------------------------------------------
+
+
+def _norm(text: str) -> str:
+    plain = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode().lower()
+    return " ".join(_WORD.findall(plain))
+
+
+def match_score(query: str, value: str) -> float:
+    """How well ``query`` matches ``value`` (0..1): exact, word prefixes, run-together words, spelling."""
+    q, v = _norm(query), _norm(value)
+    if not q or not v:
+        return 0.0
+    if q == v:
+        return 1.0
+    qc, vc = q.replace(" ", ""), v.replace(" ", "")
+    if qc == vc:
+        return 0.98
+    words = v.split()
+    q_words = q.split()
+    covered = sum(
+        1 for w in q_words if any(t.startswith(w) or (len(t) >= 4 and w.startswith(t)) for t in words)
+    )
+    prefix = covered / len(q_words)
+    prefix_score = 0.9 + 0.05 * min(1.0, len(qc) / len(vc)) if prefix == 1.0 else 0.7 * prefix
+    joined = 0.9 if len(qc) >= 4 and qc in vc.replace(".", "") else 0.0
+    spelling = difflib.SequenceMatcher(None, qc, vc).ratio() * 0.9
+    return round(max(prefix_score, joined, spelling), 3)
+
+
+# --- the service -----------------------------------------------------------------------------------------
+
+
+@dataclass
+class _MetaCache:
+    meta: GenerationMeta | None = None
+    lock: threading.Lock = field(default_factory=threading.Lock)
+
+
+class ReadService:
+    """The read tools' logic; ``state`` gives the ``state.sqlite`` engine and ``worker`` the query worker."""
+
+    def __init__(
+        self,
+        state: Callable[[], Engine | None],
+        worker: Callable[[], Worker | None],
+        *,
+        cache: ResultCache | None = None,
+        clock: Callable[[], datetime] | None = None,
+        version: str = __version__,
+    ) -> None:
+        self._state = state
+        self._worker = worker
+        self._cache = cache if cache is not None else ResultCache()
+        self._clock = clock or (lambda: datetime.now(UTC))
+        self._version = version
+        self._meta = _MetaCache()
+
+    # --- plumbing ----------------------------------------------------------------------------------------
+
+    def _engine(self) -> Engine:
+        engine = self._state()
+        if engine is None:
+            raise ReadError("MIA is starting; try again in a moment")
+        return engine
+
+    def _snapshot(self) -> ProjectSnapshot:
+        return ProjectStore(self._engine()).snapshot()
+
+    def _generation(self) -> Generation | None:
+        return GenerationStore(self._engine()).current()
+
+    def _run(
+        self, sql: str, *, max_rows: int = DEFAULT_MAX_ROWS
+    ) -> tuple[tuple[str, ...], tuple[tuple[Any, ...], ...]]:
+        worker = self._worker()
+        if worker is None:
+            raise ReadError("no warehouse generation has been published yet")
+        try:
+            result = worker.query(sql, timeout=60.0, max_rows=max_rows, interrupt_after=30.0)
+        except QueryError as exc:
+            raise ReadError(_query_error(exc)) from exc
+        return result.columns, result.rows
+
+    def generation_meta(self) -> GenerationMeta | None:
+        """The current generation's relations, catalog and pull summary (cached per generation)."""
+        generation = self._generation()
+        if generation is None:
+            return None
+        with self._meta.lock:
+            cached = self._meta.meta
+            if cached is not None and cached.n == generation.n:
+                return cached
+            meta = self._load_meta(generation)
+            self._meta.meta = meta
+            return meta
+
+    def _load_meta(self, generation: Generation) -> GenerationMeta:
+        schemas = ", ".join(_quote(s) for s in sorted(SCHEMAS))
+        _, rows = self._run(_COLUMNS_SQL.format(schemas=schemas), max_rows=MAX_ROWS)
+        columns: dict[str, list[tuple[str, str]]] = {}
+        for schema, table, column, dtype in rows:
+            columns.setdefault(f"{schema}.{table}".lower(), []).append((str(column), str(dtype)))
+        relations = Relations.from_columns({k: [c for c, _ in v] for k, v in columns.items()})
+        datasets: dict[str, Dataset] = {}
+        if "meta.datasets" in columns:
+            for r in self._run(_DATASETS_SQL, max_rows=MAX_ROWS)[1]:
+                datasets[str(r[0])] = Dataset(
+                    str(r[0]), str(r[1]), str(r[2] or ""), None if r[3] is None else str(r[3]),
+                    _strings(r[4]), _strings(r[5]), _strings(r[6]), _strings(r[7]),
+                    None if r[8] is None else str(r[8]),
+                )  # fmt: skip
+        catalog_columns: dict[str, list[dict[str, Any]]] = {}
+        if "meta.columns" in columns:
+            names, crow = self._run(_CATALOG_COLUMNS_SQL, max_rows=MAX_ROWS)
+            for r in crow:
+                entry = dict(zip(names[1:], r[1:], strict=True))
+                catalog_columns.setdefault(str(r[0]), []).append(entry)
+        pulls: list[StreamPulls] = []
+        if "meta.pulls" in columns:
+            for r in self._run(_PULLS_SQL, max_rows=MAX_ROWS)[1]:
+                pulls.append(
+                    StreamPulls(
+                        str(r[0]), str(r[1]), int(r[2]), _ms(r[3]), _ms(r[4]),
+                        None if r[5] is None else str(r[5]), None if r[6] is None else str(r[6]), int(r[7]),
+                    )
+                )  # fmt: skip
+        return GenerationMeta(
+            generation.n,
+            generation.published_at,
+            {k: tuple(v) for k, v in columns.items()},
+            relations,
+            datasets,
+            {k: tuple(v) for k, v in catalog_columns.items()},
+            tuple(pulls),
+        )
+
+    # --- scope -------------------------------------------------------------------------------------------
+
+    def _scope(self, caller: Caller, project: str, snapshot: ProjectSnapshot | None = None) -> Scope:
+        caller.require_read()
+        if not isinstance(project, str) or not project.strip():
+            raise ReadError("project is required: a project ID (see project_resolve) or 'portfolio'")
+        try:
+            if project == PORTFOLIO:
+                return resolve_scope(caller.projects, portfolio=True)
+            scope = resolve_scope(caller.projects, project=project)
+        except SandboxRejected as exc:
+            raise ReadError(exc.message) from exc
+        known = {p.project_id for p in (snapshot or self._snapshot()).projects}
+        if project not in known:
+            raise ReadError("unknown project; use project_resolve or projects_list")
+        return scope
+
+    @staticmethod
+    def _visible_projects(caller: Caller, snapshot: ProjectSnapshot) -> list[Any]:
+        return [p for p in snapshot.projects if caller.may_read(p.project_id)]
+
+    @staticmethod
+    def _project_sources(
+        snapshot: ProjectSnapshot, project_ids: Collection[str]
+    ) -> tuple[set[str], set[str]]:
+        """Sources and connection IDs bound to (or owned by) the projects."""
+        connection_ids = {b.connection_id for b in snapshot.bindings if b.project_id in project_ids}
+        connection_ids |= {c.connection_id for c in snapshot.connections if c.owner_project_id in project_ids}
+        sources = {c.source for c in snapshot.connections if c.connection_id in connection_ids}
+        return sources, connection_ids
+
+    def _scope_sources(
+        self, caller: Caller, snapshot: ProjectSnapshot, scope: Scope | None
+    ) -> set[str] | None:
+        """Sources whose pulls a scope may see; ``None`` = all (portfolio or a token for all projects)."""
+        if scope is not None and scope.portfolio:
+            return None
+        if scope is not None and scope.project is not None:
+            return self._project_sources(snapshot, {scope.project})[0]
+        if caller.projects is None:
+            return None
+        return self._project_sources(snapshot, set(caller.projects))[0]
+
+    # --- tools: setup and projects -----------------------------------------------------------------------
+
+    def mia_overview(self, caller: Caller) -> dict[str, Any]:
+        caller.require_read()
+        snapshot = self._snapshot()
+        visible = self._visible_projects(caller, snapshot)
+        ids = {p.project_id for p in visible}
+        if caller.projects is None:
+            connection_ids = {c.connection_id for c in snapshot.connections}
+        else:
+            connection_ids = self._project_sources(snapshot, ids)[1]
+        now = self._clock()
+        connections = [
+            self._connection(c, now) for c in snapshot.connections if c.connection_id in connection_ids
+        ]
+        generation = self._generation()
+        meta = self.generation_meta() if generation is not None else None
+        sources = self._scope_sources(caller, snapshot, None)
+        streams = (
+            []
+            if meta is None
+            else [self._stream(p) for p in meta.pulls if sources is None or p.source in sources]
+        )
+        state = self._state_rows(sources, connection_ids if caller.projects is not None else None)
+        warnings = self._warnings(connections, state)
+        return {
+            "provenance": self._state_provenance(generation),
+            "mia_version": self._version,
+            "projects": [
+                {"project_id": p.project_id, "name": p.name, "apps": len(self._apps(snapshot, p.project_id))}
+                for p in visible
+            ],
+            "connections": connections,
+            "streams": streams,
+            "warnings": warnings,
+            "failed_jobs": state["failed"],
+            "open_gaps": state["open_gaps"],
+            "pending_proposals": 0,
+            "generation": None
+            if generation is None
+            else {"n": generation.n, "published_at": _iso(generation.published_at)},
+            "portfolio_access": caller.projects is None,
+        }
+
+    def projects_list(self, caller: Caller) -> dict[str, Any]:
+        caller.require_read()
+        snapshot = self._snapshot()
+        out = []
+        for p in self._visible_projects(caller, snapshot):
+            sources, _ = self._project_sources(snapshot, {p.project_id})
+            out.append(
+                {
+                    "project_id": p.project_id,
+                    "name": p.name,
+                    "aliases": list(p.aliases),
+                    "apps": self._apps(snapshot, p.project_id),
+                    "sources": sorted(sources),
+                }
+            )
+        return {
+            "provenance": self._state_provenance(None),
+            "projects": out,
+            "portfolio_access": caller.projects is None,
+        }
+
+    def project_resolve(self, caller: Caller, text: str) -> dict[str, Any]:
+        caller.require_read()
+        if not isinstance(text, str) or not _norm(text):
+            raise ReadError("text must name a project, app, alias, bundle or package name, or repo")
+        snapshot = self._snapshot()
+        scored = []
+        for p in self._visible_projects(caller, snapshot):
+            fields = [("name", p.name), *(("alias", a) for a in p.aliases), ("project_id", p.project_id)]
+            for b in snapshot.bindings:
+                if b.project_id == p.project_id and b.selector_type in (*APP_SELECTORS, "repo"):
+                    fields.append(("repo" if b.selector_type == "repo" else "app", b.selector_value))
+            best = max(
+                ((match_score(text, value), kind, value) for kind, value in fields), key=lambda t: t[0]
+            )
+            scored.append((best[0], p, best[1], best[2]))
+        scored.sort(key=lambda t: (-t[0], t[1].project_id))
+        candidates = [
+            {
+                "project_id": p.project_id,
+                "name": p.name,
+                "confidence": score,
+                "matched_on": kind,
+                "matched_value": value,
+            }
+            for score, p, kind, value in scored
+            if score >= CANDIDATE_AT
+        ][:CANDIDATES]
+        resolved = None
+        if (
+            scored
+            and scored[0][0] >= RESOLVE_AT
+            and (len(scored) == 1 or scored[0][0] - scored[1][0] >= RESOLVE_MARGIN)
+        ):
+            resolved = scored[0][1].project_id
+        if resolved is not None:
+            status = "resolved"
+        elif candidates:
+            status = "ambiguous"
+        else:
+            status = "no_match"
+        return {
+            "provenance": self._state_provenance(None),
+            "query": text,
+            "status": status,
+            "project_id": resolved,
+            "candidates": candidates,
+        }
+
+    def project_overview(self, caller: Caller, project: str) -> dict[str, Any]:
+        snapshot = self._snapshot()
+        scope = self._scope(caller, project, snapshot)
+        if scope.portfolio:
+            raise ReadError("project_overview takes one project; use mia_overview for the portfolio")
+        pid = str(scope.project)
+        p = next(x for x in snapshot.projects if x.project_id == pid)
+        sources, connection_ids = self._project_sources(snapshot, {pid})
+        now = self._clock()
+        generation = self._generation()
+        meta = self.generation_meta() if generation is not None else None
+        bindings = [b for b in snapshot.bindings if b.project_id == pid]
+        connections = []
+        for c in snapshot.connections:
+            if c.connection_id not in connection_ids:
+                continue
+            item = self._connection(c, now)
+            item["selectors"] = _count(
+                b.selector_type for b in bindings if b.connection_id == c.connection_id
+            )
+            item["last_pull"] = None
+            if meta is not None:
+                times = [p.last_complete for p in meta.pulls if p.source == c.source and p.last_complete]
+                item["last_pull"] = _iso(max(times)) if times else None
+            connections.append(item)
+        state = self._state_rows(sources, connection_ids)
+        return {
+            "provenance": self._state_provenance(generation),
+            "project_id": pid,
+            "name": p.name,
+            "aliases": list(p.aliases),
+            "description": p.description,
+            "reporting_currency_hint": p.reporting_currency_hint,
+            "apps": self._apps(snapshot, pid),
+            "connections": connections,
+            "campaigns": _count(b.source for b in bindings if b.selector_type == "campaign"),
+            "repos": [b.selector_value for b in bindings if b.selector_type == "repo"],
+            "pending_proposals": 0,
+            "warnings": self._warnings(connections, state),
+        }
+
+    # --- tools: catalog ----------------------------------------------------------------------------------
+
+    def _require_meta(self) -> GenerationMeta:
+        meta = self.generation_meta()
+        if meta is None:
+            raise ReadError("no warehouse generation has been published yet")
+        return meta
+
+    def catalog_list(
+        self, caller: Caller, layer: str | None = None, search: str | None = None
+    ) -> dict[str, Any]:
+        caller.require_read()
+        meta = self._require_meta()
+        snapshot = self._snapshot()
+        lookup = FreshnessLookup(meta, self._scope_sources(caller, snapshot, None))
+        tables = []
+        for name in sorted(set(meta.datasets) | {r for r in meta.columns if r.startswith("raw.")}):
+            schema = name.partition(".")[0]
+            if layer is not None and schema != layer.lower():
+                continue
+            d = meta.datasets.get(name)
+            if search and not any(_norm(search) in _norm(t) for t in (name, d.description if d else "")):
+                continue
+            fresh = lookup.freshness(name)
+            tables.append(
+                {
+                    "table": name,
+                    "layer": schema,
+                    "description": d.description
+                    if d
+                    else "Raw pull view of one source stream; undocumented.",
+                    "grain": d.grain if d else None,
+                    "sources": list(d.sources) if d else [],
+                    "last_pull": _iso(fresh.last_pull) if fresh else None,
+                    "restatement_window": d.restatement_window if d else None,
+                    "in_generation": name in meta.columns,
+                }
+            )
+        return {"provenance": self._generation_provenance(meta), "tables": tables}
+
+    def catalog_describe(self, caller: Caller, table: str, project: str | None = None) -> dict[str, Any]:
+        caller.require_read()
+        meta = self._require_meta()
+        name = (table or "").strip().lower()
+        if name not in meta.datasets and name not in meta.columns:
+            raise ReadError("unknown table; see catalog_list")
+        snapshot = self._snapshot()
+        scope = self._scope(caller, project, snapshot) if project is not None else None
+        lookup = FreshnessLookup(meta, self._scope_sources(caller, snapshot, scope))
+        d = meta.datasets.get(name)
+        documented = {c["column_name"]: c for c in meta.catalog_columns.get(name, ())}
+        built = dict(meta.columns.get(name, ()))
+        columns = []
+        for col in [*documented, *(c for c in built if c not in documented)]:
+            doc = documented.get(col, {})
+            columns.append(
+                {
+                    "name": col,
+                    "type": built.get(col) or doc.get("data_type"),
+                    "description": doc.get("description"),
+                    "unit": doc.get("unit"),
+                    "source_field": doc.get("source_field"),
+                    "vendor_computed": doc.get("vendor_computed"),
+                    "additivity": doc.get("additivity"),
+                    "pii_class": doc.get("pii_class"),
+                    "mcp_exposure": doc.get("mcp_exposure"),
+                    "example": doc.get("example"),
+                }
+            )
+        fresh = lookup.freshness(name)
+        samples: dict[str, Any] | None = None
+        if scope is not None and name in meta.columns:
+            shown = [c for c, doc in documented.items() if doc.get("mcp_exposure") == "show" and c in built]
+            if shown:
+                select_list = ", ".join(exp.to_identifier(c).sql(dialect=DIALECT) for c in shown)
+                result = self._query(
+                    scope,
+                    f"SELECT {select_list} FROM {name} LIMIT {SAMPLE_ROWS}",  # noqa: S608 - quoted identifiers
+                    meta,
+                    snapshot,
+                    caller,
+                )
+                samples = {
+                    "columns": list(result.columns),
+                    "rows": [list(map(_cell, r)) for r in result.rows],
+                }
+        return {
+            "provenance": (build_provenance([name], lookup).short()),
+            "table": name,
+            "description": d.description if d else None,
+            "grain": d.grain if d else None,
+            "keys": list(d.keys) if d else [],
+            "sources": list(d.sources) if d else [],
+            "join_recipes": list(d.join_recipes) if d else [],
+            "pitfalls": list(d.pitfalls) if d else [],
+            "restatement_window": d.restatement_window if d else None,
+            "last_pull": _iso(fresh.last_pull) if fresh else None,
+            "columns": columns,
+            "sample": samples,
+            "sample_note": None if scope is not None else "pass project to see sample rows of that project",
+        }
+
+    # --- tools: SQL --------------------------------------------------------------------------------------
+
+    def _query(
+        self, scope: Scope, sql: str, meta: GenerationMeta, snapshot: ProjectSnapshot, caller: Caller,
+        *, max_rows: int = DEFAULT_MAX_ROWS, timeout: float | None = None,
+    ) -> QueryResult:  # fmt: skip
+        worker = self._worker()
+        if worker is None:
+            raise ReadError("no warehouse generation has been published yet")
+        try:
+            compiled = compile_query(sql, scope, meta.relations)
+            ran = QuerySandbox(worker).run(compiled.sql, timeout=timeout, max_rows=max_rows)
+        except SandboxRejected as exc:
+            raise ReadError(f"query rejected: {exc}") from exc
+        except QueryError as exc:
+            raise ReadError(_query_error(exc)) from exc
+        except ValueError as exc:
+            raise ReadError(str(exc)) from exc
+        lookup = FreshnessLookup(meta, self._scope_sources(caller, snapshot, scope))
+        provenance = build_provenance(compiled.relations, lookup)
+        return QueryResult.of(ran.columns, ran.rows, provenance, source_truncated=ran.truncated)
+
+    def _binding(self, caller: Caller, scope: Scope) -> Binding:
+        return binding_for(caller.access_token(), scope)
+
+    def sql_query(
+        self,
+        caller: Caller,
+        project: str,
+        sql: str,
+        *,
+        params: Sequence[object] | Mapping[str, object] | None = None,
+        max_rows: int | None = None,
+        as_of: str | None = None,
+        budget: int | None = None,
+        timeout: float | None = None,
+    ) -> Page:
+        snapshot = self._snapshot()
+        scope = self._scope(caller, project, snapshot)
+        if as_of is not None:
+            raise ReadError("as_of is not supported by this version yet; query hist tables directly")
+        rows = DEFAULT_MAX_ROWS if max_rows is None else max_rows
+        if isinstance(rows, bool) or not isinstance(rows, int) or not 1 <= rows <= MAX_ROWS:
+            raise ReadError(f"max_rows must be between 1 and {MAX_ROWS}")
+        text = bind_params(sql, params)
+        meta = self._require_meta()
+        result = self._query(scope, text, meta, snapshot, caller, max_rows=rows, timeout=timeout)
+        try:
+            return self._cache.first_page(self._binding(caller, scope), result, budget)
+        except ValueError as exc:
+            raise ReadError(str(exc)) from exc
+
+    def sql_page(self, caller: Caller, project: str, query_id: str, *, budget: int | None = None) -> Page:
+        scope = self._scope(caller, project)
+        try:
+            return self._cache.next_page(self._binding(caller, scope), query_id, budget)
+        except QueryIdDenied as exc:
+            raise ReadError(str(exc)) from exc
+        except ValueError as exc:
+            raise ReadError(str(exc)) from exc
+
+    def entity_history(
+        self,
+        caller: Caller,
+        project: str,
+        entity_id: str,
+        *,
+        platform: str | None = None,
+        field_name: str | None = None,
+        budget: int | None = None,
+    ) -> Page:
+        snapshot = self._snapshot()
+        scope = self._scope(caller, project, snapshot)
+        if not isinstance(entity_id, str) or not entity_id.strip():
+            raise ReadError("entity_id is required")
+        meta = self._require_meta()
+        columns = [c for c, _ in meta.columns.get(ENTITY_HISTORY, ())]
+        if not columns:
+            lookup = FreshnessLookup(meta, self._scope_sources(caller, snapshot, scope))
+            empty = QueryResult.of(("note",), [], build_provenance([ENTITY_HISTORY], lookup))
+            page = self._cache.first_page(self._binding(caller, scope), empty, budget)
+            page.structured["warning"] = "no entity change history in this warehouse yet"
+            return page
+        where = [f"{_entity_column(columns)} = {_quote(entity_id)}"]
+        if platform is not None:
+            where.append(f"{_first(columns, ('platform', 'source'))} = {_quote(platform)}")
+        if field_name is not None:
+            where.append(f"{_first(columns, ('field', 'field_name'))} = {_quote(field_name)}")
+        order = _first(columns, ("changed_at", "detected_at", "observed_at", "pulled_at"), required=False)
+        sql = f"SELECT * FROM {ENTITY_HISTORY} WHERE {' AND '.join(where)}"  # noqa: S608 - parser-built literals
+        if order:
+            sql += f" ORDER BY {order} DESC"
+        result = self._query(scope, sql, meta, snapshot, caller, max_rows=HISTORY_ROWS)
+        return self._cache.first_page(self._binding(caller, scope), result, budget)
+
+    # --- tools: sync state -------------------------------------------------------------------------------
+
+    def sync_status(self, caller: Caller, project: str, source: str | None = None) -> dict[str, Any]:
+        snapshot = self._snapshot()
+        scope = self._scope(caller, project, snapshot)
+        sources = self._scope_sources(caller, snapshot, scope)
+        connection_ids = None if scope.portfolio else self._project_sources(snapshot, {str(scope.project)})[1]
+        generation = self._generation()
+        meta = self.generation_meta() if generation is not None else None
+        pulls = [] if meta is None else [p for p in meta.pulls if sources is None or p.source in sources]
+        if source is not None:
+            pulls = [p for p in pulls if p.source == source]
+        state = self._state_rows(sources, connection_ids, detail=True)
+        streams: dict[tuple[str, str], dict[str, Any]] = {}
+        for p in pulls:
+            streams[(p.source, p.stream)] = {
+                **self._stream(p),
+                "next_due": None,
+                "jobs": {},
+                "last_error": None,
+                "gaps": {},
+            }
+        for (sid, stream), info in state["streams"].items():
+            if source is not None and sid != source:
+                continue
+            entry = streams.setdefault(
+                (sid, stream),
+                {"source": sid, "stream": stream, "pulls": 0, "last_pull": None, "last_complete_pull": None,
+                 "last_status": None, "covered_through": None, "truncated_pulls": 0,
+                 "next_due": None, "jobs": {}, "last_error": None, "gaps": {}},
+            )  # fmt: skip
+            entry.update(info)
+        return {
+            "provenance": self._state_provenance(generation),
+            "scope": PORTFOLIO if scope.portfolio else scope.project,
+            "streams": [streams[k] for k in sorted(streams)],
+        }
+
+    # --- helpers -----------------------------------------------------------------------------------------
+
+    def _state_rows(
+        self, sources: set[str] | None, connection_ids: set[str] | None, *, detail: bool = False
+    ) -> dict[str, Any]:
+        """Jobs, schedule and gaps of the visible sources (``source_id`` is a source or a connection ID)."""
+
+        def visible(source_id: str) -> bool:
+            if sources is None and connection_ids is None:
+                return True
+            return source_id in (sources or set()) or source_id in (connection_ids or set())
+
+        streams: dict[tuple[str, str], dict[str, Any]] = {}
+
+        def entry(sid: str, stream: str) -> dict[str, Any]:
+            return streams.setdefault(
+                (sid, stream), {"next_due": None, "jobs": {}, "last_error": None, "gaps": {}}
+            )
+
+        failed = 0
+        open_gaps = 0
+        with self._engine().connect() as conn:
+            for r in conn.execute(select(stream_schedule)).all():
+                if visible(r.source_id):
+                    entry(r.source_id, r.stream)["next_due"] = r.next_due
+            for r in conn.execute(select(jobs).order_by(jobs.c.job_id)).all():
+                if not visible(r.source_id):
+                    continue
+                e = entry(r.source_id, r.stream)
+                key = f"{r.kind}_{r.status}"
+                e["jobs"][key] = e["jobs"].get(key, 0) + 1
+                if r.status == "failed":
+                    failed += 1
+                    e["last_error"] = r.error
+            for r in conn.execute(select(gaps).order_by(gaps.c.source_date)).all():
+                if not visible(r.source_id):
+                    continue
+                e = entry(r.source_id, r.stream)
+                e["gaps"][r.status] = e["gaps"].get(r.status, 0) + 1
+                if r.status == "open":
+                    open_gaps += 1
+        return {
+            "streams": streams if detail else {},
+            "failed": failed,
+            "open_gaps": open_gaps,
+            "all": streams,
+        }
+
+    @staticmethod
+    def _connection(c: Any, now: datetime) -> dict[str, Any]:
+        return {
+            "connection_id": c.connection_id,
+            "source": c.source,
+            "level": c.level,
+            "display_name": c.display_name,
+            "status": c.status,
+            "expires_at": _iso(c.expires_at),
+            "expired": c.expires_at is not None and c.expires_at <= now,
+        }
+
+    @staticmethod
+    def _stream(p: StreamPulls) -> dict[str, Any]:
+        return {
+            "source": p.source,
+            "stream": p.stream,
+            "pulls": p.pulls,
+            "last_pull": _iso(p.last_pull),
+            "last_complete_pull": _iso(p.last_complete),
+            "last_status": p.last_status,
+            "covered_through": p.covered_through,
+            "truncated_pulls": p.truncated,
+        }
+
+    @staticmethod
+    def _warnings(connections: Iterable[Mapping[str, Any]], state: Mapping[str, Any]) -> list[str]:
+        out = []
+        for c in connections:
+            name = f"connection {c['connection_id']} ({c['source']})"
+            if c["expired"]:
+                out.append(f"{name}: credential expired at {c['expires_at']}")
+            elif c["expires_at"] is not None:
+                out.append(f"{name}: credential expires at {c['expires_at']}")
+            if c["status"] != "active":
+                out.append(f"{name}: status {c['status']}")
+        for (sid, stream), e in sorted(state["all"].items()):
+            if e["last_error"] is not None:
+                out.append(f"stream {sid}/{stream}: last job failed")
+            if e["gaps"].get("open"):
+                out.append(f"stream {sid}/{stream}: {e['gaps']['open']} open gap day(s)")
+        return out
+
+    @staticmethod
+    def _apps(snapshot: ProjectSnapshot, project_id: str) -> list[dict[str, str]]:
+        return [
+            {"source": b.source, "selector_type": b.selector_type, "app": b.selector_value}
+            for b in snapshot.bindings
+            if b.project_id == project_id and b.selector_type in APP_SELECTORS
+        ]
+
+    def _state_provenance(self, generation: Generation | None) -> str:
+        at = _iso(self._clock())
+        text = f"provenance: MIA project model and sync state (state.sqlite), read {at}"
+        if generation is not None:
+            text += f"; warehouse generation {generation.n} published {_iso(generation.published_at)}"
+        return text
+
+    @staticmethod
+    def _generation_provenance(meta: GenerationMeta) -> str:
+        return (
+            f"provenance: catalog of warehouse generation {meta.n} published {_iso(meta.published_at)} "
+            "(meta.datasets, meta.columns, meta.pulls)"
+        )
+
+
+def _count(values: Iterable[str]) -> dict[str, int]:
+    out: dict[str, int] = {}
+    for v in values:
+        out[v] = out.get(v, 0) + 1
+    return dict(sorted(out.items()))
+
+
+def _cell(value: object) -> object:
+    if value is None or isinstance(value, bool | int | float):
+        return value
+    text = str(value)
+    return text if len(text) <= 200 else text[:200] + "..."
+
+
+def _first(columns: Sequence[str], names: Sequence[str], *, required: bool = True) -> str:
+    for name in names:
+        if name in columns:
+            return name
+    if required:
+        raise ReadError(f"the entity history has no {names[0]} column in this version")
+    return ""
+
+
+def _entity_column(columns: Sequence[str]) -> str:
+    return _first(columns, ("entity_id", "object_id", "campaign_id"))
+
+
+def _query_error(exc: QueryError) -> str:
+    return f"query failed: {exc.kind}: {exc.message}"
+
+
+def bind_params(sql: str, params: Sequence[object] | Mapping[str, object] | None) -> str:
+    """Replace ``$1``/``$name`` placeholders with literals built by the parser (never string formatting)."""
+    if not isinstance(sql, str) or not sql.strip():
+        raise ReadError("sql is required")
+    try:
+        tree = precheck(sql).tree.copy()
+    except SandboxRejected as exc:
+        raise ReadError(f"query rejected: {exc}") from exc
+    holders = list(tree.find_all(exp.Placeholder))
+    if not holders:
+        if params:
+            raise ReadError("params given but the query has no $1 or $name placeholder")
+        return sql
+    if params is None:
+        raise ReadError("the query has placeholders; pass params")
+    for holder in holders:
+        key = holder.this
+        if key is None:
+            raise ReadError("use $1 or $name placeholders, not ?")
+        if isinstance(params, Mapping):
+            if str(key) not in params:
+                raise ReadError(f"no value for ${key}")
+            value = params[str(key)]
+        else:
+            if not str(key).isdigit() or not 1 <= int(str(key)) <= len(params):
+                raise ReadError(f"no value for ${key}")
+            value = params[int(str(key)) - 1]
+        holder.replace(_literal(value))
+    return tree.sql(dialect=DIALECT)
+
+
+def dumps(data: Mapping[str, Any]) -> str:
+    return json.dumps(data, ensure_ascii=False, default=str)
+
+
+def generation_path(engine: Callable[[], Engine | None], data_dir: Path) -> Callable[[], Path | None]:
+    """The path of the generation the ``state.sqlite`` pointer names (for the worker supervisor)."""
+
+    def current() -> Path | None:
+        e = engine()
+        if e is None:
+            return None
+        generation = GenerationStore(e).current()
+        return None if generation is None else generation.path(data_dir)
+
+    return current

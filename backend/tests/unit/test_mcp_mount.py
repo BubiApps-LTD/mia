@@ -157,7 +157,8 @@ async def test_both_protocol_generations_list_tools_in_name_order(base_url: str,
         first = await client.list_tools()
         second = await client.list_tools()
         names = [t.name for t in first.tools]
-        assert names == ["alpha_tool", "mid_tool", "zeta_tool"]
+        assert names == sorted(names)  # the read tools (P3.07) sit among the test's own tools
+        assert [n for n in names if n.endswith("_tool")] == ["alpha_tool", "mid_tool", "zeta_tool"]
         assert [t.model_dump() for t in second.tools] == [t.model_dump() for t in first.tools]
 
 
@@ -185,7 +186,9 @@ def test_server_discover_and_tools_list_ttl(base_url: str) -> None:
     result = r.json()["result"]
     assert result["ttlMs"] == LIST_TTL_MS
     assert result["cacheScope"] == "private"
-    assert [t["name"] for t in result["tools"]] == ["alpha_tool", "mid_tool", "zeta_tool"]
+    names = [t["name"] for t in result["tools"]]
+    assert names == sorted(names)
+    assert [n for n in names if n.endswith("_tool")] == ["alpha_tool", "mid_tool", "zeta_tool"]
 
 
 def test_public_url_host_and_origin_admitted(base_url: str) -> None:

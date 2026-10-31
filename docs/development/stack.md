@@ -1,6 +1,6 @@
 # Technology stack and repo structure
 
-> Last updated: 2026-10-31 — P3.04 · Source: blueprint §18.1, §18.2 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P3.07 · Source: blueprint §18.1, §18.2 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Stack (D-05)
 
@@ -11,6 +11,7 @@
 | MCP | `mcp` 2.x (`MCPServer`, streamable HTTP) | Official SDK; 2026-07-28 + 2025-11-25 |
 | Analytics | DuckDB 2.0.0 (locked by ADR; patch versions after tests), PyArrow | [§8.1](../data/storage.md) |
 | SQL parsing | `sqlglot` (DuckDB dialect, pinned exact version) | Query sandbox pre-check and permission-aware compiler ([sandbox](../mcp/sandbox.md)) |
+| Time zones for DuckDB results | `pytz` | DuckDB's Python client needs it to return `TIMESTAMPTZ` values from the query worker (P3.07) |
 | State | SQLite (WAL) + SQLAlchemy Core + Alembic | Small and robust; migrations |
 | HTTP | `httpx` (async) | Uniform client; allowlist wrapper (U-05). Official SDKs only where the protocol requires them: BigQuery Storage Read API (`google-cloud-bigquery-storage`). |
 | Encryption | `cryptography` (AESGCM), `argon2-cffi` | S-01, S-06 |
