@@ -121,7 +121,9 @@ class Caller:
             projects = None if token.projects is None else tuple(token.projects)
             tables = None if token.tables is None else tuple(token.tables)
             return cls(token.token_id, tuple(token.scopes), projects, tables, token.user_level_tables)
-        return cls(token.client_id or "", tuple(token.scopes), None)
+        # Any other token type (a custom ``token_verifier`` returning a plain SDK token) carries no
+        # restriction we can trust: fail closed with no project, no portfolio and no table (U-09).
+        return cls(token.client_id or "", tuple(token.scopes), (), (), False)
 
     def require_read(self) -> None:
         if READ_SCOPE not in self.scopes:
