@@ -933,13 +933,15 @@ class ReadService:
 
         open_gaps = 0
         # streams whose most recent finished job failed, with their failed jobs since the last done job:
-        # a later successful job clears the stream's failure state and last_error (J-09)
+        # a later successful job clears the stream's failure state and last_error (J-09). "Later" is
+        # completion order (finished_at, then job_id), not enqueue order: the scheduler runs by priority
         failing: dict[tuple[str, str], int] = {}
         with self._engine().connect() as conn:
             for r in conn.execute(select(stream_schedule)).all():
                 if visible(r.source_id):
                     entry(r.source_id, r.stream)["next_due"] = r.next_due
-            for r in conn.execute(select(jobs).order_by(jobs.c.job_id)).all():
+            completion = select(jobs).order_by(jobs.c.finished_at.nulls_first(), jobs.c.job_id)
+            for r in conn.execute(completion).all():
                 if not visible(r.source_id):
                     continue
                 e = entry(r.source_id, r.stream)
