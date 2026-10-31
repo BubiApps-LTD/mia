@@ -8,8 +8,8 @@ whatever order the raw files are listed.
 
 The checks run against a reference builder that recomputes only changed partitions, and must catch an
 incremental builder that upserts by arrival order and a builder that stamps its output with the build
-time. P1.06 creates ``mia.warehouse.builder.BUILDER`` with the ``Builder`` protocol below; from then on
-the same checks run against it.
+time. Since P1.06 the same checks also run against ``mia.warehouse.builder.BUILDER`` (``Builder`` protocol
+below), which feeds the raw batches through the real warehouse builder.
 """
 
 import itertools
@@ -157,8 +157,7 @@ def test_reference_builder_rebuilds_identically() -> None:
 
 def test_real_builder_rebuilds_identically() -> None:
     builder = real_impl("mia.warehouse.builder", "BUILDER", "warehouse:rebuild")
-    if builder is None:
-        return  # P1.06 builds the warehouse builder; from then on the checks run against it
+    assert builder is not None, "mia.warehouse.builder must exist since P1.06"
     assert violations(builder) == []
 
 

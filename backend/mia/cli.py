@@ -2,11 +2,12 @@
 
 """The ``mia`` command line, run inside the container: ``docker exec mia mia <command>``.
 
-Commands: ``init`` and ``doctor`` (P1.14), ``rotate-key`` (P1.02) and ``dev record`` (P1.12, a developer
-tool that records a redacted connector fixture). ``demo`` and ``rebuild-warehouse`` are registered by the
-CLI skeleton (P1.14) and refuse with exit code 3 until the demo generator (P1.13) and the warehouse builder
-(P1.06) are in the build; ``backup``, ``restore``, ``reset-password`` and ``compact`` arrive with their
-tasks. Output names key ids and paths only, never key material or a credential value.
+Commands: ``init`` and ``doctor`` (P1.14), ``rotate-key`` (P1.02), ``rebuild-warehouse`` (P1.06: builds
+``mia.duckdb`` from the raw lake from scratch) and ``dev record`` (P1.12, a developer tool that records a
+redacted connector fixture). ``demo`` is registered by the CLI skeleton (P1.14) and refuses with exit
+code 3 until the demo generator (P1.13) is in the build; ``backup``, ``restore``, ``reset-password`` and
+``compact`` arrive with their tasks. Output names key ids and paths only, never key material or a
+credential value.
 """
 
 import argparse
@@ -20,11 +21,13 @@ from pathlib import Path
 from mia.connectors.base import ConnectorError, Transport
 from mia.connectors.base.recorder import RecordingRefused, record
 from mia.connectors.registry import CONNECTORS, ConnectorFactory, connector_by_id
-from mia.datadir import init_data_dir
+from mia.datadir import WAREHOUSE_FILE, init_data_dir
 from mia.doctor import run_doctor
 from mia.state import MigrationError, SqliteRecordStore, data_dir, open_state, state_path
 from mia.vault import MasterKeyError, RecordStore, VaultError, master_key_path
 from mia.vault.rotate import rotate_key
+from mia.warehouse.graph import GraphError, load_models, models_dir
+from mia.warehouse.raw import WarehouseBusyError, rebuild_warehouse
 
 
 def _open_record_store(data_dir: str | None) -> RecordStore:
@@ -33,7 +36,7 @@ def _open_record_store(data_dir: str | None) -> RecordStore:
 
 
 # Commands of the skeleton whose engine is not in this build yet: command -> the task that delivers it.
-NOT_BUILT: dict[str, str] = {"demo": "P1.13 demo generator", "rebuild-warehouse": "P1.06 warehouse builder"}
+NOT_BUILT: dict[str, str] = {"demo": "P1.13 demo generator"}
 EXIT_NOT_BUILT = 3
 
 
@@ -69,6 +72,22 @@ def _not_built(command: str) -> int:
         f"mia {command}: not available in this build yet (arrives with {NOT_BUILT[command]})", file=sys.stderr
     )
     return EXIT_NOT_BUILT
+
+
+def _rebuild_warehouse(args: argparse.Namespace) -> int:
+    folder = _folder(args)
+    try:
+        result = rebuild_warehouse(folder / "lake", folder / WAREHOUSE_FILE, load_models(models_dir()))
+    except (WarehouseBusyError, GraphError) as exc:
+        print(f"mia rebuild-warehouse: {exc}", file=sys.stderr)
+        return 1
+    report = result.report
+    print(f"warehouse: {result.path}")
+    print(f"raw views: {len(result.raw_views)}")
+    print(f"models built: {len(report.rebuilt)}")
+    if report.waiting:
+        print(f"models waiting for their first pull: {', '.join(report.waiting)}")
+    return 0
 
 
 def _rotate_key(args: argparse.Namespace, store: RecordStore) -> int:
@@ -205,6 +224,8 @@ def main(
             return _init(args)
         if args.command == "doctor":
             return _doctor(args)
+        if args.command == "rebuild-warehouse":
+            return _rebuild_warehouse(args)
         if args.command in NOT_BUILT:
             return _not_built(args.command)
         if args.command == "rotate-key":

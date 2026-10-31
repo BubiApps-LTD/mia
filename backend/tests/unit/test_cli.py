@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""CLI skeleton (P1.14): ``mia init``, ``mia doctor``, ``mia demo`` and ``mia rebuild-warehouse``."""
+"""CLI skeleton (P1.14): ``mia init``, ``mia doctor`` and ``mia demo``; ``rebuild-warehouse`` is covered by
+test_warehouse_builder.py (P1.06)."""
 
 import json
 import stat
@@ -189,7 +190,7 @@ def test_ports_check_reads_proc_net(tmp_path: Path) -> None:
     assert check_ports(tmp_path / "missing").status is Status.INFO
 
 
-@pytest.mark.parametrize(("command", "task"), [("demo", "P1.13"), ("rebuild-warehouse", "P1.06")])
+@pytest.mark.parametrize(("command", "task"), [("demo", "P1.13")])
 def test_pending_commands_refuse_clearly(command: str, task: str, capsys: pytest.CaptureFixture[str]) -> None:
     assert cli.main([command]) == cli.EXIT_NOT_BUILT
     assert task in capsys.readouterr().err

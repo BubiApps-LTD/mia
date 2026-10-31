@@ -1,6 +1,6 @@
 # Storage, layers and retention
 
-> Last updated: 2026-10-31 — P1.05 · Source: blueprint §8.1, §8.2, §8.9 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P1.06 · Source: blueprint §8.1, §8.2, §8.9 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Why DuckDB + Parquet + SQLite (D-03)
 
@@ -49,6 +49,16 @@ Implementation: `backend/mia/lake/replacement.py` (P1.05); `replacement:test` ru
 - Winner precedence is (`source_revision`, `pulled_at`, `pull_id`), so a stale out-of-order download never wins; a pull without a revision ranks by `pulled_at`. Incomplete pulls are dropped before anything else and never reach `hist`. `as_of` keeps only pulls with `pulled_at <= as_of`, which equals the versions whose interval is open at that instant.
 - `retracted_at` (`replace_scope` only) is the `pulled_at` since which the row's (scope, key) has been absent from `core`, never earlier than the row's own pull; a key that comes back is not retracted.
 - Manifest helpers: `publishable(records)` keeps complete pulls only; `data_pull_id(record)` points an `unchanged` pull at the `same_as` pull holding its rows, while the `unchanged` pull keeps its own `pulled_at` and revision for precedence.
+
+## Warehouse builder
+
+Implementation: `backend/mia/warehouse/` (P1.06): `graph.py` (model graph), `builder.py` (runs), `raw.py` (`raw` views, rebuild). `warehouse:rebuild` runs against it.
+
+- **Models:** `warehouse/sql/<layer>/<table>.sql` builds `<layer>.<table>` (`core`, `hist`, `link`, `meta`): one SELECT with a leading `-- grain:` / `-- keys:` header and an optional `-- partition: <key column>`. Inputs are the `<schema>.<table>` references of the SQL (comments and strings ignored); references to other models are the graph edges, anything else (`raw.<source>__<stream>`, tables written from Python) is an external input. Order is topological with ties by name. Load fails on a cycle, a missing header, a partition column outside the keys, a model reading its own table, and clocks or randomness (`now()`, `current_timestamp`, `random()`, `uuid()`, `nextval()`…; T-04).
+- **Partition-local models:** `-- partition: c` promises that the rows with one value of `c` depend only on the input rows with the same value of `c`. Such a model is updated by deleting and re-inserting only the changed values, computed from all of its input rows for those values (never from the new rows alone). Without the header a model is rebuilt in full whenever an input changes.
+- **Runs:** `build(conn)` creates every table from scratch. `run(conn, changes)` takes changed relations → changed partition values (or `ALL`) and walks the graph once: untouched models are skipped, recomputed partitions (or a full rebuild = `ALL`) propagate downstream. A model whose input does not exist yet (a stream without a published pull) waits together with its dependents and is created by the first run after it appears. Every run is one transaction; a failing model leaves the previous tables. The builder adds no build metadata to the tables, so full = incremental for every split of the raw data.
+- **`raw` views:** `attach_lake` creates `raw.<source>__<stream>` over the Parquet files of the complete pulls (an `unchanged` pull reads its `same_as` pull's file once; truncated pulls are never visible).
+- **`mia rebuild-warehouse`:** builds `<data dir>/mia.duckdb` from the lake from scratch into a temporary file and renames it over the old one (a corrupt file is replaced, a failure leaves the old one); it refuses while the writer process holds the file (T-01). Models are read from the packaged `mia/_warehouse_sql` when present, else from `warehouse/sql` of the source tree; the image ships them with the first model.
 
 ## State database (`state.sqlite`)
 
