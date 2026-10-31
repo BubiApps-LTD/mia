@@ -50,6 +50,11 @@ publishes the Meta rows of ``core.ad_perf_campaign_country_daily`` (Meta's insta
 NULL) and ``core.ad_conversions_daily`` (one product per attribution window and the account's setting) with
 the bound projects, invisible from another project. A restatement inside the 28 days replaces the account
 days in full; the rows replayed from the committed fixture equal the golden rows.
+
+C-09 Meta Ads entities (P4.11): campaign, ad set and ad snapshots build ``core.ad_campaigns`` (Advantage+
+facts, budget level) and ``core.ad_sets``; the activities build ``core.ad_change_events`` with the campaign of
+an ad set or ad taken from the snapshots, in project scope with the actor hashed; a re-read day is replaced in
+full and ``live_get`` reads a bound campaign.
 """
 
 import json
@@ -1403,3 +1408,121 @@ async def test_scn_connect_source_fixture_meta_ads(data_dir: Path) -> None:
     assert [[r["source_date"].isoformat(), r["campaign_id"], str(r["spend"])] for r in rows] == [
         [g["source_date"], g["campaign_id"], g["spend"]] for g in golden
     ]
+
+
+# --- C-09 Meta Ads entities (P4.11) ------------------------------------------------------------------------
+
+
+async def test_scn_connect_source_fixture_meta_ads_entities(data_dir: Path) -> None:
+    """C-09 Meta Ads entities (P4.11): campaign, ad set and ad snapshots → core.ad_campaigns (Advantage+
+    facts, budget level) and core.ad_sets; activities → core.ad_change_events with the campaign of an ad set
+    or ad from the snapshots, project scope and the actor hashed; the account day replaced in full;
+    live_get of a bound campaign."""
+    from mia.connectors.meta_ads import MetaAdsConnector
+    from mia.connectors.meta_ads.entities import ENTITY_STREAMS
+    from mia.connectors.meta_ads.fake import (
+        ADSET_ANDROID,
+        ADSET_SKY,
+        FakeMetaApi,
+        docs_credential,
+        docs_sample,
+    )
+
+    account = docs_sample()
+    api = FakeMetaApi(accounts=[account])
+    connector = MetaAdsConnector(docs_credential(), transport=api, now=lambda: ADS_NOW)
+    writer = LakeWriter(data_dir / "lake", clock=Clock())
+    client = make_client(connector.egress_domains, api)
+    for stream in ENTITY_STREAMS:
+        assert (await connector.pull_snapshot_to_lake(client, writer, stream)).status == "written"
+    [record] = await connector.pull_activities_to_lake(client, writer, *META_WINDOW)
+    assert (record.status, record.rows) == ("written", 4)
+
+    with meta_build(data_dir) as conn:
+        assert conn.execute(
+            "SELECT campaign_id, status, objective, CAST(daily_budget AS VARCHAR), currency, budget_level, "
+            "smart_promotion_type, advantage_state, promoted_app_ref IS NOT NULL, project_id "
+            "FROM core.ad_campaigns WHERE platform = 'meta_ads' ORDER BY campaign_id"
+        ).fetchall() == [
+            (META_IOS, "ACTIVE", "OUTCOME_APP_PROMOTION", "50.000000000", "USD", "campaign",
+             "SMART_APP_PROMOTION", "ADVANTAGE_PLUS_APP", True, "prj-weather"),
+            (META_ANDROID, "ACTIVE", "OUTCOME_APP_PROMOTION", None, "USD", "adset", "GUIDED_CREATION",
+             "DISABLED", False, "prj-weather"),
+            (META_SKY, "PAUSED", "OUTCOME_APP_PROMOTION", None, "USD", "adset", None, None, False,
+             "prj-other"),
+        ]  # fmt: skip
+        assert conn.execute(
+            "SELECT adset_id, campaign_id, CAST(daily_budget AS VARCHAR), CAST(bid_amount AS VARCHAR), "
+            "countries, optimization_event, bid_constraints, project_id FROM core.ad_sets ORDER BY adset_id"
+        ).fetchall()[1:] == [
+            (ADSET_ANDROID, META_ANDROID, "25.500000000", "1.500000000", ["US"], "PURCHASE", None,
+             "prj-weather"),
+            (ADSET_SKY, META_SKY, "10.000000000", None, ["GB"], "PURCHASE", '{"roas_average_floor":15000}',
+             "prj-other"),
+        ]  # fmt: skip
+        events_sql = (
+            "SELECT CAST(source_date AS VARCHAR), actor_type, entity_type, operation, campaign_id, "
+            "ad_group_id, field, old_value, new_value, project_id FROM core.ad_change_events "
+            "WHERE platform = 'meta_ads' ORDER BY effective_at"
+        )
+        assert conn.execute(events_sql).fetchall() == [
+            ("2026-01-05", "ui", "campaign", "UPDATE", META_IOS, None, "update_campaign_budget", "4000",
+             "5000", "prj-weather"),
+            ("2026-01-06", "api", "adset", "UPDATE", META_ANDROID, ADSET_ANDROID, "update_ad_set_bid_amount",
+             "100", "150", "prj-weather"),
+            ("2026-01-06", "ui", "adset", "UPDATE", META_SKY, ADSET_SKY, "update_ad_set_run_status",
+             "Active", "Paused", "prj-other"),
+            ("2026-01-07", "ui", "ad", "CREATE", META_IOS, "120210000000001111", "create_ad", None, None,
+             "prj-weather"),
+        ]  # fmt: skip
+
+        catalog = conn.execute(
+            "SELECT dataset, column_name, pii_class, mcp_exposure FROM meta.columns"
+        ).fetchall()
+        columns = conn.execute(
+            "SELECT table_schema || '.' || table_name, list(column_name ORDER BY ordinal_position) "
+            "FROM information_schema.columns WHERE table_schema IN ('core', 'link', 'raw', 'meta') "
+            "GROUP BY ALL"
+        ).fetchall()
+        relations = Relations.from_columns(dict(columns), Exposure.from_catalog(catalog))
+        policy = Policy(hash_key="k" * 32)
+        # project scope (U-09): PocketSky's project sees only its own campaign's ad set and change
+        for table, other_rows in (
+            ("core.ad_sets", 1),
+            ("core.ad_change_events", 1),
+            ("core.ad_campaigns", 1),
+        ):
+            other = compile_query(f"SELECT count(*) FROM {table}", Scope("prj-other"), relations, policy)  # noqa: S608
+            assert conn.execute(other.sql).fetchall() == [(other_rows,)]
+        mine = compile_query(
+            "SELECT actor FROM core.ad_change_events", Scope("prj-weather"), relations, policy
+        )
+        actors = {r[0] for r in conn.execute(mine.sql).fetchall()}
+        assert len(actors) == 1
+        assert "Owner Person" not in actors
+
+    # the next daily pull re-reads 01-07: the ad creation is gone from Meta's answer, the day is replaced in
+    # full (V-02); a renamed ad set is a new snapshot whose newest state wins
+    account.activities = [a for a in account.activities if a["event_type"] != "create_ad"]
+    account.adsets = [{**a, "name": "PocketSky GB v2"} if a["id"] == ADSET_SKY else a for a in account.adsets]
+    await connector.pull_activities_to_lake(client, writer, date(2026, 1, 7), date(2026, 1, 7))
+    await connector.pull_snapshot_to_lake(client, writer, ENTITY_STREAMS[1])
+    with meta_build(data_dir) as conn:
+        assert conn.execute(
+            "SELECT CAST(source_date AS VARCHAR), count(*) FROM core.ad_change_events "
+            "WHERE platform = 'meta_ads' GROUP BY 1 ORDER BY 1"
+        ).fetchall() == [("2026-01-05", 1), ("2026-01-06", 2)]
+        assert conn.execute("SELECT name FROM core.ad_sets WHERE adset_id = ?", [ADSET_SKY]).fetchall() == [
+            ("PocketSky GB v2",)
+        ]
+        assert conn.execute(
+            "SELECT count(*) FROM raw.meta_ads__adsets WHERE adset_id = ?", [ADSET_SKY]
+        ).fetchall() == [(2,)]  # every snapshot stays for hist (P7.05)
+
+    # live_get: the bound campaign's live state, the fields the approval engine compares
+    live = await connector.live_get(f"campaign/{META_IOS}", client)
+    assert (live.fields["status"], str(live.fields["daily_budget"]), live.fields["budget_level"]) == (
+        "ACTIVE",
+        "50.000000000",
+        "campaign",
+    )

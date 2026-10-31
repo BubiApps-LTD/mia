@@ -134,7 +134,13 @@ def test_declaration_is_an_account_level_token_ads_source() -> None:
         "X-FB-Ads-Insights-Throttle",
         "X-Ad-Account-Usage",
     }
-    assert [s.name for s in spec.streams] == [s.name for s in STREAMS]
+    assert [s.name for s in spec.streams] == [
+        *(s.name for s in STREAMS),
+        "campaigns",
+        "adsets",
+        "ads",
+        "activities",
+    ]
     for stream in STREAMS:
         declared = spec.stream(stream.name)
         assert declared.cursor is Cursor.DATE_WINDOW

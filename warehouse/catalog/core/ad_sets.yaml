@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+table: core.ad_sets
+description: >-
+  Ad sets (Meta Ads, C-09) in their newest observed state: budget, bid, optimization goal and event,
+  targeted countries, the Advantage+ audience flag, attribution setting and learning stage as Meta reports
+  them, with the project of the ad set's campaign.
+grain: one row per ad platform ad set, its newest snapshot
+keys: [platform, adset_id]
+sources: [meta_ads/adsets]
+join_recipes:
+  - "core.ad_sets.platform = core.ad_campaigns.platform AND core.ad_sets.campaign_id = core.ad_campaigns.campaign_id"
+  - "core.ad_change_events.platform = core.ad_sets.platform AND core.ad_change_events.ad_group_id = core.ad_sets.adset_id"
+pitfalls:
+  - Older states are in raw.meta_ads__adsets (one snapshot a day and after every write); the field change history is core.ad_change_events.
+  - An ad set of a campaign with an Advantage campaign budget has no budget of its own (daily_budget NULL).
+  - name and targeting are free text the account owner typed (untrusted data, S-08).
+columns:
+  - {name: platform, description: "Connector id of the ad network: meta_ads."}
+  - {name: account_id, description: "The Meta ad account ID (digits only)."}
+  - {name: adset_id, source_field: id, description: "The ad set id."}
+  - {name: campaign_id, source_field: campaign_id, description: "The ad set's campaign."}
+  - {name: name, source_field: name, description: "The ad set name (untrusted free text)."}
+  - {name: status, source_field: status, description: "The configured status, e.g. ACTIVE or PAUSED."}
+  - {name: effective_status, source_field: effective_status, description: "Meta's effective status, e.g. CAMPAIGN_PAUSED."}
+  - {name: daily_budget, type: "DECIMAL(38,9)", source_field: daily_budget, description: "Daily budget in currency (Meta's integer in the smallest unit divided by the currency offset); NULL when the budget is on the campaign."}
+  - {name: lifetime_budget, type: "DECIMAL(38,9)", source_field: lifetime_budget, description: "Lifetime budget in currency; NULL when none."}
+  - {name: bid_amount, type: "DECIMAL(38,9)", source_field: bid_amount, description: "Bid cap or cost cap in currency; NULL when the strategy has none."}
+  - {name: currency, description: "ISO 4217 currency of the budgets and bid (the ad account currency)."}
+  - {name: bid_strategy, source_field: bid_strategy, description: "Meta's bid strategy, e.g. LOWEST_COST_WITH_BID_CAP or LOWEST_COST_WITH_MIN_ROAS."}
+  - {name: bid_constraints, source_field: bid_constraints, description: "Meta's bid constraints as JSON exactly as reported (e.g. the minimum return floor of a LOWEST_COST_WITH_MIN_ROAS ad set, unscaled); NULL when none."}
+  - {name: countries, type: "VARCHAR[]", source_field: targeting.geo_locations.countries, description: "Targeted countries (ISO codes, sorted); empty when the ad set targets no country list."}
+  - {name: advantage_audience, source_field: targeting.targeting_automation.advantage_audience, description: "Meta's Advantage+ audience flag (1 on, 0 off); NULL when Meta reports none."}
+  - {name: optimization_goal, source_field: optimization_goal, description: "Meta's optimization goal, e.g. APP_INSTALLS or VALUE."}
+  - {name: optimization_event, source_field: promoted_object.custom_event_type, description: "The app event the ad set optimizes for, e.g. PURCHASE; NULL for installs."}
+  - {name: billing_event, source_field: billing_event, description: "What Meta bills for, e.g. IMPRESSIONS."}
+  - {name: attribution_setting, source_field: attribution_spec, description: "Meta's attribution_spec as JSON (event type and window days); NULL when Meta reports none."}
+  - {name: learning_stage, source_field: learning_stage_info.status, description: "Meta's learning stage, e.g. LEARNING, SUCCESS or FAIL."}
+  - {name: promoted_app_ref, source_field: promoted_object.object_store_url, description: "The store URL of the promoted app as Meta reports it."}
+  - {name: targeting, source_field: targeting, description: "The entire targeting object as JSON (untrusted free text inside)."}
+  - {name: config, description: "Every field Meta returned for the ad set, as JSON."}
+  - {name: project_id, description: "The project of the ad set's campaign from link.campaign_app; NULL when unassigned."}
+  - {name: pulled_at, description: When MIA pulled the snapshot (UTC).}
+  - {name: pull_id, description: The pull the snapshot came from.}

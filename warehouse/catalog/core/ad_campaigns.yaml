@@ -2,22 +2,34 @@
 table: core.ad_campaigns
 description: >-
   Ad campaigns of the ad networks in their newest observed state, with the app key the network reports
-  for the promoted app and the project the campaign is bound to.
+  for the promoted app and the project the campaign is bound to; for Google Ads and Meta Ads also the bid
+  strategy and campaign budget, for Meta the objective and the Advantage+ facts.
 grain: one row per ad platform campaign, its newest snapshot
 keys: [platform, campaign_id]
 sources: [apple_ads/campaigns, google_ads/campaigns, meta_ads/campaigns, tiktok_ads/campaigns]
 join_recipes:
   - "core.ad_campaigns.platform = link.campaign_app.platform AND core.ad_campaigns.campaign_id = link.campaign_app.campaign_id"
   - "core.ad_perf_campaign_country_daily.platform = core.ad_campaigns.platform AND core.ad_perf_campaign_country_daily.campaign_id = core.ad_campaigns.campaign_id"
+  - "core.ad_sets.platform = core.ad_campaigns.platform AND core.ad_sets.campaign_id = core.ad_campaigns.campaign_id"
 pitfalls:
   - A campaign that promotes no app (web traffic) has no promoted_app_ref and no project; it is unassigned.
   - promoted_app_ref differs per network for the same app (Adam ID, store ID, store URL, TikTok app id).
+  - A Meta campaign without its own budget (budget_level adset) has its budgets on its ad sets (core.ad_sets); a Meta campaign without promoted_object has its promoted app on its ad sets.
+  - smart_promotion_type and advantage_state are Meta's labels as reported; Meta stopped API updates of legacy Advantage+ app campaigns in v26.0, whatever the label.
 columns:
   - {name: platform, description: "Connector id of the ad network, e.g. meta_ads."}
   - {name: account_id, description: Ad account id as the network reports it.}
   - {name: campaign_id, description: Campaign id as the network reports it.}
   - {name: name, description: Campaign name as the network reports it.}
   - {name: status, description: "Campaign status as the network reports it, e.g. active or paused."}
+  - {name: objective, source_field: objective, description: "The campaign objective (Meta), e.g. OUTCOME_APP_PROMOTION; NULL for networks without one."}
+  - {name: bid_strategy, description: "The bid strategy as the network names it: Google campaign.bidding_strategy_type (e.g. TARGET_CPA), Meta bid_strategy (e.g. LOWEST_COST_WITHOUT_CAP); NULL when the network reports none on the campaign."}
+  - {name: daily_budget, type: "DECIMAL(38,9)", description: "The campaign's daily budget in currency (Google campaign budget, Meta Advantage campaign budget); NULL when the budget is elsewhere or unknown."}
+  - {name: lifetime_budget, type: "DECIMAL(38,9)", source_field: lifetime_budget, description: "The campaign's lifetime budget in currency (Meta); NULL otherwise."}
+  - {name: currency, description: "ISO 4217 currency of the budgets (the ad account currency)."}
+  - {name: budget_level, description: "Where the network keeps the budget: campaign or adset; NULL when the snapshot does not say."}
+  - {name: smart_promotion_type, source_field: smart_promotion_type, description: "Meta's campaign type label, e.g. SMART_APP_PROMOTION (Advantage+ app campaign) or GUIDED_CREATION."}
+  - {name: advantage_state, source_field: advantage_state_info.advantage_state, description: "Meta's Advantage+ state of the campaign, e.g. ADVANTAGE_PLUS_APP or DISABLED."}
   - {name: promoted_app_ref, description: "The network's own key for the promoted app; NULL when the campaign promotes no app."}
   - {name: project_id, description: "The campaign's project from link.campaign_app; NULL when unassigned."}
   - {name: pulled_at, description: When MIA pulled the snapshot (UTC).}

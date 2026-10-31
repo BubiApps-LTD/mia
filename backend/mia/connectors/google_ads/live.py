@@ -12,11 +12,12 @@ are read; anything else is ``EntityNotFoundError``.
 
 import re
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
-from datetime import datetime
 from typing import Any, Final
 
+from mia.connectors.base.live import EntityNotFoundError, LiveEntity
 from mia.connectors.google_ads.gaql import APP_FILTER, decimal, micros, required, text
+
+__all__ = ["ENTITY_TYPES", "EntityNotFoundError", "LiveEntity", "parse_entity"]
 
 ENTITY_TYPES: Final = ("campaign", "ad_group")
 _ENTITY: Final = re.compile(r"\A(campaign|ad_group)/(\d{1,19})\Z")
@@ -43,19 +44,6 @@ LIVE_LOCATION_FIELDS: Final = (
     "campaign_criterion.location.geo_target_constant",
     "campaign_criterion.negative",
 )
-
-
-class EntityNotFoundError(LookupError):
-    """The entity is not an App campaign or ad group of the connection's account (or does not exist)."""
-
-
-@dataclass(frozen=True, slots=True)
-class LiveEntity:
-    """The live state of one entity: ``fields`` are Google's values at ``read_at`` (UTC)."""
-
-    entity: str
-    fields: Mapping[str, Any]
-    read_at: datetime
 
 
 def parse_entity(entity: str) -> tuple[str, str]:

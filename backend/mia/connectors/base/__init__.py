@@ -29,6 +29,7 @@ from mia.connectors.base.http import (
     host_allowed,
     make_client,
 )
+from mia.connectors.base.live import EntityNotFoundError, LiveEntity
 from mia.connectors.base.ratelimit import RequestBucket
 from mia.connectors.base.retry import RETRY_TABLE, Outcome, RetryRule, classify, requested_wait
 from mia.connectors.base.spec import (
@@ -64,9 +65,11 @@ __all__ = [
     "ConnectorSpec",
     "Cursor",
     "EgressRefused",
+    "EntityNotFoundError",
     "GuideStep",
     "HttpClient",
     "HttpxTransport",
+    "LiveEntity",
     "NotPublished",
     "Outcome",
     "PermissionMissing",

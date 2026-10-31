@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# C-09 Meta Ads insights (docs/connectors/meta-ads.md): asynchronous Insights reports of one ad account with
-# a system user token from the user's own Business Manager.
+# C-09 Meta Ads (docs/connectors/meta-ads.md): asynchronous Insights reports, entity snapshots and the
+# activities change log of one ad account with a system user token from the user's own Business Manager.
 id: meta_ads
 display_name: Meta Ads
 category: ads
@@ -102,3 +102,74 @@ streams:
       SKAdNetwork postbacks of iOS campaigns as Meta reports them: actions per campaign, day, SKAN campaign id
       and SKAN conversion value (skan_campaign_id, skan_conversion_id breakdowns). Raw only; not comparable
       with Meta's modeled conversions. Days are the ad account's time zone days (source_tz).
+  - name: campaigns
+    cursor: full_snapshot
+    max_window_days: 1
+    backfill_depth_days: 0
+    restatement_days: 0
+    replacement:
+      mode: keyed_upsert
+      scope: [campaign_id]
+    schedule:
+      every: 1d
+      publication_lag_days: 0
+    retention_window_days: null
+    caveats: >-
+      Every campaign of the ad account (Meta's default edge: deleted ones are not listed) with objective,
+      bid strategy, budgets, smart_promotion_type and advantage_state (Advantage+ facts as Meta reports
+      them) and promoted_app_ref (promoted_object.object_store_url, the store URL Meta reports). Budgets
+      are amounts in the account currency (Meta's integers in the smallest unit divided by the currency
+      offset); config_json keeps every field as Meta returned it. A full snapshot a day and after every
+      write; the newest snapshot of a campaign wins, hist keeps every snapshot.
+  - name: adsets
+    cursor: full_snapshot
+    max_window_days: 1
+    backfill_depth_days: 0
+    restatement_days: 0
+    replacement:
+      mode: keyed_upsert
+      scope: [adset_id]
+    schedule:
+      every: 1d
+      publication_lag_days: 0
+    retention_window_days: null
+    caveats: >-
+      Every ad set with budgets, bid_amount (amount in the account currency), bid_strategy,
+      bid_constraints (Meta's object, unscaled), optimization goal and event
+      (promoted_object.custom_event_type), the promoted app's store URL, targeting countries, the
+      Advantage+ audience flag, attribution_spec and learning stage; targeting_json is the entire targeting
+      object. Targeting and names are free text the account owner typed (untrusted). The newest snapshot
+      wins.
+  - name: ads
+    cursor: full_snapshot
+    max_window_days: 1
+    backfill_depth_days: 0
+    restatement_days: 0
+    replacement:
+      mode: keyed_upsert
+      scope: [ad_id]
+    schedule:
+      every: 1d
+      publication_lag_days: 0
+    retention_window_days: null
+    caveats: >-
+      Every ad with its ad set, campaign, status and creative id. The newest snapshot wins. Raw only.
+  - name: activities
+    cursor: date_window
+    max_window_days: 30
+    backfill_depth_days: 90
+    restatement_days: 1
+    replacement:
+      mode: replace_scope
+      scope: [account, source_date]
+    schedule:
+      every: 1d
+      publication_lag_days: 0
+    retention_window_days: 90
+    caveats: >-
+      Meta's ad account activity log (act_<id>/activities): one row per activity with the event type, the
+      changed object, the person or app that made it (actor_name, hashed for agents) and old_value /
+      new_value from extra_data as Meta reports them (strings as is, other values as JSON; budgets in the
+      currency's smallest unit). Meta gives an activity no id: activity_id is a hash of the activity. Days
+      are the ad account's time zone days (source_tz); effective_at is UTC. Pulled daily, the previous day
+      read again; how far back Meta keeps activities is not documented (90 days assumed until SP-02).

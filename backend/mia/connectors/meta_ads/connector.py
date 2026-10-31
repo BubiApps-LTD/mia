@@ -20,6 +20,10 @@
 - **Rate limits** (``throttle.py``): the Business Use Case, Insights and ad account usage headers of every
   answer pause the connection's request bucket near the limit and while Meta blocks; a throttling error
   (codes 4, 17, 32, 613, 80000-80014) is ``RateLimited`` with Meta's regain time.
+- **Entities and history** (``entities.py``, ``live.py``; P4.11): daily full snapshots of the campaigns, ad
+  sets and ads (``keyed_upsert``) with budgets, bids, targeting and the Advantage+ facts; the ad account's
+  ``activities`` (Meta's change log) by day windows → ``core.ad_change_events``; ``live_get`` of one
+  campaign, ad set or ad for the approval engine.
 - **T-08:** ``API_VERSION`` pins the Graph/Marketing API version in every URL (docs/deprecations.yaml).
 - **Fake API** (``fake.py``): the contract suite and the fixture scenario drive the connector through it.
 """
@@ -52,7 +56,17 @@ from mia.connectors.base import (
     split_window,
 )
 from mia.connectors.base.card import ConnectionCheck, DiscoveredPart
+from mia.connectors.base.live import EntityNotFoundError, LiveEntity
 from mia.connectors.base.spec import RateLimitSpec
+from mia.connectors.meta_ads.entities import (
+    ACTIVITIES_SCHEMA,
+    ACTIVITIES_STREAM,
+    ACTIVITY_FIELDS,
+    ENTITY_STREAMS,
+    EntityStream,
+    activity_rows,
+    zone,
+)
 from mia.connectors.meta_ads.insights import (
     CAMPAIGN_COUNTRY_DAILY,
     CAMPAIGN_IDS,
@@ -61,6 +75,7 @@ from mia.connectors.meta_ads.insights import (
     InsightsStream,
     required,
 )
+from mia.connectors.meta_ads.live import entity_fields, fields_for, parse_entity
 from mia.connectors.meta_ads.throttle import BLOCKED_WAIT, MetaError, Usage, classify, graph_error, usage
 from mia.lake.manifest import PullRecord
 from mia.lake.writer import LakeWriter, PullMeta
@@ -95,7 +110,11 @@ PERMISSION_READ: Final = (
     "users → Assign assets) and generate its token with the ads_read permission"
 )
 
-RAW_SCHEMAS: Final[Mapping[str, pa.Schema]] = {s.name: s.schema for s in STREAMS}
+RAW_SCHEMAS: Final[Mapping[str, pa.Schema]] = {
+    **{s.name: s.schema for s in STREAMS},
+    **{s.name: s.schema for s in ENTITY_STREAMS},
+    ACTIVITIES_STREAM: ACTIVITIES_SCHEMA,
+}
 """Every declared stream's raw schema; the warehouse stands in an empty view for a stream without pulls."""
 
 Row = dict[str, Any]
@@ -443,6 +462,91 @@ class MetaAdsConnector:
                 for r in rows
             ]
         return out
+
+    # --- entities and history (P4.11) ---------------------------------------------------------------
+
+    async def read_entities(self, client: HttpClient, stream: EntityStream) -> list[Row]:
+        """The raw rows of one entity snapshot: every page of ``act_<id>/<edge>``."""
+        account = await self.account_info(client)
+        results = await self.pages(
+            client, f"{API_URL}/act_{self.account_id()}/{stream.edge}", stream.params()
+        )
+        return stream.rows(results, account)
+
+    async def pull_snapshot_to_lake(
+        self, client: HttpClient, writer: LakeWriter, stream: EntityStream
+    ) -> PullRecord:
+        """One full snapshot of an entity stream as one pull (``keyed_upsert``; daily and after a write)."""
+        if stream not in ENTITY_STREAMS:
+            raise ValueError(f"{stream.name} is not an entity stream")
+        rows = await self.read_entities(client, stream)
+        meta = PullMeta(
+            source=SOURCE, stream=stream.name, account_id=self.account_id(), api_version=API_VERSION
+        )
+        batches = [pa.RecordBatch.from_pylist(rows, schema=stream.schema)] if rows else []
+        return writer.write_pull(meta, stream.schema, batches)
+
+    async def read_activities(self, client: HttpClient, start: date, end: date) -> list[Row]:
+        """Every activity of the ad account days ``[start, end]`` (the account's time zone), each once."""
+        account = await self.account_info(client)
+        tz = zone(account.time_zone)
+        since = datetime(start.year, start.month, start.day, tzinfo=tz)
+        after = end + timedelta(days=1)
+        until = datetime(after.year, after.month, after.day, tzinfo=tz)
+        results = await self.pages(
+            client,
+            f"{API_URL}/act_{self.account_id()}/activities",
+            {
+                "fields": ",".join(ACTIVITY_FIELDS),
+                "since": str(int(since.timestamp())),
+                "until": str(int(until.timestamp())),
+                "limit": str(PAGE_LIMIT),
+            },
+        )
+        return activity_rows(results, account, start, end)
+
+    async def pull_activities_to_lake(
+        self, client: HttpClient, writer: LakeWriter, start: date, end: date
+    ) -> list[PullRecord]:
+        """One pull per window chunk of ``[start, end]`` of the activities: each replaces the ad account
+        days of its window in full (V-02). Pulled daily (V-06)."""
+        window = self.spec.stream(ACTIVITIES_STREAM).max_window_days
+        records = []
+        for first, last in split_window(start, end, window):
+            rows = await self.read_activities(client, first, last)
+            meta = PullMeta(
+                source=SOURCE,
+                stream=ACTIVITIES_STREAM,
+                account_id=self.account_id(),
+                window_start=first,
+                window_end=last,
+                api_version=API_VERSION,
+            )
+            batches = [pa.RecordBatch.from_pylist(rows, schema=ACTIVITIES_SCHEMA)] if rows else []
+            records.append(writer.write_pull(meta, ACTIVITIES_SCHEMA, batches))
+        return records
+
+    async def live_get(self, entity: str, client: HttpClient | None = None) -> LiveEntity:
+        """The live state of ``campaign/<id>``, ``adset/<id>`` or ``ad/<id>`` of the connection's ad account
+        with the fields the write actions touch; ``EntityNotFoundError`` otherwise."""
+        kind, entity_id = parse_entity(entity)
+        client = client or self.client()
+        account = await self.account_info(client)
+        try:
+            result = await self.call(
+                client, "GET", f"{API_URL}/{entity_id}", params={"fields": ",".join(fields_for(kind))}
+            )
+        except PermissionMissing:
+            raise EntityNotFoundError(f"{entity} does not exist or the token cannot read it") from None
+        except RequestRejected as exc:
+            error = graph_error(exc.body)
+            if error is not None and error.code == 100:  # e.g. a field of another object type
+                raise EntityNotFoundError(f"{entity} is not a {kind}: {_short(error.message)}") from None
+            raise
+        owner = str(result.get("account_id") or "").removeprefix("act_")
+        if owner != self.account_id() or str(result.get("id") or "") != entity_id:
+            raise EntityNotFoundError(f"{entity} is not a {kind} of ad account act_{self.account_id()}")
+        return LiveEntity(f"{kind}/{entity_id}", entity_fields(kind, result, account.currency), self._now())
 
     # --- source card --------------------------------------------------------------------------------
 
