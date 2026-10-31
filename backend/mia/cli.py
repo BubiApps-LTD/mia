@@ -10,7 +10,8 @@ the project model, plus the seeded known-truths file; ``backup``, ``restore``,
 ``reset-password`` arrive with their tasks. ``compact`` (P1.15) merges the files of closed lake months into
 one file per month; ``--versions`` also drops never-visible versions. ``mcp-token create|list|revoke``
 (P3.02) manages MCP bearer tokens like the panel MCP tab: ``create`` prints the token and the client
-snippets once, only the hash is stored. Output names key ids and paths only,
+snippets once, only the hash is stored. ``mcp-calls`` (P3.12) prints the recent MCP calls of the audit
+(``mcp_calls``) like the panel MCP tab, newest first. Output names key ids and paths only,
 never key
 material or a credential value.
 """
@@ -32,6 +33,7 @@ from mia.demo.identity import DEFAULT_SEED
 from mia.doctor import run_doctor
 from mia.lake import LakeWriteError
 from mia.lake.compaction import Compactor, StreamId, VersionRule, release_replaced, rule_from_spec
+from mia.mcp.audit import RECENT_DEFAULT, RECENT_MAX, AuditLog
 from mia.mcp.tokens import TokenError, TokenStore, client_snippets, endpoint_url
 from mia.state import MigrationError, SqliteRecordStore, data_dir, open_state, state_path
 from mia.state.projects import ProjectModelError, ProjectStore
@@ -231,6 +233,22 @@ def _mcp_token(args: argparse.Namespace) -> int:
         engine.dispose()
 
 
+def _mcp_calls(args: argparse.Namespace) -> int:
+    engine = open_state(state_path(_folder(args)))
+    try:
+        for call in AuditLog(engine).recent(args.limit, token_id=args.token):
+            who = f"{call.token_id} ({call.token_name})" if call.token_name else (call.token_id or "-")
+            rows = "-" if call.row_count is None else str(call.row_count)
+            outcome = "ok" if call.error is None else f"error: {call.error}"
+            print(
+                f"{call.called_at}\t{who}\t{call.tool}\t{call.duration_ms} ms\t{rows} rows\t{outcome}"
+                f"\t{call.arguments}"
+            )
+        return 0
+    finally:
+        engine.dispose()
+
+
 def _dev_record(
     args: argparse.Namespace, connectors: Sequence[ConnectorFactory], transport: Transport | None
 ) -> int:
@@ -349,6 +367,15 @@ def _parser() -> argparse.ArgumentParser:
     revoke = token_commands.add_parser("revoke", help="revoke a token; the next request with it gets 401")
     revoke.add_argument("token_id")
     revoke.add_argument("--data-dir", help=data_help)
+    calls = commands.add_parser("mcp-calls", help="show the recent MCP calls of the audit, newest first")
+    calls.add_argument(
+        "--limit",
+        type=int,
+        default=RECENT_DEFAULT,
+        help=f"number of calls (default {RECENT_DEFAULT}, at most {RECENT_MAX})",
+    )
+    calls.add_argument("--token", metavar="TOKEN_ID", help="only the calls of this token")
+    calls.add_argument("--data-dir", help=data_help)
     dev = commands.add_parser("dev", help="developer tools (not used in production)")
     dev_commands = dev.add_subparsers(dest="dev_command", required=True)
     rec = dev_commands.add_parser(
@@ -393,6 +420,8 @@ def main(
             return _compact(args, connectors)
         if args.command == "mcp-token":
             return _mcp_token(args)
+        if args.command == "mcp-calls":
+            return _mcp_calls(args)
         if args.command in NOT_BUILT:
             return _not_built(args.command)
         if args.command == "rotate-key":

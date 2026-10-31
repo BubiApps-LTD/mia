@@ -191,3 +191,18 @@ mcp_token_projects = Table(
     Column("token_id", Text, ForeignKey("mcp_tokens.token_id", ondelete="RESTRICT"), primary_key=True),
     Column("project_id", Text, ForeignKey("projects.project_id", ondelete="RESTRICT"), primary_key=True),
 )
+
+mcp_calls = Table(
+    "mcp_calls",
+    metadata,
+    # revision 0007 (P3.12): the MCP audit, one row per tool call; no field holds a secret
+    Column("call_id", Integer, primary_key=True, autoincrement=True),
+    Column("called_at", Text, nullable=False),  # ISO 8601 UTC, when the call arrived
+    Column("token_id", Text),  # the token ID (never the token); NULL when the call had no token
+    Column("tool", Text, nullable=False),
+    Column("arguments", Text, nullable=False),  # JSON summary of the arguments, the full SQL text included
+    Column("duration_ms", Integer, nullable=False),
+    Column("row_count", Integer),  # rows returned on a result page; NULL for other results
+    Column("error", Text),  # the error the agent saw; NULL on success
+    Index("ix_mcp_calls_token_id", "token_id", "call_id"),
+)

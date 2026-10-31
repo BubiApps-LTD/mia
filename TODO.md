@@ -86,7 +86,7 @@ infra/scripts/gate next --check-budget
 - [ ] **P2.09 — Settings.** Public URL (HTTPS only, S-09), backups, retention, password/TOTP/key rotation, update check (off by default), logs, about.
 - [ ] **P2.10 — Theme, accessibility, budget.** Light/dark theme tokens only, keyboard use, WCAG 2.2 AA; axe audit zero critical; < 300 KB JS gzip.
 - [ ] ⛓P2.03 **P2.11 — Wizard E2E.** Playwright drives the wizard end to end in demo mode; added to `verify:smoke`.
-- [ ] ⛓P2.02,P3.02 **P2.12 — Panel MCP tab: tokens.** Authenticated panel endpoints and UI over `mia.mcp.tokens.TokenStore`: create (name, scopes, all/selected projects; token and client snippets shown once), list, revoke; wizard step 8 uses the same flow (split from P3.02: the panel API and auth did not exist yet).
+- [ ] ⛓P2.02,P3.02 **P2.12 — Panel MCP tab: tokens.** Authenticated panel endpoints and UI over `mia.mcp.tokens.TokenStore`: create (name, scopes, all/selected projects; token and client snippets shown once), list, revoke; the recent-calls view over `mia.mcp.audit.AuditLog.recent`; wizard step 8 uses the same flow (split from P3.02 and P3.12: the panel API and auth did not exist yet).
 
 ### Kabul kriterleri
 - Playwright: the wizard completes end to end in demo mode.
@@ -116,7 +116,7 @@ infra/scripts/gate verify:smoke
 - [x] ⛓P3.07 **P3.09 — Exposure policy (S-10).** `pii_class`/`mcp_exposure` applied by the compiler (consistent hash, hide), per-token table allowlist, "disable user-level tables" switch. Kritik yol.
 - [x] ⛓P3.07 **P3.10 — Untrusted data and conformance (S-08).** Free text from sources and repos marked as untrusted data; `mcp:conformance` (deterministic list, valid schemas, annotations, 401, provenance, injection set). Kritik yol.
 - [x] ⛓P3.09 **P3.11 — isolation:test and scn_project_isolation (query side).** Two projects sharing one account connection; escape attempts, cross-token `query_id`, leaks in samples/meta/resources/errors, restricted token asking for portfolio. Kritik yol.
-- [ ] ⛓P3.02 **P3.12 — MCP audit.** `mcp_calls` table (no secrets) and the recent-calls view in the panel MCP tab.
+- [x] ⛓P3.02 **P3.12 — MCP audit.** `mcp_calls` table (no secrets) and the recent-calls view in the panel MCP tab.
 - [ ] ⛓P3.02 **P3.13 — mia mcp-stdio.** Local stdio bridge to the HTTP endpoint with the same bearer token, then a `.mcpb` package for Claude Desktop.
 - [ ] ⛓P3.07 **P3.14 — scn_install_demo (J-01).** Clean machine, demo mode → first MCP answer in < 5 min; `verify:smoke` calls every read tool.
 - [ ] ⛓P3.07 **P3.15 — perf:bench.** Benchmarks for the [performance targets](docs/operations/performance.md) on synthetic data (20 apps × 2 years): `sql_query` p95, boot time, idle memory, lake file count and open time.

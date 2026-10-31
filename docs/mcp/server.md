@@ -1,6 +1,6 @@
 # MCP server: protocol, authentication, audit
 
-> Last updated: 2026-10-31 — P3.10 · Source: blueprint §11.1, §11.2, §11.7 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P3.12 · Source: blueprint §11.1, §11.2, §11.7 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Protocol and connection
 
@@ -42,3 +42,10 @@ S-08 (P3.10): free text from sources (campaign and ad names, reviews, event para
 
 - Each MCP call is written to `state.sqlite` → the `mcp_calls` table: time, token ID, tool, argument summary (including the full SQL text), duration, row count, error. No field contains secrets.
 - Recent calls are visible in the "MCP" tab of the panel. The user can watch what the agent asks.
+
+**As built (P3.12):** `mia.mcp.audit` + revision `0007`.
+
+- `MiaMCPServer.call_tool` records every `tools/call`, refused and failed calls included (unknown tool, schema error, missing scope, foreign project): `called_at` (UTC, when the call arrived), `token_id` (never the token or its hash), `tool`, `arguments`, `duration_ms`, `row_count` (rows shown on a result page of `sql_query`, `sql_page`, `entity_history`; NULL for the JSON tools) and `error` (the text the agent saw; NULL on success). The row is written off the event loop after the call; a failing audit write is logged and never changes the agent's result. Resource reads and prompts are not audited (they carry no agent-chosen query).
+- Argument summary: sorted JSON; `sql` is kept whole (up to 100,000 characters), other strings are cut at 200 characters and lists/objects at 20 items. Every value and the error pass the vault redactor first (S-01), so a stored credential pasted into an argument is stored as `[REDACTED]`; the bearer token travels in a header and never reaches the arguments.
+- `AuditLog.recent(limit, token_id=)` is the service behind the recent-calls view of the panel MCP tab (the UI arrives with the panel, P2.12) and `mia mcp-calls [--limit N] [--token ID]`: newest first, with the token's name, 50 by default and 500 at most. No retention yet: the table grows with use.
+- Acceptance: `backend/tests/unit/test_mcp_audit.py` (real socket: successful, refused, unknown-tool and invalid calls recorded with token, SQL, rows and error; no token or hash in any row; summary shortening and redaction; recent order, bound and filter; a broken audit write leaves the result unchanged; CLI).

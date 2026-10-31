@@ -21,21 +21,39 @@
   are ordered by name, like ``tools/list``.
 - Host/Origin validation (DNS rebinding) is always on: loopback hosts plus the configured public URL
   (``server.public_url``, https only, S-09).
+- Audit (P3.12, ``mia.mcp.audit``): every ``tools/call``, refused or failed calls included, is written to
+  ``mcp_calls`` with its token ID, argument summary, duration, row count and error. The row is written off
+  the event loop after the call; a failing audit write is logged and never changes the agent's result.
 """
 
-from functools import cache
+import logging
+import time
+from collections.abc import Callable
+from functools import cache, partial
 from importlib.resources import files
+from typing import Any
 
+import anyio.to_thread
+from mcp.server.auth.middleware.auth_context import get_access_token
 from mcp.server.auth.provider import AccessToken, TokenVerifier
 from mcp.server.auth.settings import AuthSettings
 from mcp.server.caching import CacheableMethod, CacheHint
-from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
-from mcp.types import Prompt, Resource, ResourceTemplate, Tool
+from mcp.types import (
+    CallToolResult,
+    InputRequiredResult,
+    Prompt,
+    Resource,
+    ResourceTemplate,
+    TextContent,
+    Tool,
+)
 from pydantic import AnyHttpUrl
 from starlette.applications import Starlette
 
 from mia import __version__
+from mia.mcp.audit import AuditLog
 from mia.mcp.read_tools import register_read_tools
 from mia.mcp.reader import ReadService
 from mia.mcp.resources import register_prompts, register_resources
@@ -71,8 +89,76 @@ class NoTokens:
         return None
 
 
+logger = logging.getLogger(__name__)
+
+AuditSource = Callable[[], AuditLog | None]
+"""Gives the audit log, or ``None`` while the state is not open (the call is then not recorded)."""
+
+
+def _token_id() -> str | None:
+    token = get_access_token()
+    return getattr(token, "token_id", None) if token is not None else None
+
+
+def _row_count(result: CallToolResult | InputRequiredResult) -> int | None:
+    structured = getattr(result, "structured_content", None)
+    if isinstance(structured, dict) and isinstance(structured.get("rows_shown"), int):
+        return int(structured["rows_shown"])
+    return None
+
+
+def _error_text(result: CallToolResult | InputRequiredResult) -> str | None:
+    if not isinstance(result, CallToolResult) or not result.is_error:
+        return None
+    text = " ".join(c.text for c in result.content if isinstance(c, TextContent))
+    return text or "error"
+
+
 class MiaMCPServer(MCPServer):
-    """``MCPServer`` whose list methods are deterministic: ordered by name, not by registration."""
+    """``MCPServer`` with deterministic list methods (ordered by name) and audited tool calls."""
+
+    audit: AuditSource | None = None
+
+    async def call_tool(
+        self, name: str, arguments: dict[str, Any], context: Context[Any, Any] | None = None
+    ) -> CallToolResult | InputRequiredResult:
+        started = time.perf_counter()
+        token_id = _token_id()
+        try:
+            result = await super().call_tool(name, arguments, context)
+        except Exception as exc:
+            await self._audit(name, arguments, token_id, started, None, str(exc) or type(exc).__name__)
+            raise
+        await self._audit(name, arguments, token_id, started, _row_count(result), _error_text(result))
+        return result
+
+    async def _audit(
+        self,
+        name: str,
+        arguments: dict[str, Any],
+        token_id: str | None,
+        started: float,
+        row_count: int | None,
+        error: str | None,
+    ) -> None:
+        log = self.audit() if self.audit is not None else None
+        if log is None:
+            return
+        duration_ms = round((time.perf_counter() - started) * 1000)
+        try:
+            await anyio.to_thread.run_sync(
+                partial(
+                    log.record,
+                    tool=name,
+                    arguments=arguments,
+                    token_id=token_id,
+                    duration_ms=duration_ms,
+                    row_count=row_count,
+                    error=error,
+                )
+            )
+        except Exception:
+            logger.exception("could not write the MCP audit row for tool %r", name)
 
     async def list_tools(self) -> list[Tool]:
         return sorted(await super().list_tools(), key=lambda tool: tool.name)
@@ -88,9 +174,14 @@ class MiaMCPServer(MCPServer):
 
 
 def build_server(
-    token_verifier: TokenVerifier | None = None, reader: ReadService | None = None
+    token_verifier: TokenVerifier | None = None,
+    reader: ReadService | None = None,
+    audit: AuditSource | None = None,
 ) -> MiaMCPServer:
-    """The MIA MCP server with its instructions and the bearer hook on (no verifier = no token admitted)."""
+    """The MIA MCP server with its instructions and the bearer hook on (no verifier = no token admitted).
+
+    ``audit`` gives the ``mcp_calls`` log (P3.12); ``mia.app.create_app`` always passes one.
+    """
     server = MiaMCPServer(
         SERVER_NAME,
         version=__version__,
@@ -101,6 +192,7 @@ def build_server(
         auth=AuthSettings(issuer_url=AnyHttpUrl(LOCAL_ISSUER_URL), resource_server_url=None),
         cache_hints=LIST_CACHE_HINTS,
     )
+    server.audit = audit
     register_prompts(server)
     if reader is not None:
         register_read_tools(server, reader)

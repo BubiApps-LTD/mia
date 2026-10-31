@@ -13,6 +13,7 @@ from sqlalchemy import Engine
 from starlette.routing import Route
 
 from mia import __version__
+from mia.mcp.audit import AuditLog
 from mia.mcp.reader import ReadService, generation_path
 from mia.mcp.server import MCP_PATH, apply_public_url, build_server, mount_app
 from mia.mcp.tokens import StateTokenVerifier
@@ -61,7 +62,13 @@ def create_app(
             return workers["query"]
 
     reader = ReadService(lambda: app_state.get("engine"), worker)
-    mcp_server = build_server(verifier, reader)
+
+    def audit() -> AuditLog | None:
+        # P3.12: every MCP tool call is written to state.sqlite -> mcp_calls once the state is open.
+        engine = app_state.get("engine")
+        return AuditLog(engine) if engine is not None else None
+
+    mcp_server = build_server(verifier, reader, audit)
     mcp_app = mount_app(mcp_server)
 
     @asynccontextmanager
