@@ -29,14 +29,14 @@ from mia.demo.generator import VERSION_RULES, write_demo
 from mia.demo.identity import DEFAULT_SEED
 from mia.doctor import run_doctor
 from mia.lake import LakeWriteError
-from mia.lake.compaction import Compactor, StreamId, VersionRule, rule_from_spec
+from mia.lake.compaction import Compactor, StreamId, VersionRule, release_replaced, rule_from_spec
 from mia.state import MigrationError, SqliteRecordStore, data_dir, open_state, state_path
 from mia.state.projects import ProjectModelError, ProjectStore
 from mia.vault import MasterKeyError, RecordStore, VaultError, master_key_path
 from mia.vault.rotate import rotate_key
 from mia.warehouse.catalog import CatalogError, catalog_dir, load_catalog
 from mia.warehouse.graph import GraphError, load_models, models_dir
-from mia.warehouse.raw import WarehouseBusyError, rebuild_warehouse
+from mia.warehouse.raw import WarehouseBusyError, lake_files_in_use, rebuild_warehouse
 
 
 def _open_record_store(data_dir: str | None) -> RecordStore:
@@ -122,7 +122,19 @@ def _rebuild_warehouse(args: argparse.Namespace) -> int:
     print(f"models built: {len(report.rebuilt)}")
     if report.waiting:
         print(f"models waiting for their first pull: {', '.join(report.waiting)}")
+    _release_replaced(folder)
     return 0
+
+
+def _release_replaced(folder: Path) -> None:
+    """Delete the lake files compactions replaced once neither the warehouse nor a generation reads them."""
+    in_use = lake_files_in_use(folder)
+    if in_use is None:
+        print("replaced lake files kept: a warehouse or generation is open in another process")
+        return
+    released = release_replaced(folder / "lake", in_use)
+    if released:
+        print(f"replaced lake files deleted: {len(released)}")
 
 
 def version_rules(connectors: Sequence[ConnectorFactory] = CONNECTORS) -> dict[StreamId, VersionRule]:
@@ -148,6 +160,7 @@ def _compact(args: argparse.Namespace, connectors: Sequence[ConnectorFactory]) -
         if report.unruled:
             names = ", ".join(f"{s}/{t}" for s, t in report.unruled)
             print(f"streams without a declared replacement rule (versions kept): {names}")
+    _release_replaced(_folder(args))
     return 0
 
 

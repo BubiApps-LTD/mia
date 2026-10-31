@@ -170,13 +170,15 @@ class LakeWriter:
     def sweep(self) -> list[Path]:
         """Remove what a crash left behind.
 
-        Temporary files, Parquet files no record lists, and listed files that a committed compaction
-        replaced or a committed retention record removed (the record is committed before the deletion).
+        Temporary files, Parquet files no record lists, and listed files that a committed retention record
+        removed (the record is committed before the deletion). Files a compaction replaced are left alone:
+        a warehouse or published generation may still read them; ``release_replaced`` deletes them.
         """
         if not self.lake.is_dir():
             return []
         index = self.index()
         live = {f.absolute(self.lake) for f in index.live_files()}
+        live |= {self.lake / p for p in index.superseded()}
         removed = []
         for path in sorted(self.lake.rglob("*")):
             if not path.is_file():

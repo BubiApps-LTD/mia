@@ -6,9 +6,11 @@
 live Parquet files of the complete pulls of that month (and an earlier compaction file of it) are merged
 into one new file ``month=<YYYY-MM>/compact=<at>-<uuid>.parquet``. Every row is kept with its provenance
 columns (``pull_id``, ``pulled_at``, ``source_revision``…), so the ``raw`` views, ``core`` and ``hist`` are
-the same before and after. The merged file is a new object listed by a compaction record; only after that
-record is committed are the replaced files deleted (a crash in between leaves them to ``sweep``). Raw rows
-are never rewritten in place (V-01). Truncated pulls are never merged: they are never published.
+the same before and after. The merged file is a new object listed by a compaction record, committed before
+the replaced files stop being live. The replaced files stay on disk: an existing warehouse and every
+published generation read them through ``raw`` views with explicit paths. ``release_replaced`` deletes
+them once no reader names them any more (``mia.warehouse.raw.lake_files_in_use``); ``sweep`` never does.
+Raw rows are never rewritten in place (V-01). Truncated pulls are never merged: they are never published.
 
 A month is closed when its last day plus the stream's restatement window (``close_after_days``, default
 ``DEFAULT_CLOSE_DAYS``) lies before today. A pull that arrives later for a closed month (a deep reconcile)
@@ -33,7 +35,7 @@ Only the writer process runs these (T-01).
 import json
 import uuid
 from collections import defaultdict
-from collections.abc import Callable, Hashable, Iterable, Mapping
+from collections.abc import Callable, Collection, Hashable, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -284,10 +286,28 @@ class Compactor:
         except BaseException:
             final.unlink(missing_ok=True)  # never listed: not part of the lake
             raise
-        for f, _ in members:  # replaced; the committed record makes them dead even if this is interrupted
-            f.absolute(self.lake).unlink(missing_ok=True)
-        fsync_dir(folder)
+        fsync_dir(folder)  # the replaced files stay until ``release_replaced``: readers may still name them
         return record
+
+
+def release_replaced(lake: Path, in_use: Collection[Path]) -> list[Path]:
+    """Delete the files a committed compaction replaced, except those a reader still names.
+
+    ``in_use`` holds the lake files the warehouse and the published generations read
+    (``mia.warehouse.raw.lake_files_in_use``); a caller that cannot tell must not call this.
+    """
+    index = LakeIndex.read(lake)
+    live = {f.path for f in index.live_files()}
+    keep = {p.resolve() for p in in_use}
+    released = []
+    for rel in sorted(index.superseded() - live):
+        path = lake / rel
+        if path.exists() and path.resolve() not in keep:
+            path.unlink()
+            released.append(path)
+    for folder in sorted({p.parent for p in released}):
+        fsync_dir(folder)
+    return released
 
 
 def _commit_json(folder: Path, name: str, data: dict[str, Any]) -> Path:

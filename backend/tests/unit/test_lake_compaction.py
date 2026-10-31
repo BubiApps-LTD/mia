@@ -3,9 +3,11 @@
 """Acceptance test for P1.15: compaction and retention (V-01, V-08).
 
 - The files of a closed month are merged into one file per month, listed by a compaction record; the
-  replaced files are gone, open months and truncated pulls are left alone, a second run changes nothing,
-  and a pull that arrives later for a compacted month is merged on the next run. ``raw``, ``core`` and
-  ``link`` are the same before and after (a rebuild from the compacted lake equals the old warehouse).
+  replaced files stay while a warehouse or published generation still reads them and are deleted once
+  none does (``release_replaced``), open months and truncated pulls are left alone, a second run changes
+  nothing, and a pull that arrives later for a compacted month is merged on the next run. ``raw``,
+  ``core`` and ``link`` are the same before and after (a rebuild from the compacted lake equals the old
+  warehouse).
 - ``mia compact --versions`` also drops never-visible versions (a stale out-of-order download) without
   changing ``core``; a pull that lost rows is never an ``unchanged`` baseline again.
 - Unchanged pulls are recorded by content hash in ``meta.pulls``.
@@ -16,6 +18,9 @@
 
 import asyncio
 import json
+import shutil
+import subprocess
+import sys
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
@@ -34,6 +39,7 @@ from mia.lake.compaction import (
     apply_retention,
     month_closed,
     never_visible,
+    release_replaced,
     retention_cutoff,
 )
 from mia.lake.maintenance import maintenance_handler, run_maintenance
@@ -52,6 +58,7 @@ from mia.state.settings import (
 )
 from mia.warehouse import attach_lake, catalog_dir, load_catalog, load_models, rebuild_warehouse
 from mia.warehouse.graph import models_dir
+from mia.warehouse.raw import lake_files_in_use
 
 FIELDS: "list[pa.Field[pa.DataType]]" = [
     pa.field("source_date", pa.date32()),
@@ -133,10 +140,13 @@ def test_closed_month_becomes_one_file_with_a_record(lake: Path) -> None:
     before_rows, before_files = raw_rows(lake), parquet_files(lake)
 
     report = Compactor(lake, clock=Clock(TODAY)).compact()
+    record = report.compacted[0]
+    assert sorted(p.relative_to(lake).as_posix() for p in release_replaced(lake, ())) == sorted(
+        record.replaces
+    )  # no warehouse reads them
 
     assert len(report.compacted) == 1
     assert report.open_months == 1
-    record = report.compacted[0]
     assert record.month == "2026-08"
     assert len(record.replaces) == 6
     assert not record.versions
@@ -166,6 +176,7 @@ def test_closed_month_becomes_one_file_with_a_record(lake: Path) -> None:
     third = Compactor(lake, clock=Clock(TODAY + timedelta(hours=1))).compact()
     assert len(third.compacted) == 1
     assert record.file.path in third.compacted[0].replaces
+    release_replaced(lake, ())
     assert raw_rows(lake) == with_late
     assert len([f for f in parquet_files(lake) if "month=2026-08" in f]) == 2  # compaction + truncated
     assert LakeWriter(lake).sweep() == []
@@ -186,19 +197,88 @@ def test_sweep_cleans_up_after_a_crash(lake: Path) -> None:
     pull(writer, date(2026, 8, 2), ("a", 2))
     files = parquet_files(lake)
     expected = raw_rows(lake)
-    # crash after the compaction record but before the replaced files were deleted: restore them
-    saved = {f: (lake / f).read_bytes() for f in files}
     Compactor(lake, clock=Clock(TODAY)).compact()
-    for f, data in saved.items():
-        (lake / f).write_bytes(data)
-    # and a merged file whose record was never committed
+    # a merged file whose record was never committed
     stray = (
         lake / "source=src/stream=daily/account=acc/month=2026-08/compact=20261115T000000000000Z-x.parquet"
     )
-    stray.write_bytes(next(iter(saved.values())))
+    stray.write_bytes((lake / files[0]).read_bytes())
     removed = sorted(p.relative_to(lake).as_posix() for p in LakeWriter(lake).sweep())
-    assert removed == sorted([*files, stray.relative_to(lake).as_posix()])
+    assert removed == [stray.relative_to(lake).as_posix()]  # replaced files wait for release_replaced
+    assert sorted(p.relative_to(lake).as_posix() for p in release_replaced(lake, ())) == files
     assert raw_rows(lake) == expected
+
+
+def test_compaction_keeps_files_that_warehouses_still_read(data_dir: Path) -> None:
+    lake = data_dir / "lake"
+    writer = LakeWriter(lake, clock=Clock(datetime(2025, 2, 2, tzinfo=UTC)))
+    pull(writer, date(2025, 1, 1), ("a", 1), revision="1")
+    pull(writer, date(2025, 1, 2), ("a", 2), revision="1")
+    originals = parquet_files(lake)
+    expected = raw_rows(lake)
+    assert cli.main(["rebuild-warehouse", "--data-dir", str(data_dir)]) == 0
+    published = data_dir / "published"
+    published.mkdir()
+    generation = published / "gen-1.duckdb"
+    shutil.copyfile(data_dir / "mia.duckdb", generation)  # a published generation a query worker reads
+
+    def readable(db: Path) -> list[tuple[object, ...]]:
+        with duckdb.connect(str(db), read_only=True) as conn:
+            return conn.execute("SELECT key, n FROM raw.src__daily ORDER BY ALL").fetchall()
+
+    before = readable(data_dir / "mia.duckdb")
+    assert cli.main(["compact", "--data-dir", str(data_dir)]) == 0
+
+    # the warehouse and the generation still name the replaced files: they stay until no reader does
+    assert all((lake / f).exists() for f in originals)
+    assert readable(data_dir / "mia.duckdb") == before
+    assert readable(generation) == before
+    assert raw_rows(lake) == expected
+    assert LakeWriter(lake).sweep() == []  # sweep never deletes a file a reader may still use
+
+    assert cli.main(["rebuild-warehouse", "--data-dir", str(data_dir)]) == 0  # the warehouse moves on
+    assert all((lake / f).exists() for f in originals)  # the generation still reads them
+    assert readable(generation) == before
+    compacted = lake / LakeIndex.read(lake).compactions[0].file.path
+    assert lake_files_in_use(data_dir) == frozenset({*(lake / f for f in originals), compacted})
+
+    generation.unlink()  # the publisher pruned the old generation
+    assert cli.main(["rebuild-warehouse", "--data-dir", str(data_dir)]) == 0
+    assert not any((lake / f).exists() for f in originals)
+    assert readable(data_dir / "mia.duckdb") == before
+    assert raw_rows(lake) == expected
+
+
+def test_replaced_files_stay_while_a_reader_cannot_be_checked(data_dir: Path) -> None:
+    lake = data_dir / "lake"
+    writer = LakeWriter(lake, clock=Clock(datetime(2025, 2, 2, tzinfo=UTC)))
+    pull(writer, date(2025, 1, 1), ("a", 1))
+    pull(writer, date(2025, 1, 2), ("a", 2))
+    originals = parquet_files(lake)
+    duckdb.connect(str(data_dir / "mia.duckdb")).close()
+    holder = subprocess.Popen(  # noqa: S603 - fixed argv: the writer holding the warehouse
+        [
+            sys.executable,
+            "-c",
+            "import duckdb, sys, time; c = duckdb.connect(sys.argv[1]); print('ok', flush=True); "
+            "time.sleep(30)",
+            str(data_dir / "mia.duckdb"),
+        ],
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert holder.stdout is not None
+        assert holder.stdout.readline().strip() == "ok"
+        assert lake_files_in_use(data_dir) is None
+        assert cli.main(["compact", "--data-dir", str(data_dir)]) == 0
+        assert all((lake / f).exists() for f in originals)
+    finally:
+        holder.kill()
+        holder.wait()
+    released = release_replaced(lake, lake_files_in_use(data_dir) or ())
+    assert sorted(p.relative_to(lake).as_posix() for p in released) == originals
+    assert release_replaced(lake, ()) == []
 
 
 # -- --versions ----------------------------------------------------------------------------------------------

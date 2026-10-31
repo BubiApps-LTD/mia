@@ -14,6 +14,10 @@ one row per publishable pull with its own ``pulled_at``, ``source_revision`` and
 ``empty`` pull still replaces the account days of its window (V-02), and an ``unchanged`` pull ranks with
 its own revision and time while its rows are read from ``same_as`` (V-08).
 
+The views name their files explicitly, so a warehouse and every published generation copied from it keep
+reading the files they were built over. ``lake_files_in_use`` lists those files; a compaction's replaced
+files are deleted only when no reader names them (``mia.lake.compaction.release_replaced``, P1.15).
+
 ``rebuild_warehouse`` builds ``mia.duckdb`` from the lake from scratch into a temporary file and renames
 it over the old one, so a failed rebuild leaves the previous warehouse in place. Given the project model, it
 first publishes ``core.projects``/``core.connections``/``core.project_bindings`` (P1.08), from which models
@@ -24,20 +28,25 @@ table or column.
 """
 
 import os
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 
 import duckdb
 
+from mia.datadir import WAREHOUSE_FILE
 from mia.lake import LakeIndex
 from mia.lake.replacement import data_pull_id, publishable
+from mia.state.generations import PUBLISHED_DIR
 from mia.state.projects import ProjectSnapshot
 from mia.warehouse.builder import RunReport, WarehouseBuilder, quote_identifier
 from mia.warehouse.catalog import Catalog, publish_catalog
 from mia.warehouse.graph import ModelGraph
 from mia.warehouse.lakemeta import publish_lake_meta
 from mia.warehouse.projects import publish_projects
+
+_PARQUET_LITERAL: Final = re.compile(r"'((?:[^']|'')*\.parquet)'")
 
 
 class WarehouseBusyError(RuntimeError):
@@ -95,6 +104,36 @@ def attach_lake(conn: duckdb.DuckDBPyConnection, lake: Path) -> tuple[str, ...]:
         )
         names.append(f"raw.{view}")
     return tuple(names)
+
+
+def referenced_lake_files(conn: duckdb.DuckDBPyConnection) -> frozenset[Path]:
+    """The Parquet files the ``raw`` views of this database read."""
+    rows = conn.execute("SELECT sql FROM duckdb_views() WHERE schema_name = 'raw'").fetchall()
+    return frozenset(
+        Path(m.group(1).replace("''", "'")) for (sql,) in rows for m in _PARQUET_LITERAL.finditer(sql or "")
+    )
+
+
+def lake_files_in_use(data_dir: Path) -> frozenset[Path] | None:
+    """Every lake file the warehouse of ``data_dir`` and its published generations read.
+
+    None when one of them cannot be opened (the writer holds it, or a generation is being written): then
+    no reader can be ruled out and nothing may be deleted.
+    """
+    published = data_dir / PUBLISHED_DIR
+    databases = [data_dir / WAREHOUSE_FILE]
+    if published.is_dir():
+        databases += sorted(p for p in published.iterdir() if p.name.endswith((".duckdb", ".partial")))
+    files: set[Path] = set()
+    for db in databases:
+        if not db.exists():
+            continue
+        try:
+            with duckdb.connect(str(db), read_only=True) as conn:
+                files |= referenced_lake_files(conn)
+        except duckdb.Error:
+            return None
+    return frozenset(files)
 
 
 @dataclass(frozen=True)
