@@ -1,0 +1,26 @@
+[
+ {
+  "kind": "androidpublisher#voidedPurchase",
+  "order_id": "GPA.3301-0000-0000-00001",
+  "package_name": "com.example.magicweather",
+  "purchase_time": "2026-01-02T09:00:00+00:00",
+  "source_date": "2026-01-05",
+  "source_tz": "UTC",
+  "voided_quantity": null,
+  "voided_reason": 6,
+  "voided_source": 1,
+  "voided_time": "2026-01-05T10:00:00+00:00"
+ },
+ {
+  "kind": "androidpublisher#voidedPurchase",
+  "order_id": "GPA.3301-0000-0000-00002..0",
+  "package_name": "com.example.magicweather",
+  "purchase_time": "2025-12-10T09:00:00+00:00",
+  "source_date": "2026-01-07",
+  "source_tz": "UTC",
+  "voided_quantity": 1,
+  "voided_reason": 1,
+  "voided_source": 2,
+  "voided_time": "2026-01-07T18:30:00+00:00"
+ }
+]

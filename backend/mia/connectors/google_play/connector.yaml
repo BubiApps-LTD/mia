@@ -1,0 +1,284 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# C-05 Google Play (docs/connectors/google-play.md): the Play Console report bucket (statistics, reviews,
+# sales, earnings, subscriptions), Play Developer Reporting API vitals, voided purchases and reviews.
+id: google_play
+display_name: Google Play
+category: store
+connection_level: account
+api_version: v3
+auth:
+  type: service_account
+  credential_schema:
+    type: object
+    required: [service_account_json, bucket_uri]
+    properties:
+      service_account_json:
+        type: string
+        title: Service account JSON key
+        description: >-
+          The whole content of the service account's JSON key file (type service_account), as Google Cloud
+          downloaded it.
+        format: textarea
+        writeOnly: true
+      bucket_uri:
+        type: string
+        title: Report bucket (Cloud Storage URI)
+        description: >-
+          Play Console → Download reports → Copy Cloud Storage URI, e.g. gs://pubsite_prod_rev_01234567890123456789/
+        pattern: "^(gs://)?pubsite_prod(_rev)?_[0-9]+/?$"
+  guides:
+    - https://support.google.com/googleplay/android-developer/answer/6135870
+    - https://developers.google.com/play/developer/reporting/quickstart
+  notice: >-
+    Invite the service account as a user in Play Console (Users and permissions) with "View app
+    information" (Global). Sales, earnings and voided purchases also need "View financial data" (Global).
+    MIA asks for read scopes only.
+  steps:
+    - text: In Google Cloud create a service account and a JSON key; enable the Google Play Android Developer API and the Google Play Developer Reporting API.
+      url: https://console.cloud.google.com/iam-admin/serviceaccounts
+    - text: In Play Console open Users and permissions, invite the service account's e-mail and grant "View app information" (and "View financial data" for sales and voided purchases), Global.
+      url: https://play.google.com/console/developers/users-and-permissions
+    - text: In Play Console open Download reports → Statistics and copy the Cloud Storage URI of the report bucket.
+      url: https://play.google.com/console/developers/download-reports/statistics
+    - text: Paste the whole JSON key file and the bucket URI here.
+egress_domains:
+  - oauth2.googleapis.com
+  - storage.googleapis.com
+  - playdeveloperreporting.googleapis.com
+  - androidpublisher.googleapis.com
+rate_limit:
+  # the Reporting API allows 10 queries per second; the Android Publisher API has a daily quota
+  requests_per_second: 5
+  retry_after_headers: [Retry-After]
+  max_inline_wait_seconds: 60
+streams:
+  - name: stats_installs
+    cursor: file_listing
+    max_window_days: 31
+    backfill_depth_days: 36500
+    restatement_days: 0
+    replacement:
+      mode: replace_scope
+      scope: [account, object_name]
+      source_revision: generation
+    schedule:
+      every: 1d
+      publication_lag_days: 1
+    retention_window_days: null
+    caveats: >-
+      Monthly install statistics files (stats/installs/) per app and breakdown (app version, carrier,
+      country, device, language, OS version, overview), one line per day. Daily User Installs are first-
+      time users; Install events include reinstalls. The country files feed core.store_installs_daily.
+      Google rewrites the current and the previous month's files daily; an object is downloaded again only
+      when its GCS generation changed and its content (MD5) is new, and the newest generation replaces the
+      older one in full (rows it no longer has drop out). Files are UTF-16 CSV mapped by header name; days
+      are taken as UTC days until the live check confirms them (P4.14).
+  - name: stats_ratings
+    cursor: file_listing
+    max_window_days: 31
+    backfill_depth_days: 36500
+    restatement_days: 0
+    replacement:
+      mode: replace_scope
+      scope: [account, object_name]
+      source_revision: generation
+    schedule:
+      every: 1d
+      publication_lag_days: 1
+    retention_window_days: null
+    caveats: >-
+      Monthly rating statistics files (stats/ratings/) per app and breakdown, one line per day; Google's
+      daily and total average ratings as Google computed them. Raw only. Google rewrites the current and
+      the previous month's files daily; an object is downloaded again only when its GCS generation changed
+      and its content (MD5) is new, and the newest generation replaces the older one in full (rows it no
+      longer has drop out). Files are UTF-16 CSV mapped by header name; days are taken as UTC days until
+      the live check confirms them (P4.14).
+  - name: stats_crashes
+    cursor: file_listing
+    max_window_days: 31
+    backfill_depth_days: 36500
+    restatement_days: 0
+    replacement:
+      mode: replace_scope
+      scope: [account, object_name]
+      source_revision: generation
+    schedule:
+      every: 1d
+      publication_lag_days: 1
+    retention_window_days: null
+    caveats: >-
+      Monthly crash statistics files (stats/crashes/) per app and breakdown: daily crash and ANR counts as
+      Play Console counts them. Raw only. Google rewrites the current and the previous month's files
+      daily; an object is downloaded again only when its GCS generation changed and its content (MD5) is
+      new, and the newest generation replaces the older one in full (rows it no longer has drop out).
+      Files are UTF-16 CSV mapped by header name; days are taken as UTC days until the live check confirms
+      them (P4.14).
+  - name: stats_store_performance
+    cursor: file_listing
+    max_window_days: 31
+    backfill_depth_days: 36500
+    restatement_days: 0
+    replacement:
+      mode: replace_scope
+      scope: [account, object_name]
+      source_revision: generation
+    schedule:
+      every: 1d
+      publication_lag_days: 1
+    retention_window_days: null
+    caveats: >-
+      Monthly store listing performance files (stats/store_performance/) per app by country and traffic
+      source: store listing visitors and acquisitions as Google reports them. Raw only. Google rewrites
+      the current and the previous month's files daily; an object is downloaded again only when its GCS
+      generation changed and its content (MD5) is new, and the newest generation replaces the older one in
+      full (rows it no longer has drop out). Files are UTF-16 CSV mapped by header name; days are taken as
+      UTC days until the live check confirms them (P4.14).
+  - name: bucket_reviews
+    cursor: file_listing
+    max_window_days: 31
+    backfill_depth_days: 36500
+    restatement_days: 0
+    replacement:
+      mode: replace_scope
+      scope: [account, object_name]
+      source_revision: generation
+    schedule:
+      every: 1d
+      publication_lag_days: 1
+    retention_window_days: null
+    caveats: >-
+      Monthly review files (reviews/) per app: every review with its star rating, text, app version,
+      device and developer reply. A review with text carries its review id in Review Link; rating-only
+      lines have none and stay in raw. Review text is untrusted free text. Feeds core.store_reviews.
+      Google rewrites the current and the previous month's files daily; an object is downloaded again only
+      when its GCS generation changed and its content (MD5) is new, and the newest generation replaces the
+      older one in full (rows it no longer has drop out). Files are UTF-16 CSV mapped by header name; days
+      are taken as UTC days until the live check confirms them (P4.14).
+  - name: sales_reports
+    cursor: file_listing
+    max_window_days: 31
+    backfill_depth_days: 36500
+    restatement_days: 0
+    replacement:
+      mode: replace_scope
+      scope: [account, object_name]
+      source_revision: generation
+    schedule:
+      every: 1d
+      publication_lag_days: 1
+    retention_window_days: null
+    caveats: >-
+      Monthly sales report archives (sales/, ZIP with one UTF-8 CSV) of the developer account: one line
+      per order event. Needs the View financial data permission. Raw only. Google rewrites the current and
+      the previous month's files daily; an object is downloaded again only when its GCS generation changed
+      and its content (MD5) is new, and the newest generation replaces the older one in full (rows it no
+      longer has drop out). Files are UTF-16 CSV mapped by header name; days are taken as UTC days until
+      the live check confirms them (P4.14).
+  - name: earnings_reports
+    cursor: file_listing
+    max_window_days: 31
+    backfill_depth_days: 36500
+    restatement_days: 0
+    replacement:
+      mode: replace_scope
+      scope: [account, object_name]
+      source_revision: generation
+    schedule:
+      every: 1d
+      publication_lag_days: 1
+    retention_window_days: null
+    caveats: >-
+      Monthly earnings report archives (earnings/, ZIP with one UTF-8 CSV), published around the 5th of
+      the next month. Needs the View financial data permission. Raw only. Google rewrites the current and
+      the previous month's files daily; an object is downloaded again only when its GCS generation changed
+      and its content (MD5) is new, and the newest generation replaces the older one in full (rows it no
+      longer has drop out). Files are UTF-16 CSV mapped by header name; days are taken as UTC days until
+      the live check confirms them (P4.14).
+  - name: subscriptions_financial
+    cursor: file_listing
+    max_window_days: 31
+    backfill_depth_days: 36500
+    restatement_days: 0
+    replacement:
+      mode: replace_scope
+      scope: [account, object_name]
+      source_revision: generation
+    schedule:
+      every: 1d
+      publication_lag_days: 1
+    retention_window_days: null
+    caveats: >-
+      Subscription financial statistics files (financial-stats/subscriptions/) as Google reports them. Raw
+      only. Google rewrites the current and the previous month's files daily; an object is downloaded
+      again only when its GCS generation changed and its content (MD5) is new, and the newest generation
+      replaces the older one in full (rows it no longer has drop out). Files are UTF-16 CSV mapped by
+      header name; days are taken as UTC days until the live check confirms them (P4.14).
+  - name: subscription_cancellations
+    cursor: file_listing
+    max_window_days: 31
+    backfill_depth_days: 36500
+    restatement_days: 0
+    replacement:
+      mode: replace_scope
+      scope: [account, object_name]
+      source_revision: generation
+    schedule:
+      every: 1d
+      publication_lag_days: 1
+    retention_window_days: null
+    caveats: >-
+      Subscription cancellation survey files (subscriptions/cancellations/) as Google writes them. Raw
+      only. Google rewrites the current and the previous month's files daily; an object is downloaded
+      again only when its GCS generation changed and its content (MD5) is new, and the newest generation
+      replaces the older one in full (rows it no longer has drop out). Files are UTF-16 CSV mapped by
+      header name; days are taken as UTC days until the live check confirms them (P4.14).
+  - name: vitals_daily
+    cursor: date_window
+    max_window_days: 30
+    backfill_depth_days: 365
+    restatement_days: 7
+    replacement:
+      mode: replace_scope
+      scope: [account, package_name, metric_set, source_date]
+    schedule:
+      every: 1d
+      publication_lag_days: 2
+    retention_window_days: null
+    caveats: >-
+      Play Developer Reporting API daily vitals per app (America/Los_Angeles days): crash rate, user-perceived
+      crash rate, ANR rate, user-perceived ANR rate, slow start rate (by start type) and their distinct users,
+      exactly as Google computed them (vendor_computed); MIA computes no rate. The newest pull with rows for
+      an app, metric set and day replaces that day; a pull without rows for a day replaces nothing. History
+      depth is open (P4.14).
+  - name: voided_purchases
+    cursor: date_window
+    max_window_days: 30
+    backfill_depth_days: 30
+    restatement_days: 30
+    replacement:
+      mode: keyed_upsert
+      scope: [account, order_id]
+    schedule:
+      every: 1d
+      publication_lag_days: 0
+    retention_window_days: 30
+    caveats: >-
+      Voided one-time purchases and subscriptions (refunds, chargebacks, revocations) of the last 30 days,
+      the only span the API serves; every daily pull reads all 30 days again, so a void is never missed and
+      the newest observation of an order wins. Needs the View financial data permission. Raw only.
+  - name: reviews
+    cursor: updated_since
+    max_window_days: 7
+    backfill_depth_days: 7
+    restatement_days: 7
+    replacement:
+      mode: keyed_upsert
+      scope: [account, review_id]
+    schedule:
+      every: 6h
+      publication_lag_days: 0
+    retention_window_days: 7
+    caveats: >-
+      Reviews with text of the last 7 days, the only span the Reviews API serves; the bucket's review files
+      are the primary source for older reviews. The newest version of a review wins. Review text is
+      untrusted free text.

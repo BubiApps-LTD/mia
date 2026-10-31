@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+table: core.store_vitals_daily
+description: >-
+  App vitals per store app and day exactly as the store computed them: Google Play Developer Reporting API
+  crash rate, user-perceived crash rate, ANR rate, user-perceived ANR rate, slow start rate (by start type)
+  and their distinct users (C-05). Always vendor_computed: MIA stores the values and computes nothing.
+grain: one row per store app, source day, metric set, dimension combination and metric
+keys: [source, account_id, store_app_ref, source_date, metric_set, dimensions, metric]
+sources: [google_play/vitals_daily]
+restatement_window: >-
+  The last 7 days are read again daily; the newest pull with rows for an app, metric set and day replaces
+  that day.
+join_recipes:
+  - "core.store_vitals_daily.project_id = core.projects.project_id"
+  - "core.store_vitals_daily.store_app_ref = core.store_installs_daily.store_app_ref AND core.store_vitals_daily.source = core.store_installs_daily.source AND core.store_vitals_daily.source_date = core.store_installs_daily.source_date"
+pitfalls:
+  - The rates are Google's own computations over Google's user base for the day; they are not additive across days, metric sets or dimension values, and are not ratios of other MIA columns.
+  - distinctUsers of different metric sets count different populations; do not add them.
+  - Days are America/Los_Angeles days, while the Play report bucket's installs are read as UTC days.
+  - Slow start rows carry their start type in dimensions (COLD, WARM, HOT); filter by it before reading a value.
+columns:
+  - {name: source, description: "Connector id of the store: google_play."}
+  - {name: account_id, description: "The Google Play developer account number of the connection."}
+  - {name: store_app_ref, description: "Package name of the app."}
+  - {name: source_date, source_field: startTime, description: "The day of the value."}
+  - {name: source_tz, source_field: startTime.timeZone, description: "Time zone of source_date: America/Los_Angeles."}
+  - {name: aggregation_period, source_field: aggregationPeriod, description: "The aggregation period asked for: DAILY."}
+  - {name: metric_set, description: "The Reporting API metric set: crashRateMetricSet, anrRateMetricSet or slowStartRateMetricSet."}
+  - {name: dimensions, source_field: dimensions, description: "The row's dimension values as a JSON object, e.g. {\"startType\":\"COLD\"}; {} without dimensions."}
+  - {name: metric, source_field: metrics.metric, description: "Google's metric name, e.g. crashRate, userPerceivedAnrRate or distinctUsers."}
+  - {name: value, type: "DECIMAL(38,9)", additivity: not_additive, vendor_computed: true, source_field: metrics.decimalValue.value, description: "The metric value as Google computed it (rounded to 9 decimals)."}
+  - {name: vendor_computed, description: "Always true: the value is Google's own computation (D-10)."}
+  - {name: project_id, description: "The app's project from its store_app binding; NULL when unbound or bound to several projects."}
+  - {name: pulled_at, description: "When MIA pulled the row (UTC)."}
+  - {name: pull_id, description: "The pull the row comes from."}

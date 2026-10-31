@@ -9,7 +9,10 @@
 -- per app and Date the newest processingDate wins and replaces the app day in full; instances are never
 -- summed (V-02). Their lines keep Apple's dimensions (download type, version, device, source) and Apple's
 -- privacy caveat (V-05); only first-time downloads and redownloads are installs, updates and restores stay
--- in raw. project_id comes from the store_app binding of the app (U-09).
+-- in raw. C-05 Google Play report bucket files ("stats/installs/..._country.csv") come one object generation
+-- per pull with source_revision "<object>@<generation>": per object the newest generation wins and replaces
+-- the object's lines in full, even with no line left (V-02); Daily User Installs are first-time users and
+-- Install events count reinstalls too. project_id comes from the store_app binding of the app (U-09).
 WITH reported AS (
     SELECT
         source, account_id, app_ref, source_date, country, first_time_downloads AS first_time_installs,
@@ -121,6 +124,39 @@ analytics_lines AS (
         ON a.account_id = w.account_id AND a.pull_id = w.data_pull_id AND a.app_id = w.app_id
         AND a.source_date = w.source_date
 ),
+play_pulls AS (
+    -- every published bucket pull of the installs files; the object is the part of the revision before "@"
+    SELECT
+        account_id, pull_id, data_pull_id, pulled_at, source_revision,
+        regexp_extract(source_revision, '^(.*)@[0-9]+$', 1) AS object_name
+    FROM raw.published_pulls
+    WHERE source = 'google_play' AND stream = 'stats_installs'
+),
+play_winners AS (
+    -- per object the newest generation, then the newest pull
+    SELECT *
+    FROM play_pulls
+    QUALIFY row_number() OVER (
+        PARTITION BY account_id, object_name ORDER BY source_revision DESC, pulled_at DESC, pull_id DESC
+    ) = 1
+),
+play_lines AS (
+    SELECT
+        b.account_id,
+        b.package_name,
+        b.source_date,
+        b.source_tz,
+        b.line_number,
+        nullif(json_extract_string(b.fields_json, '$."Country"'), '') AS country,
+        CAST(nullif(json_extract_string(b.fields_json, '$."Daily User Installs"'), '') AS BIGINT) AS daily_user_installs,
+        CAST(nullif(json_extract_string(b.fields_json, '$."Install events"'), '') AS BIGINT) AS install_events,
+        w.pulled_at,
+        w.pull_id
+    FROM play_winners AS w
+    JOIN raw.google_play__stats_installs AS b
+        ON b.account_id = w.account_id AND b.pull_id = w.data_pull_id AND b.object_name = w.object_name
+    WHERE b.dimension = 'country'
+),
 installs AS (
     SELECT
         source, account_id, app_ref, source_date, CAST(NULL AS VARCHAR) AS source_tz, country,
@@ -141,6 +177,16 @@ installs AS (
         line_number, processing_date, privacy_note, pulled_at, pull_id
     FROM analytics_lines
     WHERE download_type IN ('First-time download', 'Redownload')
+    UNION ALL BY NAME
+    SELECT
+        'google_play' AS source, account_id, package_name AS app_ref, source_date, source_tz, country,
+        daily_user_installs AS first_time_installs, CAST(NULL AS BIGINT) AS redownloads, install_events,
+        CAST(NULL AS VARCHAR) AS download_type, CAST(NULL AS VARCHAR) AS app_version,
+        CAST(NULL AS VARCHAR) AS device, CAST(NULL AS VARCHAR) AS platform_version,
+        CAST(NULL AS VARCHAR) AS source_type, CAST(NULL AS VARCHAR) AS source_info,
+        CAST(NULL AS VARCHAR) AS page_type, line_number, CAST(NULL AS DATE) AS processing_date,
+        CAST(NULL AS VARCHAR) AS privacy_note, pulled_at, pull_id
+    FROM play_lines
 ),
 app_projects AS (
     SELECT

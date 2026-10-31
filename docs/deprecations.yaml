@@ -54,3 +54,24 @@ apis:
     checked: 2026-10-31
     shutdown: null
     source: https://developer.apple.com/documentation/appstoreconnectapi
+  - connector: google_play
+    api: Google Play Android Developer API (voided purchases, reviews)
+    version: v3
+    owner: maintainer
+    checked: 2026-10-31
+    shutdown: null
+    source: https://developers.google.com/android-publisher
+  - connector: google_play
+    api: Google Play Developer Reporting API (vitals, app list)
+    version: v1beta1
+    owner: maintainer
+    checked: 2026-10-31
+    shutdown: null
+    source: https://developers.google.com/play/developer/reporting
+  - connector: google_play
+    api: Cloud Storage JSON API (Play Console report bucket)
+    version: v1
+    owner: maintainer
+    checked: 2026-10-31
+    shutdown: null
+    source: https://cloud.google.com/storage/docs/json_api
