@@ -66,7 +66,7 @@
 | [0024](docs/architecture/adr/0024-blueprint-system-setup.md) | blueprint-system v3 setup — layered verification, phase workflow, root budget | — |
 | [0025](docs/architecture/adr/0025-sp01-generation-publish-and-worker-settings.md) | SP-01 result: keep generations, publish with `COPY FROM DATABASE`, worker settings order; 10 GB publish misses 30 s | — |
 | [0026](docs/architecture/adr/0026-sp07-as-of-validity-intervals-and-table-macros.md) | SP-07 result: `as_of` through validity intervals on `hist` versions and `core_as_of` table macros (1.0–1.24x of `core`) | — |
-| [0027](docs/architecture/adr/0027-sp08-mcp-sdk-2-fastapi-mount-and-bearer-hook.md) | SP-08 result: MCP SDK 2.x mounted at `/` in FastAPI, SDK bearer hook without OAuth metadata, explicit Host/Origin allowlist | — |
+| [0027](docs/architecture/adr/0027-sp08-mcp-sdk-2-fastapi-mount-and-bearer-hook.md) | SP-08 result: MCP SDK 2.x in FastAPI (exact `/mcp` route since P3.01), SDK bearer hook without OAuth metadata, explicit Host/Origin allowlist | — |
 | [0028](docs/architecture/adr/0028-pyarrow-and-600-mb-image-limit.md) | Keep PyArrow, trim its unused native libraries, image limit 600 MB | D-05 |
 
 ## Deferred decisions and their triggers

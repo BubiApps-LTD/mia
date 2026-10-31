@@ -1,6 +1,6 @@
 # ADR-0027: SP-08 result — MCP SDK 2.x mounted into FastAPI with the SDK bearer hook and Host/Origin validation
 
-> Last updated: 2026-10-30 — P0.17 · Status: Accepted · Spike SP-08 ([spikes](../../reference/spikes.md)); builds on [ADR-0018](0018-mcp-auth-bearer-then-oauth.md)
+> Last updated: 2026-10-31 — P3.01 · Status: Accepted · Spike SP-08 ([spikes](../../reference/spikes.md)); builds on [ADR-0018](0018-mcp-auth-bearer-then-oauth.md)
 
 ## Context
 The MCP endpoint must live inside the one FastAPI app (U-06), speak the 2026-07-28 spec while staying compatible with 2025-11-25 clients ([server](../../mcp/server.md)), never answer without authentication (S-03) and check Host/Origin against DNS rebinding. SP-08 asked whether the Python SDK `mcp` 2.x does this as shipped: FastAPI mount, a bearer validation hook for MIA's own panel-issued tokens before the P10 OAuth server exists, host validation, and real local clients. Success criterion: the clients connect and call tools. Fallback: our own ASGI bearer middleware.
@@ -30,6 +30,9 @@ Local clients against the prototype on `127.0.0.1` with a bearer header (2026-10
 - Bearer tokens (P3) go through the SDK `TokenVerifier` hook with `AuthSettings(resource_server_url=None)`; the verifier looks up hashed panel tokens and returns their token ID and scopes. P10 sets `resource_server_url` and the authorization server on the same hook (ADR-0018).
 - Host/Origin validation is always on with explicit settings: loopback hosts plus the configured public host (`https://` origin only, S-09).
 - No own ASGI bearer middleware (the spike fallback is not needed).
+
+## Amendment (P3.01)
+`mia.app.create_app` routes the exact path `/mcp` to the MCP app (`Route("/mcp", endpoint=<MCP app>)`) instead of `app.mount("/", …)`. The behaviour is the same (no `/mcp/mcp`, no `307`, bearer middleware only on `/mcp`), but a root mount also caught every route added after it and turned unknown paths into the MCP app's 404; with the exact route they stay FastAPI's. `backend/tests/unit/test_mcp_mount.py` keeps it.
 
 ## Alternatives
 - **Own ASGI bearer middleware** (fallback): not needed; it would duplicate the SDK's 401 and `WWW-Authenticate` handling that P10 extends.

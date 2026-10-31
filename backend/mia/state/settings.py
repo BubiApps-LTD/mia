@@ -1,12 +1,14 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""Lake maintenance settings in the ``settings`` table of ``state.sqlite`` (P1.15).
+"""Settings in the ``settings`` table of ``state.sqlite`` (P1.15).
 
 - ``lake.compaction`` (bool, default ``true``): the daily lake maintenance merges the files of closed
   months into one file per month (V-08: compaction is on by default).
 - ``retention.deep_mode_months`` (int >= 1, default 25): deep mode Firebase events older than this many
   months are deleted, whole months only, and every deletion is logged (V-01 retention exception). The
   panel's retention setting (P2.09) writes this key.
+- ``server.public_url`` (``https://host[:port]``, default absent): the address remote agents use; the MCP
+  Host/Origin validation admits it (P3.01, S-09).
 
 Values are JSON text; an absent key means the default.
 """
@@ -14,8 +16,9 @@ Values are JSON text; an absent key means the default.
 import json
 from datetime import UTC, datetime
 from typing import Any, Final
+from urllib.parse import urlsplit
 
-from sqlalchemy import Engine, select
+from sqlalchemy import Engine, delete, select
 from sqlalchemy.dialects.sqlite import insert
 
 from mia.state.schema import settings
@@ -66,3 +69,49 @@ def deep_mode_retention_months(engine: Engine) -> int:
 
 def set_deep_mode_retention_months(engine: Engine, months: int) -> None:
     set_setting(engine, DEEP_MODE_RETENTION_KEY, _months(months))
+
+
+# The public URL (panel Settings, docs/architecture/overview.md): the address a remote agent reaches MIA at.
+# The MCP Host/Origin validation admits its host next to the loopback hosts (P3.01). Remote access is HTTPS
+# only (S-09), so an http:// value is refused. Absent means local use only.
+PUBLIC_URL_KEY: Final = "server.public_url"
+
+
+def normalize_public_url(value: str) -> str:
+    """Return ``https://host[:port]`` for a valid public URL, else raise ``SettingError``.
+
+    Only the origin is kept: no user info, query, fragment or path other than ``/`` (MIA serves ``/mcp`` and
+    the panel at the root of its address). The host is lowercased; port 443 is dropped.
+    """
+    if not isinstance(value, str):
+        raise SettingError(f"{PUBLIC_URL_KEY} must be a string, got {type(value).__name__}")
+    try:
+        parts = urlsplit(value.strip())
+        port = parts.port
+    except ValueError as exc:
+        raise SettingError(f"{PUBLIC_URL_KEY} is not a valid URL: {exc}") from None
+    if parts.scheme.lower() != "https":
+        raise SettingError(f"{PUBLIC_URL_KEY} must use https:// (S-09: remote access is HTTPS only)")
+    host = parts.hostname
+    if not host:
+        raise SettingError(f"{PUBLIC_URL_KEY} has no host")
+    if parts.username is not None or parts.password is not None:
+        raise SettingError(f"{PUBLIC_URL_KEY} must not carry user info")
+    if parts.query or parts.fragment or parts.path not in ("", "/"):
+        raise SettingError(f"{PUBLIC_URL_KEY} must be an origin only (no path, query or fragment)")
+    name = f"[{host}]" if ":" in host else host
+    return f"https://{name}" if port in (None, 443) else f"https://{name}:{port}"
+
+
+def public_url(engine: Engine) -> str | None:
+    value = get_setting(engine, PUBLIC_URL_KEY)
+    return None if value is None else normalize_public_url(value)
+
+
+def set_public_url(engine: Engine, value: str | None) -> None:
+    """Store the normalized public URL, or clear it (``None``: local use only)."""
+    if value is None:
+        with engine.begin() as conn:
+            conn.execute(delete(settings).where(settings.c.key == PUBLIC_URL_KEY))
+        return
+    set_setting(engine, PUBLIC_URL_KEY, normalize_public_url(value))
