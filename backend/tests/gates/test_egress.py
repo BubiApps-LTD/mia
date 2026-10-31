@@ -56,6 +56,8 @@ NETWORK_MODULES = frozenset(
 # (oauth: CIMD fetcher) add their entries.
 NETWORK_PATHS: dict[str, str] = {
     "mia.connectors.base": "connector HTTP client: egress_domains allowlist (U-05) + SSRF policy (S-11)",
+    # P1.09: a local child process, not a connection; the worker's external access is off and locked (T-01).
+    "mia.supervisor": "starts the local query worker (python -m mia.warehouse.worker), scrubbed environment",
 }
 
 

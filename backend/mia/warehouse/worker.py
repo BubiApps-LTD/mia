@@ -1,0 +1,184 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+
+"""The query worker process (T-01, ADR-0022, ADR-0025): agent SQL runs here, never in the writer.
+
+The worker opens a **published generation** ``READ_ONLY`` as its own DuckDB instance with its own limits
+and the locked security settings, in the order SP-01 verified on DuckDB 2.0.0:
+
+1. connect ``READ_ONLY`` with ``memory_limit``, ``threads``, ``max_execution_time``, ``temp_directory``
+   and the three extension flags off;
+2. ``SET max_temp_directory_size`` (the connect-config value is not enforced),
+   ``SET allowed_directories = [lake root]`` (refused before the database starts),
+   ``SET enable_external_access = false``, ``SET lock_configuration = true``.
+
+DuckDB adds ``temp_directory`` to ``allowed_directories`` by itself, so the spill folder is private to the
+worker and never under the lake root (it is refused there).
+
+``python -m mia.warehouse.worker`` runs the worker as a separate process under
+``mia.supervisor.QueryWorkerSupervisor``. Protocol: one JSON object per line on stdin and stdout. The
+worker first prints ``{"event": "ready"}``; requests are ``{"op": "open", "generation": <path>}`` and
+``{"op": "query", "id": <id>, "sql": <text>, "max_rows": <n>}``. A query error (also out of memory or the
+``max_execution_time`` interrupt) is answered with ``{"event": "error"}`` and the worker keeps serving; if
+the process itself dies (cgroup OOM killer), the supervisor restarts it and the writer never notices.
+
+The worker runs what it is given: the single-statement pre-check, the allowlist and the project scope of
+the query sandbox (P3.04, ``mia.mcp.sandbox``) sit in front of it. The locked settings are the last line.
+"""
+
+import argparse
+import json
+import os
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Final
+
+import duckdb
+
+MAX_EXECUTION_TIME_MS: Final = 120_000
+"""Instance-wide ceiling of a query (docs/mcp/sandbox.md); shorter timeouts are the caller's."""
+
+
+@dataclass(frozen=True)
+class WorkerLimits:
+    memory_limit: str = "512MB"
+    threads: int = 2
+    max_execution_time_ms: int = MAX_EXECUTION_TIME_MS
+    max_temp_directory_size: str = "4GB"
+
+    def args(self) -> list[str]:
+        return [
+            "--memory-limit", self.memory_limit, "--threads", str(self.threads),
+            "--max-execution-time-ms", str(self.max_execution_time_ms),
+            "--max-temp-directory-size", self.max_temp_directory_size,
+        ]  # fmt: skip
+
+
+def _memory_bytes() -> int:
+    """Physical memory, capped by the container's cgroup v2 limit when one is set."""
+    total = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
+    try:
+        raw = Path("/sys/fs/cgroup/memory.max").read_text(encoding="ascii").strip()
+    except OSError:
+        return total
+    return min(total, int(raw)) if raw.isdigit() else total
+
+
+def default_limits() -> WorkerLimits:
+    """The worker's share (docs/operations/performance.md): 40% of RAM and half of the cores."""
+    mib = max(256, int(_memory_bytes() * 0.4) // (1024 * 1024))
+    return WorkerLimits(memory_limit=f"{mib}MB", threads=max(1, (os.cpu_count() or 2) // 2))
+
+
+def _sql_str(value: str | Path) -> str:
+    return "'" + str(value).replace("'", "''") + "'"
+
+
+def open_generation(
+    generation: Path, lake_root: Path, temp_dir: Path, limits: WorkerLimits
+) -> duckdb.DuckDBPyConnection:
+    """Open ``generation`` READ_ONLY with ``limits`` and lock the configuration (order: ADR-0025)."""
+    lake = lake_root.resolve()
+    tmp = temp_dir.resolve()
+    if tmp == lake or lake in tmp.parents:
+        raise ValueError("the worker's spill folder must not be under the lake root")
+    con = duckdb.connect(
+        str(generation),
+        read_only=True,
+        config={
+            "memory_limit": limits.memory_limit,
+            "threads": limits.threads,
+            "max_execution_time": limits.max_execution_time_ms,
+            "temp_directory": str(tmp),
+            "autoload_known_extensions": False,
+            "autoinstall_known_extensions": False,
+            "allow_community_extensions": False,
+        },
+    )
+    try:
+        con.execute(f"SET max_temp_directory_size = {_sql_str(limits.max_temp_directory_size)}")
+        con.execute(f"SET allowed_directories = [{_sql_str(str(lake).rstrip('/') + '/')}]")
+        con.execute("SET enable_external_access = false")
+        con.execute("SET lock_configuration = true")
+    except BaseException:
+        con.close()
+        raise
+    return con
+
+
+# --- the worker process --------------------------------------------------------------------------------
+
+
+def _emit(out: dict[str, Any]) -> None:
+    sys.stdout.write(json.dumps(out, default=str) + "\n")
+    sys.stdout.flush()
+
+
+def _error(exc: BaseException, **extra: Any) -> dict[str, Any]:
+    return {"event": "error", "error": type(exc).__name__, "message": str(exc)[:500], **extra}
+
+
+def serve(lake_root: Path, temp_dir: Path, limits: WorkerLimits) -> int:
+    con: duckdb.DuckDBPyConnection | None = None
+    generation: str | None = None
+    _emit({"event": "ready", "pid": os.getpid()})
+    for line in sys.stdin:
+        if not line.strip():
+            continue
+        try:
+            request = json.loads(line)
+        except json.JSONDecodeError as exc:
+            _emit(_error(exc))
+            continue
+        op = request.get("op")
+        if op == "open":
+            if con is not None:
+                con.close()
+                con, generation = None, None
+            try:
+                con = open_generation(Path(request["generation"]), lake_root, temp_dir, limits)
+            except (duckdb.Error, OSError, ValueError) as exc:
+                _emit({**_error(exc), "event": "open_failed"})
+                continue
+            generation = str(request["generation"])
+            _emit({"event": "opened", "generation": generation})
+        elif op == "query":
+            qid = request.get("id")
+            if con is None:
+                _emit({"event": "error", "id": qid, "error": "NoGeneration", "message": "no generation open"})
+                continue
+            try:
+                cur = con.execute(str(request["sql"]))
+                columns = [d[0] for d in cur.description or ()]
+                max_rows = int(request.get("max_rows", 10_000))
+                rows = cur.fetchmany(max_rows + 1)
+                _emit({
+                    "event": "result", "id": qid, "generation": generation, "columns": columns,
+                    "rows": [list(r) for r in rows[:max_rows]], "truncated": len(rows) > max_rows,
+                })  # fmt: skip
+            except duckdb.Error as exc:
+                _emit(_error(exc, id=qid))
+        else:
+            _emit({"event": "error", "error": "UnknownOp", "message": f"unknown op {op!r}"})
+    if con is not None:
+        con.close()
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="python -m mia.warehouse.worker")
+    ap.add_argument("--lake", required=True, type=Path)
+    ap.add_argument("--tmp", required=True, type=Path)
+    ap.add_argument("--memory-limit", default=WorkerLimits.memory_limit)
+    ap.add_argument("--threads", type=int, default=WorkerLimits.threads)
+    ap.add_argument("--max-execution-time-ms", type=int, default=MAX_EXECUTION_TIME_MS)
+    ap.add_argument("--max-temp-directory-size", default=WorkerLimits.max_temp_directory_size)
+    args = ap.parse_args(argv)
+    limits = WorkerLimits(
+        args.memory_limit, args.threads, args.max_execution_time_ms, args.max_temp_directory_size
+    )
+    return serve(args.lake, args.tmp, limits)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

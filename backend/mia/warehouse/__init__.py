@@ -6,7 +6,8 @@
 of changed partitions, P1.06), ``raw`` creates the ``raw`` views over the lake and rebuilds the warehouse
 from scratch, ``catalog`` loads ``warehouse/catalog`` into ``meta.datasets``/``meta.columns`` (P1.07),
 ``projects`` publishes the project model the models derive ``project_id`` from (P1.08), and ``integrity``
-is the read-only probe used by ``mia doctor`` (P1.14).
+is the read-only probe used by ``mia doctor`` (P1.14). ``generations`` publishes read-only generations of
+``mia.duckdb`` for the query worker and ``worker`` is that worker process (P1.09, T-01).
 """
 
 from mia.warehouse.builder import ALL, RunReport, WarehouseBuilder
@@ -20,6 +21,7 @@ from mia.warehouse.catalog import (
     publish_catalog,
     undocumented,
 )
+from mia.warehouse.generations import GenerationPublisher
 from mia.warehouse.graph import GraphError, Model, ModelGraph, build_graph, load_models, parse_model
 from mia.warehouse.integrity import Inspection, WarehouseState, inspect_warehouse
 from mia.warehouse.projects import publish_projects
@@ -31,6 +33,7 @@ __all__ = [
     "CatalogColumn",
     "CatalogError",
     "Dataset",
+    "GenerationPublisher",
     "GraphError",
     "Inspection",
     "Model",

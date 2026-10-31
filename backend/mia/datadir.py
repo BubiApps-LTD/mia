@@ -14,7 +14,7 @@ from typing import Final
 from mia.state import head_revision, open_state, state_path
 from mia.vault import LoadedMasterKey, load_master_key
 
-LAYOUT: Final = ("lake", "repos", "exports", "backups", "logs")
+LAYOUT: Final = ("lake", "published", "tmp", "repos", "exports", "backups", "logs")
 WAREHOUSE_FILE: Final = "mia.duckdb"
 FOLDER_MODE: Final = 0o700
 

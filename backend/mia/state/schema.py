@@ -6,7 +6,18 @@ Revisions under ``backend/migrations/versions`` create these tables with their o
 is what the code queries. ``tests/unit/test_state.py`` fails when the two drift apart.
 """
 
-from sqlalchemy import Column, ForeignKey, Index, Integer, LargeBinary, MetaData, Table, Text, text
+from sqlalchemy import (
+    CheckConstraint,
+    Column,
+    ForeignKey,
+    Index,
+    Integer,
+    LargeBinary,
+    MetaData,
+    Table,
+    Text,
+    text,
+)
 
 metadata = MetaData()
 
@@ -127,4 +138,27 @@ project_bindings = Table(
         unique=True,
         sqlite_where=text("selector_type = 'campaign'"),
     ),
+)
+
+# --- published generations (revision 0004, P1.09, T-01) ------------------------------------------------
+# The writer publishes a read-only copy of mia.duckdb as published/gen-<n>.duckdb and switches the pointer
+# in one transaction; the query worker opens only the generation the pointer names (ADR-0022, ADR-0025).
+
+generations = Table(
+    "generations",
+    metadata,
+    Column("n", Integer, primary_key=True, autoincrement=False),
+    Column("file", Text, nullable=False),  # file name under <data dir>/published
+    Column("size_bytes", Integer, nullable=False),
+    Column("published_at", Text, nullable=False),  # ISO 8601 UTC
+    Column("pruned_at", Text),  # ISO 8601 UTC; set when the file is deleted
+)
+
+current_generation = Table(
+    "current_generation",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=False),
+    Column("n", Integer, ForeignKey("generations.n", ondelete="RESTRICT"), nullable=False),
+    Column("switched_at", Text, nullable=False),  # ISO 8601 UTC
+    CheckConstraint("id = 1", name="ck_current_generation_single_row"),
 )
