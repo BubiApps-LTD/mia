@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { App } from "@/app";
@@ -33,6 +33,14 @@ class FakePanel {
   apps: { platform: "ios" | "android"; name: string; bundle_id?: string; package_name?: string }[] =
     [];
   csrfMissing: string[] = [];
+  connections: {
+    connection_id: string;
+    display_name: string;
+    level: "project";
+    owner_project_id: string;
+    status: string;
+    credential_set: boolean;
+  }[] = [];
 
   project() {
     return {
@@ -132,6 +140,48 @@ class FakePanel {
         expect(body).toEqual({ name: "Snap Notes", aliases: ["notes", "snap"] });
         this.projectId = "p-abc";
         return json(this.setup(), 201);
+      case "GET /api/sources":
+        return json([
+          {
+            source: "example_revenue",
+            display_name: "Example Revenue",
+            category: "revenue",
+            connection_level: "project",
+            auth_type: "api_key",
+            notice: null,
+            guide: [{ text: "Create a secret key.", url: "https://console.example.com/keys" }],
+            guides: ["https://docs.example.com/keys"],
+            credential_fields: [
+              {
+                name: "key",
+                title: "Secret key",
+                description: null,
+                required: true,
+                multiline: false,
+                secret: true,
+                options: null,
+              },
+            ],
+            connections: this.connections,
+          },
+        ]);
+      case "POST /api/sources/example_revenue/connections":
+        expect(body).toEqual({
+          display_name: "Example Revenue",
+          values: { key: "sk_test_1" },
+          project_id: "p-abc",
+        });
+        this.connections.push({
+          connection_id: "conn-rev",
+          display_name: "Example Revenue",
+          level: "project",
+          owner_project_id: "p-abc",
+          status: "untested",
+          credential_set: true,
+        });
+        return json({ connection: { connection_id: "conn-rev" } }, 201);
+      case "POST /api/connections/conn-rev/test":
+        return json({ ok: true, message: "Reached 1 project.", error: null, status: "active" });
       case "GET /api/projects/p-abc":
         return json(this.project());
       case "POST /api/projects/p-abc/apps":
@@ -340,15 +390,23 @@ describe("setup wizard", () => {
     click("Continue");
 
     await step("Sources");
-    const categories = screen.getAllByRole("listitem").map((item) => item.textContent);
-    expect(categories.filter((text) => text.includes(":")).map((t) => t.split(":")[0])).toEqual([
-      "Revenue",
-      "Store",
-      "Ads",
-      "Analytics",
-      "Ad revenue",
-      "MMP",
-    ]);
+    // the same source cards as the project's Sources tab, in category order
+    const categories = await screen.findByRole("list", { name: "Source categories" });
+    expect(
+      within(categories)
+        .getAllByRole("heading", { level: 2 })
+        .map((h) => h.textContent),
+    ).toEqual(["Revenue", "Store", "Ads", "Analytics", "Ad revenue", "MMP"]);
+    expect(within(categories).getAllByText("No connector in this build yet.")).toHaveLength(5);
+    const card = screen.getByRole("article", { name: "Example Revenue" });
+    expect(within(card).getByRole("link", { name: /Open the console/ })).toHaveAttribute(
+      "href",
+      "https://console.example.com/keys",
+    );
+    type("Secret key", "sk_test_1");
+    click("Save the connection");
+    fireEvent.click(await screen.findByRole("button", { name: "Test the connection" }));
+    expect(await screen.findByText(/Connection works\. Reached 1 project\./)).toBeInTheDocument();
     click("Continue");
 
     await step("GitHub");

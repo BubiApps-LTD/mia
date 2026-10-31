@@ -13,7 +13,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict
 
 from mia import __version__
-from mia.panel_api import auth, connections, projects, setup
+from mia.panel_api import auth, connections, projects, setup, sources
 
 __all__ = ["API_PREFIX", "SystemInfo", "router", "validation_error"]
 
@@ -46,6 +46,8 @@ router.include_router(setup.router)
 router.include_router(projects.router)
 # P2.05: the Connections page (credentials replace-only, streams, backfill progress, errors).
 router.include_router(connections.router)
+# P2.06: source cards (guide, generated credential form, test, discovery).
+router.include_router(sources.router)
 
 
 async def validation_error(request: Request, exc: Exception) -> JSONResponse:

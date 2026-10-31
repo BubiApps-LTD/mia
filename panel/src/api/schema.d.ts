@@ -265,6 +265,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/connections/{connection_id}/discover": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Discover Connection
+         * @description What the credential sees, each part with the project it is bound to (if any).
+         */
+        post: operations["discoverConnection"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/connections/{connection_id}/streams/{stream}": {
         parameters: {
             query?: never;
@@ -283,6 +303,26 @@ export interface paths {
          * @description Switch a stream on or off, or change its schedule (never shorter than the declared interval).
          */
         patch: operations["updateConnectionStream"];
+        trace?: never;
+    };
+    "/api/connections/{connection_id}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Test Connection
+         * @description Prove the saved credential with the connector's smallest call; a failure says why and where to fix.
+         */
+        post: operations["testConnection"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/projects": {
@@ -517,6 +557,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sources": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Source Cards
+         * @description One card per shipped connector in category order; ``project_id`` limits project-level connections.
+         */
+        get: operations["listSourceCards"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sources/{source}/connections": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create Source Connection
+         * @description A new connection with its credential; test and discovery follow on the card.
+         */
+        post: operations["createSourceConnection"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/system": {
         parameters: {
             query?: never;
@@ -660,6 +740,36 @@ export interface components {
             /** Source */
             source: string;
         };
+        /**
+         * CardConnection
+         * @description An existing connection of the source the card can reuse; never a credential (U-08).
+         */
+        CardConnection: {
+            /** Connection Id */
+            connection_id: string;
+            /** Credential Set */
+            credential_set: boolean;
+            /** Display Name */
+            display_name: string;
+            /**
+             * Level
+             * @enum {string}
+             */
+            level: "account" | "project";
+            /** Owner Project Id */
+            owner_project_id: string | null;
+            /** Status */
+            status: string;
+        };
+        /** CardError */
+        CardError: {
+            /** Fix Url */
+            fix_url: string | null;
+            /** Kind */
+            kind: string;
+            /** Reason */
+            reason: string;
+        };
         /** ConnectionBindingInfo */
         ConnectionBindingInfo: {
             /**
@@ -752,6 +862,16 @@ export interface components {
             /** Streams Total */
             streams_total: number;
         };
+        /** ConnectionTestResult */
+        ConnectionTestResult: {
+            error: components["schemas"]["CardError"] | null;
+            /** Message */
+            message: string | null;
+            /** Ok */
+            ok: boolean;
+            /** Status */
+            status: string;
+        };
         /**
          * CredentialField
          * @description One field of the credential form, from the connector's ``credential_schema``.
@@ -763,8 +883,12 @@ export interface components {
             multiline: boolean;
             /** Name */
             name: string;
+            /** Options */
+            options: string[] | null;
             /** Required */
             required: boolean;
+            /** Secret */
+            secret: boolean;
             /** Title */
             title: string;
         };
@@ -784,6 +908,27 @@ export interface components {
              * @enum {string}
              */
             status: "idle" | "running" | "done" | "failed";
+        };
+        /** DiscoveredPartInfo */
+        DiscoveredPartInfo: {
+            /** Label */
+            label: string;
+            /** Project Id */
+            project_id: string | null;
+            /** Project Name */
+            project_name: string | null;
+            /** Selector Type */
+            selector_type: string;
+            /** Selector Value */
+            selector_value: string;
+        };
+        /** DiscoveryResult */
+        DiscoveryResult: {
+            error: components["schemas"]["CardError"] | null;
+            /** Ok */
+            ok: boolean;
+            /** Parts */
+            parts: components["schemas"]["DiscoveredPartInfo"][];
         };
         /** ErrorInfo */
         ErrorInfo: {
@@ -806,6 +951,13 @@ export interface components {
             aliases?: string[];
             /** Name */
             name: string;
+        };
+        /** GuideStepInfo */
+        GuideStepInfo: {
+            /** Text */
+            text: string;
+            /** Url */
+            url: string | null;
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -932,6 +1084,49 @@ export interface components {
             mode: ("demo" | "connect") | null;
             /** Project Id */
             project_id: string | null;
+        };
+        /** SourceCard */
+        SourceCard: {
+            /**
+             * Auth Type
+             * @enum {string}
+             */
+            auth_type: "oauth2_user" | "service_account" | "api_key" | "jwt_es256";
+            /**
+             * Category
+             * @enum {string}
+             */
+            category: "revenue" | "store" | "ads" | "analytics" | "ad_revenue" | "mmp";
+            /**
+             * Connection Level
+             * @enum {string}
+             */
+            connection_level: "account" | "project";
+            /** Connections */
+            connections: components["schemas"]["CardConnection"][];
+            /** Credential Fields */
+            credential_fields: components["schemas"]["CredentialField"][];
+            /** Display Name */
+            display_name: string;
+            /** Guide */
+            guide: components["schemas"]["GuideStepInfo"][];
+            /** Guides */
+            guides: string[];
+            /** Notice */
+            notice: string | null;
+            /** Source */
+            source: string;
+        };
+        /** SourceConnect */
+        SourceConnect: {
+            /** Display Name */
+            display_name: string;
+            /** Project Id */
+            project_id?: string | null;
+            /** Values */
+            values: {
+                [key: string]: string;
+            };
         };
         /** StreamInfo */
         StreamInfo: {
@@ -1386,6 +1581,37 @@ export interface operations {
             };
         };
     };
+    discoverConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                connection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiscoveryResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     updateConnectionStream: {
         parameters: {
             query?: never;
@@ -1409,6 +1635,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ConnectionDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    testConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                connection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectionTestResult"];
                 };
             };
             /** @description Validation Error */
@@ -1831,6 +2088,72 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SetupState"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    listSourceCards: {
+        parameters: {
+            query?: {
+                project_id?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SourceCard"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    createSourceConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SourceConnect"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectionDetail"];
                 };
             };
             /** @description Validation Error */

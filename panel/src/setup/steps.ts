@@ -20,16 +20,6 @@ export type StepNumber = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
 /** Steps 5-7 build the first project; in demo mode the demo data brings its own projects and sources. */
 export const PROJECT_STEPS: readonly StepNumber[] = [5, 6, 7];
 
-/** Source categories in the order the wizard asks for them. */
-export const SOURCE_CATEGORIES = [
-  "Revenue",
-  "Store",
-  "Ads",
-  "Analytics",
-  "Ad revenue",
-  "MMP",
-] as const;
-
 /** Where the wizard resumes after a reload, from what the server knows. */
 export function resumeStep(auth: AuthStatus, setup: SetupState | null): StepNumber {
   if (auth.setup_required || setup === null) return 1;

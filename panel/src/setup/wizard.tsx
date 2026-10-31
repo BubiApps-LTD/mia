@@ -17,7 +17,8 @@ import { splitList } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { AppsEditor } from "@/projects/apps-editor";
-import { PROJECT_STEPS, SOURCE_CATEGORIES, STEPS, type StepNumber } from "@/setup/steps";
+import { PROJECT_STEPS, STEPS, type StepNumber } from "@/setup/steps";
+import { SourceCards } from "@/sources/source-cards";
 
 const PASSWORD_MIN = 12;
 const KEY_FILE_NAME = "mia_master_key";
@@ -493,21 +494,19 @@ function FirstProjectApps({ projectId, onNext }: { projectId: string; onNext: ()
 
 // --- 6. sources ----------------------------------------------------------------------------------------------
 
-function SourcesStep({ onNext }: { onNext: () => void }) {
+function SourcesStep({ projectId, onNext }: { projectId: string | null; onNext: () => void }) {
   return (
     <>
       <p>
         Connect the project&apos;s sources in this order. A project-level source takes a key; an
-        account-level source is connected once and the part that belongs to this project is marked.
+        account-level source is connected once (or an existing connection is chosen) and the part
+        that belongs to this project is marked.
       </p>
-      <ol className="list-decimal space-y-1 pl-5">
-        {SOURCE_CATEGORIES.map((category) => (
-          <li key={category}>
-            {category}:{" "}
-            <span className="text-muted-foreground">no connector in this build yet</span>
-          </li>
-        ))}
-      </ol>
+      {projectId === null ? (
+        <ErrorText>Create the first project before its sources.</ErrorText>
+      ) : (
+        <SourceCards projectId={projectId} />
+      )}
       <p className="text-sm text-muted-foreground">
         You can add sources at any time on the project&apos;s Sources tab.
       </p>
@@ -715,6 +714,7 @@ export function SetupWizard({
   } else if (step === 6) {
     body = (
       <SourcesStep
+        projectId={setup.project_id}
         onNext={() => {
           setStep(7);
         }}

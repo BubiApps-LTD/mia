@@ -13,6 +13,7 @@ import { splitList } from "@/lib/utils";
 import { AppsEditor } from "@/projects/apps-editor";
 import { useProjectUpdate } from "@/projects/shared";
 import { SourcesEditor } from "@/projects/sources-editor";
+import { SourceCards } from "@/sources/source-cards";
 
 const TABS = ["Apps", "Sources", "Repos"] as const;
 type Tab = (typeof TABS)[number];
@@ -97,7 +98,15 @@ function ProjectView({ detail }: { detail: ProjectDetail }) {
           className="pt-4"
         >
           {tab === "Apps" ? <AppsEditor detail={detail} /> : null}
-          {tab === "Sources" ? <SourcesEditor detail={detail} /> : null}
+          {tab === "Sources" ? (
+            <div className="space-y-8">
+              <SourcesEditor detail={detail} />
+              <section className="space-y-3" aria-label="Connect a source">
+                <p className="font-medium">Connect a source</p>
+                <SourceCards projectId={detail.project.project_id} />
+              </section>
+            </div>
+          ) : null}
           {tab === "Repos" ? (
             <p className="text-muted-foreground">
               Repositories are connected through the GitHub integration, which is not available yet.

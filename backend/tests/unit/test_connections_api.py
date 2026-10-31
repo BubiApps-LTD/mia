@@ -107,7 +107,15 @@ def test_detail_shows_bindings_form_and_declared_streams(client: TestClient) -> 
     detail = client.get("/api/connections/conn-ex").json()
     assert detail["connector_available"] is True
     assert detail["credential_fields"] == [
-        {"name": "token", "title": "API token", "description": None, "required": True, "multiline": False}
+        {
+            "name": "token",
+            "title": "API token",
+            "description": None,
+            "required": True,
+            "multiline": False,
+            "secret": True,
+            "options": None,
+        }
     ]
     assert {(b["project_name"], b["selector_type"], b["selector_value"]) for b in detail["bindings"]} == {
         ("Snap Notes", "ad_account", "act_1"),

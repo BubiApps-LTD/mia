@@ -26,9 +26,11 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Request, status
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import Engine
 
+from mia.connectors.base.card import CardConnector
 from mia.connectors.base.spec import ConnectorSpec, StreamSpec
 from mia.connectors.registry import CONNECTORS
 from mia.panel_api.auth import require_session
+from mia.panel_api.forms import CredentialField, credential_fields, validate_credential
 from mia.state import SqliteRecordStore
 from mia.state.connections import ConnectionStreamStore, StreamSetting, credential_record_id
 from mia.state.projects import (
@@ -40,7 +42,15 @@ from mia.state.projects import (
 )
 from mia.vault import Secret, Vault
 
-__all__ = ["router"]
+__all__ = [
+    "CredentialField",
+    "connection_detail",
+    "connector_specs",
+    "router",
+    "source_connectors",
+    "state_engine",
+    "vault_of",
+]
 
 _EVERY = re.compile(r"^([1-9][0-9]{0,4})(m|h|d)$")
 _UNITS = {"m": 60, "h": 3600, "d": 86400}
@@ -85,16 +95,6 @@ class ConnectionBindingInfo(_Body):
     selector_type: str
     selector_value: str
     method: Literal["auto", "manual"]
-
-
-class CredentialField(_Body):
-    """One field of the credential form, from the connector's ``credential_schema``."""
-
-    name: str
-    title: str
-    description: str | None
-    required: bool
-    multiline: bool
 
 
 class BackfillInfo(_Body):
@@ -153,30 +153,39 @@ class StreamUpdate(_Body):
 # --- helpers ---------------------------------------------------------------------------------------------
 
 
-def _engine(request: Request) -> Engine:
+def state_engine(request: Request) -> Engine:
     engine = getattr(request.app.state, "state_engine", None)
     if not isinstance(engine, Engine):
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "the panel is starting")
     return engine
 
 
-def _vault(request: Request) -> Vault:
+def vault_of(request: Request) -> Vault:
     loaded = getattr(request.app.state, "master_key", None)
     if loaded is None:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "the panel is starting")
-    return Vault(loaded.key, SqliteRecordStore(_engine(request)))
+    return Vault(loaded.key, SqliteRecordStore(state_engine(request)))
 
 
-def _specs(request: Request) -> Mapping[str, ConnectorSpec]:
+def connector_specs(request: Request) -> Mapping[str, ConnectorSpec]:
+    """The declared connectors: ``app.state.connector_specs``, else the specs of ``source_connectors``."""
     configured = getattr(request.app.state, "connector_specs", None)
     if configured is not None:
         return dict(configured)
-    specs: dict[str, ConnectorSpec] = {}
+    return {connector_id: c.spec for connector_id, c in source_connectors(request).items()}
+
+
+def source_connectors(request: Request) -> Mapping[str, CardConnector]:
+    """The connectors the source cards offer: ``app.state.source_connectors`` (tests), else shipped ones."""
+    configured = getattr(request.app.state, "source_connectors", None)
+    if configured is not None:
+        return dict(configured)
+    found: dict[str, CardConnector] = {}
     for factory in CONNECTORS:
-        spec = getattr(factory(), "spec", None)
-        if isinstance(spec, ConnectorSpec):
-            specs[spec.id] = spec
-    return specs
+        connector = factory()
+        if isinstance(connector, CardConnector) and isinstance(connector.spec, ConnectorSpec):
+            found[connector.spec.id] = connector
+    return found
 
 
 def _iso(moment: datetime | None) -> str | None:
@@ -241,28 +250,6 @@ def _summary(
     )
 
 
-def _fields(spec: ConnectorSpec | None) -> list[CredentialField]:
-    if spec is None:
-        return []
-    schema = spec.auth.credential_schema
-    properties = schema.get("properties") or {}
-    required = set(schema.get("required") or ())
-    fields = []
-    for name, prop in properties.items():
-        prop = prop if isinstance(prop, Mapping) else {}
-        description = prop.get("description")
-        fields.append(
-            CredentialField(
-                name=str(name),
-                title=str(prop.get("title") or name),
-                description=str(description) if description else None,
-                required=name in required,
-                multiline=prop.get("format") == "textarea" or bool(prop.get("multiline")),
-            )
-        )
-    return fields
-
-
 def _stream(
     s: StreamSpec, setting: StreamSetting, last: datetime | None, backfill: BackfillInfo
 ) -> StreamInfo:
@@ -281,11 +268,11 @@ def _stream(
     )
 
 
-def _detail(request: Request, connection_id: str) -> ConnectionDetail:
-    engine = _engine(request)
+def connection_detail(request: Request, connection_id: str) -> ConnectionDetail:
+    engine = state_engine(request)
     snapshot = ProjectStore(engine).snapshot()
     c = _connection(snapshot, connection_id)
-    spec = _specs(request).get(c.source)
+    spec = connector_specs(request).get(c.source)
     streams_store = ConnectionStreamStore(engine)
     settings = streams_store.settings(connection_id)
     activity = streams_store.activity(connection_id)
@@ -303,9 +290,9 @@ def _detail(request: Request, connection_id: str) -> ConnectionDetail:
             _stream(s, settings.get(s.name, StreamSetting()), activity.last_success.get(s.name), backfill)
         )
     return ConnectionDetail(
-        connection=_summary(c, snapshot, _vault(request), spec, settings),
+        connection=_summary(c, snapshot, vault_of(request), spec, settings),
         connector_available=spec is not None,
-        credential_fields=_fields(spec),
+        credential_fields=credential_fields(spec),
         bindings=[
             ConnectionBindingInfo(
                 project_id=b.project_id,
@@ -342,10 +329,10 @@ ConnectionId = Annotated[str, Path(min_length=1, max_length=64)]
 @router.get("", operation_id="listConnections")
 async def list_connections(request: Request) -> list[ConnectionSummary]:
     """Every connection, account-level ones first, then by name; never a credential (U-08)."""
-    engine = _engine(request)
+    engine = state_engine(request)
     snapshot = ProjectStore(engine).snapshot()
-    vault = _vault(request)
-    specs = _specs(request)
+    vault = vault_of(request)
+    specs = connector_specs(request)
     streams = ConnectionStreamStore(engine)
     ordered = sorted(
         snapshot.connections, key=lambda c: (c.level != "account", c.display_name.lower(), c.connection_id)
@@ -358,7 +345,7 @@ async def list_connections(request: Request) -> list[ConnectionSummary]:
 @router.get("/{connection_id}", operation_id="getConnection")
 async def get_connection(connection_id: ConnectionId, request: Request) -> ConnectionDetail:
     """The connection's bindings, credential form, streams and recent errors."""
-    return _detail(request, connection_id)
+    return connection_detail(request, connection_id)
 
 
 @router.put("/{connection_id}/credential", operation_id="replaceConnectionCredential")
@@ -366,28 +353,16 @@ async def replace_credential(
     connection_id: ConnectionId, body: CredentialReplace, request: Request
 ) -> ConnectionDetail:
     """Replace the saved credential; the new value is sealed in the vault and never shown again (U-08)."""
-    snapshot = ProjectStore(_engine(request)).snapshot()
+    snapshot = ProjectStore(state_engine(request)).snapshot()
     c = _connection(snapshot, connection_id)
-    spec = _specs(request).get(c.source)
+    spec = connector_specs(request).get(c.source)
     if spec is None:
         raise HTTPException(
             status.HTTP_409_CONFLICT, f"the connector for {c.source} has not shipped yet; no credential form"
         )
-    fields = {f.name: f for f in _fields(spec)}
-    unknown = sorted(set(body.values) - set(fields))
-    if unknown:
-        raise HTTPException(
-            status.HTTP_422_UNPROCESSABLE_CONTENT, f"unknown credential fields: {', '.join(unknown)}"
-        )
-    values = {k: v for k, v in body.values.items() if v.strip()}
-    missing = sorted(name for name, f in fields.items() if f.required and name not in values)
-    if missing or not values:
-        raise HTTPException(
-            status.HTTP_422_UNPROCESSABLE_CONTENT,
-            f"required credential fields are empty: {', '.join(missing) or 'all'}",
-        )
-    _vault(request).put(credential_record_id(connection_id), Secret(json.dumps(values, sort_keys=True)))
-    return _detail(request, connection_id)
+    values = validate_credential(spec, body.values)
+    vault_of(request).put(credential_record_id(connection_id), Secret(json.dumps(values, sort_keys=True)))
+    return connection_detail(request, connection_id)
 
 
 @router.patch("/{connection_id}/streams/{stream}", operation_id="updateConnectionStream")
@@ -398,9 +373,9 @@ async def update_stream(
     request: Request,
 ) -> ConnectionDetail:
     """Switch a stream on or off, or change its schedule (never shorter than the declared interval)."""
-    engine = _engine(request)
+    engine = state_engine(request)
     c = _connection(ProjectStore(engine).snapshot(), connection_id)
-    spec = _specs(request).get(c.source)
+    spec = connector_specs(request).get(c.source)
     declared = next((s for s in spec.streams if s.name == stream), None) if spec is not None else None
     if declared is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"connection {connection_id} has no stream {stream}")
@@ -422,4 +397,4 @@ async def update_stream(
         raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from None
     except ProjectModelError as exc:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from None
-    return _detail(request, connection_id)
+    return connection_detail(request, connection_id)

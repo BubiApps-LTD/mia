@@ -9,6 +9,7 @@ import {
   type ProjectDetail,
   type ProjectInfo,
   type SetupState,
+  type SourceCard,
   setCsrfToken,
 } from "@/api/client";
 import { errorMessage, useApi } from "@/api/context";
@@ -17,6 +18,7 @@ export const AUTH_QUERY_KEY = ["auth-status"] as const;
 export const SETUP_QUERY_KEY = ["setup"] as const;
 export const PROJECTS_QUERY_KEY = ["projects"] as const;
 export const CONNECTIONS_QUERY_KEY = ["connections"] as const;
+export const SOURCES_QUERY_KEY = ["sources"] as const;
 
 export function connectionQueryKey(connectionId: string) {
   return ["connections", connectionId] as const;
@@ -112,6 +114,22 @@ export function useConnection(connectionId: string) {
       });
       if (data === undefined)
         throw new Error(errorMessage(error, "The connection is not available."));
+      return data;
+    },
+  });
+}
+
+/** The source cards of the shipped connectors in category order; project-level connections of `projectId`. */
+export function useSourceCards(projectId: string) {
+  const client = useApi();
+  return useQuery({
+    queryKey: [...SOURCES_QUERY_KEY, projectId] as const,
+    queryFn: async (): Promise<SourceCard[]> => {
+      const { data, error } = await client.GET("/api/sources", {
+        params: { query: { project_id: projectId } },
+      });
+      if (data === undefined)
+        throw new Error(errorMessage(error, "The source cards are not available."));
       return data;
     },
   });

@@ -1,6 +1,6 @@
 # Panel
 
-> Last updated: 2026-10-31 — P2.05 · Source: blueprint §14.1, §14.2, §14.3 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P2.06 · Source: blueprint §14.1, §14.2, §14.3 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Principles
 
@@ -10,7 +10,7 @@
 
 ## Panel API and client
 
-- **Endpoints** live in `backend/mia/panel_api/` under `/api` (P2.01: `GET /api/system` → product name and version; P2.02: `/api/auth/*`, see [Authentication](#authentication); P2.03: `/api/setup/*`; P2.04: `/api/projects/*`, see [Projects](#projects); P2.05: `/api/connections/*`, see [Connections](#connections)). A rejected request body is a 422 that names the field and the problem but never echoes the input (U-08). Unknown `/api/*` paths are JSON 404s, never the SPA.
+- **Endpoints** live in `backend/mia/panel_api/` under `/api` (P2.01: `GET /api/system` → product name and version; P2.02: `/api/auth/*`, see [Authentication](#authentication); P2.03: `/api/setup/*`; P2.04: `/api/projects/*`, see [Projects](#projects); P2.05: `/api/connections/*`, see [Connections](#connections); P2.06: `/api/sources/*` and the connection test and discovery, see [Source cards](#source-cards)). A rejected request body is a 422 that names the field and the problem but never echoes the input (U-08). Unknown `/api/*` paths are JSON 404s, never the SPA.
 - **No runtime API docs:** the app serves no `/openapi.json`, `/docs` or `/redoc`. The OpenAPI 3.1 document of the panel routes is written into the repo as `panel/openapi.json` (`cd backend && uv run python -m mia.panel_api.openapi ../panel/openapi.json`; `--check` fails on drift).
 - **Generated client:** `openapi-typescript` turns `openapi.json` into `panel/src/api/schema.d.ts` (`pnpm api:generate`); `src/api/client.ts` wraps it with `openapi-fetch` (same origin, `credentials: "same-origin"`). Two tests keep the chain in step: the backend test compares `openapi.json` with the code, the panel test compares `schema.d.ts` with `openapi.json`.
 - **SPA serving:** with `MIA_PANEL_DIR` (the image sets `/app/panel`) or `create_app(panel_dir=...)`, a GET of an existing build file returns it (`assets/*` cached as immutable, everything else `no-cache`), a client route (last segment without a dot) returns `index.html`, and a missing file is 404. `/api*`, `/mcp/*` and `/healthz` are never shadowed, `/mcp` stays exact (ADR-0027) and paths cannot leave the build folder. A configured folder without `index.html` stops startup.
@@ -51,7 +51,7 @@ S-06, P2.02; code in `backend/mia/panel_api/auth.py` (routes, guard) and `securi
 | `POST /api/setup/agent-token` | 8 | A `read` token for all projects with the client snippets, shown once (`no-store`) |
 | `POST /api/setup/complete` | 9 | Needs the demo data loaded or the first project; afterwards the mode, project and token routes answer 409 |
 
-In demo mode steps 5-7 are skipped (marked in the progress list): the demo world brings its projects, connections and bindings. Step 5 creates the name and aliases, then shows the same apps editor as the project's Apps tab (P2.04; a reload resumes at step 6, apps stay editable on the Apps tab); until their tasks land, step 6 lists the source categories in order (cards: P2.06; no connector ships yet) and step 7 is a skip (GitHub: P8.01); step 8's token flow moves to the MCP tab's endpoints with P2.12.
+In demo mode steps 5-7 are skipped (marked in the progress list): the demo world brings its projects, connections and bindings. Step 5 creates the name and aliases, then shows the same apps editor as the project's Apps tab (P2.04; a reload resumes at step 6, apps stay editable on the Apps tab); step 6 shows the [source cards](#source-cards) of the first project in category order (a category without a shipped connector says so) and, until its task lands, step 7 is a skip (GitHub: P8.01); step 8's token flow moves to the MCP tab's endpoints with P2.12.
 
 ## Projects
 
@@ -71,7 +71,7 @@ P2.04, J-03; code in `backend/mia/panel_api/projects.py` and `panel/src/projects
 - **Errors:** 404 unknown project, app, connection or binding; 409 conflict; 422 invalid input (bundle ID `com.example.app` form, package name Java-identifier segments, App Store ID digits).
 - **Warehouse:** the rows live in `state.sqlite` (`apps`, revision `0009`); the next warehouse run copies them into `core.apps` and `core.project_bindings` ([core tables](../data/core-tables.md)). The demo world registers its apps the same way.
 - **Project page tabs (P2.04):** **Apps** (list, remove, add form: platform, optional store connection, name, bundle ID/package name, App Store ID), **Sources** (bindings table with unbind; bind form: connection, part type, part ID), **Repos** (placeholder until the GitHub integration, P8.01). Campaigns, Actions and Data tabs arrive with P2.07/P7.01, P9 and P2.08. Tabs follow the WAI-ARIA tabs pattern (arrow keys, Home/End). Name, aliases and description are edited above the tabs.
-- Account connections are created on the source cards (P2.06) and managed on the [Connections](#connections) page (P2.05); campaign assignment is P7.01/P7.10.
+- Account connections are created on the source cards (P2.06; the Sources tab shows them below the bindings) and managed on the [Connections](#connections) page (P2.05); campaign assignment is P7.01/P7.10.
 
 ## Connections
 
@@ -88,6 +88,21 @@ P2.05; code in `backend/mia/panel_api/connections.py`, `backend/mia/state/connec
 - **Streams:** listed from the connector's `connector.yaml` ([framework](../connectors/framework.md)): on/off, effective and declared schedule, restatement window, history depth and source retention. A setting lives in `state.sqlite` → `connection_streams`; `ConnectionStreamStore.plans` drops a switched-off stream from the scheduler's plans and applies the override. An override is never shorter than the declared interval (the connector's quota plan stays the ceiling). A source whose connector has not shipped shows no streams and no credential form.
 - **Backfill progress, last success, errors:** read from the scheduler's `jobs` table, whose `source_id` is the connection ID (an account-level connection is pulled once): backfill windows done/failed/pending of total per stream, the newest finished pull, and failed jobs with their redacted error (S-01).
 - **Token expiry:** `connections.expires_at`, shown as a UTC date or "Expired on …".
+
+## Source cards
+
+P2.06, J-02; code in `backend/mia/panel_api/sources.py`, `forms.py`, `backend/mia/connectors/base/card.py` and `panel/src/sources/`; every route behind `require_session`. Wizard step 6 and the project's Sources tab show the same cards.
+
+| Endpoint | Behaviour |
+|---|---|
+| `GET /api/sources?project_id` | One card per shipped connector, grouped revenue → store → ads → analytics → ad revenue → MMP (`reference` sources and `auth.type: none` get none): level, auth type, `notice`, the guide steps (`auth.steps`, each with an optional official console link), the official guides, the credential form and the existing connections (account-level ones, plus the project-level ones of `project_id`, U-09) |
+| `POST /api/sources/{source}/connections` | A new connection (status `untested`) with its credential sealed as `connection.<id>`; a project-level source needs `project_id` (its owner, 404 unknown), an account-level one refuses it (its parts are marked after discovery). 404 for a source without a card |
+| `POST /api/connections/{id}/test` | The connector's `test_connection`: `ok` + what it reached, or a readable `error` (`kind`, `reason`, `fix_url`); a pass sets the status `active`, a rejected credential or missing permission `auth_error` (the card turns red, J-09) |
+| `POST /api/connections/{id}/discover` | The connector's `discover`: the parts the credential sees (binding type, ID, label) with the project each is bound to; "Mark for this project" posts `POST /api/projects/{id}/bindings` |
+
+- **Form from the schema:** every `credential_schema` property is a text field (`title`, `description` as hint, `required`); `enum` → a choice, `format: textarea`/`multiline` → a pasted key file, `writeOnly`/`format: password` → masked. The server applies `required`, `enum`, `pattern`, `minLength`/`maxLength` (the same check guards the Connections page's replace) and names the field, never the value.
+- **Readable errors:** missing permission (named), rejected credential and refused request link the connector's first official guide; rate limit, timeout (60 s) and unreadable answers say when to try again. The connector's own message follows as detail after redaction: every credential field is registered with the redactor before the call (S-01); `secrets:test` runs a source that echoes the credential.
+- 404 unknown connection or a source whose connector has not shipped; 409 no credential saved. Test and discovery never write the warehouse (T-01).
 
 ## Information architecture
 

@@ -238,6 +238,68 @@ def test_a_saved_connection_credential_is_never_shown_again(
     assert leaks(texts, canaries) == []
 
 
+# --- Source cards (P2.06) ----------------------------------------------------------------------------
+
+
+def test_a_source_card_credential_never_comes_back_from_test_or_discovery(
+    canaries: list[str], caplog: pytest.LogCaptureFixture, capfd: pytest.CaptureFixture[str]
+) -> None:
+    from collections.abc import Mapping
+
+    from mia.connectors.base.card import ConnectionCheck, DiscoveredPart
+    from mia.connectors.base.errors import AuthError
+    from mia.connectors.base.spec import load_spec
+    from mia.panel_api.security import CSRF_HEADER, SESSION_COOKIE, csrf_token
+
+    spec = load_spec(REPO / "backend" / "tests" / "fixtures" / "connectors" / "example" / "connector.yaml")
+
+    class EchoingSource:
+        """A careless source that repeats the credential in its answers and errors."""
+
+        def __init__(self) -> None:
+            self.spec = spec
+
+        async def test_connection(self, credential: Mapping[str, str]) -> ConnectionCheck:
+            if credential["token"] == canaries[1]:
+                return ConnectionCheck(message=f"hello {credential['token']}")
+            raise AuthError(f"token {credential['token']} rejected")
+
+        async def discover(self, credential: Mapping[str, str]) -> list[DiscoveredPart]:
+            logging.getLogger("mia.test").warning("discovering with %s", credential["token"])
+            return [DiscoveredPart("ad_account", "act_1", f"account of {credential['token']}")]
+
+    app = create_app()
+    app.state.source_connectors = {spec.id: EchoingSource()}
+    caplog.set_level(logging.DEBUG)
+    texts: list[str] = []
+    with TestClient(app) as client:
+        assert (
+            client.post("/api/auth/setup", json={"password": "a panel password for the gate"}).status_code
+            == 201
+        )
+        token = client.cookies.get(SESSION_COOKIE)
+        assert token is not None
+        headers = {CSRF_HEADER: csrf_token(token)}
+        ids = []
+        for canary in (canaries[1], canaries[2]):
+            created = client.post(
+                f"/api/sources/{spec.id}/connections",
+                json={"display_name": "Gate", "values": {"token": canary}},
+                headers=headers,
+            )
+            texts.append(created.text)
+            ids.append(created.json()["connection"]["connection_id"])
+        for connection_id in ids:
+            for action in ("test", "discover"):
+                texts.append(client.post(f"/api/connections/{connection_id}/{action}", headers=headers).text)
+        texts.append(client.get("/api/sources").text)
+        texts += [client.get(f"/api/connections/{i}").text for i in ids]
+    texts += [r.getMessage() for r in caplog.records]
+    texts += list(capfd.readouterr())
+    assert '"ok":true' in texts[2].replace(" ", "")
+    assert leaks(texts, canaries) == []
+
+
 # --- vault (P1.01) -----------------------------------------------------------------------------------
 
 

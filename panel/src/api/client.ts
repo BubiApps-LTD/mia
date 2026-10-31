@@ -54,6 +54,10 @@ export type ConnectionSummary = components["schemas"]["ConnectionSummary"];
 export type ConnectionDetail = components["schemas"]["ConnectionDetail"];
 export type StreamInfo = components["schemas"]["StreamInfo"];
 export type CredentialField = components["schemas"]["CredentialField"];
+export type SourceCard = components["schemas"]["SourceCard"];
+export type CardError = components["schemas"]["CardError"];
+export type ConnectionTestResult = components["schemas"]["ConnectionTestResult"];
+export type DiscoveredPartInfo = components["schemas"]["DiscoveredPartInfo"];
 
 let currentCsrfToken: string | null = null;
 

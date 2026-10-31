@@ -80,7 +80,7 @@ infra/scripts/gate next --check-budget
 - [x] ⛓P2.02 **P2.03 — Setup wizard.** The nine steps of [panel](docs/panel/panel.md#setup-wizard-first-launch) incl. one-time master key download and demo/connect choice.
 - [x] **P2.04 — Projects.** Create/edit with aliases, apps (from an account connection or bundle/package name), project sources and bindings, repos tab placeholder; `scn_app_registry_mapping` (J-03) basic path; wizard step 5 adds apps with the same flow.
 - [x] **P2.05 — Connections.** Account-level connections and their project assignments, hidden credentials with replace-only (U-08), streams on/off and schedule, backfill progress, last errors, token expiry.
-- [ ] **P2.06 — Source card framework.** Form generated from the connector JSON schema, step-by-step official-console guide, test, discovery, readable error with fix link (J-02); wizard step 6 shows the same cards in category order.
+- [x] **P2.06 — Source card framework.** Form generated from the connector JSON schema, step-by-step official-console guide, test, discovery, readable error with fix link (J-02); wizard step 6 shows the same cards in category order.
 - [ ] **P2.07 — Unassigned.** Unassigned campaigns, store apps and ad units with one-click assignment to a project.
 - [ ] ⛓P3.05 **P2.08 — Data page.** Catalog explorer, table preview, column dictionary, freshness, `meta.gaps`, read-only SQL console through the same sandbox as MCP.
 - [ ] **P2.09 — Settings.** Public URL (HTTPS only, S-09), backups, retention, password/TOTP/key rotation, update check (off by default), logs, about.

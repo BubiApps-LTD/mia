@@ -357,6 +357,88 @@
         "title": "BindingInfo",
         "type": "object"
       },
+      "CardConnection": {
+        "additionalProperties": false,
+        "description": "An existing connection of the source the card can reuse; never a credential (U-08).",
+        "properties": {
+          "connection_id": {
+            "title": "Connection Id",
+            "type": "string"
+          },
+          "credential_set": {
+            "title": "Credential Set",
+            "type": "boolean"
+          },
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "level": {
+            "enum": [
+              "account",
+              "project"
+            ],
+            "title": "Level",
+            "type": "string"
+          },
+          "owner_project_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Project Id"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "connection_id",
+          "display_name",
+          "level",
+          "owner_project_id",
+          "status",
+          "credential_set"
+        ],
+        "title": "CardConnection",
+        "type": "object"
+      },
+      "CardError": {
+        "additionalProperties": false,
+        "properties": {
+          "fix_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fix Url"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "reason",
+          "fix_url"
+        ],
+        "title": "CardError",
+        "type": "object"
+      },
       "ConnectionBindingInfo": {
         "additionalProperties": false,
         "properties": {
@@ -595,6 +677,48 @@
         "title": "ConnectionSummary",
         "type": "object"
       },
+      "ConnectionTestResult": {
+        "additionalProperties": false,
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CardError"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ok",
+          "message",
+          "error",
+          "status"
+        ],
+        "title": "ConnectionTestResult",
+        "type": "object"
+      },
       "CredentialField": {
         "additionalProperties": false,
         "description": "One field of the credential form, from the connector's ``credential_schema``.",
@@ -618,8 +742,26 @@
             "title": "Name",
             "type": "string"
           },
+          "options": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Options"
+          },
           "required": {
             "title": "Required",
+            "type": "boolean"
+          },
+          "secret": {
+            "title": "Secret",
             "type": "boolean"
           },
           "title": {
@@ -632,7 +774,9 @@
           "title",
           "description",
           "required",
-          "multiline"
+          "multiline",
+          "secret",
+          "options"
         ],
         "title": "CredentialField",
         "type": "object"
@@ -685,6 +829,87 @@
           "error"
         ],
         "title": "DemoState",
+        "type": "object"
+      },
+      "DiscoveredPartInfo": {
+        "additionalProperties": false,
+        "properties": {
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "project_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Id"
+          },
+          "project_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Name"
+          },
+          "selector_type": {
+            "title": "Selector Type",
+            "type": "string"
+          },
+          "selector_value": {
+            "title": "Selector Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "selector_type",
+          "selector_value",
+          "label",
+          "project_id",
+          "project_name"
+        ],
+        "title": "DiscoveredPartInfo",
+        "type": "object"
+      },
+      "DiscoveryResult": {
+        "additionalProperties": false,
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CardError"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "parts": {
+            "items": {
+              "$ref": "#/components/schemas/DiscoveredPartInfo"
+            },
+            "title": "Parts",
+            "type": "array"
+          }
+        },
+        "required": [
+          "ok",
+          "parts",
+          "error"
+        ],
+        "title": "DiscoveryResult",
         "type": "object"
       },
       "ErrorInfo": {
@@ -769,6 +994,32 @@
           "name"
         ],
         "title": "FirstProject",
+        "type": "object"
+      },
+      "GuideStepInfo": {
+        "additionalProperties": false,
+        "properties": {
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          }
+        },
+        "required": [
+          "text",
+          "url"
+        ],
+        "title": "GuideStepInfo",
         "type": "object"
       },
       "HTTPValidationError": {
@@ -1223,6 +1474,139 @@
           "completed_at"
         ],
         "title": "SetupState",
+        "type": "object"
+      },
+      "SourceCard": {
+        "additionalProperties": false,
+        "properties": {
+          "auth_type": {
+            "enum": [
+              "oauth2_user",
+              "service_account",
+              "api_key",
+              "jwt_es256"
+            ],
+            "title": "Auth Type",
+            "type": "string"
+          },
+          "category": {
+            "enum": [
+              "revenue",
+              "store",
+              "ads",
+              "analytics",
+              "ad_revenue",
+              "mmp"
+            ],
+            "title": "Category",
+            "type": "string"
+          },
+          "connection_level": {
+            "enum": [
+              "account",
+              "project"
+            ],
+            "title": "Connection Level",
+            "type": "string"
+          },
+          "connections": {
+            "items": {
+              "$ref": "#/components/schemas/CardConnection"
+            },
+            "title": "Connections",
+            "type": "array"
+          },
+          "credential_fields": {
+            "items": {
+              "$ref": "#/components/schemas/CredentialField"
+            },
+            "title": "Credential Fields",
+            "type": "array"
+          },
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "guide": {
+            "items": {
+              "$ref": "#/components/schemas/GuideStepInfo"
+            },
+            "title": "Guide",
+            "type": "array"
+          },
+          "guides": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Guides",
+            "type": "array"
+          },
+          "notice": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notice"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "display_name",
+          "category",
+          "connection_level",
+          "auth_type",
+          "notice",
+          "guide",
+          "guides",
+          "credential_fields",
+          "connections"
+        ],
+        "title": "SourceCard",
+        "type": "object"
+      },
+      "SourceConnect": {
+        "additionalProperties": false,
+        "properties": {
+          "display_name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Display Name",
+            "type": "string"
+          },
+          "project_id": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Id"
+          },
+          "values": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "maxProperties": 50,
+            "title": "Values",
+            "type": "object"
+          }
+        },
+        "required": [
+          "display_name",
+          "values"
+        ],
+        "title": "SourceConnect",
         "type": "object"
       },
       "StreamInfo": {
@@ -1928,6 +2312,52 @@
         ]
       }
     },
+    "/api/connections/{connection_id}/discover": {
+      "post": {
+        "description": "What the credential sees, each part with the project it is bound to (if any).",
+        "operationId": "discoverConnection",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connection_id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "minLength": 1,
+              "title": "Connection Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiscoveryResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Discover Connection",
+        "tags": [
+          "panel",
+          "sources"
+        ]
+      }
+    },
     "/api/connections/{connection_id}/streams/{stream}": {
       "patch": {
         "description": "Switch a stream on or off, or change its schedule (never shorter than the declared interval).",
@@ -1992,6 +2422,52 @@
         "tags": [
           "panel",
           "connections"
+        ]
+      }
+    },
+    "/api/connections/{connection_id}/test": {
+      "post": {
+        "description": "Prove the saved credential with the connector's smallest call; a failure says why and where to fix.",
+        "operationId": "testConnection",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connection_id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "minLength": 1,
+              "title": "Connection Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionTestResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Test Connection",
+        "tags": [
+          "panel",
+          "sources"
         ]
       }
     },
@@ -2603,6 +3079,118 @@
         "tags": [
           "panel",
           "setup"
+        ]
+      }
+    },
+    "/api/sources": {
+      "get": {
+        "description": "One card per shipped connector in category order; ``project_id`` limits project-level connections.",
+        "operationId": "listSourceCards",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "project_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Project Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/SourceCard"
+                  },
+                  "title": "Response Listsourcecards",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Source Cards",
+        "tags": [
+          "panel",
+          "sources"
+        ]
+      }
+    },
+    "/api/sources/{source}/connections": {
+      "post": {
+        "description": "A new connection with its credential; test and discovery follow on the card.",
+        "operationId": "createSourceConnection",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "source",
+            "required": true,
+            "schema": {
+              "maxLength": 41,
+              "minLength": 1,
+              "title": "Source",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SourceConnect"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Source Connection",
+        "tags": [
+          "panel",
+          "sources"
         ]
       }
     },

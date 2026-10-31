@@ -341,6 +341,16 @@ class ProjectStore:
         )
         return connection_id
 
+    def set_connection_status(self, connection_id: str, status: str) -> None:
+        """Record what the last connection test found (``active``, ``auth_error``...; J-02, J-09)."""
+        value = _label(status, "the connection status")
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                update(connections).where(connections.c.connection_id == connection_id).values(status=value)
+            )
+        if result.rowcount == 0:
+            raise ProjectNotFoundError(f"connection {connection_id} does not exist")
+
     # --- bindings -----------------------------------------------------------------------------------------
 
     def bind(

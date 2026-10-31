@@ -50,7 +50,15 @@ class FakeConnections {
       connection: this.summary(),
       connector_available: true,
       credential_fields: [
-        { name: "token", title: "API token", description: null, required: true, multiline: false },
+        {
+          name: "token",
+          title: "API token",
+          description: null,
+          required: true,
+          multiline: false,
+          secret: true,
+          options: null,
+        },
       ],
       bindings: [
         {
