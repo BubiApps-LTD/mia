@@ -2,7 +2,7 @@
 
 import { describe, expect, it, vi } from "vitest";
 
-import { createApiClient } from "@/api/client";
+import { createApiClient, CSRF_HEADER } from "@/api/client";
 
 describe("panel API client", () => {
   it("calls the typed endpoint on the same origin and returns the parsed body", async () => {
@@ -44,5 +44,26 @@ describe("panel API client", () => {
     expect(response.status).toBe(404);
     expect(data).toBeUndefined();
     expect(error).toEqual({ detail: "Not Found" });
+  });
+
+  it("sends the CSRF token on state-changing requests only", async () => {
+    const seen: Request[] = [];
+    const fetchStub = vi.fn((input: RequestInfo | URL) => {
+      seen.push(input instanceof Request ? input : new Request(input));
+      return Promise.resolve(new Response(null, { status: 204 }));
+    });
+    const client = createApiClient({
+      baseUrl: "http://panel.test",
+      fetch: fetchStub,
+      csrfToken: () => "abc",
+    });
+
+    await client.GET("/api/auth/sessions");
+    await client.POST("/api/auth/logout");
+
+    expect(seen.map((r) => [r.method, r.headers.get(CSRF_HEADER)])).toEqual([
+      ["GET", null],
+      ["POST", "abc"],
+    ]);
   });
 });

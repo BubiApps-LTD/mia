@@ -80,7 +80,8 @@ def test_committed_openapi_document_matches_the_code() -> None:
 def test_openapi_document_lists_only_panel_endpoints() -> None:
     document = json.loads(render())
     assert document["openapi"].startswith("3.1")
-    assert set(document["paths"]) == {"/api/system"}
+    assert "/api/system" in document["paths"]
+    assert "/api/auth/login" in document["paths"]
     assert all(path.startswith("/api/") for path in document["paths"])
     assert document["paths"]["/api/system"]["get"]["operationId"] == "getSystemInfo"
 

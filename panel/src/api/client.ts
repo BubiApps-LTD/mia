@@ -1,20 +1,52 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import createClient from "openapi-fetch";
+import createClient, { type Middleware } from "openapi-fetch";
 
 import type { components, paths } from "@/api/schema";
 
-/** The panel API is served by the same origin as the SPA (ADR-0005); requests carry the session cookie. */
-export function createApiClient(options: { baseUrl?: string; fetch?: typeof fetch } = {}) {
-  return createClient<paths>({
+/** The header the backend checks on every state-changing request of a session (S-06, P2.02). */
+export const CSRF_HEADER = "X-CSRF-Token";
+const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
+
+/** Adds the session's CSRF token (from `AuthStatus.csrf_token`) to every non-GET request. */
+export function csrfMiddleware(token: () => string | null): Middleware {
+  return {
+    onRequest({ request }) {
+      const value = token();
+      if (value !== null && !SAFE_METHODS.has(request.method.toUpperCase())) {
+        request.headers.set(CSRF_HEADER, value);
+      }
+      return request;
+    },
+  };
+}
+
+/**
+ * The panel API is served by the same origin as the SPA (ADR-0005); requests carry the `HttpOnly` session
+ * cookie, and state-changing requests the CSRF token returned by login, setup and `GET /api/auth/status`.
+ */
+export function createApiClient(
+  options: { baseUrl?: string; fetch?: typeof fetch; csrfToken?: () => string | null } = {},
+) {
+  const client = createClient<paths>({
     baseUrl: options.baseUrl ?? "",
     credentials: "same-origin",
     ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
   });
+  client.use(csrfMiddleware(options.csrfToken ?? (() => null)));
+  return client;
 }
 
 export type ApiClient = ReturnType<typeof createApiClient>;
 export type SystemInfo = components["schemas"]["SystemInfo"];
+export type AuthStatus = components["schemas"]["AuthStatus"];
+
+let currentCsrfToken: string | null = null;
+
+/** Remember the CSRF token of the current session (call with `AuthStatus.csrf_token`). */
+export function setCsrfToken(token: string | null): void {
+  currentCsrfToken = token;
+}
 
 /** The one client the panel uses; tests build their own with a stubbed `fetch`. */
-export const api = createApiClient();
+export const api = createApiClient({ csrfToken: () => currentCsrfToken });

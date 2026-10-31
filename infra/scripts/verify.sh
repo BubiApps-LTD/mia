@@ -81,6 +81,8 @@ case "$mode" in
         && run "mcp:conformance" $G mcp:conformance
       echo "$changed" | grep -qE "^backend/(mia/(mcp|actions)/|$R|tests/gates/test_isolation)" \
         && run "isolation:test" $G isolation:test
+      echo "$changed" | grep -qE "^backend/(mia/(panel_api/|app|state/schema)|tests/gates/test_panel_security)" \
+        && run "panel:security" $G panel:security
       echo "$changed" | grep -qE "^backend/(mia/(mcp|warehouse|lake|demo)/|mia/app|tests/perf/)" \
         && run "perf:bench" $G perf:bench
       echo "$changed" | grep -qE "^backend/(mia/connectors/|$R|tests/gates/test_connector_contract)" \
@@ -128,7 +130,7 @@ case "$mode" in
       run "egress:test" $G egress:test
       run "ssrf:test" $G ssrf:test
       for g in replacement:test erasure:test writes:recovery mcp:budget mcp:conformance isolation:test connector:contract \
-        warehouse:rebuild migrations:test; do run "$g" $G "$g"; done
+        warehouse:rebuild migrations:test panel:security; do run "$g" $G "$g"; done
       run "pytest" bash -c "cd backend && uv run pytest -q"
     else skip "backend (not present yet)"; fi
     if [ -f panel/package.json ]; then panel_steps

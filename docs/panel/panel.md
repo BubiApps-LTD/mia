@@ -1,6 +1,6 @@
 # Panel
 
-> Last updated: 2026-10-31 — P2.01 · Source: blueprint §14.1, §14.2, §14.3 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P2.02 · Source: blueprint §14.1, §14.2, §14.3 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Principles
 
@@ -10,10 +10,22 @@
 
 ## Panel API and client
 
-- **Endpoints** live in `backend/mia/panel_api/` under `/api` (P2.01: `GET /api/system` → product name and version). Unknown `/api/*` paths are JSON 404s, never the SPA.
+- **Endpoints** live in `backend/mia/panel_api/` under `/api` (P2.01: `GET /api/system` → product name and version; P2.02: `/api/auth/*`, see [Authentication](#authentication)). Unknown `/api/*` paths are JSON 404s, never the SPA.
 - **No runtime API docs:** the app serves no `/openapi.json`, `/docs` or `/redoc`. The OpenAPI 3.1 document of the panel routes is written into the repo as `panel/openapi.json` (`cd backend && uv run python -m mia.panel_api.openapi ../panel/openapi.json`; `--check` fails on drift).
 - **Generated client:** `openapi-typescript` turns `openapi.json` into `panel/src/api/schema.d.ts` (`pnpm api:generate`); `src/api/client.ts` wraps it with `openapi-fetch` (same origin, `credentials: "same-origin"`). Two tests keep the chain in step: the backend test compares `openapi.json` with the code, the panel test compares `schema.d.ts` with `openapi.json`.
 - **SPA serving:** with `MIA_PANEL_DIR` (the image sets `/app/panel`) or `create_app(panel_dir=...)`, a GET of an existing build file returns it (`assets/*` cached as immutable, everything else `no-cache`), a client route (last segment without a dot) returns `index.html`, and a missing file is 404. `/api*`, `/mcp/*` and `/healthz` are never shadowed, `/mcp` stays exact (ADR-0027) and paths cannot leave the build folder. A configured folder without `index.html` stops startup.
+
+## Authentication
+
+S-06, P2.02; code in `backend/mia/panel_api/auth.py` (routes, guard) and `security.py` (services); gate `panel:security`.
+
+- **Password:** one admin, argon2id hash in `state.sqlite` → `panel_admin`, 12 to 1,024 characters. `POST /api/auth/setup` sets it on first launch only (409 afterwards) and logs in.
+- **Sessions:** server-side rows in `panel_sessions`; the cookie `mia_session` holds 256 random bits and only their SHA-256 is stored. A session ends after 12 h without a request or 7 days after login. `POST /api/auth/logout`, `GET /api/auth/sessions` and `DELETE /api/auth/sessions/{id}` revoke on the server; a password change (`POST /api/auth/password`, current password required) revokes every session and issues a fresh one.
+- **Cookie:** `HttpOnly`, `SameSite=Strict`, `Path=/`, `Secure` when the request is HTTPS or arrives at the configured public URL (TLS at a reverse proxy).
+- **Rate limit:** 5 failed password checks per client in 15 minutes, 50 in total, then 429 with `Retry-After`; password re-authentication counts too. In memory (single process, U-06).
+- **CSRF:** state-changing requests need `X-CSRF-Token` = HMAC of the session cookie (returned by setup, login and `GET /api/auth/status`; the generated client adds it, `setCsrfToken`), and a same-origin `Origin`/`Sec-Fetch-Site`; login and setup also refuse cross-origin requests.
+- **TOTP (optional):** `POST /api/auth/totp/setup` (password) shows the secret and `otpauth://` URI once, `/totp/enable` confirms a code, `/totp/disable` needs password and code. RFC 6238, SHA-1, 6 digits, 30 s, one step of skew; the secret is sealed in the vault (`panel.totp`), a time step is never accepted twice.
+- **Guard:** only `GET /api/system`, `GET /api/auth/status`, `POST /api/auth/setup` and `POST /api/auth/login` (`auth.PUBLIC_ROUTES`) answer without a session; every new panel router declares `dependencies=[Depends(require_session)]`.
 
 ## Setup wizard (first launch)
 

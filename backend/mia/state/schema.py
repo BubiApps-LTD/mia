@@ -206,3 +206,32 @@ mcp_calls = Table(
     Column("error", Text),  # the error the agent saw; NULL on success
     Index("ix_mcp_calls_token_id", "token_id", "call_id"),
 )
+
+# --- panel auth (revision 0008, P2.02, S-06) -----------------------------------------------------------
+# One admin row. The TOTP secret lives in the vault (record ``panel.totp``), never in this table.
+
+panel_admin = Table(
+    "panel_admin",
+    metadata,
+    Column("admin_id", Integer, primary_key=True),  # always 1: the panel has a single user
+    Column("password_hash", Text, nullable=False),  # argon2id PHC string
+    Column("totp_enabled", Integer, nullable=False),  # 1 = a TOTP code is required at login
+    Column("totp_last_step", Integer),  # the last accepted TOTP time step; a code is never accepted twice
+    Column("created_at", Text, nullable=False),  # ISO 8601 UTC
+    Column("updated_at", Text, nullable=False),  # ISO 8601 UTC
+    CheckConstraint("admin_id = 1", name="ck_panel_admin_single"),
+    CheckConstraint("totp_enabled IN (0, 1)", name="ck_panel_admin_totp_bool"),
+)
+
+panel_sessions = Table(
+    "panel_sessions",
+    metadata,
+    Column("session_id", Text, primary_key=True),  # public ID for listing and revoking; not the cookie
+    Column("token_hash", Text, nullable=False),  # hex SHA-256 of the cookie value
+    Column("created_at", Text, nullable=False),  # ISO 8601 UTC
+    Column("last_seen_at", Text, nullable=False),  # ISO 8601 UTC; idle expiry counts from here
+    Column("expires_at", Text, nullable=False),  # ISO 8601 UTC; absolute expiry
+    Column("revoked_at", Text),  # ISO 8601 UTC; set once, a revoked session never authenticates again
+    Column("user_agent", Text),  # shown in the session list (truncated)
+    Index("ux_panel_sessions_token_hash", "token_hash", unique=True),
+)

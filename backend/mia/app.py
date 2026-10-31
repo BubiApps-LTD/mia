@@ -19,6 +19,7 @@ from mia.mcp.reader import ReadService, generation_path
 from mia.mcp.server import MCP_PATH, apply_public_url, build_server, mount_app
 from mia.mcp.tokens import StateTokenVerifier
 from mia.panel_api import router as panel_router
+from mia.panel_api.security import LoginRateLimiter, PanelAuth
 from mia.panel_api.spa import mount_spa
 from mia.panel_api.spa import panel_dir as configured_panel_dir
 from mia.state import data_dir as configured_data_dir
@@ -67,6 +68,7 @@ def create_app(
                 )
             return workers["query"]
 
+    login_limiter = LoginRateLimiter()
     reader = ReadService(lambda: app_state.get("engine"), worker)
 
     def audit() -> AuditLog | None:
@@ -86,6 +88,10 @@ def create_app(
         # written by a newer version stops startup (no downgrade).
         app.state.state_engine = open_state(state_path(data_dir))
         app_state["engine"] = app.state.state_engine
+        # S-06: the panel's password, sessions and TOTP; the login rate limit lives as long as the app.
+        app.state.panel_auth = PanelAuth(
+            app.state.state_engine, app.state.master_key.key, limiter=login_limiter
+        )
         try:
             # Host/Origin validation admits the configured public URL next to the loopback hosts.
             apply_public_url(mcp_server, public_url(app.state.state_engine))

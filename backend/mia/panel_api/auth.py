@@ -1,0 +1,347 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+
+"""Panel auth endpoints and the session guard of every other panel endpoint (P2.02, S-06).
+
+Public: ``GET /api/auth/status``, ``POST /api/auth/setup`` (first launch only), ``POST /api/auth/login``.
+Everything else under ``/api`` except ``GET /api/system`` depends on ``require_session``: a live server-side
+session from the ``mia_session`` cookie, and on a state-changing method also a same-origin request carrying
+the session's CSRF token in ``X-CSRF-Token``. The cookie is ``HttpOnly``, ``SameSite=Strict``, ``Path=/``
+and ``Secure`` on HTTPS (the request is HTTPS or arrives at the configured public URL, S-09).
+"""
+
+import hmac
+from typing import Annotated, Final
+from urllib.parse import urlsplit
+
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from pydantic import BaseModel, ConfigDict, Field
+
+from mia.panel_api.security import (
+    CSRF_HEADER,
+    PASSWORD_MAX,
+    SESSION_COOKIE,
+    SESSION_LIFETIME,
+    AuthError,
+    PanelAuth,
+    PanelSession,
+    csrf_token,
+)
+from mia.state.settings import public_url
+
+__all__ = ["PUBLIC_ROUTES", "require_session", "router", "session_router"]
+
+_SAFE_METHODS: Final = frozenset({"GET", "HEAD", "OPTIONS"})
+_BAD_LOGIN: Final = "wrong password or code"
+# The only panel routes reachable without a session (tests/gates/test_panel_security.py keeps this honest).
+PUBLIC_ROUTES: Final = frozenset(
+    {
+        ("GET", "/api/system"),
+        ("GET", "/api/auth/status"),
+        ("POST", "/api/auth/setup"),
+        ("POST", "/api/auth/login"),
+    }
+)
+
+
+# --- request and response bodies ------------------------------------------------------------------------
+
+
+class _Body(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class AuthStatus(_Body):
+    """What the panel needs to route: setup, login or the app; the CSRF token of the current session."""
+
+    setup_required: bool
+    authenticated: bool
+    totp_enabled: bool
+    csrf_token: str | None
+
+
+class PasswordSetup(_Body):
+    password: str = Field(max_length=PASSWORD_MAX)
+
+
+class LoginRequest(_Body):
+    password: str = Field(max_length=PASSWORD_MAX)
+    totp_code: str | None = Field(default=None, max_length=16)
+
+
+class PasswordConfirm(_Body):
+    password: str = Field(max_length=PASSWORD_MAX)
+
+
+class PasswordChange(_Body):
+    current_password: str = Field(max_length=PASSWORD_MAX)
+    new_password: str = Field(max_length=PASSWORD_MAX)
+
+
+class TotpCode(_Body):
+    code: str = Field(max_length=16)
+
+
+class TotpDisable(_Body):
+    password: str = Field(max_length=PASSWORD_MAX)
+    code: str = Field(max_length=16)
+
+
+class TotpEnrollmentInfo(_Body):
+    """Shown once while enabling TOTP: the secret for the authenticator app and its ``otpauth://`` URI."""
+
+    secret: str
+    otpauth_uri: str
+
+
+class SessionInfo(_Body):
+    session_id: str
+    created_at: str
+    last_seen_at: str
+    expires_at: str
+    user_agent: str | None
+    current: bool
+
+
+# --- helpers ---------------------------------------------------------------------------------------------
+
+
+def _auth(request: Request) -> PanelAuth:
+    auth = getattr(request.app.state, "panel_auth", None)
+    if not isinstance(auth, PanelAuth):
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "the panel is starting")
+    return auth
+
+
+def _client(request: Request) -> str:
+    return request.client.host if request.client is not None else "unknown"
+
+
+def _same_origin(request: Request) -> bool:
+    """Refuse a browser's cross-site request: ``Sec-Fetch-Site`` and ``Origin`` must agree with ``Host``."""
+    if request.headers.get("sec-fetch-site", "same-origin") not in {"same-origin", "none"}:
+        return False
+    origin = request.headers.get("origin")
+    if origin is None:
+        return True
+    host = request.headers.get("host", "")
+    return origin != "null" and urlsplit(origin).netloc.lower() == host.lower()
+
+
+def _require_same_origin(request: Request) -> None:
+    if not _same_origin(request):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "cross-origin request refused")
+
+
+def _secure(request: Request, auth: PanelAuth) -> bool:
+    if request.url.scheme == "https":
+        return True
+    configured = public_url(auth.engine)
+    return (
+        configured is not None
+        and urlsplit(configured).netloc.lower() == request.headers.get("host", "").lower()
+    )
+
+
+def _set_session_cookie(request: Request, response: Response, auth: PanelAuth, token: str) -> None:
+    response.set_cookie(
+        SESSION_COOKIE,
+        token,
+        max_age=int(SESSION_LIFETIME.total_seconds()),
+        path="/",
+        httponly=True,
+        secure=_secure(request, auth),
+        samesite="strict",
+    )
+
+
+def _clear_session_cookie(request: Request, response: Response, auth: PanelAuth) -> None:
+    response.delete_cookie(
+        SESSION_COOKIE, path="/", httponly=True, secure=_secure(request, auth), samesite="strict"
+    )
+
+
+def _check_rate_limit(auth: PanelAuth, client: str) -> None:
+    wait = auth.limiter.retry_after(client)
+    if wait > 0:
+        raise HTTPException(
+            status.HTTP_429_TOO_MANY_REQUESTS, "too many failed attempts", headers={"Retry-After": str(wait)}
+        )
+
+
+def _confirm_password(request: Request, auth: PanelAuth, password: str) -> None:
+    """Re-authentication for sensitive changes; counts toward the login rate limit."""
+    client = _client(request)
+    _check_rate_limit(auth, client)
+    if not auth.verify_password(password):
+        auth.limiter.failure(client)
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "wrong password")
+
+
+def require_session(request: Request) -> PanelSession:
+    """The guard of every non-public panel endpoint: a live session, plus CSRF on state-changing methods."""
+    auth = _auth(request)
+    token = request.cookies.get(SESSION_COOKIE)
+    session = auth.authenticate(token)
+    if session is None or token is None:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "login required")
+    if request.method not in _SAFE_METHODS:
+        _require_same_origin(request)
+        presented = request.headers.get(CSRF_HEADER, "")
+        if not hmac.compare_digest(presented.encode(), csrf_token(token).encode()):
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "missing or wrong CSRF token")
+    return session
+
+
+Session = Annotated[PanelSession, Depends(require_session)]
+
+# --- public routes ---------------------------------------------------------------------------------------
+
+router = APIRouter(prefix="/auth", tags=["auth"])
+
+
+def _status(auth: PanelAuth, token: str | None) -> AuthStatus:
+    session = auth.authenticate(token)
+    return AuthStatus(
+        setup_required=auth.setup_required(),
+        authenticated=session is not None,
+        totp_enabled=auth.totp_enabled(),
+        csrf_token=csrf_token(token) if session is not None and token is not None else None,
+    )
+
+
+@router.get("/status", operation_id="getAuthStatus")
+async def auth_status(request: Request) -> AuthStatus:
+    """Whether the admin password is set, whether this browser has a session, and its CSRF token."""
+    return _status(_auth(request), request.cookies.get(SESSION_COOKIE))
+
+
+@router.post("/setup", operation_id="setupAdmin", status_code=status.HTTP_201_CREATED)
+async def setup(body: PasswordSetup, request: Request, response: Response) -> AuthStatus:
+    """First launch: set the admin password and log in. Refused (409) once a password exists."""
+    _require_same_origin(request)
+    auth = _auth(request)
+    if not auth.setup_required():
+        raise HTTPException(status.HTTP_409_CONFLICT, "the admin password is already set")
+    try:
+        auth.set_initial_password(body.password)
+    except AuthError as exc:
+        if not auth.setup_required():
+            raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from None
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from None
+    token, _ = auth.create_session(request.headers.get("user-agent"))
+    _set_session_cookie(request, response, auth, token)
+    return _status(auth, token)
+
+
+@router.post("/login", operation_id="login")
+async def login(body: LoginRequest, request: Request, response: Response) -> AuthStatus:
+    """Password (and TOTP code when enabled) -> a new session cookie. Rate-limited per client (429)."""
+    _require_same_origin(request)
+    auth = _auth(request)
+    client = _client(request)
+    _check_rate_limit(auth, client)
+    if auth.setup_required():
+        raise HTTPException(status.HTTP_409_CONFLICT, "set the admin password first")
+    accepted = auth.verify_password(body.password)
+    if accepted and auth.totp_enabled():
+        accepted = body.totp_code is not None and auth.verify_totp(body.totp_code)
+    if not accepted:
+        auth.limiter.failure(client)
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, _BAD_LOGIN)
+    auth.limiter.success(client)
+    token, _ = auth.create_session(request.headers.get("user-agent"))
+    _set_session_cookie(request, response, auth, token)
+    return _status(auth, token)
+
+
+# --- session routes --------------------------------------------------------------------------------------
+
+session_router = APIRouter(prefix="/auth", tags=["auth"], dependencies=[Depends(require_session)])
+
+
+@session_router.post("/logout", operation_id="logout", status_code=status.HTTP_204_NO_CONTENT)
+async def logout(session: Session, request: Request, response: Response) -> None:
+    """End this session on the server and clear the cookie."""
+    auth = _auth(request)
+    auth.revoke(session.session_id)
+    _clear_session_cookie(request, response, auth)
+
+
+@session_router.get("/sessions", operation_id="listSessions")
+async def list_sessions(session: Session, request: Request) -> list[SessionInfo]:
+    """Live sessions, newest first; ``current`` marks this browser's."""
+    return [
+        SessionInfo(
+            session_id=s.session_id,
+            created_at=s.created_at,
+            last_seen_at=s.last_seen_at,
+            expires_at=s.expires_at,
+            user_agent=s.user_agent,
+            current=s.session_id == session.session_id,
+        )
+        for s in _auth(request).sessions()
+    ]
+
+
+@session_router.delete(
+    "/sessions/{session_id}", operation_id="revokeSession", status_code=status.HTTP_204_NO_CONTENT
+)
+async def revoke_session(session_id: str, session: Session, request: Request, response: Response) -> None:
+    """Revoke one session; revoking the current one also clears its cookie."""
+    auth = _auth(request)
+    if not auth.revoke(session_id):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "no such live session")
+    if session_id == session.session_id:
+        _clear_session_cookie(request, response, auth)
+
+
+@session_router.post("/password", operation_id="changePassword")
+async def change_password(
+    body: PasswordChange, session: Session, request: Request, response: Response
+) -> AuthStatus:
+    """Change the password; every session is revoked and this browser gets a fresh one."""
+    auth = _auth(request)
+    _confirm_password(request, auth, body.current_password)
+    try:
+        auth.change_password(body.new_password)
+    except AuthError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from None
+    token, _ = auth.create_session(request.headers.get("user-agent"))
+    _set_session_cookie(request, response, auth, token)
+    return _status(auth, token)
+
+
+@session_router.post("/totp/setup", operation_id="beginTotp")
+async def begin_totp(body: PasswordConfirm, session: Session, request: Request) -> TotpEnrollmentInfo:
+    """Start enabling TOTP (password required); the secret is shown here once."""
+    auth = _auth(request)
+    _confirm_password(request, auth, body.password)
+    if auth.totp_enabled():
+        raise HTTPException(status.HTTP_409_CONFLICT, "TOTP is already enabled")
+    enrollment = auth.begin_totp()
+    return TotpEnrollmentInfo(secret=enrollment.secret, otpauth_uri=enrollment.otpauth_uri)
+
+
+@session_router.post("/totp/enable", operation_id="enableTotp", status_code=status.HTTP_204_NO_CONTENT)
+async def enable_totp(body: TotpCode, session: Session, request: Request) -> None:
+    """Confirm the pending secret with a current code; from now on login asks for a code."""
+    auth = _auth(request)
+    if auth.totp_enabled():
+        raise HTTPException(status.HTTP_409_CONFLICT, "TOTP is already enabled")
+    try:
+        auth.enable_totp(body.code)
+    except AuthError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from None
+
+
+@session_router.post("/totp/disable", operation_id="disableTotp", status_code=status.HTTP_204_NO_CONTENT)
+async def disable_totp(body: TotpDisable, session: Session, request: Request) -> None:
+    """Turn TOTP off; needs the password and a current code."""
+    auth = _auth(request)
+    _confirm_password(request, auth, body.password)
+    if not auth.totp_enabled():
+        raise HTTPException(status.HTTP_409_CONFLICT, "TOTP is not enabled")
+    if not auth.verify_totp(body.code):
+        auth.limiter.failure(_client(request))
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "wrong code")
+    auth.disable_totp()
