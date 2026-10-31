@@ -10,8 +10,8 @@ a small result is returned whole.
 Tokens are counted conservatively as one token per three UTF-8 bytes (no tokenizer dependency).
 
 The checks run against a reference renderer and must catch a renderer without a budget and a renderer
-that puts provenance last. P3.06 creates ``mia.mcp.budget.render`` with the ``Render`` signature below;
-from then on the checks run against it.
+that puts provenance last. Since P3.06 they also run against the real ``mia.mcp.budget.render`` (same
+``Render`` signature); a missing renderer fails the gate.
 """
 
 import math
@@ -128,8 +128,7 @@ def test_reference_renderer_stays_in_budget() -> None:
 
 def test_real_renderer_stays_in_budget() -> None:
     render = real_impl("mia.mcp.budget", "render", "mcp:budget")
-    if render is None:
-        return  # P3.06 builds the result renderer; from then on the checks run against it
+    assert render is not None, "mia.mcp.budget.render is required since P3.06"
     assert violations(render) == []
 
 
