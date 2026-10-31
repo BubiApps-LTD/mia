@@ -1,0 +1,119 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# C-01 RevenueCat, REST path (docs/connectors/revenuecat.md): a nightly full customer scan of one project.
+id: revenuecat
+display_name: RevenueCat
+category: revenue
+connection_level: project
+api_version: v2
+auth:
+  type: api_key
+  credential_schema:
+    type: object
+    required: [secret_key]
+    properties:
+      secret_key:
+        type: string
+        title: Secret API key (v2)
+        description: >-
+          A v2 secret key of one RevenueCat project with read access to customer information and project
+          configuration. It starts with sk_.
+        pattern: "^sk_[A-Za-z0-9_]{8,}$"
+        format: password
+  guides:
+    - https://www.revenuecat.com/docs/projects/authentication
+    - https://www.revenuecat.com/docs/api-v2
+  steps:
+    - text: Open the RevenueCat dashboard, choose the project and go to Project settings → API keys.
+      url: https://app.revenuecat.com/
+    - text: >-
+        Create a new secret API key, version v2. Give it read-only access to Customer information
+        (customers, subscriptions, purchases) and to Project configuration (projects, apps, products).
+        Charts & metrics read is optional.
+      url: https://www.revenuecat.com/docs/projects/authentication
+    - text: Copy the key (it starts with sk_) and paste it here. RevenueCat shows it only once.
+egress_domains:
+  - api.revenuecat.com
+rate_limit:
+  # Customer information endpoints allow 480 requests a minute; project configuration 60 a minute.
+  requests_per_second: 8
+  requests_per_hour: 28800
+  quota_headers: [RevenueCat-Rate-Limit-Current-Usage, RevenueCat-Rate-Limit-Current-Limit]
+  retry_after_headers: [Retry-After]
+  max_inline_wait_seconds: 60
+streams:
+  - name: customers
+    cursor: full_snapshot
+    max_window_days: 1
+    backfill_depth_days: 0
+    restatement_days: 0
+    replacement:
+      mode: replace_scope
+      scope: [account]
+    schedule:
+      every: 1d
+      publication_lag_days: 0
+    retention_window_days: null
+    caveats: >-
+      A nightly full scan: the customer list has no updated-since filter, so every customer is read again
+      each night at up to 480 requests a minute (three requests per customer). A large project takes hours;
+      the Scheduled Data Exports path (P4.04) is faster for transactions.
+  - name: subscriptions
+    cursor: full_snapshot
+    max_window_days: 1
+    backfill_depth_days: 0
+    restatement_days: 0
+    replacement:
+      mode: replace_scope
+      scope: [account]
+    schedule:
+      every: 1d
+      publication_lag_days: 0
+    retention_window_days: null
+    caveats: >-
+      Current state of every subscription as of the last complete scan. total_revenue_in_usd is
+      RevenueCat's own USD figure.
+  - name: purchases
+    cursor: full_snapshot
+    max_window_days: 1
+    backfill_depth_days: 0
+    restatement_days: 0
+    replacement:
+      mode: replace_scope
+      scope: [account]
+    schedule:
+      every: 1d
+      publication_lag_days: 0
+    retention_window_days: null
+    caveats: >-
+      Non-subscription purchases as of the last complete scan; revenue_in_usd is RevenueCat's own USD
+      figure. Store transactions with local prices come from the export path (P4.04).
+  - name: customer_attributes
+    cursor: full_snapshot
+    max_window_days: 1
+    backfill_depth_days: 0
+    restatement_days: 0
+    replacement:
+      mode: replace_scope
+      scope: [account]
+    schedule:
+      every: 1d
+      publication_lag_days: 0
+    retention_window_days: null
+    caveats: >-
+      Reserved ($) and custom subscriber attributes. Apple Ads names arrive only with RevenueCat's Advanced
+      Apple Ads integration (Basic reports "Unspecified"); from September 2026 installs from age- or
+      gender-targeted Apple Ads ad groups report attribution false.
+  - name: products
+    cursor: full_snapshot
+    max_window_days: 1
+    backfill_depth_days: 0
+    restatement_days: 0
+    replacement:
+      mode: replace_scope
+      scope: [account]
+    schedule:
+      every: 1d
+      publication_lag_days: 0
+    retention_window_days: null
+    caveats: >-
+      RevenueCat's product catalog with the store of each product's app. Prices are not part of it.

@@ -1,0 +1,566 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+
+"""C-01 RevenueCat, REST path (docs/connectors/revenuecat.md): a nightly full scan of one project.
+
+RevenueCat's REST API v2 has no ``updated_since`` filter on the customer list, so the status path reads the
+whole project every night: every customer page, and per customer its subscriptions, purchases and
+attributes (three requests a customer, paced at 480 a minute by the declared rate limit), plus the
+product catalog and the apps it belongs to. One scan becomes five full-snapshot pulls of the project
+(the RevenueCat project id is the stream's account):
+
+- ``customers`` → ``core.customers``; ``subscriptions`` → ``core.subscriptions``;
+  ``customer_attributes`` → ``core.customer_attributes`` and ``link.attribution_claims``;
+  ``products`` → ``core.products``; ``purchases`` stays in ``raw`` until the export path (P4.04) builds
+  ``core.transactions``.
+- **Replacement:** every stream is ``replace_scope`` by account: the newest complete scan is the state. A
+  scan that fails half way writes nothing (all five pulls are written only after the last request), so a
+  truncated scan is never published (V-02); an unchanged scan writes no file (V-08).
+- **T-08:** the pinned version ``v2`` is the first path segment of every request.
+- **Permissions:** a 403 is re-raised as ``PermissionMissing`` naming the RevenueCat permission the call
+  needs; ``test_connection`` makes one small call per permission.
+- **Money:** RevenueCat's own USD figures (``revenue_in_usd``, ``total_revenue_in_usd``) are kept exact as
+  ``DECIMAL(38,9)`` and documented ``vendor_computed``; MIA adds nothing up (U-01, V-04).
+- **Fake API** (``fake.py``): the contract suite and the fixture scenario drive the connector through it.
+"""
+
+import os
+from collections.abc import AsyncGenerator, AsyncIterator, Mapping, Sequence
+from contextlib import asynccontextmanager
+from datetime import UTC, date, datetime
+from decimal import Decimal, InvalidOperation
+from pathlib import Path
+from typing import Any, Final
+from urllib.parse import quote, urljoin
+
+import pyarrow as pa
+
+from mia.connectors.base import (
+    AuthError,
+    BadResponse,
+    ConnectorSpec,
+    HttpClient,
+    PermissionMissing,
+    Transport,
+    load_spec,
+    make_client,
+)
+from mia.connectors.base.card import ConnectionCheck, DiscoveredPart
+from mia.connectors.base.spec import RateLimitSpec
+from mia.lake.manifest import PullRecord
+from mia.lake.writer import LakeWriter, PullMeta
+
+API_VERSION: Final = "v2"
+"""RevenueCat REST API version (T-08, docs/deprecations.yaml)."""
+
+HOST: Final = "api.revenuecat.com"
+ORIGIN: Final = f"https://{HOST}"
+BASE_URL: Final = f"{ORIGIN}/{API_VERSION}"
+SOURCE: Final = "revenuecat"
+STREAMS: Final = ("customers", "subscriptions", "purchases", "customer_attributes", "products")
+PAGE_LIMIT: Final = 100
+"""Items asked per list page."""
+SECRET_KEY_ENV: Final = "MIA_REVENUECAT_SECRET_KEY"  # noqa: S105 - a variable name, not a secret
+"""Where ``mia dev record revenuecat`` (no connection) reads the key; pass it with ``--secret-env`` too."""
+_NO_KEY: Final = "no-key-configured"
+"""Sent when neither a credential nor the environment names a key: only a fake API accepts it."""
+
+PERMISSION_PROJECTS: Final = "project_configuration:projects:read"
+PERMISSION_APPS: Final = "project_configuration:apps:read"
+PERMISSION_PRODUCTS: Final = "project_configuration:products:read"
+PERMISSION_CUSTOMERS: Final = "customer_information:customers:read"
+PERMISSION_SUBSCRIPTIONS: Final = "customer_information:subscriptions:read"
+PERMISSION_PURCHASES: Final = "customer_information:purchases:read"
+
+TS: Final = pa.timestamp("us", tz="UTC")
+MONEY: Final = pa.decimal128(38, 9)
+_SCALE: Final = Decimal("0.000000001")
+_USD_PARTS: Final = ("gross", "commission", "tax", "proceeds")
+
+
+def _schema(columns: Sequence[tuple[str, pa.DataType, bool]]) -> pa.Schema:
+    return pa.schema([pa.field(name, kind, nullable=nullable) for name, kind, nullable in columns])
+
+
+SCHEMAS: Final[Mapping[str, pa.Schema]] = {
+    "customers": _schema(
+        [
+            ("customer_id", pa.string(), False),
+            ("first_seen_at", TS, True),
+            ("last_seen_at", TS, True),
+            ("last_seen_app_version", pa.string(), True),
+            ("last_seen_country", pa.string(), True),
+            ("last_seen_platform", pa.string(), True),
+            ("last_seen_platform_version", pa.string(), True),
+        ]
+    ),
+    "subscriptions": _schema(
+        [
+            ("subscription_id", pa.string(), False),
+            ("customer_id", pa.string(), False),
+            ("original_customer_id", pa.string(), True),
+            ("product_id", pa.string(), True),
+            ("store", pa.string(), True),
+            ("store_subscription_identifier", pa.string(), True),
+            ("environment", pa.string(), True),
+            ("status", pa.string(), True),
+            ("auto_renewal_status", pa.string(), True),
+            ("gives_access", pa.bool_(), True),
+            ("pending_payment", pa.bool_(), True),
+            ("starts_at", TS, True),
+            ("current_period_starts_at", TS, True),
+            ("current_period_ends_at", TS, True),
+            ("ends_at", TS, True),
+            ("country", pa.string(), True),
+            ("ownership", pa.string(), True),
+            ("presented_offering_id", pa.string(), True),
+            *((f"total_revenue_usd_{p}", MONEY, True) for p in _USD_PARTS),
+            ("total_revenue_currency", pa.string(), True),
+        ]
+    ),
+    "purchases": _schema(
+        [
+            ("purchase_id", pa.string(), False),
+            ("customer_id", pa.string(), False),
+            ("original_customer_id", pa.string(), True),
+            ("product_id", pa.string(), True),
+            ("store", pa.string(), True),
+            ("store_purchase_identifier", pa.string(), True),
+            ("environment", pa.string(), True),
+            ("status", pa.string(), True),
+            ("purchased_at", TS, True),
+            ("quantity", pa.int64(), True),
+            ("country", pa.string(), True),
+            ("ownership", pa.string(), True),
+            ("presented_offering_id", pa.string(), True),
+            *((f"revenue_usd_{p}", MONEY, True) for p in _USD_PARTS),
+            ("revenue_currency", pa.string(), True),
+        ]
+    ),
+    "customer_attributes": _schema(
+        [
+            ("customer_id", pa.string(), False),
+            ("name", pa.string(), False),
+            ("value", pa.string(), True),
+            ("updated_at", TS, True),
+        ]
+    ),
+    "products": _schema(
+        [
+            ("product_id", pa.string(), False),
+            ("store_identifier", pa.string(), True),
+            ("type", pa.string(), True),
+            ("app_id", pa.string(), True),
+            ("app_type", pa.string(), True),
+            ("display_name", pa.string(), True),
+            ("subscription_duration", pa.string(), True),
+            ("trial_duration", pa.string(), True),
+            ("grace_period_duration", pa.string(), True),
+            ("created_at", TS, True),
+        ]
+    ),
+}
+"""The raw pull of each stream (the lake adds the provenance columns, V-02)."""
+_KEYS: Final[Mapping[str, tuple[str, ...]]] = {
+    "customers": ("customer_id",),
+    "subscriptions": ("subscription_id",),
+    "purchases": ("purchase_id",),
+    "customer_attributes": ("customer_id", "name"),
+    "products": ("product_id",),
+}
+
+Row = dict[str, Any]
+Snapshot = dict[str, list[Row]]
+
+
+# --- parsing -----------------------------------------------------------------------------------------------
+
+
+def _text(obj: Mapping[str, Any], key: str, where: str, *, required: bool = False) -> str | None:
+    value = obj.get(key)
+    if value is None or value == "":
+        if required:
+            raise BadResponse(f"{where}: {key} is missing")
+        return None
+    if isinstance(value, bool) or not isinstance(value, str | int):
+        raise BadResponse(f"{where}: {key} is not text")
+    return str(value)
+
+
+def _bool(obj: Mapping[str, Any], key: str, where: str) -> bool | None:
+    value = obj.get(key)
+    if value is None or isinstance(value, bool):
+        return value
+    raise BadResponse(f"{where}: {key} is not a boolean")
+
+
+def _int(obj: Mapping[str, Any], key: str, where: str) -> int | None:
+    value = obj.get(key)
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise BadResponse(f"{where}: {key} is not an integer")
+    return value
+
+
+def _ms(obj: Mapping[str, Any], key: str, where: str) -> datetime | None:
+    """A RevenueCat timestamp (milliseconds since the epoch) as an aware UTC datetime (V-03)."""
+    value = obj.get(key)
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise BadResponse(f"{where}: {key} is not a millisecond timestamp")
+    return datetime.fromtimestamp(value / 1000, tz=UTC)
+
+
+def _decimal(value: object, where: str) -> Decimal | None:
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int | float | str):
+        raise BadResponse(f"{where} is not a number")
+    try:
+        exact = Decimal(str(value))
+    except InvalidOperation:
+        raise BadResponse(f"{where} is not a number") from None
+    if not exact.is_finite():
+        raise BadResponse(f"{where} is not a finite number")
+    return exact.quantize(_SCALE)
+
+
+def _usd(obj: Mapping[str, Any], key: str, prefix: str, where: str) -> Row:
+    """RevenueCat's own USD amounts of ``obj[key]`` as ``<prefix>_<part>`` plus ``<currency>``."""
+    money = obj.get(key)
+    currency_col = prefix.replace("_usd", "_currency")
+    if money is None:
+        return {**{f"{prefix}_{p}": None for p in _USD_PARTS}, currency_col: None}
+    if not isinstance(money, Mapping):
+        raise BadResponse(f"{where}: {key} is not an object")
+    row: Row = {f"{prefix}_{p}": _decimal(money.get(p), f"{where}: {key}.{p}") for p in _USD_PARTS}
+    row[currency_col] = _text(money, "currency", f"{where}: {key}")
+    return row
+
+
+def _object(item: object, kind: str, where: str) -> Mapping[str, Any]:
+    if not isinstance(item, Mapping):
+        raise BadResponse(f"{where}: an item is not an object")
+    if item.get("object", kind) != kind:
+        raise BadResponse(f"{where}: expected {kind} items, got {str(item.get('object'))[:30]!r}")
+    return item
+
+
+def parse_customer(item: object) -> Row:
+    obj = _object(item, "customer", "customer")
+    where = "customer"
+    return {
+        "customer_id": _text(obj, "id", where, required=True),
+        "first_seen_at": _ms(obj, "first_seen_at", where),
+        "last_seen_at": _ms(obj, "last_seen_at", where),
+        "last_seen_app_version": _text(obj, "last_seen_app_version", where),
+        "last_seen_country": _text(obj, "last_seen_country", where),
+        "last_seen_platform": _text(obj, "last_seen_platform", where),
+        "last_seen_platform_version": _text(obj, "last_seen_platform_version", where),
+    }
+
+
+def parse_subscription(item: object, customer_id: str) -> Row:
+    obj = _object(item, "subscription", "subscription")
+    where = "subscription"
+    return {
+        "subscription_id": _text(obj, "id", where, required=True),
+        # the scanned customer; the object's own customer_id is the same customer (or an alias of it)
+        "customer_id": customer_id,
+        "original_customer_id": _text(obj, "original_customer_id", where),
+        "product_id": _text(obj, "product_id", where),
+        "store": _text(obj, "store", where),
+        "store_subscription_identifier": _text(obj, "store_subscription_identifier", where),
+        "environment": _text(obj, "environment", where),
+        "status": _text(obj, "status", where),
+        "auto_renewal_status": _text(obj, "auto_renewal_status", where),
+        "gives_access": _bool(obj, "gives_access", where),
+        "pending_payment": _bool(obj, "pending_payment", where),
+        "starts_at": _ms(obj, "starts_at", where),
+        "current_period_starts_at": _ms(obj, "current_period_starts_at", where),
+        "current_period_ends_at": _ms(obj, "current_period_ends_at", where),
+        "ends_at": _ms(obj, "ends_at", where),
+        "country": _text(obj, "country", where),
+        "ownership": _text(obj, "ownership", where),
+        "presented_offering_id": _text(obj, "presented_offering_id", where),
+        **_usd(obj, "total_revenue_in_usd", "total_revenue_usd", where),
+    }
+
+
+def parse_purchase(item: object, customer_id: str) -> Row:
+    obj = _object(item, "purchase", "purchase")
+    where = "purchase"
+    return {
+        "purchase_id": _text(obj, "id", where, required=True),
+        "customer_id": customer_id,
+        "original_customer_id": _text(obj, "original_customer_id", where),
+        "product_id": _text(obj, "product_id", where),
+        "store": _text(obj, "store", where),
+        "store_purchase_identifier": _text(obj, "store_purchase_identifier", where),
+        "environment": _text(obj, "environment", where),
+        "status": _text(obj, "status", where),
+        "purchased_at": _ms(obj, "purchased_at", where),
+        "quantity": _int(obj, "quantity", where),
+        "country": _text(obj, "country", where),
+        "ownership": _text(obj, "ownership", where),
+        "presented_offering_id": _text(obj, "presented_offering_id", where),
+        **_usd(obj, "revenue_in_usd", "revenue_usd", where),
+    }
+
+
+def parse_attribute(item: object, customer_id: str) -> Row:
+    obj = _object(item, "customer.attribute", "attribute")
+    where = "attribute"
+    value = obj.get("value")
+    if value is not None and not isinstance(value, str):
+        raise BadResponse(f"{where}: value is not text")
+    return {
+        "customer_id": customer_id,
+        "name": _text(obj, "name", where, required=True),
+        "value": value,
+        "updated_at": _ms(obj, "updated_at", where),
+    }
+
+
+def parse_product(item: object, app_types: Mapping[str, str]) -> Row:
+    obj = _object(item, "product", "product")
+    where = "product"
+    subscription = obj.get("subscription")
+    if subscription is not None and not isinstance(subscription, Mapping):
+        raise BadResponse(f"{where}: subscription is not an object")
+    sub: Mapping[str, Any] = subscription or {}
+    app_id = _text(obj, "app_id", where)
+    return {
+        "product_id": _text(obj, "id", where, required=True),
+        "store_identifier": _text(obj, "store_identifier", where),
+        "type": _text(obj, "type", where),
+        "app_id": app_id,
+        "app_type": app_types.get(app_id) if app_id else None,
+        "display_name": _text(obj, "display_name", where),
+        "subscription_duration": _text(sub, "duration", where),
+        "trial_duration": _text(sub, "trial_duration", where),
+        "grace_period_duration": _text(sub, "grace_period_duration", where),
+        "created_at": _ms(obj, "created_at", where),
+    }
+
+
+def to_batch(stream: str, rows: Sequence[Row]) -> pa.RecordBatch:
+    """The raw rows of ``stream`` in ``SCHEMAS[stream]``."""
+    return pa.RecordBatch.from_pylist(list(rows), schema=SCHEMAS[stream])
+
+
+def _unique_sorted(stream: str, rows: list[Row]) -> list[Row]:
+    """One row per key (the first seen), sorted by key, so equal content gives an equal pull (T-02, V-08)."""
+    keys = _KEYS[stream]
+    seen: dict[tuple[str, ...], Row] = {}
+    for row in rows:
+        seen.setdefault(tuple(str(row[k]) for k in keys), row)
+    return [seen[k] for k in sorted(seen)]
+
+
+# --- connector ---------------------------------------------------------------------------------------------
+
+
+class RevenueCatConnector:
+    """The C-01 REST connector: ``scan`` reads a project, ``pull_to_lake`` writes it as five pulls."""
+
+    id: str = SOURCE
+    API_VERSION: str = API_VERSION
+    full_snapshot: bool = True
+    """``connector:contract`` checks a full-snapshot connector without windows (no date filter)."""
+
+    def __init__(
+        self,
+        credential: Mapping[str, str] | None = None,
+        *,
+        transport: Transport | None = None,
+        spec_path: Path | None = None,
+    ) -> None:
+        self.spec: ConnectorSpec = load_spec(
+            spec_path or Path(__file__).with_name("connector.yaml"), API_VERSION
+        )
+        self.egress_domains: frozenset[str] = self.spec.egress_domains
+        self.rate_limit: RateLimitSpec = self.spec.rate_limit
+        self.max_window_days: int = self.spec.stream("customers").max_window_days
+        self._credential = dict(credential) if credential is not None else None
+        self._transport = transport
+
+    @staticmethod
+    def contract_api(host: str, status: int = 200, next_host: str | None = None) -> object:
+        """The fake RevenueCat API ``connector:contract`` drives this connector with."""
+        from mia.connectors.revenuecat.fake import FakeRevenueCatApi, contract_world
+
+        return FakeRevenueCatApi(contract_world(), host=host, status=status, redirect_host=next_host)
+
+    # --- requests -------------------------------------------------------------------------------------
+
+    def _key(self, credential: Mapping[str, str] | None = None) -> str:
+        chosen = credential if credential is not None else self._credential
+        if chosen is not None:
+            key = str(chosen.get("secret_key") or "").strip()
+            if not key:
+                raise AuthError("the credential has no secret key")
+            return key
+        return os.environ.get(SECRET_KEY_ENV, "").strip() or _NO_KEY
+
+    def client(self) -> HttpClient:
+        """The connection's client: paced by the declared rate limit on the network (T-03)."""
+        if self._transport is None:
+            return make_client(self.egress_domains, rate_limit=self.rate_limit)
+        return make_client(self.egress_domains, self._transport)
+
+    @staticmethod
+    @asynccontextmanager
+    async def _needs(permission: str) -> AsyncIterator[None]:
+        """Re-raise a 403 as ``PermissionMissing`` naming the RevenueCat permission the call needs."""
+        try:
+            yield
+        except PermissionMissing as exc:
+            if exc.permission is not None:
+                raise
+            raise PermissionMissing(f"{exc} (needs {permission})", permission=permission) from None
+
+    async def _pages(
+        self, client: HttpClient, key: str, path: str, permission: str, *, limit: int = PAGE_LIMIT
+    ) -> AsyncGenerator[list[object]]:
+        """Every page of a v2 list endpoint, following ``next_page`` to the end."""
+        url: str | None = f"{BASE_URL}{path}"
+        params: Mapping[str, str] | None = {"limit": str(limit)}
+        headers = {"Authorization": f"Bearer {key}", "Accept": "application/json"}
+        while url is not None:
+            async with self._needs(permission):
+                body = await client.get(url, params=params, headers=headers)
+            items = body.get("items")
+            if body.get("object") != "list" or not isinstance(items, list):
+                raise BadResponse(f"answer from {HOST}{path} is not a list object")
+            yield items
+            following = body.get("next_page")
+            if following is None or following == "":
+                url = None
+            elif isinstance(following, str):
+                url = urljoin(ORIGIN, following)  # a path; an absolute URL is checked against the allowlist
+                params = None  # next_page carries the cursor and the limit
+            else:
+                raise BadResponse(f"answer from {HOST}{path} has a malformed next_page")
+
+    async def _all(self, client: HttpClient, key: str, path: str, permission: str) -> list[object]:
+        found: list[object] = []
+        async for page in self._pages(client, key, path, permission):
+            found += page
+        return found
+
+    async def projects(self, client: HttpClient, key: str) -> list[tuple[str, str]]:
+        """``(project_id, name)`` of every project the key reaches."""
+        out = []
+        for item in await self._all(client, key, "/projects", PERMISSION_PROJECTS):
+            obj = _object(item, "project", "project")
+            project_id = str(_text(obj, "id", "project", required=True))
+            out.append((project_id, _text(obj, "name", "project") or project_id))
+        return sorted(out)
+
+    async def scan(self, client: HttpClient, project_id: str, key: str | None = None) -> Snapshot:
+        """The full state of one project: every stream's rows, deduplicated and sorted."""
+        key = key or self._key()
+        p = f"/projects/{quote(project_id, safe='')}"
+        snapshot: Snapshot = {stream: [] for stream in STREAMS}
+        async for page in self._pages(client, key, f"{p}/customers", PERMISSION_CUSTOMERS):
+            for item in page:
+                customer = parse_customer(item)
+                snapshot["customers"].append(customer)
+                cid = str(customer["customer_id"])
+                c = f"{p}/customers/{quote(cid, safe='')}"
+                for sub in await self._all(client, key, f"{c}/subscriptions", PERMISSION_SUBSCRIPTIONS):
+                    snapshot["subscriptions"].append(parse_subscription(sub, cid))
+                for buy in await self._all(client, key, f"{c}/purchases", PERMISSION_PURCHASES):
+                    snapshot["purchases"].append(parse_purchase(buy, cid))
+                for attr in await self._all(client, key, f"{c}/attributes", PERMISSION_CUSTOMERS):
+                    snapshot["customer_attributes"].append(parse_attribute(attr, cid))
+        app_types: dict[str, str] = {}
+        for item in await self._all(client, key, f"{p}/apps", PERMISSION_APPS):
+            app = _object(item, "app", "app")
+            app_id, app_type = _text(app, "id", "app", required=True), _text(app, "type", "app")
+            if app_id is not None and app_type is not None:
+                app_types[app_id] = app_type
+        for item in await self._all(client, key, f"{p}/products", PERMISSION_PRODUCTS):
+            snapshot["products"].append(parse_product(item, app_types))
+        return {stream: _unique_sorted(stream, rows) for stream, rows in snapshot.items()}
+
+    async def pull(self, client: HttpClient, start: date, end: date) -> list[tuple[str, str]]:
+        """``(day, stream:project:key)`` of every row of every project the key reaches.
+
+        A full scan has no window: ``start``/``end`` are ignored (``connector:contract``, ``mia dev record``).
+        """
+        key = self._key()
+        rows: list[tuple[str, str]] = []
+        for project_id, _name in await self.projects(client, key):
+            snapshot = await self.scan(client, project_id, key)
+            for stream in STREAMS:
+                for row in snapshot[stream]:
+                    ident = "/".join(str(row[k]) for k in _KEYS[stream])
+                    rows.append(("", f"{stream}:{project_id}:{ident}"))
+        return rows
+
+    async def pull_to_lake(self, client: HttpClient, writer: LakeWriter, project_id: str) -> list[PullRecord]:
+        """Scan ``project_id`` and write one full-snapshot pull per stream (V-02, V-08).
+
+        Nothing is written unless the whole scan succeeded. Only the writer process calls this (T-01).
+        """
+        snapshot = await self.scan(client, project_id)
+        records = []
+        for stream in STREAMS:
+            meta = PullMeta(source=SOURCE, stream=stream, account_id=project_id, api_version=API_VERSION)
+            rows = snapshot[stream]
+            records.append(writer.write_pull(meta, SCHEMAS[stream], [to_batch(stream, rows)] if rows else []))
+        return records
+
+    # --- source card ----------------------------------------------------------------------------------
+
+    async def discover(self, credential: Mapping[str, str]) -> Sequence[DiscoveredPart]:
+        """Every RevenueCat project the key reaches, as an ``rc_project`` binding."""
+        key = self._key(credential)
+        return [
+            DiscoveredPart(selector_type="rc_project", selector_value=pid, label=name)
+            for pid, name in await self.projects(self.client(), key)
+        ]
+
+    async def test_connection(self, credential: Mapping[str, str]) -> ConnectionCheck:
+        """One small call per read permission the scan needs; a 403 names the missing permission."""
+        key = self._key(credential)
+        client = self.client()
+        projects = await self.projects(client, key)
+        if not projects:
+            raise PermissionMissing("the key reaches no RevenueCat project", permission=PERMISSION_PROJECTS)
+        customers_seen = False
+        for project_id, _name in projects:
+            p = f"/projects/{quote(project_id, safe='')}"
+            for path, permission in (("/apps", PERMISSION_APPS), ("/products", PERMISSION_PRODUCTS)):
+                await self._first_page(client, key, f"{p}{path}", permission)
+            first = await self._first_page(client, key, f"{p}/customers", PERMISSION_CUSTOMERS)
+            if first:
+                cid = str(parse_customer(first[0])["customer_id"])
+                c = f"{p}/customers/{quote(cid, safe='')}"
+                for path, permission in (
+                    ("/subscriptions", PERMISSION_SUBSCRIPTIONS),
+                    ("/purchases", PERMISSION_PURCHASES),
+                    ("/attributes", PERMISSION_CUSTOMERS),
+                ):
+                    await self._first_page(client, key, f"{c}{path}", permission)
+                customers_seen = True
+        names = ", ".join(name for _pid, name in projects)
+        checked = (
+            "customers, subscriptions, purchases, attributes, apps and products"
+            if customers_seen
+            else "customers, apps and products (subscriptions and purchases are checked once a customer "
+            "exists)"
+        )
+        return ConnectionCheck(
+            message=f"{len(projects)} RevenueCat project(s): {names}. Read access confirmed for {checked}."
+        )
+
+    async def _first_page(self, client: HttpClient, key: str, path: str, permission: str) -> list[object]:
+        pages = self._pages(client, key, path, permission, limit=1)
+        try:
+            return await anext(pages, [])
+        finally:
+            await pages.aclose()

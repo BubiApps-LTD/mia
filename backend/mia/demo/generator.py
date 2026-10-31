@@ -16,6 +16,10 @@ Streams (one schema per stream, the same columns for every ad network in v1):
 - ``google_ads|meta_ads/conversions_daily``: install claims per campaign day and measurement product.
 - ``app_store_connect|google_play/installs_daily``: store install counts per app, day and country.
 - ``revenuecat/events``: purchase, renewal and refund events per RevenueCat project (append).
+- ``revenuecat/customers|subscriptions|purchases|customer_attributes|products``: one nightly full scan per
+  RevenueCat project at the end of the demo period in the REST connector's raw format (P4.03), derived from
+  the demo's events (customers, one subscription per customer and product, the products) plus synthetic
+  attribution attributes from its own random stream, so the RevenueCat ``core`` tables exist in demo mode.
 - ``ecb_fx/daily_rates``: synthetic euro reference rates for the demo's other currencies on weekdays, one
   pull per month in the ECB connector's raw format (P4.02), so ``core.fx_rates`` is built in demo mode too.
 
@@ -47,6 +51,7 @@ from typing import Any, Final
 import pyarrow as pa
 
 from mia.connectors.ecb_fx import connector as ecb
+from mia.connectors.revenuecat import connector as rc
 from mia.demo.identity import (
     AD_NETWORKS,
     DEFAULT_PROJECTS,
@@ -107,6 +112,11 @@ VERSION_RULES: Final[dict[tuple[str, str], VersionRule]] = {
     **{(n, "conversions_daily"): _DAY_SCOPE for n in ("google_ads", "meta_ads")},
     **{(s, "installs_daily"): _DAY_SCOPE for s in ("app_store_connect", "google_play")},
     ("revenuecat", "events"): VersionRule("append"),
+    # the RevenueCat REST connector's declared rule (connector.yaml: replace_scope by account, full scans)
+    **{
+        (rc.SOURCE, s): VersionRule("replace_scope", scope=("account_id",), revision=False)
+        for s in rc.STREAMS
+    },
     # the ECB connector's declared rule (connector.yaml: replace_scope by account day, no source revision)
     (ecb.SOURCE, ecb.STREAM): VersionRule(
         "replace_scope", scope=("account_id", "source_date"), revision=False
@@ -341,6 +351,7 @@ class _World:
         self._store_pulls()
         self._event_pulls()
         self._fx_pulls()
+        self._rc_scan_pulls()
         self.pulls.sort(key=lambda p: (p.pulled_at, p.pull_id))
         return DemoWorld(
             identity=self.identity,
@@ -691,6 +702,120 @@ class _World:
                 rows,
                 window=(first, last),
             )
+
+    def _rc_scan_pulls(self) -> None:
+        # its own random stream for the attributes, so adding the scan changed none of the other demo data
+        rng = random.Random(f"mia-demo-rc:{self.identity.seed}")  # noqa: S311 - synthetic data
+        sources = ("Apple Search Ads", "Facebook Ads", "Google Ads", "TikTok Ads")
+        scanned = self.end + timedelta(days=1)
+        for n, project in enumerate(self.identity.projects):
+            events = sorted(
+                (e for e in self.events if e["_project_id"] == project.project_id and e["app_user_id"]),
+                key=lambda e: (e["occurred_at"], e["event_id"]),
+            )
+            customers: dict[str, dict[str, Any]] = {}
+            subscriptions: dict[tuple[str, str, str], dict[str, Any]] = {}
+            products: dict[tuple[str, str], dict[str, Any]] = {}
+            for e in events:
+                user, store, product = str(e["app_user_id"]), str(e["store"]), str(e["product_id"])
+                rc_product = f"prod_{uuid.uuid5(_NAMESPACE, f'{store}:{product}').hex[:12]}"
+                products.setdefault(
+                    (store, product),
+                    {
+                        "product_id": rc_product,
+                        "store_identifier": product,
+                        "type": "subscription",
+                        "app_id": f"app_{store}",
+                        "app_type": store,
+                        "display_name": product,
+                        "subscription_duration": "P1M",
+                        "trial_duration": None,
+                        "grace_period_duration": None,
+                        "created_at": _at(self.start, 0),
+                    },
+                )
+                c = customers.setdefault(user, {"customer_id": user, "first_seen_at": e["first_seen_at"]})
+                c.update(
+                    last_seen_at=e["occurred_at"],
+                    last_seen_app_version=None,
+                    last_seen_country=e["country"],
+                    last_seen_platform="iOS" if store == "app_store" else "Android",
+                    last_seen_platform_version=None,
+                )
+                sub = subscriptions.setdefault(
+                    (user, store, product),
+                    {
+                        "subscription_id": "sub_"
+                        + uuid.uuid5(_NAMESPACE, f"{user}:{store}:{product}").hex[:12],
+                        "customer_id": user,
+                        "original_customer_id": user,
+                        "product_id": rc_product,
+                        "store": store,
+                        "store_subscription_identifier": None,
+                        "environment": "production",
+                        "starts_at": e["occurred_at"],
+                        "country": e["country"],
+                        "ownership": "purchased",
+                        "presented_offering_id": None,
+                        **{
+                            f"total_revenue_usd_{p}": None for p in ("gross", "commission", "tax", "proceeds")
+                        },
+                        "total_revenue_currency": None,
+                        "_refunded": False,
+                    },
+                )
+                if e["event_type"] == "refund":
+                    sub["_refunded"] = True
+                else:
+                    sub["current_period_starts_at"] = e["occurred_at"]
+                    sub["current_period_ends_at"] = e["occurred_at"] + timedelta(days=30)
+            subs = []
+            for sub in subscriptions.values():
+                ends = sub.get("current_period_ends_at") or sub["starts_at"]
+                active = not sub["_refunded"] and ends > _at(scanned, 0)
+                row = {k: v for k, v in sub.items() if not k.startswith("_")}
+                row.setdefault("current_period_starts_at", sub["starts_at"])
+                row.setdefault("current_period_ends_at", ends)
+                row.update(
+                    status="active" if active else "expired",
+                    auto_renewal_status="will_renew" if active else "will_not_renew",
+                    gives_access=active,
+                    pending_payment=False,
+                    ends_at=None if active else ends,
+                )
+                subs.append(row)
+            attributes = []
+            for user in sorted(customers):
+                pick = rng.random()
+                if pick < 0.4:
+                    continue  # organic: no attribution attribute
+                media = sources[int(pick * 10) % len(sources)]
+                at = customers[user]["first_seen_at"]
+                attributes += [
+                    {"customer_id": user, "name": "$mediaSource", "value": media, "updated_at": at},
+                    {
+                        "customer_id": user,
+                        "name": "$campaign",
+                        "value": f"demo_{rng.randint(1, 9)}",
+                        "updated_at": at,
+                    },
+                ]
+            scan = {
+                "customers": [customers[k] for k in sorted(customers)],
+                "subscriptions": sorted(subs, key=lambda r: r["subscription_id"]),
+                "purchases": [],
+                "customer_attributes": sorted(attributes, key=lambda r: (r["customer_id"], r["name"])),
+                "products": sorted(products.values(), key=lambda r: r["product_id"]),
+            }
+            for stream in rc.STREAMS:
+                self._add(
+                    _at(scanned, 13, n),
+                    rc.SOURCE,
+                    stream,
+                    self.rc_projects[project.project_id],
+                    rc.SCHEMAS[stream],
+                    scan[stream],
+                )
 
     # --- known truths ----------------------------------------------------------------------------------
 

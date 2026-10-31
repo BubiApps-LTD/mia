@@ -162,7 +162,8 @@ def test_routes_need_a_session_and_csrf(data_dir: Path) -> None:
         assert c.post("/api/connections/c/test").status_code == 401
         assert c.post("/api/connections/c/discover").status_code == 401
         assert c.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
-        assert c.get("/api/sources").json() == []  # no connector ships in this build yet
+        # the shipped card sources: RevenueCat since P4.03 (ECB FX needs no credential, so it has no card)
+        assert [card["source"] for card in c.get("/api/sources").json()] == ["revenuecat"]
         assert c.post("/api/connections/c/test").status_code == 403
         assert c.post("/api/connections/c/discover").status_code == 403
 

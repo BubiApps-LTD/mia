@@ -1,6 +1,6 @@
 # `core` tables and common columns
 
-> Last updated: 2026-10-31 — P4.02 · Source: blueprint §8.4, §8.5 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P4.03 · Source: blueprint §8.4, §8.5 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Common columns (in every fact table)
 
@@ -19,7 +19,7 @@
 
 ## `core` tables
 
-Built so far (P1.13, fed by the demo generator until the connectors arrive; column subsets of the rows below, documented in `warehouse/catalog/core/`): `core.ad_campaigns`, `core.ad_perf_campaign_country_daily`, `core.ad_conversions_daily`, `core.store_installs_daily`, `core.revenue_events`.
+Built so far (P1.13, fed by the demo generator until the connectors arrive; column subsets of the rows below, documented in `warehouse/catalog/core/`): `core.ad_campaigns`, `core.ad_perf_campaign_country_daily`, `core.ad_conversions_daily`, `core.store_installs_daily`, `core.revenue_events`; from the RevenueCat REST scan (P4.03, [revenuecat](../connectors/revenuecat.md)): `core.customers`, `core.subscriptions`, `core.customer_attributes` (contact details and device ids in `personal_value`, hashed for agents), `core.products`.
 
 The grain and natural key of each table are defined in the catalog. The list below is the complete list for v1.
 

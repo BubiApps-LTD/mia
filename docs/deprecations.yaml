@@ -19,3 +19,10 @@ apis:
     checked: 2026-10-31
     shutdown: null
     source: https://data.ecb.europa.eu/help/api/overview
+  - connector: revenuecat
+    api: RevenueCat REST API
+    version: v2
+    owner: maintainer
+    checked: 2026-10-31
+    shutdown: null
+    source: https://www.revenuecat.com/docs/api-v2

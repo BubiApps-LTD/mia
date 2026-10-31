@@ -1,0 +1,44 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+table: core.subscriptions
+description: >-
+  Current state of every RevenueCat subscription as of the newest complete nightly scan (C-01 REST path):
+  status, auto-renewal, current period, store and RevenueCat's own lifetime USD totals.
+grain: one row per provider subscription
+keys: [provider, account_id, subscription_id]
+sources: [revenuecat/subscriptions]
+join_recipes:
+  - "core.subscriptions.product_id = core.products.product_id AND core.subscriptions.account_id = core.products.account_id"
+  - "core.subscriptions.user_key = core.customers.user_key AND core.subscriptions.account_id = core.customers.account_id"
+pitfalls:
+  - The state is that of the last complete nightly scan, not of right now.
+  - total_revenue_usd_* are RevenueCat's own lifetime figures in USD, not store amounts; they overlap with core.revenue_events and core.transactions and are not summed with them.
+  - Sandbox subscriptions are included; environment tells them apart.
+columns:
+  - {name: provider, description: "Connector id of the revenue provider: revenuecat."}
+  - {name: account_id, description: "The RevenueCat project id."}
+  - {name: subscription_id, source_field: subscription.id, description: "RevenueCat's subscription id."}
+  - {name: user_key, pii_class: pseudonymous_id, description: "The RevenueCat customer id the scan found the subscription under."}
+  - {name: original_user_key, pii_class: pseudonymous_id, source_field: subscription.original_customer_id, description: "The customer id that originally made the purchase."}
+  - {name: product_id, source_field: subscription.product_id, description: "RevenueCat's product id (core.products.product_id)."}
+  - {name: store, source_field: subscription.store, description: "The store, as reported (app_store, play_store, stripe, ...)."}
+  - {name: store_subscription_id, pii_class: pseudonymous_id, source_field: subscription.store_subscription_identifier, description: "The store's id of the subscription (e.g. the original transaction id)."}
+  - {name: environment, source_field: subscription.environment, description: "production or sandbox."}
+  - {name: status, source_field: subscription.status, description: "RevenueCat's status: trialing, active, expired, in_grace_period, in_billing_retry, paused, incomplete or unknown."}
+  - {name: auto_renewal_status, source_field: subscription.auto_renewal_status, description: "will_renew, will_not_renew, will_change_product, will_pause, requires_price_increase_consent or has_already_renewed."}
+  - {name: gives_access, source_field: subscription.gives_access, description: "Whether the subscription grants its entitlements now, as reported."}
+  - {name: pending_payment, source_field: subscription.pending_payment, description: "Whether a payment is pending, as reported."}
+  - {name: starts_at, source_field: subscription.starts_at, description: "When the subscription started (UTC)."}
+  - {name: current_period_starts_at, source_field: subscription.current_period_starts_at, description: "Start of the current billing period (UTC)."}
+  - {name: current_period_ends_at, source_field: subscription.current_period_ends_at, description: "End of the current billing period (UTC)."}
+  - {name: ends_at, source_field: subscription.ends_at, description: "When the subscription ended or will end (UTC); NULL while it renews."}
+  - {name: country, source_field: subscription.country, description: "ISO 3166 alpha-2 country of the purchase, as reported."}
+  - {name: ownership, source_field: subscription.ownership, description: "purchased or family_shared."}
+  - {name: presented_offering_id, source_field: subscription.presented_offering_id, description: "The offering shown when the customer subscribed."}
+  - {name: total_revenue_usd_gross, type: "DECIMAL(38,9)", unit: currency, additivity: "overlaps_with:core.revenue_events", vendor_computed: true, source_field: subscription.total_revenue_in_usd.gross, description: "RevenueCat's lifetime gross revenue of the subscription in USD, as reported."}
+  - {name: total_revenue_usd_commission, type: "DECIMAL(38,9)", unit: currency, additivity: "overlaps_with:core.revenue_events", vendor_computed: true, source_field: subscription.total_revenue_in_usd.commission, description: "RevenueCat's lifetime store commission of the subscription in USD, as reported."}
+  - {name: total_revenue_usd_tax, type: "DECIMAL(38,9)", unit: currency, additivity: "overlaps_with:core.revenue_events", vendor_computed: true, source_field: subscription.total_revenue_in_usd.tax, description: "RevenueCat's lifetime tax of the subscription in USD, as reported."}
+  - {name: total_revenue_usd_proceeds, type: "DECIMAL(38,9)", unit: currency, additivity: "overlaps_with:core.revenue_events", vendor_computed: true, source_field: subscription.total_revenue_in_usd.proceeds, description: "RevenueCat's lifetime proceeds of the subscription in USD, as reported."}
+  - {name: total_revenue_currency, source_field: subscription.total_revenue_in_usd.currency, description: "ISO 4217 code of the total_revenue_usd_* columns (USD)."}
+  - {name: project_id, description: "The project from the RevenueCat project's rc_project binding."}
+  - {name: pulled_at, description: "When MIA pulled the scan the row comes from (UTC)."}
+  - {name: pull_id, description: "The pull the row comes from."}

@@ -11,10 +11,11 @@ from collections.abc import Callable, Sequence
 
 from mia.connectors.base.recorder import RecordableConnector
 from mia.connectors.ecb_fx import EcbFxConnector
+from mia.connectors.revenuecat import RevenueCatConnector
 
 ConnectorFactory = Callable[[], RecordableConnector]
 
-CONNECTORS: Sequence[ConnectorFactory] = (EcbFxConnector,)
+CONNECTORS: Sequence[ConnectorFactory] = (EcbFxConnector, RevenueCatConnector)
 
 
 def connector_by_id(

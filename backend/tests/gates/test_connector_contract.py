@@ -18,6 +18,11 @@ request in ``seen`` (URLs) and ``headers_seen``, says which window a URL asked f
 forces ``status`` and, given ``next_host``, points the next page (or a redirect) at that host. A connector
 without one is driven by ``FakeApi``. The API version may travel in the URL or in a request header.
 
+A **full-snapshot** connector (``full_snapshot = True``, e.g. RevenueCat's nightly customer scan, P4.03)
+reads its source without a date filter, so it has no windows to split: its pull must return exactly the
+``total`` rows its fake API serves over several pages, once each; the version, idempotency, error-kind and
+egress checks are the same. The probe: a full-snapshot connector that reads only the first page.
+
 The contract runs against a reference connector and client, and must catch a connector that reads only
 the first page, one that does not split windows, one that leaks raw errors and a client without an
 allowlist. P1.11/P1.12 create ``mia.connectors.base.make_client`` and ``mia.connectors.registry.CONNECTORS``
@@ -130,6 +135,7 @@ async def violations(connector: Connector, make_client: MakeClient) -> list[str]
     host = sorted(connector.egress_domains)[0]
     if not isinstance(connector.API_VERSION, str) or not connector.API_VERSION:
         found.append("no API_VERSION constant")
+    snapshot = bool(getattr(connector, "full_snapshot", False))
 
     async def pull(api: Any, start: date, end: date) -> list[tuple[str, str]]:
         return await connector.pull(make_client(connector.egress_domains, api), start, end)
@@ -144,7 +150,10 @@ async def violations(connector: Connector, make_client: MakeClient) -> list[str]
         for url, headers in zip(api.seen, api.headers_seen, strict=True)
     ):
         found.append("request without the API version")
-    if len(got) != days * 2 or {d for d, _ in got} != {
+    if snapshot:
+        if len(got) != api.total or len(set(got)) != len(got):
+            found.append("pagination lost rows of the full snapshot")
+    elif len(got) != days * 2 or {d for d, _ in got} != {
         (start + timedelta(i)).isoformat() for i in range(days)
     }:
         found.append("pagination or window split lost rows")
@@ -271,8 +280,64 @@ class RawErrors(FakeConnector):
             raise RuntimeError(str(exc)) from None
 
 
+@dataclass
+class FakeSnapshotApi:
+    """Serves ``total`` entities without a date filter, ``PAGE_SIZE`` per page (full-snapshot contract)."""
+
+    host: str
+    status: int = 200
+    next_host: str | None = None
+    total: int = 7
+    seen: list[str] = field(default_factory=list)
+    headers_seen: list[dict[str, str]] = field(default_factory=list)
+
+    @staticmethod
+    def window_of(url: str) -> tuple[str, str] | None:
+        return None
+
+    async def __call__(self, request: object) -> Response:
+        url = str(getattr(request, "url", request))
+        self.seen.append(url)
+        self.headers_seen.append(dict(getattr(request, "headers", None) or {}))
+        if self.status != 200:
+            return Response(self.status, {"error": "fake"})
+        parts = urlsplit(url)
+        offset = int(parse_qs(parts.query).get("cursor", ["0"])[0])
+        body: dict[str, object] = {
+            "rows": [["", f"entity-{i}"] for i in range(offset, min(offset + PAGE_SIZE, self.total))]
+        }
+        if offset + PAGE_SIZE < self.total:
+            body["next"] = f"https://{self.next_host or self.host}{parts.path}?cursor={offset + PAGE_SIZE}"
+        return Response(200, body)
+
+
+class FakeSnapshotConnector(FakeConnector):
+    full_snapshot = True
+
+    @staticmethod
+    def contract_api(host: str, status: int = 200, next_host: str | None = None) -> FakeSnapshotApi:
+        return FakeSnapshotApi(host, status=status, next_host=next_host)
+
+    async def pull(self, client: Client, start: date, end: date) -> list[tuple[str, str]]:
+        rows: list[tuple[str, str]] = []
+        url: str | None = f"https://graph.fake.example/{self.API_VERSION}/users"
+        while url:
+            body = await client.get(url)
+            page = body["rows"]
+            assert isinstance(page, list)
+            rows += [(d, k) for d, k in page]
+            nxt = body.get("next")
+            url = str(nxt) if nxt and self.follow_pages else None
+        return rows
+
+
+class FirstPageOnlySnapshot(FakeSnapshotConnector):
+    follow_pages = False
+
+
 async def test_reference_connector_meets_the_contract() -> None:
     assert await violations(FakeConnector(), reference_client) == []
+    assert await violations(FakeSnapshotConnector(), reference_client) == []
 
 
 async def test_reference_connector_meets_the_contract_through_the_real_base_client() -> None:
@@ -297,6 +362,7 @@ async def test_real_connectors_meet_the_contract() -> None:
     ("connector", "make_client", "caught"),
     [
         (FirstPageOnly(), reference_client, "pagination or window split lost rows"),
+        (FirstPageOnlySnapshot(), reference_client, "pagination lost rows of the full snapshot"),
         (NoWindowSplit(), reference_client, "window longer than max_window_days"),
         (RawErrors(), reference_client, "HTTP 401 raised RuntimeError, expected AuthError"),
         (FakeConnector(), open_client, "transport reached a host outside egress_domains"),
