@@ -11,7 +11,9 @@ the project model, plus the seeded known-truths file; ``backup``, ``restore``,
 one file per month; ``--versions`` also drops never-visible versions. ``mcp-token create|list|revoke``
 (P3.02) manages MCP bearer tokens like the panel MCP tab: ``create`` prints the token and the client
 snippets once, only the hash is stored. ``mcp-calls`` (P3.12) prints the recent MCP calls of the audit
-(``mcp_calls``) like the panel MCP tab, newest first. Output names key ids and paths only,
+(``mcp_calls``) like the panel MCP tab, newest first. ``mcp-stdio`` (P3.13) is the stdio bridge to the MCP
+endpoint for stdio-only clients (token from ``MIA_MCP_TOKEN``, ``docker exec -i``), and ``mcp-bundle`` writes
+the ``.mcpb`` package for Claude Desktop. Output names key ids and paths only,
 never key
 material or a credential value.
 """
@@ -33,7 +35,9 @@ from mia.demo.identity import DEFAULT_SEED
 from mia.doctor import run_doctor
 from mia.lake import LakeWriteError
 from mia.lake.compaction import Compactor, StreamId, VersionRule, release_replaced, rule_from_spec
+from mia.mcp import bridge
 from mia.mcp.audit import RECENT_DEFAULT, RECENT_MAX, AuditLog
+from mia.mcp.mcpb import build_mcpb
 from mia.mcp.tokens import TokenError, TokenStore, client_snippets, endpoint_url
 from mia.state import MigrationError, SqliteRecordStore, data_dir, open_state, state_path
 from mia.state.projects import ProjectModelError, ProjectStore
@@ -376,6 +380,18 @@ def _parser() -> argparse.ArgumentParser:
     )
     calls.add_argument("--token", metavar="TOKEN_ID", help="only the calls of this token")
     calls.add_argument("--data-dir", help=data_help)
+    stdio = commands.add_parser(
+        "mcp-stdio",
+        help=f"stdio bridge to the MCP endpoint for stdio-only clients (token from ${bridge.ENV_TOKEN})",
+    )
+    stdio.add_argument(
+        "--url",
+        help=f"MCP endpoint (default: ${bridge.ENV_URL} or {bridge.DEFAULT_URL}); http only on loopback",
+    )
+    bundle = commands.add_parser(
+        "mcp-bundle", help="write the .mcpb package of the stdio bridge for Claude Desktop"
+    )
+    bundle.add_argument("--out", default="mia.mcpb", help="bundle file (default: mia.mcpb)")
     dev = commands.add_parser("dev", help="developer tools (not used in production)")
     dev_commands = dev.add_subparsers(dest="dev_command", required=True)
     rec = dev_commands.add_parser(
@@ -422,6 +438,11 @@ def main(
             return _mcp_token(args)
         if args.command == "mcp-calls":
             return _mcp_calls(args)
+        if args.command == "mcp-stdio":
+            return bridge.main(["--url", args.url] if args.url else [])
+        if args.command == "mcp-bundle":
+            print(f"bundle: {build_mcpb(Path(args.out))}")
+            return 0
         if args.command in NOT_BUILT:
             return _not_built(args.command)
         if args.command == "rotate-key":

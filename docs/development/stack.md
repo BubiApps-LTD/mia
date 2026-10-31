@@ -42,7 +42,7 @@ mia/
 │   ├── mia/
 │   │   ├── app.py                 # FastAPI setup, lifespan, mounts
 │   │   ├── config.py
-│   │   ├── cli.py                 # mia init|backup|restore|rotate-key|doctor|demo|rebuild-warehouse|compact|mcp-token|mcp-calls|dev record
+│   │   ├── cli.py                 # mia init|backup|restore|rotate-key|doctor|demo|rebuild-warehouse|compact|mcp-token|mcp-calls|mcp-stdio|mcp-bundle|dev record
 │   │   ├── datadir.py             # data folder layout, mia init
 │   │   ├── doctor.py              # mia doctor checks and redacted report
 │   │   ├── vault/                 # S-01

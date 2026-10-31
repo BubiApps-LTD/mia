@@ -58,6 +58,9 @@ NETWORK_PATHS: dict[str, str] = {
     "mia.connectors.base": "connector HTTP client: egress_domains allowlist (U-05) + SSRF policy (S-11)",
     # P1.09: a local child process, not a connection; the worker's external access is off and locked (T-01).
     "mia.supervisor": "starts the local query worker (python -m mia.warehouse.worker), scrubbed environment",
+    # P3.13: the stdio bridge talks only to MIA's own MCP endpoint (http on loopback or https, no proxy, no
+    # redirect); it is a client-side command, never started by the server.
+    "mia.mcp.bridge": "mia mcp-stdio: relays stdio to the configured MIA MCP endpoint only (S-09)",
 }
 
 
