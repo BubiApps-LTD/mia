@@ -1,6 +1,6 @@
 # C-04 App Store Connect
 
-> Last updated: 2026-10-30 — P0.01 · Source: blueprint §10.6 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P4.05 · Source: blueprint §10.6 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 - **Credential:** ES256 JWT, `aud = appstoreconnect-v1`. Most endpoints reject a token with a lifetime longer than 20 minutes; MIA generates a token on every run.
   - Creating the Analytics report request **for the first time requires the Admin role**. After that, the "Sales and Reports" or "Finance" role is enough to download.
@@ -21,3 +21,15 @@
   - A request being stopped after a long period of non-use (`stoppedDueToInactivity`) is monitored, and the request is recreated if needed.
 - **Finance:** Monthly, per region (parameter details are within the scope of SP-06).
 - **Reviews:** `/v1/apps/{id}/customerReviews`. Read from the newest backward, up to the last seen ID.
+
+## Implementation (P4.05)
+
+`backend/mia/connectors/app_store_connect/` (`connector.py`, `token.py`, `reports.py`, `fake.py`, `connector.yaml`); account-level connection, card category `store`, egress only `api.appstoreconnect.apple.com`, 2 requests/second and 3,500/hour (`X-Rate-Limit` kept as the quota header). Analytics Reports follow in P4.06.
+
+- **Credential:** issuer ID, key ID, the pasted `.p8` text (multi-line, masked) and the vendor number. `token.py` signs an ES256 JWT (`kid`, `iss`, `iat`, `exp`, `aud = appstoreconnect-v1`, JWS `r || s` signature) that lives 15 minutes and is signed anew once less than a minute is left. A key that is not a P-256 PEM is an `AuthError` that never echoes the key. `mia dev record app_store_connect` reads `MIA_ASC_ISSUER_ID`, `MIA_ASC_KEY_ID`, `MIA_ASC_PRIVATE_KEY_FILE` and `MIA_ASC_VENDOR_NUMBER`.
+- **Card:** `test_connection` lists the apps, reads the SALES file of three Pacific days ago (a 404 there still proves the role and the vendor; a 403 names the "Sales and Reports role"), then the financial report and one review page as optional checks that name the missing Finance or Customer Support role. `discover` offers every app as a `store_app` binding (Apple ID).
+- **Report files** (`reports.py`): streams `sales_summary_daily` (SALES/SUMMARY 1_1), `subscription_summary_daily` (SUBSCRIPTION/SUMMARY 1_3), `subscription_event_daily` (SUBSCRIPTION_EVENT/SUMMARY 1_3), `subscriber_detailed_daily` (SUBSCRIBER/DETAILED 1_3) and `finance_monthly` (FINANCIAL, region `ZZ`). One file is one pull: account = vendor number, window = the day (finance: the first day of the `YYYY-MM` label), `replace_scope` by account day, so a re-read of an unchanged file writes nothing and a file Apple published late fills its day on the 3-day re-read. The raw row is one data line: `line_number` (header = 1) and `fields_json`, the line's cells keyed by Apple's headers, so a new Apple column needs no code change. SALES lines are checked on the way in (integer units, exact amounts with at most 9 decimals, ISO currency and country codes, `MM/DD/YYYY` days), a bad line is `BadResponse`. Finance keeps the data lines and drops Apple's `Total_*` block. Bodies are gzip or plain TSV (a recorded fixture keeps plain text; recording a live gzip answer is refused by the recorder until P4.14).
+- **Missing file:** HTTP 404 is a day without a file (an `empty` pull); before 12:00 PT of the next day (finance: before the second month after the label) it is `NotPublished` with the wait until then.
+- **Reviews:** `customer_reviews`, newest first (`sort=-createdDate`, `include=response`, 200 a page), stopping at the last seen review id; one pull per read, `keyed_upsert` on the review id; a monthly full re-read (`deep_reconcile`) brings replies written later to older reviews.
+- **Apps:** `apps`, full snapshot by account; maps an in-app purchase line's Parent Identifier (the app's SKU) to the app's Apple ID.
+- **Models:** `core.store_sales` (one row per SALES line of the newest pull of each vendor day; Apple's per-unit proceeds and price as `DECIMAL(38,9)` in their own currencies, units negative for refunds; `store_app_ref` and `project_id` through the `store_app` binding) and `core.store_reviews` (newest observation per review; the reviewer nickname is `pii_class: direct`, hashed for agents). The subscription reports and the financial report stay in `raw`.

@@ -474,3 +474,189 @@ async def test_scn_connect_source_fixture_revenuecat_export_webhook_charts(data_
             (date(2026, 1, 9), "12.490000000"),
             (date(2026, 1, 10), "49.990000000"),
         ]
+
+
+# --- C-04 App Store Connect sales (P4.05) ------------------------------------------------------------------
+
+ASC_FIXTURE = FIXTURES / "connectors" / "app_store_connect" / "2026-01-05_2026-01-07.json"
+ASC_GOLDEN = FIXTURES / "golden" / "app_store_connect" / "core_store_sales.json"
+ASC_WINDOW = (date(2026, 1, 5), date(2026, 1, 7))
+ASC_NOW = datetime(2026, 1, 10, 18, tzinfo=UTC)
+MAGIC_WEATHER, POCKET_SKY = "1584931234", "1601234567"
+ASC_SNAPSHOT = ProjectSnapshot(
+    projects=RC_SNAPSHOT.projects,
+    connections=(
+        Connection("conn-asc", "app_store_connect", "account", None, "App Store Connect", "active", None),
+    ),
+    bindings=(
+        Binding("prj-weather", "conn-asc", "app_store_connect", "store_app", MAGIC_WEATHER, "manual"),
+        Binding("prj-other", "conn-asc", "app_store_connect", "store_app", POCKET_SKY, "manual"),
+    ),
+)
+SALES_SQL = (
+    "SELECT CAST(source_date AS VARCHAR), line_number, sku, product_type_identifier, units, "
+    "CAST(developer_proceeds_per_unit AS VARCHAR), proceeds_currency, "
+    "CAST(customer_price_per_unit AS VARCHAR), "
+    "customer_currency, country, store_app_ref, project_id FROM core.store_sales "
+    "ORDER BY source_date, line_number"
+)
+
+
+def asc_build(data_dir: Path) -> duckdb.DuckDBPyConnection:
+    target = data_dir / "mia.duckdb"
+    rebuild_warehouse(
+        data_dir / "lake", target, load_models(models_dir()), load_catalog(catalog_dir()), ASC_SNAPSHOT
+    )
+    return duckdb.connect(str(target), read_only=True)
+
+
+async def test_scn_connect_source_fixture_app_store_connect(data_dir: Path) -> None:
+    from mia.connectors.app_store_connect import SALES_REPORTS, SALES_SUMMARY, AppStoreConnectConnector
+    from mia.connectors.app_store_connect.fake import (
+        FakeAppStoreConnectApi,
+        docs_credential,
+        docs_key,
+        docs_sample,
+        sales_line,
+        tsv,
+    )
+    from mia.connectors.app_store_connect.reports import SALES_COLUMNS
+
+    key = docs_key()
+    credential = docs_credential(key)
+    team = docs_sample()
+    api = FakeAppStoreConnectApi(team=team, public_key=key.public_key())
+
+    # the source card: the key, the vendor's sales reports and the optional roles; the team's apps
+    card = AppStoreConnectConnector(transport=api, now=lambda: ASC_NOW)
+    message = (await card.test_connection(credential)).message
+    assert message.startswith("2 app(s) on the team; sales reports of vendor 85012345 are readable.")
+    parts = await card.discover(credential)
+    assert [(p.selector_type, p.selector_value) for p in parts] == [
+        ("store_app", MAGIC_WEATHER),
+        ("store_app", POCKET_SKY),
+    ]
+
+    # the SALES files replayed from the fixture server, everything else from the fake API → lake
+    connector = AppStoreConnectConnector(credential, now=lambda: ASC_NOW)
+    writer = LakeWriter(data_dir / "lake", clock=Clock())
+    replay = make_client(connector.egress_domains, ReplayTransport(load_fixture(ASC_FIXTURE)))
+    first = await connector.pull_reports_to_lake(replay, writer, *ASC_WINDOW, [SALES_SUMMARY])
+    assert [(r.status, r.rows) for r in first] == [("written", 3), ("empty", 0), ("written", 3)]
+    client = make_client(connector.egress_domains, api)
+    await connector.pull_reports_to_lake(client, writer, *ASC_WINDOW, SALES_REPORTS[1:])
+    [finance] = await connector.pull_finance_to_lake(client, writer, date(2025, 12, 1), date(2025, 12, 31))
+    assert finance.rows == 1
+    assert (await connector.pull_apps_to_lake(client, writer)).rows == 2
+    reviews = await connector.pull_reviews_to_lake(client, writer, MAGIC_WEATHER)
+    assert reviews.record.rows == 3
+
+    golden = [tuple(r) for r in json.loads(ASC_GOLDEN.read_text(encoding="utf-8"))]
+    with asc_build(data_dir) as conn:
+        assert [tuple(r) for r in conn.execute(SALES_SQL).fetchall()] == golden
+        # V-04: exact amounts, never a float
+        assert conn.execute(
+            "SELECT column_name, data_type FROM information_schema.columns WHERE table_schema = 'core' "
+            "AND table_name = 'store_sales' AND column_name LIKE '%per_unit' ORDER BY column_name"
+        ).fetchall() == [
+            ("customer_price_per_unit", "DECIMAL(38,9)"),
+            ("developer_proceeds_per_unit", "DECIMAL(38,9)"),
+        ]
+        assert conn.execute(
+            "SELECT review_id, rating, territory, reply_body, reply_state, store_app_ref, project_id "
+            "FROM core.store_reviews ORDER BY created_at"
+        ).fetchall() == [
+            ("00000046-1d5b-6f03-a3d1-6c1e00000001", 4, "TUR", None, None, MAGIC_WEATHER, "prj-weather"),
+            ("00000046-1d5b-6f03-a3d1-6c1e00000002", 5, "USA", "Thank you!", "PUBLISHED", MAGIC_WEATHER,
+             "prj-weather"),
+            ("00000046-1d5b-6f03-a3d1-6c1e00000003", 2, "DEU", None, None, MAGIC_WEATHER, "prj-weather"),
+        ]  # fmt: skip
+        # the subscription reports and the financial report stay in raw, as Apple wrote them
+        assert conn.execute(
+            "SELECT report_type, count(*) FROM ("
+            "SELECT report_type FROM raw.app_store_connect__subscription_summary_daily UNION ALL "
+            "SELECT report_type FROM raw.app_store_connect__subscription_event_daily UNION ALL "
+            "SELECT report_type FROM raw.app_store_connect__subscriber_detailed_daily UNION ALL "
+            "SELECT report_type FROM raw.app_store_connect__finance_monthly) GROUP BY ALL ORDER BY 1"
+        ).fetchall() == [("FINANCIAL", 1), ("SUBSCRIBER", 1), ("SUBSCRIPTION", 1), ("SUBSCRIPTION_EVENT", 1)]
+        assert conn.execute(
+            "SELECT fiscal_period, region_code, "
+            "json_extract_string(fields_json, '$.\"Extended Partner Share\"') "
+            "FROM raw.app_store_connect__finance_monthly"
+        ).fetchall() == [("2025-12", "ZZ", "782.88")]
+        documented = conn.execute(
+            "SELECT dataset FROM meta.datasets WHERE dataset IN ('core.store_sales', 'core.store_reviews') "
+            "ORDER BY dataset"
+        ).fetchall()
+        assert documented == [("core.store_reviews",), ("core.store_sales",)]
+        catalog = conn.execute(
+            "SELECT dataset, column_name, pii_class, mcp_exposure FROM meta.columns"
+        ).fetchall()
+        exposure = Exposure.from_catalog(catalog)
+        assert exposure.of("core.store_reviews", "reviewer_nickname") == "hash"
+        assert exposure.of("core.store_reviews", "body") == "show"
+
+        # project scope: each project sees its own apps' lines only (U-09)
+        rows = conn.execute(
+            "SELECT table_schema || '.' || table_name, list(column_name ORDER BY ordinal_position) "
+            "FROM information_schema.columns WHERE table_schema IN ('core', 'link', 'raw', 'meta') "
+            "GROUP BY ALL"
+        ).fetchall()
+        relations = Relations.from_columns(dict(rows), exposure)
+        policy = Policy(hash_key="k" * 32)
+        lines = "SELECT DISTINCT store_app_ref FROM core.store_sales ORDER BY 1"
+        mine = compile_query(lines, Scope("prj-weather"), relations, policy)
+        other = compile_query(lines, Scope("prj-other"), relations, policy)
+        assert conn.execute(mine.sql).fetchall() == [(MAGIC_WEATHER,)]
+        assert conn.execute(other.sql).fetchall() == [(POCKET_SKY,)]
+        nobody = compile_query(
+            "SELECT count(*) FROM core.store_reviews", Scope("prj-other"), relations, policy
+        )
+        assert conn.execute(nobody.sql).fetchall() == [(0,)]
+
+    # the same files again: no new file, the same rows (T-02, V-08)
+    files = sorted((data_dir / "lake").rglob("*.parquet"))
+    again = await connector.pull_reports_to_lake(replay, writer, *ASC_WINDOW, [SALES_SUMMARY])
+    assert [r.status for r in again] == ["unchanged"] * 3
+    assert sorted((data_dir / "lake").rglob("*.parquet")) == files
+
+    # Apple published the 01-06 file late: the re-read of the day fills it, other days stay (V-02)
+    team.reports[("SALES", "2026-01-06")] = tsv(
+        SALES_COLUMNS,
+        [sales_line(date(2026, 1, 6), SKU="MW-IOS", Title="MagicWeather", **{
+            "Product Type Identifier": "1F", "Units": "7", "Developer Proceeds": "0",
+            "Customer Currency": "JPY", "Country Code": "JP", "Currency of Proceeds": "JPY",
+            "Apple Identifier": MAGIC_WEATHER, "Customer Price": "0"})],
+    )  # fmt: skip
+    [late] = await connector.pull_reports_to_lake(
+        client, writer, date(2026, 1, 6), date(2026, 1, 6), [SALES_SUMMARY]
+    )
+    assert (late.status, late.rows) == ("written", 1)
+    # a new review and a reply to an older one: the incremental read brings the new one only, the monthly
+    # full re-read the reply (keyed_upsert: the newest observation wins)
+    reviews_of = team.reviews[MAGIC_WEATHER]
+    reviews_of.insert(0, {"id": "00000046-1d5b-6f03-a3d1-6c1e00000004", "rating": 3, "title": "Ok",
+                          "body": "Fine.", "nickname": "drizzle", "territory": "GBR",
+                          "created": "2026-01-09T08:00:00-08:00"})  # fmt: skip
+    reviews_of[-1]["response"] = {
+        "id": "rsp-0001",
+        "responseBody": "Dark mode ships in 3.3.",
+        "lastModifiedDate": "2026-01-09T09:00:00-08:00",
+        "state": "PUBLISHED",
+    }
+    newer = await connector.pull_reviews_to_lake(client, writer, MAGIC_WEATHER, reviews.newest_id)
+    assert (newer.record.rows, newer.newest_id) == (1, "00000046-1d5b-6f03-a3d1-6c1e00000004")
+    with asc_build(data_dir) as conn:
+        assert conn.execute(
+            "SELECT units, country FROM core.store_sales WHERE source_date = DATE '2026-01-06'"
+        ).fetchall() == [(7, "JP")]
+        assert conn.execute("SELECT count(*) FROM core.store_sales").fetchall() == [(len(golden) + 1,)]
+        assert conn.execute("SELECT count(*), count(reply_body) FROM core.store_reviews").fetchall() == [
+            (4, 1)
+        ]
+    await connector.pull_reviews_to_lake(client, writer, MAGIC_WEATHER)  # the monthly full re-read
+    with asc_build(data_dir) as conn:
+        assert conn.execute(
+            "SELECT reply_body FROM core.store_reviews WHERE review_id LIKE '%0001'"
+        ).fetchall() == [("Dark mode ships in 3.3.",)]
+        assert conn.execute("SELECT count(*) FROM core.store_reviews").fetchall() == [(4,)]

@@ -1,0 +1,185 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# C-04 App Store Connect (docs/connectors/app-store-connect.md): Sales & Trends report files, the monthly
+# financial report, customer reviews and the team's app list. Analytics Reports follow in P4.06.
+id: app_store_connect
+display_name: App Store Connect
+category: store
+connection_level: account
+api_version: v1
+auth:
+  type: jwt_es256
+  credential_schema:
+    type: object
+    required: [issuer_id, key_id, private_key, vendor_number]
+    properties:
+      issuer_id:
+        type: string
+        title: Issuer ID
+        description: The Issuer ID shown above the key list in Users and Access → Integrations → App Store Connect API.
+        pattern: "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+      key_id:
+        type: string
+        title: Key ID
+        description: The 10-character Key ID of the team API key.
+        pattern: "^[A-Z0-9]{10}$"
+      private_key:
+        type: string
+        title: Private key (.p8)
+        description: >-
+          The whole content of the AuthKey_<Key ID>.p8 file, including the BEGIN and END lines. Apple lets
+          you download it only once.
+        format: textarea
+        writeOnly: true
+      vendor_number:
+        type: string
+        title: Vendor number
+        description: The vendor number shown in Payments and Financial Reports (top left), usually 8 digits.
+        pattern: "^[0-9]{6,12}$"
+  guides:
+    - https://developer.apple.com/documentation/appstoreconnectapi/creating-api-keys-for-app-store-connect-api
+    - https://developer.apple.com/documentation/appstoreconnectapi/download-sales-and-trends-reports
+  notice: >-
+    Use a team key. The Sales and Reports role reads sales and subscription reports; the Finance role also
+    reads the monthly financial report; customer reviews need the Customer Support role. A key with Admin
+    is needed once for Analytics Reports setup; you can switch to a narrower key afterwards.
+  steps:
+    - text: In App Store Connect open Users and Access → Integrations → App Store Connect API → Team Keys.
+      url: https://appstoreconnect.apple.com/access/integrations/api
+    - text: >-
+        Generate a key with the Sales and Reports role (add Finance and Customer Support for the financial
+        report and reviews). Note the Issuer ID and the Key ID.
+      url: https://developer.apple.com/documentation/appstoreconnectapi/creating-api-keys-for-app-store-connect-api
+    - text: Download the .p8 file and paste its whole content here. Apple offers the download only once.
+    - text: Copy the vendor number from Payments and Financial Reports.
+      url: https://appstoreconnect.apple.com/itc/payments_and_financial_reports
+egress_domains:
+  - api.appstoreconnect.apple.com
+rate_limit:
+  # 3,500 requests per rolling hour per API key; the X-Rate-Limit header reports the remaining budget.
+  requests_per_second: 2
+  requests_per_hour: 3500
+  quota_headers: [X-Rate-Limit]
+  retry_after_headers: [Retry-After]
+  max_inline_wait_seconds: 60
+streams:
+  - name: sales_summary_daily
+    cursor: date_window
+    max_window_days: 1
+    backfill_depth_days: 365
+    # files are immutable; the re-read only catches a report Apple published late (an unchanged file
+    # writes nothing)
+    restatement_days: 3
+    replacement:
+      mode: replace_scope
+      scope: [account, source_date]
+    schedule:
+      every: 6h
+      publication_lag_days: 1
+      publication_time: "08:00"
+      publication_tz: America/Los_Angeles
+    retention_window_days: 365
+    caveats: >-
+      One immutable SALES/SUMMARY file (version 1_1) per vendor and Pacific Time day; a day without sales
+      has no file. Developer Proceeds and Customer Price are per unit, as Apple reports them; refunds are
+      lines with negative units. Daily reports are kept by Apple for one year.
+  - name: subscription_summary_daily
+    cursor: date_window
+    max_window_days: 1
+    backfill_depth_days: 365
+    restatement_days: 3
+    replacement:
+      mode: replace_scope
+      scope: [account, source_date]
+    schedule:
+      every: 6h
+      publication_lag_days: 1
+      publication_time: "08:00"
+      publication_tz: America/Los_Angeles
+    retention_window_days: 365
+    caveats: >-
+      SUBSCRIPTION/SUMMARY (version 1_3): Apple's count of active subscriptions per product and country at
+      the end of the day. Apple's Analytics Reports commerce reports replace this report over time (P4.06).
+  - name: subscription_event_daily
+    cursor: date_window
+    max_window_days: 1
+    backfill_depth_days: 365
+    restatement_days: 3
+    replacement:
+      mode: replace_scope
+      scope: [account, source_date]
+    schedule:
+      every: 6h
+      publication_lag_days: 1
+      publication_time: "08:00"
+      publication_tz: America/Los_Angeles
+    retention_window_days: 365
+    caveats: >-
+      SUBSCRIPTION_EVENT/SUMMARY (version 1_3): subscription events (starts, conversions, cancellations,
+      refunds…) per product and country as Apple counts them.
+  - name: subscriber_detailed_daily
+    cursor: date_window
+    max_window_days: 1
+    backfill_depth_days: 365
+    restatement_days: 3
+    replacement:
+      mode: replace_scope
+      scope: [account, source_date]
+    schedule:
+      every: 6h
+      publication_lag_days: 1
+      publication_time: "08:00"
+      publication_tz: America/Los_Angeles
+    retention_window_days: 365
+    caveats: >-
+      SUBSCRIBER/DETAILED (version 1_3): one line per paid subscription transaction with Apple's
+      anonymised Subscriber ID; the ID resets when the subscriber asks for it (Subscriber ID Reset).
+  - name: finance_monthly
+    cursor: date_window
+    max_window_days: 31
+    backfill_depth_days: 365
+    restatement_days: 0
+    replacement:
+      mode: replace_scope
+      scope: [account, source_date]
+    schedule:
+      every: 1d
+      publication_lag_days: 35
+    retention_window_days: null
+    caveats: >-
+      The FINANCIAL report of all regions (region code ZZ) per Apple fiscal month; source_date is the first
+      day of the fiscal month's label (YYYY-MM), not of Apple's fiscal calendar. Needs the Finance role.
+      Apple's own totals block at the end of the file is not stored. History depth is open (SP-06).
+  - name: customer_reviews
+    cursor: updated_since
+    max_window_days: 1
+    backfill_depth_days: 0
+    restatement_days: 0
+    replacement:
+      mode: keyed_upsert
+      scope: [account, review_id]
+    schedule:
+      every: 6h
+      publication_lag_days: 0
+    deep_reconcile:
+      every_days: 30
+      depth_days: 90
+    retention_window_days: null
+    caveats: >-
+      Reviews are read newest first down to the newest review already stored. A reply written later to an
+      older review arrives with the monthly full re-read. Review text is untrusted free text. Needs the
+      Customer Support role.
+  - name: apps
+    cursor: full_snapshot
+    max_window_days: 1
+    backfill_depth_days: 0
+    restatement_days: 0
+    replacement:
+      mode: replace_scope
+      scope: [account]
+    schedule:
+      every: 1d
+      publication_lag_days: 0
+    retention_window_days: null
+    caveats: >-
+      The team's apps (Apple ID, bundle ID, SKU, name) as of the newest list; the SKU links in-app purchase
+      sales lines to their app.

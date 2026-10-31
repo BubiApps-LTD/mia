@@ -11,13 +11,14 @@ from collections.abc import Callable, Mapping, Sequence
 
 import pyarrow as pa
 
+from mia.connectors.app_store_connect import AppStoreConnectConnector
 from mia.connectors.base.recorder import RecordableConnector
 from mia.connectors.ecb_fx import EcbFxConnector
 from mia.connectors.revenuecat import RevenueCatConnector
 
 ConnectorFactory = Callable[[], RecordableConnector]
 
-CONNECTORS: Sequence[ConnectorFactory] = (EcbFxConnector, RevenueCatConnector)
+CONNECTORS: Sequence[ConnectorFactory] = (EcbFxConnector, RevenueCatConnector, AppStoreConnectConnector)
 
 
 def connector_by_id(

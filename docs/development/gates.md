@@ -1,13 +1,13 @@
 # Scenario registry and gates
 
-> Last updated: 2026-10-31 — P4.04 · Source: blueprint §19.2, §19.3 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P4.05 · Source: blueprint §19.2, §19.3 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Scenario registry
 
 | Scenario | Journey | Phase where it is a gate |
 |---|---|---|
 | `scn_install_demo` (`backend/tests/scenarios/test_scn_install_demo.py`: clean data folder → service up → `mia init`, `demo`, `rebuild-warehouse`, `mcp-token create` → every read tool over MCP, first answer < 5 min; `verify:smoke` repeats it in the container) | J-01 | P3 |
-| `scn_connect_source_fixture` (with a fixture server for each connector; `backend/tests/scenarios/test_scn_connect_source_fixture.py`, ECB FX since P4.02, RevenueCat REST path since P4.03, RevenueCat export, webhook and Charts since P4.04) | J-02 | P4 |
+| `scn_connect_source_fixture` (with a fixture server for each connector; `backend/tests/scenarios/test_scn_connect_source_fixture.py`, ECB FX since P4.02, RevenueCat REST path since P4.03, RevenueCat export, webhook and Charts since P4.04, App Store Connect sales, subscription and finance files, reviews and apps since P4.05) | J-02 | P4 |
 | `scn_app_registry_mapping` (basic path, `backend/tests/scenarios/test_scn_app_registry_mapping.py`, P2.04: wizard connect mode → project with aliases → an iOS app by bundle ID and an Android app through an account store connection (binds its `store_app`) → an ad account of a shared connection and the project's own project-level connection → a second project reuses the account connection and cannot take the first one's app or project-level connection → the warehouse run fills `core.projects`, `core.apps`, `core.project_bindings`; the full path with campaigns and Unassigned is P7.10) | J-03 | P2 |
 | `scn_project_isolation` | J-12 | P3 (query), P9 (write) |
 | `scn_agent_troas_data_path` (the MCP client finds the tables needed for Q-01 in the demo data, queries them and gets provenance) | J-04 | P7 |
