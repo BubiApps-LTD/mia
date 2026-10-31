@@ -3,6 +3,7 @@
 """FastAPI application factory: the panel API under ``/api`` (P2.01), the MCP endpoint at ``/mcp`` (P3.01,
 ADR-0027) and the built panel SPA for every other GET (P2.01, ADR-0005)."""
 
+import json
 import threading
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -16,6 +17,7 @@ from starlette.routing import Route
 
 from mia import __version__
 from mia.mcp.audit import AuditLog
+from mia.mcp.ga4_tool import Ga4QueryService, refresh_warehouse
 from mia.mcp.reader import ReadService, generation_path
 from mia.mcp.server import MCP_PATH, apply_public_url, build_server, mount_app
 from mia.mcp.tokens import StateTokenVerifier
@@ -30,10 +32,12 @@ from mia.panel_api.spa import mount_spa
 from mia.panel_api.spa import panel_dir as configured_panel_dir
 from mia.state import data_dir as configured_data_dir
 from mia.state import open_state, state_path
+from mia.state.connections import credential_record_id
+from mia.state.records import SqliteRecordStore
 from mia.state.settings import public_url
 from mia.state.setup import mark_master_key_generated
 from mia.supervisor import QueryWorkerSupervisor
-from mia.vault import MASTER_KEY_PATH_ENV, install_log_redaction, load_master_key
+from mia.vault import MASTER_KEY_PATH_ENV, REDACTOR, Vault, install_log_redaction, load_master_key
 from mia.vault import master_key_path as configured_master_key_path
 
 __all__ = ["MASTER_KEY_PATH_ENV", "create_app"]
@@ -93,7 +97,31 @@ def create_app(
         engine = app_state.get("engine")
         return AuditLog(engine) if engine is not None else None
 
-    mcp_server = build_server(verifier, reader, audit)
+    def credential(connection_id: str) -> dict[str, str]:
+        # P5.02: the GA4 connection's credential, for source_query_ga4 only; never returned (U-08, S-01).
+        engine, loaded = app_state.get("engine"), getattr(app_ref.get("app"), "state", None)
+        key = getattr(loaded, "master_key", None)
+        if engine is None or key is None:
+            raise LookupError("MIA is starting")
+        vault = Vault(key.key, SqliteRecordStore(engine))
+        record = credential_record_id(connection_id)
+        if not vault.exists(record):
+            raise LookupError(record)
+        values = json.loads(vault.get(record).reveal())
+        out = {str(k): str(v) for k, v in values.items()} if isinstance(values, dict) else {}
+        for value in out.values():
+            REDACTOR.register(value)
+        return out
+
+    app_ref: dict[str, FastAPI] = {}
+    ga4 = Ga4QueryService(
+        lambda: app_state.get("engine"),
+        reader,
+        folder / "lake",
+        credential,
+        lambda engine: refresh_warehouse(folder, engine),
+    )
+    mcp_server = build_server(verifier, reader, audit, ga4)
     mcp_app = mount_app(mcp_server)
 
     @asynccontextmanager
@@ -135,6 +163,7 @@ def create_app(
     app = FastAPI(
         title="MIA", version=__version__, lifespan=lifespan, openapi_url=None, docs_url=None, redoc_url=None
     )
+    app_ref["app"] = app
     app.state.mcp_server = mcp_server
     # P2.07: the panel's fixed warehouse reads (Unassigned) go through the same query worker (T-01).
     app.state.query_worker = worker

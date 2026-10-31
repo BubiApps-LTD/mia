@@ -106,16 +106,22 @@ def test_declaration_is_an_account_level_service_account_analytics_source() -> N
     assert spec.auth.credential_schema["required"] == ["service_account_json"]
     assert (
         [s.name for s in spec.streams]
-        == [r.stream for r in DEFAULT_REPORTS]
+        == [*(r.stream for r in DEFAULT_REPORTS), "agent_reports"]
         == [
             "events_daily",
             "geo_daily",
             "acquisition_daily",
             "google_ads_daily",
             "cohort_daily",
+            "agent_reports",
         ]
     )
-    for stream in spec.streams:
+    agent = spec.stream("agent_reports")  # source_query_ga4 (P5.02): one answer per definition and range
+    assert (agent.replacement.mode, agent.replacement.scope) == (
+        ReplacementMode.REPLACE_SCOPE,
+        ("account", "range_start", "range_end"),
+    )
+    for stream in spec.streams[:-1]:
         assert stream.cursor is Cursor.DATE_WINDOW
         assert (stream.replacement.mode, stream.replacement.scope) == (
             ReplacementMode.REPLACE_SCOPE,

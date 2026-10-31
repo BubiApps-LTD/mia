@@ -114,3 +114,17 @@ streams:
     retention_window_days: null
     caveats: >-
       Daily firstSessionDate cohorts × cohortNthDay (0..30) × firstUserCampaignName: cohortActiveUsers. source_date is the cohort's first-session day; a cohort keeps changing for 30 days, so the last 44 days (30 + the 14-day restatement window) are read again. Values are GA4's own aggregates (vendor_computed), never recomputed; user counts are not additive across days, rows or reports. Days are the property's time zone. GA4 processes data for 24-48 hours, some arrives up to 7 days late and key event attribution changes for 12 days, so the restatement window is read again on every pull and the newest pull replaces a property day in full. Every row carries GA4's flags (V-05): thresholded (subjectToThresholding), sampled with the sample sizes, other_row_loss (dataLossFromOtherRow) and other_row (a dimension value of (other)).
+  - name: agent_reports
+    cursor: date_window
+    max_window_days: 366
+    backfill_depth_days: 0
+    restatement_days: 0
+    replacement:
+      mode: replace_scope
+      scope: [account, range_start, range_end]
+    schedule:
+      every: 24h
+      publication_lag_days: 1
+    retention_window_days: null
+    caveats: >-
+      Reports and funnels an agent defined with source_query_ga4 (report_def_id agent_*), run on request and, for a saved definition put on the schedule, once a day. A pull's account is <property>:<report_def_id> and its window the answered range (range_start..range_end); the newest pull of one definition and range replaces that answer in full. Rows with a date dimension carry that day as source_date; rows aggregated over the range (no date dimension, every funnel row) carry the range's last day. Funnel answers come from the Data API v1alpha runFunnelReport, which may still change. Values are GA4's own aggregates (vendor_computed), never recomputed; user counts, completion and abandonment rates are not additive across rows, ranges or definitions. Every row carries GA4's flags (V-05): thresholded, sampled with the sample sizes, other_row_loss and other_row.

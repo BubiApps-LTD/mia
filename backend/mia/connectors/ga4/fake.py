@@ -10,13 +10,18 @@ and reaches no network. It answers the way the documented APIs do:
   (signature checked when the fake is given the key's ``public_key``), else HTTP 400 ``invalid_grant``
   (also when ``revoked``). ``DOCS_TOKEN`` is accepted without a trade (no key configured).
 - Every other call needs ``Authorization: Bearer <issued token>``, else HTTP 401.
-- Admin API ``v1beta``: ``GET /v1beta/accountSummaries`` (``pageSize``, ``pageToken``).
+- Admin API ``v1beta``: ``GET /v1beta/accountSummaries`` (``pageSize``, ``pageToken``) and
+  ``GET /v1beta/properties/{id}`` (``timeZone``, ``currencyCode``).
 - Data API ``v1beta``: ``POST /v1beta/properties/{id}:runReport`` with ``dateRanges`` (``date`` as
   ``YYYYMMDD``) or a daily ``firstSessionDate`` ``cohortSpec`` (``cohort`` = the cohort's name,
   ``cohortNthDay`` as four digits), ``orderBys`` by dimension, ``offset``/``limit`` and ``rowCount``,
   ``metadata`` (``timeZone``, ``currencyCode``, ``subjectToThresholding``, ``samplingMetadatas``,
   ``dataLossFromOtherRow``) and, when asked, ``propertyQuota``: every request consumes
   ``tokens_per_request`` of the property's budgets. A property the key cannot read answers 403.
+
+- Data API ``v1alpha``: ``POST /v1alpha/properties/{id}:runFunnelReport`` answers the property's
+  ``funnel_rows`` (``funnelStepName`` and the breakdown dimension asked) as ``funnelTable`` with GA4's funnel
+  metrics, ``propertyQuota`` when asked; a row without a ``date`` dimension matches any range of runReport.
 
 ``docs_sample()`` is the committed fixture's property (``fixture_origin: docs``). Without a property
 sample, ``runReport`` serves two event rows a day for the asked range, three a page (``connector:contract``).
@@ -76,6 +81,8 @@ class FakeProperty:
     """Dimensions whose reports lost rows into ``(other)``."""
     remaining: dict[str, int] = field(default_factory=lambda: dict(QUOTA_LIMITS))
     tokens_per_request: int = 10
+    funnel_rows: list[dict[str, dict[str, str]]] = field(default_factory=list)
+    """Funnel table rows: ``{"dims": {"funnelStepName": ..., <breakdown>: ...}, "metrics": {...}}``."""
 
 
 def docs_sample() -> list[FakeProperty]:
@@ -189,6 +196,16 @@ class FakeGa4Api:
             return _error(401, "Request had invalid authentication credentials.", "UNAUTHENTICATED")
         if parts.hostname == "analyticsadmin.googleapis.com" and parts.path == "/v1beta/accountSummaries":
             return self._summaries(q)
+        if parts.hostname == "analyticsadmin.googleapis.com" and parts.path.startswith("/v1beta/properties/"):
+            return self._property(parts.path.removeprefix("/v1beta/properties/"))
+        if (
+            parts.hostname == "analyticsdata.googleapis.com"
+            and parts.path.startswith("/v1alpha/properties/")
+            and parts.path.endswith(":runFunnelReport")
+            and request.method == "POST"
+        ):
+            property_id = parts.path.removeprefix("/v1alpha/properties/").removesuffix(":runFunnelReport")
+            return self._run_funnel(property_id, json.loads(request.content or b"{}"))
         if (
             parts.hostname == "analyticsdata.googleapis.com"
             and parts.path.startswith("/v1beta/properties/")
@@ -261,7 +278,71 @@ class FakeGa4Api:
             body["nextPageToken"] = str(offset + size)
         return Response(200, body, JSON)
 
+    def _property(self, property_id: str) -> Response:
+        found = self.prop(property_id)
+        if found is None or property_id in self.forbidden or "admin" in self.forbidden:
+            return _error(403, "The caller does not have permission", "PERMISSION_DENIED")
+        body = {
+            "name": f"properties/{property_id}",
+            "displayName": found.display_name,
+            "timeZone": found.time_zone,
+            "currencyCode": found.currency,
+        }
+        return Response(200, body, JSON)
+
     # --- Data API ---
+
+    def _spend(self, prop: FakeProperty, query: Mapping[str, Any], body: dict[str, Any]) -> None:
+        for key in ("tokensPerDay", "tokensPerHour", "tokensPerProjectPerHour"):
+            prop.remaining[key] = max(prop.remaining[key] - prop.tokens_per_request, 0)
+        if query.get("returnPropertyQuota"):
+            body["propertyQuota"] = {
+                k: {"consumed": prop.tokens_per_request if k.startswith("tokens") else 0, "remaining": v}
+                for k, v in prop.remaining.items()
+            }
+
+    def _run_funnel(self, property_id: str, query: dict[str, Any]) -> Response:
+        self.queries.append({"property": property_id, "funnel": True, **query})
+        found = self.prop(property_id)
+        if found is None or property_id in self.forbidden:
+            return _error(403, f"No permission for properties/{property_id}", "PERMISSION_DENIED")
+        breakdown = query.get("funnelBreakdown", {}).get("breakdownDimension", {}).get("name")
+        dims = ["funnelStepName", *([breakdown] if breakdown else [])]
+        metrics = [
+            "activeUsers",
+            "funnelStepCompletionRate",
+            "funnelStepAbandonments",
+            "funnelStepAbandonmentRate",
+        ]
+        steps = [s["name"] for s in query.get("funnel", {}).get("steps", [])]
+        rows = [
+            r for r in found.funnel_rows
+            if set(r["dims"]) == set(dims) and r["dims"]["funnelStepName"].split(". ", 1)[-1] in steps
+        ][: int(query.get("limit", "10000"))]  # fmt: skip
+        types = {"activeUsers": "TYPE_INTEGER", "funnelStepAbandonments": "TYPE_INTEGER"}
+        table: dict[str, Any] = {
+            "dimensionHeaders": [{"name": d} for d in dims],
+            "metricHeaders": [{"name": m, "type": types.get(m, "TYPE_FLOAT")} for m in metrics],
+            "rows": [
+                {
+                    "dimensionValues": [{"value": r["dims"][d]} for d in dims],
+                    "metricValues": [{"value": r["metrics"].get(m, "0")} for m in metrics],
+                }
+                for r in rows
+            ],
+            "metadata": {},
+        }
+        if found.sampled & {"funnelStepName"}:
+            table["metadata"]["samplingMetadatas"] = [
+                {"samplesReadCount": "800", "samplingSpaceSize": "9000"}
+            ]
+        body: dict[str, Any] = {
+            "funnelTable": table,
+            "funnelVisualization": {"dimensionHeaders": [], "metricHeaders": [], "rows": []},
+            "kind": "analyticsData#runFunnelReport",
+        }
+        self._spend(found, query, body)
+        return Response(200, body, JSON)
 
     def _run_report(self, property_id: str, query: dict[str, Any]) -> Response:
         self.queries.append({"property": property_id, **query})
@@ -323,16 +404,10 @@ class FakeGa4Api:
             meta["samplingMetadatas"] = [{"samplesReadCount": "51000", "samplingSpaceSize": "1200000"}]
         if prop.other_loss & set(dims):
             meta["dataLossFromOtherRow"] = True
-        for key in ("tokensPerDay", "tokensPerHour", "tokensPerProjectPerHour"):
-            prop.remaining[key] = max(prop.remaining[key] - prop.tokens_per_request, 0)
         if prop.thresholded & set(dims):
             left = prop.remaining["potentiallyThresholdedRequestsPerHour"]
             prop.remaining["potentiallyThresholdedRequestsPerHour"] = max(left - 1, 0)
-        if query.get("returnPropertyQuota"):
-            body["propertyQuota"] = {
-                k: {"consumed": prop.tokens_per_request if k.startswith("tokens") else 0, "remaining": v}
-                for k, v in prop.remaining.items()
-            }
+        self._spend(prop, query, body)
         return Response(200, body, JSON)
 
     @staticmethod
@@ -347,4 +422,7 @@ class FakeGa4Api:
             ]  # fmt: skip
         [span] = query["dateRanges"]
         days = {d.strftime("%Y%m%d") for d in _days(span["startDate"], span["endDate"])}
-        return [r for r in prop.rows if r["dims"].get("date") in days and set(r["dims"]) == set(dims)]
+        return [
+            r for r in prop.rows
+            if set(r["dims"]) == set(dims) and ("date" not in r["dims"] or r["dims"]["date"] in days)
+        ]  # fmt: skip

@@ -11,10 +11,13 @@
   lake stream each. A window is split into ``max_window_days`` chunks; each chunk is one pull written after
   its last page (``offset``/``limit``, ``rowCount``), which replaces its property days in full (V-02).
   Thresholding, sampling and ``(other)`` flags travel on every row (V-05).
+- **Agent reports** (``custom.py``, P5.02): ``source_query_ga4`` definitions as ``runReport`` or the
+  ``v1alpha`` ``runFunnelReport`` (``FUNNEL_API_VERSION``), one ``agent_reports`` pull per definition and
+  range; ``pull_saved_reports_to_lake`` is the scheduled pull of the saved definitions on the schedule.
 - **Quota:** every request asks ``returnPropertyQuota``; the ``QuotaGuard`` refuses the next request with
   ``RateLimited`` once a budget is at its reserve, so MIA never exhausts the property's quota.
-- **T-08:** ``API_VERSION`` pins the Data API; the Admin API has its own constant. Both are in
-  ``docs/deprecations.yaml``.
+- **T-08:** ``API_VERSION`` pins the Data API; the funnel endpoint and the Admin API have their own
+  constants. All are in ``docs/deprecations.yaml``.
 - **Fake API** (``fake.py``): the contract suite and the fixture scenario drive the connector through it.
 """
 
@@ -43,6 +46,17 @@ from mia.connectors.base import (
 )
 from mia.connectors.base.card import ConnectionCheck, DiscoveredPart
 from mia.connectors.base.spec import RateLimitSpec
+from mia.connectors.ga4.custom import (
+    AGENT_SCHEMA,
+    AGENT_STREAM,
+    AgentReport,
+    agent_account,
+    funnel_answer_rows,
+    funnel_body,
+    report_answer_rows,
+    report_body,
+    to_agent_batch,
+)
 from mia.connectors.ga4.reports import (
     DEFAULT_REPORTS,
     EVENTS_DAILY,
@@ -62,12 +76,15 @@ API_VERSION: Final = "v1beta"
 """Google Analytics Data API version (runReport; T-08, docs/deprecations.yaml)."""
 ADMIN_API_VERSION: Final = "v1beta"
 """Google Analytics Admin API version (the property list)."""
+FUNNEL_API_VERSION: Final = "v1alpha"
+"""Data API version of runFunnelReport, still alpha (R-11; docs/deprecations.yaml)."""
 
 SOURCE: Final = "ga4"
 DATA_HOST: Final = "analyticsdata.googleapis.com"
 ADMIN_HOST: Final = "analyticsadmin.googleapis.com"
 DATA_URL: Final = f"https://{DATA_HOST}/{API_VERSION}"
 ADMIN_URL: Final = f"https://{ADMIN_HOST}/{ADMIN_API_VERSION}"
+FUNNEL_URL: Final = f"https://{DATA_HOST}/{FUNNEL_API_VERSION}"
 SCOPES: Final = ("https://www.googleapis.com/auth/analytics.readonly",)
 """The read-only Analytics scope, nothing else (D-13)."""
 PAGE_LIMIT: Final = 250_000
@@ -83,7 +100,10 @@ DOCS_TOKEN: Final = "mia-docs-token"  # noqa: S105 - a placeholder only a fake A
 NO_PROPERTY: Final = "100000000"
 _PROPERTY: Final = re.compile(r"\A(?:properties/)?([0-9]{1,20})\Z")
 
-RAW_SCHEMAS: Final[Mapping[str, pa.Schema]] = {report.stream: REPORT_SCHEMA for report in DEFAULT_REPORTS}
+RAW_SCHEMAS: Final[Mapping[str, pa.Schema]] = {
+    **{report.stream: REPORT_SCHEMA for report in DEFAULT_REPORTS},
+    AGENT_STREAM: AGENT_SCHEMA,
+}
 """Every declared stream's raw schema; the warehouse stands in an empty view for a stream without pulls."""
 
 
@@ -294,6 +314,125 @@ class Ga4Connector:
                 if row["metric"] == EVENTS_DAILY.metrics[0]:
                     out.append((row["source_date"].isoformat(), str(row["dimensions_json"])))
         return out
+
+    # --- agent-defined reports (source_query_ga4, P5.02) -------------------------------------------------
+
+    async def property_settings(
+        self, client: HttpClient, tokens: AccessTokens, property_id: str
+    ) -> tuple[str, str | None]:
+        """The property's time zone and currency (Admin API ``properties/{id}``): a funnel answer has none."""
+        url = f"{ADMIN_URL}/properties/{quote(property_id, safe='')}"
+        headers = {"Authorization": await tokens.bearer(client), "Accept": "application/json"}
+        async with self._needs(PERMISSION_VIEWER):
+            response = await client.request("GET", url, headers=headers)
+        body = _json_object(response.body, f"GA4 property {property_id}")
+        tz, currency = body.get("timeZone"), body.get("currencyCode")
+        if not isinstance(tz, str) or not tz:
+            raise BadResponse(f"GA4 property {property_id}: no time zone")
+        return tz, currency if isinstance(currency, str) and currency else None
+
+    async def run_agent_report(
+        self,
+        client: HttpClient,
+        tokens: AccessTokens,
+        property_id: str,
+        report: AgentReport,
+        start: date,
+        end: date,
+        *,
+        quota: QuotaGuard,
+        before: Callable[[], None] = lambda: None,
+        after: Callable[[Mapping[str, Any]], None] = lambda _: None,
+    ) -> list[Row]:
+        """The raw rows of an agent definition for ``[start, end]``: one ``runReport`` (v1beta) or
+        ``runFunnelReport`` (v1alpha) request.
+
+        ``quota`` (the tool's reserve) and ``before`` (the tool's budget) are asked before the request;
+        ``after`` gets the answer (its ``propertyQuota``), also when its rows are refused as too many.
+        """
+        settings = None
+        if report.kind == "funnel":
+            settings = await self.property_settings(client, tokens, property_id)
+        quota.check(property_id, self._now())
+        before()
+        if report.kind == "report":
+            url, body = (
+                f"{DATA_URL}/properties/{quote(property_id, safe='')}:runReport",
+                report_body(report, start, end),
+            )
+        else:
+            url, body = (
+                f"{FUNNEL_URL}/properties/{quote(property_id, safe='')}:runFunnelReport",
+                funnel_body(report, start, end),
+            )
+        headers = {
+            "Authorization": await tokens.bearer(client),
+            "Accept": "application/json",
+            "Content-Type": "application/json",
+        }
+        async with self._needs(PERMISSION_VIEWER):
+            response = await client.request(
+                "POST", url, headers=headers, content=json.dumps(body, separators=(",", ":")).encode()
+            )
+        answer = _json_object(response.body, f"GA4 agent report {report.report_def_id}")
+        quota.observe(property_id, answer)
+        after(answer)
+        if settings is None:
+            return report_answer_rows(report, property_id, answer, start, end)
+        return funnel_answer_rows(
+            report, property_id, answer, start, end, time_zone=settings[0], currency=settings[1]
+        )
+
+    async def pull_agent_report_to_lake(
+        self,
+        client: HttpClient,
+        writer: LakeWriter,
+        property_id: str,
+        report: AgentReport,
+        today: date,
+        *,
+        quota: QuotaGuard,
+        before: Callable[[], None] = lambda: None,
+        after: Callable[[Mapping[str, Any]], None] = lambda _: None,
+    ) -> PullRecord:
+        """One pull of an agent definition over its range (account ``<property>:<report_def_id>``).
+
+        The pull replaces that definition's answer for the same range in full, also when it has no row
+        (V-02). Only the writer process calls this (T-01).
+        """
+        prop = property_id_of(property_id)
+        start, end = report.date_range(today)
+        rows = await self.run_agent_report(
+            client, self._tokens_for(None), prop, report, start, end, quota=quota, before=before, after=after
+        )
+        rows.sort(key=lambda r: (r["source_date"], r["dimensions_json"], r["metric"]))
+        meta = PullMeta(
+            source=SOURCE,
+            stream=AGENT_STREAM,
+            account_id=agent_account(prop, report.report_def_id),
+            window_start=start,
+            window_end=end,
+            api_version=API_VERSION if report.kind == "report" else FUNNEL_API_VERSION,
+        )
+        return writer.write_pull(meta, AGENT_SCHEMA, [to_agent_batch(rows)] if rows else [])
+
+    async def pull_saved_reports_to_lake(
+        self,
+        client: HttpClient,
+        writer: LakeWriter,
+        property_id: str,
+        reports: Sequence[AgentReport],
+        today: date,
+        quota: QuotaGuard | None = None,
+    ) -> list[PullRecord]:
+        """The scheduled pull of ``agent_reports``: every saved definition of the property put on the
+        schedule, under the scheduled pulls' quota guard; a quota refusal stops before the next request."""
+        return [
+            await self.pull_agent_report_to_lake(
+                client, writer, property_id, report, today, quota=quota or self.quota
+            )
+            for report in reports
+        ]
 
     # --- source card -------------------------------------------------------------------------------------
 

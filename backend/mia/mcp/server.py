@@ -19,6 +19,8 @@
   registered when a ``ReadService`` is given; ``mia.app.create_app`` always gives one. The six method prompts
   (P3.08, D-11) are always registered. ``prompts/list``, ``resources/list`` and ``resources/templates/list``
   are ordered by name, like ``tools/list``.
+- ``source_query_ga4`` (P5.02, ``mia.mcp.ga4_tool``) is registered when a ``Ga4QueryService`` is given;
+  ``mia.app.create_app`` always gives one.
 - Host/Origin validation (DNS rebinding) is always on: loopback hosts plus the configured public URL
   (``server.public_url``, https only, S-09).
 - Audit (P3.12, ``mia.mcp.audit``): every ``tools/call``, refused or failed calls included, is written to
@@ -54,6 +56,7 @@ from starlette.applications import Starlette
 
 from mia import __version__
 from mia.mcp.audit import AuditLog
+from mia.mcp.ga4_tool import Ga4QueryService, register_ga4_tool
 from mia.mcp.read_tools import register_read_tools
 from mia.mcp.reader import ReadService
 from mia.mcp.resources import register_prompts, register_resources
@@ -177,6 +180,7 @@ def build_server(
     token_verifier: TokenVerifier | None = None,
     reader: ReadService | None = None,
     audit: AuditSource | None = None,
+    ga4: Ga4QueryService | None = None,
 ) -> MiaMCPServer:
     """The MIA MCP server with its instructions and the bearer hook on (no verifier = no token admitted).
 
@@ -197,6 +201,8 @@ def build_server(
     if reader is not None:
         register_read_tools(server, reader)
         register_resources(server, reader)
+    if ga4 is not None:
+        register_ga4_tool(server, ga4)
     return server
 
 

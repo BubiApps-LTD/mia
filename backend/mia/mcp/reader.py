@@ -785,6 +785,39 @@ class ReadService:
         except ValueError as exc:
             raise ReadError(str(exc)) from exc
 
+    def project_scope(self, caller: Caller, project: str) -> str:
+        """The one project a tool that reaches a source API runs for; ``portfolio`` is refused (U-09)."""
+        if project == PORTFOLIO:
+            caller.require_read()
+            raise ReadError("this tool runs for one project: give a project ID, not 'portfolio'")
+        scope = self._scope(caller, project)
+        if scope.project is None:  # pragma: no cover - _scope gives a project for a project ID
+            raise ReadError("unknown project; use project_resolve or projects_list")
+        return str(scope.project)
+
+    def rows_page(
+        self,
+        caller: Caller,
+        project: str,
+        relation: str,
+        columns: Sequence[str],
+        rows: Sequence[Sequence[object]],
+        budget: int | None = None,
+    ) -> Page:
+        """A page of rows MIA built itself (not agent SQL), with the provenance of ``relation`` in the
+        project's scope, paged by ``query_id`` like ``sql_query`` (U-03)."""
+        snapshot = self._snapshot()
+        scope = self._scope(caller, project, snapshot)
+        meta = self._require_meta()
+        lookup = FreshnessLookup(meta, self._scope_sources(caller, snapshot, scope))
+        result = QueryResult.of(
+            tuple(columns), [tuple(r) for r in rows], build_provenance([relation], lookup)
+        )
+        try:
+            return self._cache.first_page(self._binding(caller, scope), result, budget)
+        except ValueError as exc:
+            raise ReadError(str(exc)) from exc
+
     def query(
         self,
         caller: Caller,

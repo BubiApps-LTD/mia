@@ -1,6 +1,6 @@
 # MCP tools
 
-> Last updated: 2026-10-31 — P3.17 · Source: blueprint §11.5 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P5.02 · Source: blueprint §11.5 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 All data tools (except `catalog_*`) take a mandatory `project` field; its value is a project ID or (if permitted) `"portfolio"`. All tools have an `inputSchema` and an `outputSchema`. Structured content (`structuredContent`) and the text form of the same JSON are returned together. Annotations reflect actual behavior. ChatGPT treats a tool without `readOnlyHint` as a write; this hint is mandatory on read tools. Every result carries `provenance` first and `untrusted` second: the columns or fields that hold source or repo text (S-08, [untrusted data](server.md#untrusted-data)).
 
@@ -17,7 +17,7 @@ All data tools (except `catalog_*`) take a mandatory `project` field; its value 
 | `sync_status` | read | readOnly | Per source or stream: last pulls, cursors, errors, gaps, backfill progress |
 | `entity_history` | read | readOnly | Field change history of an ad entity (`hist.ad_entity_changes`) |
 | `live_entity_get` | read | readOnly, openWorld | Current entity state from the source API: campaign, ad set, ad, keyword. The result is also written to `hist`. |
-| `source_query_ga4` | read | readOnly, openWorld | Runs a GA4 runReport or runFunnelReport definition (quota-budgeted); the result is written to `core.ga4_report_rows`; optionally added to the schedule |
+| `source_query_ga4` | read | readOnly, openWorld | Runs a GA4 runReport or runFunnelReport definition (quota-budgeted); the result is written to `core.ga4_report_rows`; optionally added to the schedule (built in P5.02, [below](#source_query_ga4-as-built-p502)) |
 | `repo_list` | read | readOnly | Repos connected to the project, last sync, default branch |
 | `repo_tree` | read | readOnly | Directory tree (path-filtered, depth-limited) |
 | `repo_search` | read | readOnly | ripgrep: regex, glob, context lines; limited results |
@@ -45,3 +45,13 @@ All data tools (except `catalog_*`) take a mandatory `project` field; its value 
 - **Warnings (J-09):** `mia_overview` and `project_overview` warn for a connection that is not `active`; for `auth_error` the warning says the source rejected the credential, so its streams are stopped and their data ends at the last successful pull until the credential is renewed. "last job failed" is warned only while a stream's most recent finished job (by `finished_at`, then job ID; not enqueue order) failed (a later finishing successful job clears it). Both tools report only the current failure state: `failed_jobs` counts the failed jobs of streams whose most recent finished job failed (since their last `done` job), and `sync_status` shows a stream's `last_error` text (untrusted data) only while it is failing (`null` once a later job is `done`); its job counts (`jobs`, full history), gaps and overdue `next_due` stay.
 - **Pending proposals** are reported as 0 until proposals exist (P9).
 - Acceptance: `backend/tests/unit/test_mcp_read_tools.py` (demo data in a published generation, real socket, issued tokens).
+
+## source_query_ga4 as built (P5.02)
+
+`mia.mcp.ga4_tool` registers the tool in `mia.app.create_app` (logic `Ga4QueryService`); connector side in [GA4](../connectors/ga4.md#source_query_ga4-p502).
+
+- **Contract:** `inputSchema`/`outputSchema` (the result page of `sql_query` plus `report`); annotations `readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: false` (every run spends GA4 quota and writes a new pull), `openWorldHint: true`. Needs the `read` scope and one `project` the token may read; `portfolio` is refused. The property is one of the project's `ga4_property` bindings (`property_id` when it has several); a connection on `auth_error` is refused.
+- **Input:** `definition` (a report: up to 9 dimensions, 1 to 10 metrics, optional `dimension_filter`; a funnel: 2 to 10 `steps` with a GA4 funnel filter each, at most one breakdown dimension, `open_funnel`), a range (`start_date`/`end_date` before today, or `last_days` ending yesterday; at most 366 days) and `limit` (10,000 rows, at most 100,000; a larger answer is refused, never cut); or `saved_report_id`. `save` keeps the definition, `schedule` true/false puts it on or off the daily `agent_reports` pull. With neither a definition nor a saved id the tool lists the project's saved definitions and calls nothing.
+- **Result:** the answer is written as one lake pull, the warehouse is rebuilt and published, and the page is read back from `core.ga4_report_rows` through the query worker and compiler: provenance first, the token budget (8k default, 20k max) and a `query_id` for `sql_page` (U-03). `report` names the `report_def_id`, range, pull, saved/scheduled state and the GA4 quota tokens the tool spent on the property today and this hour.
+- **Quota protection:** see [GA4](../connectors/ga4.md#source_query_ga4-p502); a refusal is a tool error naming the wait, and no request is sent.
+- Acceptance: `backend/tests/unit/test_ga4_source_query.py`; `mcp:conformance` checks the annotations and the refusal without a bound property.

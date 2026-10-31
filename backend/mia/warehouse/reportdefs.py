@@ -5,7 +5,8 @@
 One row per report definition MIA pulls on its schedule: the five defaults of the GA4 connector
 (``mia.connectors.ga4.reports.DEFAULT_REPORTS``) with their dimensions, metrics and the request they make.
 Written from Python on every warehouse build, so a rebuild yields the same rows (T-04). Agent-defined
-reports (``source_query_ga4``) join the same table when that tool arrives.
+reports (``source_query_ga4``, P5.02) are not in this portfolio table: they are saved per project in
+``state.sqlite`` and the tool lists them (U-09).
 """
 
 import json

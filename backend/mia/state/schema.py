@@ -192,6 +192,38 @@ connection_streams = Table(
     ),
 )
 
+# --- source_query_ga4 (revision 0011, P5.02) -----------------------------------------------------------
+# Agent-defined GA4 reports a project saved (optionally on the daily schedule) and the GA4 quota tokens the
+# tool spent per property, from each answer's ``propertyQuota`` (its own budget per Pacific day and hour).
+
+ga4_saved_reports = Table(
+    "ga4_saved_reports",
+    metadata,
+    Column("project_id", Text, ForeignKey("projects.project_id", ondelete="RESTRICT"), primary_key=True),
+    Column("property_id", Text, primary_key=True),
+    Column("report_def_id", Text, primary_key=True),  # agent_<digest of the definition>
+    Column("kind", Text, nullable=False),  # report / funnel
+    Column("title", Text, nullable=False),
+    Column("definition_json", Text, nullable=False),  # canonical JSON (mia.connectors.ga4.custom)
+    Column("scheduled", Integer, nullable=False),  # 1 = pulled with the agent_reports stream
+    Column("created_by", Text),  # MCP token ID (never the token)
+    Column("created_at", Text, nullable=False),  # ISO 8601 UTC
+    Column("updated_at", Text, nullable=False),  # ISO 8601 UTC
+    CheckConstraint("kind IN ('report', 'funnel')", name="ck_ga4_saved_reports_kind"),
+    CheckConstraint("scheduled IN (0, 1)", name="ck_ga4_saved_reports_scheduled_bool"),
+)
+
+ga4_tool_usage = Table(
+    "ga4_tool_usage",
+    metadata,
+    Column("usage_id", Integer, primary_key=True, autoincrement=True),
+    Column("property_id", Text, nullable=False),
+    Column("used_at", Text, nullable=False),  # ISO 8601 UTC
+    Column("tokens", Integer, nullable=False),  # propertyQuota.tokensPerDay.consumed of one answer
+    CheckConstraint("tokens >= 0", name="ck_ga4_tool_usage_tokens"),
+    Index("ix_ga4_tool_usage_property", "property_id", "used_at"),
+)
+
 # --- published generations (revision 0004, P1.09, T-01) ------------------------------------------------
 # The writer publishes a read-only copy of mia.duckdb as published/gen-<n>.duckdb and switches the pointer
 # in one transaction; the query worker opens only the generation the pointer names (ADR-0022, ADR-0025).

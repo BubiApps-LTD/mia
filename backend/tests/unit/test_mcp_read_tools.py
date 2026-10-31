@@ -139,8 +139,9 @@ async def test_the_ten_read_tools_are_listed_with_schemas_and_read_only_hints(si
     async with http, Client(streamable_http_client(site["url"], http_client=http)) as client:
         tools = (await client.list_tools()).tools
     names = [t.name for t in tools]
-    assert names == sorted(READ_TOOLS)
-    assert sorted(tool_names()) == sorted(READ_TOOLS)
+    assert names == sorted(tool_names())  # the read tools plus source_query_ga4 (P5.02)
+    assert set(READ_TOOLS) <= set(names)
+    assert sorted(tool_names()) == sorted([*READ_TOOLS, "source_query_ga4"])
     assert forbidden_tool_names(names) == []
     for t in tools:
         assert t.input_schema["type"] == "object", t.name
@@ -150,7 +151,7 @@ async def test_the_ten_read_tools_are_listed_with_schemas_and_read_only_hints(si
         assert t.annotations.read_only_hint is True, t.name
         assert t.annotations.destructive_hint is False, t.name
         assert t.description, t.name
-        if t.name in DATA_TOOLS:
+        if t.name in (*DATA_TOOLS, "source_query_ga4"):
             assert "project" in t.input_schema.get("required", []), t.name
     schema = next(t for t in tools if t.name == "sql_query").output_schema
     assert schema is not None

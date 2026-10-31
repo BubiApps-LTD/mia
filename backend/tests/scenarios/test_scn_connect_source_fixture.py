@@ -1880,7 +1880,7 @@ async def test_scn_connect_source_fixture_ga4(data_dir: Path) -> None:
         )
         assert conn.execute(
             "SELECT count(*) FROM meta.columns WHERE dataset = 'core.ga4_report_rows'"
-        ).fetchall() == [(20,)]
+        ).fetchall() == [(22,)]  # P5.02: range_start, range_end
 
         # project scope (U-09): the other project sees none of the property's rows
         catalog_rows = conn.execute(
