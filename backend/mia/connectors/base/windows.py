@@ -47,3 +47,48 @@ def pull_window(
     if start > newest:
         return None
     return start, newest
+
+
+def attribution_window(
+    lookback_days: int,
+    *,
+    restatement_days: int,
+    backfill_depth_days: int,
+    today: date,
+) -> tuple[date, date] | None:
+    """The older days an attribution window still matures: ``[today - lookback, today - restatement - 1]``.
+
+    The restatement window (publication delay) already re-reads the newest days on every pull; the days
+    before it keep changing until the source's attribution (conversion) window closes, so they are read again
+    separately (blueprint §9.1: publication delay ≠ attribution maturity). ``None`` when the attribution
+    window is not longer than the restatement window.
+    """
+    if lookback_days < 0 or restatement_days < 0 or backfill_depth_days < 0:
+        raise ValueError("window parameters must not be negative")
+    end = today - timedelta(days=restatement_days + 1)
+    start = max(today - timedelta(days=lookback_days), today - timedelta(days=backfill_depth_days))
+    return None if start > end else (start, end)
+
+
+def deep_reconcile_window(
+    last_reconciled: date | None,
+    *,
+    every_days: int,
+    depth_days: int,
+    backfill_depth_days: int,
+    today: date,
+    publication_lag_days: int = 0,
+) -> tuple[date, date] | None:
+    """The window of a deep reconciliation when one is due, else ``None`` (blueprint §9.1 ``deep_reconcile``).
+
+    It is due when none ran yet or the last one is ``every_days`` or more ago, and re-reads the last
+    ``depth_days`` (clipped to the history depth) up to the newest published day; the newest pull of a day
+    replaces it, so a difference becomes a new revision.
+    """
+    if every_days < 1 or depth_days < 1:
+        raise ValueError("deep reconciliation needs a positive interval and depth")
+    if last_reconciled is not None and (today - last_reconciled).days < every_days:
+        return None
+    newest = today - timedelta(days=publication_lag_days)
+    start = max(today - timedelta(days=depth_days), today - timedelta(days=backfill_depth_days))
+    return None if start > newest else (start, newest)

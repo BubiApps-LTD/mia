@@ -1,6 +1,6 @@
 # Connector framework
 
-> Last updated: 2026-10-31 — P4.08 · Source: blueprint §9.1, §9.2, §9.3, §9.4 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P4.09 · Source: blueprint §9.1, §9.2, §9.3, §9.4 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Contract
 
@@ -15,7 +15,7 @@ Each connector lives under `mia/connectors/<id>/` and declares the following (Py
 | `discover()` | Finds accounts, apps, properties and campaigns |
 | `test_connection()` | Verifies the credential and permissions with a minimal call; reports a missing permission by name |
 | `streams[]` | List of streams (below) |
-| `live_get(entity)` | Live entity read (ad networks only) |
+| `live_get(entity)` | Live entity read (ad networks only): `async live_get(entity) -> LiveEntity(entity, fields, read_at)` with the fields the write actions touch; an entity outside the connection is a `LookupError` (Google Ads since P4.09) |
 | `writes[]` | Supported write actions; each has `validate()`, `build_payload()`, `apply()`, `read_back()`, `inverse()` ([§12](../writes/approval-engine.md)) |
 | `rate_limit` | Bucket policy: requests/second, requests/hour, quota headers, backoff |
 
@@ -46,7 +46,7 @@ Each connector lives under `mia/connectors/<id>/` and declares the following (Py
 - **HTTP client** (`http.py`, U-05): `make_client(egress_domains, transport=None, rate_limit=...)` returns an async client (`await client.get(url)`, `await client.request(...)`; httpx async underneath). Every request and every redirect hop must be https on port 443 to an allowlisted host, else `EgressRefused` before the transport sees it; credential headers are dropped when a redirect leaves the origin; at most 5 redirects. The network transport (`HttpxTransport`) applies the SSRF policy (S-11) to the resolved addresses and connects only to them, TLS-verified for the original host, without environment proxies. A network client must be given the connector's declared `rate_limit`.
 - **Error kinds and retry table** (`errors.py`, `retry.py`): 401 `AuthError`, 403 `PermissionMissing`, other 4xx `RequestRejected`, 429 `RateLimited`, 408/5xx/transport failures `TransientError` after 3 in-request tries (full-jitter backoff from 0.5 s, cap 8 s), unreadable JSON `BadResponse`, connector-raised `NotPublished`. A 429 is retried in-request only when the source names a wait (`Retry-After`, `RateLimit-Reset`: seconds or HTTP date) no longer than `max_inline_wait`, up to 3 tries; otherwise `RateLimited` carries the wait. `job_signal()` maps a kind to the scheduler: `RateLimited`/`NotPublished` → `RetryLater` (default 60 s / 1 h), auth, permission, egress and request errors → `StopJob`, the rest stays transient.
 - **Request buckets** (`ratelimit.py`): per-second token bucket plus an optional rolling hourly budget per connection; a 429 pauses the bucket; a wait longer than `max_inline_wait` raises `RateLimited` instead of sleeping. Last-seen `quota_headers` values are kept on the client.
-- **Windows** (`windows.py`): `pull_window()` = `[last_successful_end − restatement_days, today − publication lag]` clipped to the history depth; `split_window()` cuts it into consecutive `max_window_days` chunks, oldest first.
+- **Windows** (`windows.py`): `pull_window()` = `[last_successful_end − restatement_days, today − publication lag]` clipped to the history depth; `split_window()` cuts it into consecutive `max_window_days` chunks, oldest first. `attribution_window(lookback)` = `[today − lookback, today − restatement_days − 1]` clipped to the history depth (the older days still maturing; `None` when the lookback is not longer than the restatement window) and `deep_reconcile_window(last_reconciled)` = `[today − depth_days, today − publication lag]` when none ran yet or `every_days` passed, else `None` (P4.09).
 
 ## Pull loop
 

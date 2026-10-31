@@ -44,7 +44,7 @@ from mia.connectors.base.spec import (
     load_spec,
     parse_spec,
 )
-from mia.connectors.base.windows import pull_window, split_window
+from mia.connectors.base.windows import attribution_window, deep_reconcile_window, pull_window, split_window
 
 __all__ = [
     "DEFAULT_RATE_LIMIT",
@@ -76,7 +76,9 @@ __all__ = [
     "TransientError",
     "Transport",
     "TransportFailure",
+    "attribution_window",
     "classify",
+    "deep_reconcile_window",
     "host_allowed",
     "job_signal",
     "load_spec",

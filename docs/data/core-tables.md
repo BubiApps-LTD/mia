@@ -1,6 +1,6 @@
 # `core` tables and common columns
 
-> Last updated: 2026-10-31 — P4.08 · Source: blueprint §8.4, §8.5 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P4.09 · Source: blueprint §8.4, §8.5 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Common columns (in every fact table)
 
@@ -57,7 +57,7 @@ The grain and natural key of each table are defined in the catalog. The list bel
 | `core.asa_search_terms_daily` | ad group × search term × day × country | `impressions`, `taps`, `installs_reported`, `spend` |
 | `core.asa_impression_share` | app × search term × week/day × country | `share_low`, `share_high`, `rank`, `search_popularity` (as Apple provides it) |
 | `core.asa_search_term_popularity` | search term × country × genre × period | Apple Ads Platform API search term popularity: rank and popularity (1-5 and 1-100 scales in separate columns); for seeing keyword candidates **outside** the existing campaigns; `vendor_computed` |
-| `core.ad_change_events` | platform × event | The platforms' own change history: Google Ads `change_event` (last 30 days), Apple Ads audit/change history (6 months), Meta account `activities`. Columns: `effective_at`, `actor_type` (ui/api/automation), `actor`, `entity`, `field`, `old_value`, `new_value`, `client_type` |
+| `core.ad_change_events` | platform × event | The platforms' own change history: Google Ads `change_event` (last 30 days), Apple Ads audit/change history (6 months), Meta account `activities`. Columns: `effective_at`, `actor_type` (ui/api/automation), `actor`, `entity`, `field`, `old_value`, `new_value`, `client_type`. Google Ads since P4.09: one row per change event and changed field (`change_event_id`, `entity_type`, `operation`, `campaign_id`, `ad_group_id`, `source_date`/`source_tz`), the newest pull of an account day wins; `actor_type` groups `client_type`; `actor` is the user's e-mail (hashed for agents) |
 
 **Store**
 

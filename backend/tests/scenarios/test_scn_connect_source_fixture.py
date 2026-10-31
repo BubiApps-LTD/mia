@@ -1168,3 +1168,84 @@ async def test_scn_connect_source_fixture_google_ads(data_dir: Path) -> None:
     assert [[r["source_date"].isoformat(), r["campaign_id"], str(r["spend"])] for r in rows] == [
         [g["source_date"], g["campaign_id"], g["spend"]] for g in golden
     ]
+
+
+async def test_scn_connect_source_fixture_google_ads_history(data_dir: Path) -> None:
+    """C-08 Google Ads history (P4.09): change history → core.ad_change_events, project scope, the actor
+    hashed for agents, the account day replaced in full; live_get of a bound campaign."""
+    from mia.connectors.google_ads import GoogleAdsConnector
+    from mia.connectors.google_ads.fake import CHANGE_EVENTS, FakeGoogleAdsApi, docs_credential, docs_sample
+
+    account = docs_sample()
+    api = FakeGoogleAdsApi(accounts=[account])
+    connector = GoogleAdsConnector(docs_credential(), transport=api, now=lambda: ADS_NOW)
+    writer = LakeWriter(data_dir / "lake", clock=Clock())
+    client = make_client(connector.egress_domains, api)
+    [record] = await connector.pull_change_events_to_lake(client, writer, date(2026, 1, 5), date(2026, 1, 7))
+    assert (record.status, record.rows) == ("written", 6)  # campaign 999 is not an App campaign
+
+    events_sql = (
+        "SELECT CAST(source_date AS VARCHAR), strftime(effective_at AT TIME ZONE 'UTC', '%Y-%m-%d %H:%M'), "
+        "actor_type, entity_type, campaign_id, field, old_value, new_value, project_id "
+        "FROM core.ad_change_events ORDER BY effective_at, field"
+    )
+    with ads_build(data_dir) as conn:
+        assert conn.execute(events_sql).fetchall() == [
+            ("2026-01-05", "2026-01-05 14:30", "ui", "campaign_budget", "222", "amount_micros",
+             "50000000", "75500000", "prj-weather"),
+            ("2026-01-06", "2026-01-06 19:05", "api", "campaign", "111", "name", "MW iOS",
+             "MW iOS installs", "prj-weather"),
+            ("2026-01-06", "2026-01-06 19:05", "api", "campaign", "111", "target_cpa.target_cpa_micros",
+             "2000000", "2500000", "prj-weather"),
+            ("2026-01-07", "2026-01-07 08:00", "automation", "campaign", "333", "status", "ENABLED",
+             "PAUSED", "prj-other"),
+            ("2026-01-07", "2026-01-07 13:00", "ui", "ad_group", "222", "name", None, "Android group",
+             "prj-weather"),
+            ("2026-01-07", "2026-01-07 13:00", "ui", "ad_group", "222", "status", None, "ENABLED",
+             "prj-weather"),
+        ]  # fmt: skip
+        assert conn.execute(
+            "SELECT pii_class, mcp_exposure FROM meta.columns WHERE dataset = 'core.ad_change_events' "
+            "AND column_name = 'actor'"
+        ).fetchall() == [("direct", "hash")]
+
+        catalog = conn.execute(
+            "SELECT dataset, column_name, pii_class, mcp_exposure FROM meta.columns"
+        ).fetchall()
+        columns = conn.execute(
+            "SELECT table_schema || '.' || table_name, list(column_name ORDER BY ordinal_position) "
+            "FROM information_schema.columns WHERE table_schema IN ('core', 'link', 'raw', 'meta') "
+            "GROUP BY ALL"
+        ).fetchall()
+        relations = Relations.from_columns(dict(columns), Exposure.from_catalog(catalog))
+        policy = Policy(hash_key="k" * 32)
+        # project scope (U-09): PocketSky's project sees only its campaign's change; the actor is hashed
+        other = compile_query(
+            "SELECT field, actor FROM core.ad_change_events", Scope("prj-other"), relations, policy
+        )
+        assert [r[0] for r in conn.execute(other.sql).fetchall()] == ["status"]
+        mine = compile_query(
+            "SELECT actor FROM core.ad_change_events", Scope("prj-weather"), relations, policy
+        )
+        actors = {r[0] for r in conn.execute(mine.sql).fetchall()}
+        assert len(actors) == 1
+        assert "owner@example.com" not in actors
+
+    # the next daily pull re-reads 01-07: the automated pause is gone from Google's answer, the day is
+    # replaced in full (V-02), the other days stay
+    account.rows[CHANGE_EVENTS] = [
+        r for r in account.rows[CHANGE_EVENTS] if r["change_event.client_type"] != "GOOGLE_ADS_AUTOMATED_RULE"
+    ]
+    await connector.pull_change_events_to_lake(client, writer, date(2026, 1, 7), date(2026, 1, 7))
+    with ads_build(data_dir) as conn:
+        assert conn.execute(
+            "SELECT CAST(source_date AS VARCHAR), count(*) FROM core.ad_change_events GROUP BY 1 ORDER BY 1"
+        ).fetchall() == [("2026-01-05", 1), ("2026-01-06", 2), ("2026-01-07", 2)]
+
+    # live_get: the bound campaign's live state, the fields the approval engine compares
+    live = await connector.live_get("campaign/222", client)
+    assert (live.entity, live.fields["status"], str(live.fields["daily_budget"])) == (
+        "campaign/222",
+        "ENABLED",
+        "75.500000000",
+    )

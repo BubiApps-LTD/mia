@@ -17,6 +17,10 @@ server, and reaches no network. It answers the way the documented APIs do:
   customer the fake does not have, or one in ``forbidden``, is HTTP 403 ``PERMISSION_DENIED``; a manager
   account needs ``login-customer-id``.
 
+``FROM change_event`` follows Google's rules: the ``change_event.change_date_time`` bounds (``>=`` and
+``<``, local account times), ``ORDER BY change_event.change_date_time`` and ``LIMIT``. The ``live_get`` reads
+(an App campaign or ad group by id, a campaign's LOCATION criteria) answer only the selected fields.
+
 ``docs_sample()`` is the committed fixture's account (``fixture_origin: docs``). Without an account the
 campaign-country query serves two rows a day (``connector:contract``). ``redirect_host`` answers
 ``searchStream`` with a redirect to that host (the contract's egress probe); ``status`` forces an HTTP error.
@@ -28,7 +32,7 @@ import json
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any, Final
 from urllib.parse import parse_qs, urlsplit
 
@@ -45,6 +49,7 @@ from mia.connectors.google_ads.gaql import (
     SKAN_DAILY,
     STREAMS,
 )
+from mia.connectors.google_ads.history import CHANGE_EVENT_FIELDS
 from mia.connectors.google_ads.oauth import SCOPE, TOKEN_URL
 
 JSON: Final = {"Content-Type": "application/json; charset=UTF-8"}
@@ -60,6 +65,13 @@ COUNTRY_CONSTANTS: Final = {"geoTargetConstants/2840": "US", "geoTargetConstants
                             "geoTargetConstants/2826": "GB"}  # fmt: skip
 _BETWEEN: Final = re.compile(r"segments\.date BETWEEN '(\d{4}-\d{2}-\d{2})' AND '(\d{4}-\d{2}-\d{2})'")
 _SELECT: Final = re.compile(r"\ASELECT (.+?) FROM (\w+)")
+_CHANGE_BOUNDS: Final = re.compile(
+    r"change_event\.change_date_time >= '([^']+)' AND change_event\.change_date_time < '([^']+)'"
+)
+_LIMIT: Final = re.compile(r" LIMIT (\d+)\Z")
+_BY_ID: Final = re.compile(r"\b(campaign|ad_group)\.id = (\d+)")
+CHANGE_EVENTS: Final = "change_events"
+CAMPAIGN_CRITERIA: Final = "campaign_criteria"
 
 
 def _camel(name: str) -> str:
@@ -89,9 +101,76 @@ class FakeAccount:
     rows: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
     """Stream name → flat result rows (GAQL field → value)."""
 
-    def results(self, stream: str) -> list[dict[str, Any]]:
+    def flat(self, stream: str) -> list[dict[str, Any]]:
         base = {"customer.currency_code": self.currency, "customer.time_zone": self.time_zone}
-        return [nest({**base, **r}) for r in self.rows.get(stream, [])]
+        return [{**base, **r} for r in self.rows.get(stream, [])]
+
+    def results(self, stream: str) -> list[dict[str, Any]]:
+        return [nest(r) for r in self.flat(stream)]
+
+
+def _docs_changes() -> list[dict[str, Any]]:
+    """The documented sample's change history (account days 2026-01-05..07, New York time)."""
+    events = "customers/1234567890/changeEvents"
+    prefix = "customers/1234567890"
+    return [
+        {"change_event.resource_name": f"{events}/1767623400000000~1~0",
+         "change_event.change_date_time": "2026-01-05 09:30:00.000000",
+         "change_event.change_resource_type": "CAMPAIGN_BUDGET",
+         "change_event.change_resource_name": f"{prefix}/campaignBudgets/8002",
+         "change_event.client_type": "GOOGLE_ADS_WEB_CLIENT",
+         "change_event.user_email": "owner@example.com",
+         "change_event.resource_change_operation": "UPDATE",
+         "change_event.changed_fields": "amountMicros",
+         "change_event.old_resource": {"campaignBudget": {"amountMicros": "50000000"}},
+         "change_event.new_resource": {"campaignBudget": {"amountMicros": "75500000"}},
+         "change_event.campaign": f"{prefix}/campaigns/222"},
+        {"change_event.resource_name": f"{events}/1767726312250000~2~0",
+         "change_event.change_date_time": "2026-01-06 14:05:12.25",
+         "change_event.change_resource_type": "CAMPAIGN",
+         "change_event.change_resource_name": f"{prefix}/campaigns/111",
+         "change_event.client_type": "GOOGLE_ADS_API",
+         "change_event.user_email": "owner@example.com",
+         "change_event.resource_change_operation": "UPDATE",
+         "change_event.changed_fields": "targetCpa.targetCpaMicros,name",
+         "change_event.old_resource": {"campaign": {"name": "MW iOS",
+                                                    "targetCpa": {"targetCpaMicros": "2000000"}}},
+         "change_event.new_resource": {"campaign": {"name": "MW iOS installs",
+                                                    "targetCpa": {"targetCpaMicros": "2500000"}}},
+         "change_event.campaign": f"{prefix}/campaigns/111"},
+        {"change_event.resource_name": f"{events}/1767726400000000~3~0",
+         "change_event.change_date_time": "2026-01-06 14:06:40.000000",
+         "change_event.change_resource_type": "CAMPAIGN",
+         "change_event.change_resource_name": f"{prefix}/campaigns/999",
+         "change_event.client_type": "GOOGLE_ADS_WEB_CLIENT",
+         "change_event.user_email": "owner@example.com",
+         "change_event.resource_change_operation": "UPDATE",
+         "change_event.changed_fields": "status",
+         "change_event.old_resource": {"campaign": {"status": "ENABLED"}},
+         "change_event.new_resource": {"campaign": {"status": "PAUSED"}},
+         "change_event.campaign": f"{prefix}/campaigns/999"},
+        {"change_event.resource_name": f"{events}/1767772800000000~4~0",
+         "change_event.change_date_time": "2026-01-07 03:00:00.000000",
+         "change_event.change_resource_type": "CAMPAIGN",
+         "change_event.change_resource_name": f"{prefix}/campaigns/333",
+         "change_event.client_type": "GOOGLE_ADS_AUTOMATED_RULE",
+         "change_event.resource_change_operation": "UPDATE",
+         "change_event.changed_fields": "status",
+         "change_event.old_resource": {"campaign": {"status": "ENABLED"}},
+         "change_event.new_resource": {"campaign": {"status": "PAUSED"}},
+         "change_event.campaign": f"{prefix}/campaigns/333"},
+        {"change_event.resource_name": f"{events}/1767790800000000~5~0",
+         "change_event.change_date_time": "2026-01-07 08:00:00.000000",
+         "change_event.change_resource_type": "AD_GROUP",
+         "change_event.change_resource_name": f"{prefix}/adGroups/5002",
+         "change_event.client_type": "GOOGLE_ADS_WEB_CLIENT",
+         "change_event.user_email": "owner@example.com",
+         "change_event.resource_change_operation": "CREATE",
+         "change_event.changed_fields": "name,status",
+         "change_event.new_resource": {"adGroup": {"name": "Android group", "status": "ENABLED"}},
+         "change_event.campaign": f"{prefix}/campaigns/222",
+         "change_event.ad_group": f"{prefix}/adGroups/5002"},
+    ]  # fmt: skip
 
 
 def docs_sample() -> FakeAccount:
@@ -112,7 +191,8 @@ def docs_sample() -> FakeAccount:
                  "OPTIMIZE_INSTALLS_TARGET_INSTALL_COST",
              "campaign.target_cpa.target_cpa_micros": "2500000",
              "campaign.selective_optimization.conversion_actions": [f"{actions}/903"],
-             "campaign_budget.amount_micros": "50000000"},
+             "campaign_budget.amount_micros": "50000000",
+             "campaign.campaign_budget": "customers/1234567890/campaignBudgets/8001"},
             {**campaign, "campaign.id": "222", "campaign.name": "MW Android purchases",
              "campaign.status": "ENABLED", "campaign.advertising_channel_sub_type": "APP_CAMPAIGN",
              "campaign.app_campaign_setting.app_id": WEATHER_ANDROID,
@@ -120,14 +200,24 @@ def docs_sample() -> FakeAccount:
              "campaign.app_campaign_setting.bidding_strategy_goal_type":
                  "OPTIMIZE_IN_APP_CONVERSIONS_TARGET_CONVERSION_COST",
              "campaign.selective_optimization.conversion_actions": [f"{actions}/902", f"{actions}/901"],
-             "campaign_budget.amount_micros": "75500000"},
+             "campaign_budget.amount_micros": "75500000",
+             "campaign.campaign_budget": "customers/1234567890/campaignBudgets/8002"},
             {**campaign, "campaign.id": "333", "campaign.name": "PocketSky Android",
              "campaign.status": "PAUSED",
              "campaign.advertising_channel_sub_type": "APP_CAMPAIGN_FOR_ENGAGEMENT",
              "campaign.app_campaign_setting.app_id": SKY_ANDROID,
              "campaign.app_campaign_setting.app_store": "GOOGLE_APP_STORE",
              "campaign.selective_optimization.conversion_actions": [f"{actions}/901"],
-             "campaign_budget.amount_micros": "10000000"},
+             "campaign_budget.amount_micros": "10000000",
+             "campaign.campaign_budget": "customers/1234567890/campaignBudgets/8003"},
+        ],
+        CHANGE_EVENTS: _docs_changes(),
+        CAMPAIGN_CRITERIA: [
+            {"campaign.id": "111", "campaign_criterion.criterion_id": "2840",
+             "campaign_criterion.location.geo_target_constant": "geoTargetConstants/2840"},
+            {"campaign.id": "111", "campaign_criterion.criterion_id": "2792",
+             "campaign_criterion.location.geo_target_constant": "geoTargetConstants/2792",
+             "campaign_criterion.negative": True},
         ],
         AD_GROUPS.name: [
             {"campaign.id": "111", "ad_group.id": "5001", "ad_group.name": "iOS group",
@@ -346,6 +436,14 @@ class FakeGoogleAdsApi:
             return [nest({"customer.id": account.customer_id, "customer.descriptive_name": account.name,
                           "customer.currency_code": account.currency, "customer.time_zone": account.time_zone,
                           "customer.manager": account.manager})]  # fmt: skip
+        if account is not None and resource == "change_event" and fields == CHANGE_EVENT_FIELDS:
+            return self._changes(account, query)
+        live = _BY_ID.search(query)
+        if account is not None and resource == "campaign_criterion":
+            return self._live(account.flat(CAMPAIGN_CRITERIA), "campaign.id", query, fields)
+        if account is not None and live is not None and resource in ("campaign", "ad_group"):
+            entities = CAMPAIGNS.name if resource == "campaign" else AD_GROUPS.name
+            return self._live(account.flat(entities), f"{resource}.id", query, fields)
         stream = next((s for s in STREAMS if s.fields == fields and s.resource == resource), None)
         if stream is None:
             return []
@@ -357,6 +455,23 @@ class FakeGoogleAdsApi:
         if first is None or last is None:
             return rows
         return [r for r in rows if first <= date.fromisoformat(r["segments"]["date"]) <= last]
+
+    @staticmethod
+    def _live(
+        rows: Sequence[Mapping[str, Any]], key: str, query: str, fields: Sequence[str]
+    ) -> list[dict[str, Any]]:
+        wanted = re.search(rf"\b{re.escape(key)} = (\d+)", query)
+        found = [r for r in rows if wanted is not None and str(r.get(key)) == wanted.group(1)]
+        return [nest({f: r[f] for f in fields if f in r}) for r in found]
+
+    @staticmethod
+    def _changes(account: FakeAccount, query: str) -> list[dict[str, Any]]:
+        bounds, limit = _CHANGE_BOUNDS.search(query), _LIMIT.search(query)
+        if bounds is None or limit is None or "ORDER BY change_event.change_date_time" not in query:
+            raise AssertionError("a change_event query needs its time bounds, ORDER BY and LIMIT")
+        since, until = (datetime.fromisoformat(b) for b in bounds.groups())
+        rows = sorted(account.rows.get(CHANGE_EVENTS, []), key=lambda r: _moment(r))
+        return [nest(r) for r in rows if since <= _moment(r) < until][: int(limit.group(1))]
 
     @staticmethod
     def _contract_rows(stream: str, first: date | None, last: date | None) -> list[dict[str, Any]]:
@@ -401,6 +516,10 @@ class FakeGoogleAdsApi:
         token = f"ya29.fake-access-{len(self.issued) + 1}"
         self.issued.add(token)
         return {"access_token": token, "expires_in": 3599, "token_type": "Bearer"}
+
+
+def _moment(row: Mapping[str, Any]) -> datetime:
+    return datetime.fromisoformat(str(row["change_event.change_date_time"]))
 
 
 def queries_for(api: FakeGoogleAdsApi, resource: str) -> Sequence[str]:

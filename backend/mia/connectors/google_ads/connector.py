@@ -12,8 +12,15 @@
   ``conversions_daily`` (per conversion action, Conversions and All conversions), ``conversion_lag_daily``,
   ``skan_daily`` (SKAdNetwork postback segments) and ``asset_perf_daily`` (``ad_group_ad_asset_view``), each
   a ``replace_scope`` of the account day in the account's time zone.
+- **History** (P4.09, ``history.py``, ``live.py``): ``change_events`` (``change_event``, 30 days at Google,
+  pulled daily, one row per change and field) → ``core.ad_change_events``; the attribution lookback from
+  the conversion actions' click-through windows re-reads the conversion day streams older than the
+  restatement window (``pull_attribution_to_lake``); a deep reconciliation re-reads every day stream of the
+  last 90 days once every 30 days (``pull_deep_reconcile_to_lake``); ``live_get`` reads an App campaign or
+  ad group live for the approval engine.
 - **Models:** ``core.ad_campaigns``, ``core.ad_perf_campaign_country_daily``, ``core.ad_conversions_daily``,
-  ``core.conversion_actions``, ``core.google_asset_perf_daily``; the other streams stay in ``raw``.
+  ``core.conversion_actions``, ``core.google_asset_perf_daily``, ``core.ad_change_events``; the other streams
+  stay in ``raw``.
 - **T-08:** ``API_VERSION`` pins the Google Ads API major version in every URL (docs/deprecations.yaml).
 - **Fake API** (``fake.py``): the contract suite and the fixture scenario drive the connector through it.
 """
@@ -36,6 +43,8 @@ from mia.connectors.base import (
     HttpClient,
     PermissionMissing,
     Transport,
+    attribution_window,
+    deep_reconcile_window,
     load_spec,
     make_client,
     split_window,
@@ -47,12 +56,35 @@ from mia.connectors.google_ads.gaql import (
     CAMPAIGNS,
     CONVERSION_ACTIONS,
     COUNTRIES_QUERY,
+    DATED_STREAMS,
     STREAMS,
     GaqlStream,
     country_codes,
     required,
     stream_results,
     text,
+)
+from mia.connectors.google_ads.history import (
+    CHANGE_EVENT_LIMIT,
+    CHANGE_EVENTS_SCHEMA,
+    CHANGE_EVENTS_STREAM,
+    change_event_query,
+    change_rows,
+    day_start,
+    local_moment,
+    lookback_days,
+    sort_rows,
+    window_end,
+)
+from mia.connectors.google_ads.live import (
+    EntityNotFoundError,
+    LiveEntity,
+    ad_group_fields,
+    ad_group_query,
+    campaign_fields,
+    campaign_query,
+    locations_query,
+    parse_entity,
 )
 from mia.connectors.google_ads.oauth import RefreshTokens, authorization_url, exchange_code
 from mia.lake.manifest import PullRecord
@@ -79,7 +111,10 @@ PERMISSION_CUSTOMER: Final = (
     "it (or to its manager account, entered as the manager account ID)"
 )
 
-RAW_SCHEMAS: Final[Mapping[str, pa.Schema]] = {s.name: s.schema for s in STREAMS}
+RAW_SCHEMAS: Final[Mapping[str, pa.Schema]] = {
+    **{s.name: s.schema for s in STREAMS},
+    CHANGE_EVENTS_STREAM: CHANGE_EVENTS_SCHEMA,
+}
 """Every declared stream's raw schema; the warehouse stands in an empty view for a stream without pulls."""
 
 Row = dict[str, Any]
@@ -120,6 +155,9 @@ class GoogleAdsConnector:
         self._now = now or (lambda: datetime.now(UTC))
         self._tokens: RefreshTokens | None = None
         self._countries: dict[str, str] | None = None
+        self._time_zone: str | None = None
+        self._app_campaigns: frozenset[str] | None = None
+        self.change_event_limit: int = CHANGE_EVENT_LIMIT
 
     @staticmethod
     def contract_api(host: str, status: int = 200, next_host: str | None = None) -> object:
@@ -320,6 +358,148 @@ class GoogleAdsConnector:
                 for r in rows
             ]
         return out
+
+    # --- history (P4.09) -----------------------------------------------------------------------------
+
+    def _session(self) -> tuple[RefreshTokens, str, str | None]:
+        return self._tokens_for(None), self.customer_id(), self.login_customer_id()
+
+    async def time_zone(self, client: HttpClient) -> str:
+        """The account's time zone (``change_date_time`` is local to it), read once per connector instance."""
+        if self._time_zone is None:
+            tokens, customer, login = self._session()
+            zone = (await self.account(client, tokens, customer, login))["time_zone"]
+            if not zone:
+                raise BadResponse(f"customer {customer}: no time zone")
+            self._time_zone = zone
+        return self._time_zone
+
+    async def app_campaigns(self, client: HttpClient) -> frozenset[str]:
+        """The account's App campaign ids, read once per connector instance (change events filter)."""
+        if self._app_campaigns is None:
+            rows = await self.read(client, CAMPAIGNS)
+            self._app_campaigns = frozenset(str(r["campaign_id"]) for r in rows)
+        return self._app_campaigns
+
+    async def read_change_events(self, client: HttpClient, start: date, end: date) -> list[Row]:
+        """Every change of ``[start, end]`` (account days): time-ordered pages of at most
+        ``change_event_limit``, each continued from the last change time of a full page."""
+        tokens, customer, login = self._session()
+        tz_name = await self.time_zone(client)
+        campaigns = await self.app_campaigns(client)
+        since, until = day_start(start), window_end(end)
+        seen: dict[str, list[Row]] = {}
+        while True:
+            query = change_event_query(since, until, self.change_event_limit)
+            results = await self.search(client, tokens, customer, query, login)
+            for result in results:
+                name = required(result, "change_event.resource_name")
+                if name not in seen:
+                    seen[name] = change_rows(result, tz_name, campaigns)
+            if len(results) < self.change_event_limit:
+                break
+            last = local_moment(required(results[-1], "change_event.change_date_time"))
+            if last <= since:
+                raise BadResponse(
+                    f"change_event: more than {self.change_event_limit} changes at {last.isoformat(' ')}; "
+                    "the window cannot be read in full"
+                )
+            since = last
+        return sort_rows([row for rows in seen.values() for row in rows])
+
+    async def pull_change_events_to_lake(
+        self, client: HttpClient, writer: LakeWriter, start: date, end: date
+    ) -> list[PullRecord]:
+        """One pull per window chunk of ``[start, end]`` of the change history: each replaces the account
+        days of its window in full (V-02). Google keeps 30 days: pull at least daily (V-06)."""
+        window = self.spec.stream(CHANGE_EVENTS_STREAM).max_window_days
+        records = []
+        for first, last in split_window(start, end, window):
+            rows = await self.read_change_events(client, first, last)
+            meta = PullMeta(
+                source=SOURCE,
+                stream=CHANGE_EVENTS_STREAM,
+                account_id=self.customer_id(),
+                window_start=first,
+                window_end=last,
+                api_version=API_VERSION,
+            )
+            batches = [pa.RecordBatch.from_pylist(rows, schema=CHANGE_EVENTS_SCHEMA)] if rows else []
+            records.append(writer.write_pull(meta, CHANGE_EVENTS_SCHEMA, batches))
+        return records
+
+    def attribution_streams(self) -> tuple[GaqlStream, ...]:
+        """The day streams whose conversions mature under the conversion actions' lookback windows."""
+        return tuple(
+            s for s in DATED_STREAMS if self.spec.stream(s.name).attribution_lookback_days is not None
+        )
+
+    async def attribution_lookback(self, client: HttpClient) -> int:
+        """Days conversions keep maturing: the longest click-through window of the account's conversion
+        actions that are not removed (at most 90), the declared value when none reports one."""
+        declared = max(
+            self.spec.stream(s.name).attribution_lookback_days or 0 for s in self.attribution_streams()
+        )
+        return lookback_days(await self.read(client, CONVERSION_ACTIONS), declared)
+
+    async def pull_attribution_to_lake(
+        self, client: HttpClient, writer: LakeWriter, today: date
+    ) -> list[PullRecord]:
+        """Re-read the conversion day streams older than the restatement window and inside the lookback
+        (once a day; the newest pull of an account day replaces it, an unchanged one writes no file)."""
+        lookback = await self.attribution_lookback(client)
+        records: list[PullRecord] = []
+        for stream in self.attribution_streams():
+            declared = self.spec.stream(stream.name)
+            window = attribution_window(
+                lookback,
+                restatement_days=declared.restatement_days,
+                backfill_depth_days=declared.backfill_depth_days,
+                today=today,
+            )
+            if window is not None:
+                records += await self.pull_window_to_lake(client, writer, stream, *window)
+        return records
+
+    async def pull_deep_reconcile_to_lake(
+        self, client: HttpClient, writer: LakeWriter, today: date, last_reconciled: date | None
+    ) -> list[PullRecord]:
+        """The monthly deep reconciliation: every day stream's last ``depth_days`` read again when
+        ``every_days`` passed since ``last_reconciled`` (none when it is not due)."""
+        records: list[PullRecord] = []
+        for stream in DATED_STREAMS:
+            declared = self.spec.stream(stream.name)
+            window = deep_reconcile_window(
+                last_reconciled,
+                every_days=declared.deep_reconcile.every_days,
+                depth_days=declared.deep_reconcile.depth_days,
+                backfill_depth_days=declared.backfill_depth_days,
+                today=today,
+                publication_lag_days=declared.schedule.publication_lag_days,
+            )
+            if window is not None:
+                records += await self.pull_window_to_lake(client, writer, stream, *window)
+        return records
+
+    async def live_get(self, entity: str, client: HttpClient | None = None) -> LiveEntity:
+        """The live state of ``campaign/<id>`` or ``ad_group/<id>`` (an App campaign of the account or one
+        of its ad groups) with the fields the write actions touch; ``EntityNotFoundError`` otherwise."""
+        kind, entity_id = parse_entity(entity)
+        client = client or self.client()
+        tokens, customer, login = self._session()
+        if kind == "ad_group":
+            results = await self.search(client, tokens, customer, ad_group_query(entity_id), login)
+            if not results:
+                raise EntityNotFoundError(f"{entity} is not an ad group of an App campaign of {customer}")
+            return LiveEntity(f"{kind}/{entity_id}", ad_group_fields(results[0]), self._now())
+        results = await self.search(client, tokens, customer, campaign_query(entity_id), login)
+        if not results:
+            raise EntityNotFoundError(f"{entity} is not an App campaign of {customer}")
+        locations = await self.search(client, tokens, customer, locations_query(entity_id), login)
+        countries = await self.countries(client, tokens, customer, login)
+        return LiveEntity(
+            f"{kind}/{entity_id}", campaign_fields(results[0], locations, countries), self._now()
+        )
 
     # --- source card --------------------------------------------------------------------------------
 

@@ -1,0 +1,40 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+table: core.ad_change_events
+description: >-
+  The ad networks' own change history: who changed which campaign, ad group, budget or asset field, when,
+  from which client, with the old and new value as the network reports them. Google Ads change_event
+  (C-08; Google keeps 30 days, MIA pulls it daily).
+grain: one row per ad platform change event and changed field, from the winning pull of its account day
+keys: [platform, account_id, change_event_id, field]
+sources: [google_ads/change_events]
+restatement_window: >-
+  The previous day is read again on every daily pull; the newest pull of an account day replaces it in full.
+join_recipes:
+  - "core.ad_change_events.campaign_id = core.ad_campaigns.campaign_id AND core.ad_change_events.platform = core.ad_campaigns.platform"
+  - "core.ad_change_events.platform = core.ad_perf_campaign_country_daily.platform AND core.ad_change_events.campaign_id = core.ad_perf_campaign_country_daily.campaign_id"
+pitfalls:
+  - Google keeps change_event for 30 days and leaves out Google Ads Editor changes; a day MIA could not pull before then is a permanent gap (meta.gaps).
+  - Changes of campaigns that are not App campaigns are left out; account-level changes (an asset, campaign_id NULL) are kept and have no project_id.
+  - old_value and new_value are Google's values as text (micros stay micros, e.g. amount_micros 75500000 is 75.5 in the account currency); names in them are untrusted free text (S-08).
+  - A change MIA applied through the approved flow shows as actor_type api; the action log tells MIA's own changes apart.
+columns:
+  - {name: platform, description: "Connector id of the ad network: google_ads."}
+  - {name: account_id, description: "The ad account (Google Ads customer ID, digits only)."}
+  - {name: change_event_id, source_field: change_event.resource_name, description: "The network's id of the change event."}
+  - {name: effective_at, type: "TIMESTAMP WITH TIME ZONE", source_field: change_event.change_date_time, description: "When the change was made (UTC)."}
+  - {name: source_date, description: "The day of the change in source_tz."}
+  - {name: source_tz, source_field: customer.time_zone, description: "IANA time zone of the ad account."}
+  - {name: actor_type, description: "ui, api or automation as grouped from client_type; NULL when the network names no client."}
+  - {name: actor, source_field: change_event.user_email, pii_class: direct, description: "The e-mail of the user who made the change; NULL for automated changes."}
+  - {name: client_type, source_field: change_event.client_type, description: "The network's client, e.g. GOOGLE_ADS_WEB_CLIENT, GOOGLE_ADS_API or GOOGLE_ADS_AUTOMATED_RULE."}
+  - {name: entity_type, source_field: change_event.change_resource_type, description: "The changed resource type in lower case, e.g. campaign, campaign_budget or ad_group."}
+  - {name: entity, source_field: change_event.change_resource_name, description: "The changed resource, e.g. customers/123/campaigns/456."}
+  - {name: operation, source_field: change_event.resource_change_operation, description: "CREATE, UPDATE or REMOVE."}
+  - {name: campaign_id, source_field: change_event.campaign, description: "The campaign the change belongs to; NULL for an account-level change."}
+  - {name: ad_group_id, source_field: change_event.ad_group, description: "The ad group the change belongs to, if any."}
+  - {name: field, source_field: change_event.changed_fields, description: "The changed field of the resource (snake_case path, e.g. target_cpa.target_cpa_micros); NULL when the network lists none."}
+  - {name: old_value, source_field: change_event.old_resource, description: "The field's value before the change as text (JSON for a non-string value); NULL when it had none."}
+  - {name: new_value, source_field: change_event.new_resource, description: "The field's value after the change as text (JSON for a non-string value); NULL when it has none."}
+  - {name: project_id, description: "The campaign's project from link.campaign_app; NULL when unassigned or account-level."}
+  - {name: pulled_at, description: When MIA pulled the row (UTC).}
+  - {name: pull_id, description: The pull the row came from.}

@@ -118,6 +118,9 @@ streams:
     max_window_days: 31
     backfill_depth_days: 1125
     restatement_days: 3
+    deep_reconcile:
+      every_days: 30
+      depth_days: 90
     replacement:
       mode: replace_scope
       scope: [account, source_date]
@@ -131,13 +134,17 @@ streams:
       account currency (micros / 10^6). Google reports installs as conversions, so installs_reported is
       NULL; installs are in conversions_daily by conversion action. Days are the Google Ads account's time
       zone days (source_tz); the last 3 days are read again on every pull for publication delay, and the
-      newest pull of an account day replaces it in full. Conversion maturity under the conversion actions'
-      lookback windows is handled by the attribution window and the monthly deep reconciliation (P4.09).
+      newest pull of an account day replaces it in full. The last 90 days are read again once every 30 days
+      (deep reconciliation: later corrections such as invalid-click credits).
   - name: conversions_daily
     cursor: date_window
     max_window_days: 31
     backfill_depth_days: 1125
     restatement_days: 3
+    attribution_lookback_days: 90
+    deep_reconcile:
+      every_days: 30
+      depth_days: 90
     replacement:
       mode: replace_scope
       scope: [account, source_date]
@@ -150,14 +157,19 @@ streams:
       measurement products: conversions (the Conversions column, primary actions) and all_conversions.
       They overlap and are never added; values may be fractional under data-driven attribution. Days are
       the Google Ads account's time zone days (source_tz); the last 3 days are read again on every pull
-      for publication delay, and the newest pull of an account day replaces it in full. Conversion
-      maturity under the conversion actions' lookback windows is handled by the attribution window and the
-      monthly deep reconciliation (P4.09).
+      for publication delay, and the newest pull of an account day replaces it in full. Conversions of a
+      day keep arriving until the conversion actions' click-through lookback window closes: the days
+      older than 3 and inside the longest window of the account's actions (up to 90) are read again once
+      a day, and the last 90 days once every 30 days (deep reconciliation).
   - name: conversion_lag_daily
     cursor: date_window
     max_window_days: 31
     backfill_depth_days: 1125
     restatement_days: 3
+    attribution_lookback_days: 90
+    deep_reconcile:
+      every_days: 30
+      depth_days: 90
     replacement:
       mode: replace_scope
       scope: [account, source_date]
@@ -169,13 +181,17 @@ streams:
       All conversions per App campaign, day, conversion action and Google's conversion lag bucket
       (segments.conversion_lag_bucket). Raw only. Days are the Google Ads account's time zone days
       (source_tz); the last 3 days are read again on every pull for publication delay, and the newest pull
-      of an account day replaces it in full. Conversion maturity under the conversion actions' lookback
-      windows is handled by the attribution window and the monthly deep reconciliation (P4.09).
+      of an account day replaces it in full. The days older than 3 and inside the longest click-through
+      lookback window of the account's conversion actions (up to 90) are read again once a day, and the
+      last 90 days once every 30 days (deep reconciliation).
   - name: skan_daily
     cursor: date_window
     max_window_days: 31
     backfill_depth_days: 1125
     restatement_days: 3
+    deep_reconcile:
+      every_days: 30
+      depth_days: 90
     replacement:
       mode: replace_scope
       scope: [account, source_date]
@@ -189,13 +205,17 @@ streams:
       type, ad event type, attribution credit, source app). Raw only; the values are not comparable with
       Google's modeled conversions. Days are the Google Ads account's time zone days (source_tz); the last
       3 days are read again on every pull for publication delay, and the newest pull of an account day
-      replaces it in full. Conversion maturity under the conversion actions' lookback windows is handled
-      by the attribution window and the monthly deep reconciliation (P4.09).
+      replaces it in full. Postbacks arrive days after the install; the last 90 days are read again once
+      every 30 days (deep reconciliation).
   - name: asset_perf_daily
     cursor: date_window
     max_window_days: 31
     backfill_depth_days: 1125
     restatement_days: 3
+    attribution_lookback_days: 90
+    deep_reconcile:
+      every_days: 30
+      depth_days: 90
     replacement:
       mode: replace_scope
       scope: [account, source_date]
@@ -208,6 +228,26 @@ streams:
       conversions and Google's performance_label (vendor_computed). An asset's results are its share of
       the ad's results and cannot be added up independently of the other assets. Days are the Google Ads
       account's time zone days (source_tz); the last 3 days are read again on every pull for publication
-      delay, and the newest pull of an account day replaces it in full. Conversion maturity under the
-      conversion actions' lookback windows is handled by the attribution window and the monthly deep
-      reconciliation (P4.09).
+      delay, and the newest pull of an account day replaces it in full. The days older than 3 and inside
+      the longest click-through lookback window of the account's conversion actions (up to 90) are read
+      again once a day, and the last 90 days once every 30 days (deep reconciliation).
+  - name: change_events
+    cursor: date_window
+    max_window_days: 30
+    backfill_depth_days: 29
+    restatement_days: 1
+    replacement:
+      mode: replace_scope
+      scope: [account, source_date]
+    schedule:
+      every: 1d
+      publication_lag_days: 0
+    retention_window_days: 30
+    caveats: >-
+      Google Ads change history (change_event): one row per change and changed field with the old and new
+      value as Google reports them (strings as is, other values as JSON), the client that made it
+      (client_type) and the signed-in user's e-mail (user_email, hashed for agents). Google keeps 30 days,
+      reports a change a few minutes late and leaves out Google Ads Editor changes; MIA pulls it daily and
+      re-reads the previous day. Changes of campaigns that are not App campaigns are left out;
+      account-level changes (an asset) are kept. old_value and new_value can hold names the account owner
+      typed (untrusted free text). Days are the account's time zone days (source_tz); effective_at is UTC.

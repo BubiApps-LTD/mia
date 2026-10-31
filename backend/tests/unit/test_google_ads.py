@@ -33,7 +33,13 @@ from mia.connectors.base import (
 from mia.connectors.base.card import CardConnector, UserOAuthConnector
 from mia.connectors.base.recorder import ReplayTransport, fixture_leaks, load_fixture, record
 from mia.connectors.base.spec import AuthType, Cursor, ReplacementMode
-from mia.connectors.google_ads import API_VERSION, DATED_STREAMS, SNAPSHOT_STREAMS, GoogleAdsConnector
+from mia.connectors.google_ads import (
+    API_VERSION,
+    CHANGE_EVENTS_STREAM,
+    DATED_STREAMS,
+    SNAPSHOT_STREAMS,
+    GoogleAdsConnector,
+)
 from mia.connectors.google_ads.connector import customer_digits
 from mia.connectors.google_ads.fake import (
     DOCS_CLIENT_ID,
@@ -109,7 +115,9 @@ def test_declaration_is_an_account_level_user_oauth_ads_source() -> None:
     assert spec.auth.credential_schema["required"] == ["client_id", "client_secret", "customer_id"]
     assert "Testing" in (spec.auth.notice or "")
     assert "7 days" in (spec.auth.notice or "")
-    assert [s.name for s in spec.streams] == [s.name for s in SNAPSHOT_STREAMS + DATED_STREAMS]
+    assert [s.name for s in spec.streams] == [s.name for s in SNAPSHOT_STREAMS + DATED_STREAMS] + [
+        CHANGE_EVENTS_STREAM
+    ]
     for stream in SNAPSHOT_STREAMS:
         declared = spec.stream(stream.name)
         assert declared.cursor is Cursor.FULL_SNAPSHOT
