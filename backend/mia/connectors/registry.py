@@ -7,7 +7,9 @@ error kinds, egress refusal); ``mia dev record <id>`` records fixtures from any 
 join with their phases (P4 onwards); a connector's ``contract_api`` names the fake API the contract drives.
 """
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
+
+import pyarrow as pa
 
 from mia.connectors.base.recorder import RecordableConnector
 from mia.connectors.ecb_fx import EcbFxConnector
@@ -28,3 +30,17 @@ def connector_by_id(
             return connector
     known = ", ".join(sorted(f().id for f in connectors)) or "none yet"
     raise KeyError(f"unknown connector {connector_id!r} (known: {known})")
+
+
+def raw_schemas(connectors: Sequence[ConnectorFactory] = CONNECTORS) -> dict[str, pa.Schema]:
+    """``<source>__<stream>`` → raw Arrow schema of every stream a connector declares in ``RAW_SCHEMAS``.
+
+    The warehouse stands in an empty view for such a stream until its first pull (``mia.warehouse.raw``).
+    """
+    out: dict[str, pa.Schema] = {}
+    for factory in connectors:
+        connector = factory()
+        declared: Mapping[str, pa.Schema] = getattr(connector, "RAW_SCHEMAS", {})
+        for stream, schema in declared.items():
+            out[f"{connector.id}__{stream}"] = schema
+    return out

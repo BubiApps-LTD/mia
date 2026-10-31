@@ -1,6 +1,16 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""C-01 RevenueCat, REST path (docs/connectors/revenuecat.md): a nightly full scan of one project.
+"""C-01 RevenueCat (docs/connectors/revenuecat.md): REST scan, export bucket and Charts of one project.
+
+**Export path** (``export.py``, P4.04): ``pull_export_to_lake`` reads the Scheduled Data Exports
+Transactions files of the user's bucket that were not read yet, one ``transactions`` pull per file
+(``keyed_upsert`` on the store transaction id, revision ``updated_at``) → ``core.transactions``,
+``core.revenue_events`` and ``link.transaction_xref``. **Charts** (``charts.py``, optional):
+``pull_charts_to_lake`` writes RevenueCat's own chart values of a window as one ``charts`` pull →
+``core.vendor_charts`` (``vendor_computed``). **Webhooks** (``webhook.py``, optional) arrive through
+``WebhookInbox``; the REST scan below is the status path.
+
+**REST path:**
 
 RevenueCat's REST API v2 has no ``updated_since`` filter on the customer list, so the status path reads the
 whole project every night: every customer page, and per customer its subscriptions, purchases and
@@ -24,8 +34,9 @@ product catalog and the apps it belongs to. One scan becomes five full-snapshot 
 """
 
 import os
-from collections.abc import AsyncGenerator, AsyncIterator, Mapping, Sequence
+from collections.abc import AsyncGenerator, AsyncIterator, Callable, Collection, Mapping, Sequence
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -40,12 +51,29 @@ from mia.connectors.base import (
     ConnectorSpec,
     HttpClient,
     PermissionMissing,
+    RequestRejected,
     Transport,
     load_spec,
     make_client,
 )
 from mia.connectors.base.card import ConnectionCheck, DiscoveredPart
 from mia.connectors.base.spec import RateLimitSpec
+from mia.connectors.revenuecat.charts import (
+    CHARTS,
+    CHARTS_RATE_LIMIT,
+    CHARTS_SCHEMA,
+    PERMISSION_CHARTS,
+    parse_chart,
+    sort_rows,
+)
+from mia.connectors.revenuecat.export import (
+    TRANSACTIONS_SCHEMA,
+    BucketLocation,
+    ExportBucket,
+    read_export_file,
+)
+from mia.connectors.revenuecat.webhook import STREAM as WEBHOOK_STREAM
+from mia.connectors.revenuecat.webhook import WEBHOOK_SCHEMA, WebhookInbox
 from mia.lake.manifest import PullRecord
 from mia.lake.writer import LakeWriter, PullMeta
 
@@ -57,6 +85,10 @@ ORIGIN: Final = f"https://{HOST}"
 BASE_URL: Final = f"{ORIGIN}/{API_VERSION}"
 SOURCE: Final = "revenuecat"
 STREAMS: Final = ("customers", "subscriptions", "purchases", "customer_attributes", "products")
+"""The streams of the nightly REST scan."""
+EXPORT_STREAM: Final = "transactions"
+CHARTS_STREAM: Final = "charts"
+PERMISSION_EXPORT: Final = "export bucket: list and read objects"
 PAGE_LIMIT: Final = 100
 """Items asked per list page."""
 SECRET_KEY_ENV: Final = "MIA_REVENUECAT_SECRET_KEY"  # noqa: S105 - a variable name, not a secret
@@ -159,7 +191,14 @@ SCHEMAS: Final[Mapping[str, pa.Schema]] = {
         ]
     ),
 }
-"""The raw pull of each stream (the lake adds the provenance columns, V-02)."""
+"""The raw pull of each REST stream (the lake adds the provenance columns, V-02)."""
+RAW_SCHEMAS: Final[Mapping[str, pa.Schema]] = {
+    **SCHEMAS,
+    EXPORT_STREAM: TRANSACTIONS_SCHEMA,
+    WEBHOOK_STREAM: WEBHOOK_SCHEMA,
+    CHARTS_STREAM: CHARTS_SCHEMA,
+}
+"""Every declared stream's raw schema; the warehouse stands in an empty view for a stream without pulls."""
 _KEYS: Final[Mapping[str, tuple[str, ...]]] = {
     "customers": ("customer_id",),
     "subscriptions": ("subscription_id",),
@@ -359,6 +398,21 @@ def _unique_sorted(stream: str, rows: list[Row]) -> list[Row]:
     return [seen[k] for k in sorted(seen)]
 
 
+@dataclass(frozen=True)
+class ExportResult:
+    """What one export run wrote: a pull per new file, and the files it read (the caller's cursor)."""
+
+    records: tuple[PullRecord, ...]
+    files_read: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class ChartsResult:
+    record: PullRecord
+    skipped: tuple[str, ...]
+    """Charts the project does not offer (HTTP 404)."""
+
+
 # --- connector ---------------------------------------------------------------------------------------------
 
 
@@ -367,6 +421,7 @@ class RevenueCatConnector:
 
     id: str = SOURCE
     API_VERSION: str = API_VERSION
+    RAW_SCHEMAS: Mapping[str, pa.Schema] = RAW_SCHEMAS
     full_snapshot: bool = True
     """``connector:contract`` checks a full-snapshot connector without windows (no date filter)."""
 
@@ -376,6 +431,7 @@ class RevenueCatConnector:
         *,
         transport: Transport | None = None,
         spec_path: Path | None = None,
+        now: Callable[[], datetime] | None = None,
     ) -> None:
         self.spec: ConnectorSpec = load_spec(
             spec_path or Path(__file__).with_name("connector.yaml"), API_VERSION
@@ -385,6 +441,7 @@ class RevenueCatConnector:
         self.max_window_days: int = self.spec.stream("customers").max_window_days
         self._credential = dict(credential) if credential is not None else None
         self._transport = transport
+        self._now = now
 
     @staticmethod
     def contract_api(host: str, status: int = 200, next_host: str | None = None) -> object:
@@ -409,6 +466,18 @@ class RevenueCatConnector:
         if self._transport is None:
             return make_client(self.egress_domains, rate_limit=self.rate_limit)
         return make_client(self.egress_domains, self._transport)
+
+    def charts_client(self) -> HttpClient:
+        """The client of the Charts endpoints: 25 requests a minute on the network."""
+        if self._transport is None:
+            return make_client(self.egress_domains, rate_limit=CHARTS_RATE_LIMIT)
+        return make_client(self.egress_domains, self._transport)
+
+    def export_bucket(self, credential: Mapping[str, str] | None = None) -> ExportBucket | None:
+        """The export bucket of the credential; None when no export path is configured."""
+        chosen = credential if credential is not None else self._credential
+        location = BucketLocation.from_credential(chosen) if chosen is not None else None
+        return ExportBucket(location, now=self._now) if location is not None else None
 
     @staticmethod
     @asynccontextmanager
@@ -514,6 +583,92 @@ class RevenueCatConnector:
             records.append(writer.write_pull(meta, SCHEMAS[stream], [to_batch(stream, rows)] if rows else []))
         return records
 
+    # --- export path (P4.04) ---------------------------------------------------------------------------
+
+    async def pull_export_to_lake(
+        self,
+        client: HttpClient,
+        writer: LakeWriter,
+        project_id: str,
+        already_read: Collection[str] = (),
+    ) -> ExportResult:
+        """Read every export file not in ``already_read`` (``ExportObject.file_id``), one pull per file.
+
+        A file is written only after it was downloaded and parsed in full (V-02); a file whose content an
+        earlier pull holds writes no new file (V-08). Only the writer process calls this (T-01).
+        """
+        bucket = self.export_bucket()
+        if bucket is None:
+            raise AuthError("the credential configures no export bucket")
+        async with self._needs(PERMISSION_EXPORT):
+            listing = await bucket.list_exports(client)
+        records: list[PullRecord] = []
+        read: list[str] = []
+        for obj in listing:
+            if obj.file_id in already_read:
+                continue
+            async with self._needs(PERMISSION_EXPORT):
+                data = await bucket.download(client, obj)
+            rows = read_export_file(obj.key, data)
+            meta = PullMeta(
+                source=SOURCE, stream=EXPORT_STREAM, account_id=project_id, api_version=API_VERSION
+            )
+            batches = [pa.RecordBatch.from_pylist(rows, schema=TRANSACTIONS_SCHEMA)] if rows else []
+            records.append(writer.write_pull(meta, TRANSACTIONS_SCHEMA, batches))
+            read.append(obj.file_id)
+        return ExportResult(tuple(records), tuple(read))
+
+    def webhook_inbox(self, project_id: str) -> WebhookInbox:
+        """The inbox of this connection's webhook deliveries for ``project_id`` (optional path)."""
+        secret = str((self._credential or {}).get("webhook_authorization") or "")
+        return WebhookInbox(project_id, secret)
+
+    # --- charts (P4.04, optional) ----------------------------------------------------------------------
+
+    async def chart(
+        self, client: HttpClient, project_id: str, name: str, start: date, end: date, key: str | None = None
+    ) -> list[Row]:
+        """The daily values of one chart for ``start``..``end``."""
+        key = key or self._key()
+        path = f"/projects/{quote(project_id, safe='')}/charts/{quote(name, safe='')}"
+        params = {"resolution": "day", "start_date": start.isoformat(), "end_date": end.isoformat()}
+        headers = {"Authorization": f"Bearer {key}", "Accept": "application/json"}
+        async with self._needs(PERMISSION_CHARTS):
+            body = await client.get(f"{BASE_URL}{path}", params=params, headers=headers)
+        return parse_chart(name, body, start, end)
+
+    async def pull_charts_to_lake(
+        self,
+        client: HttpClient,
+        writer: LakeWriter,
+        project_id: str,
+        start: date,
+        end: date,
+        charts: Sequence[str] = CHARTS,
+    ) -> ChartsResult:
+        """Every chart's values of the window as one ``charts`` pull, written only when all were read."""
+        key = self._key()
+        rows: list[Row] = []
+        skipped: list[str] = []
+        for name in charts:
+            try:
+                rows += await self.chart(client, project_id, name, start, end, key)
+            except RequestRejected as exc:
+                if exc.status != 404:
+                    raise
+                skipped.append(name)
+        meta = PullMeta(
+            source=SOURCE,
+            stream=CHARTS_STREAM,
+            account_id=project_id,
+            window_start=start,
+            window_end=end,
+            api_version=API_VERSION,
+        )
+        ordered = sort_rows(rows)
+        batches = [pa.RecordBatch.from_pylist(ordered, schema=CHARTS_SCHEMA)] if ordered else []
+        return ChartsResult(writer.write_pull(meta, CHARTS_SCHEMA, batches), tuple(skipped))
+
     # --- source card ----------------------------------------------------------------------------------
 
     async def discover(self, credential: Mapping[str, str]) -> Sequence[DiscoveredPart]:
@@ -547,6 +702,7 @@ class RevenueCatConnector:
                 ):
                     await self._first_page(client, key, f"{c}{path}", permission)
                 customers_seen = True
+        extras = await self._test_optional(credential, client, key, projects[0][0])
         names = ", ".join(name for _pid, name in projects)
         checked = (
             "customers, subscriptions, purchases, attributes, apps and products"
@@ -556,7 +712,31 @@ class RevenueCatConnector:
         )
         return ConnectionCheck(
             message=f"{len(projects)} RevenueCat project(s): {names}. Read access confirmed for {checked}."
+            + extras
         )
+
+    async def _test_optional(
+        self, credential: Mapping[str, str], client: HttpClient, key: str, project_id: str
+    ) -> str:
+        """The export bucket (when configured: a missing right fails the test) and Charts (optional)."""
+        notes = ""
+        bucket = self.export_bucket(credential)
+        if bucket is not None:
+            async with self._needs(PERMISSION_EXPORT):
+                files = await bucket.list_exports(client, limit=100)  # one listing page
+            notes += f" Export bucket {bucket.location.bucket} ({bucket.location.provider}) is readable" + (
+                " and holds export files." if files else "; no export file has arrived yet."
+            )
+        today = datetime.now(UTC).date() if self._now is None else self._now().date()
+        try:
+            await self.chart(self.charts_client(), project_id, "revenue", today, today, key)
+        except PermissionMissing:
+            notes += f" Charts are not readable (optional; needs {PERMISSION_CHARTS})."
+        except RequestRejected:
+            notes += " Charts are not offered for this project (optional)."
+        else:
+            notes += " Charts are readable."
+        return notes
 
     async def _first_page(self, client: HttpClient, key: str, path: str, permission: str) -> list[object]:
         pages = self._pages(client, key, path, permission, limit=1)

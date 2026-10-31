@@ -26,3 +26,24 @@ apis:
     checked: 2026-10-31
     shutdown: null
     source: https://www.revenuecat.com/docs/api-v2
+  - connector: revenuecat
+    api: Amazon S3 REST API (export bucket, also GCS XML API interoperability)
+    version: 2006-03-01
+    owner: maintainer
+    checked: 2026-10-31
+    shutdown: null
+    source: https://docs.aws.amazon.com/AmazonS3/latest/API/API_ListObjectsV2.html
+  - connector: revenuecat
+    api: Azure Blob Storage REST API (export bucket)
+    version: 2021-08-06
+    owner: maintainer
+    checked: 2026-10-31
+    shutdown: null
+    source: https://learn.microsoft.com/en-us/rest/api/storageservices/versioning-for-the-azure-storage-services
+  - connector: revenuecat
+    api: RevenueCat webhooks
+    version: "1.0"
+    owner: maintainer
+    checked: 2026-10-31
+    shutdown: null
+    source: https://www.revenuecat.com/docs/integrations/webhooks

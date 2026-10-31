@@ -80,7 +80,10 @@ def test_declaration_is_a_project_level_api_key_revenue_source() -> None:
         ConnectionLevel.PROJECT,
         API_VERSION,
     )
-    assert spec.egress_domains == frozenset({"api.revenuecat.com"})
+    # the REST API and the user's own export bucket (S3, GCS, Azure), read only (P4.04)
+    assert spec.egress_domains == frozenset(
+        {"api.revenuecat.com", "*.amazonaws.com", "storage.googleapis.com", "*.blob.core.windows.net"}
+    )
     assert spec.auth.credential_schema["required"] == ["secret_key"]
     assert spec.auth.steps
     assert all(g.startswith("https://") for g in spec.auth.guides)
@@ -88,8 +91,8 @@ def test_declaration_is_a_project_level_api_key_revenue_source() -> None:
     assert spec.rate_limit.requests_per_second * 60 == 480
     assert spec.rate_limit.requests_per_hour == 480 * 60
     assert "Retry-After" in spec.rate_limit.retry_after_headers
-    assert tuple(s.name for s in spec.streams) == STREAMS
-    for stream in spec.streams:
+    assert tuple(s.name for s in spec.streams) == (*STREAMS, "transactions", "webhook_events", "charts")
+    for stream in spec.streams[: len(STREAMS)]:
         assert stream.cursor is Cursor.FULL_SNAPSHOT
         assert stream.replacement.mode is ReplacementMode.REPLACE_SCOPE
         assert stream.replacement.scope == ("account",)
@@ -103,7 +106,7 @@ def test_demo_scan_follows_the_declared_rules_and_raw_format() -> None:
     from mia.lake.compaction import rule_from_spec
 
     rules = version_rules()
-    for stream in RevenueCatConnector().spec.streams:
+    for stream in RevenueCatConnector().spec.streams[: len(STREAMS)]:
         declared = rule_from_spec(stream.replacement)
         assert VERSION_RULES[("revenuecat", stream.name)] == declared == rules[("revenuecat", stream.name)]
     scans = [
@@ -131,8 +134,9 @@ async def test_connection_test_checks_every_read_permission() -> None:
         f"/v2/projects/{PROJECT}/customers/rc-user-001/subscriptions",
         f"/v2/projects/{PROJECT}/customers/rc-user-001/purchases",
         f"/v2/projects/{PROJECT}/customers/rc-user-001/attributes",
+        f"/v2/projects/{PROJECT}/charts/revenue",  # optional Charts (P4.04)
     ]
-    assert all("limit=1" in u for u in api.seen[1:])
+    assert all("limit=1" in u for u in api.seen[1:-1])
     assert {h["Authorization"] for h in api.headers_seen} == {f"Bearer {CREDENTIAL['secret_key']}"}
 
 

@@ -15,7 +15,17 @@ discovered project is bound to an MIA project, and the nightly scan is replayed 
 into the lake. The build publishes ``core.customers``, ``core.subscriptions``, ``core.customer_attributes``,
 ``core.products`` and the RevenueCat claims of ``link.attribution_claims`` with the bound ``project_id``,
 documented in the catalog, contact details hashed for agents and invisible from another project. An
-unchanged scan writes no file; a newer scan replaces the project's state; an empty scan empties it.
+unchanged scan writes no file; a newer scan replaces the project's state; an empty scan empties it. Without
+export files, ``core.transactions`` holds the scan's purchases.
+
+C-01 RevenueCat export, webhook and Charts paths (P4.04): the card test reads the export bucket and Charts;
+the Transactions files of the bucket (S3 fake, SigV4) are pulled one per file with the read cursor, the
+webhook deliveries of the inbox and a Charts window are written, and the build publishes
+``core.transactions`` (newest revision per store transaction: the refund of a later file wins, the export
+replaces the scan's purchases), ``core.revenue_events`` (export purchase and refund events, webhook events
+once per id and without the ones the export reports), ``link.transaction_xref`` (copies linked through the
+store transaction id) and ``core.vendor_charts`` (vendor_computed), all with the bound project and invisible
+from another project. A newer Charts pull replaces the days of its window.
 """
 
 import json
@@ -29,7 +39,15 @@ from mia.connectors.base.recorder import ReplayTransport, load_fixture
 from mia.connectors.ecb_fx import EcbFxConnector
 from mia.connectors.ecb_fx.fake import DOCS_SAMPLE, FakeEcbApi
 from mia.connectors.revenuecat import RevenueCatConnector
-from mia.connectors.revenuecat.fake import FakeRevenueCatApi, docs_sample
+from mia.connectors.revenuecat.fake import (
+    FakeExportBucket,
+    FakeHosts,
+    FakeRevenueCatApi,
+    docs_charts,
+    docs_credential,
+    docs_sample,
+    docs_webhook_bodies,
+)
 from mia.lake.writer import LakeWriter
 from mia.mcp.sandbox.compiler import Relations, Scope, compile_query
 from mia.mcp.sandbox.exposure import Exposure, Policy
@@ -194,6 +212,12 @@ async def test_scn_connect_source_fixture_revenuecat(data_dir: Path) -> None:
         "core.products": 3,
         "link.attribution_claims": 2,
     }
+    with duckdb.connect(str(data_dir / "mia.duckdb"), read_only=True) as conn:
+        # no export files: the scan's non-subscription purchase is the project's transaction
+        assert conn.execute(
+            "SELECT observation_source, transaction_id, store_transaction_id, CAST(price_usd AS VARCHAR), "
+            "project_id FROM core.transactions"
+        ).fetchall() == [("rest", "purc1a2b3c4d5e", "2000000845999999", "49.990000000", "prj-weather")]
 
     golden = json.loads(RC_GOLDEN.read_text(encoding="utf-8"))
     target = data_dir / "mia.duckdb"
@@ -304,3 +328,149 @@ async def test_scn_connect_source_fixture_revenuecat(data_dir: Path) -> None:
     # purchases were already empty after the previous scan (customer 3 gone): that pull is unchanged
     assert [r.status for r in records] == ["empty", "empty", "unchanged", "empty", "empty"]
     assert rc_build(data_dir) == dict.fromkeys(RC_TABLES, 0)
+
+
+# --- C-01 RevenueCat export, webhook and Charts paths (P4.04) ----------------------------------------------
+
+ZERO = "0.000000000"
+EXPORT_TABLES = ("core.transactions", "core.revenue_events", "link.transaction_xref", "core.vendor_charts")
+
+
+def export_build(data_dir: Path) -> duckdb.DuckDBPyConnection:
+    target = data_dir / "mia.duckdb"
+    rebuild_warehouse(
+        data_dir / "lake", target, load_models(models_dir()), load_catalog(catalog_dir()), RC_SNAPSHOT
+    )
+    return duckdb.connect(str(target), read_only=True)
+
+
+async def test_scn_connect_source_fixture_revenuecat_export_webhook_charts(data_dir: Path) -> None:
+    bucket = FakeExportBucket()
+    api = FakeRevenueCatApi()
+    hosts = FakeHosts({bucket.host: bucket, api.host: api})
+    credential = docs_credential(bucket, webhook_authorization="wh-auth-value")
+    now = datetime(2026, 1, 12, 6, tzinfo=UTC)
+    connector = RevenueCatConnector(credential, transport=hosts, now=lambda: now)
+
+    # the source card: REST permissions, the export bucket and the optional Charts
+    message = (await connector.test_connection(credential)).message
+    assert "Export bucket mw-exports (s3) is readable and holds export files." in message
+    assert "Charts are readable." in message
+
+    writer = LakeWriter(data_dir / "lake", clock=Clock())
+    client = make_client(connector.egress_domains, hosts)
+    await connector.pull_to_lake(client, writer, RC_PROJECT)  # the status path (REST scan)
+    exported = await connector.pull_export_to_lake(client, writer, RC_PROJECT)
+    assert [r.rows for r in exported.records] == [4, 1]
+    assert (
+        await connector.pull_export_to_lake(client, writer, RC_PROJECT, exported.files_read)
+    ).records == ()
+    inbox = connector.webhook_inbox(RC_PROJECT)
+    for body in docs_webhook_bodies():
+        inbox.accept(body, "wh-auth-value")
+    assert inbox.flush(writer) is not None
+    charts = await connector.pull_charts_to_lake(
+        client, writer, RC_PROJECT, date(2026, 1, 8), date(2026, 1, 10)
+    )
+    assert charts.record.rows == 10
+
+    with export_build(data_dir) as conn:
+        # the export replaces the scan's purchases; the refund of the later file is the newest revision
+        assert conn.execute(
+            "SELECT observation_source, transaction_id, renewal_number, refunded_at, CAST(price AS VARCHAR), "
+            "CAST(purchase_price AS VARCHAR), currency, environment, project_id "
+            "FROM core.transactions ORDER BY transaction_id"
+        ).fetchall() == [
+            ("export", "2000000845123456", 1, None, ZERO, ZERO, "USD", "production", "prj-weather"),
+            ("export", "2000000845123457", 2, None, "9.990000000", "9.990000000", "USD", "production",
+             "prj-weather"),
+            ("export", "2000000845999999", 1, None, "45.990000000", "45.990000000", "EUR", "production",
+             "prj-weather"),
+            ("export", "GPA.3345-1234-5678-90123", 1, datetime(2026, 1, 11, 12, 30, tzinfo=UTC), ZERO,
+             "899.990000000", "TRY", "production", "prj-weather"),
+        ]  # fmt: skip
+        # export events from the rows' own flags; webhook events once per id, minus the ones the export has
+        assert conn.execute(
+            "SELECT observation_source, event_id, event_type, raw_event_type, CAST(price AS VARCHAR), "
+            "amount_semantics FROM core.revenue_events ORDER BY occurred_at, event_id"
+        ).fetchall() == [
+            ("export", "export:GPA.3345-1234-5678-90123:purchase", "initial_purchase", None, "899.990000000",
+             "purchase_price"),
+            ("export", "export:2000000845123456:purchase", "trial_start", None, ZERO, "purchase_price"),
+            ("webhook", "whevt-0003", "expiration", "EXPIRATION", None, "signed_price"),
+            ("export", "export:2000000845123457:purchase", "trial_convert", None, "9.990000000",
+             "purchase_price"),
+            ("export", "export:2000000845999999:purchase", "non_renewing_purchase", None, "45.990000000",
+             "purchase_price"),
+            ("export", "export:GPA.3345-1234-5678-90123:refund", "refund", None, "899.990000000",
+             "refunded_purchase_price"),
+            ("webhook", "whevt-0004", "renewal", "RENEWAL", "9.990000000", "signed_price"),
+        ]  # fmt: skip
+        # the copies of each store transaction, linked only through the reported id (V-07)
+        assert conn.execute(
+            "SELECT copy_source, copy_id, store_transaction_id, resolution FROM link.transaction_xref "
+            "ORDER BY store_transaction_id, copy_source, copy_id"
+        ).fetchall() == [
+            ("revenuecat_export", "2000000845123456", "2000000845123456", "matched"),
+            ("revenuecat_webhook", "whevt-0001", "2000000845123456", "matched"),
+            ("revenuecat_export", "2000000845123457", "2000000845123457", "single"),
+            ("revenuecat_webhook", "whevt-0004", "2000000845123458", "single"),
+            ("revenuecat_export", "2000000845999999", "2000000845999999", "matched"),
+            ("revenuecat_rest_purchase", "purc1a2b3c4d5e", "2000000845999999", "matched"),
+            ("revenuecat_export", "GPA.3345-1234-5678-90123", "GPA.3345-1234-5678-90123", "matched"),
+            ("revenuecat_webhook", "whevt-0002", "GPA.3345-1234-5678-90123", "matched"),
+            ("revenuecat_webhook", "whevt-0003", "GPA.3345-1234-5678-90123", "matched"),
+        ]
+        # RevenueCat's own chart values, always vendor_computed
+        assert conn.execute(
+            "SELECT chart_name, count(*), bool_and(vendor_computed), min(source_date), max(source_date) "
+            "FROM core.vendor_charts GROUP BY chart_name ORDER BY chart_name"
+        ).fetchall() == [
+            ("actives", 4, True, date(2026, 1, 8), date(2026, 1, 9)),
+            ("revenue", 6, True, date(2026, 1, 8), date(2026, 1, 10)),
+        ]
+        documented = conn.execute(
+            "SELECT dataset FROM meta.datasets WHERE dataset IN ('core.transactions', 'core.revenue_events', "
+            "'link.transaction_xref', 'core.vendor_charts')"
+        ).fetchall()
+        assert len(documented) == 4
+        assert conn.execute(
+            "SELECT bool_and(vendor_computed) FROM meta.columns "
+            "WHERE dataset = 'core.vendor_charts' AND column_name = 'value'"
+        ).fetchall() == [(True,)]
+
+        # project scope: the bound project sees its rows, another project none (U-09)
+        rows = conn.execute(
+            "SELECT table_schema || '.' || table_name, list(column_name ORDER BY ordinal_position) "
+            "FROM information_schema.columns WHERE table_schema IN ('core', 'link', 'raw', 'meta') "
+            "GROUP BY ALL"
+        ).fetchall()
+        catalog = conn.execute(
+            "SELECT dataset, column_name, pii_class, mcp_exposure FROM meta.columns"
+        ).fetchall()
+        relations = Relations.from_columns(dict(rows), Exposure.from_catalog(catalog))
+        policy = Policy(hash_key="k" * 32)
+        for table in EXPORT_TABLES:
+            count = f"SELECT count(*) FROM {table}"  # noqa: S608 - a fixed table name
+            mine = compile_query(count, Scope("prj-weather"), relations, policy)
+            other = compile_query(count, Scope("prj-other"), relations, policy)
+            assert conn.execute(mine.sql).fetchall()[0][0] > 0, table
+            assert conn.execute(other.sql).fetchall() == [(0,)], table
+
+    # RevenueCat recomputed a day: the newer Charts pull replaces the days of its window (V-02)
+    world = docs_sample()
+    world[0].charts = docs_charts()
+    world[0].charts["revenue"]["values"][2]["value"] = 12.49  # 2026-01-09, measure 0
+    newer = FakeHosts({bucket.host: bucket, api.host: FakeRevenueCatApi(projects=world)})
+    await connector.pull_charts_to_lake(
+        make_client(connector.egress_domains, newer), writer, RC_PROJECT, date(2026, 1, 9), date(2026, 1, 9)
+    )
+    with export_build(data_dir) as conn:
+        assert conn.execute(
+            "SELECT source_date, CAST(value AS VARCHAR) FROM core.vendor_charts "
+            "WHERE chart_name = 'revenue' AND measure_index = 0 ORDER BY source_date"
+        ).fetchall() == [
+            (date(2026, 1, 8), ZERO),
+            (date(2026, 1, 9), "12.490000000"),
+            (date(2026, 1, 10), "49.990000000"),
+        ]
