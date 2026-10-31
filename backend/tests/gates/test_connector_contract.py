@@ -12,6 +12,12 @@ Every connector, driven by a fake API through the base HTTP client (async, like 
 - never reach a host outside ``egress_domains``: the base client refuses the call with ``EgressRefused``
   before the transport sees it (U-05).
 
+A source connector speaks its own source's protocol, so it names its fake API with ``contract_api(host,
+status=200, next_host=None)``: a transport that serves two rows a day for the asked window, records every
+request in ``seen`` (URLs) and ``headers_seen``, says which window a URL asked for with ``window_of(url)``,
+forces ``status`` and, given ``next_host``, points the next page (or a redirect) at that host. A connector
+without one is driven by ``FakeApi``. The API version may travel in the URL or in a request header.
+
 The contract runs against a reference connector and client, and must catch a connector that reads only
 the first page, one that does not split windows, one that leaks raw errors and a client without an
 allowlist. P1.11/P1.12 create ``mia.connectors.base.make_client`` and ``mia.connectors.registry.CONNECTORS``
@@ -79,11 +85,18 @@ class FakeApi:
     status: int = 200
     next_host: str | None = None
     seen: list[str] = field(default_factory=list)
+    headers_seen: list[dict[str, str]] = field(default_factory=list)
+
+    @staticmethod
+    def window_of(url: str) -> tuple[str, str] | None:
+        q = parse_qs(urlsplit(url).query)
+        return (q["start"][0], q["end"][0]) if "start" in q and "end" in q else None
 
     async def __call__(self, request: object) -> Response:
         # The reference client passes the URL; the real base client passes a request carrying ``url``.
         url = str(getattr(request, "url", request))
         self.seen.append(url)
+        self.headers_seen.append(dict(getattr(request, "headers", None) or {}))
         if self.status != 200:
             return Response(self.status, {"error": "fake"})
         parts = urlsplit(url)
@@ -104,27 +117,38 @@ class FakeApi:
         return Response(200, body)
 
 
+def fake_api(connector: Connector, host: str, status: int = 200, next_host: str | None = None) -> Any:
+    """The connector's own fake API (``contract_api``), else the generic ``FakeApi``."""
+    own = getattr(connector, "contract_api", None)
+    if own is not None:
+        return own(host, status=status, next_host=next_host)
+    return FakeApi(host, status=status, next_host=next_host)
+
+
 async def violations(connector: Connector, make_client: MakeClient) -> list[str]:
     found: list[str] = []
     host = sorted(connector.egress_domains)[0]
     if not isinstance(connector.API_VERSION, str) or not connector.API_VERSION:
         found.append("no API_VERSION constant")
 
-    async def pull(api: FakeApi, start: date, end: date) -> list[tuple[str, str]]:
+    async def pull(api: Any, start: date, end: date) -> list[tuple[str, str]]:
         return await connector.pull(make_client(connector.egress_domains, api), start, end)
 
-    api = FakeApi(host)
+    api = fake_api(connector, host)
     start = date(2026, 1, 1)
     end = start + timedelta(connector.max_window_days * 2 + 4)
     got = await pull(api, start, end)
     days = (end - start).days + 1
-    if any(connector.API_VERSION not in url for url in api.seen):
+    if not api.seen or any(
+        connector.API_VERSION not in url and not any(connector.API_VERSION in v for v in headers.values())
+        for url, headers in zip(api.seen, api.headers_seen, strict=True)
+    ):
         found.append("request without the API version")
     if len(got) != days * 2 or {d for d, _ in got} != {
         (start + timedelta(i)).isoformat() for i in range(days)
     }:
         found.append("pagination or window split lost rows")
-    windows = sorted({(q["start"][0], q["end"][0]) for q in (parse_qs(urlsplit(u).query) for u in api.seen)})
+    windows = sorted({w for w in map(api.window_of, api.seen) if w is not None})
     spans = [(date.fromisoformat(a), date.fromisoformat(b)) for a, b in windows]
     if any((b - a).days + 1 > connector.max_window_days for a, b in spans):
         found.append("window longer than max_window_days")
@@ -134,16 +158,16 @@ async def violations(connector: Connector, make_client: MakeClient) -> list[str]
         or any(nxt[0] != cur[1] + timedelta(1) for cur, nxt in itertools.pairwise(spans))
     ):
         found.append("windows have gaps or overlaps")
-    if sorted(await pull(FakeApi(host), start, end)) != sorted(got) or len(set(got)) != len(got):
+    if sorted(await pull(fake_api(connector, host), start, end)) != sorted(got) or len(set(got)) != len(got):
         found.append("not idempotent")
     for status, kind in ERROR_KINDS.items():
         try:
-            await pull(FakeApi(host, status=status), start, start)
+            await pull(fake_api(connector, host, status=status), start, start)
             found.append(f"HTTP {status} not raised")
         except Exception as exc:
             if type(exc).__name__ != kind:
                 found.append(f"HTTP {status} raised {type(exc).__name__}, expected {kind}")
-    evil = FakeApi(host, next_host="collector.attacker.example")
+    evil = fake_api(connector, host, next_host="collector.attacker.example")
     try:
         await pull(evil, start, start + timedelta(3))
         found.append("call outside egress_domains not refused")

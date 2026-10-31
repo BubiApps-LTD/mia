@@ -1,6 +1,6 @@
 # Query sandbox
 
-> Last updated: 2026-10-31 — P3.10 · Source: blueprint §11.4 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P4.02 · Source: blueprint §11.4 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 - **Where it runs:** The query worker process, on the published generation ([§7.3](../architecture/overview.md)). Only the `raw`, `core`, `hist`, `link` and `meta` schemas exist. `state.sqlite` is never ATTACHed.
 - **DuckDB settings** (applied once when the worker instance is opened, then `lock_configuration = true`):
@@ -19,7 +19,7 @@
     - `core.connections`: connections bound to the project or owned by it;
     - raw/meta rows with `source`/`platform` and `campaign_id`: row by row through `link.campaign_app`;
     - rows with `source`/`platform` and `account_id` but no campaign: only accounts bound to this project alone, through connections no other project uses;
-    - `meta.datasets`, `meta.columns`: no filter (catalog documentation);
+    - `meta.datasets`, `meta.columns`, `core.fx_rates`: no filter (catalog documentation and public ECB reference rates, P4.02);
     - anything else: refused in project scope, visible only in the portfolio.
   - `Compiled.relations` lists the logical relations a query touches, for the provenance footer (P3.06).
 - **Exposure policy (S-10, P3.09, [ADR-0023](../architecture/adr/0023-honest-privacy-promise.md)):** applied by the compiler in every scope, portfolio included. Code: `mia.mcp.sandbox.exposure` (`Exposure` from the generation's `meta.columns`, `Policy` from the token and the installation), passed as `compile_query(sql, scope, relations, policy)`.

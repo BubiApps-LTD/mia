@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+table: core.fx_rates
+description: >-
+  European Central Bank daily euro foreign exchange reference rates as published (C-17): one rate per
+  currency and TARGET business day since 1999. Reference data, the same for every project.
+grain: one row per reference day, base and quote currency
+keys: [source_date, base, quote]
+sources: [ecb_fx/daily_rates]
+join_recipes:
+  - "core.fx_rates.source_date = <fact>.source_date AND core.fx_rates.quote = <fact>.currency (base is always EUR)"
+pitfalls:
+  - Weekends and TARGET holidays have no row; pick the rate of the last earlier business day yourself.
+  - The rate is units of quote for one EUR. A rate between two other currencies is not stored; MIA converts nothing.
+  - ECB covers about 30 currencies; a currency it does not publish has no row.
+columns:
+  - {name: source_date, description: The business day the ECB fixed the rate for.}
+  - {name: source_tz, description: "Time zone of source_date: Europe/Berlin (rates are fixed in Frankfurt around 16:00)."}
+  - {name: base, description: "ISO 4217 code of the base currency; always EUR."}
+  - {name: quote, description: ISO 4217 code of the quoted currency.}
+  - {name: rate, type: "DECIMAL(38,9)", additivity: not_additive, vendor_computed: true, description: "Units of quote for one unit of base, exactly as the ECB published it."}
+  - {name: pulled_at, description: When MIA pulled the rate (UTC).}
+  - {name: pull_id, description: The pull the rate came from.}

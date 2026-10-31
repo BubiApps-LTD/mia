@@ -139,6 +139,19 @@ def test_rules_follow_the_columns(relations: Relations) -> None:
         Relations.from_columns({"main.x": ["a"]})
 
 
+def test_ecb_reference_rates_are_global() -> None:
+    """``core.fx_rates`` (P4.02) holds public ECB rates, no project data: every project reads it as is."""
+    rule = rule_for(
+        "core.fx_rates", ["source_date", "source_tz", "base", "quote", "rate", "pulled_at", "pull_id"]
+    )
+    assert rule.filter is Filter.GLOBAL
+    relations = Relations.from_columns({"core.fx_rates": ["source_date", "base", "quote", "rate"]})
+    compiled = compile_query("SELECT quote, rate FROM core.fx_rates", P1, relations)
+    assert "__mia_scope_project__" not in compiled.sql
+    assert "project_id" not in compiled.sql
+    assert compiled.relations == ("core.fx_rates",)
+
+
 # --- project scope ---------------------------------------------------------------------------------------
 
 

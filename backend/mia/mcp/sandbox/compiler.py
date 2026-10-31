@@ -24,7 +24,8 @@ A filtered view alone is not a security boundary, so every agent query is compil
      ``link.campaign_app`` (an account-level pull of one ad account holds many projects' campaigns);
    - ``account``: rows without a campaign column are kept only for accounts bound to this project alone,
      through a connection no other project uses (otherwise the rows cannot be split by project);
-   - ``global``: catalog documentation with no project data (``meta.datasets``, ``meta.columns``);
+   - ``global``: catalog documentation and public reference data with no project data
+     (``meta.datasets``, ``meta.columns``, ``core.fx_rates``);
    - ``portfolio_only``: a relation that cannot be filtered is not visible in project scope.
 
    ``DESCRIBE``/``SUMMARIZE`` of a table become ``DESCRIBE``/``SUMMARIZE SELECT * FROM <filtered>`` so
@@ -53,8 +54,9 @@ from mia.mcp.sandbox.exposure import HASH, HIDE, SHOW, Exposure, Policy
 from mia.mcp.sandbox.precheck import DIALECT, SCHEMAS, Checked, SandboxRejected, precheck
 
 PROJECT_COLUMN: Final = "project_id"
-GLOBAL_RELATIONS: Final = frozenset({"meta.datasets", "meta.columns"})
-"""Catalog documentation: the same for every project and free of project data."""
+GLOBAL_RELATIONS: Final = frozenset({"meta.datasets", "meta.columns", "core.fx_rates"})
+"""Catalog documentation and public reference data (ECB rates): the same for every project, free of project
+data."""
 
 _IDENT: Final = re.compile(r"\A[A-Za-z_][A-Za-z0-9_]*\Z")
 _HEAD: Final = re.compile(r"\A\s*([A-Za-z_][A-Za-z0-9_]*)\s*\(")

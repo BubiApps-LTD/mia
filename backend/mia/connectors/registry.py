@@ -3,18 +3,18 @@
 """The connectors MIA ships: one factory per connector, in a fixed order.
 
 ``connector:contract`` runs every entry against its fake API (pagination, window split, idempotency,
-error kinds, egress refusal); ``mia dev record <id>`` records fixtures from any entry. The first source
-connectors join with their phases (P4 onwards); until then the list is empty and the contract suite runs
-its reference fake connector only.
+error kinds, egress refusal); ``mia dev record <id>`` records fixtures from any entry. Source connectors
+join with their phases (P4 onwards); a connector's ``contract_api`` names the fake API the contract drives.
 """
 
 from collections.abc import Callable, Sequence
 
 from mia.connectors.base.recorder import RecordableConnector
+from mia.connectors.ecb_fx import EcbFxConnector
 
 ConnectorFactory = Callable[[], RecordableConnector]
 
-CONNECTORS: Sequence[ConnectorFactory] = ()
+CONNECTORS: Sequence[ConnectorFactory] = (EcbFxConnector,)
 
 
 def connector_by_id(

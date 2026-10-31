@@ -1,6 +1,6 @@
 # Source catalog
 
-> Last updated: 2026-10-30 — P0.01 · Source: blueprint §10, §10.1, §10.2 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P4.02 · Source: blueprint §10, §10.1, §10.2 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 The information in this section was verified against official documentation on 2026-10-30 (references [§29](../reference/bibliography.md)). The "(SP-xx)" mark indicates a point that could not be verified and will be closed by a spike. Each connector's `connector.yaml` file is generated from this section; changes require an ADR.
 
@@ -24,7 +24,7 @@ The information in this section was verified against official documentation on 2
 | C-14 | AppsFlyer | MMP | v2 bearer token | Aggregate (geo-by-date, partners-by-date), raw installs and events (if the plan allows) | Aggregate 25 months; raw 31-60/90 days | 14 days | — | P6 |
 | C-15 | Adjust | MMP | API token (+ bucket) | Report Service (Parquet); raw data from the user's bucket | SP-15 | 14 days | — | P6 |
 | C-16 | Tenjin | MMP | API token | Reporting Metrics API tables | SP-15 | 7 days (cohort 37) | — | P6 |
-| C-17 | ECB FX | Reference | — | Daily reference rates | Since 1999 | — | — | P4 |
+| C-17 | [ECB FX](ecb-fx.md) | Reference | — | Daily reference rates (`daily_rates` → `core.fx_rates`, P4.02) | Since 1999 | — | — | P4 |
 
 ## Common notes
 

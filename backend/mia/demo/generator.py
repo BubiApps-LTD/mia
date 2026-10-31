@@ -16,6 +16,8 @@ Streams (one schema per stream, the same columns for every ad network in v1):
 - ``google_ads|meta_ads/conversions_daily``: install claims per campaign day and measurement product.
 - ``app_store_connect|google_play/installs_daily``: store install counts per app, day and country.
 - ``revenuecat/events``: purchase, renewal and refund events per RevenueCat project (append).
+- ``ecb_fx/daily_rates``: synthetic euro reference rates for the demo's other currencies on weekdays, one
+  pull per month in the ECB connector's raw format (P4.02), so ``core.fx_rates`` is built in demo mode too.
 
 Deliberate traps (docs/connectors/testing.md): late refunds (30-120 days after the purchase, negative
 amounts), missing IDs (events without ``app_user_id``), privacy suppression (Apple Ads claims below 3 are
@@ -44,6 +46,7 @@ from typing import Any, Final
 
 import pyarrow as pa
 
+from mia.connectors.ecb_fx import connector as ecb
 from mia.demo.identity import (
     AD_NETWORKS,
     DEFAULT_PROJECTS,
@@ -84,6 +87,13 @@ REVENUE_SOURCE: Final = "revenuecat"
 SUPPRESSED_COUNTRY: Final = "ZZ"
 PHANTOM_COUNTRY: Final = "CA"
 _CENT: Final = Decimal("0.01")
+# Synthetic EUR reference rates around which the demo's ECB pulls drift (not real ECB data).
+_FX_START: Final = {
+    "BRL": Decimal("6.2"),
+    "JPY": Decimal("162"),
+    "TRY": Decimal("38"),
+    "USD": Decimal("1.09"),
+}
 _NAMESPACE: Final = uuid.UUID("5d0c1a52-55f4-4c55-9a5e-3a8e0d7d1e13")
 
 
@@ -97,6 +107,10 @@ VERSION_RULES: Final[dict[tuple[str, str], VersionRule]] = {
     **{(n, "conversions_daily"): _DAY_SCOPE for n in ("google_ads", "meta_ads")},
     **{(s, "installs_daily"): _DAY_SCOPE for s in ("app_store_connect", "google_play")},
     ("revenuecat", "events"): VersionRule("append"),
+    # the ECB connector's declared rule (connector.yaml: replace_scope by account day, no source revision)
+    (ecb.SOURCE, ecb.STREAM): VersionRule(
+        "replace_scope", scope=("account_id", "source_date"), revision=False
+    ),
 }
 """The replacement rule of every demo stream as its ``core`` model applies it (``mia compact --versions``)."""
 
@@ -326,6 +340,7 @@ class _World:
         self._conversion_pulls()
         self._store_pulls()
         self._event_pulls()
+        self._fx_pulls()
         self.pulls.sort(key=lambda p: (p.pulled_at, p.pull_id))
         return DemoWorld(
             identity=self.identity,
@@ -645,6 +660,37 @@ class _World:
                     rows,
                     window=(first, last),
                 )
+
+    def _fx_pulls(self) -> None:
+        # its own random stream, so adding the rates changed none of the other demo data
+        rng = random.Random(f"mia-demo-fx:{self.identity.seed}")  # noqa: S311 - synthetic data
+        rates = dict(_FX_START)
+        for first, last in self.months:
+            rows = []
+            for d in _days(first, last):
+                if d.weekday() >= 5:  # no fixing at weekends
+                    continue
+                for quote in sorted(rates):
+                    step = Decimal(rng.randint(-40, 40)) / 10000
+                    rates[quote] = (rates[quote] * (1 + step)).quantize(Decimal("0.0001"))
+                    rows.append(
+                        {
+                            "source_date": d,
+                            "source_tz": ecb.SOURCE_TZ,
+                            "base": "EUR",
+                            "quote": quote,
+                            "rate": rates[quote],
+                        }
+                    )
+            self._add(
+                _at(last + timedelta(days=1), 15),
+                ecb.SOURCE,
+                ecb.STREAM,
+                ecb.ACCOUNT,
+                ecb.SCHEMA,
+                rows,
+                window=(first, last),
+            )
 
     # --- known truths ----------------------------------------------------------------------------------
 

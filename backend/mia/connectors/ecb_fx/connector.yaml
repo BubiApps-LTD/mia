@@ -1,0 +1,40 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# C-17 ECB exchange rates (docs/connectors/ecb-fx.md): public daily euro reference rates, no credential.
+id: ecb_fx
+display_name: ECB exchange rates
+category: reference
+connection_level: account
+api_version: 1.0.0
+auth:
+  type: none
+  guides:
+    - https://data.ecb.europa.eu/help/api/overview
+egress_domains:
+  - data-api.ecb.europa.eu
+rate_limit:
+  requests_per_second: 1
+  requests_per_hour: 120
+  retry_after_headers: [Retry-After]
+  max_inline_wait_seconds: 60
+streams:
+  - name: daily_rates
+    cursor: date_window
+    max_window_days: 366
+    # the series start on 1999-01-04 (the euro's first trading day); 11000 days reach it until 2029
+    backfill_depth_days: 11000
+    # the catalog lists no restatement (docs/connectors/README.md); a pull before the 16:00 fixing
+    # re-reads the day next time because the window starts at the last successful end
+    restatement_days: 0
+    replacement:
+      mode: replace_scope
+      scope: [account, source_date]
+    schedule:
+      every: 6h
+      publication_lag_days: 0
+      publication_time: "16:00"
+      publication_tz: Europe/Berlin
+    retention_window_days: null
+    caveats: >-
+      Reference rates are published on TARGET business days only, around 16:00 Frankfurt time: weekends
+      and TARGET holidays have no rows. Each row is units of the quote currency per one euro. ECB covers
+      about 30 currencies; others have no rate.

@@ -1,6 +1,6 @@
 # `core` tables and common columns
 
-> Last updated: 2026-10-31 — P2.04 · Source: blueprint §8.4, §8.5 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P4.02 · Source: blueprint §8.4, §8.5 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Common columns (in every fact table)
 
@@ -110,4 +110,4 @@ The grain and natural key of each table are defined in the catalog. The list bel
 
 | Table | Note |
 |---|---|
-| `core.fx_rates` | ECB daily reference rates (`date`, `base`, `quote`, `rate`). A source that requires no credentials (C-17). |
+| `core.fx_rates` | ECB daily reference rates (`source_date`, `source_tz`, `base`, `quote`, `rate` as `DECIMAL(38,9)`; the day is `source_date` per V-03). One row per business day and currency, units of `quote` per one EUR. A source that requires no credentials (C-17, [ecb-fx](../connectors/ecb-fx.md)); public reference data with no `project_id`, readable from every project scope. |

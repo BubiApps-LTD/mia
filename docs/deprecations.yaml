@@ -11,5 +11,11 @@
 #     shutdown: 2027-05-01             # announced shutdown date, or null
 #     source: https://vendor.example/changelog   # vendor notice for the shutdown date
 #
-# Empty until the first connector with an API_VERSION constant lands.
-apis: []
+apis:
+  - connector: ecb_fx
+    api: ECB Data Portal SDMX 2.1 REST data API (SDMX-CSV)
+    version: 1.0.0
+    owner: maintainer
+    checked: 2026-10-31
+    shutdown: null
+    source: https://data.ecb.europa.eu/help/api/overview
