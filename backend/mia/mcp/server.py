@@ -15,8 +15,10 @@
 - The server instructions (P3.03, docs/mcp/instructions.md) are the packaged ``instructions.md``; the SDK
   returns them in the ``initialize`` result and in ``server/discover``. ``instructions:lint`` keeps them
   method-only, within 2,500 tokens and under the ten fixed headings.
-- The read tools (P3.07, ``mia.mcp.read_tools``) are registered when a ``ReadService`` is given;
-  ``mia.app.create_app`` always gives one.
+- The read tools (P3.07, ``mia.mcp.read_tools``) and the resources (P3.08, ``mia.mcp.resources``) are
+  registered when a ``ReadService`` is given; ``mia.app.create_app`` always gives one. The six method prompts
+  (P3.08, D-11) are always registered. ``prompts/list``, ``resources/list`` and ``resources/templates/list``
+  are ordered by name, like ``tools/list``.
 - Host/Origin validation (DNS rebinding) is always on: loopback hosts plus the configured public URL
   (``server.public_url``, https only, S-09).
 """
@@ -29,13 +31,14 @@ from mcp.server.auth.settings import AuthSettings
 from mcp.server.caching import CacheableMethod, CacheHint
 from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
-from mcp.types import Tool
+from mcp.types import Prompt, Resource, ResourceTemplate, Tool
 from pydantic import AnyHttpUrl
 from starlette.applications import Starlette
 
 from mia import __version__
 from mia.mcp.read_tools import register_read_tools
 from mia.mcp.reader import ReadService
+from mia.mcp.resources import register_prompts, register_resources
 
 MCP_PATH = "/mcp"
 SERVER_NAME = "mia"
@@ -69,10 +72,19 @@ class NoTokens:
 
 
 class MiaMCPServer(MCPServer):
-    """``MCPServer`` whose ``tools/list`` is deterministic: ordered by name, not by registration."""
+    """``MCPServer`` whose list methods are deterministic: ordered by name, not by registration."""
 
     async def list_tools(self) -> list[Tool]:
         return sorted(await super().list_tools(), key=lambda tool: tool.name)
+
+    async def list_prompts(self) -> list[Prompt]:
+        return sorted(await super().list_prompts(), key=lambda prompt: prompt.name)
+
+    async def list_resources(self) -> list[Resource]:
+        return sorted(await super().list_resources(), key=lambda resource: str(resource.uri))
+
+    async def list_resource_templates(self) -> list[ResourceTemplate]:
+        return sorted(await super().list_resource_templates(), key=lambda t: t.uri_template)
 
 
 def build_server(
@@ -89,8 +101,10 @@ def build_server(
         auth=AuthSettings(issuer_url=AnyHttpUrl(LOCAL_ISSUER_URL), resource_server_url=None),
         cache_hints=LIST_CACHE_HINTS,
     )
+    register_prompts(server)
     if reader is not None:
         register_read_tools(server, reader)
+        register_resources(server, reader)
     return server
 
 

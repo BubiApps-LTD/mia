@@ -1,6 +1,6 @@
 # MCP server instructions, prompts and resources
 
-> Last updated: 2026-10-31 — P3.03 · Source: blueprint §11.3, §11.6 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P3.08 · Source: blueprint §11.3, §11.6 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Server instructions (`instructions`)
 
@@ -28,3 +28,5 @@ The instruction text contains no rule tables, no threshold values and no fixed d
   - `mia://caveats` (all source caveats)
   - `mia://projects/{project_id}` (project card: apps, IDs, bound sources, repos)
 - **Prompts (optional starter templates; D-11):** `growth_review`, `adset_triage`, `funnel_investigation`, `country_expansion`, `keyword_opportunities`, `attribution_health`. Each prompt gives the agent a **method**: which tables to look at, which warnings to check, when to do code review, reading the live state before creating a proposal. **They contain no formulas, thresholds or ready-made decisions** ([§3.3](../product/philosophy.md)). `instructions:lint` checks these too.
+
+**As built (P3.08):** `mia.mcp.resources` registers the three resources as Markdown (`text/markdown`), each starting with its provenance line (U-03) and requiring the token's `read` scope. `mia://catalog` renders `catalog_list` grouped by layer; `mia://caveats` lists the catalog pitfalls of every table (until `meta.caveats` exists); `mia://projects/{project_id}` renders `project_overview` and follows U-09 (a restricted token reads only its own projects; `portfolio` is refused). The six prompts are packaged text files `mia/mcp/prompts/<name>.md` with one optional `project` argument; the rendered user message names the project or asks the agent to resolve it first. `prompts/list`, `resources/list` and `resources/templates/list` are ordered by name. Acceptance: `backend/tests/unit/test_mcp_resources.py`.

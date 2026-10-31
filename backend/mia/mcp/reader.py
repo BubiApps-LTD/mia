@@ -681,6 +681,17 @@ class ReadService:
             "sample_note": None if scope is not None else "pass project to see sample rows of that project",
         }
 
+    def caveats(self, caller: Caller) -> dict[str, Any]:
+        """Every documented caveat of the generation's catalog, per table (``mia://caveats``)."""
+        caller.require_read()
+        meta = self._require_meta()
+        tables = [
+            {"table": name, "sources": list(d.sources), "caveats": list(d.pitfalls)}
+            for name, d in sorted(meta.datasets.items())
+            if d.pitfalls
+        ]
+        return {"provenance": self._generation_provenance(meta), "tables": tables}
+
     # --- tools: SQL --------------------------------------------------------------------------------------
 
     def _query(

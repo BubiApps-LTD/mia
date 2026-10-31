@@ -1,6 +1,6 @@
 # MCP server: protocol, authentication, audit
 
-> Last updated: 2026-10-31 — P3.02 · Source: blueprint §11.1, §11.2, §11.7 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P3.08 · Source: blueprint §11.1, §11.2, §11.7 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Protocol and connection
 
@@ -9,7 +9,7 @@
 - **Transport:** Streamable HTTP only, `/mcp`. The old HTTP+SSE transport is not supported. It is mounted into FastAPI with `mcp.streamable_http_app(streamable_http_path="/mcp", stateless_http=True, json_response=True)` and routed for the exact path `/mcp` only (`Route("/mcp", endpoint=<MCP app>)`, P3.01 amendment of ADR-0027: a root mount would swallow every route added later and every unknown path); `session_manager.run()` runs inside the FastAPI lifespan (a mounted app's own lifespan never runs). One endpoint serves the 2025-06-18/2025-11-25 `initialize` handshake and the 2026-07-28 stateless envelope ([ADR-0027](../architecture/adr/0027-sp08-mcp-sdk-2-fastapi-mount-and-bearer-hook.md)).
 - **Host/Origin:** DNS-rebinding protection always on with explicit settings: loopback hosts (`127.0.0.1:*`, `localhost:*`, `[::1]:*`) plus the configured public host and its `https://` origin. Foreign Host → 421, foreign Origin → 403; authentication is checked first. The public URL is the `server.public_url` setting in `state.sqlite` (written by the panel's Settings page): stored normalized as `https://host[:port]` (http, user info, path, query and fragment refused, S-09) and read on startup; on the default port both `host` and `host:443` are admitted. `mia.mcp.server.apply_public_url` refills the allowlist when the setting changes.
 - **Statelessness and handles:** State between calls is carried only through explicit IDs: `proposal_id`, `query_id` (pages of a large result), `report_run_id`. This matches the stateless spec exactly.
-- **List order:** `tools/list` is ordered by tool name, independent of registration order. `tools/list`, `prompts/list`, `resources/list` and `resources/templates/list` carry `ttlMs` = 60,000 with `cacheScope: private` (a token may see a different list, P3.09); 2025-era responses carry no hint.
+- **List order:** `tools/list` and `prompts/list` are ordered by name, `resources/list` by URI and `resources/templates/list` by URI template, independent of registration order (prompts and resources since P3.08). `tools/list`, `prompts/list`, `resources/list` and `resources/templates/list` carry `ttlMs` = 60,000 with `cacheScope: private` (a token may see a different list, P3.09); 2025-era responses carry no hint.
 - **Before tokens exist:** with no active token in `state.sqlite` (or before the state is open) the verifier admits nothing, so `/mcp` answers 401 to every request (S-03).
 
 ## Authentication
