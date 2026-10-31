@@ -199,7 +199,7 @@ async def test_scn_connect_source_fixture_ecb_fx(data_dir: Path) -> None:
 RC_FIXTURE = FIXTURES / "connectors" / "revenuecat" / "proj1ab2c3d4.json"
 RC_GOLDEN = FIXTURES / "golden" / "revenuecat" / "raw_scan.json"
 RC_PROJECT = "proj1ab2c3d4"
-RC_KEY = {"secret_key": "sk_test_abcdefgh12345678"}
+RC_KEY = {"secret_key": "sk_fixture_not_a_real_key"}
 CREATED = datetime(2026, 1, 1, tzinfo=UTC)
 RC_SNAPSHOT = ProjectSnapshot(
     projects=(

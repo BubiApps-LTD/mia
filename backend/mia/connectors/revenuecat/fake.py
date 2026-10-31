@@ -651,7 +651,7 @@ class FakeHosts:
 def docs_credential(bucket: FakeExportBucket | None = None, **extra: str) -> dict[str, str]:
     """A credential of the docs sample with the export bucket of ``bucket``."""
     bucket = bucket or FakeExportBucket()
-    credential = {"secret_key": "sk_test_abcdefgh12345678", "export_provider": bucket.provider,
+    credential = {"secret_key": "sk_fixture_not_a_real_key", "export_provider": bucket.provider,
                   "export_bucket": bucket.bucket, "export_prefix": "revenuecat/",
                   "export_access_id": bucket.access_id}  # fmt: skip
     if bucket.provider == "s3":

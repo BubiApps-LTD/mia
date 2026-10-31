@@ -256,11 +256,13 @@ def docs_sample() -> FakeDeveloper:
     }  # fmt: skip
     dev.voided = {
         MAGIC_WEATHER: [
-            {"kind": "androidpublisher#voidedPurchase", "purchaseToken": "aphkdmmjokpbbgmmojdcaioj.AO-J1Oz1",
+            {"kind": "androidpublisher#voidedPurchase",
+             "purchaseToken": "aphkdmmjokpbbgmmojdcaioj.AO-J1Oz1",  # gitleaks:allow (synthetic)
              "purchaseTimeMillis": _ms("2026-01-02T09:00:00+00:00"),
              "voidedTimeMillis": _ms("2026-01-05T10:00:00+00:00"), "orderId": "GPA.3301-0000-0000-00001",
              "voidedSource": 1, "voidedReason": 6},
-            {"kind": "androidpublisher#voidedPurchase", "purchaseToken": "bkclmnhfjgpkamfekdlhnhcp.AO-J1Oz2",
+            {"kind": "androidpublisher#voidedPurchase",
+             "purchaseToken": "bkclmnhfjgpkamfekdlhnhcp.AO-J1Oz2",  # gitleaks:allow (synthetic)
              "purchaseTimeMillis": _ms("2025-12-10T09:00:00+00:00"),
              "voidedTimeMillis": _ms("2026-01-07T18:30:00+00:00"), "orderId": "GPA.3301-0000-0000-00002..0",
              "voidedSource": 2, "voidedReason": 1, "voidedQuantity": 1},

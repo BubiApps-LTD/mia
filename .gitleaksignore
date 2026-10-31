@@ -1,3 +1,10 @@
 # Reviewed false positives (fingerprints only). Each entry is a planted test canary, not a credential.
 # P1 review r1: scheduler error-redaction test canary in commit f762d2c (renamed in the working tree).
 f762d2cf6a104f33ede15c9f812fb1cc603c85b2:backend/tests/unit/test_scheduler.py:generic-api-key:288
+# P4 review r1: synthetic fixture values in P4 history (fake RevenueCat secret key, fake voided purchase tokens);
+# replaced in the working tree by values the rules do not match.
+2538e00fd6bfb6c71b7ff7db3aa6a605c5464c7c:backend/mia/connectors/google_play/fake.py:generic-api-key:259
+2538e00fd6bfb6c71b7ff7db3aa6a605c5464c7c:backend/mia/connectors/google_play/fake.py:generic-api-key:263
+d7ccd996974585620e9d163bf01a4664c9ac0fa6:backend/mia/connectors/revenuecat/fake.py:stripe-access-token:654
+ddf907388a535ad75759a1414ad80e1398cbee72:backend/tests/scenarios/test_scn_connect_source_fixture.py:stripe-access-token:145
+ddf907388a535ad75759a1414ad80e1398cbee72:backend/tests/unit/test_revenuecat.py:stripe-access-token:46

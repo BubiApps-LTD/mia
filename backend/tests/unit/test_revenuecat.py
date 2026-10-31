@@ -43,7 +43,7 @@ RC_FIXTURE = FIXTURES / "connectors" / "revenuecat" / "proj1ab2c3d4.json"
 GOLDEN = FIXTURES / "golden" / "revenuecat" / "raw_scan.json"
 PROJECT = "proj1ab2c3d4"
 FIXED_SALT = b"revenuecat-docs-fixture"  # synthetic sample: nothing personal to protect
-CREDENTIAL = {"secret_key": "sk_test_abcdefgh12345678"}
+CREDENTIAL = {"secret_key": "sk_fixture_not_a_real_key"}
 
 
 def client(api: Any) -> HttpClient:
