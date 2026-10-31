@@ -8,6 +8,12 @@ pull wrote no file and its rows are those of the ``same_as`` pull (V-08), so eve
 files are the live ones of ``LakeIndex``: a compacted month is read from its one compaction file (P1.15). A
 stream whose pulls are all empty has no view yet, and the models that read it wait.
 
+Rows alone do not say which pull replaced a scope, so ``attach_lake`` also writes ``raw.published_pulls``:
+one row per publishable pull with its own ``pulled_at``, ``source_revision`` and window, and
+``data_pull_id``, the pull whose rows it has. ``replace_scope`` models rank these pulls, not the rows: an
+``empty`` pull still replaces the account days of its window (V-02), and an ``unchanged`` pull ranks with
+its own revision and time while its rows are read from ``same_as`` (V-08).
+
 ``rebuild_warehouse`` builds ``mia.duckdb`` from the lake from scratch into a temporary file and renames
 it over the old one, so a failed rebuild leaves the previous warehouse in place. Given the project model, it
 first publishes ``core.projects``/``core.connections``/``core.project_bindings`` (P1.08), from which models
@@ -20,6 +26,7 @@ table or column.
 import os
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Final
 
 import duckdb
 
@@ -41,14 +48,41 @@ def _literal(text: str) -> str:
     return "'" + text.replace("'", "''") + "'"
 
 
+PUBLISHED_PULLS: Final = "raw.published_pulls"
+_PUBLISHED_PULLS_DDL: Final = f"""CREATE OR REPLACE TABLE {PUBLISHED_PULLS} (
+    source VARCHAR NOT NULL, stream VARCHAR NOT NULL, account_id VARCHAR NOT NULL, pull_id VARCHAR NOT NULL,
+    data_pull_id VARCHAR NOT NULL, pulled_at TIMESTAMPTZ NOT NULL, source_revision VARCHAR,
+    window_start DATE, window_end DATE)"""
+
+
 def attach_lake(conn: duckdb.DuckDBPyConnection, lake: Path) -> tuple[str, ...]:
-    """(Re)create the ``raw`` views over the lake; returns their qualified names."""
+    """(Re)create the ``raw`` views over the lake and ``raw.published_pulls``; returns the view names."""
     index = LakeIndex.read(lake)
-    holders = {data_pull_id(r) for r in publishable(index.pulls)}
+    published = publishable(index.pulls)
+    holders = {data_pull_id(r) for r in published}
     files: dict[str, set[Path]] = {
         f"{source}__{stream}": paths for (source, stream), paths in index.stream_files(holders).items()
     }
     conn.execute("CREATE SCHEMA IF NOT EXISTS raw")
+    conn.execute(_PUBLISHED_PULLS_DDL)
+    if published:
+        conn.executemany(
+            f"INSERT INTO {PUBLISHED_PULLS} VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",  # noqa: S608 - fixed name
+            [
+                (
+                    r.source,
+                    r.stream,
+                    r.account_id,
+                    r.pull_id,
+                    data_pull_id(r),
+                    r.pulled_at,
+                    r.source_revision,
+                    r.window_start,
+                    r.window_end,
+                )
+                for r in published
+            ],
+        )
     names = []
     for view in sorted(files):
         paths = sorted(files[view])
