@@ -1,8 +1,11 @@
 # Catalog and data dictionary
 
-> Last updated: 2026-10-30 — P0.01 · Source: blueprint §8.10 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P1.07 · Source: blueprint §8.10 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 - Every `core`, `hist`, `link` and `meta` table is documented by a `warehouse/catalog/<table>.yaml` file: description, grain, key, columns (description + unit + source field), join recipes, known pitfalls.
 - `catalog:check` gate: undocumented columns are not allowed.
+- **File format** (loader: `backend/mia/warehouse/catalog.py`, P1.07): `warehouse/catalog/<layer>/<table>.yaml` (or `<layer>.<table>.yaml`, or a `table:` key). Table keys: `table`, `description`, `grain`, `keys`, `columns` (required), `sources`, `join_recipes`, `pitfalls`, `restatement_window`. Column keys: `name`, `description` (required), `type` (required in practice for tables written from Python; when set it must equal the built type), `unit`, `example`, `vendor_computed`, `source_field`, `additivity`, `pii_class`, `mcp_exposure`. Any other key is rejected, so a misspelt `pii_class` cannot fall back to a default.
+- **Value sets:** `additivity` `sum_safe` / `not_additive` / `overlaps_with:<column or table>` (optional; documentation, not a calculation); `pii_class` `none` (default) / `pseudonymous_id` / `ad_id` / `direct`; `mcp_exposure` `show` / `hash` / `hide`, defaulting to `hash` for `ad_id` and `direct` and to `show` otherwise (S-10; P12.07 revisits the defaults after M-12).
+- **Loading:** every warehouse build (`mia rebuild-warehouse`) loads the catalog into [`meta.datasets` and `meta.columns`](meta-layer.md) in one transaction. The build fails and keeps the previous warehouse when a built `core`/`hist`/`link`/`meta` table or column is not documented, a documented column is missing from its table, or a declared `type` differs. A documented table that is not built yet (its model waits for a first pull) keeps the declared type. The image ships the catalog as `mia/_warehouse_catalog`.
 - The catalog is exposed in MCP through `catalog_list` and `catalog_describe`, and in the panel through the data explorer.
 - **Join recipes** contain no business metric formulas. They only show which tables are joined on which keys. Example: "`core.revenue_events` ↔ `link.attribution_claims` ↔ `core.ad_campaigns`, via `user_key` and `campaign_id`".

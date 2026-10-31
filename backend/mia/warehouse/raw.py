@@ -9,7 +9,8 @@ stream whose pulls are all empty has no view yet, and the models that read it wa
 
 ``rebuild_warehouse`` builds ``mia.duckdb`` from the lake from scratch into a temporary file and renames
 it over the old one, so a failed rebuild leaves the previous warehouse in place. It refuses while another
-process (the writer) holds the warehouse open (T-01).
+process (the writer) holds the warehouse open (T-01). Given a catalog, it publishes ``meta.datasets`` and
+``meta.columns`` after the models and fails (keeping the old file) on an undocumented table or column.
 """
 
 import os
@@ -22,6 +23,7 @@ import duckdb
 from mia.lake import LakeWriter
 from mia.lake.replacement import data_pull_id, publishable
 from mia.warehouse.builder import RunReport, WarehouseBuilder, quote_identifier
+from mia.warehouse.catalog import Catalog, publish_catalog
 from mia.warehouse.graph import ModelGraph
 
 
@@ -64,7 +66,9 @@ class RebuildResult:
     report: RunReport
 
 
-def rebuild_warehouse(lake: Path, target: Path, graph: ModelGraph) -> RebuildResult:
+def rebuild_warehouse(
+    lake: Path, target: Path, graph: ModelGraph, catalog: Catalog | None = None
+) -> RebuildResult:
     """Build ``target`` from the lake from scratch; the old file is replaced only on success."""
     if target.exists():
         try:
@@ -82,6 +86,8 @@ def rebuild_warehouse(lake: Path, target: Path, graph: ModelGraph) -> RebuildRes
         with duckdb.connect(str(tmp)) as conn:
             views = attach_lake(conn, lake)
             report = WarehouseBuilder(graph).build(conn)
+            if catalog is not None:
+                publish_catalog(conn, catalog)
             conn.execute("CHECKPOINT")
         os.replace(tmp, target)
         target.with_name(target.name + ".wal").unlink(missing_ok=True)

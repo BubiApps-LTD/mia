@@ -14,7 +14,13 @@ Every model in a documented layer (core, hist, link, meta) has a catalog file, a
   - documents every column with a non-empty `description` (columns as a list of mappings or a mapping);
   - has the same grain text as the SQL header (case and whitespace ignored) and the same key set;
   - lists exactly the columns the model selects (no undocumented column, no stale one);
-  - names only keys that are columns.
+  - names only keys that are columns;
+  - uses only the known table and column keys (a misspelt `pii_class` must not fall back to a default),
+    and the closed value sets of `meta.columns` (S-10): `additivity` sum_safe | not_additive |
+    overlaps_with:<column or table>, `pii_class` none | pseudonymous_id | ad_id | direct, `mcp_exposure`
+    show | hash | hide, `vendor_computed` true | false. The backend's catalog loader
+    (`mia.warehouse.catalog`, P1.07) applies the same rules and loads the files into `meta.datasets` and
+    `meta.columns`; at build time it also refuses a built table or column the catalog does not document.
 A catalog file without a model (a table the builder writes from Python) is checked on its own.
 
 Usage: catalog_check.py [--root .]   Exit: 0 clean · 1 violation
@@ -27,6 +33,16 @@ import sys
 from metrics_guard import CATALOG_DIR, SQL_DIR, _walk, catalog_columns, catalog_table, sql_table
 
 DOCUMENTED_LAYERS = {'core', 'hist', 'link', 'meta'}
+# Keep in step with backend/mia/warehouse/catalog.py (a backend test compares them).
+ADDITIVITY = ('sum_safe', 'not_additive')
+OVERLAPS_PREFIX = 'overlaps_with:'
+PII_CLASSES = ('none', 'pseudonymous_id', 'ad_id', 'direct')
+MCP_EXPOSURES = ('show', 'hash', 'hide')
+TABLE_KEYS = {'table', 'description', 'grain', 'keys', 'key', 'columns', 'sources', 'join_recipes', 'pitfalls',
+              'restatement_window'}
+COLUMN_KEYS = {'name', 'description', 'type', 'unit', 'example', 'vendor_computed', 'source_field', 'additivity',
+               'pii_class', 'mcp_exposure'}
+_TARGET = re.compile(r'[a-z_][a-z0-9_]*(\.[a-z_][a-z0-9_]*){0,2}')
 _HEADER = re.compile(r'^\s*--\s*(grain|keys)\s*:\s*(.*?)\s*$', re.I)
 _SCAN = re.compile(r"""
     (?P<comment>--[^\n]*|/\*.*?\*/)
@@ -120,6 +136,21 @@ def _ident(tok):
     return value[1:-1].replace('""', '"').lower() if kind == 'quoted' else value.lower()
 
 
+def column_attribute_problems(spec):
+    """Unknown keys and values outside the closed sets of one column's documentation properties."""
+    out = [f'unknown key `{k}`' for k in sorted(set(spec) - COLUMN_KEYS)]
+    if 'vendor_computed' in spec and not isinstance(spec['vendor_computed'], bool):
+        out.append('`vendor_computed` must be true or false')
+    add = spec.get('additivity')
+    if add is not None and str(add) not in ADDITIVITY and not (
+            str(add).startswith(OVERLAPS_PREFIX) and _TARGET.fullmatch(str(add)[len(OVERLAPS_PREFIX):])):
+        out.append(f'additivity `{add}` is not one of {", ".join(ADDITIVITY)}, {OVERLAPS_PREFIX}<column>')
+    for key, allowed in (('pii_class', PII_CLASSES), ('mcp_exposure', MCP_EXPOSURES)):
+        if spec.get(key) is not None and str(spec[key]) not in allowed:
+            out.append(f'{key} `{spec[key]}` is not one of {", ".join(allowed)}')
+    return out
+
+
 def check(root):
     import yaml
     problems = []
@@ -153,9 +184,12 @@ def check(root):
         names = [n.lower() for n, _ in cols]
         for dup in sorted({n for n in names if names.count(n) > 1}):
             problems.append(f'{rel}: column {dup} is documented twice')
+        for key in sorted(set(data) - TABLE_KEYS):
+            problems.append(f'{rel}: unknown key `{key}`')
         for name, spec in cols:
             if not str(spec.get('description') or '').strip():
                 problems.append(f'{rel}: column {table}.{name} has no description')
+            problems += [f'{rel}: column {table}.{name}: {p}' for p in column_attribute_problems(spec)]
         for k in keys:
             if cols and k.lower() not in names:
                 problems.append(f'{rel}: key `{k}` is not a documented column of {table}')

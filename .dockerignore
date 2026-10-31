@@ -5,6 +5,7 @@
 !backend/uv.lock
 !backend/mia/
 !backend/migrations/
+!warehouse/catalog/
 !panel/
 panel/node_modules/
 panel/dist/

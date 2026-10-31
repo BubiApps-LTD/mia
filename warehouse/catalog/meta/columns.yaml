@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+table: meta.columns
+description: >-
+  Column dictionary of the warehouse, one row per documented column, with the documentation
+  properties additivity, pii_class and mcp_exposure. Loaded from warehouse/catalog by the
+  catalog loader on every warehouse build; never edited by hand.
+grain: one row per documented column
+keys: [dataset, column_name]
+sources: [warehouse/catalog]
+join_recipes:
+  - "meta.columns.dataset = meta.datasets.dataset"
+columns:
+  - {name: dataset, type: VARCHAR, description: "Qualified table name, <layer>.<table>."}
+  - {name: column_name, type: VARCHAR, description: Column name as it appears in the table.}
+  - {name: ordinal, type: INTEGER, description: "Position of the column in its catalog file, starting at 1."}
+  - {name: data_type, type: VARCHAR, description: "DuckDB type of the column: the built table's type, else the type the catalog declares."}
+  - {name: description, type: VARCHAR, description: What the column holds.}
+  - {name: unit, type: VARCHAR, description: "Unit of the value (currency, micros, seconds...), when it has one."}
+  - {name: example, type: VARCHAR, description: "An example value, as text."}
+  - {name: vendor_computed, type: BOOLEAN, description: True when the value is computed by the source and stored raw (ADR-0010).}
+  - {name: source_field, type: VARCHAR, description: The equivalent field name in the source API or export.}
+  - name: additivity
+    type: VARCHAR
+    description: >-
+      Documentation property, not a calculation: sum_safe, not_additive or overlaps_with:<column or table>.
+      NULL when the column is not a quantity.
+  - {name: pii_class, type: VARCHAR, description: "Personal data class: none, pseudonymous_id, ad_id or direct (S-10)."}
+  - {name: mcp_exposure, type: VARCHAR, description: "How MCP serves the column: show, hash (consistent) or hide (S-10)."}

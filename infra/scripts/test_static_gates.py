@@ -73,6 +73,20 @@ def test_catalog(root):
           'core.ad_spend.currency has no description')
     fails(cat, CATALOG.replace('keys: [campaign_id, source_date]', 'keys: [campaign_id, ad_id]'), '`ad_id`')
     fails(cat, CATALOG.replace('description: Daily spend per campaign.\n', ''), 'has no `description`')
+    # P1.07: closed value sets of meta.columns and no unknown key (a typo must not fall back to a default)
+    spend = '  - {name: spend, description: Spend in currency units, unit: currency}\n'
+    fails(cat, CATALOG.replace(spend, spend[:-2] + ', additivity: summable}\n'), 'additivity `summable`')
+    fails(cat, CATALOG.replace(spend, spend[:-2] + ', additivity: "overlaps_with:"}\n'), 'additivity `overlaps_with:`')
+    fails(cat, CATALOG.replace(spend, spend[:-2] + ', pii_class: email}\n'), 'pii_class `email`')
+    fails(cat, CATALOG.replace(spend, spend[:-2] + ', mcp_exposure: mask}\n'), 'mcp_exposure `mask`')
+    fails(cat, CATALOG.replace(spend, spend[:-2] + ', pii-class: direct}\n'), 'unknown key `pii-class`')
+    fails(cat, CATALOG.replace(spend, spend[:-2] + ', vendor_computed: "yes"}\n'), '`vendor_computed` must be')
+    fails(cat, CATALOG + 'caveat: typo of pitfalls\n', 'unknown key `caveat`')
+    ok = CATALOG.replace(spend, spend[:-2] + ', additivity: "overlaps_with:core.transactions", pii_class: none,'
+                         ' mcp_exposure: show, vendor_computed: false}\n')
+    write(root, cat, ok + 'sources: [meta_ads/insights]\npitfalls: [Spend restates for 28 days]\n')
+    assert catalog_check.check(root) == [], catalog_check.check(root)
+    write(root, cat, CATALOG)
     write(root, 'warehouse/sql/link/claims.sql', '-- grain: claim\n-- keys: claim_id\nSELECT claim_id FROM raw.c\n')
     hits = catalog_check.check(root)
     assert hits == ['warehouse/sql/link/claims.sql: table link.claims is not documented in warehouse/catalog'], hits

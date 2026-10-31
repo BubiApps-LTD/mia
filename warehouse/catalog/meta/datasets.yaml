@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+table: meta.datasets
+description: >-
+  Data dictionary of the warehouse, one row per documented table or view. Loaded from
+  warehouse/catalog by the catalog loader on every warehouse build; never edited by hand.
+grain: one row per documented table
+keys: [dataset]
+sources: [warehouse/catalog]
+columns:
+  - {name: dataset, type: VARCHAR, description: "Qualified table name, <layer>.<table>."}
+  - {name: layer, type: VARCHAR, description: "Warehouse layer: core, hist, link or meta."}
+  - {name: description, type: VARCHAR, description: What one row of the table is and what the table is for.}
+  - {name: grain, type: VARCHAR, description: The grain of the table in words (one row per ...).}
+  - {name: keys, type: "VARCHAR[]", description: The columns that identify one row.}
+  - {name: sources, type: "VARCHAR[]", description: The sources or streams the table is built from.}
+  - {name: join_recipes, type: "VARCHAR[]", description: Which tables join to this one on which keys; no formulas.}
+  - {name: pitfalls, type: "VARCHAR[]", description: Known caveats of the table in natural language.}
+  - {name: restatement_window, type: VARCHAR, description: "How far back the source restates rows, as the source documents it."}
+  - {name: catalog_file, type: VARCHAR, description: "The catalog file the row was loaded from, relative to warehouse/catalog."}
