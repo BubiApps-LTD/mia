@@ -6,7 +6,7 @@ Revisions under ``backend/migrations/versions`` create these tables with their o
 is what the code queries. ``tests/unit/test_state.py`` fails when the two drift apart.
 """
 
-from sqlalchemy import Column, Index, Integer, LargeBinary, MetaData, Table, Text, text
+from sqlalchemy import Column, ForeignKey, Index, Integer, LargeBinary, MetaData, Table, Text, text
 
 metadata = MetaData()
 
@@ -77,4 +77,54 @@ gaps = Table(
     Column("reason", Text, nullable=False),
     Column("detected_at", Text, nullable=False),
     Column("updated_at", Text, nullable=False),
+)
+
+# --- project model (revision 0003, P1.08, U-09) --------------------------------------------------------
+# The panel edits these; the writer copies them into core.projects/core.connections/core.project_bindings
+# on every warehouse run (mia.warehouse.projects). Credentials stay in vault_records (U-08).
+
+projects = Table(
+    "projects",
+    metadata,
+    Column("project_id", Text, primary_key=True),
+    Column("name", Text, nullable=False),
+    Column("aliases", Text, nullable=False),  # JSON list of strings
+    Column("description", Text),
+    Column("reporting_currency_hint", Text),  # ISO 4217 code, informational
+    Column("created_at", Text, nullable=False),  # ISO 8601 UTC
+)
+
+connections = Table(
+    "connections",
+    metadata,
+    Column("connection_id", Text, primary_key=True),
+    Column("source", Text, nullable=False),  # connector id
+    Column("level", Text, nullable=False),  # account / project
+    Column("owner_project_id", Text, ForeignKey("projects.project_id", ondelete="RESTRICT")),
+    Column("display_name", Text, nullable=False),
+    Column("status", Text, nullable=False),
+    Column("expires_at", Text),  # ISO 8601 UTC
+    Column("created_at", Text, nullable=False),
+)
+
+project_bindings = Table(
+    "project_bindings",
+    metadata,
+    Column("project_id", Text, ForeignKey("projects.project_id", ondelete="RESTRICT"), primary_key=True),
+    Column(
+        "connection_id", Text, ForeignKey("connections.connection_id", ondelete="RESTRICT"), primary_key=True
+    ),
+    Column("selector_type", Text, primary_key=True),
+    Column("selector_value", Text, primary_key=True),
+    Column("method", Text, nullable=False),  # auto / manual
+    Column("created_at", Text, nullable=False),
+    # A campaign belongs to one project per connection; a re-binding replaces the row (P1.08).
+    Index(
+        "ux_project_bindings_one_project_per_campaign",
+        "connection_id",
+        "selector_type",
+        "selector_value",
+        unique=True,
+        sqlite_where=text("selector_type = 'campaign'"),
+    ),
 )

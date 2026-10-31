@@ -8,7 +8,9 @@ pull wrote no file and its rows are those of the ``same_as`` pull (V-08), so eve
 stream whose pulls are all empty has no view yet, and the models that read it wait.
 
 ``rebuild_warehouse`` builds ``mia.duckdb`` from the lake from scratch into a temporary file and renames
-it over the old one, so a failed rebuild leaves the previous warehouse in place. It refuses while another
+it over the old one, so a failed rebuild leaves the previous warehouse in place. Given the project model, it
+first publishes ``core.projects``/``core.connections``/``core.project_bindings`` (P1.08), from which models
+derive ``project_id``. It refuses while another
 process (the writer) holds the warehouse open (T-01). Given a catalog, it publishes ``meta.datasets`` and
 ``meta.columns`` after the models and fails (keeping the old file) on an undocumented table or column.
 """
@@ -22,9 +24,11 @@ import duckdb
 
 from mia.lake import LakeWriter
 from mia.lake.replacement import data_pull_id, publishable
+from mia.state.projects import ProjectSnapshot
 from mia.warehouse.builder import RunReport, WarehouseBuilder, quote_identifier
 from mia.warehouse.catalog import Catalog, publish_catalog
 from mia.warehouse.graph import ModelGraph
+from mia.warehouse.projects import publish_projects
 
 
 class WarehouseBusyError(RuntimeError):
@@ -67,9 +71,17 @@ class RebuildResult:
 
 
 def rebuild_warehouse(
-    lake: Path, target: Path, graph: ModelGraph, catalog: Catalog | None = None
+    lake: Path,
+    target: Path,
+    graph: ModelGraph,
+    catalog: Catalog | None = None,
+    projects: ProjectSnapshot | None = None,
 ) -> RebuildResult:
-    """Build ``target`` from the lake from scratch; the old file is replaced only on success."""
+    """Build ``target`` from the lake from scratch; the old file is replaced only on success.
+
+    ``projects`` (the project model of ``state.sqlite``) is published before the models run, so every
+    ``project_id`` is derived from the current bindings (U-09).
+    """
     if target.exists():
         try:
             duckdb.connect(str(target)).close()
@@ -85,6 +97,8 @@ def rebuild_warehouse(
     try:
         with duckdb.connect(str(tmp)) as conn:
             views = attach_lake(conn, lake)
+            if projects is not None:
+                publish_projects(conn, projects)
             report = WarehouseBuilder(graph).build(conn)
             if catalog is not None:
                 publish_catalog(conn, catalog)

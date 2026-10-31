@@ -4,11 +4,11 @@
 
 Commands: ``init`` and ``doctor`` (P1.14), ``rotate-key`` (P1.02), ``rebuild-warehouse`` (P1.06: builds
 ``mia.duckdb`` from the raw lake from scratch, with the catalog in ``meta.datasets``/``meta.columns`` since
-P1.07) and ``dev record`` (P1.12, a developer tool that records a redacted connector fixture). ``demo`` is
-registered by the CLI skeleton (P1.14) and refuses with exit code 3 until the demo generator (P1.13) is in
-the build; ``backup``, ``restore``, ``reset-password`` and
-``compact`` arrive with their tasks. Output names key ids and paths only, never key material or a
-credential value.
+P1.07 and the project model of ``state.sqlite`` since P1.08) and ``dev record`` (P1.12, a developer tool
+that records a redacted connector fixture). ``demo`` is registered by the CLI skeleton (P1.14) and refuses
+with exit code 3 until the demo generator (P1.13) is in the build; ``backup``, ``restore``,
+``reset-password`` and ``compact`` arrive with their tasks. Output names key ids and paths only, never key
+material or a credential value.
 """
 
 import argparse
@@ -25,6 +25,7 @@ from mia.connectors.registry import CONNECTORS, ConnectorFactory, connector_by_i
 from mia.datadir import WAREHOUSE_FILE, init_data_dir
 from mia.doctor import run_doctor
 from mia.state import MigrationError, SqliteRecordStore, data_dir, open_state, state_path
+from mia.state.projects import ProjectStore
 from mia.vault import MasterKeyError, RecordStore, VaultError, master_key_path
 from mia.vault.rotate import rotate_key
 from mia.warehouse.catalog import CatalogError, catalog_dir, load_catalog
@@ -79,10 +80,19 @@ def _not_built(command: str) -> int:
 def _rebuild_warehouse(args: argparse.Namespace) -> int:
     folder = _folder(args)
     try:
+        engine = open_state(state_path(folder))
+        try:
+            projects = ProjectStore(engine).snapshot()
+        finally:
+            engine.dispose()
         result = rebuild_warehouse(
-            folder / "lake", folder / WAREHOUSE_FILE, load_models(models_dir()), load_catalog(catalog_dir())
+            folder / "lake",
+            folder / WAREHOUSE_FILE,
+            load_models(models_dir()),
+            load_catalog(catalog_dir()),
+            projects,
         )
-    except (WarehouseBusyError, GraphError, CatalogError) as exc:
+    except (WarehouseBusyError, GraphError, CatalogError, MigrationError) as exc:
         print(f"mia rebuild-warehouse: {exc}", file=sys.stderr)
         return 1
     report = result.report

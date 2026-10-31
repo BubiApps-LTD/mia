@@ -1,6 +1,6 @@
 # `core` tables and common columns
 
-> Last updated: 2026-10-30 — P0.01 · Source: blueprint §8.4, §8.5 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P1.08 · Source: blueprint §8.4, §8.5 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Common columns (in every fact table)
 
@@ -22,6 +22,8 @@
 The grain and natural key of each table are defined in the catalog. The list below is the complete list for v1.
 
 **Entities and mapping**
+
+`core.projects`, `core.connections` and `core.project_bindings` are written from `state.sqlite` on every warehouse run (`mia.warehouse.projects`, P1.08); `core.project_bindings` also carries the connection's `source`. A campaign binding exists at most once per connection; fact models take `project_id` from `link.campaign_app` ([link layer](link-layer.md)).
 
 | Table | Grain | Important columns |
 |---|---|---|

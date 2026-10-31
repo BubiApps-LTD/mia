@@ -22,6 +22,7 @@ RUN uv sync --frozen --no-dev --no-install-project
 COPY backend/mia ./mia
 COPY backend/migrations ./migrations
 COPY warehouse/catalog /src/warehouse/catalog
+COPY warehouse/sql /src/warehouse/sql
 RUN uv sync --frozen --no-dev --no-editable
 # PyArrow parts MIA never loads (ADR-0028): Flight, S3, C++ headers, sources and tests. Substrait stays because
 # pyarrow's core extension links it. Debug symbols are not needed at runtime, so native libraries are stripped;

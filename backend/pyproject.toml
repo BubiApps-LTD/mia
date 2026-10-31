@@ -40,10 +40,12 @@ build-backend = "hatchling.build"
 packages = ["mia"]
 
 # The state migrations (T-05) ship inside the package so the image can upgrade state.sqlite on startup, and
-# the warehouse catalog (P1.07) so the image can publish meta.datasets/meta.columns.
+# the warehouse catalog (P1.07) so the image can publish meta.datasets/meta.columns, and the warehouse models
+# (first model in P1.08) so the image can build them.
 [tool.hatch.build.targets.wheel.force-include]
 "migrations" = "mia/_migrations"
 "../warehouse/catalog" = "mia/_warehouse_catalog"
+"../warehouse/sql" = "mia/_warehouse_sql"
 
 [tool.ruff]
 line-length = 110

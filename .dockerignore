@@ -6,6 +6,7 @@
 !backend/mia/
 !backend/migrations/
 !warehouse/catalog/
+!warehouse/sql/
 !panel/
 panel/node_modules/
 panel/dist/
