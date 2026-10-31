@@ -4,8 +4,8 @@
 # name, wait for health, run the checks, and always remove the stack with `docker compose down -v`.
 # Steps so far: build + start (deploy/compose.yaml + infra/smoke/compose.smoke.yaml) → container health →
 # GET /healthz on the published loopback port → S-07 runtime check inside the container → `mia init` and
-# `mia doctor` through `docker exec` (P1.14).
-# Later phases add demo mode, the MCP read tools and the proposal → approve → execute → read-back flow.
+# `mia doctor` through `docker exec` (P1.14) → `mia demo` + `mia rebuild-warehouse` with no waiting model (P1.13).
+# Later phases add the MCP read tools and the proposal → approve → execute → read-back flow.
 # Exit: 0 PASS · 1 FAIL · 3 NOT RUN (no docker daemon). No paid calls, no real accounts, nothing published.
 set -uo pipefail
 cd "$(dirname "$0")/../.."
@@ -73,5 +73,10 @@ ok "docker exec mia mia init"
 out=$(dc exec -T mia mia doctor 2>&1) || { printf '%s\n' "$out" | sed 's/^/    /'; fail "docker exec mia mia doctor reported a failed check"; }
 printf '%s\n' "$out" | sed 's/^/    /'
 ok "docker exec mia mia doctor"
+out=$(dc exec -T mia mia demo 2>&1) || fail "docker exec mia mia demo: ${out:-failed}"
+ok "docker exec mia mia demo ($(printf '%s\n' "$out" | grep -m1 '^pulls written'))"
+out=$(dc exec -T mia mia rebuild-warehouse 2>&1) || fail "docker exec mia mia rebuild-warehouse: ${out:-failed}"
+printf '%s\n' "$out" | grep -q 'waiting' && fail "demo data left models waiting: $out"
+ok "docker exec mia mia rebuild-warehouse ($(printf '%s\n' "$out" | grep -m1 '^models built'))"
 
 echo "verify:smoke PASS"

@@ -83,7 +83,7 @@ infra/scripts/gate next --check-budget
 - [x] ⛓P1.03 **P1.10 — Scheduler.** In-process asyncio queue in `state.sqlite`: priorities, per-source buckets, backfill newest → oldest at low priority, daily gap scan into `meta.gaps` (V-06).
 - [x] **P1.11 — Connector contract and base.** `connector.yaml` schema ([framework](docs/connectors/framework.md)), stream declaration validation (T-03), httpx allowlist wrapper (U-05) enforced by import-linter (T-07), window splitting, retry/backoff table, rate-limit buckets; `egress:test` real.
 - [x] ⛓P1.11 **P1.12 — Fixture recorder and contract suite.** `mia dev record` with mandatory redaction; `connector:contract` runs against a fake connector (pagination, window split, idempotency T-02, error mapping, egress refusal).
-- [ ] ⛓P0.14,P1.04 **P1.13 — Demo generator v1.** 3 projects, 4 ad networks, 12 months in raw lake format, consistent IDs and claims, the deliberate traps of [testing](docs/connectors/testing.md), known-truths file (seeded, never computed by MIA).
+- [x] ⛓P0.14,P1.04 **P1.13 — Demo generator v1.** 3 projects, 4 ad networks, 12 months in raw lake format, consistent IDs and claims, the deliberate traps of [testing](docs/connectors/testing.md), known-truths file (seeded, never computed by MIA).
 - [x] **P1.14 — CLI skeleton.** `mia init`, `doctor` (redacted report of [diagnostics](docs/operations/upgrade-diagnostics.md)), `demo`, `rebuild-warehouse`, runnable as `docker exec mia mia …`.
 - [ ] ⛓P1.04 **P1.15 — Compaction and retention.** Closed months merged into one file per month with manifest (V-08), unchanged pulls recorded by content hash, `mia compact --versions`, deep-mode retention setting (default 25 months) logged per V-01. Kritik yol.
 

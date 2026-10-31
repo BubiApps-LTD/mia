@@ -5,8 +5,8 @@
 Commands: ``init`` and ``doctor`` (P1.14), ``rotate-key`` (P1.02), ``rebuild-warehouse`` (P1.06: builds
 ``mia.duckdb`` from the raw lake from scratch, with the catalog in ``meta.datasets``/``meta.columns`` since
 P1.07 and the project model of ``state.sqlite`` since P1.08) and ``dev record`` (P1.12, a developer tool
-that records a redacted connector fixture). ``demo`` is registered by the CLI skeleton (P1.14) and refuses
-with exit code 3 until the demo generator (P1.13) is in the build; ``backup``, ``restore``,
+that records a redacted connector fixture). ``demo`` (P1.13) writes the synthetic demo world into the lake and
+the project model, plus the seeded known-truths file; ``backup``, ``restore``,
 ``reset-password`` and ``compact`` arrive with their tasks. Output names key ids and paths only, never key
 material or a credential value.
 """
@@ -23,9 +23,12 @@ from mia.connectors.base import ConnectorError, Transport
 from mia.connectors.base.recorder import RecordingRefused, record
 from mia.connectors.registry import CONNECTORS, ConnectorFactory, connector_by_id
 from mia.datadir import WAREHOUSE_FILE, init_data_dir
+from mia.demo.generator import write_demo
+from mia.demo.identity import DEFAULT_SEED
 from mia.doctor import run_doctor
+from mia.lake import LakeWriteError
 from mia.state import MigrationError, SqliteRecordStore, data_dir, open_state, state_path
-from mia.state.projects import ProjectStore
+from mia.state.projects import ProjectModelError, ProjectStore
 from mia.vault import MasterKeyError, RecordStore, VaultError, master_key_path
 from mia.vault.rotate import rotate_key
 from mia.warehouse.catalog import CatalogError, catalog_dir, load_catalog
@@ -39,7 +42,7 @@ def _open_record_store(data_dir: str | None) -> RecordStore:
 
 
 # Commands of the skeleton whose engine is not in this build yet: command -> the task that delivers it.
-NOT_BUILT: dict[str, str] = {"demo": "P1.13 demo generator"}
+NOT_BUILT: dict[str, str] = {}
 EXIT_NOT_BUILT = 3
 
 
@@ -75,6 +78,21 @@ def _not_built(command: str) -> int:
         f"mia {command}: not available in this build yet (arrives with {NOT_BUILT[command]})", file=sys.stderr
     )
     return EXIT_NOT_BUILT
+
+
+def _demo(args: argparse.Namespace) -> int:
+    folder = _folder(args)
+    engine = open_state(state_path(folder))
+    try:
+        result = write_demo(folder, ProjectStore(engine), seed=args.seed)
+    finally:
+        engine.dispose()
+    print(f"demo seed: {result.seed}")
+    print(f"projects created: {result.projects_created}")
+    print(f"pulls written: {len(result.written)}, already in the lake: {result.skipped}")
+    print(f"known truths (seeded, never computed by MIA): {result.truths_path}")
+    print("next: mia rebuild-warehouse")
+    return 0
 
 
 def _rebuild_warehouse(args: argparse.Namespace) -> int:
@@ -179,6 +197,7 @@ def _parser() -> argparse.ArgumentParser:
     doctor.add_argument("--json", action="store_true", help="print the report as JSON")
     demo = commands.add_parser("demo", help="write the synthetic demo data set into the lake")
     demo.add_argument("--data-dir", help=data_help)
+    demo.add_argument("--seed", type=int, default=DEFAULT_SEED, help=f"world seed (default: {DEFAULT_SEED})")
     rebuild = commands.add_parser(
         "rebuild-warehouse", help="rebuild mia.duckdb from the raw lake (after a restore or corruption)"
     )
@@ -238,13 +257,15 @@ def main(
             return _init(args)
         if args.command == "doctor":
             return _doctor(args)
+        if args.command == "demo":
+            return _demo(args)
         if args.command == "rebuild-warehouse":
             return _rebuild_warehouse(args)
         if args.command in NOT_BUILT:
             return _not_built(args.command)
         if args.command == "rotate-key":
             return _rotate_key(args, store if store is not None else _open_record_store(args.data_dir))
-    except (MasterKeyError, VaultError, MigrationError, OSError) as exc:
+    except (MasterKeyError, VaultError, MigrationError, ProjectModelError, LakeWriteError, OSError) as exc:
         detail = exc.strerror if isinstance(exc, OSError) and exc.strerror else str(exc)
         print(f"mia {args.command}: {detail}", file=sys.stderr)
         return 1

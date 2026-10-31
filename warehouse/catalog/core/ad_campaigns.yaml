@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+table: core.ad_campaigns
+description: >-
+  Ad campaigns of the ad networks in their newest observed state, with the app key the network reports
+  for the promoted app and the project the campaign is bound to.
+grain: one row per ad platform campaign, its newest snapshot
+keys: [platform, campaign_id]
+sources: [apple_ads/campaigns, google_ads/campaigns, meta_ads/campaigns, tiktok_ads/campaigns]
+join_recipes:
+  - "core.ad_campaigns.platform = link.campaign_app.platform AND core.ad_campaigns.campaign_id = link.campaign_app.campaign_id"
+  - "core.ad_perf_campaign_country_daily.platform = core.ad_campaigns.platform AND core.ad_perf_campaign_country_daily.campaign_id = core.ad_campaigns.campaign_id"
+pitfalls:
+  - A campaign that promotes no app (web traffic) has no promoted_app_ref and no project; it is unassigned.
+  - promoted_app_ref differs per network for the same app (Adam ID, store ID, store URL, TikTok app id).
+columns:
+  - {name: platform, description: "Connector id of the ad network, e.g. meta_ads."}
+  - {name: account_id, description: Ad account id as the network reports it.}
+  - {name: campaign_id, description: Campaign id as the network reports it.}
+  - {name: name, description: Campaign name as the network reports it.}
+  - {name: status, description: "Campaign status as the network reports it, e.g. active or paused."}
+  - {name: promoted_app_ref, description: "The network's own key for the promoted app; NULL when the campaign promotes no app."}
+  - {name: project_id, description: "The campaign's project from link.campaign_app; NULL when unassigned."}
+  - {name: pulled_at, description: When MIA pulled the snapshot (UTC).}
+  - {name: pull_id, description: The pull the snapshot came from.}

@@ -1,6 +1,6 @@
 # System architecture
 
-> Last updated: 2026-10-31 — P1.09 · Source: blueprint §7.1, §7.2, §7.3, §7.4, §7.5, §7.6 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P1.13 · Source: blueprint §7.1, §7.2, §7.3, §7.4, §7.5, §7.6 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Overview
 
@@ -37,7 +37,7 @@
 | **Repo sync** | Updates shallow clones of GitHub repos; search and read | [§13](../integrations/github.md) |
 | **Panel** | React SPA; static files served by FastAPI | [§14](../panel/panel.md) |
 | **Vault** | Stores credentials with envelope encryption | [§15.3](../security/secrets.md) |
-| **CLI (`mia`)** | `init`, `backup`, `restore`, `rotate-key`, `reset-password`, `rebuild-warehouse`, `doctor`, `demo` | Run inside the container: `docker exec mia mia …`. Built: `init`, `doctor` ([diagnostics](../operations/upgrade-diagnostics.md#diagnostics)), `rotate-key`, `rebuild-warehouse` ([storage](../data/storage.md#warehouse-builder)); `demo` exits 3 until P1.13 |
+| **CLI (`mia`)** | `init`, `backup`, `restore`, `rotate-key`, `reset-password`, `rebuild-warehouse`, `doctor`, `demo` | Run inside the container: `docker exec mia mia …`. Built: `init`, `doctor` ([diagnostics](../operations/upgrade-diagnostics.md#diagnostics)), `rotate-key`, `rebuild-warehouse` ([storage](../data/storage.md#warehouse-builder)), `demo` ([testing](../connectors/testing.md)) |
 
 ## Process model
 

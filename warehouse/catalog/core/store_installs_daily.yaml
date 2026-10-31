@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+table: core.store_installs_daily
+description: >-
+  Daily install counts per store app and country as App Store Connect and Google Play report them.
+grain: one row per store app, source day and country
+keys: [source, store_app_ref, source_date, country]
+sources: [app_store_connect/installs_daily, google_play/installs_daily]
+join_recipes:
+  - "core.store_installs_daily.project_id = core.projects.project_id"
+pitfalls:
+  - App Store Connect folds countries below its privacy threshold into country ZZ; per-country rows do not show them.
+  - first_time_installs excludes reinstalls; redownloads (App Store) and install_events (Google Play, reinstalls included) are different counts and are not added to it.
+  - store_app_ref is the Adam ID on the App Store and the package name on Google Play.
+columns:
+  - {name: source, description: "Connector id of the store: app_store_connect or google_play."}
+  - {name: account_id, description: Store account the report belongs to (vendor number or developer account).}
+  - {name: store_app_ref, description: "The store's app key: Adam ID or package name."}
+  - {name: source_date, description: The day the store reports.}
+  - {name: country, description: "ISO 3166 alpha-2 country code; ZZ for counts the store does not attribute to a country."}
+  - {name: first_time_installs, additivity: sum_safe, description: "First-time installs or downloads as the store reports them."}
+  - {name: redownloads, additivity: sum_safe, description: "App Store redownloads (reinstalls); NULL on Google Play."}
+  - {name: install_events, additivity: "overlaps_with:first_time_installs", description: "Google Play install events, reinstalls included; NULL on the App Store."}
+  - {name: project_id, description: "The app's project from its store_app binding; NULL when unbound or bound to several projects."}
+  - {name: pulled_at, description: When MIA pulled the row (UTC).}
+  - {name: pull_id, description: The pull the row came from.}

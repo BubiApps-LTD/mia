@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+table: core.revenue_events
+description: >-
+  Immutable subscription lifecycle events (initial purchase, renewal, refund) as the revenue provider
+  reports them, with the customer's first-seen time.
+grain: one row per revenue provider event
+keys: [provider, account_id, event_id]
+sources: [revenuecat/events]
+join_recipes:
+  - "core.revenue_events.project_id = core.projects.project_id"
+pitfalls:
+  - A refund is a separate event with a negative price, often weeks or months after the purchase.
+  - Amounts are in the purchase currency; currencies differ by country and MIA converts nothing.
+  - The same bundle id can name the iOS and the Android app; store tells them apart.
+  - user_key is missing for some events; such events still belong to their app and project.
+columns:
+  - {name: provider, description: "Connector id of the revenue provider, e.g. revenuecat."}
+  - {name: account_id, description: The provider project the event belongs to.}
+  - {name: event_id, description: The provider's event id.}
+  - {name: event_type, description: "initial_purchase, renewal or refund."}
+  - {name: occurred_at, description: When the event happened (UTC).}
+  - {name: source_date, description: The UTC day of occurred_at.}
+  - {name: user_key, pii_class: pseudonymous_id, description: "The provider's app user id; NULL when the provider did not report one."}
+  - {name: store_app_ref, description: "The store app key (bundle id or package name) of the purchase."}
+  - {name: store, description: "The store of the purchase: app_store or play_store."}
+  - {name: product_id, description: The store product id.}
+  - {name: price, unit: currency, additivity: sum_safe, description: "Price in the purchase currency as reported; negative for refunds."}
+  - {name: currency, description: ISO 4217 code of price.}
+  - {name: country, description: ISO 3166 alpha-2 country code of the customer as reported.}
+  - {name: first_seen_at, description: When the provider first saw the customer (UTC).}
+  - {name: project_id, description: "The project from the provider project's rc_project binding."}
+  - {name: pulled_at, description: When MIA pulled the event (UTC).}
+  - {name: pull_id, description: The pull the event came from.}

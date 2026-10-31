@@ -1,0 +1,780 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+
+"""Demo generator v1 (P1.13): synthetic facts in the raw lake format plus the known-truths file.
+
+On top of the identity seed (``mia.demo.identity``: 3 projects, 6 apps, 4 ad networks, 6 ad accounts,
+campaigns, bindings) the generator writes 12 months of pulls through the real lake writer, so the demo
+data takes exactly the path of connector data: lake → ``raw`` views → ``core`` models → catalog.
+
+Streams (one schema per stream, the same columns for every ad network in v1):
+
+- ``<ad network>/campaigns``: campaign entity snapshots (no ``source_date``), the source-reported
+  ``promoted_app_ref`` (Adam ID, store ID, store URL, TikTok app id; V-07).
+- ``<ad network>/campaign_country_daily``: spend (``DECIMAL(38,9)`` in the account currency), impressions,
+  clicks and the network's install claim per campaign, ``source_date`` (account time zone) and country;
+  ``replace_scope`` by account and ``source_date``.
+- ``google_ads|meta_ads/conversions_daily``: install claims per campaign day and measurement product.
+- ``app_store_connect|google_play/installs_daily``: store install counts per app, day and country.
+- ``revenuecat/events``: purchase, renewal and refund events per RevenueCat project (append).
+
+Deliberate traps (docs/connectors/testing.md): late refunds (30-120 days after the purchase, negative
+amounts), missing IDs (events without ``app_user_id``), privacy suppression (Apple Ads claims below 3 are
+NULL; App Store rows below 5 installs are reported under country ``ZZ``), reinstalls (store redownloads and
+install events next to first-time installs), mixed time zones and currencies (USD, EUR, TRY accounts in
+four time zones, revenue in five currencies), rows that disappear in a restatement (a later revision of
+one month drops rows and corrects spend), measurement products that overlap (two products claim the same
+installs; networks claim organic installs and each other's), a truncated pull that must never be published
+and an unchanged re-pull that writes no file (V-08). Campaigns without an app stay unassigned.
+
+The **known truths** (spend, first-time installs, cohort revenue) are the values the generator seeds the
+world with, written next to the data; MIA never computes them (U-01, ADR-0002). Everything is a pure
+function of ``(seed, start, months)``: pull ids, pull times and content are deterministic, so a second run
+into the same data folder writes nothing new.
+"""
+
+import random
+import uuid
+from collections import defaultdict
+from collections.abc import Iterable
+from dataclasses import dataclass, field
+from datetime import UTC, date, datetime, time, timedelta
+from decimal import Decimal
+from pathlib import Path
+from typing import Any, Final
+
+import pyarrow as pa
+
+from mia.demo.identity import DEFAULT_SEED, DemoApp, DemoCampaign, DemoIdentity, build_identity
+from mia.demo.truths import (
+    CohortRevenueTruth,
+    InstallsTruth,
+    KnownTruths,
+    SpendTruth,
+    dumps_known_truths,
+)
+from mia.lake import LakeWriter, PullMeta, PullRecord
+from mia.state.projects import ProjectStore
+
+DEFAULT_START: Final = date(2025, 10, 1)
+DEFAULT_MONTHS: Final = 12
+TRUTHS_FILE: Final = "exports/demo-known-truths.json"
+API_VERSION: Final = "demo-v1"
+
+COUNTRIES: Final = ("US", "DE", "TR", "BR", "JP")
+_COUNTRY_WEIGHT: Final = {"US": 1.0, "DE": 0.6, "TR": 0.5, "BR": 0.4, "JP": 0.2}
+_PRICE: Final = {
+    "US": (Decimal("9.99"), "USD"),
+    "DE": (Decimal("8.99"), "EUR"),
+    "TR": (Decimal("149.99"), "TRY"),
+    "BR": (Decimal("39.90"), "BRL"),
+    "JP": (Decimal("1200"), "JPY"),
+}
+_SPEND_SCALE: Final = {"USD": Decimal(1), "EUR": Decimal("0.9"), "TRY": Decimal(35)}
+STORES: Final = ("app_store_connect", "google_play")
+REVENUE_SOURCE: Final = "revenuecat"
+SUPPRESSED_COUNTRY: Final = "ZZ"
+PHANTOM_COUNTRY: Final = "CA"
+_CENT: Final = Decimal("0.01")
+_NAMESPACE: Final = uuid.UUID("5d0c1a52-55f4-4c55-9a5e-3a8e0d7d1e13")
+
+_DECIMAL = pa.decimal128(38, 9)
+
+
+def _schema(columns: list[tuple[str, pa.DataType]]) -> pa.Schema:
+    return pa.schema([pa.field(name, kind) for name, kind in columns])
+
+
+_TS = pa.timestamp("us", tz="UTC")
+
+CAMPAIGNS_SCHEMA: Final = _schema(
+    [
+        ("campaign_id", pa.string()),
+        ("campaign_name", pa.string()),
+        ("status", pa.string()),
+        ("promoted_app_ref", pa.string()),
+    ]
+)
+PERF_SCHEMA: Final = _schema(
+    [
+        ("source_date", pa.date32()),
+        ("source_tz", pa.string()),
+        ("campaign_id", pa.string()),
+        ("country", pa.string()),
+        ("spend", _DECIMAL),
+        ("currency", pa.string()),
+        ("impressions", pa.int64()),
+        ("clicks", pa.int64()),
+        ("installs_reported", pa.int64()),
+    ]
+)
+CONVERSIONS_SCHEMA: Final = _schema(
+    [
+        ("source_date", pa.date32()),
+        ("source_tz", pa.string()),
+        ("campaign_id", pa.string()),
+        ("measurement_product", pa.string()),
+        ("action_type", pa.string()),
+        ("value_count", pa.int64()),
+    ]
+)
+ASC_SCHEMA: Final = _schema(
+    [
+        ("source_date", pa.date32()),
+        ("app_ref", pa.string()),
+        ("country", pa.string()),
+        ("first_time_downloads", pa.int64()),
+        ("redownloads", pa.int64()),
+    ]
+)
+PLAY_SCHEMA: Final = _schema(
+    [
+        ("source_date", pa.date32()),
+        ("app_ref", pa.string()),
+        ("country", pa.string()),
+        ("daily_user_installs", pa.int64()),
+        ("install_events", pa.int64()),
+    ]
+)
+EVENTS_SCHEMA: Final = _schema(
+    [
+        ("source_date", pa.date32()),
+        ("event_id", pa.string()),
+        ("event_type", pa.string()),
+        ("occurred_at", _TS),
+        ("app_user_id", pa.string()),
+        ("app_ref", pa.string()),
+        ("store", pa.string()),
+        ("product_id", pa.string()),
+        ("price", _DECIMAL),
+        ("currency", pa.string()),
+        ("country", pa.string()),
+        ("first_seen_at", _TS),
+    ]
+)
+
+
+@dataclass(frozen=True)
+class DemoPull:
+    """One pull of the demo world, ready for ``LakeWriter.write_pull``."""
+
+    pull_id: str
+    pulled_at: datetime
+    meta: PullMeta
+    schema: pa.Schema
+    rows: tuple[dict[str, Any], ...]
+
+    def batch(self) -> pa.RecordBatch:
+        columns = {name: [r[name] for r in self.rows] for name in self.schema.names}
+        return pa.RecordBatch.from_pydict(columns, schema=self.schema)
+
+
+@dataclass(frozen=True)
+class StoreAccount:
+    source: str
+    account_id: str
+    connection_id: str
+
+
+@dataclass(frozen=True)
+class DemoWorld:
+    identity: DemoIdentity
+    start: date
+    end: date
+    """Last day with data (inclusive)."""
+    pulls: tuple[DemoPull, ...]
+    truths: KnownTruths
+    store_accounts: tuple[StoreAccount, ...]
+    rc_projects: dict[str, str] = field(default_factory=dict)
+    """project_id -> RevenueCat project id (the lake account of its events)."""
+
+
+@dataclass(frozen=True)
+class DemoResult:
+    seed: int
+    written: tuple[PullRecord, ...]
+    skipped: int
+    """Pulls already in the lake (a repeated ``mia demo``)."""
+    truths_path: Path
+    projects_created: int
+
+
+def _months(start: date, months: int) -> list[tuple[date, date]]:
+    out = []
+    first = start.replace(day=1)
+    for _ in range(months):
+        nxt = (first.replace(day=28) + timedelta(days=4)).replace(day=1)
+        out.append((first, nxt - timedelta(days=1)))
+        first = nxt
+    return out
+
+
+def _days(first: date, last: date) -> Iterable[date]:
+    d = first
+    while d <= last:
+        yield d
+        d += timedelta(days=1)
+
+
+def _at(day: date, hour: int, minute: int = 0) -> datetime:
+    return datetime.combine(day, time(hour, minute), tzinfo=UTC)
+
+
+class _World:
+    def __init__(self, identity: DemoIdentity, start: date, months: int) -> None:
+        if months < 1:
+            raise ValueError("months must be at least 1")
+        self.identity = identity
+        self.rng = random.Random(f"mia-demo:{identity.seed}")  # noqa: S311 - synthetic data, not security
+        self.months = _months(start, months)
+        self.start, self.end = self.months[0][0], self.months[-1][1]
+        self.pulls: list[DemoPull] = []
+        self.apps = {a.app_id: a for a in identity.apps}
+        self.accounts = {(a.source, a.account_id): a for a in identity.ad_accounts}
+        by_key = identity.apps_by_source_key()
+        self.campaign_app: dict[tuple[str, str], DemoApp | None] = {
+            (c.source, c.campaign_id): (by_key[(c.source, c.promoted_key)] if c.promoted_key else None)
+            for c in identity.campaigns
+        }
+        self.campaign_countries = {
+            (c.source, c.campaign_id): (
+                ("US",) if c.promoted_key is None else tuple(sorted(self.rng.sample(COUNTRIES, 3)))
+            )
+            for c in identity.campaigns
+        }
+        self.store_accounts = (
+            StoreAccount(
+                "app_store_connect",
+                f"vendor-{self.rng.randint(80000000, 89999999)}",
+                "conn-app_store_connect",
+            ),
+            StoreAccount("google_play", f"dev-{self.rng.randint(10**18, 10**19 - 1)}", "conn-google_play"),
+        )
+        self.rc_projects = {p.project_id: f"proj{self.rng.getrandbits(32):08x}" for p in identity.projects}
+        # (source, campaign_id, day, country) -> perf row (the truth, i.e. the final revision)
+        self.perf: dict[tuple[str, str, date], list[dict[str, Any]]] = defaultdict(list)
+        # (app_id, day, country) -> true first-time installs
+        self.installs: dict[tuple[str, date, str], int] = {}
+        self.reinstalls: dict[tuple[str, date, str], int] = {}
+        self.events: list[dict[str, Any]] = []
+        self.cohort: dict[tuple[date, str, int, str], Decimal] = defaultdict(Decimal)
+        self._n = 0
+
+    # --- ids and pulls ---------------------------------------------------------------------------------
+
+    def _pull_id(self) -> str:
+        self._n += 1
+        return str(uuid.uuid5(_NAMESPACE, f"{self.identity.seed}:{self.start}:{self._n}"))
+
+    def _hex(self, n: int = 16) -> str:
+        return f"{self.rng.getrandbits(n * 4):0{n}x}"
+
+    def _add(
+        self,
+        pulled_at: datetime,
+        source: str,
+        stream: str,
+        account_id: str,
+        schema: pa.Schema,
+        rows: Iterable[dict[str, Any]],
+        *,
+        window: tuple[date, date] | None = None,
+        revision: str | None = None,
+        complete: bool = True,
+    ) -> None:
+        meta = PullMeta(
+            source=source,
+            stream=stream,
+            account_id=account_id,
+            window_start=window[0] if window else None,
+            window_end=window[1] if window else None,
+            source_revision=revision,
+            complete=complete,
+            api_version=API_VERSION,
+        )
+        self.pulls.append(DemoPull(self._pull_id(), pulled_at, meta, schema, tuple(rows)))
+
+    # --- the world -------------------------------------------------------------------------------------
+
+    def build(self) -> DemoWorld:
+        self._seed_days()
+        self._seed_revenue()
+        self._campaign_pulls()
+        self._perf_pulls()
+        self._conversion_pulls()
+        self._store_pulls()
+        self._event_pulls()
+        self.pulls.sort(key=lambda p: (p.pulled_at, p.pull_id))
+        return DemoWorld(
+            identity=self.identity,
+            start=self.start,
+            end=self.end,
+            pulls=tuple(self.pulls),
+            truths=self._truths(),
+            store_accounts=self.store_accounts,
+            rc_projects=dict(self.rc_projects),
+        )
+
+    def _promoting(self, app: DemoApp) -> list[DemoCampaign]:
+        return [c for c in self.identity.campaigns if self.campaign_app[(c.source, c.campaign_id)] == app]
+
+    def _seed_days(self) -> None:
+        rng = self.rng
+        promoting = {a.app_id: self._promoting(a) for a in self.identity.apps}
+        websites = [c for c in self.identity.campaigns if c.promoted_key is None]
+        for day in _days(self.start, self.end):
+            for app in self.identity.apps:
+                for country in COUNTRIES:
+                    organic = int(rng.randint(0, 24) * _COUNTRY_WEIGHT[country])
+                    paid_rows = []
+                    for campaign in promoting[app.app_id]:
+                        if country not in self.campaign_countries[(campaign.source, campaign.campaign_id)]:
+                            continue
+                        paid_rows.append((campaign, rng.randint(0, 12)))
+                    total = organic + sum(p for _, p in paid_rows)
+                    self.installs[(app.app_id, day, country)] = total
+                    self.reinstalls[(app.app_id, day, country)] = rng.randint(0, total // 4 + 1)
+                    for campaign, paid in paid_rows:
+                        # a network claims its own installs plus some organic ones: claims overlap
+                        claim = paid + rng.randint(0, organic)
+                        self.perf[(campaign.source, campaign.campaign_id, day)].append(
+                            self._perf_row(campaign, day, country, claim)
+                        )
+            for campaign in websites:
+                self.perf[(campaign.source, campaign.campaign_id, day)].append(
+                    self._perf_row(campaign, day, "US", 0)
+                )
+
+    def _perf_row(self, campaign: DemoCampaign, day: date, country: str, claim: int) -> dict[str, Any]:
+        rng = self.rng
+        account = self.accounts[(campaign.source, campaign.account_id)]
+        spend = (Decimal(rng.randint(800, 24000)) / 100 * _SPEND_SCALE[account.currency]).quantize(_CENT)
+        impressions = rng.randint(2000, 60000)
+        installs: int | None = claim
+        if campaign.source == "apple_ads" and claim < 3:
+            installs = None  # privacy threshold: the network does not report small counts
+        return {
+            "source_date": day,
+            "source_tz": account.timezone,
+            "campaign_id": campaign.campaign_id,
+            "country": country,
+            "spend": spend,
+            "currency": account.currency,
+            "impressions": impressions,
+            "clicks": rng.randint(impressions // 100, impressions // 20),
+            "installs_reported": installs,
+        }
+
+    def _seed_revenue(self) -> None:
+        rng = self.rng
+        end_at = _at(self.end + timedelta(days=1), 0)
+        for (app_id, day, country), total in sorted(self.installs.items()):
+            app = self.apps[app_id]
+            for _ in range(rng.binomialvariate(total, 0.04) if total else 0):
+                first_seen = _at(day, 0) + timedelta(seconds=rng.randint(0, 86399))
+                user = f"$RCAnonymousID:{self._hex()}" if rng.random() > 0.03 else None
+                price, currency = _PRICE[country]
+                product = f"{app.name.lower().replace(' ', '_')}_monthly"
+                at = first_seen + timedelta(days=rng.randint(0, 6), seconds=rng.randint(60, 7200))
+                kind = "initial_purchase"
+                while at < end_at:
+                    self._event(app, user, kind, at, price, currency, country, product, first_seen)
+                    if rng.random() < 0.06:
+                        refund_at = at + timedelta(days=rng.randint(30, 120), seconds=rng.randint(0, 3600))
+                        if refund_at < end_at:
+                            self._event(
+                                app, user, "refund", refund_at, -price, currency, country, product, first_seen
+                            )
+                        break
+                    if rng.random() < 0.35:
+                        break
+                    at += timedelta(days=30)
+                    kind = "renewal"
+
+    def _event(
+        self,
+        app: DemoApp,
+        user: str | None,
+        kind: str,
+        at: datetime,
+        price: Decimal,
+        currency: str,
+        country: str,
+        product: str,
+        first_seen: datetime,
+    ) -> None:
+        self.events.append(
+            {
+                "source_date": at.date(),
+                "event_id": f"evt_{self._hex()}",
+                "event_type": kind,
+                "occurred_at": at,
+                "app_user_id": user,
+                "app_ref": app.bundle_id or app.play_package,
+                "store": "app_store" if app.platform == "ios" else "play_store",
+                "product_id": product,
+                "price": price,
+                "currency": currency,
+                "country": country,
+                "first_seen_at": first_seen,
+                "_project_id": app.project_id,
+            }
+        )
+        cohort_day = first_seen.date()
+        self.cohort[(cohort_day, app.app_id, (at.date() - cohort_day).days, currency)] += price
+
+    # --- pulls -----------------------------------------------------------------------------------------
+
+    def _campaign_pulls(self) -> None:
+        last = self.end + timedelta(days=1)
+        for n, account in enumerate(self.identity.ad_accounts):
+            campaigns = [
+                c
+                for c in self.identity.campaigns
+                if (c.source, c.account_id) == (account.source, account.account_id)
+            ]
+            for pulled_at, final in ((_at(self.start, 5, n), False), (_at(last, 5, n), True)):
+                rows = [
+                    {
+                        "campaign_id": c.campaign_id,
+                        "campaign_name": c.name,
+                        "status": "paused" if final and c.promoted_key is None else "active",
+                        "promoted_app_ref": c.promoted_key,
+                    }
+                    for c in campaigns
+                ]
+                self._add(pulled_at, account.source, "campaigns", account.account_id, CAMPAIGNS_SCHEMA, rows)
+
+    def _account_rows(self, source: str, account_id: str, first: date, last: date) -> list[dict[str, Any]]:
+        ids = [
+            c.campaign_id for c in self.identity.campaigns if (c.source, c.account_id) == (source, account_id)
+        ]
+        return [r for d in _days(first, last) for cid in ids for r in self.perf.get((source, cid, d), [])]
+
+    def _perf_pulls(self) -> None:
+        restated = max(0, len(self.months) - 3)
+        for m, (first, last) in enumerate(self.months):
+            pulled = last + timedelta(days=1)
+            for n, account in enumerate(self.identity.ad_accounts):
+                truth = self._account_rows(account.source, account.account_id, first, last)
+                args = (account.source, "campaign_country_daily", account.account_id, PERF_SCHEMA)
+                if m != restated:
+                    self._add(_at(pulled, 6, n), *args, truth, window=(first, last), revision="1")
+                    continue
+                # first revision: spend later corrected, plus rows that the restatement drops
+                early = [dict(r, spend=(r["spend"] * Decimal("0.97")).quantize(_CENT)) for r in truth]
+                for r in truth[:: max(1, len(truth) // 25)]:
+                    early.append(dict(r, country=PHANTOM_COUNTRY, installs_reported=None))
+                self._add(_at(pulled, 6, n), *args, early, window=(first, last), revision="1")
+                self._add(
+                    _at(pulled + timedelta(days=7), 6, n), *args, truth, window=(first, last), revision="2"
+                )
+        first, last = self.months[-1]
+        pulled = last + timedelta(days=1)
+        meta_main = self.identity.ad_accounts[3]
+        google_us = self.identity.ad_accounts[1]
+        # truncated pagination: kept in the lake, never published
+        partial = [
+            dict(r, spend=r["spend"] * 100)
+            for r in self._account_rows(meta_main.source, meta_main.account_id, first, last)[:40]
+        ]
+        self._add(
+            _at(pulled, 18),
+            meta_main.source,
+            "campaign_country_daily",
+            meta_main.account_id,
+            PERF_SCHEMA,
+            partial,
+            window=(first, last),
+            revision="3",
+            complete=False,
+        )
+        # an identical re-pull: recorded as unchanged, no file (V-08)
+        self._add(
+            _at(pulled, 19),
+            google_us.source,
+            "campaign_country_daily",
+            google_us.account_id,
+            PERF_SCHEMA,
+            self._account_rows(google_us.source, google_us.account_id, first, last),
+            window=(first, last),
+            revision="1",
+        )
+
+    def _conversion_pulls(self) -> None:
+        products = {"google_ads": ("observed", "modeled"), "meta_ads": ("skan", "aem")}
+        for first, last in self.months:
+            pulled = last + timedelta(days=1)
+            for n, account in enumerate(self.identity.ad_accounts):
+                if account.source not in products:
+                    continue
+                rows = []
+                for c in self.identity.campaigns:
+                    if (c.source, c.account_id) != (
+                        account.source,
+                        account.account_id,
+                    ) or c.promoted_key is None:
+                        continue
+                    for d in _days(first, last):
+                        claimed = sum(
+                            r["installs_reported"] or 0
+                            for r in self.perf.get((c.source, c.campaign_id, d), [])
+                        )
+                        base, wider = products[account.source]
+                        for product, count in ((base, claimed), (wider, claimed + self.rng.randint(0, 5))):
+                            rows.append(
+                                {
+                                    "source_date": d,
+                                    "source_tz": account.timezone,
+                                    "campaign_id": c.campaign_id,
+                                    "measurement_product": product,
+                                    "action_type": "install",
+                                    "value_count": count,
+                                }
+                            )
+                self._add(
+                    _at(pulled, 7, n),
+                    account.source,
+                    "conversions_daily",
+                    account.account_id,
+                    CONVERSIONS_SCHEMA,
+                    rows,
+                    window=(first, last),
+                    revision="1",
+                )
+
+    def _store_pulls(self) -> None:
+        asc, play = self.store_accounts
+        for first, last in self.months:
+            pulled = last + timedelta(days=2)
+            asc_rows: list[dict[str, Any]] = []
+            play_rows: list[dict[str, Any]] = []
+            for d in _days(first, last):
+                for app in self.identity.apps:
+                    if app.platform == "ios":
+                        hidden = [0, 0]
+                        for country in COUNTRIES:
+                            first_time = self.installs[(app.app_id, d, country)]
+                            again = self.reinstalls[(app.app_id, d, country)]
+                            if first_time < 5:  # privacy threshold: folded into an "unknown" country row
+                                hidden[0] += first_time
+                                hidden[1] += again
+                                continue
+                            asc_rows.append(self._asc_row(d, app, country, first_time, again))
+                        if hidden[0] or hidden[1]:
+                            asc_rows.append(self._asc_row(d, app, SUPPRESSED_COUNTRY, *hidden))
+                    else:
+                        for country in COUNTRIES:
+                            first_time = self.installs[(app.app_id, d, country)]
+                            play_rows.append(
+                                {
+                                    "source_date": d,
+                                    "app_ref": app.play_package,
+                                    "country": country,
+                                    "daily_user_installs": first_time,
+                                    "install_events": first_time + self.reinstalls[(app.app_id, d, country)],
+                                }
+                            )
+            self._add(
+                _at(pulled, 9),
+                asc.source,
+                "installs_daily",
+                asc.account_id,
+                ASC_SCHEMA,
+                asc_rows,
+                window=(first, last),
+            )
+            self._add(
+                _at(pulled, 9, 30),
+                play.source,
+                "installs_daily",
+                play.account_id,
+                PLAY_SCHEMA,
+                play_rows,
+                window=(first, last),
+            )
+
+    @staticmethod
+    def _asc_row(d: date, app: DemoApp, country: str, first_time: int, again: int) -> dict[str, Any]:
+        return {
+            "source_date": d,
+            "app_ref": app.apple_adam_id,
+            "country": country,
+            "first_time_downloads": first_time,
+            "redownloads": again,
+        }
+
+    def _event_pulls(self) -> None:
+        for first, last in self.months:
+            pulled = last + timedelta(days=1)
+            for n, project in enumerate(self.identity.projects):
+                rows = [
+                    {k: v for k, v in e.items() if not k.startswith("_")}
+                    for e in self.events
+                    if e["_project_id"] == project.project_id and first <= e["source_date"] <= last
+                ]
+                rows.sort(key=lambda r: (r["occurred_at"], r["event_id"]))
+                self._add(
+                    _at(pulled, 12, n),
+                    REVENUE_SOURCE,
+                    "events",
+                    self.rc_projects[project.project_id],
+                    EVENTS_SCHEMA,
+                    rows,
+                    window=(first, last),
+                )
+
+    # --- known truths ----------------------------------------------------------------------------------
+
+    def _truths(self) -> KnownTruths:
+        spend = []
+        for (source, campaign_id, day), rows in sorted(self.perf.items()):
+            campaign = next(
+                c for c in self.identity.campaigns if (c.source, c.campaign_id) == (source, campaign_id)
+            )
+            account = self.accounts[(source, campaign.account_id)]
+            spend.append(
+                SpendTruth(
+                    day,
+                    account.timezone,
+                    source,
+                    account.account_id,
+                    campaign_id,
+                    account.currency,
+                    sum((r["spend"] for r in rows), Decimal(0)),
+                )
+            )
+        installs = [
+            InstallsTruth(day, app_id, country, count)
+            for (app_id, day, country), count in sorted(
+                self.installs.items(), key=lambda kv: (kv[0][1], kv[0][0], kv[0][2])
+            )
+        ]
+        cohort = [
+            CohortRevenueTruth(day, app_id, offset, currency, amount)
+            for (day, app_id, offset, currency), amount in sorted(self.cohort.items())
+        ]
+        return KnownTruths(self.identity.seed, tuple(spend), tuple(installs), tuple(cohort))
+
+
+def build_world(
+    seed: int = DEFAULT_SEED, *, start: date = DEFAULT_START, months: int = DEFAULT_MONTHS
+) -> DemoWorld:
+    """The whole demo world in memory: pulls in pull order and the known truths. Pure and deterministic."""
+    return _World(build_identity(seed), start, months).build()
+
+
+def _writer_for(lake: Path, pull: DemoPull) -> LakeWriter:
+    """A lake writer whose clock and pull id are the pull's own, so the lake is deterministic."""
+
+    def clock() -> datetime:
+        return pull.pulled_at
+
+    def new_id() -> str:
+        return pull.pull_id
+
+    return LakeWriter(lake, clock=clock, new_id=new_id)
+
+
+def write_pulls(lake: Path, pulls: Iterable[DemoPull]) -> tuple[list[PullRecord], int]:
+    """Write the pulls through the lake writer; a pull already in the lake is skipped (idempotent)."""
+    present = {r.pull_id for r in LakeWriter(lake).pulls()}
+    written: list[PullRecord] = []
+    skipped = 0
+    for pull in pulls:
+        if pull.pull_id in present:
+            skipped += 1
+            continue
+        written.append(_writer_for(lake, pull).write_pull(pull.meta, pull.schema, [pull.batch()]))
+    return written, skipped
+
+
+def register_projects(store: ProjectStore, world: DemoWorld) -> int:
+    """Projects, connections and bindings of the demo world in ``state.sqlite``; existing rows are kept.
+
+    Campaign bindings are ``auto``: they follow the source-reported promoted app (V-07); campaigns that
+    promote no app stay unassigned.
+    """
+    identity = world.identity
+    snapshot = store.snapshot()
+    have_projects = {p.project_id for p in snapshot.projects}
+    have_connections = {c.connection_id for c in snapshot.connections}
+    have_bindings = {
+        (b.project_id, b.connection_id, b.selector_type, b.selector_value) for b in snapshot.bindings
+    }
+    # a campaign the user has re-bound since keeps the user's choice
+    have_bindings |= {
+        ("*", b.connection_id, b.selector_type, b.selector_value)
+        for b in snapshot.bindings
+        if b.selector_type == "campaign"
+    }
+    created = 0
+    for p in identity.projects:
+        if p.project_id not in have_projects:
+            store.create_project(
+                p.name,
+                project_id=p.project_id,
+                aliases=p.aliases,
+                reporting_currency_hint=p.reporting_currency_hint,
+            )
+            created += 1
+    connections: list[tuple[str, str, str, str, str | None]] = [
+        (c.connection_id, c.source, "account", c.display_name, None) for c in identity.connections
+    ]
+    connections += [
+        (s.connection_id, s.source, "account", f"Demo Studio {s.source}", None) for s in world.store_accounts
+    ]
+    connections += [
+        (f"conn-revenuecat-{pid.removeprefix('prj-')}", REVENUE_SOURCE, "project", f"RevenueCat {pid}", pid)
+        for pid in sorted(world.rc_projects)
+    ]
+    for cid, source, level, name, owner in connections:
+        if cid not in have_connections:
+            store.add_connection(cid, source=source, level=level, display_name=name, owner_project_id=owner)
+
+    by_key = identity.apps_by_source_key()
+    bindings = [(b.project_id, b.connection_id, b.selector_type, b.selector_value) for b in identity.bindings]
+    bindings += [
+        (by_key[(c.source, c.promoted_key)].project_id, f"conn-{c.source}", "campaign", c.campaign_id)
+        for c in identity.campaigns
+        if c.promoted_key is not None
+    ]
+    asc, play = world.store_accounts
+    for app in identity.apps:
+        account = asc if app.platform == "ios" else play
+        ref = app.apple_adam_id if app.platform == "ios" else app.play_package
+        bindings.append((app.project_id, account.connection_id, "store_app", str(ref)))
+    bindings += [
+        (pid, f"conn-revenuecat-{pid.removeprefix('prj-')}", "rc_project", rc)
+        for pid, rc in sorted(world.rc_projects.items())
+    ]
+    for project_id, connection_id, selector_type, value in bindings:
+        if (
+            not {
+                (project_id, connection_id, selector_type, value),
+                ("*", connection_id, selector_type, value),
+            }
+            & have_bindings
+        ):
+            store.bind(project_id, connection_id, selector_type, value, method="auto")
+    return created
+
+
+def write_demo(
+    data_dir: Path,
+    store: ProjectStore,
+    *,
+    seed: int = DEFAULT_SEED,
+    start: date = DEFAULT_START,
+    months: int = DEFAULT_MONTHS,
+) -> DemoResult:
+    """``mia demo``: the demo pulls into ``<data>/lake``, the project model into ``state.sqlite`` and the
+    known truths into ``<data>/exports/demo-known-truths.json``."""
+    world = build_world(seed, start=start, months=months)
+    created = register_projects(store, world)
+    written, skipped = write_pulls(data_dir / "lake", world.pulls)
+    truths_path = data_dir / TRUTHS_FILE
+    truths_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    tmp = truths_path.with_name(f".{truths_path.name}.tmp")
+    tmp.write_text(dumps_known_truths(world.truths, world.identity), encoding="utf-8")
+    tmp.replace(truths_path)
+    return DemoResult(seed, tuple(written), skipped, truths_path, created)
