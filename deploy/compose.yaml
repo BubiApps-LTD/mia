@@ -22,6 +22,10 @@ services:
       - ALL
     ports:
       - "127.0.0.1:8790:8790"
+    environment:
+      # Reverse proxy addresses (IPs or CIDRs, comma-separated) whose X-Forwarded-For is honoured, e.g. the
+      # Docker gateway in front of the host's proxy. Empty trusts no one (docs/operations/deployment.md).
+      MIA_TRUSTED_PROXIES: ${MIA_TRUSTED_PROXIES:-}
     volumes:
       - mia-data:/data
     secrets:

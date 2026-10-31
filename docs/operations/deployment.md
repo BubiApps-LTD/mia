@@ -1,6 +1,6 @@
 # Deployment
 
-> Last updated: 2026-10-31 — P2.01 · Source: blueprint §16.1 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P2.15 · Source: blueprint §16.1 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 - **Image:** `ghcr.io/bubiapps-ltd/mia:<semver>` (multi-arch: amd64, arm64). Target size < 600 MB ([ADR-0028](../architecture/adr/0028-pyarrow-and-600-mb-image-limit.md)). Cosign signature and SBOM.
 - **Compose file** (`deploy/compose.yaml` in the repo):
@@ -9,6 +9,7 @@
   - S-07 is enforced by `container:check`; the live check (P0.05) showed uid 10001, read-only `/` and `/app`, writable `/data` and `/tmp`, `NoNewPrivs: 1`, no effective capabilities, healthy `/healthz`.
   - Open point for P1.01/P12.03: plain Compose bind-mounts file secrets with the host owner and mode, so a `0400` key file must be owned by uid 10001 on the host to be readable inside the container.
   - `public` profile: automatic HTTPS with Caddy (domain name from an environment variable).
+  - `MIA_TRUSTED_PROXIES` (P2.15, empty by default): the reverse proxy addresses, IPs or CIDRs, whose `X-Forwarded-For`/`X-Forwarded-Proto` MIA honours. Behind a TLS proxy every request arrives from the proxy or the Docker gateway (e.g. `172.17.0.1`), so without it the login rate limit is shared by every visitor ([panel](../panel/panel.md#authentication)). The image starts uvicorn with `--no-proxy-headers`, so this setting is the only switch.
 - **Image layout** (`Dockerfile`, multi-stage): `node:22-slim` builds the panel (`pnpm build`), `python:3.13-slim` + `uv sync --frozen --no-dev` builds `/app/.venv` (the state migrations `backend/migrations` ship inside the wheel as `mia/_migrations`; PyArrow's unused Flight, S3, header, source and test files are removed and native libraries are stripped of debug symbols, ADR-0028), and the `python:3.13-slim` runtime copies the venv and the panel to `/app/panel` (`MIA_PANEL_DIR`; FastAPI serves it on the same port, [panel API](../panel/panel.md#panel-api-and-client)), runs as `10001:10001`, owns `/data` (`0700`), exposes 8790 with a `/healthz` health check and starts `uvicorn mia.app:create_app --factory`. `.dockerignore` admits only the backend sources (`pyproject.toml`, `uv.lock`, `mia/`, `migrations/`) and the panel. `image:size` keeps it under 600 MB (234 MB at P0.05, 371 MB at P1.03 after SQLAlchemy and Alembic, 598 MB with untrimmed PyArrow, 494 MB at P1.04 after trimming).
 - **One-command installation:** `curl -fsSL https://getmia.download/install.sh | sh`
   - It checks Docker, creates a `~/mia` folder, generates the master key, downloads the compose file, starts it and prints the panel address.

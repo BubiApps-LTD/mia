@@ -22,6 +22,8 @@ from mia.mcp.tokens import StateTokenVerifier
 from mia.panel_api import router as panel_router
 from mia.panel_api import validation_error
 from mia.panel_api.logs import LogBuffer
+from mia.panel_api.proxy import parse_trusted_proxies, trust_proxies
+from mia.panel_api.proxy import trusted_proxies as configured_trusted_proxies
 from mia.panel_api.security import LoginRateLimiter, PanelAuth
 from mia.panel_api.setup import DemoLoader
 from mia.panel_api.spa import mount_spa
@@ -43,14 +45,22 @@ def create_app(
     data_dir: Path | None = None,
     token_verifier: TokenVerifier | None = None,
     panel_dir: Path | None = None,
+    trusted_proxies: str | None = None,
 ) -> FastAPI:
     """Build the MIA ASGI application; ``data_dir`` defaults to ``$MIA_DATA_DIR`` or ``/data``.
 
     ``token_verifier`` checks MCP bearer tokens (S-03); the default checks the panel-issued tokens hashed in
     ``state.sqlite`` (P3.02) and admits nothing before the state is open. ``panel_dir`` is the built SPA
     (default ``$MIA_PANEL_DIR``); without one only the API, ``/healthz`` and ``/mcp`` are served.
+    ``trusted_proxies`` (default ``$MIA_TRUSTED_PROXIES``, empty) lists the reverse proxies whose forwarded
+    client address and scheme are honoured (P2.15); a malformed entry stops startup.
     """
     install_log_redaction()  # S-01: every log record of the process is scrubbed of known secrets
+    proxies = (
+        parse_trusted_proxies(trusted_proxies)
+        if trusted_proxies is not None
+        else configured_trusted_proxies()
+    )
     key_path = master_key_path if master_key_path is not None else configured_master_key_path()
     app_state: dict[str, Engine] = {}
     verifier = (
@@ -135,6 +145,9 @@ def create_app(
     app.state.log_buffer = log_buffer
     # U-08: a rejected request body is described, never echoed (a credential sent in a wrong shape).
     app.add_exception_handler(RequestValidationError, validation_error)
+    # S-06/S-09: behind the TLS reverse proxy the login rate limit keys on the forwarded client address, and
+    # only when the direct peer is a configured trusted proxy (P2.15).
+    trust_proxies(app, proxies)
 
     @app.get("/healthz", include_in_schema=False)
     async def healthz() -> dict[str, str]:

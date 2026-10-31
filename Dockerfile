@@ -57,4 +57,4 @@ VOLUME ["/data"]
 EXPOSE 8790
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
   CMD ["python", "-c", "import urllib.request,sys; sys.exit(urllib.request.urlopen('http://127.0.0.1:8790/healthz', timeout=4).status != 200)"]
-CMD ["uvicorn", "mia.app:create_app", "--factory", "--host", "0.0.0.0", "--port", "8790", "--no-server-header"]
+CMD ["uvicorn", "mia.app:create_app", "--factory", "--host", "0.0.0.0", "--port", "8790", "--no-server-header", "--no-proxy-headers"]
