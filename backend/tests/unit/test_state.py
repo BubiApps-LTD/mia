@@ -33,7 +33,8 @@ from mia.state import (
     upgrade_engine,
 )
 from mia.state.schema import metadata
-from mia.vault import MasterKey, Secret, Vault, read_key_file
+from mia.vault import KeyFence, MasterKey, Secret, Vault, VaultError, read_key_file
+from mia.vault.rotate import rewrap
 
 BACKEND = Path(__file__).resolve().parents[2]
 
@@ -191,5 +192,67 @@ def test_cli_rotate_key_rewraps_records_stored_in_state(
     engine = open_state(state_path(tmp_path))
     try:
         assert Vault(new, SqliteRecordStore(engine)).get("connection:c1") == Secret("value-before-rotation")
+    finally:
+        engine.dispose()
+
+
+def test_sqlite_store_fences_credential_writes_by_master_key(tmp_path: Path) -> None:
+    old, new = MasterKey.generate(), MasterKey.generate()
+    engine = open_state(state_path(tmp_path))
+    try:
+        store = SqliteRecordStore(engine)
+        Vault(old, store).put("connection:c1", "value-before-the-fence")
+        assert store.fence() is None
+        store.set_fence(KeyFence(active_key_id=old.key_id, rotating_to=new.key_id))
+        assert store.fence() == KeyFence(active_key_id=old.key_id, rotating_to=new.key_id)
+        with pytest.raises(VaultError, match="rotat"):
+            Vault(old, store).put("connection:c2", "value-during-rotation")
+        with pytest.raises(VaultError, match="rotat"):
+            Vault(new, store).put("connection:c2", "value-during-rotation")
+        assert store.load("connection:c2") is None
+        store.set_fence(KeyFence(active_key_id=new.key_id))
+        with pytest.raises(VaultError, match="rotat"):
+            Vault(old, store).put("connection:c1", "value-from-a-stale-service")
+        Vault(new, store).put("connection:c2", "value-after-the-restart")
+        store.set_fence(None)
+        assert store.fence() is None
+    finally:
+        engine.dispose()
+
+
+def test_sqlite_store_replaces_a_wrapping_only_when_the_record_is_unchanged(tmp_path: Path) -> None:
+    old, new = MasterKey.generate(), MasterKey.generate()
+    engine = open_state(state_path(tmp_path))
+    try:
+        store = SqliteRecordStore(engine)
+        first = Vault(old, store).put("connection:c1", "first-value")
+        moved = rewrap(first, old, new)
+        Vault(old, store).put("connection:c1", "second-value")  # changed after it was read
+        assert not store.replace_wrapping(first, moved)
+        assert Vault(old, store).get("connection:c1").reveal() == "second-value"
+        current = store.load("connection:c1")
+        assert current is not None
+        assert store.replace_wrapping(current, rewrap(current, old, new))
+        assert Vault(new, store).get("connection:c1").reveal() == "second-value"
+        store.delete("connection:c1")
+        assert not store.replace_wrapping(current, rewrap(current, old, new))
+        assert store.load("connection:c1") is None
+    finally:
+        engine.dispose()
+
+
+def test_cli_rotation_fences_out_a_service_still_holding_the_old_key(
+    tmp_path: Path, master_key_file: Path
+) -> None:
+    old = read_key_file(master_key_file)
+    engine = open_state(state_path(tmp_path))
+    try:
+        service = Vault(old, SqliteRecordStore(engine))
+        service.put("connection:c1", "value-before-rotation")
+        assert cli.main(["rotate-key", "--key-file", str(master_key_file), "--data-dir", str(tmp_path)]) == 0
+        with pytest.raises(VaultError, match="rotat"):
+            service.put("connection:c2", "value-from-the-stale-service")
+        new = read_key_file(master_key_file)
+        Vault(new, SqliteRecordStore(engine)).put("connection:c2", "value-after-restart")
     finally:
         engine.dispose()

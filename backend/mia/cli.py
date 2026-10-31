@@ -73,14 +73,23 @@ def _not_built(command: str) -> int:
 
 def _rotate_key(args: argparse.Namespace, store: RecordStore) -> int:
     key_path = Path(args.key_file) if args.key_file else master_key_path()
-    result = rotate_key(key_path, store, keep_old=args.keep_old_key)
-    print(f"master key rotated: {result.old_key_id} -> {result.new_key_id} ({key_path})")
+    staged = Path(args.new_key_file) if args.new_key_file else None
+    result = rotate_key(key_path, store, keep_old=args.keep_old_key, new_key_path=staged)
+    print(f"master key rotated: {result.old_key_id} -> {result.new_key_id} ({result.new_key_path})")
     print(f"data keys re-wrapped: {result.rewrapped}, already under the new key: {result.already_current}")
     if result.retired_key_path is not None:
         print(f"old key kept for older backups: {result.retired_key_path} (mode 0400)")
     else:
         print("old key discarded: backups made before this rotation can no longer be opened")
-    print("back up the new key file now, then restart the service so it loads the new key")
+    if result.installed:
+        print("back up the new key file now, then restart the service so it loads the new key")
+    else:
+        print(
+            f"the key file {key_path} still holds the old key: install {result.new_key_path} as the master "
+            "key secret (for example `docker compose cp mia:<path> ./mia_master_key`, owner uid 10001, "
+            f"mode 0400), back it up, restart the service, then delete {result.new_key_path}"
+        )
+        print("until the restart the service cannot open or save credentials")
     return 0
 
 
@@ -150,10 +159,15 @@ def _parser() -> argparse.ArgumentParser:
     rotate.add_argument(
         "--keep-old-key",
         action="store_true",
-        help="keep the old key next to the key file as <file>.<key_id>.retired so older backups still open",
+        help="keep the old key next to the new key as <file>.<key_id>.retired so older backups still open",
     )
     rotate.add_argument(
         "--data-dir", help="data folder holding state.sqlite (default: $MIA_DATA_DIR or /data)"
+    )
+    rotate.add_argument(
+        "--new-key-file",
+        help="write the new key to this file instead of replacing the key file (needed when the key is a "
+        "read-only Docker secret); install it as the secret afterwards",
     )
     dev = commands.add_parser("dev", help="developer tools (not used in production)")
     dev_commands = dev.add_subparsers(dest="dev_command", required=True)

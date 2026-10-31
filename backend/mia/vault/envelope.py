@@ -51,21 +51,70 @@ class SealedRecord:
         return f"SealedRecord(record_id={self.record_id!r}, key_id={self.key_id!r}, version={self.version})"
 
 
+@dataclass(frozen=True)
+class KeyFence:
+    """Which master key may write credentials (P1 review r1).
+
+    ``rotating_to`` set: a rotation is running and no key may write. Otherwise only ``active_key_id`` may
+    write, so a service that still holds the old key after a rotation cannot save a record the new key
+    would not open. No fence (a store that was never rotated) lets any key write.
+    """
+
+    active_key_id: str
+    rotating_to: str | None = None
+
+    def allows(self, key_id: str) -> bool:
+        return self.rotating_to is None and self.active_key_id == key_id
+
+
 class RecordStore(Protocol):
-    def save(self, record: SealedRecord) -> None: ...
+    def save(self, record: SealedRecord) -> None:
+        """Unconditional write (tests and repair tools); the vault writes through ``save_if_allowed``."""
+
+    def save_if_allowed(self, record: SealedRecord) -> bool:
+        """Atomically write ``record`` only when the fence lets ``record.key_id`` write."""
+
+    def replace_wrapping(self, previous: SealedRecord, record: SealedRecord) -> bool:
+        """Atomically swap the wrapping only when the stored record still equals ``previous``."""
+
     def load(self, record_id: str) -> SealedRecord | None: ...
     def delete(self, record_id: str) -> bool: ...
     def record_ids(self) -> list[str]: ...
+    def fence(self) -> KeyFence | None: ...
+    def set_fence(self, fence: KeyFence | None) -> None: ...
 
 
 class MemoryRecordStore:
     def __init__(self) -> None:
         self._records: dict[str, SealedRecord] = {}
+        self._fence: KeyFence | None = None
         self._lock = threading.Lock()
 
     def save(self, record: SealedRecord) -> None:
         with self._lock:
             self._records[record.record_id] = record
+
+    def save_if_allowed(self, record: SealedRecord) -> bool:
+        with self._lock:
+            if self._fence is not None and not self._fence.allows(record.key_id):
+                return False
+            self._records[record.record_id] = record
+            return True
+
+    def replace_wrapping(self, previous: SealedRecord, record: SealedRecord) -> bool:
+        with self._lock:
+            if self._records.get(previous.record_id) != previous or record.record_id != previous.record_id:
+                return False
+            self._records[record.record_id] = record
+            return True
+
+    def fence(self) -> KeyFence | None:
+        with self._lock:
+            return self._fence
+
+    def set_fence(self, fence: KeyFence | None) -> None:
+        with self._lock:
+            self._fence = fence
 
     def load(self, record_id: str) -> SealedRecord | None:
         with self._lock:
@@ -153,7 +202,11 @@ class Vault:
         secret = value if isinstance(value, Secret) else Secret(value)
         self._redactor.register(secret.reveal())
         record = seal(record_id, secret, self._master)
-        self._store.save(record)
+        if not self._store.save_if_allowed(record):
+            raise VaultError(
+                f"record {record_id!r} was not saved: the master key is being rotated or was rotated away "
+                f"from {self.key_id}; finish the rotation and restart the service"
+            )
         return record
 
     def get(self, record_id: str) -> Secret:

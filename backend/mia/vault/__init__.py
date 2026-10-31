@@ -3,6 +3,7 @@
 """Credential vault (S-01): envelope encryption, master key file and rotation, secret type, log redaction."""
 
 from mia.vault.envelope import (
+    KeyFence,
     MemoryRecordStore,
     RecordStore,
     SealedRecord,
@@ -34,6 +35,7 @@ __all__ = [
     "MASTER_KEY_PATH_ENV",
     "REDACTED",
     "REDACTOR",
+    "KeyFence",
     "LoadedMasterKey",
     "MasterKey",
     "MasterKeyError",
