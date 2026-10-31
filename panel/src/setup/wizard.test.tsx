@@ -31,6 +31,7 @@ class FakePanel {
   projectId: string | null = null;
   completed = false;
   tokens = 0;
+  tokenRequests: unknown[] = [];
   apps: { platform: "ios" | "android"; name: string; bundle_id?: string; package_name?: string }[] =
     [];
   csrfMissing: string[] = [];
@@ -188,12 +189,29 @@ class FakePanel {
       case "POST /api/projects/p-abc/apps":
         this.apps.push(body as FakePanel["apps"][number]);
         return json(this.project(), 201);
-      case "POST /api/setup/agent-token":
+      case "GET /api/mcp":
+        return json({
+          endpoint: "http://127.0.0.1:8080/mcp",
+          public_url: null,
+          tokens: [],
+          projects: [{ project_id: "p-abc", name: "Snap Notes" }],
+        });
+      case "POST /api/mcp/tokens":
         this.tokens += 1;
+        this.tokenRequests.push(body);
         return json(
           {
-            token_id: "tok_1",
-            name: "setup wizard",
+            info: {
+              token_id: "tok_1",
+              name: "setup wizard",
+              scopes: ["read"],
+              projects: null,
+              tables: null,
+              user_level_tables: true,
+              created_at: "2026-10-31T09:00:00Z",
+              revoked_at: null,
+              active: true,
+            },
             token: "mia_secret_token",
             endpoint: "http://127.0.0.1:8080/mcp",
             public_url: null,
@@ -334,8 +352,13 @@ describe("setup wizard", () => {
     expect(progress.querySelector('[aria-current="step"]')).toHaveTextContent(
       "8. Connect your agent",
     );
+    // the same token flow as the MCP tab (P2.12): name, scopes, all or selected projects
+    expect(await screen.findByLabelText("Token name")).toHaveValue("setup wizard");
     click("Create a token");
     await screen.findByText(/shown only now/);
+    expect(panel.tokenRequests).toEqual([
+      { name: "setup wizard", scopes: ["read"], projects: null, user_level_tables: true },
+    ]);
     for (const label of ["Claude Code", "Cursor", "Codex", "Gemini CLI"]) {
       expect(screen.getByRole("heading", { level: 4, name: label })).toBeInTheDocument();
     }

@@ -41,7 +41,6 @@ export type ApiClient = ReturnType<typeof createApiClient>;
 export type SystemInfo = components["schemas"]["SystemInfo"];
 export type AuthStatus = components["schemas"]["AuthStatus"];
 export type SetupState = components["schemas"]["SetupState"];
-export type AgentToken = components["schemas"]["AgentToken"];
 export type TotpEnrollmentInfo = components["schemas"]["TotpEnrollmentInfo"];
 export type ProjectInfo = components["schemas"]["ProjectInfo"];
 export type ProjectDetail = components["schemas"]["ProjectDetail"];
@@ -69,6 +68,12 @@ export type DataFreshness = components["schemas"]["DataFreshness"];
 export type SettingsState = components["schemas"]["SettingsState"];
 export type LogList = components["schemas"]["LogList"];
 export type SessionInfo = components["schemas"]["SessionInfo"];
+export type McpTab = components["schemas"]["McpTab"];
+export type McpTokenInfo = components["schemas"]["McpTokenInfo"];
+export type McpTokenRequest = components["schemas"]["McpTokenRequest"];
+export type McpIssuedToken = components["schemas"]["McpIssuedToken"];
+export type McpCall = components["schemas"]["McpCall"];
+export type McpCalls = components["schemas"]["McpCalls"];
 
 let currentCsrfToken: string | null = null;
 

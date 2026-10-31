@@ -445,6 +445,86 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/mcp": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Mcp Tab
+         * @description The endpoint, every token (never the token itself) and the projects a token can be limited to.
+         */
+        get: operations["getMcpTab"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/mcp/calls": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Mcp Calls
+         * @description The recent MCP tool calls, newest first, optionally of one token.
+         */
+        get: operations["listMcpCalls"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/mcp/tokens": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create Mcp Token
+         * @description Issue a token; the token and the ready-to-paste client configuration are shown once.
+         */
+        post: operations["createMcpToken"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/mcp/tokens/{token_id}/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Revoke Mcp Token
+         * @description Revoke a token (idempotent); the next MCP request with it gets 401.
+         */
+        post: operations["revokeMcpToken"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/oauth/complete": {
         parameters: {
             query?: never;
@@ -717,26 +797,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/setup/agent-token": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Create Agent Token
-         * @description A read token for all projects and the ready-to-paste client configuration, shown once.
-         */
-        post: operations["createSetupAgentToken"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/setup/complete": {
         parameters: {
             query?: never;
@@ -937,34 +997,6 @@ export interface components {
             state_revision: string | null;
             /** Version */
             version: string;
-        };
-        /**
-         * AgentToken
-         * @description Shown once: only the token's hash is stored.
-         */
-        AgentToken: {
-            /** Endpoint */
-            endpoint: string;
-            /** Name */
-            name: string;
-            /** Public Url */
-            public_url: string | null;
-            /** Snippets */
-            snippets: {
-                [key: string]: string;
-            };
-            /** Token */
-            token: string;
-            /** Token Id */
-            token_id: string;
-        };
-        /** AgentTokenRequest */
-        AgentTokenRequest: {
-            /**
-             * Name
-             * @default setup wizard
-             */
-            name: string;
         };
         /** AppCreate */
         AppCreate: {
@@ -1466,6 +1498,109 @@ export interface components {
             generated: boolean;
             /** Key Id */
             key_id: string;
+        };
+        /** McpCall */
+        McpCall: {
+            /** Arguments */
+            arguments: string;
+            /** Call Id */
+            call_id: number;
+            /** Called At */
+            called_at: string;
+            /** Duration Ms */
+            duration_ms: number;
+            /** Error */
+            error: string | null;
+            /** Row Count */
+            row_count: number | null;
+            /** Token Id */
+            token_id: string | null;
+            /** Token Name */
+            token_name: string | null;
+            /** Tool */
+            tool: string;
+        };
+        /** McpCalls */
+        McpCalls: {
+            /** Calls */
+            calls: components["schemas"]["McpCall"][];
+            /** Limit */
+            limit: number;
+        };
+        /**
+         * McpIssuedToken
+         * @description Shown once: only the token's hash is stored.
+         */
+        McpIssuedToken: {
+            /** Endpoint */
+            endpoint: string;
+            info: components["schemas"]["McpTokenInfo"];
+            /** Public Url */
+            public_url: string | null;
+            /** Snippets */
+            snippets: {
+                [key: string]: string;
+            };
+            /** Token */
+            token: string;
+        };
+        /** McpProjectChoice */
+        McpProjectChoice: {
+            /** Name */
+            name: string;
+            /** Project Id */
+            project_id: string;
+        };
+        /** McpTab */
+        McpTab: {
+            /** Endpoint */
+            endpoint: string;
+            /** Projects */
+            projects: components["schemas"]["McpProjectChoice"][];
+            /** Public Url */
+            public_url: string | null;
+            /** Tokens */
+            tokens: components["schemas"]["McpTokenInfo"][];
+        };
+        /**
+         * McpTokenInfo
+         * @description A token as the panel lists it: never the token, never its hash.
+         */
+        McpTokenInfo: {
+            /** Active */
+            active: boolean;
+            /** Created At */
+            created_at: string;
+            /** Name */
+            name: string;
+            /** Projects */
+            projects: string[] | null;
+            /** Revoked At */
+            revoked_at: string | null;
+            /** Scopes */
+            scopes: ("read" | "propose")[];
+            /** Tables */
+            tables: string[] | null;
+            /** Token Id */
+            token_id: string;
+            /** User Level Tables */
+            user_level_tables: boolean;
+        };
+        /** McpTokenRequest */
+        McpTokenRequest: {
+            /** Name */
+            name: string;
+            /** Projects */
+            projects?: string[] | null;
+            /** Scopes */
+            scopes?: ("read" | "propose")[];
+            /** Tables */
+            tables?: string[] | null;
+            /**
+             * User Level Tables
+             * @default true
+             */
+            user_level_tables: boolean;
         };
         /** ModeChoice */
         ModeChoice: {
@@ -2564,6 +2699,122 @@ export interface operations {
             };
         };
     };
+    getMcpTab: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpTab"];
+                };
+            };
+        };
+    };
+    listMcpCalls: {
+        parameters: {
+            query?: {
+                limit?: number;
+                token_id?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpCalls"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    createMcpToken: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["McpTokenRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpIssuedToken"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    revokeMcpToken: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                token_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpTab"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     completeOAuthSignIn: {
         parameters: {
             query?: never;
@@ -3053,39 +3304,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SetupState"];
-                };
-            };
-        };
-    };
-    createSetupAgentToken: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["AgentTokenRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AgentToken"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

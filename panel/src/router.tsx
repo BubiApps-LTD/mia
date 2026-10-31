@@ -11,6 +11,7 @@ import {
   ConnectionRoute,
   ConnectionsRoute,
   DataRoute,
+  McpRoute,
   OAuthCallbackRoute,
   SettingsRoute,
   UnassignedRoute,
@@ -87,6 +88,13 @@ const settingsRoute = createRoute({
   component: SettingsRoute,
 });
 
+// The MCP tab lives at /agents: /mcp itself is the MCP endpoint and never reaches the SPA (ADR-0027).
+const mcpRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/agents",
+  component: McpRoute,
+});
+
 const oauthCallbackRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/oauth/callback",
@@ -103,6 +111,7 @@ const routeTree = rootRoute.addChildren([
   unassignedRoute,
   dataRoute,
   settingsRoute,
+  mcpRoute,
   oauthCallbackRoute,
 ]);
 

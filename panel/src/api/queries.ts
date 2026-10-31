@@ -14,6 +14,8 @@ import {
   type SourceCard,
   type TableDetail,
   type LogList,
+  type McpCalls,
+  type McpTab,
   type QueryRows,
   type SessionInfo,
   type SettingsState,
@@ -31,6 +33,7 @@ export const UNASSIGNED_QUERY_KEY = ["unassigned"] as const;
 export const DATA_QUERY_KEY = ["data"] as const;
 export const SETTINGS_QUERY_KEY = ["settings"] as const;
 export const SESSIONS_QUERY_KEY = ["auth-sessions"] as const;
+export const MCP_QUERY_KEY = ["mcp"] as const;
 
 export function connectionQueryKey(connectionId: string) {
   return ["connections", connectionId] as const;
@@ -263,6 +266,36 @@ export function useSessions() {
       const { data, error } = await client.GET("/api/auth/sessions");
       if (data === undefined)
         throw new Error(errorMessage(error, "The sessions are not available."));
+      return data;
+    },
+  });
+}
+
+/** The MCP tab: the endpoint, every token (never the token itself) and the projects a token can be limited to. */
+export function useMcpTab() {
+  const client = useApi();
+  return useQuery({
+    queryKey: MCP_QUERY_KEY,
+    queryFn: async (): Promise<McpTab> => {
+      const { data, error } = await client.GET("/api/mcp");
+      if (data === undefined) throw new Error(errorMessage(error, "The MCP tab is not available."));
+      return data;
+    },
+  });
+}
+
+/** The recent MCP tool calls, newest first; `tokenId` narrows them to one token. */
+export function useMcpCalls(tokenId: string) {
+  const client = useApi();
+  return useQuery({
+    queryKey: [...MCP_QUERY_KEY, "calls", tokenId] as const,
+    placeholderData: (previous) => previous, // keep the table while another token's calls load
+    queryFn: async (): Promise<McpCalls> => {
+      const { data, error } = await client.GET("/api/mcp/calls", {
+        params: { query: tokenId === "" ? {} : { token_id: tokenId } },
+      });
+      if (data === undefined)
+        throw new Error(errorMessage(error, "The recent calls are not available."));
       return data;
     },
   });

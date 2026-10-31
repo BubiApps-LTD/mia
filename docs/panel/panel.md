@@ -48,12 +48,12 @@ S-06, P2.02; code in `backend/mia/panel_api/auth.py` (routes, guard) and `securi
 | `POST /api/setup/master-key` | 3 | The generated key file (`mia_master_key`, 32 raw bytes), once; 410 afterwards or for a key the owner supplied ([secrets](../security/secrets.md)) |
 | `POST /api/setup/mode` | 4 | `demo` loads the demo set on a background thread of the writer process (`mia demo` + `mia rebuild-warehouse` + publish, T-01; idempotent, a failure is shown and can be retried); `connect` goes to step 5. The other mode is refused once demo data or a project exists |
 | `POST /api/setup/project` | 5 | Connect mode: the first project's name and aliases; its apps then go through `POST /api/projects/{id}/apps` ([Projects](#projects)) |
-| `POST /api/setup/agent-token` | 8 | A `read` token for all projects with the client snippets, shown once (`no-store`) |
-| `POST /api/setup/complete` | 9 | Needs the demo data loaded or the first project; afterwards the mode, project and token routes answer 409 |
+| `POST /api/mcp/tokens` | 8 | The [MCP tab](#mcp-tab)'s token form (default name "setup wizard", `read`, all projects): the token and client snippets shown once (`no-store`) |
+| `POST /api/setup/complete` | 9 | Needs the demo data loaded or the first project; afterwards the mode and project routes answer 409 (tokens are made on the MCP tab) |
 
 **Wizard E2E (P2.11).** `panel/e2e/wizard.spec.ts` drives the wizard in demo mode with Playwright against a real MIA: welcome → password (TOTP skipped) → master key (a generated key is downloaded once and is 32 bytes; a supplied key has nothing to download) → demo load → steps 5-7 marked skipped → agent token and snippets → finish → done → "Open the panel" lands on the three demo projects, and a reload of `/setup` resumes at step 9. axe runs on every step in a real browser (colour contrast included); a critical or serious finding fails the run. Locally `pnpm e2e` starts the backend on a fresh data folder (`panel/scripts/e2e-server.sh`); `verify:smoke` runs it against the smoke container (`MIA_E2E_BASE_URL`, `--project wizard`). Finishing the wizard refreshes the cached auth status and setup state, so "Open the panel" does not send the owner back to step 1.
 
-In demo mode steps 5-7 are skipped (marked in the progress list): the demo world brings its projects, connections and bindings. Step 5 creates the name and aliases, then shows the same apps editor as the project's Apps tab (P2.04; a reload resumes at step 6, apps stay editable on the Apps tab); step 6 shows the [source cards](#source-cards) of the first project in category order (a category without a shipped connector says so) and, until its task lands, step 7 is a skip (GitHub: P8.01); step 8's token flow moves to the MCP tab's endpoints with P2.12.
+In demo mode steps 5-7 are skipped (marked in the progress list): the demo world brings its projects, connections and bindings. Step 5 creates the name and aliases, then shows the same apps editor as the project's Apps tab (P2.04; a reload resumes at step 6, apps stay editable on the Apps tab); step 6 shows the [source cards](#source-cards) of the first project in category order (a category without a shipped connector says so) and, until its task lands, step 7 is a skip (GitHub: P8.01); step 8 uses the MCP tab's token form and route (P2.12; `POST /api/setup/agent-token` is gone).
 
 ## Projects
 
@@ -153,6 +153,21 @@ P2.09; code in `backend/mia/panel_api/settings.py`, `logs.py` and `panel/src/set
 - **Logs:** `LogBuffer` is a handler on the root logger for the app's lifetime that keeps the newest 1,000 records in memory (no log file, no extra service, U-06). Records are already scrubbed by the process-wide redaction and the buffer redacts once more (S-01); a message is cut at 4,000 characters; the page renders it as plain text (S-08).
 - All values are JSON in `state.sqlite` → `settings`; the body fields are strict (no `"7"` for a number, no `1` for a boolean).
 
+## MCP tab
+
+P2.12; code in `backend/mia/panel_api/agents.py` and `panel/src/mcp/`; every route behind `require_session`. The SPA route is `/agents` (`/mcp` is the MCP endpoint itself, ADR-0027), linked from the Projects page as "MCP". The services are `mia.mcp.tokens.TokenStore` and `mia.mcp.audit.AuditLog` ([server](../mcp/server.md#authentication)).
+
+| Endpoint | Behaviour |
+|---|---|
+| `GET /api/mcp` | The MCP endpoint (`<public URL>/mcp` or the loopback URL), every token (ID, name, scopes, projects or all, table allowlist, user-level tables switch, created/revoked, active) and the projects a token can be limited to; never a token or its hash (U-08) |
+| `POST /api/mcp/tokens` | `name` (1-80), `scopes` (non-empty subset of `read`/`propose`, default `read`), `projects` (`null` = all, else a non-empty list of existing projects), optional `tables` and `user_level_tables`; 201 with the token, the endpoint and the client snippets **once** (`no-store`); a refused request is a 422 that names the problem |
+| `POST /api/mcp/tokens/{token_id}/revoke` | Revokes (idempotent, 404 unknown) and answers the tab; the next `/mcp` request with the token gets 401 |
+| `GET /api/mcp/calls` | `limit` (1-500, default 50) and optional `token_id`: the audited tool calls newest first with the token's name, arguments summary, duration, rows and error |
+
+- **One flow:** the create form (name, scopes, all or selected projects) and the shown-once view (token, endpoint, Claude Code, Cursor, Codex and Gemini CLI snippets with copy buttons) are shared by the tab and wizard step 8 (`panel/src/mcp/token-flow.tsx`). "Done, hide the token" drops it from the page; it cannot be shown again.
+- **Recent calls:** a table filtered by token, with refresh. Arguments and errors are what the agent sent and saw; they are rendered as plain text, never markup (S-08).
+- Acceptance: `backend/tests/unit/test_mcp_tab_api.py` (session and CSRF, shown-once token and `no-store`, list without token or hash, selected projects and all projects, refused bodies, revoke → `/mcp` 401, recent calls order, filter and bounds) and `panel/src/mcp/mcp.test.tsx` (list, create with validation, revoke, calls filter, axe).
+
 ## Theme, accessibility and budget
 
 P2.10; code in `panel/src/theme/` and `panel/src/index.css`.
@@ -161,7 +176,7 @@ P2.10; code in `panel/src/theme/` and `panel/src/index.css`.
 - **Contrast:** the theme test converts every token to sRGB and holds both themes to WCAG 2.2 AA: text pairs (foreground and muted-foreground on background and muted, primary-foreground on primary, destructive on background and muted) at 4.5:1, control boundaries (`input`), the focus ring and primary at 3:1.
 - **Theme choice:** a Theme selector (System, Light, Dark) sits in the panel header. System follows `prefers-color-scheme` live; a pick is stored in this browser only (`localStorage` key `mia.theme`, nothing goes to the server) and applied to `<html data-theme>` before the first paint. Tailwind's `dark:` variant follows the chosen theme.
 - **Keyboard:** the first tab stop is a "Skip to main content" link to `<main id="main">`; every shared control (button, input, select, textarea) shows a `focus-visible` ring; forms use native elements and the project tabs use the ARIA tab roles.
-- **axe audit:** `axe-core` runs in the panel unit tests (WCAG 2.0/2.1/2.2 A and AA plus best practices) on the shell, every setup wizard step of the demo run, Projects (list and each project tab), Connections (list and a connection), source cards, Unassigned, Data (with a table open) and Settings. A critical or serious finding fails the test. jsdom cannot paint, so `color-contrast` is covered by the token contrast test instead.
+- **axe audit:** `axe-core` runs in the panel unit tests (WCAG 2.0/2.1/2.2 A and AA plus best practices) on the shell, every setup wizard step of the demo run, Projects (list and each project tab), Connections (list and a connection), source cards, Unassigned, Data (with a table open), Settings and MCP (with a token shown). A critical or serious finding fails the test. jsdom cannot paint, so `color-contrast` is covered by the token contrast test instead.
 - **Budget:** `pnpm budget` builds the panel and gzips every JavaScript file of `dist/`; together they stay under 300 KB (first measurement 135.7 KB). It runs in `verify:task` and `verify:batch` with the other panel steps.
 
 ## Information architecture

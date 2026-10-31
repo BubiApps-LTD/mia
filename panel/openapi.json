@@ -66,70 +66,6 @@
         "title": "AboutInfo",
         "type": "object"
       },
-      "AgentToken": {
-        "additionalProperties": false,
-        "description": "Shown once: only the token's hash is stored.",
-        "properties": {
-          "endpoint": {
-            "title": "Endpoint",
-            "type": "string"
-          },
-          "name": {
-            "title": "Name",
-            "type": "string"
-          },
-          "public_url": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Public Url"
-          },
-          "snippets": {
-            "additionalProperties": {
-              "type": "string"
-            },
-            "title": "Snippets",
-            "type": "object"
-          },
-          "token": {
-            "title": "Token",
-            "type": "string"
-          },
-          "token_id": {
-            "title": "Token Id",
-            "type": "string"
-          }
-        },
-        "required": [
-          "token_id",
-          "name",
-          "token",
-          "endpoint",
-          "public_url",
-          "snippets"
-        ],
-        "title": "AgentToken",
-        "type": "object"
-      },
-      "AgentTokenRequest": {
-        "additionalProperties": false,
-        "properties": {
-          "name": {
-            "default": "setup wizard",
-            "maxLength": 100,
-            "minLength": 1,
-            "title": "Name",
-            "type": "string"
-          }
-        },
-        "title": "AgentTokenRequest",
-        "type": "object"
-      },
       "AppCreate": {
         "additionalProperties": false,
         "properties": {
@@ -1742,6 +1678,368 @@
           "downloaded_at"
         ],
         "title": "MasterKeyState",
+        "type": "object"
+      },
+      "McpCall": {
+        "additionalProperties": false,
+        "properties": {
+          "arguments": {
+            "title": "Arguments",
+            "type": "string"
+          },
+          "call_id": {
+            "title": "Call Id",
+            "type": "integer"
+          },
+          "called_at": {
+            "title": "Called At",
+            "type": "string"
+          },
+          "duration_ms": {
+            "title": "Duration Ms",
+            "type": "integer"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "row_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Row Count"
+          },
+          "token_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token Id"
+          },
+          "token_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token Name"
+          },
+          "tool": {
+            "title": "Tool",
+            "type": "string"
+          }
+        },
+        "required": [
+          "call_id",
+          "called_at",
+          "token_id",
+          "token_name",
+          "tool",
+          "arguments",
+          "duration_ms",
+          "row_count",
+          "error"
+        ],
+        "title": "McpCall",
+        "type": "object"
+      },
+      "McpCalls": {
+        "additionalProperties": false,
+        "properties": {
+          "calls": {
+            "items": {
+              "$ref": "#/components/schemas/McpCall"
+            },
+            "title": "Calls",
+            "type": "array"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "calls",
+          "limit"
+        ],
+        "title": "McpCalls",
+        "type": "object"
+      },
+      "McpIssuedToken": {
+        "additionalProperties": false,
+        "description": "Shown once: only the token's hash is stored.",
+        "properties": {
+          "endpoint": {
+            "title": "Endpoint",
+            "type": "string"
+          },
+          "info": {
+            "$ref": "#/components/schemas/McpTokenInfo"
+          },
+          "public_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Public Url"
+          },
+          "snippets": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Snippets",
+            "type": "object"
+          },
+          "token": {
+            "title": "Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "info",
+          "token",
+          "endpoint",
+          "public_url",
+          "snippets"
+        ],
+        "title": "McpIssuedToken",
+        "type": "object"
+      },
+      "McpProjectChoice": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "project_id": {
+            "title": "Project Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project_id",
+          "name"
+        ],
+        "title": "McpProjectChoice",
+        "type": "object"
+      },
+      "McpTab": {
+        "additionalProperties": false,
+        "properties": {
+          "endpoint": {
+            "title": "Endpoint",
+            "type": "string"
+          },
+          "projects": {
+            "items": {
+              "$ref": "#/components/schemas/McpProjectChoice"
+            },
+            "title": "Projects",
+            "type": "array"
+          },
+          "public_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Public Url"
+          },
+          "tokens": {
+            "items": {
+              "$ref": "#/components/schemas/McpTokenInfo"
+            },
+            "title": "Tokens",
+            "type": "array"
+          }
+        },
+        "required": [
+          "endpoint",
+          "public_url",
+          "tokens",
+          "projects"
+        ],
+        "title": "McpTab",
+        "type": "object"
+      },
+      "McpTokenInfo": {
+        "additionalProperties": false,
+        "description": "A token as the panel lists it: never the token, never its hash.",
+        "properties": {
+          "active": {
+            "title": "Active",
+            "type": "boolean"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "projects": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Projects"
+          },
+          "revoked_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revoked At"
+          },
+          "scopes": {
+            "items": {
+              "enum": [
+                "read",
+                "propose"
+              ],
+              "type": "string"
+            },
+            "title": "Scopes",
+            "type": "array"
+          },
+          "tables": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tables"
+          },
+          "token_id": {
+            "title": "Token Id",
+            "type": "string"
+          },
+          "user_level_tables": {
+            "title": "User Level Tables",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "token_id",
+          "name",
+          "scopes",
+          "projects",
+          "tables",
+          "user_level_tables",
+          "created_at",
+          "revoked_at",
+          "active"
+        ],
+        "title": "McpTokenInfo",
+        "type": "object"
+      },
+      "McpTokenRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "projects": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 500,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Projects"
+          },
+          "scopes": {
+            "items": {
+              "enum": [
+                "read",
+                "propose"
+              ],
+              "type": "string"
+            },
+            "maxItems": 2,
+            "minItems": 1,
+            "title": "Scopes",
+            "type": "array"
+          },
+          "tables": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 500,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tables"
+          },
+          "user_level_tables": {
+            "default": true,
+            "title": "User Level Tables",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "McpTokenRequest",
         "type": "object"
       },
       "ModeChoice": {
@@ -4173,6 +4471,180 @@
         ]
       }
     },
+    "/api/mcp": {
+      "get": {
+        "description": "The endpoint, every token (never the token itself) and the projects a token can be limited to.",
+        "operationId": "getMcpTab",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpTab"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Mcp Tab",
+        "tags": [
+          "panel",
+          "mcp"
+        ]
+      }
+    },
+    "/api/mcp/calls": {
+      "get": {
+        "description": "The recent MCP tool calls, newest first, optionally of one token.",
+        "operationId": "listMcpCalls",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "token_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Token Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpCalls"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Mcp Calls",
+        "tags": [
+          "panel",
+          "mcp"
+        ]
+      }
+    },
+    "/api/mcp/tokens": {
+      "post": {
+        "description": "Issue a token; the token and the ready-to-paste client configuration are shown once.",
+        "operationId": "createMcpToken",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/McpTokenRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpIssuedToken"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Mcp Token",
+        "tags": [
+          "panel",
+          "mcp"
+        ]
+      }
+    },
+    "/api/mcp/tokens/{token_id}/revoke": {
+      "post": {
+        "description": "Revoke a token (idempotent); the next MCP request with it gets 401.",
+        "operationId": "revokeMcpToken",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "token_id",
+            "required": true,
+            "schema": {
+              "title": "Token Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpTab"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Revoke Mcp Token",
+        "tags": [
+          "panel",
+          "mcp"
+        ]
+      }
+    },
     "/api/oauth/complete": {
       "post": {
         "description": "Trade the code of a started sign-in (once) for the refresh token and seal it into the credential.",
@@ -4901,49 +5373,6 @@
           }
         },
         "summary": "Get Setup State",
-        "tags": [
-          "panel",
-          "setup"
-        ]
-      }
-    },
-    "/api/setup/agent-token": {
-      "post": {
-        "description": "A read token for all projects and the ready-to-paste client configuration, shown once.",
-        "operationId": "createSetupAgentToken",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/AgentTokenRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AgentToken"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Create Agent Token",
         "tags": [
           "panel",
           "setup"

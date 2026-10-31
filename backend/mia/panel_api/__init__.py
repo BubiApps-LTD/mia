@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict
 
 from mia import __version__
 from mia.panel_api import (
+    agents,
     auth,
     connections,
     data,
@@ -66,6 +67,8 @@ router.include_router(unassigned.router)
 router.include_router(data.router)
 # P2.09: the Settings page (public URL, backups, retention, security, update check, logs, about).
 router.include_router(settings.router)
+# P2.12: the MCP tab (tokens: create, list, revoke; recent calls); wizard step 8 uses the same routes.
+router.include_router(agents.router)
 
 
 async def validation_error(request: Request, exc: Exception) -> JSONResponse:

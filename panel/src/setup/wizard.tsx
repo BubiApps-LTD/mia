@@ -5,17 +5,24 @@ import { Link } from "@tanstack/react-router";
 import { type SyntheticEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
 
 import {
-  type AgentToken,
+  type McpIssuedToken,
   type SetupState,
   setCsrfToken,
   type TotpEnrollmentInfo,
 } from "@/api/client";
 import { errorMessage, useApi } from "@/api/context";
-import { AUTH_QUERY_KEY, SETUP_QUERY_KEY, useProject } from "@/api/queries";
+import {
+  AUTH_QUERY_KEY,
+  MCP_QUERY_KEY,
+  SETUP_QUERY_KEY,
+  useMcpTab,
+  useProject,
+} from "@/api/queries";
 import { ErrorText, Field } from "@/components/form";
 import { splitList } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { IssuedToken, TokenCreateForm } from "@/mcp/token-flow";
 import { AppsEditor } from "@/projects/apps-editor";
 import { PROJECT_STEPS, STEPS, type StepNumber } from "@/setup/steps";
 import { SourceCards } from "@/sources/source-cards";
@@ -23,12 +30,6 @@ import { SourceCards } from "@/sources/source-cards";
 const PASSWORD_MIN = 12;
 const KEY_FILE_NAME = "mia_master_key";
 const AGENT_QUESTION = "What's connected in MIA and how fresh is the data?";
-const CLIENT_LABELS: Record<string, string> = {
-  claude_code: "Claude Code",
-  cursor: "Cursor",
-  codex: "Codex",
-  gemini_cli: "Gemini CLI",
-};
 
 function Progress({ step, demo }: { step: StepNumber; demo: boolean }) {
   return (
@@ -531,52 +532,12 @@ function GithubStep({ onNext }: { onNext: () => void }) {
 
 // --- 8. connect your agent ------------------------------------------------------------------------------------
 
-function CopyBlock({ label, text }: { label: string; text: string }) {
-  const [copied, setCopied] = useState(false);
-  return (
-    <div className="space-y-1">
-      <div className="flex items-center justify-between gap-2">
-        <h4 className="font-medium">{label}</h4>
-        <Button
-          size="sm"
-          variant="outline"
-          aria-label={`Copy the ${label} configuration`}
-          onClick={() => {
-            void navigator.clipboard.writeText(text).then(() => {
-              setCopied(true);
-            });
-          }}
-        >
-          {copied ? "Copied" : "Copy"}
-        </Button>
-      </div>
-      {/* A long line scrolls sideways: the region is focusable so keyboard users can scroll it too. */}
-      <pre
-        tabIndex={0}
-        role="region"
-        aria-label={`${label} configuration`}
-        className="overflow-x-auto rounded-md bg-muted p-3 text-xs focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-      >
-        {text}
-      </pre>
-    </div>
-  );
-}
-
 function AgentStep({ onSetup, onNext }: { onSetup: (s: SetupState) => void; onNext: () => void }) {
   const client = useApi();
   const queryClient = useQueryClient();
-  const [token, setToken] = useState<AgentToken | null>(null);
+  const tab = useMcpTab();
+  const [token, setToken] = useState<McpIssuedToken | null>(null);
   const [error, setError] = useState<string | null>(null);
-
-  async function create() {
-    setError(null);
-    const { data, error: failure } = await client.POST("/api/setup/agent-token", {
-      body: { name: "setup wizard" },
-    });
-    if (data === undefined) setError(errorMessage(failure, "The token could not be created."));
-    else setToken(data);
-  }
 
   async function finish() {
     setError(null);
@@ -593,31 +554,33 @@ function AgentStep({ onSetup, onNext }: { onSetup: (s: SetupState) => void; onNe
     onNext();
   }
 
+  const publicUrl = token?.public_url ?? tab.data?.public_url ?? null;
   return (
     <>
-      <p>Create a read token for your agent and paste the configuration into your client.</p>
-      {token === null ? (
-        <Button onClick={() => void create()}>Create a token</Button>
-      ) : (
-        <div className="space-y-4">
-          <p role="note" className="rounded-md border border-border p-3 font-medium">
-            The token is shown only now; MIA keeps only its hash.
-          </p>
-          <p>
-            Endpoint: <code>{token.endpoint}</code>
-          </p>
-          {Object.entries(token.snippets).map(([clientId, snippet]) => (
-            <CopyBlock key={clientId} label={CLIENT_LABELS[clientId] ?? clientId} text={snippet} />
-          ))}
-        </div>
+      <p>
+        Create a token for your agent and paste the configuration into your client. The MCP tab
+        manages tokens later (create more, revoke, recent calls).
+      </p>
+      {tab.isError ? <ErrorText>{tab.error.message}</ErrorText> : null}
+      {token !== null ? (
+        <IssuedToken issued={token} />
+      ) : tab.data === undefined ? null : (
+        <TokenCreateForm
+          projects={tab.data.projects}
+          defaultName="setup wizard"
+          onCreated={(issued) => {
+            setToken(issued);
+            void queryClient.invalidateQueries({ queryKey: MCP_QUERY_KEY });
+          }}
+        />
       )}
       <section aria-labelledby="remote-agents" className="space-y-1">
         <h3 id="remote-agents" className="text-lg font-semibold">
           claude.ai and ChatGPT
         </h3>
         <p>
-          {token?.public_url
-            ? `Remote clients reach MIA at ${token.public_url}.`
+          {publicUrl
+            ? `Remote clients reach MIA at ${publicUrl}.`
             : "Remote clients need a public HTTPS address: set the public URL in Settings."}{" "}
           Then add MIA as a custom connector in claude.ai or ChatGPT with the endpoint above and
           sign in with OAuth.
