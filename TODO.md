@@ -118,7 +118,7 @@ infra/scripts/gate verify:smoke
 - [x] ⛓P3.09 **P3.11 — isolation:test and scn_project_isolation (query side).** Two projects sharing one account connection; escape attempts, cross-token `query_id`, leaks in samples/meta/resources/errors, restricted token asking for portfolio. Kritik yol.
 - [x] ⛓P3.02 **P3.12 — MCP audit.** `mcp_calls` table (no secrets) and the recent-calls view in the panel MCP tab.
 - [x] ⛓P3.02 **P3.13 — mia mcp-stdio.** Local stdio bridge to the HTTP endpoint with the same bearer token, then a `.mcpb` package for Claude Desktop.
-- [ ] ⛓P3.07 **P3.14 — scn_install_demo (J-01).** Clean machine, demo mode → first MCP answer in < 5 min; `verify:smoke` calls every read tool.
+- [x] ⛓P3.07 **P3.14 — scn_install_demo (J-01).** Clean machine, demo mode → first MCP answer in < 5 min; `verify:smoke` calls every read tool.
 - [ ] ⛓P3.07 **P3.15 — perf:bench.** Benchmarks for the [performance targets](docs/operations/performance.md) on synthetic data (20 apps × 2 years): `sql_query` p95, boot time, idle memory, lake file count and open time.
 - [ ] ⛓P3.13 **P3.16 — Real client check (K4).** Connect Claude Code, Cursor and Codex CLI to a local demo install; add an MV row with screenshots.
 

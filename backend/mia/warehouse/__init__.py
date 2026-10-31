@@ -22,7 +22,7 @@ from mia.warehouse.catalog import (
     publish_catalog,
     undocumented,
 )
-from mia.warehouse.generations import GenerationPublisher
+from mia.warehouse.generations import GenerationPublisher, publish_warehouse
 from mia.warehouse.graph import GraphError, Model, ModelGraph, build_graph, load_models, parse_model
 from mia.warehouse.integrity import Inspection, WarehouseState, inspect_warehouse
 from mia.warehouse.lakemeta import publish_lake_meta
@@ -54,6 +54,7 @@ __all__ = [
     "publish_catalog",
     "publish_lake_meta",
     "publish_projects",
+    "publish_warehouse",
     "rebuild_warehouse",
     "undocumented",
 ]

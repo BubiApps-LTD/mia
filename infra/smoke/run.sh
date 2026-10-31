@@ -4,8 +4,9 @@
 # name, wait for health, run the checks, and always remove the stack with `docker compose down -v`.
 # Steps so far: build + start (deploy/compose.yaml + infra/smoke/compose.smoke.yaml) → container health →
 # GET /healthz on the published loopback port → S-07 runtime check inside the container → `mia init` and
-# `mia doctor` through `docker exec` (P1.14) → `mia demo` + `mia rebuild-warehouse` with no waiting model (P1.13).
-# Later phases add the MCP read tools and the proposal → approve → execute → read-back flow.
+# `mia doctor` through `docker exec` (P1.14) → `mia demo` + `mia rebuild-warehouse` with no waiting model (P1.13)
+# → `mia mcp-token create` and every MCP read tool called on the demo data (infra/smoke/mcp_read_tools.py, P3.14).
+# Later phases add the proposal → approve → execute → read-back flow.
 # Exit: 0 PASS · 1 FAIL · 3 NOT RUN (no docker daemon). No paid calls, no real accounts, nothing published.
 set -uo pipefail
 cd "$(dirname "$0")/../.."
@@ -78,5 +79,13 @@ ok "docker exec mia mia demo ($(printf '%s\n' "$out" | grep -m1 '^pulls written'
 out=$(dc exec -T mia mia rebuild-warehouse 2>&1) || fail "docker exec mia mia rebuild-warehouse: ${out:-failed}"
 printf '%s\n' "$out" | grep -q 'waiting' && fail "demo data left models waiting: $out"
 ok "docker exec mia mia rebuild-warehouse ($(printf '%s\n' "$out" | grep -m1 '^models built'))"
+# J-01 (P3.14): issue an MCP token as the owner would, then call every read tool with an MCP client.
+out=$(dc exec -T mia mia mcp-token create --name smoke 2>&1) || fail "docker exec mia mia mcp-token create: ${out:-failed}"
+token=$(printf '%s\n' "$out" | awk 'found { print; exit } /^token \(shown once/ { found = 1 }')
+[ -n "$token" ] || fail "mia mcp-token create printed no token"
+ok "docker exec mia mia mcp-token create"
+out=$(dc exec -T -e MIA_SMOKE_TOKEN="$token" mia python - <infra/smoke/mcp_read_tools.py 2>&1) \
+  || fail "${out:-MCP read tool check failed}"
+ok "$out"
 
 echo "verify:smoke PASS"

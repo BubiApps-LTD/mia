@@ -1,11 +1,11 @@
 # Performance and resource targets (NFR)
 
-> Last updated: 2026-10-30 — P0.15 · Source: blueprint §17 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P3.14 · Source: blueprint §17 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 | Target | Value | Measurement |
 |---|---|---|
 | Container start → panel ready | < 10 s (empty), < 30 s (100 GB lake) | `verify:smoke` + perf test |
-| Demo mode → first MCP answer | < 5 min (J-01) | Scenario test |
+| Demo mode → first MCP answer | < 5 min (J-01) | Scenario test `scn_install_demo` (`backend/tests/scenarios/test_scn_install_demo.py`, P3.14) |
 | `sql_query` p95 (core tables, 20 apps, 2 years of ad and revenue data) | < 1.5 s | `perf:bench` (synthetic data) |
 | `sql_query` p95 (deep mode, funnel-shaped query: user × time-ordered, under concurrent ingestion) | The target is set by the SP-12 measurement; initial target < 15 s for 100M events / a 30-day range (4 vCPU / 8 GB) | `perf:bench` + SP-12 |
 | Daily incremental sync (20 apps, all sources) | < 30 min | `perf:bench` |

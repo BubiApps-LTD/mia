@@ -1,12 +1,12 @@
 # Scenario registry and gates
 
-> Last updated: 2026-10-31 — P3.11 · Source: blueprint §19.2, §19.3 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P3.14 · Source: blueprint §19.2, §19.3 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Scenario registry
 
 | Scenario | Journey | Phase where it is a gate |
 |---|---|---|
-| `scn_install_demo` | J-01 | P3 |
+| `scn_install_demo` (`backend/tests/scenarios/test_scn_install_demo.py`: clean data folder → service up → `mia init`, `demo`, `rebuild-warehouse`, `mcp-token create` → every read tool over MCP, first answer < 5 min; `verify:smoke` repeats it in the container) | J-01 | P3 |
 | `scn_connect_source_fixture` (with a fixture server for each connector) | J-02 | P4 |
 | `scn_app_registry_mapping` | J-03 | P2 |
 | `scn_project_isolation` | J-12 | P3 (query), P9 (write) |

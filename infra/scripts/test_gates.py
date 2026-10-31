@@ -223,7 +223,14 @@ case " $* " in
   *" info "*) [ "$FAKE_FAIL" = info ] && exit 1; exit 0 ;;
   *" up "*) [ "$FAKE_FAIL" = up ] && exit 1; exit 0 ;;
   *" port "*) echo "127.0.0.1:$FAKE_PORT"; exit 0 ;;
-  *" exec "*) [ "$FAKE_FAIL" = exec ] && { echo "runtime FAIL: / is writable"; exit 1; }; echo "runtime ok"; exit 0 ;;
+  *" exec "*) [ "$FAKE_FAIL" = exec ] && { echo "runtime FAIL: / is writable"; exit 1; }
+    case " $* " in
+      *" mcp-token "*) [ "$FAKE_FAIL" = token ] && { echo "token id: x"; exit 0; }
+                       printf 'token (shown once, only its hash is stored):\nmia_fake_token\n'; exit 0 ;;
+      *"MIA_SMOKE_TOKEN"*) [ "$FAKE_FAIL" = mcp ] && { echo "read tools FAIL: sql_query"; exit 1; }
+                           echo "read tools ok: 10 tools"; exit 0 ;;
+    esac
+    echo "runtime ok"; exit 0 ;;
 esac
 exit 0
 """
@@ -267,7 +274,11 @@ def test_smoke(root):
         assert all(f'-p {project} ' in c for c in compose), compose
         assert any(' up ' in f' {c} ' for c in compose) and any(' exec ' in f' {c} ' for c in compose), compose
         assert ' down ' in f' {compose[-1]} ' and '-v' in compose[-1].split(), compose
-        for fail in ('up', 'exec'):
+        # J-01 (P3.14): a token is issued and the read tool check gets it.
+        assert any('mcp-token create' in c for c in compose), compose
+        assert any('MIA_SMOKE_TOKEN=mia_fake_token' in c for c in compose), compose
+        assert 'read tools ok' in out, out
+        for fail in ('up', 'exec', 'token', 'mcp'):
             code, out, calls = _smoke(root, fail, port)
             assert code == 1 and 'verify:smoke FAIL' in out, (fail, code, out)
             last = [c for c in calls if c.startswith('compose ')][-1]

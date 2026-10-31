@@ -40,11 +40,13 @@ from mia.mcp.audit import RECENT_DEFAULT, RECENT_MAX, AuditLog
 from mia.mcp.mcpb import build_mcpb
 from mia.mcp.tokens import TokenError, TokenStore, client_snippets, endpoint_url
 from mia.state import MigrationError, SqliteRecordStore, data_dir, open_state, state_path
+from mia.state.generations import GenerationStore
 from mia.state.projects import ProjectModelError, ProjectStore
 from mia.state.settings import public_url
 from mia.vault import MasterKeyError, RecordStore, VaultError, master_key_path
 from mia.vault.rotate import rotate_key
 from mia.warehouse.catalog import CatalogError, catalog_dir, load_catalog
+from mia.warehouse.generations import publish_warehouse
 from mia.warehouse.graph import GraphError, load_models, models_dir
 from mia.warehouse.raw import WarehouseBusyError, lake_files_in_use, rebuild_warehouse
 
@@ -113,16 +115,18 @@ def _rebuild_warehouse(args: argparse.Namespace) -> int:
     try:
         engine = open_state(state_path(folder))
         try:
-            projects = ProjectStore(engine).snapshot()
+            result = rebuild_warehouse(
+                folder / "lake",
+                folder / WAREHOUSE_FILE,
+                load_models(models_dir()),
+                load_catalog(catalog_dir()),
+                ProjectStore(engine).snapshot(),
+            )
+            # The MCP server reads only published generations (T-01): publish the rebuilt warehouse so the
+            # next agent query answers from it (J-01: demo -> rebuild -> first MCP answer).
+            generation = publish_warehouse(result.path, folder, GenerationStore(engine))
         finally:
             engine.dispose()
-        result = rebuild_warehouse(
-            folder / "lake",
-            folder / WAREHOUSE_FILE,
-            load_models(models_dir()),
-            load_catalog(catalog_dir()),
-            projects,
-        )
     except (WarehouseBusyError, GraphError, CatalogError, MigrationError) as exc:
         print(f"mia rebuild-warehouse: {exc}", file=sys.stderr)
         return 1
@@ -132,6 +136,7 @@ def _rebuild_warehouse(args: argparse.Namespace) -> int:
     print(f"models built: {len(report.rebuilt)}")
     if report.waiting:
         print(f"models waiting for their first pull: {', '.join(report.waiting)}")
+    print(f"generation published: {generation.n} (the MCP server answers from it)")
     _release_replaced(folder)
     return 0
 
