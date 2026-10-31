@@ -11,7 +11,7 @@ import {
   type TotpEnrollmentInfo,
 } from "@/api/client";
 import { errorMessage, useApi } from "@/api/context";
-import { SETUP_QUERY_KEY, useProject } from "@/api/queries";
+import { AUTH_QUERY_KEY, SETUP_QUERY_KEY, useProject } from "@/api/queries";
 import { ErrorText, Field } from "@/components/form";
 import { splitList } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -550,13 +550,22 @@ function CopyBlock({ label, text }: { label: string; text: string }) {
           {copied ? "Copied" : "Copy"}
         </Button>
       </div>
-      <pre className="overflow-x-auto rounded-md bg-muted p-3 text-xs">{text}</pre>
+      {/* A long line scrolls sideways: the region is focusable so keyboard users can scroll it too. */}
+      <pre
+        tabIndex={0}
+        role="region"
+        aria-label={`${label} configuration`}
+        className="overflow-x-auto rounded-md bg-muted p-3 text-xs focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+      >
+        {text}
+      </pre>
     </div>
   );
 }
 
 function AgentStep({ onSetup, onNext }: { onSetup: (s: SetupState) => void; onNext: () => void }) {
   const client = useApi();
+  const queryClient = useQueryClient();
   const [token, setToken] = useState<AgentToken | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -577,6 +586,10 @@ function AgentStep({ onSetup, onNext }: { onSetup: (s: SetupState) => void; onNe
       return;
     }
     onSetup(data);
+    // The cached auth status still says "setup required" from the first page load and the cached setup
+    // state says "not completed": refresh both, or "Open the panel" would send the owner back to step 1.
+    queryClient.setQueryData(SETUP_QUERY_KEY, data);
+    await queryClient.invalidateQueries({ queryKey: AUTH_QUERY_KEY });
     onNext();
   }
 

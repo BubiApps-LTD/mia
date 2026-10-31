@@ -235,6 +235,15 @@ esac
 exit 0
 """
 
+# A stand-in for pnpm (the wizard E2E, P2.11): logs the call with the base URL and fails the run when FAKE_FAIL=e2e.
+FAKE_PNPM = """#!/usr/bin/env bash
+echo "pnpm $* base=${MIA_E2E_BASE_URL:-}" >> "$FAKE_LOG"
+case " $* " in
+  *" playwright test "*) [ "$FAKE_FAIL" = e2e ] && { echo "1 failed: wizard"; exit 1; }; echo "1 passed" ;;
+esac
+exit 0
+"""
+
 
 class _Health(http.server.BaseHTTPRequestHandler):
     def do_GET(self):  # noqa: N802
@@ -252,6 +261,8 @@ class _Health(http.server.BaseHTTPRequestHandler):
 def _smoke(root, fail, port):
     write(root, 'bin/docker', FAKE_DOCKER)
     os.chmod(os.path.join(root, 'bin', 'docker'), 0o755)
+    write(root, 'bin/pnpm', FAKE_PNPM)
+    os.chmod(os.path.join(root, 'bin', 'pnpm'), 0o755)
     log = os.path.join(root, f'docker-{fail or "ok"}.log')
     env = dict(os.environ, PATH=os.path.join(root, 'bin') + os.pathsep + os.environ['PATH'],
                FAKE_LOG=log, FAKE_FAIL=fail, FAKE_PORT=str(port), MIA_SMOKE_HEALTH_TIMEOUT='3')
@@ -278,7 +289,11 @@ def test_smoke(root):
         assert any('mcp-token create' in c for c in compose), compose
         assert any('MIA_SMOKE_TOKEN=mia_fake_token' in c for c in compose), compose
         assert 'read tools ok' in out, out
-        for fail in ('up', 'exec', 'token', 'mcp'):
+        # P2.11: Playwright drives the wizard against the container's published port, wizard project only.
+        e2e = [c for c in calls if c.startswith('pnpm ') and ' playwright test ' in f' {c} ']
+        assert e2e == [f'pnpm exec playwright test --project wizard base=http://127.0.0.1:{port}'], calls
+        assert 'setup wizard completed' in out, out
+        for fail in ('up', 'exec', 'e2e', 'token', 'mcp'):
             code, out, calls = _smoke(root, fail, port)
             assert code == 1 and 'verify:smoke FAIL' in out, (fail, code, out)
             last = [c for c in calls if c.startswith('compose ')][-1]

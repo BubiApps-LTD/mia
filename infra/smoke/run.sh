@@ -3,7 +3,8 @@
 # verify:smoke (K2, docs/development/verification.md): start the compose stack under a per-worktree project
 # name, wait for health, run the checks, and always remove the stack with `docker compose down -v`.
 # Steps so far: build + start (deploy/compose.yaml + infra/smoke/compose.smoke.yaml) → container health →
-# GET /healthz on the published loopback port → S-07 runtime check inside the container → `mia init` and
+# GET /healthz on the published loopback port → S-07 runtime check inside the container → the setup wizard
+# end to end in demo mode with Playwright on the host (P2.11) → `mia init` and
 # `mia doctor` through `docker exec` (P1.14) → `mia demo` + `mia rebuild-warehouse` with no waiting model (P1.13)
 # → `mia mcp-token create` and every MCP read tool called on the demo data (infra/smoke/mcp_read_tools.py, P3.14).
 # Later phases add the proposal → approve → execute → read-back flow.
@@ -68,6 +69,18 @@ ok "GET /healthz on $addr"
 
 out=$(dc exec -T mia python - <infra/smoke/runtime_check.py 2>&1) || fail "${out:-runtime check failed}"
 ok "$out (uid 10001, read-only /, writable /data and /tmp, secret mounted, no-new-privileges, no capabilities)"
+
+# P2.11: Playwright drives the setup wizard end to end in demo mode against the container (panel/e2e/wizard.spec.ts),
+# with an axe audit on every step. The browser runs on the host; the container stays as shipped.
+if command -v pnpm >/dev/null 2>&1; then pnpm=(pnpm); else pnpm=(corepack pnpm); fi
+export COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+[ -d panel/node_modules ] || (cd panel && "${pnpm[@]}" install --frozen-lockfile) >"$tmp/pnpm.log" 2>&1 \
+  || { tail -20 "$tmp/pnpm.log" | sed 's/^/    /'; fail "pnpm install for the wizard E2E failed"; }
+(cd panel && "${pnpm[@]}" exec playwright install chromium) >"$tmp/browser.log" 2>&1 \
+  || { tail -20 "$tmp/browser.log" | sed 's/^/    /'; fail "playwright install chromium failed"; }
+(cd panel && MIA_E2E_BASE_URL="http://$addr" "${pnpm[@]}" exec playwright test --project wizard) >"$tmp/e2e.log" 2>&1 \
+  || { tail -60 "$tmp/e2e.log" | sed 's/^/    /'; fail "Playwright: the setup wizard did not complete in demo mode"; }
+ok "Playwright: setup wizard completed end to end in demo mode, no critical or serious axe finding"
 
 out=$(dc exec -T mia mia init 2>&1) || fail "docker exec mia mia init: ${out:-failed}"
 ok "docker exec mia mia init"
