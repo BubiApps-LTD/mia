@@ -78,7 +78,10 @@ def test_small_result_whole_with_provenance_first_and_structured() -> None:
     assert page.text.startswith(provenance().short() + "\n")
     assert page.query_id is None
     assert page.rows_shown == 3
-    table = page.text.splitlines()[1:5]
+    lines = page.text.splitlines()
+    assert lines[1].startswith("untrusted data (source text")  # S-08: right after the provenance line
+    assert lines[1].endswith("columns campaign_id, name")
+    table = lines[2:6]
     parsed = list(csv.reader(io.StringIO("\n".join(table))))
     assert parsed[0] == ["campaign_id", "name", "spend", "day"]
     assert parsed[3][:3] == ["c2", "name-2", "12.345678901"]
@@ -87,8 +90,10 @@ def test_small_result_whole_with_provenance_first_and_structured() -> None:
     assert s["rows"][0] == ["c0", "name-0", "12.345678901", "2026-10-01T00:00:00+00:00"]  # type: ignore[index]
     assert s["complete"] is True
     assert s["query_id"] is None
+    assert s["untrusted"]["columns"] == ["campaign_id", "name"]  # type: ignore[index]
     assert s["provenance"]["tables"][0]["table"] == "core.ad_campaigns"  # type: ignore[index]
-    assert '"c0"' not in page.text  # the JSON is not repeated as text
+    assert '["c0"' not in page.text  # the JSON is not repeated as text
+    assert lines[3].startswith('"c0","name-0",12.345678901,')  # text quoted, numbers bare (S-08)
 
 
 @pytest.mark.parametrize(

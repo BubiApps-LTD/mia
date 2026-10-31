@@ -114,7 +114,7 @@ infra/scripts/gate verify:smoke
 - [x] ⛓P3.06 **P3.07 — Read tools.** `mia_overview`, `projects_list`, `project_resolve` (fuzzy, returns candidates when ambiguous), `project_overview`, `catalog_list`, `catalog_describe`, `sql_query`, `sql_page`, `sync_status`, `entity_history` with schemas and annotations. Kritik yol.
 - [x] ⛓P3.07 **P3.08 — Resources and prompts.** `mia://catalog`, `mia://caveats`, `mia://projects/{project_id}`; the six method prompts of [instructions](docs/mcp/instructions.md) passing `instructions:lint` (D-11). Kritik yol.
 - [x] ⛓P3.07 **P3.09 — Exposure policy (S-10).** `pii_class`/`mcp_exposure` applied by the compiler (consistent hash, hide), per-token table allowlist, "disable user-level tables" switch. Kritik yol.
-- [ ] ⛓P3.07 **P3.10 — Untrusted data and conformance (S-08).** Free text from sources and repos marked as untrusted data; `mcp:conformance` (deterministic list, valid schemas, annotations, 401, provenance, injection set). Kritik yol.
+- [x] ⛓P3.07 **P3.10 — Untrusted data and conformance (S-08).** Free text from sources and repos marked as untrusted data; `mcp:conformance` (deterministic list, valid schemas, annotations, 401, provenance, injection set). Kritik yol.
 - [ ] ⛓P3.09 **P3.11 — isolation:test and scn_project_isolation (query side).** Two projects sharing one account connection; escape attempts, cross-token `query_id`, leaks in samples/meta/resources/errors, restricted token asking for portfolio. Kritik yol.
 - [ ] ⛓P3.02 **P3.12 — MCP audit.** `mcp_calls` table (no secrets) and the recent-calls view in the panel MCP tab.
 - [ ] ⛓P3.02 **P3.13 — mia mcp-stdio.** Local stdio bridge to the HTTP endpoint with the same bearer token, then a `.mcpb` package for Claude Desktop.

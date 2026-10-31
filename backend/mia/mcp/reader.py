@@ -47,6 +47,7 @@ from mia.mcp.sandbox.exposure import HIDE, Exposure, Policy
 from mia.mcp.sandbox.precheck import DIALECT, SCHEMAS, SandboxRejected, precheck
 from mia.mcp.sandbox.runner import QuerySandbox, Worker
 from mia.mcp.tokens import MiaAccessToken
+from mia.mcp.untrusted import escape, field_mark
 from mia.state.generations import Generation, GenerationStore
 from mia.state.projects import ProjectSnapshot, ProjectStore
 from mia.state.schema import gaps, jobs, stream_schedule
@@ -697,6 +698,7 @@ class ReadService:
                 }
         return {
             "provenance": (build_provenance([name], lookup).short()),
+            "untrusted": field_mark(["sample.rows"] if samples is not None else []),
             "table": name,
             "description": d.description if d else None,
             "grain": d.grain if d else None,
@@ -857,6 +859,7 @@ class ReadService:
             entry.update(info)
         return {
             "provenance": self._state_provenance(generation),
+            "untrusted": field_mark(["streams[].last_error"]),
             "scope": PORTFOLIO if scope.portfolio else scope.project,
             "streams": [streams[k] for k in sorted(streams)],
         }
@@ -894,7 +897,7 @@ class ReadService:
                 e["jobs"][key] = e["jobs"].get(key, 0) + 1
                 if r.status == "failed":
                     failed += 1
-                    e["last_error"] = r.error
+                    e["last_error"] = None if r.error is None else escape(str(r.error))
             for r in conn.execute(select(gaps).order_by(gaps.c.source_date)).all():
                 if not visible(r.source_id):
                     continue

@@ -33,6 +33,7 @@ from uuid import UUID
 from mia.mcp.provenance import Provenance
 from mia.mcp.sandbox.compiler import Scope
 from mia.mcp.tokens import MiaAccessToken
+from mia.mcp.untrusted import escape, marker_line, page_mark, text_columns
 
 DEFAULT_BUDGET: Final = 8_000
 MAX_BUDGET: Final = 20_000
@@ -120,6 +121,15 @@ def _plain(value: object) -> str:
     return str(value)
 
 
+def _text(value: object) -> object:
+    """A cell of the text form (S-08): a number stays bare; anything else becomes one visible, quoted line
+    (``mia.mcp.untrusted.escape``), cut at 200 chars. Every text cell is quoted, so no row line can start
+    with source text that poses as MIA output (a ``provenance:`` or marker line, a heading)."""
+    if isinstance(value, int | float | Decimal) and not isinstance(value, bool):
+        return value
+    return _cut(escape(_plain(value)))
+
+
 def _json_cell(value: object) -> object:
     """JSON-safe cell: money stays exact (``Decimal`` as string, V-04), long values are cut."""
     if value is None or isinstance(value, bool | int):
@@ -137,7 +147,7 @@ def _json_cell(value: object) -> object:
 
 def _line(values: Sequence[object]) -> str:
     buf = io.StringIO()
-    csv.writer(buf, lineterminator="\n").writerow([_cut(_plain(v)) for v in values])
+    csv.writer(buf, lineterminator="\n", quoting=csv.QUOTE_NONNUMERIC).writerow([_text(v) for v in values])
     return buf.getvalue()
 
 
@@ -165,7 +175,8 @@ def render(
     detail: Provenance | None = getattr(result, "detail", None)
     source_truncated = bool(getattr(result, "source_truncated", False))
 
-    head = result.provenance + "\n"
+    untrusted = [result.columns[i] for i in text_columns(len(result.columns), rows)]
+    head = result.provenance + "\n" + marker_line(untrusted)
     footer = detail.footer() if detail is not None else ""
     note = SOURCE_LIMIT_NOTE + "\n" if source_truncated else ""
     fixed = len((head + footer + note).encode("utf-8")) + _TAIL_RESERVE
@@ -200,6 +211,7 @@ def render(
 
     structured: dict[str, object] = {
         "provenance": detail.structured() if detail is not None else {"summary": result.provenance},
+        "untrusted": page_mark([_cut(str(c)) for c in untrusted]),
         "columns": [_cut(str(c)) for c in result.columns],
         "rows": [[_json_cell(v) for v in row] for row in rows[offset:end]],
         "offset": offset,

@@ -17,6 +17,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Final, Protocol
 
+from mia.mcp.untrusted import escape
+
 SHORT_TABLES: Final = 8
 """Tables named in the short form; the rest are counted (``+N more``) and listed in ``structuredContent``."""
 CAVEAT_CHARS: Final = 300
@@ -88,10 +90,10 @@ class Provenance:
             return ""
         lines = ["caveats (source text, untrusted):"]
         for c in self.caveats[:FOOTER_CAVEATS]:
-            text = " ".join(c.text.split())
+            text = escape(" ".join(c.text.split()))
             if len(text) > CAVEAT_CHARS:
                 text = text[:CAVEAT_CHARS] + "..."
-            lines.append(f"- {c.source}: {text}")
+            lines.append(f"- {escape(c.source)}: {text}")
         if len(self.caveats) > FOOTER_CAVEATS:
             lines.append(f"- +{len(self.caveats) - FOOTER_CAVEATS} more in structuredContent")
         return "\n".join(lines) + "\n"
