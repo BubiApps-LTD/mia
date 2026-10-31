@@ -12,7 +12,7 @@ NOT_STARTED · IN_PROGRESS (at least one task done) · BLOCKED (only manual task
 | Phase | Status | Theme | Next open task |
 |---|---|---|---|
 | P0 | BLOCKED | Foundation, gates and desk spikes | P0.13 (⏸M03) |
-| P1 | IN_PROGRESS | Core platform | P1.02 |
+| P1 | IN_PROGRESS | Core platform | P1.04 (decision: PyArrow vs 400 MB image limit) |
 | P2 | NOT_STARTED | Panel shell and setup wizard | P2.01 |
 | P3 | NOT_STARTED | MCP core | P3.01 |
 | P4 | NOT_STARTED | Connector wave 1 | P4.02 |
@@ -66,7 +66,7 @@ infra/scripts/gate next --check-budget
 
 ## P1 — Core platform
 
-- **Durum:** NOT_STARTED
+- **Durum:** IN_PROGRESS
 - **Bağımlılık:** P0
 - **Amaç:** The skeleton in which data is written, modeled and read safely: vault, state, lake, warehouse, project model, writer/worker processes, scheduler, connector base, demo data and CLI.
 
