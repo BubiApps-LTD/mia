@@ -285,12 +285,12 @@ async def test_rate_limit_waits_without_using_an_attempt(queue: JobQueue) -> Non
 
 
 async def test_stop_job_fails_without_retry_and_errors_are_redacted(queue: JobQueue) -> None:
-    secret = "sk_live_canary_1234567890"  # noqa: S105 - planted canary, not a credential
-    REDACTOR.register(secret)
+    canary = "planted-canary-1234567890"
+    REDACTOR.register(canary)
     try:
 
         async def denied(job: Job) -> None:
-            raise StopJob(f"401 for token {secret}")
+            raise StopJob(f"401 for token {canary}")
 
         job_id = queue.enqueue(JobKind.PULL, "s", "x", priority=Priority.PULL, now=T0)
         await Scheduler(queue, {JobKind.PULL: denied}, clock=Clock(), default_bucket=UNLIMITED).run_once()
@@ -298,7 +298,7 @@ async def test_stop_job_fails_without_retry_and_errors_are_redacted(queue: JobQu
         assert [j.job_id for j in queue.jobs(status=JobStatus.FAILED)] == [job_id]
         error = queue.error_of(job_id) or ""
         assert "401" in error
-        assert secret not in error
+        assert canary not in error
     finally:
         REDACTOR.clear()
 
