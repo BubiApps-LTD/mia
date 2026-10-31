@@ -24,9 +24,12 @@ export function ProjectsList() {
   const projects = useProjects();
   return (
     <section className="space-y-6">
-      <nav aria-label="Panel sections" className="text-sm">
+      <nav aria-label="Panel sections" className="flex gap-4 text-sm">
         <Link to="/connections" className="underline">
           Connections
+        </Link>
+        <Link to="/unassigned" className="underline">
+          Unassigned
         </Link>
       </nav>
       <h1 className="text-2xl font-semibold">Projects</h1>

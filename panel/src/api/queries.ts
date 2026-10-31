@@ -10,6 +10,7 @@ import {
   type ProjectInfo,
   type SetupState,
   type SourceCard,
+  type UnassignedList,
   setCsrfToken,
 } from "@/api/client";
 import { errorMessage, useApi } from "@/api/context";
@@ -19,6 +20,7 @@ export const SETUP_QUERY_KEY = ["setup"] as const;
 export const PROJECTS_QUERY_KEY = ["projects"] as const;
 export const CONNECTIONS_QUERY_KEY = ["connections"] as const;
 export const SOURCES_QUERY_KEY = ["sources"] as const;
+export const UNASSIGNED_QUERY_KEY = ["unassigned"] as const;
 
 export function connectionQueryKey(connectionId: string) {
   return ["connections", connectionId] as const;
@@ -130,6 +132,20 @@ export function useSourceCards(projectId: string) {
       });
       if (data === undefined)
         throw new Error(errorMessage(error, "The source cards are not available."));
+      return data;
+    },
+  });
+}
+
+/** The campaigns, store apps and ad units that belong to no project (the Unassigned page). */
+export function useUnassigned() {
+  const client = useApi();
+  return useQuery({
+    queryKey: UNASSIGNED_QUERY_KEY,
+    queryFn: async (): Promise<UnassignedList> => {
+      const { data, error } = await client.GET("/api/unassigned");
+      if (data === undefined)
+        throw new Error(errorMessage(error, "The unassigned list is not available."));
       return data;
     },
   });

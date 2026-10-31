@@ -1,6 +1,6 @@
 # Panel
 
-> Last updated: 2026-10-31 — P2.06 · Source: blueprint §14.1, §14.2, §14.3 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P2.07 · Source: blueprint §14.1, §14.2, §14.3 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Principles
 
@@ -10,7 +10,7 @@
 
 ## Panel API and client
 
-- **Endpoints** live in `backend/mia/panel_api/` under `/api` (P2.01: `GET /api/system` → product name and version; P2.02: `/api/auth/*`, see [Authentication](#authentication); P2.03: `/api/setup/*`; P2.04: `/api/projects/*`, see [Projects](#projects); P2.05: `/api/connections/*`, see [Connections](#connections); P2.06: `/api/sources/*` and the connection test and discovery, see [Source cards](#source-cards)). A rejected request body is a 422 that names the field and the problem but never echoes the input (U-08). Unknown `/api/*` paths are JSON 404s, never the SPA.
+- **Endpoints** live in `backend/mia/panel_api/` under `/api` (P2.01: `GET /api/system` → product name and version; P2.02: `/api/auth/*`, see [Authentication](#authentication); P2.03: `/api/setup/*`; P2.04: `/api/projects/*`, see [Projects](#projects); P2.05: `/api/connections/*`, see [Connections](#connections); P2.06: `/api/sources/*` and the connection test and discovery, see [Source cards](#source-cards); P2.07: `/api/unassigned/*`, see [Unassigned](#unassigned)). A rejected request body is a 422 that names the field and the problem but never echoes the input (U-08). Unknown `/api/*` paths are JSON 404s, never the SPA.
 - **No runtime API docs:** the app serves no `/openapi.json`, `/docs` or `/redoc`. The OpenAPI 3.1 document of the panel routes is written into the repo as `panel/openapi.json` (`cd backend && uv run python -m mia.panel_api.openapi ../panel/openapi.json`; `--check` fails on drift).
 - **Generated client:** `openapi-typescript` turns `openapi.json` into `panel/src/api/schema.d.ts` (`pnpm api:generate`); `src/api/client.ts` wraps it with `openapi-fetch` (same origin, `credentials: "same-origin"`). Two tests keep the chain in step: the backend test compares `openapi.json` with the code, the panel test compares `schema.d.ts` with `openapi.json`.
 - **SPA serving:** with `MIA_PANEL_DIR` (the image sets `/app/panel`) or `create_app(panel_dir=...)`, a GET of an existing build file returns it (`assets/*` cached as immutable, everything else `no-cache`), a client route (last segment without a dot) returns `index.html`, and a missing file is 404. `/api*`, `/mcp/*` and `/healthz` are never shadowed, `/mcp` stays exact (ADR-0027) and paths cannot leave the build folder. A configured folder without `index.html` stops startup.
@@ -103,6 +103,19 @@ P2.06, J-02; code in `backend/mia/panel_api/sources.py`, `forms.py`, `backend/mi
 - **Form from the schema:** every `credential_schema` property is a text field (`title`, `description` as hint, `required`); `enum` → a choice, `format: textarea`/`multiline` → a pasted key file, `writeOnly`/`format: password` → masked. The server applies `required`, `enum`, `pattern`, `minLength`/`maxLength` (the same check guards the Connections page's replace) and names the field, never the value.
 - **Readable errors:** missing permission (named), rejected credential and refused request link the connector's first official guide; rate limit, timeout (60 s) and unreadable answers say when to try again. The connector's own message follows as detail after redaction: every credential field is registered with the redactor before the call (S-01); `secrets:test` runs a source that echoes the credential.
 - 404 unknown connection or a source whose connector has not shipped; 409 no credential saved. Test and discovery never write the warehouse (T-01).
+
+## Unassigned
+
+P2.07, J-03; code in `backend/mia/panel_api/unassigned.py`, `ProjectStore.assign_part` and `panel/src/unassigned/`; every route behind `require_session`. The Projects page links to `/unassigned`.
+
+| Endpoint | Behaviour |
+|---|---|
+| `GET /api/unassigned` | The campaigns, store apps and ad units of the current published generation with `project_id` NULL in `core`, each with `reason` (`unbound`: no project has it; `conflict`: several projects do, so it mixes into none), the connections of its source it can be assigned through (narrowed to those whose `ad_account` binding is the item's account), and `assigned_project_id` when `state.sqlite` already gives it one project. Before the first warehouse run `generation` is `null` and the lists are empty |
+| `POST /api/unassigned/assign` | `kind` (`campaign` / `store_app` / `ad_unit`), `connection_id`, `value`, `project_id`: one manual binding replaces every binding of the same part on the connections of the same source (resolves a conflict). 404 unknown project or connection; 409 a store app registered as another project's app (remove the app first, U-09); 422 another project's project-level connection or another kind |
+
+- **Reading the warehouse:** fixed SQL through the query worker on the published generation (T-01); no user text reaches it. Campaigns come from `core.ad_campaigns`; store apps and ad units from every `core` table with `source`, `account_id`, `project_id` and `store_app_ref` / `ad_unit_id` (today `core.store_installs_daily`; ad units appear with the ad revenue models), at most 5,000 rows per list (`truncated`).
+- **When it applies:** the binding is stored at once; the next warehouse run moves the part and its whole history to the project (`project_id` is derived in `core`, never written to raw data). Until then the row says "Assigned to …". Campaign names are source text and shown as plain text (S-08).
+- Automatic campaign → app assignment and unsupported promotion types arrive with `link.campaign_app` (P7.01); they land here when no project matches.
 
 ## Information architecture
 

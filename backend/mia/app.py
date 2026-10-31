@@ -121,6 +121,8 @@ def create_app(
         title="MIA", version=__version__, lifespan=lifespan, openapi_url=None, docs_url=None, redoc_url=None
     )
     app.state.mcp_server = mcp_server
+    # P2.07: the panel's fixed warehouse reads (Unassigned) go through the same query worker (T-01).
+    app.state.query_worker = worker
     # U-08: a rejected request body is described, never echoed (a credential sent in a wrong shape).
     app.add_exception_handler(RequestValidationError, validation_error)
 

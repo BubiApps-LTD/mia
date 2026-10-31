@@ -214,6 +214,46 @@
         "title": "AppInfo",
         "type": "object"
       },
+      "AssignRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "connection_id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Connection Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "campaign",
+              "store_app",
+              "ad_unit"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "project_id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Project Id",
+            "type": "string"
+          },
+          "value": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "connection_id",
+          "value",
+          "project_id"
+        ],
+        "title": "AssignRequest",
+        "type": "object"
+      },
       "AuthStatus": {
         "additionalProperties": false,
         "description": "What the panel needs to route: setup, login or the app; the CSRF token of the current session.",
@@ -475,6 +515,25 @@
           "method"
         ],
         "title": "ConnectionBindingInfo",
+        "type": "object"
+      },
+      "ConnectionChoice": {
+        "additionalProperties": false,
+        "properties": {
+          "connection_id": {
+            "title": "Connection Id",
+            "type": "string"
+          },
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "connection_id",
+          "display_name"
+        ],
+        "title": "ConnectionChoice",
         "type": "object"
       },
       "ConnectionDetail": {
@@ -1167,6 +1226,25 @@
         "title": "PasswordSetup",
         "type": "object"
       },
+      "ProjectChoice": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "project_id": {
+            "title": "Project Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project_id",
+          "name"
+        ],
+        "title": "ProjectChoice",
+        "type": "object"
+      },
       "ProjectCreate": {
         "additionalProperties": false,
         "properties": {
@@ -1786,6 +1864,170 @@
           "otpauth_uri"
         ],
         "title": "TotpEnrollmentInfo",
+        "type": "object"
+      },
+      "UnassignedItem": {
+        "additionalProperties": false,
+        "properties": {
+          "account_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account Id"
+          },
+          "assigned_project_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assigned Project Id"
+          },
+          "connections": {
+            "items": {
+              "$ref": "#/components/schemas/ConnectionChoice"
+            },
+            "title": "Connections",
+            "type": "array"
+          },
+          "kind": {
+            "enum": [
+              "campaign",
+              "store_app",
+              "ad_unit"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "reason": {
+            "enum": [
+              "unbound",
+              "conflict"
+            ],
+            "title": "Reason",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "source",
+          "account_id",
+          "value",
+          "name",
+          "status",
+          "reason",
+          "connections",
+          "assigned_project_id"
+        ],
+        "title": "UnassignedItem",
+        "type": "object"
+      },
+      "UnassignedList": {
+        "additionalProperties": false,
+        "properties": {
+          "ad_units": {
+            "items": {
+              "$ref": "#/components/schemas/UnassignedItem"
+            },
+            "title": "Ad Units",
+            "type": "array"
+          },
+          "campaigns": {
+            "items": {
+              "$ref": "#/components/schemas/UnassignedItem"
+            },
+            "title": "Campaigns",
+            "type": "array"
+          },
+          "generation": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Generation"
+          },
+          "projects": {
+            "items": {
+              "$ref": "#/components/schemas/ProjectChoice"
+            },
+            "title": "Projects",
+            "type": "array"
+          },
+          "published_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published At"
+          },
+          "store_apps": {
+            "items": {
+              "$ref": "#/components/schemas/UnassignedItem"
+            },
+            "title": "Store Apps",
+            "type": "array"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "generation",
+          "published_at",
+          "campaigns",
+          "store_apps",
+          "ad_units",
+          "truncated",
+          "projects"
+        ],
+        "title": "UnassignedList",
         "type": "object"
       },
       "ValidationError": {
@@ -3213,6 +3455,72 @@
         "summary": "System Info",
         "tags": [
           "panel"
+        ]
+      }
+    },
+    "/api/unassigned": {
+      "get": {
+        "description": "The campaigns, store apps and ad units of the published generation that belong to no project.",
+        "operationId": "listUnassigned",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnassignedList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Unassigned",
+        "tags": [
+          "panel",
+          "unassigned"
+        ]
+      }
+    },
+    "/api/unassigned/assign": {
+      "post": {
+        "description": "Give one campaign, store app or ad unit to a project; it moves there with the next warehouse run.",
+        "operationId": "assignUnassigned",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssignRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnassignedList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Assign",
+        "tags": [
+          "panel",
+          "unassigned"
         ]
       }
     }

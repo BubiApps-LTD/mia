@@ -6,6 +6,7 @@ import type { ReactNode } from "react";
 import { useAuthStatus } from "@/api/queries";
 import { ConnectionPage } from "@/connections/connection-page";
 import { ConnectionsList } from "@/connections/connections-list";
+import { UnassignedPage } from "@/unassigned/unassigned-page";
 
 function SignedIn({ children }: { children: ReactNode }) {
   const auth = useAuthStatus();
@@ -27,6 +28,14 @@ export function ConnectionRoute({ connectionId }: { connectionId: string }) {
   return (
     <SignedIn>
       <ConnectionPage connectionId={connectionId} />
+    </SignedIn>
+  );
+}
+
+export function UnassignedRoute() {
+  return (
+    <SignedIn>
+      <UnassignedPage />
     </SignedIn>
   );
 }

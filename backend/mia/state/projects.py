@@ -45,6 +45,8 @@ SELECTOR_TYPES: Final = (
     "mmp_app",
     "repo",
 )
+ASSIGNABLE: Final = ("campaign", "store_app", "ad_unit")
+"""The parts the Unassigned page assigns to a project with one click (P2.07)."""
 METHODS: Final = ("auto", "manual")
 PLATFORMS: Final = ("ios", "android")
 
@@ -383,6 +385,42 @@ class ProjectStore:
             self._check_owner(conn, project_id, connection_id)
             conn.execute(
                 delete(project_bindings).where(self._campaign(connection_id, values["selector_value"]))
+            )
+            conn.execute(insert(project_bindings).values(values))
+
+    def assign_part(
+        self, project_id: str, connection_id: str, selector_type: str, selector_value: str
+    ) -> None:
+        """The Unassigned flow (P2.07): give one campaign, store app or ad unit to ``project_id`` only.
+
+        Every binding of the same part on a connection of the same source is replaced by one manual binding,
+        so a part bound to several projects (a conflict, which mixes into none) ends up in exactly one. A
+        store app registered as an app of another project stays there (U-09; remove the app first).
+        """
+        _check(selector_type in ASSIGNABLE, f"selector_type must be one of {', '.join(ASSIGNABLE)}")
+        values = self._binding(project_id, connection_id, selector_type, selector_value, "manual")
+        value = values["selector_value"]
+        b, c, a = project_bindings.c, connections.c, apps.c
+        with self._engine.begin() as conn:
+            self._check_owner(conn, project_id, connection_id)
+            if selector_type == "store_app":
+                owner = conn.execute(
+                    select(a.project_id).where(
+                        a.project_id != project_id, or_(a.apple_adam_id == value, a.package_name == value)
+                    )
+                ).first()
+                if owner is not None:
+                    raise ProjectConflictError(
+                        f"store app {value} is registered as an app of project {owner.project_id}"
+                    )
+            source = select(c.source).where(c.connection_id == connection_id).scalar_subquery()
+            same_source = select(c.connection_id).where(c.source == source)
+            conn.execute(
+                delete(project_bindings).where(
+                    b.selector_type == selector_type,
+                    b.selector_value == value,
+                    b.connection_id.in_(same_source),
+                )
             )
             conn.execute(insert(project_bindings).values(values))
 

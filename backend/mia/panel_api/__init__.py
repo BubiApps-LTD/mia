@@ -13,7 +13,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict
 
 from mia import __version__
-from mia.panel_api import auth, connections, projects, setup, sources
+from mia.panel_api import auth, connections, projects, setup, sources, unassigned
 
 __all__ = ["API_PREFIX", "SystemInfo", "router", "validation_error"]
 
@@ -48,6 +48,8 @@ router.include_router(projects.router)
 router.include_router(connections.router)
 # P2.06: source cards (guide, generated credential form, test, discovery).
 router.include_router(sources.router)
+# P2.07: the Unassigned page (campaigns, store apps and ad units of no project, one-click assignment).
+router.include_router(unassigned.router)
 
 
 async def validation_error(request: Request, exc: Exception) -> JSONResponse:

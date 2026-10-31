@@ -1,0 +1,209 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import { beforeEach, describe, expect, it } from "vitest";
+
+import { App } from "@/app";
+import {
+  createApiClient,
+  getCsrfToken,
+  setCsrfToken,
+  type UnassignedItem,
+  type UnassignedList,
+} from "@/api/client";
+import { createAppRouter } from "@/router";
+
+function item(overrides: Partial<UnassignedItem>): UnassignedItem {
+  return {
+    kind: "campaign",
+    source: "google_ads",
+    account_id: "1234567890",
+    value: "111",
+    name: "Website traffic",
+    status: "ENABLED",
+    reason: "unbound",
+    connections: [{ connection_id: "conn-google_ads", display_name: "Google Ads (Studio)" }],
+    assigned_project_id: null,
+    ...overrides,
+  };
+}
+
+/** An in-memory stand-in for the P2.07 Unassigned API. */
+class FakeUnassigned {
+  requests: { path: string; body: unknown }[] = [];
+  generation: number | null = 3;
+  campaigns: UnassignedItem[] = [
+    item({}),
+    item({
+      source: "meta_ads",
+      account_id: "act_1",
+      value: "222",
+      name: "Spring promo",
+      reason: "conflict",
+      connections: [
+        { connection_id: "conn-meta-a", display_name: "Meta (Studio)" },
+        { connection_id: "conn-meta-b", display_name: "Meta (Agency)" },
+      ],
+    }),
+  ];
+  storeApps: UnassignedItem[] = [
+    item({
+      kind: "store_app",
+      source: "google_play",
+      account_id: "dev-1",
+      value: "com.example.lost",
+      name: null,
+      status: null,
+      connections: [],
+    }),
+  ];
+
+  list(): UnassignedList {
+    return {
+      generation: this.generation,
+      published_at: this.generation === null ? null : "2026-10-31T09:00:00Z",
+      campaigns: this.generation === null ? [] : this.campaigns,
+      store_apps: this.generation === null ? [] : this.storeApps,
+      ad_units: [],
+      truncated: false,
+      projects: [
+        { project_id: "p-run", name: "Run Club" },
+        { project_id: "p-snap", name: "Snap Notes" },
+      ],
+    };
+  }
+
+  fetch = async (input: RequestInfo | URL): Promise<Response> => {
+    const request = input instanceof Request ? input : new Request(input);
+    const url = new URL(request.url);
+    const text = request.method === "GET" ? "" : await request.text();
+    const body: unknown = text === "" ? null : JSON.parse(text);
+    if (url.pathname === "/api/auth/status") {
+      return json({
+        setup_required: false,
+        authenticated: true,
+        totp_enabled: false,
+        csrf_token: "c",
+      });
+    }
+    if (url.pathname === "/api/unassigned") return json(this.list());
+    if (url.pathname === "/api/unassigned/assign" && request.method === "POST") {
+      this.requests.push({ path: url.pathname, body });
+      const change = body as { value: string; project_id: string };
+      if (change.project_id === "p-run") {
+        return json({ detail: "connection conn-x belongs to another project" }, 422);
+      }
+      this.campaigns = this.campaigns.map((c) =>
+        c.value === change.value ? { ...c, assigned_project_id: change.project_id } : c,
+      );
+      return json(this.list());
+    }
+    if (url.pathname === "/api/projects") return json([]);
+    if (url.pathname === "/api/setup") return json({ completed: true });
+    return json({ detail: `unexpected ${request.method} ${url.pathname}` }, 500);
+  };
+}
+
+function json(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+function renderPanel(server: FakeUnassigned, path = "/unassigned") {
+  const client = createApiClient({
+    baseUrl: "http://panel.test",
+    fetch: server.fetch,
+    csrfToken: getCsrfToken,
+  });
+  return render(<App router={createAppRouter({ initialPath: path })} client={client} />);
+}
+
+beforeEach(() => {
+  setCsrfToken(null);
+});
+
+describe("unassigned", () => {
+  it("lists unassigned campaigns, store apps and ad units with why they belong to no project", async () => {
+    renderPanel(new FakeUnassigned());
+    await screen.findByRole("heading", { level: 1, name: "Unassigned" });
+    const campaigns = await screen.findByRole("list", { name: "Campaigns" });
+    const rows = within(campaigns).getAllByRole("listitem");
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toHaveTextContent("Website traffic");
+    expect(rows[0]).toHaveTextContent("google_ads · account 1234567890 · ID 111 · ENABLED");
+    expect(rows[0]).toHaveTextContent("Not bound to any project");
+    expect(rows[1]).toHaveTextContent("Bound to several projects");
+    // a source with several connections asks which one
+    expect(within(rows[1] as HTMLElement).getByLabelText("Through connection")).toBeInTheDocument();
+    expect(within(rows[0] as HTMLElement).queryByLabelText("Through connection")).toBeNull();
+
+    const apps = screen.getByRole("list", { name: "Store apps" });
+    expect(apps).toHaveTextContent("com.example.lost");
+    expect(apps).toHaveTextContent("No connection of google_play is saved");
+    expect(screen.getByText("Every ad unit belongs to a project.")).toBeInTheDocument();
+    expect(screen.getByText(/As of warehouse generation 3/)).toHaveTextContent(
+      "published 2026-10-31 09:00 UTC",
+    );
+  });
+
+  it("assigns a campaign to a project with one click", async () => {
+    const server = new FakeUnassigned();
+    renderPanel(server);
+    const campaigns = await screen.findByRole("list", { name: "Campaigns" });
+    const row = within(campaigns).getAllByRole("listitem")[0] as HTMLElement;
+
+    fireEvent.click(within(row).getByRole("button", { name: "Assign Website traffic" }));
+    expect(await within(row).findByRole("alert")).toHaveTextContent("Choose the project");
+
+    fireEvent.change(within(row).getByLabelText("Project for Website traffic"), {
+      target: { value: "p-snap" },
+    });
+    fireEvent.click(within(row).getByRole("button", { name: "Assign Website traffic" }));
+    await within(row).findByText(
+      /Assigned to Snap Notes; it moves there with the next warehouse run/,
+    );
+    expect(server.requests).toEqual([
+      {
+        path: "/api/unassigned/assign",
+        body: {
+          kind: "campaign",
+          connection_id: "conn-google_ads",
+          value: "111",
+          project_id: "p-snap",
+        },
+      },
+    ]);
+  });
+
+  it("shows why an assignment was refused", async () => {
+    renderPanel(new FakeUnassigned());
+    const campaigns = await screen.findByRole("list", { name: "Campaigns" });
+    const row = within(campaigns).getAllByRole("listitem")[1] as HTMLElement;
+    fireEvent.change(within(row).getByLabelText("Through connection"), {
+      target: { value: "conn-meta-b" },
+    });
+    fireEvent.change(within(row).getByLabelText("Project for Spring promo"), {
+      target: { value: "p-run" },
+    });
+    fireEvent.click(within(row).getByRole("button", { name: "Assign Spring promo" }));
+    expect(await within(row).findByRole("alert")).toHaveTextContent("belongs to another project");
+  });
+
+  it("says when nothing has reached the warehouse yet", async () => {
+    const server = new FakeUnassigned();
+    server.generation = null;
+    renderPanel(server);
+    await screen.findByText(/Nothing has been pulled into the warehouse yet/);
+  });
+
+  it("is linked from the Projects page", async () => {
+    renderPanel(new FakeUnassigned(), "/");
+    const nav = await screen.findByRole("navigation", { name: "Panel sections" });
+    expect(within(nav).getByRole("link", { name: "Unassigned" })).toHaveAttribute(
+      "href",
+      "/unassigned",
+    );
+  });
+});

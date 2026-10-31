@@ -617,6 +617,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/unassigned": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Unassigned
+         * @description The campaigns, store apps and ad units of the published generation that belong to no project.
+         */
+        get: operations["listUnassigned"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/unassigned/assign": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Assign
+         * @description Give one campaign, store app or ad unit to a project; it moves there with the next warehouse run.
+         */
+        post: operations["assignUnassigned"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -686,6 +726,20 @@ export interface components {
              * @enum {string}
              */
             platform: "ios" | "android";
+        };
+        /** AssignRequest */
+        AssignRequest: {
+            /** Connection Id */
+            connection_id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "campaign" | "store_app" | "ad_unit";
+            /** Project Id */
+            project_id: string;
+            /** Value */
+            value: string;
         };
         /**
          * AuthStatus
@@ -785,6 +839,13 @@ export interface components {
             selector_type: string;
             /** Selector Value */
             selector_value: string;
+        };
+        /** ConnectionChoice */
+        ConnectionChoice: {
+            /** Connection Id */
+            connection_id: string;
+            /** Display Name */
+            display_name: string;
         };
         /** ConnectionDetail */
         ConnectionDetail: {
@@ -1007,6 +1068,13 @@ export interface components {
             /** Password */
             password: string;
         };
+        /** ProjectChoice */
+        ProjectChoice: {
+            /** Name */
+            name: string;
+            /** Project Id */
+            project_id: string;
+        };
         /** ProjectCreate */
         ProjectCreate: {
             /** Aliases */
@@ -1191,6 +1259,50 @@ export interface components {
             otpauth_uri: string;
             /** Secret */
             secret: string;
+        };
+        /** UnassignedItem */
+        UnassignedItem: {
+            /** Account Id */
+            account_id: string | null;
+            /** Assigned Project Id */
+            assigned_project_id: string | null;
+            /** Connections */
+            connections: components["schemas"]["ConnectionChoice"][];
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "campaign" | "store_app" | "ad_unit";
+            /** Name */
+            name: string | null;
+            /**
+             * Reason
+             * @enum {string}
+             */
+            reason: "unbound" | "conflict";
+            /** Source */
+            source: string;
+            /** Status */
+            status: string | null;
+            /** Value */
+            value: string;
+        };
+        /** UnassignedList */
+        UnassignedList: {
+            /** Ad Units */
+            ad_units: components["schemas"]["UnassignedItem"][];
+            /** Campaigns */
+            campaigns: components["schemas"]["UnassignedItem"][];
+            /** Generation */
+            generation: number | null;
+            /** Projects */
+            projects: components["schemas"]["ProjectChoice"][];
+            /** Published At */
+            published_at: string | null;
+            /** Store Apps */
+            store_apps: components["schemas"]["UnassignedItem"][];
+            /** Truncated */
+            truncated: boolean;
         };
         /** ValidationError */
         ValidationError: {
@@ -2183,6 +2295,59 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SystemInfo"];
+                };
+            };
+        };
+    };
+    listUnassigned: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnassignedList"];
+                };
+            };
+        };
+    };
+    assignUnassigned: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssignRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnassignedList"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
