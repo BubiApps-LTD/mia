@@ -159,6 +159,20 @@ def test_real_sandbox_rejects_the_corpus() -> None:
     assert accepted(precheck) == []
 
 
+def test_real_compiler_rejects_the_corpus() -> None:
+    """The permission-aware compiler (P3.05) runs the pre-check first, in project and portfolio scope."""
+    compiler = importlib.import_module("mia.mcp.sandbox.compiler")
+    relations = compiler.Relations.from_columns(
+        {"core.ad_campaigns": ["project_id", "campaign_id"], "core.events": ["project_id", "id"]}
+    )
+    for scope in (compiler.Scope("p1"), compiler.Scope(None, portfolio=True)):
+
+        def compile_in_scope(sql: str, scope: object = scope) -> None:
+            compiler.compile_query(sql, scope, relations)
+
+        assert accepted(compile_in_scope) == []
+
+
 def permissive(sql: str) -> None:
     """No check at all."""
 

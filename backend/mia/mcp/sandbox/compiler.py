@@ -1,0 +1,404 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+
+"""The permission-aware SQL compiler of the query sandbox (U-09, ADR-0021, docs/mcp/sandbox.md).
+
+A filtered view alone is not a security boundary, so every agent query is compiled before it runs:
+
+1. ``precheck`` (P3.04) lets through one read statement without file, extension, system or dynamic-SQL
+   access.
+2. The scope is resolved from the token: a project the token may read, or the portfolio, which only a
+   token for all projects may ask for (``resolve_scope``).
+3. Every relation is resolved against the relations of the published generation (``Relations``). Only
+   logical ``<schema>.<table>`` names and CTEs **visible at the reference** are accepted; catalog-qualified
+   names, system views (``information_schema``, ``duckdb_*``) and a CTE name used outside its scope (which
+   DuckDB would resolve to a system view) are refused.
+4. Every function is resolved against ``ALLOWED_FUNCTIONS`` by the name DuckDB will run; everything else,
+   including dynamic SQL (``query``, ``query_table``) and persisted macros, is refused.
+5. In project scope each logical relation is rewritten into a filtered physical one,
+   ``(SELECT * FROM <schema>.<table> WHERE <filter>) AS <name>``, by the relation's ``Rule``:
+
+   - ``project_column``: tables with ``project_id`` (``core``/``hist``/``link``) keep that project's rows;
+     unassigned rows (``project_id`` NULL) appear only in the portfolio;
+   - ``connections``: ``core.connections`` keeps the connections bound to the project;
+   - ``campaign``: mixed raw pulls with a campaign column are filtered **row by row** through
+     ``link.campaign_app`` (an account-level pull of one ad account holds many projects' campaigns);
+   - ``account``: rows without a campaign column are kept only for accounts bound to this project alone,
+     through a connection no other project uses (otherwise the rows cannot be split by project);
+   - ``global``: catalog documentation with no project data (``meta.datasets``, ``meta.columns``);
+   - ``portfolio_only``: a relation that cannot be filtered is not visible in project scope.
+
+   ``DESCRIBE``/``SUMMARIZE`` of a table become ``DESCRIBE``/``SUMMARIZE SELECT * FROM <filtered>`` so
+   statistics never cover another project's rows. In portfolio scope nothing is filtered.
+
+The result is the regenerated text of the rewritten tree (``Compiled.sql``); the worker never sees the
+agent's own text. ``Compiled.relations`` lists the logical relations the query touches (provenance, P3.06).
+"""
+
+import re
+from collections.abc import Collection, Iterable, Mapping
+from dataclasses import dataclass
+from enum import StrEnum
+from typing import Final
+
+import sqlglot
+from sqlglot import exp
+
+from mia.mcp.sandbox.precheck import DIALECT, SCHEMAS, Checked, SandboxRejected, precheck
+
+PROJECT_COLUMN: Final = "project_id"
+GLOBAL_RELATIONS: Final = frozenset({"meta.datasets", "meta.columns"})
+"""Catalog documentation: the same for every project and free of project data."""
+
+_IDENT: Final = re.compile(r"\A[A-Za-z_][A-Za-z0-9_]*\Z")
+_HEAD: Final = re.compile(r"\A\s*([A-Za-z_][A-Za-z0-9_]*)\s*\(")
+
+# Table clauses that a filtered subquery can carry; any other clause on a relation is refused.
+_TABLE_KEEP: Final = frozenset({"this", "db", "catalog", "alias"})
+_TABLE_MOVE: Final = ("sample", "pivots")
+
+_ALLOWED_NAMES: Final = """
+    abs acos acosh asin asinh atan atan2 atanh cbrt ceil ceiling cos cosh cot degrees even exp factorial
+    floor gamma gcd isfinite isinf isnan lcm lgamma ln log log10 log2 mod nextafter pi pow power radians
+    round round_even roundbankers sign signbit sin sinh sqrt tan tanh trunc xor bit_count
+    add subtract multiply divide fdiv fmod
+    ascii bar bit_length char_length character_length chr concat concat_ws contains ends_with format
+    formatreadabledecimalsize formatreadablesize format_bytes hamming ilike_escape initcap instr jaccard
+    jaro_similarity jaro_winkler_similarity damerau_levenshtein left length length_grapheme levenshtein
+    like_escape lcase lower lpad ltrim md5 md5_number mismatches nfc_normalize not_ilike_escape
+    not_like_escape octet_length ord parse_dirname parse_dirpath parse_filename parse_path position
+    prefix printf regexp_escape regexp_extract regexp_extract_all regexp_full_match regexp_matches
+    regexp_replace regexp_split_to_array regexp_split_to_table repeat replace reverse right rpad rtrim
+    sha1 sha256 split split_part starts_with str_split str_split_regex string_split string_split_regex
+    string_to_array strip_accents strlen strpos strptime strftime substr substring substring_grapheme
+    suffix to_base to_base64 from_base64 translate trim ucase unicode upper url_decode url_encode
+    hash base64 encode decode hex unhex bin to_binary from_binary from_hex to_hex editdist3 like ilike
+    not_like not_ilike similar_to regexp_like
+    age century current_date current_localtime current_localtimestamp current_time current_timestamp
+    date_add date_diff date_part date_sub date_trunc datediff datepart datesub datetrunc day dayname
+    dayofmonth dayofweek dayofyear decade epoch epoch_ms epoch_ns epoch_us era extract get_current_time
+    get_current_timestamp hour isodow isoyear julian last_day make_date make_time make_timestamp
+    make_timestamptz microsecond millennium millisecond minute month monthname nanosecond now quarter
+    second time_bucket timezone timezone_hour timezone_minute to_centuries to_days to_decades to_hours
+    to_microseconds to_milliseconds to_millennia to_minutes to_months to_quarters to_seconds to_timestamp
+    to_weeks to_years today transaction_timestamp try_strptime week weekday weekofyear year yearweek
+    to_date to_char str_to_date time_to_str str_to_time ts_or_ds_to_date
+    cast try_cast typeof coalesce nullif ifnull nvl greatest least if iff ifnull
+    alias constant_or_null error
+    array_agg any_value approx_count_distinct approx_quantile arbitrary arg_max arg_max_null arg_min
+    arg_min_null argmax argmin avg bit_and bit_or bit_xor bitstring_agg bool_and bool_or count count_if
+    count_star countif entropy favg first fsum geomean geometric_mean group_concat histogram
+    histogram_exact kahan_sum kurtosis kurtosis_pop last list listagg mad max max_by mean median min
+    min_by mode product quantile quantile_cont quantile_disc reservoir_quantile sem skewness stddev
+    stddev_pop stddev_samp string_agg sum sum_no_overflow sumkahan var_pop var_samp variance corr
+    covar_pop covar_samp regr_avgx regr_avgy regr_count regr_intercept regr_r2 regr_slope regr_sxx
+    regr_sxy regr_syy weighted_avg wavg approx_top_k
+    row_number rank dense_rank percent_rank cume_dist ntile lag lead first_value last_value nth_value
+    fill
+    array_append array_concat array_contains array_distinct array_extract array_filter array_has
+    array_has_all array_has_any array_length array_position array_prepend array_reduce array_reverse
+    array_slice array_sort array_reverse_sort array_to_string array_transform array_unique array_value
+    array_zip array_cat array_apply array_aggregate array_aggr array_cosine_similarity array_distance
+    array_inner_product array_cross_product array_dot_product array_negative_inner_product array_select
+    array_where array_indexof array_pop_back array_pop_front array_grade_up array_resize array_size
+    flatten generate_subscripts len list_aggr list_aggregate list_any_value list_append list_apply
+    list_approx_count_distinct list_avg list_bit_and list_bit_or list_bit_xor list_bool_and list_bool_or
+    list_cat list_concat list_contains list_count list_distinct list_element list_entropy list_extract
+    list_filter list_first list_grade_up list_has list_has_all list_has_any list_histogram list_indexof
+    list_kurtosis list_last list_mad list_max list_median list_min list_mode list_pack list_position
+    list_prepend list_product list_reduce list_resize list_reverse list_reverse_sort list_select
+    list_sem list_skewness list_slice list_sort list_stddev_pop list_stddev_samp list_string_agg
+    list_sum list_transform list_unique list_value list_var_pop list_var_samp list_where list_zip
+    list_cosine_similarity list_distance list_inner_product list_dot_product list_negative_inner_product
+    list_has_any list_intersect array_intersect range generate_series unnest
+    cardinality element_at map map_concat map_contains map_entries map_extract map_from_entries
+    map_keys map_values struct_extract struct_insert struct_pack row struct_concat
+    json json_array json_array_length json_contains json_exists json_extract json_extract_path
+    json_extract_path_text json_extract_string json_group_array json_group_object json_group_structure
+    json_keys json_merge_patch json_object json_pretty json_quote json_structure json_transform
+    json_transform_strict json_type json_valid json_value to_json array_to_json row_to_json
+    from_json from_json_strict
+    union_extract union_tag union_value
+    uuid gen_random_uuid exists
+"""
+ALLOWED_FUNCTIONS: Final = frozenset(_ALLOWED_NAMES.split())
+"""Functions an agent query may call, by the name DuckDB runs (lower case). Everything else is refused."""
+
+
+class Filter(StrEnum):
+    PROJECT_COLUMN = "project_column"
+    CONNECTIONS = "connections"
+    CAMPAIGN = "campaign"
+    ACCOUNT = "account"
+    GLOBAL = "global"
+    PORTFOLIO_ONLY = "portfolio_only"
+
+
+@dataclass(frozen=True)
+class Rule:
+    """How a logical relation is filtered in project scope."""
+
+    filter: Filter
+    source_column: str | None = None  # CAMPAIGN/ACCOUNT: the column holding the connector id
+
+
+def rule_for(relation: str, columns: Iterable[str]) -> Rule:
+    """The project-scope rule of ``relation`` (``<schema>.<table>``) with the given column names."""
+    name = relation.lower()
+    cols = {c.lower() for c in columns}
+    if PROJECT_COLUMN in cols:
+        return Rule(Filter.PROJECT_COLUMN)
+    if name == "core.connections":
+        return Rule(Filter.CONNECTIONS)
+    if name in GLOBAL_RELATIONS:
+        return Rule(Filter.GLOBAL)
+    source = next((c for c in ("source", "platform") if c in cols), None)
+    if source is not None and "campaign_id" in cols:
+        return Rule(Filter.CAMPAIGN, source)
+    if source is not None and "account_id" in cols:
+        return Rule(Filter.ACCOUNT, source)
+    return Rule(Filter.PORTFOLIO_ONLY)
+
+
+@dataclass(frozen=True)
+class Relations:
+    """The logical relations of a published generation with their project-scope rules."""
+
+    rules: Mapping[str, Rule]
+
+    @classmethod
+    def from_columns(cls, tables: Mapping[str, Iterable[str]]) -> "Relations":
+        """Build the rules from ``{"<schema>.<table>": [column, ...]}`` of the generation."""
+        rules: dict[str, Rule] = {}
+        for relation, columns in tables.items():
+            name = relation.lower()
+            schema, _, table = name.partition(".")
+            if schema not in SCHEMAS or not _IDENT.match(table):
+                raise ValueError(f"not a generation relation: {relation}")
+            rules[name] = rule_for(name, columns)
+        return cls(rules)
+
+    def get(self, relation: str) -> Rule | None:
+        return self.rules.get(relation.lower())
+
+
+@dataclass(frozen=True)
+class Scope:
+    """Exactly one of: a project (``project``) or the portfolio (``portfolio``)."""
+
+    project: str | None
+    portfolio: bool = False
+
+    def __post_init__(self) -> None:
+        if self.portfolio == (self.project is not None):
+            raise ValueError("a scope is either one project or the portfolio")
+        if self.project is not None and (not isinstance(self.project, str) or not self.project):
+            raise ValueError("the project id must be a non-empty string")
+
+
+class ScopeDenied(SandboxRejected):
+    """The token may not read the requested scope."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__("scope", message)
+
+
+def resolve_scope(
+    token_projects: Collection[str] | None, *, project: str | None = None, portfolio: bool = False
+) -> Scope:
+    """The scope a token asks for; ``token_projects=None`` is a token for all projects and the portfolio."""
+    if portfolio:
+        if project is not None:
+            raise ScopeDenied("ask for one project or for the portfolio, not both")
+        if token_projects is not None:
+            raise ScopeDenied("the portfolio scope needs a token for all projects")
+        return Scope(None, portfolio=True)
+    if not project:
+        raise ScopeDenied("a project is required (use project_resolve), or scope portfolio")
+    if token_projects is not None and project not in token_projects:
+        raise ScopeDenied("this token may not read that project")
+    return Scope(project)
+
+
+@dataclass(frozen=True)
+class Compiled:
+    """A checked query compiled for one scope."""
+
+    kind: str
+    sql: str  # the text the worker runs
+    scope: Scope
+    relations: tuple[str, ...]  # logical relations touched, sorted
+
+
+def compile_query(sql: str, scope: Scope, relations: Relations) -> Compiled:
+    """Pre-check ``sql``, resolve its relations and functions, and rewrite it for ``scope``."""
+    checked = precheck(sql)
+    tree = checked.tree.copy()
+    head = _head(checked)
+    if isinstance(tree, exp.Table):  # DESCRIBE/SUMMARIZE <table>: statistics of the filtered rows only
+        tree = exp.select("*").from_(tree)
+    _check_functions(tree)
+    touched = _rewrite_relations(tree, scope, relations)
+    body = tree.sql(dialect=DIALECT, comments=False)
+    return Compiled(checked.kind, f"{head} {body}" if head else body, scope, tuple(sorted(touched)))
+
+
+# --- statement head --------------------------------------------------------------------------------------
+
+
+def _head(checked: Checked) -> str:
+    if checked.kind in {"SELECT", "WITH"}:
+        return ""
+    body = checked.tree.sql(dialect=DIALECT, comments=False)
+    return checked.sql.removesuffix(body).strip()
+
+
+# --- functions -------------------------------------------------------------------------------------------
+
+
+def _function_name(node: exp.Func) -> str | None:
+    """The name DuckDB runs for ``node``; ``None`` when it renders as an operator or literal form."""
+    if isinstance(node, exp.Anonymous):
+        return str(node.name).lower()
+    match = _HEAD.match(node.sql(dialect=DIALECT, comments=False))
+    return match.group(1).lower() if match else None
+
+
+def _check_functions(tree: exp.Expr) -> None:
+    for node in tree.walk():
+        if isinstance(node, exp.Func):
+            name = _function_name(node)
+            if name is not None and name not in ALLOWED_FUNCTIONS:
+                raise SandboxRejected("function", f"function {name} is not allowed")
+
+
+# --- relations -------------------------------------------------------------------------------------------
+
+
+def _with_of(node: exp.Expr) -> exp.With | None:
+    found = node.args.get("with_") or node.args.get("with")
+    return found if isinstance(found, exp.With) else None
+
+
+def _visible_ctes(table: exp.Table) -> set[str]:
+    """CTE names a reference may use: those of enclosing queries, and in a CTE body only earlier CTEs."""
+    visible: set[str] = set()
+    child: exp.Expr = table
+    came_from: exp.CTE | None = None
+    parent = table.parent
+    while parent is not None:
+        if isinstance(parent, exp.CTE):
+            came_from = parent
+        clause = _with_of(parent)
+        if clause is not None:
+            names = [cte.alias_or_name.lower() for cte in clause.expressions]
+            if child is clause and came_from is not None:
+                index = next(i for i, cte in enumerate(clause.expressions) if cte is came_from)
+                visible.update(names[:index])
+            else:
+                visible.update(names)
+        child, parent = parent, parent.parent
+    return visible
+
+
+_P: Final = "__mia_scope_project__"
+"""Placeholder column in the filter templates, replaced by the quoted project literal."""
+_S: Final = "__mia_scope_source__"
+"""Placeholder column for the relation's connector-id column."""
+
+_TEMPLATES: Final[Mapping[Filter, str]] = {
+    Filter.PROJECT_COLUMN: "project_id = __mia_scope_project__",
+    Filter.CONNECTIONS: (
+        "owner_project_id = __mia_scope_project__ OR connection_id IN "
+        "(SELECT connection_id FROM core.project_bindings WHERE project_id = __mia_scope_project__)"
+    ),
+    # mixed raw pulls: row by row through the campaign link
+    Filter.CAMPAIGN: (
+        "(__mia_scope_source__, campaign_id) IN (SELECT platform, campaign_id FROM link.campaign_app "
+        "WHERE project_id = __mia_scope_project__)"
+    ),
+    # accounts bound to this project alone, through connections no other project uses
+    Filter.ACCOUNT: (
+        "(__mia_scope_source__, account_id) IN ("
+        "SELECT source, selector_value FROM core.project_bindings "
+        "WHERE selector_type <> 'campaign' AND project_id = __mia_scope_project__ "
+        "EXCEPT SELECT source, selector_value FROM core.project_bindings "
+        "WHERE selector_type <> 'campaign' AND (project_id IS DISTINCT FROM __mia_scope_project__ "
+        "OR connection_id IN (SELECT connection_id FROM core.project_bindings "
+        "WHERE project_id IS DISTINCT FROM __mia_scope_project__)))"
+    ),
+}
+_PARSED: Final[Mapping[Filter, exp.Expr]] = {
+    kind: sqlglot.parse_one(text, read=DIALECT) for kind, text in _TEMPLATES.items()
+}
+
+
+def _filter(relation: str, rule: Rule, scope: Scope) -> exp.Expr | None:
+    """The row filter of ``relation`` in ``scope``; ``None`` for no filter."""
+    if scope.portfolio or rule.filter is Filter.GLOBAL:
+        return None
+    if rule.filter is Filter.PORTFOLIO_ONLY:
+        raise SandboxRejected(
+            "scope", f"{relation} cannot be split by project; it is available only in portfolio scope"
+        )
+    project = exp.Literal.string(str(scope.project))
+    source = rule.source_column or ""
+
+    def fill(node: exp.Expr) -> exp.Expr:
+        if isinstance(node, exp.Column) and not node.table:
+            if node.name == _P:
+                return project.copy()
+            if node.name == _S:
+                return exp.column(source)
+        return node
+
+    return _PARSED[rule.filter].copy().transform(fill)
+
+
+def _rewrite_relations(tree: exp.Expr, scope: Scope, relations: Relations) -> set[str]:
+    touched: set[str] = set()
+    replacements: list[tuple[exp.Table, exp.Expr]] = []
+    renamed: set[tuple[str, str]] = set()
+    for table in list(tree.find_all(exp.Table)):
+        if isinstance(table.this, exp.Func):
+            continue  # unnest/range/generate_series, checked by the pre-check
+        name = str(table.name).lower()
+        db = table.args.get("db")
+        if db is None:
+            if name not in _visible_ctes(table):
+                raise SandboxRejected("relation", f"{name} is not a CTE of this query; use <schema>.<table>")
+            continue
+        if table.args.get("catalog") is not None:
+            raise SandboxRejected("relation", "catalog-qualified names are not allowed")
+        schema = str(db.this).lower() if isinstance(db, exp.Identifier) else ""
+        relation = f"{schema}.{name}"
+        rule = relations.get(relation)
+        if rule is None:
+            raise SandboxRejected("relation", f"{relation} does not exist")
+        extra = sorted(
+            k for k, v in table.args.items() if v and k not in _TABLE_KEEP and k not in _TABLE_MOVE
+        )
+        if extra:
+            raise SandboxRejected("relation", f"table clause {extra[0]} is not allowed")
+        touched.add(relation)
+        condition = _filter(relation, rule, scope)
+        if condition is None:
+            continue
+        inner = exp.select("*").from_(exp.table_(name, db=schema)).where(condition)
+        alias = table.args.get("alias")
+        if alias is None:
+            alias = exp.TableAlias(this=exp.to_identifier(name))
+            renamed.add((schema, name))
+        subquery = exp.Subquery(this=inner, alias=alias.copy())
+        for key in _TABLE_MOVE:
+            if table.args.get(key):
+                subquery.set(key, table.args[key])
+        replacements.append((table, subquery))
+    for original, filtered in replacements:
+        original.replace(filtered)
+    if renamed:
+        for column in tree.find_all(exp.Column):
+            db = column.args.get("db")
+            if db is not None and (str(db.name).lower(), str(column.table).lower()) in renamed:
+                column.set("db", None)
+                column.set("catalog", None)
+    return touched

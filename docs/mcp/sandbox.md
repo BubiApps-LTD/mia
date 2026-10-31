@@ -1,6 +1,6 @@
 # Query sandbox
 
-> Last updated: 2026-10-31 — P3.04 · Source: blueprint §11.4 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P3.05 · Source: blueprint §11.4 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 - **Where it runs:** The query worker process, on the published generation ([§7.3](../architecture/overview.md)). Only the `raw`, `core`, `hist`, `link` and `meta` schemas exist. `state.sqlite` is never ATTACHed.
 - **DuckDB settings** (applied once when the worker instance is opened, then `lock_configuration = true`):
@@ -14,6 +14,14 @@
   - **Cache and handles:** `query_id` and cached results are bound to the token + project + permission version; they cannot be opened with another token or project.
   - **Out-of-scope surfaces:** `catalog_describe` sample rows, `meta.*`, MCP resources, proposal evidence and error messages also pass through the project filter.
   - `scope: "portfolio"` is possible only with a token that has portfolio permission.
+  - Code (P3.05): `mia.mcp.sandbox.compiler`. `resolve_scope` gives a project only to a token allowed on it and the portfolio only to a token for all projects. `compile_query(sql, scope, relations)` runs the pre-check, then resolves every relation against `Relations` (the generation's tables and columns) and every function against `ALLOWED_FUNCTIONS` by the name DuckDB runs. An unqualified name must be a CTE visible at that reference (an earlier CTE of the same `WITH`, or one of an enclosing query); otherwise DuckDB would resolve it to a system view such as `duckdb_tables`. In project scope each relation becomes `(SELECT * FROM <schema>.<table> WHERE <filter>) AS <name>`. `TABLESAMPLE` and `PIVOT` move to the filtered subquery; other table clauses are refused. `DESCRIBE`/`SUMMARIZE <table>` become the same statement over `SELECT * FROM <filtered>`. The filter follows the relation's columns:
+    - `project_id` column: rows of the project (unassigned rows only in the portfolio);
+    - `core.connections`: connections bound to the project or owned by it;
+    - raw/meta rows with `source`/`platform` and `campaign_id`: row by row through `link.campaign_app`;
+    - rows with `source`/`platform` and `account_id` but no campaign: only accounts bound to this project alone, through connections no other project uses;
+    - `meta.datasets`, `meta.columns`: no filter (catalog documentation);
+    - anything else: refused in project scope, visible only in the portfolio.
+  - `Compiled.relations` lists the logical relations a query touches, for the provenance footer (P3.06).
 - **`as_of`:** With `as_of`, the compiler rewrites each `core.<table>` reference into `core_as_of.<table>(TIMESTAMPTZ '<as_of>')`, a table macro persisted in the generation that filters the `hist` versions on their validity interval ([hist layer](../data/hist-layer.md), [ADR-0026](../architecture/adr/0026-sp07-as-of-validity-intervals-and-table-macros.md)). The macros are allowlisted only through this rewrite; agents do not call them by name. No session variable is used (a forgotten variable returns an empty result silently).
 - **SQL pre-check:** Single-statement check with the parser. Only `SELECT`/`WITH`/`DESCRIBE`/`SUMMARIZE`/`EXPLAIN` are allowed. `COPY`, `ATTACH`, `INSTALL`, `LOAD`, `PRAGMA`, `SET`, `CREATE`, `INSERT`, `UPDATE`, `DELETE`, `EXPORT`, `CALL` are forbidden. File reading functions (`read_*`, `glob`) are rejected.
   - Code (P3.04): `mia.mcp.sandbox.precheck` (sqlglot, DuckDB dialect, pinned version). `EXPLAIN [ANALYZE]`, `DESCRIBE` and `SUMMARIZE` take a checked query (`DESCRIBE`/`SUMMARIZE` also a table name); DuckDB's `FROM`-first form counts as `SELECT`. One trailing `;` is allowed. No write, DDL, configuration, extension, attach, pragma, transaction or `CALL` node may appear anywhere in the tree.

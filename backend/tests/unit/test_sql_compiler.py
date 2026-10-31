@@ -1,0 +1,385 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+
+"""Acceptance test for P3.05 (U-09, ADR-0021): the permission-aware SQL compiler.
+
+Fixture: two projects share one Meta ad account connection (campaign bindings) and each has its own
+RevenueCat project connection. The compiled queries run on DuckDB and must:
+
+- return only the project's rows from ``core``/``link`` tables, from mixed raw pulls (row level through
+  ``link.campaign_app``) and from account-level raw/meta rows of accounts bound to this project alone;
+- refuse catalog-qualified names, system views, dynamic SQL, non-allowlisted functions, unknown relations,
+  a CTE name used outside its scope and relations that cannot be split by project;
+- give the portfolio only to a token for all projects, and then unfiltered rows;
+- keep ordinary analytic queries working.
+"""
+
+from collections.abc import Iterator
+
+import duckdb
+import pytest
+
+from mia.mcp.sandbox import SandboxRejected
+from mia.mcp.sandbox.compiler import (
+    ALLOWED_FUNCTIONS,
+    Filter,
+    Relations,
+    Scope,
+    ScopeDenied,
+    compile_query,
+    resolve_scope,
+    rule_for,
+)
+
+SETUP = """
+CREATE SCHEMA core; CREATE SCHEMA link; CREATE SCHEMA raw; CREATE SCHEMA meta;
+CREATE TABLE core.projects (project_id VARCHAR, name VARCHAR);
+INSERT INTO core.projects VALUES ('p1', 'Alpha app'), ('p2', 'Bravo app');
+CREATE TABLE core.connections (connection_id VARCHAR, source VARCHAR, level VARCHAR, owner_project_id VARCHAR,
+    display_name VARCHAR);
+INSERT INTO core.connections VALUES
+    ('k-meta', 'meta_ads', 'account', NULL, 'Shared BM'),
+    ('k-rc1', 'revenuecat', 'project', 'p1', 'RC alpha'),
+    ('k-rc2', 'revenuecat', 'project', 'p2', 'RC bravo'),
+    ('k-other', 'tiktok_ads', 'account', NULL, 'Unused');
+CREATE TABLE core.project_bindings (project_id VARCHAR, connection_id VARCHAR, source VARCHAR,
+    selector_type VARCHAR, selector_value VARCHAR, method VARCHAR);
+INSERT INTO core.project_bindings VALUES
+    ('p1', 'k-meta', 'meta_ads', 'ad_account', 'act-shared', 'manual'),
+    ('p2', 'k-meta', 'meta_ads', 'ad_account', 'act-shared', 'manual'),
+    ('p1', 'k-meta', 'meta_ads', 'campaign', 'c-alpha', 'auto'),
+    ('p2', 'k-meta', 'meta_ads', 'campaign', 'c-bravo', 'auto'),
+    ('p1', 'k-rc1', 'revenuecat', 'rc_project', 'rc-alpha', 'manual'),
+    ('p2', 'k-rc2', 'revenuecat', 'rc_project', 'rc-bravo', 'manual');
+CREATE TABLE link.campaign_app (platform VARCHAR, campaign_id VARCHAR, app_id VARCHAR, project_id VARCHAR,
+    method VARCHAR, status VARCHAR);
+INSERT INTO link.campaign_app VALUES
+    ('meta_ads', 'c-alpha', NULL, 'p1', 'auto', 'assigned'),
+    ('meta_ads', 'c-bravo', NULL, 'p2', 'auto', 'assigned');
+CREATE TABLE core.ad_perf_campaign_country_daily (platform VARCHAR, account_id VARCHAR, campaign_id VARCHAR,
+    source_date DATE, country VARCHAR, spend DECIMAL(38,9), project_id VARCHAR);
+INSERT INTO core.ad_perf_campaign_country_daily VALUES
+    ('meta_ads', 'act-shared', 'c-alpha', DATE '2026-10-01', 'US', 10, 'p1'),
+    ('meta_ads', 'act-shared', 'c-alpha', DATE '2026-10-02', 'DE', 11, 'p1'),
+    ('meta_ads', 'act-shared', 'c-bravo', DATE '2026-10-01', 'US', 99, 'p2'),
+    ('meta_ads', 'act-shared', 'c-loose', DATE '2026-10-01', 'US', 5, NULL);
+CREATE TABLE raw.meta_ads__campaign_country_daily (source VARCHAR, account_id VARCHAR, campaign_id VARCHAR,
+    source_date DATE, spend DECIMAL(38,9));
+INSERT INTO raw.meta_ads__campaign_country_daily VALUES
+    ('meta_ads', 'act-shared', 'c-alpha', DATE '2026-10-01', 10),
+    ('meta_ads', 'act-shared', 'c-bravo', DATE '2026-10-01', 99),
+    ('meta_ads', 'act-shared', 'c-loose', DATE '2026-10-01', 5);
+CREATE TABLE raw.meta_ads__account_daily (source VARCHAR, account_id VARCHAR, source_date DATE,
+    spend DECIMAL(38,9));
+INSERT INTO raw.meta_ads__account_daily VALUES ('meta_ads', 'act-shared', DATE '2026-10-01', 114);
+CREATE TABLE raw.revenuecat__events (source VARCHAR, account_id VARCHAR, event_type VARCHAR);
+INSERT INTO raw.revenuecat__events VALUES
+    ('revenuecat', 'rc-alpha', 'renewal'), ('revenuecat', 'rc-bravo', 'refund');
+CREATE TABLE raw.loose_stream (payload VARCHAR);
+INSERT INTO raw.loose_stream VALUES ('Bravo Secret Launch');
+CREATE TABLE meta.datasets (dataset VARCHAR, description VARCHAR);
+INSERT INTO meta.datasets VALUES ('core.projects', 'Projects.');
+CREATE TABLE meta.pulls (pull_id VARCHAR, source VARCHAR, stream VARCHAR, account_id VARCHAR);
+INSERT INTO meta.pulls VALUES
+    ('u1', 'meta_ads', 'campaign_country_daily', 'act-shared'),
+    ('u2', 'revenuecat', 'events', 'rc-alpha'),
+    ('u3', 'revenuecat', 'events', 'rc-bravo');
+"""
+
+P2_MARKS = ("p2", "c-bravo", "rc-bravo", "Bravo", "k-rc2", "c-loose", "act-shared")
+"""Values that must never appear in p1's results of tables whose rows belong to p2 or to no project."""
+
+
+@pytest.fixture(scope="module")
+def conn() -> Iterator[duckdb.DuckDBPyConnection]:
+    c = duckdb.connect()
+    c.execute(SETUP)
+    yield c
+    c.close()
+
+
+@pytest.fixture(scope="module")
+def relations(conn: duckdb.DuckDBPyConnection) -> Relations:
+    rows = conn.execute(
+        "SELECT table_schema || '.' || table_name, list(column_name ORDER BY ordinal_position) "
+        "FROM information_schema.columns WHERE table_schema IN ('core', 'link', 'raw', 'meta') GROUP BY ALL"
+    ).fetchall()
+    return Relations.from_columns(dict(rows))
+
+
+P1 = Scope("p1")
+PORTFOLIO = Scope(None, portfolio=True)
+
+
+def run(
+    conn: duckdb.DuckDBPyConnection, relations: Relations, sql: str, scope: Scope = P1
+) -> list[tuple[object, ...]]:
+    return conn.execute(compile_query(sql, scope, relations).sql).fetchall()
+
+
+# --- rules -----------------------------------------------------------------------------------------------
+
+
+def test_rules_follow_the_columns(relations: Relations) -> None:
+    expected = {
+        "core.projects": Filter.PROJECT_COLUMN,
+        "core.project_bindings": Filter.PROJECT_COLUMN,
+        "core.connections": Filter.CONNECTIONS,
+        "link.campaign_app": Filter.PROJECT_COLUMN,
+        "core.ad_perf_campaign_country_daily": Filter.PROJECT_COLUMN,
+        "raw.meta_ads__campaign_country_daily": Filter.CAMPAIGN,
+        "raw.meta_ads__account_daily": Filter.ACCOUNT,
+        "raw.revenuecat__events": Filter.ACCOUNT,
+        "raw.loose_stream": Filter.PORTFOLIO_ONLY,
+        "meta.datasets": Filter.GLOBAL,
+        "meta.pulls": Filter.ACCOUNT,
+    }
+    assert {k: v.filter for k, v in relations.rules.items()} == expected
+    assert rule_for("core.ad_accounts", ["platform", "account_id"]).source_column == "platform"
+    with pytest.raises(ValueError, match="not a generation relation"):
+        Relations.from_columns({"main.x": ["a"]})
+
+
+# --- project scope ---------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("sql", "expected"),
+    [
+        ("SELECT project_id, name FROM core.projects", [("p1", "Alpha app")]),
+        ("SELECT connection_id FROM core.connections ORDER BY 1", [("k-meta",), ("k-rc1",)]),
+        (
+            "SELECT selector_value FROM core.project_bindings ORDER BY 1",
+            [("act-shared",), ("c-alpha",), ("rc-alpha",)],
+        ),
+        ("SELECT campaign_id FROM link.campaign_app", [("c-alpha",)]),
+        (
+            "SELECT campaign_id, sum(spend) FROM core.ad_perf_campaign_country_daily GROUP BY ALL",
+            [("c-alpha", 21)],
+        ),
+        ("SELECT campaign_id, spend FROM raw.meta_ads__campaign_country_daily", [("c-alpha", 10)]),
+        ("SELECT count(*) FROM raw.meta_ads__account_daily", [(0,)]),
+        ("SELECT account_id, event_type FROM raw.revenuecat__events", [("rc-alpha", "renewal")]),
+        ("SELECT pull_id FROM meta.pulls", [("u2",)]),
+        ("SELECT dataset FROM meta.datasets", [("core.projects",)]),
+        ("FROM core.projects SELECT name", [("Alpha app",)]),
+        # unaliased, aliased, column-aliased and fully qualified column references
+        ("SELECT core.projects.name FROM core.projects", [("Alpha app",)]),
+        ("SELECT p.name FROM core.projects AS p", [("Alpha app",)]),
+        ("SELECT n FROM core.projects AS p(i, n)", [("Alpha app",)]),
+        # joins, CTEs, subqueries and set operations are filtered at every reference
+        (
+            "WITH c AS (SELECT campaign_id FROM link.campaign_app) "
+            "SELECT r.campaign_id FROM raw.meta_ads__campaign_country_daily r JOIN c USING (campaign_id)",
+            [("c-alpha",)],
+        ),
+        (
+            "SELECT count(*) FROM core.ad_perf_campaign_country_daily "
+            "WHERE campaign_id IN (SELECT campaign_id FROM raw.meta_ads__campaign_country_daily)",
+            [(2,)],
+        ),
+        (
+            "SELECT project_id FROM core.projects UNION ALL SELECT project_id FROM link.campaign_app",
+            [("p1",), ("p1",)],
+        ),
+        (
+            "SELECT count(*) FROM core.ad_perf_campaign_country_daily "
+            "WHERE project_id IS NULL OR project_id <> 'p1'",
+            [(0,)],
+        ),
+    ],
+)
+def test_project_scope_returns_only_the_projects_rows(
+    conn: duckdb.DuckDBPyConnection, relations: Relations, sql: str, expected: list[tuple[object, ...]]
+) -> None:
+    assert sorted(run(conn, relations, sql)) == sorted(expected)
+
+
+def test_statistics_cover_only_the_projects_rows(
+    conn: duckdb.DuckDBPyConnection, relations: Relations
+) -> None:
+    for sql in (
+        "SUMMARIZE core.ad_perf_campaign_country_daily",
+        "SUMMARIZE SELECT * FROM raw.meta_ads__campaign_country_daily",
+        "DESCRIBE core.projects",
+        "EXPLAIN ANALYZE SELECT * FROM raw.revenuecat__events",
+    ):
+        compiled = compile_query(sql, P1, relations)
+        text = repr(conn.execute(compiled.sql).fetchall())
+        if sql.startswith("SUMMARIZE"):
+            assert not any(mark in text for mark in ("99", "c-bravo", "c-loose")), sql
+    summary = run(conn, relations, "SUMMARIZE core.ad_perf_campaign_country_daily")
+    spend = next(r for r in summary if r[0] == "spend")
+    assert (spend[2], spend[3]) == ("10.000000000", "11.000000000")
+
+
+def test_tablesample_and_pivot_apply_to_the_filtered_rows(
+    conn: duckdb.DuckDBPyConnection, relations: Relations
+) -> None:
+    assert run(conn, relations, "SELECT name FROM core.projects TABLESAMPLE 100%") == [("Alpha app",)]
+    pivot = run(
+        conn,
+        relations,
+        "SELECT * FROM core.ad_perf_campaign_country_daily PIVOT (sum(spend) FOR country IN ('US', 'DE')) "
+        "ORDER BY ALL",
+    )
+    assert not any(mark in repr(pivot) for mark in ("c-bravo", "c-loose"))
+
+
+def test_compiled_reports_the_relations_touched(relations: Relations) -> None:
+    compiled = compile_query(
+        "SELECT * FROM core.projects p JOIN link.campaign_app l USING (project_id)", P1, relations
+    )
+    assert compiled.relations == ("core.projects", "link.campaign_app")
+    assert compiled.kind == "SELECT"
+    assert "project_id = 'p1'" in compiled.sql
+
+
+def test_project_literal_is_quoted(conn: duckdb.DuckDBPyConnection, relations: Relations) -> None:
+    sneaky = Scope("p1' OR '1' = '1")
+    assert run(conn, relations, "SELECT * FROM core.projects", sneaky) == []
+
+
+def test_no_leak_of_another_project_in_project_scope(
+    conn: duckdb.DuckDBPyConnection, relations: Relations
+) -> None:
+    for relation, rule in relations.rules.items():
+        if rule.filter in {Filter.PORTFOLIO_ONLY, Filter.GLOBAL}:
+            continue
+        rows = run(conn, relations, "SELECT * FROM " + relation)  # noqa: S608 - known names
+        marks: tuple[str, ...] = (
+            P2_MARKS
+            if relation not in {"core.connections", "core.project_bindings", "meta.pulls"}
+            else ("p2", "c-bravo", "rc-bravo", "k-rc2")
+        )
+        if relation in {"core.ad_perf_campaign_country_daily", "raw.meta_ads__campaign_country_daily"}:
+            marks = ("p2", "c-bravo", "c-loose")
+        assert not any(mark in repr(rows) for mark in marks), (relation, rows)
+
+
+# --- rejections ------------------------------------------------------------------------------------------
+
+
+REJECTED = {
+    "catalog_qualified": "SELECT * FROM mia.core.projects",
+    "information_schema": "SELECT * FROM information_schema.tables",
+    "system_view_unqualified": "SELECT * FROM duckdb_tables",
+    "system_function": "SELECT * FROM duckdb_tables()",
+    "pg_catalog": "SELECT * FROM pg_catalog.pg_class",
+    "main_schema": "SELECT * FROM main.duckdb_tables",
+    "dynamic_sql": "SELECT * FROM query('SELECT * FROM core.projects')",
+    "dynamic_sql_table": "SELECT * FROM query_table('core.projects')",
+    "dynamic_scalar": "SELECT json_execute_serialized_sql('x')",
+    "unknown_function": "SELECT core_as_of_projects(1)",
+    "unknown_scalar": "SELECT pragma_version()",
+    "setting": "SELECT current_setting('threads')",
+    "env": "SELECT getenv('HOME')",
+    "file_read": "SELECT * FROM read_parquet('/data/lake/raw/meta/x.parquet')",
+    "unknown_relation": "SELECT * FROM core.nope",
+    "portfolio_only_raw": "SELECT * FROM raw.loose_stream",
+    "self_cte_shadow": "WITH duckdb_tables AS (SELECT * FROM duckdb_tables) SELECT * FROM duckdb_tables",
+    "sibling_cte_shadow": "SELECT * FROM (WITH duckdb_tables AS (SELECT 1) SELECT 1) AS s, duckdb_tables",
+    "later_cte": "WITH a AS (SELECT * FROM b), b AS (SELECT 1 AS x) SELECT * FROM a",
+    "cte_in_subquery_scope": "SELECT (WITH t AS (SELECT 1) SELECT 1), * FROM t",
+    "describe_system": "DESCRIBE information_schema.tables",
+    "summarize_portfolio_only": "SUMMARIZE raw.loose_stream",
+    "macro": "SELECT * FROM core_as_of.ad_campaigns(TIMESTAMPTZ '2026-01-01')",
+}
+
+
+@pytest.mark.parametrize("sql", REJECTED.values(), ids=REJECTED.keys())
+def test_escapes_are_rejected(relations: Relations, sql: str) -> None:
+    with pytest.raises(SandboxRejected) as caught:
+        compile_query(sql, P1, relations)
+    assert not any(mark in caught.value.message for mark in ("p2", "Bravo", "c-bravo"))
+
+
+def test_cte_names_in_scope_are_accepted(conn: duckdb.DuckDBPyConnection, relations: Relations) -> None:
+    sql = (
+        "WITH a AS (SELECT 1 AS x), b AS (SELECT x FROM a) "
+        "SELECT (SELECT count(*) FROM b), x FROM a UNION ALL SELECT 2, x FROM b"
+    )
+    assert sorted(run(conn, relations, sql)) == [(1, 1), (2, 1)]
+
+
+def test_portfolio_only_relation_is_visible_in_the_portfolio(
+    conn: duckdb.DuckDBPyConnection, relations: Relations
+) -> None:
+    assert run(conn, relations, "SELECT payload FROM raw.loose_stream", PORTFOLIO) == [
+        ("Bravo Secret Launch",)
+    ]
+
+
+# --- portfolio and scope permission ----------------------------------------------------------------------
+
+
+def test_portfolio_is_unfiltered(conn: duckdb.DuckDBPyConnection, relations: Relations) -> None:
+    rows = run(conn, relations, "SELECT count(*) FROM core.ad_perf_campaign_country_daily", PORTFOLIO)
+    assert rows == [(4,)]
+    assert run(conn, relations, "SELECT count(*) FROM raw.meta_ads__campaign_country_daily", PORTFOLIO) == [
+        (3,)
+    ]
+
+
+def test_resolve_scope_follows_the_token() -> None:
+    assert resolve_scope(None, project="p2") == Scope("p2")
+    assert resolve_scope(None, portfolio=True) == Scope(None, portfolio=True)
+    assert resolve_scope(("p1",), project="p1") == Scope("p1")
+    with pytest.raises(ScopeDenied, match="may not read"):
+        resolve_scope(("p1",), project="p2")
+    with pytest.raises(ScopeDenied, match="portfolio"):
+        resolve_scope(("p1",), portfolio=True)
+    with pytest.raises(ScopeDenied, match="project is required"):
+        resolve_scope(None)
+    with pytest.raises(ScopeDenied, match="not both"):
+        resolve_scope(None, project="p1", portfolio=True)
+    with pytest.raises(ValueError, match="either one project"):
+        Scope(None)
+    with pytest.raises(ValueError, match="either one project"):
+        Scope("p1", portfolio=True)
+
+
+# --- ordinary analytics keep working ---------------------------------------------------------------------
+
+
+LEGIT = [
+    "SELECT source_date, sum(spend) AS s, avg(spend), count(*), count(DISTINCT country) "
+    "FROM core.ad_perf_campaign_country_daily GROUP BY ALL ORDER BY 1",
+    "SELECT campaign_id, sum(spend) OVER (PARTITION BY campaign_id ORDER BY source_date), "
+    "row_number() OVER (ORDER BY source_date), lag(spend) OVER (ORDER BY source_date) "
+    "FROM core.ad_perf_campaign_country_daily",
+    "SELECT date_trunc('week', source_date), strftime(source_date, '%Y-%m'), date_diff('day', source_date, "
+    "DATE '2026-11-01'), extract(year FROM source_date), current_date, now() < TIMESTAMPTZ '2100-01-01' "
+    "FROM core.ad_perf_campaign_country_daily",
+    "SELECT coalesce(NULL, 1), nullif(1, 1), greatest(1, 2), least(1, 2), CAST('1' AS INT), "
+    "TRY_CAST('x' AS INT), "
+    "'1'::INT, if(true, 1, 2), CASE WHEN true THEN 1 END",
+    "SELECT lower(name), upper(name), length(name), substr(name, 1, 2), concat(name, '!'), name || '?', "
+    "regexp_matches(name, 'A'), regexp_replace(name, 'a', 'b'), split_part(name, ' ', 1), trim(name), "
+    "replace(name, 'a', 'b'), starts_with(name, 'A'), name LIKE 'A%', name ILIKE 'a%' FROM core.projects",
+    "SELECT round(2.5), floor(1.2), ceil(1.2), abs(-1), sqrt(4), power(2, 3), 2 ** 3, ln(2), log10(10), "
+    "7 % 3",
+    "SELECT list_transform([1, 2], x -> x + 1), list_filter([1, 2], x -> x > 1), [1, 2][1], {'a': 1}.a, "
+    "struct_pack(a := 1), len([1]), array_agg(name), string_agg(name, ','), list_sort([2, 1]) "
+    "FROM core.projects",
+    "SELECT median(spend), quantile_cont(spend, 0.5), approx_count_distinct(country), stddev(spend), "
+    "arg_max(campaign_id, spend), max_by(campaign_id, spend), count(*) FILTER (WHERE spend > 10), "
+    "bool_or(spend > 10), mode(country) FROM core.ad_perf_campaign_country_daily",
+    "SELECT json_extract('{\"a\": 1}', '$.a'), json_extract_string('{\"a\": 1}', '$.a'), "
+    "'{\"a\": 1}'::JSON->>'a', to_json({'a': 1}), md5('x'), hash('x')",
+    "SELECT * FROM generate_series(DATE '2026-10-01', DATE '2026-10-03', INTERVAL 1 DAY) t(d) "
+    "LEFT JOIN core.ad_perf_campaign_country_daily a ON a.source_date = t.d",
+    "SELECT unnest([1, 2]) AS n, epoch_ms(0), make_date(2026, 1, 1), strptime('2026', '%Y')",
+    "EXPLAIN SELECT * FROM core.projects",
+    "SELECT exists(SELECT 1 FROM core.projects), 1 IN (SELECT 1), 1 BETWEEN 0 AND 2",
+]
+
+
+@pytest.mark.parametrize("sql", LEGIT)
+def test_ordinary_analytics_run(conn: duckdb.DuckDBPyConnection, relations: Relations, sql: str) -> None:
+    run(conn, relations, sql)
+    run(conn, relations, sql, PORTFOLIO)
+
+
+def test_allowlist_excludes_dangerous_names() -> None:
+    for name in ("query", "query_table", "read_csv", "glob", "getenv", "current_setting", "duckdb_tables"):
+        assert name not in ALLOWED_FUNCTIONS

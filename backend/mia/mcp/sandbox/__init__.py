@@ -10,10 +10,23 @@
   published generation READ_ONLY with locked settings (``mia.warehouse.worker``). A shorter timeout is
   enforced with the worker's ``interrupt()``; a worker that does not answer at all is restarted.
 
-The project scope, the function allowlist and the ``as_of`` rewrite are the permission-aware compiler
-(P3.05) on top of this module.
+- ``compile_query`` (``mia.mcp.sandbox.compiler``, P3.05) is the permission-aware compiler on top of the
+  pre-check: it resolves every relation and function against the allowlists and rewrites logical names
+  into project-filtered physical ones (U-09); ``resolve_scope`` gives the portfolio only to a token for
+  all projects. The ``as_of`` rewrite arrives with P7.06.
 """
 
+from mia.mcp.sandbox.compiler import (
+    ALLOWED_FUNCTIONS,
+    Compiled,
+    Filter,
+    Relations,
+    Rule,
+    Scope,
+    ScopeDenied,
+    compile_query,
+    resolve_scope,
+)
 from mia.mcp.sandbox.precheck import (
     ALLOWED_STATEMENTS,
     FORBIDDEN_STATEMENTS,
@@ -30,14 +43,23 @@ from mia.mcp.sandbox.runner import (
 )
 
 __all__ = [
+    "ALLOWED_FUNCTIONS",
     "ALLOWED_STATEMENTS",
     "DEFAULT_TIMEOUT_S",
     "FORBIDDEN_STATEMENTS",
     "MAX_TIMEOUT_S",
     "Checked",
+    "Compiled",
+    "Filter",
     "QuerySandbox",
+    "Relations",
+    "Rule",
     "SandboxRejected",
     "SandboxTimeout",
+    "Scope",
+    "ScopeDenied",
+    "compile_query",
     "precheck",
+    "resolve_scope",
     "resolve_timeout",
 ]
