@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""FastAPI application factory: the panel API routes plus the MCP endpoint at ``/mcp`` (P3.01, ADR-0027)."""
+"""FastAPI application factory: the panel API under ``/api`` (P2.01), the MCP endpoint at ``/mcp`` (P3.01,
+ADR-0027) and the built panel SPA for every other GET (P2.01, ADR-0005)."""
 
 import threading
 from collections.abc import AsyncIterator
@@ -17,6 +18,9 @@ from mia.mcp.audit import AuditLog
 from mia.mcp.reader import ReadService, generation_path
 from mia.mcp.server import MCP_PATH, apply_public_url, build_server, mount_app
 from mia.mcp.tokens import StateTokenVerifier
+from mia.panel_api import router as panel_router
+from mia.panel_api.spa import mount_spa
+from mia.panel_api.spa import panel_dir as configured_panel_dir
 from mia.state import data_dir as configured_data_dir
 from mia.state import open_state, state_path
 from mia.state.settings import public_url
@@ -32,11 +36,13 @@ def create_app(
     master_key_path: Path | None = None,
     data_dir: Path | None = None,
     token_verifier: TokenVerifier | None = None,
+    panel_dir: Path | None = None,
 ) -> FastAPI:
     """Build the MIA ASGI application; ``data_dir`` defaults to ``$MIA_DATA_DIR`` or ``/data``.
 
     ``token_verifier`` checks MCP bearer tokens (S-03); the default checks the panel-issued tokens hashed in
-    ``state.sqlite`` (P3.02) and admits nothing before the state is open.
+    ``state.sqlite`` (P3.02) and admits nothing before the state is open. ``panel_dir`` is the built SPA
+    (default ``$MIA_PANEL_DIR``); without one only the API, ``/healthz`` and ``/mcp`` are served.
     """
     install_log_redaction()  # S-01: every log record of the process is scrubbed of known secrets
     key_path = master_key_path if master_key_path is not None else configured_master_key_path()
@@ -93,7 +99,11 @@ def create_app(
                 running.stop()
             app.state.state_engine.dispose()
 
-    app = FastAPI(title="MIA", version=__version__, lifespan=lifespan)
+    # No /docs, /redoc or /openapi.json at runtime: the OpenAPI document is generated into the repo instead
+    # (mia.panel_api.openapi) and feeds the panel's TypeScript client.
+    app = FastAPI(
+        title="MIA", version=__version__, lifespan=lifespan, openapi_url=None, docs_url=None, redoc_url=None
+    )
     app.state.mcp_server = mcp_server
 
     @app.get("/healthz", include_in_schema=False)
@@ -102,5 +112,9 @@ def create_app(
 
     # The MCP app is routed for the exact path /mcp only (no /mcp/mcp, no /mcp/ redirect; ADR-0027 amendment):
     # its bearer middleware wraps only the MCP route, and routes added later and unknown paths stay FastAPI's.
+    app.include_router(panel_router)
     app.router.routes.append(Route(MCP_PATH, endpoint=mcp_app))
+    spa = panel_dir if panel_dir is not None else configured_panel_dir()
+    if spa is not None:
+        mount_spa(app, spa)  # last: the SPA only sees what no route above matched
     return app

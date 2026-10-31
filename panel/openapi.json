@@ -1,0 +1,55 @@
+{
+  "components": {
+    "schemas": {
+      "SystemInfo": {
+        "additionalProperties": false,
+        "description": "What the panel shows before anything is configured: the product and its version.",
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "version"
+        ],
+        "title": "SystemInfo",
+        "type": "object"
+      }
+    }
+  },
+  "info": {
+    "title": "MIA panel API",
+    "version": "1"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/api/system": {
+      "get": {
+        "description": "The product name and the running version (no secret, no project data).",
+        "operationId": "getSystemInfo",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SystemInfo"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "System Info",
+        "tags": [
+          "panel"
+        ]
+      }
+    }
+  }
+}

@@ -1,6 +1,6 @@
 # Technology stack and repo structure
 
-> Last updated: 2026-10-31 — P3.12 · Source: blueprint §18.1, §18.2 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P2.01 · Source: blueprint §18.1, §18.2 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Stack (D-05)
 
@@ -29,7 +29,7 @@
 
 ## Panel toolchain
 
-`panel/package.json` pins pnpm through `packageManager` (`corepack pnpm` works when `pnpm` is not on PATH) and requires Node >= 22.12; `pnpm-lock.yaml` is committed. Stack: React 19, Vite, TypeScript 6 (`strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`; typescript-eslint does not support TypeScript 7 yet), Tailwind 4 via `@tailwindcss/vite`, shadcn/ui (`components.json`, tokens in `src/index.css`, components in `src/components/ui/`), TanStack Router (code-based route tree in `src/router.tsx`) and TanStack Query (one `QueryClient` in `src/app.tsx`). Scripts: `lint` (eslint `strictTypeChecked` + react-hooks, then `prettier --check`), `typecheck` (`tsc -b`), `test` (vitest + jsdom + Testing Library, `src/**/*.test.tsx`), `build`, `dev` (proxies `/api` and `/healthz` to `127.0.0.1:8790`) and `e2e` (Playwright skeleton in `e2e/`; browsers are installed on demand and the suite is not yet part of a gate). `gate verify:task` (when `panel/` changed) and `gate verify:batch` run lint, typecheck and test, installing from the lockfile first when `node_modules` is missing.
+`panel/package.json` pins pnpm through `packageManager` (`corepack pnpm` works when `pnpm` is not on PATH) and requires Node >= 22.12; `pnpm-lock.yaml` is committed. Stack: React 19, Vite, TypeScript 6 (`strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`; typescript-eslint does not support TypeScript 7 yet), Tailwind 4 via `@tailwindcss/vite`, shadcn/ui (`components.json`, tokens in `src/index.css`, components in `src/components/ui/`), TanStack Router (code-based route tree in `src/router.tsx`) and TanStack Query (one `QueryClient` in `src/app.tsx`). Scripts: `lint` (eslint `strictTypeChecked` + react-hooks, then `prettier --check`), `typecheck` (`tsc -b`), `test` (vitest + jsdom + Testing Library, `src/**/*.test.{ts,tsx}`), `build`, `api:generate` (rewrites the generated API types, see [panel API](../panel/panel.md#panel-api-and-client)), `dev` (proxies `/api` and `/healthz` to `127.0.0.1:8790`) and `e2e` (Playwright skeleton in `e2e/`; browsers are installed on demand and the suite is not yet part of a gate). `gate verify:task` (when `panel/` changed) and `gate verify:batch` run lint, typecheck and test, installing from the lockfile first when `node_modules` is missing.
 
 ## Repo structure
 
