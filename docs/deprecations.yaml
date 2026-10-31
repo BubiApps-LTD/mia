@@ -145,3 +145,10 @@ apis:
     checked: 2026-10-31
     shutdown: null
     source: https://developers.google.com/analytics/devguides/config/admin/v1/changelog
+  - connector: admob
+    api: AdMob API (accounts, apps, ad units, network and mediation reports)
+    version: v1
+    owner: maintainer
+    checked: 2026-10-31
+    shutdown: null
+    source: https://developers.google.com/admob/api/release-notes

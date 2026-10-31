@@ -1,6 +1,6 @@
 # `core` tables and common columns
 
-> Last updated: 2026-10-31 — P5.03 · Source: blueprint §8.4, §8.5 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P5.04 · Source: blueprint §8.4, §8.5 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Common columns (in every fact table)
 
@@ -95,7 +95,7 @@ The grain and natural key of each table are defined in the catalog. The list bel
 
 | Table | Grain | Source |
 |---|---|---|
-| `core.ad_revenue_daily` | app × day × country × format × network × ad unit | AdMob (network/mediation), MAX Revenue Reporting |
+| `core.ad_revenue_daily` | app × day × country × format × network × ad unit | AdMob (network/mediation), MAX Revenue Reporting; AdMob since P5.04: `report` (`network`/`mediation`, overlapping, never added), `revenue` (estimated earnings) + `currency`, `impressions`, `clicks`, `ad_requests`, `matched_requests`, `warnings`; project from the `ad_unit` binding |
 | `core.user_ad_revenue` | user × day × ad unit | MAX User-Level (IDFA/GAID, IDFV, `user_id`, impressions, revenue) |
 
 **MMP**

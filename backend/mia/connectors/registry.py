@@ -11,6 +11,7 @@ from collections.abc import Callable, Mapping, Sequence
 
 import pyarrow as pa
 
+from mia.connectors.admob import AdMobConnector
 from mia.connectors.app_store_connect import AppStoreConnectConnector
 from mia.connectors.apple_ads import AppleAdsConnector
 from mia.connectors.base.recorder import RecordableConnector
@@ -34,6 +35,7 @@ CONNECTORS: Sequence[ConnectorFactory] = (
     AppleAdsConnector,
     Ga4Connector,
     BigQueryBridgeConnector,
+    AdMobConnector,
 )
 
 

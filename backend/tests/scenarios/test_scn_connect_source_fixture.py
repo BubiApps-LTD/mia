@@ -78,6 +78,12 @@ build publishes ``core.firebase_events`` (parameters and user properties as MAPs
 property's days) with the bound dataset's project, invisible from another project. A late event restates its
 day in full, an unchanged re-pull writes no file, and the extract → Cloud Storage fallback publishes the same
 rows.
+
+C-12 AdMob (P5.04): the user's OAuth client signs in with the AdMob read scopes, the card test reads the
+account, its apps, ad units and one report, and discovery offers the ad units; the network and mediation
+reports are pulled and the build publishes ``core.ad_revenue_daily`` (two overlapping reports, earnings in the
+reporting currency, AdMob's warnings) with the project of each bound ad unit, invisible from another project.
+An unchanged re-pull writes no file and a restatement inside the 30 days replaces the account day in full.
 """
 
 import json
@@ -2081,3 +2087,150 @@ async def test_scn_connect_source_fixture_bigquery_bridge(data_dir: Path) -> Non
     rebuild_warehouse(fallback_dir / "lake", fallback_dir / "mia.duckdb", models, catalog, snapshot)
     with duckdb.connect(str(fallback_dir / "mia.duckdb"), read_only=True) as conn:
         assert conn.execute(BQ_SQL).fetchall() == rows
+
+
+# --- C-12 AdMob (P5.04) -------------------------------------------------------------------------------------
+
+ADMOB_NOW = datetime(2026, 1, 10, 18, 30, tzinfo=UTC)
+ADMOB_SQL = (
+    "SELECT report, CAST(source_date AS VARCHAR), source_tz, ad_unit_id, network, platform, country, "
+    "ad_format, CAST(revenue AS VARCHAR), currency, impressions, project_id FROM core.ad_revenue_daily "
+    "ORDER BY report, source_date, ad_unit_id, network"
+)
+
+
+async def test_scn_connect_source_fixture_admob(data_dir: Path) -> None:
+    """C-12 AdMob (P5.04): sign-in with the user's OAuth client, card and ad unit discovery, the network
+    and mediation reports → core.ad_revenue_daily with the bound ad units' project, invisible from another
+    project; a restatement inside the 30 days replaces the account day in full and an unchanged re-pull
+    writes no file."""
+    from mia.connectors.admob import AdMobConnector
+    from mia.connectors.admob.fake import (
+        DOCS_PUBLISHER,
+        SKY_BANNER,
+        WEATHER_BANNER,
+        WEATHER_IOS_INTERSTITIAL,
+        WEATHER_REWARDED,
+        FakeAdMobApi,
+        docs_credential,
+        docs_sample,
+        restate,
+    )
+    from mia.connectors.base.pkce import pkce_pair
+
+    account = docs_sample()
+    api = FakeAdMobApi(accounts=[account])
+    connector = AdMobConnector(transport=api, now=lambda: ADMOB_NOW)
+    verifier, challenge = pkce_pair()
+    redirect = "http://127.0.0.1:8080/oauth/callback"
+    unsigned = {k: v for k, v in docs_credential().items() if k != "refresh_token"}
+    assert connector.authorization_url(unsigned, redirect, "s", challenge).startswith(
+        "https://accounts.google"
+    )
+    stored = await connector.complete_authorization(unsigned, api.authorize(challenge, redirect), redirect,
+                                                    verifier)  # fmt: skip
+    credential = {**unsigned, **stored}
+    check = await connector.test_connection(credential)
+    assert check.message.startswith(f"AdMob account {DOCS_PUBLISHER} is readable: 3 app(s), 4 ad unit(s)")
+    parts = await connector.discover(credential)
+    assert {p.selector_value for p in parts} == {WEATHER_BANNER, WEATHER_REWARDED, WEATHER_IOS_INTERSTITIAL,
+                                                 SKY_BANNER}  # fmt: skip
+
+    connector = AdMobConnector(credential, transport=api, now=lambda: ADMOB_NOW)
+    client = make_client(connector.egress_domains, api)
+    writer = LakeWriter(data_dir / "lake", clock=Clock())
+    window = (date(2026, 1, 5), date(2026, 1, 7))
+    records = await connector.pull_reports_to_lake(client, writer, *window)
+    assert [(r.stream, r.status) for r in records] == [
+        ("network_daily", "written"),
+        ("mediation_daily", "written"),
+    ]
+
+    # the MagicWeather units bound to its project (the rewarded one manually, overriding an automatic binding
+    # to the other project); PocketSky's banner stays unbound
+    snapshot = ProjectSnapshot(
+        projects=RC_SNAPSHOT.projects,
+        connections=(Connection("conn-admob", "admob", "account", None, "AdMob", "active", None),),
+        bindings=(
+            Binding("prj-weather", "conn-admob", "admob", "ad_unit", WEATHER_BANNER, "auto"),
+            Binding("prj-weather", "conn-admob", "admob", "ad_unit", WEATHER_REWARDED, "manual"),
+            Binding("prj-other", "conn-admob", "admob", "ad_unit", WEATHER_REWARDED, "auto"),
+            Binding("prj-weather", "conn-admob", "admob", "ad_unit", WEATHER_IOS_INTERSTITIAL, "auto"),
+        ),
+    )
+    target = data_dir / "mia.duckdb"
+    models, catalog = load_models(models_dir()), load_catalog(catalog_dir())
+    rebuild_warehouse(data_dir / "lake", target, models, catalog, snapshot)
+    tz, w, usd = "America/Los_Angeles", "prj-weather", "USD"
+    with duckdb.connect(str(target), read_only=True) as conn:
+        rows = conn.execute(ADMOB_SQL).fetchall()
+        assert rows == [
+            ("mediation", "2026-01-05", tz, WEATHER_BANNER, "AdMob Network", "android", "TR", "BANNER",
+             "1.250000000", usd, 900, w),
+            ("mediation", "2026-01-05", tz, WEATHER_REWARDED, "AdMob Network", "android", "TR", "REWARDED",
+             "3.400000000", usd, 120, w),
+            ("mediation", "2026-01-05", tz, WEATHER_REWARDED, "Meta Audience Network", "android", "TR",
+             "REWARDED", "2.050000000", usd, 80, w),
+            ("mediation", "2026-01-05", tz, WEATHER_IOS_INTERSTITIAL, "AdMob Network", "ios", "US",
+             "INTERSTITIAL", "5.120000000", usd, 210, w),
+            ("mediation", "2026-01-06", tz, WEATHER_BANNER, "AdMob Network", "android", "TR", "BANNER",
+             "1.100000000", usd, 850, w),
+            ("mediation", "2026-01-06", tz, WEATHER_IOS_INTERSTITIAL, "AdMob Network", "ios", "US",
+             "INTERSTITIAL", "4.800000000", usd, 190, w),
+            ("mediation", "2026-01-07", tz, WEATHER_BANNER, "AdMob Network", "android", "TR", "BANNER",
+             "0.980000000", usd, 800, w),
+            ("network", "2026-01-05", tz, WEATHER_BANNER, "AdMob Network", "android", "TR", "BANNER",
+             "1.250000000", usd, 900, w),
+            ("network", "2026-01-05", tz, WEATHER_REWARDED, "AdMob Network", "android", "TR", "REWARDED",
+             "3.400000000", usd, 120, w),
+            ("network", "2026-01-05", tz, WEATHER_IOS_INTERSTITIAL, "AdMob Network", "ios", "US",
+             "INTERSTITIAL", "5.120000000", usd, 210, w),
+            ("network", "2026-01-05", tz, SKY_BANNER, "AdMob Network", "android", "DE", "BANNER",
+             "0.410000000", usd, 300, None),
+            ("network", "2026-01-06", tz, WEATHER_BANNER, "AdMob Network", "android", "TR", "BANNER",
+             "1.100000000", usd, 850, w),
+            ("network", "2026-01-06", tz, WEATHER_IOS_INTERSTITIAL, "AdMob Network", "ios", "US",
+             "INTERSTITIAL", "4.800000000", usd, 190, w),
+            ("network", "2026-01-07", tz, WEATHER_BANNER, "AdMob Network", "android", "TR", "BANNER",
+             "0.980000000", usd, 800, w),
+        ]  # fmt: skip
+        assert conn.execute(
+            "SELECT DISTINCT typeof(revenue), warnings FROM core.ad_revenue_daily"
+        ).fetchall() == [("DECIMAL(38,9)", "DATA_DELAYED")]
+        assert conn.execute(
+            "SELECT count(*) FROM meta.columns WHERE dataset = 'core.ad_revenue_daily'"
+        ).fetchall() == [(24,)]
+
+        # project scope (U-09): the other project sees none of the account's ad revenue
+        catalog_rows = conn.execute(
+            "SELECT dataset, column_name, pii_class, mcp_exposure FROM meta.columns"
+        ).fetchall()
+        columns = conn.execute(
+            "SELECT table_schema || '.' || table_name, list(column_name ORDER BY ordinal_position) "
+            "FROM information_schema.columns WHERE table_schema IN ('core', 'link', 'raw', 'meta') "
+            "GROUP BY ALL"
+        ).fetchall()
+        relations = Relations.from_columns(dict(columns), Exposure.from_catalog(catalog_rows))
+        policy = Policy(hash_key="k" * 32)
+        count = "SELECT count(*) FROM core.ad_revenue_daily"
+        mine = compile_query(count, Scope("prj-weather"), relations, policy)
+        other = compile_query(count, Scope("prj-other"), relations, policy)
+        assert conn.execute(mine.sql).fetchall() == [(13,)]
+        assert conn.execute(other.sql).fetchall() == [(0,)]
+
+    # an unchanged re-pull writes no file (V-08); AdMob finalizes 01-06 (the banner's earnings corrected, the
+    # interstitial withdrawn) and the newer pull replaces the account day in full (V-02)
+    lake_files = sorted((data_dir / "lake").rglob("*.parquet"))
+    same = await connector.pull_reports_to_lake(client, writer, *window)
+    assert [r.status for r in same] == ["unchanged", "unchanged"]
+    assert sorted((data_dir / "lake").rglob("*.parquet")) == lake_files
+    restate(account, "2026-01-06", WEATHER_BANNER, 1_150_000)
+    restate(account, "2026-01-06", WEATHER_IOS_INTERSTITIAL, None)
+    await connector.pull_reports_to_lake(client, writer, date(2026, 1, 6), date(2026, 1, 6))
+    rebuild_warehouse(data_dir / "lake", target, models, catalog, snapshot)
+    with duckdb.connect(str(target), read_only=True) as conn:
+        day6 = [(r[0], r[3], r[8]) for r in conn.execute(ADMOB_SQL).fetchall() if r[1] == "2026-01-06"]
+        assert day6 == [
+            ("mediation", WEATHER_BANNER, "1.150000000"),
+            ("network", WEATHER_BANNER, "1.150000000"),
+        ]

@@ -1,0 +1,47 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+table: core.ad_revenue_daily
+description: >-
+  Ad revenue (estimated earnings), impressions, clicks and requests as the ad revenue sources report them,
+  per account day, app, ad unit, ad source, country, format and platform. AdMob (C-12) since P5.04: the
+  network report (report network) and the mediation report (report mediation).
+grain: one row per ad revenue source report, account day, app, ad unit, ad source, country, format and platform
+keys: [source, account_id, report, source_date, app_id, ad_unit_id, network_id, country, ad_format, platform]
+sources: [admob/network_daily, admob/mediation_daily]
+restatement_window: >-
+  AdMob finalizes estimated earnings later: the last 30 days are read again on every pull and the newest pull
+  of an account day replaces it in full (rows the source no longer reports leave the table).
+join_recipes:
+  - "core.ad_revenue_daily.project_id = core.projects.project_id"
+  - "core.ad_revenue_daily.ad_unit_id = core.project_bindings.selector_value AND core.project_bindings.selector_type = 'ad_unit'"
+pitfalls:
+  - "Filter by report first: report network (AdMob Network only) and report mediation (every ad source, the AdMob Network included) overlap and must never be added."
+  - "There is no user, campaign or install cohort dimension: ad revenue by campaign or install cohort does not come from AdMob (meta.capabilities: campaign_cohort_ad_revenue unavailable). Firebase ad_impression events (core.firebase_events) carry impression-level revenue in deep mode."
+  - "revenue is AdMob's estimated earnings in the account's reporting currency (currency); recent days change until AdMob finalizes them. MIA converts nothing."
+  - Days are the account's reporting time zone days (source_tz, usually America/Los_Angeles), not UTC.
+  - "warnings lists AdMob's report warnings of the answer the row came from (e.g. DATA_DELAYED)."
+  - App, ad unit and ad source names are untrusted free text (S-08).
+columns:
+  - {name: source, description: "The ad revenue source connector, e.g. admob."}
+  - {name: account_id, description: "The source account: the AdMob publisher ID (pub-…)."}
+  - {name: report, description: "The source report: network (AdMob networkReport) or mediation (AdMob mediationReport)."}
+  - {name: source_date, source_field: DATE, description: "The report day in the account's reporting time zone."}
+  - {name: source_tz, source_field: reportingTimeZone, description: "The account's reporting IANA time zone."}
+  - {name: app_id, source_field: APP, description: "The AdMob app ID (ca-app-pub-…~…)."}
+  - {name: app_name, source_field: APP.displayLabel, description: "The app name as AdMob reports it (untrusted text)."}
+  - {name: platform, source_field: PLATFORM, description: "The app platform, lower case: android or ios."}
+  - {name: country, source_field: COUNTRY, description: "The ISO 3166-1 alpha-2 country code AdMob reports."}
+  - {name: ad_format, source_field: FORMAT, description: "The ad format, e.g. BANNER, INTERSTITIAL, REWARDED."}
+  - {name: network_id, source_field: AD_SOURCE, description: "The ad source ID of a mediation row; NULL in the network report."}
+  - {name: network, source_field: AD_SOURCE.displayLabel, description: "The ad source name, e.g. AdMob Network (always that in the network report)."}
+  - {name: ad_unit_id, source_field: AD_UNIT, description: "The ad unit ID (ca-app-pub-…/…); the project binding key."}
+  - {name: ad_unit_name, source_field: AD_UNIT.displayLabel, description: "The ad unit name as AdMob reports it (untrusted text)."}
+  - {name: revenue, type: "DECIMAL(38,9)", additivity: sum_safe, source_field: ESTIMATED_EARNINGS, description: "AdMob's estimated earnings (micros / 10^6) in currency.", unit: currency}
+  - {name: currency, source_field: localizationSettings.currencyCode, description: "The ISO 4217 reporting currency of the account."}
+  - {name: impressions, source_field: IMPRESSIONS, additivity: sum_safe, description: "Impressions as AdMob reports them.", unit: impressions}
+  - {name: clicks, source_field: CLICKS, additivity: sum_safe, description: "Clicks as AdMob reports them.", unit: clicks}
+  - {name: ad_requests, source_field: AD_REQUESTS, additivity: sum_safe, description: "Ad requests as AdMob reports them.", unit: requests}
+  - {name: matched_requests, source_field: MATCHED_REQUESTS, additivity: sum_safe, description: "Matched ad requests as AdMob reports them.", unit: requests}
+  - {name: warnings, source_field: footer.warnings, description: "AdMob's warning types of the answer, comma separated (e.g. DATA_DELAYED); NULL when none."}
+  - {name: project_id, description: "The ad unit's project from its ad_unit binding; NULL when unbound or bound to several projects."}
+  - {name: pulled_at, description: "When MIA pulled the row (UTC)."}
+  - {name: pull_id, description: "The pull the row comes from."}
