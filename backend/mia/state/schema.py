@@ -162,3 +162,28 @@ current_generation = Table(
     Column("switched_at", Text, nullable=False),  # ISO 8601 UTC
     CheckConstraint("id = 1", name="ck_current_generation_single_row"),
 )
+
+# --- MCP bearer tokens (revision 0005, P3.02, S-03) ----------------------------------------------------
+# Only the SHA-256 of a token is stored; the token itself is shown once at creation (U-08). A token is
+# either for all projects (incl. portfolio scope) or restricted to the projects in mcp_token_projects.
+
+mcp_tokens = Table(
+    "mcp_tokens",
+    metadata,
+    Column("token_id", Text, primary_key=True),
+    Column("name", Text, nullable=False),
+    Column("token_hash", Text, nullable=False),  # hex SHA-256 of the token
+    Column("scopes", Text, nullable=False),  # JSON list, subset of read/propose
+    Column("all_projects", Integer, nullable=False),  # 1 = all projects (portfolio included), 0 = restricted
+    Column("created_at", Text, nullable=False),  # ISO 8601 UTC
+    Column("revoked_at", Text),  # ISO 8601 UTC; set once, a revoked token never authenticates again
+    CheckConstraint("all_projects IN (0, 1)", name="ck_mcp_tokens_all_projects_bool"),
+    Index("ux_mcp_tokens_token_hash", "token_hash", unique=True),
+)
+
+mcp_token_projects = Table(
+    "mcp_token_projects",
+    metadata,
+    Column("token_id", Text, ForeignKey("mcp_tokens.token_id", ondelete="RESTRICT"), primary_key=True),
+    Column("project_id", Text, ForeignKey("projects.project_id", ondelete="RESTRICT"), primary_key=True),
+)

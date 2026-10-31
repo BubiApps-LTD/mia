@@ -7,7 +7,8 @@
   ``session_manager.run()`` in its lifespan. One endpoint serves the 2025-06-18/2025-11-25 ``initialize``
   handshake and the 2026-07-28 stateless envelope (``server/discover``).
 - Authentication (S-03) goes through the SDK ``TokenVerifier`` hook with ``AuthSettings(resource_server_url=
-  None)``, so no OAuth metadata is published before P10. Until the panel issues tokens (P3.02) the default
+  None)``, so no OAuth metadata is published before P10. ``mia.app.create_app`` passes
+  ``mia.mcp.tokens.StateTokenVerifier`` (panel-issued, hash-only tokens, P3.02); a server built without a
   verifier admits nothing: the endpoint answers 401 to every request.
 - ``tools/list`` is ordered by tool name whatever the registration order, and the list methods carry a
   ``ttlMs`` cache hint with a private scope (a token may see a different list).
@@ -42,7 +43,7 @@ LIST_CACHE_HINTS: dict[CacheableMethod, CacheHint] = {
 
 
 class NoTokens:
-    """``TokenVerifier`` that admits no token: the state before panel-issued bearer tokens exist (P3.02)."""
+    """``TokenVerifier`` that admits no token: the fail-closed default of ``build_server``."""
 
     async def verify_token(self, token: str) -> AccessToken | None:
         return None
@@ -56,7 +57,7 @@ class MiaMCPServer(MCPServer):
 
 
 def build_server(token_verifier: TokenVerifier | None = None) -> MiaMCPServer:
-    """The MIA MCP server with the bearer hook on; tools are registered by later tasks (P3.07)."""
+    """The MIA MCP server with the bearer hook on (no verifier = no token admitted); tools arrive in P3.07."""
     return MiaMCPServer(
         SERVER_NAME,
         version=__version__,

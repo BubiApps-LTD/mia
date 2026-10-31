@@ -1,6 +1,6 @@
 # Technology stack and repo structure
 
-> Last updated: 2026-10-30 — P1.14 · Source: blueprint §18.1, §18.2 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P3.02 · Source: blueprint §18.1, §18.2 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Stack (D-05)
 
@@ -40,7 +40,7 @@ mia/
 │   ├── mia/
 │   │   ├── app.py                 # FastAPI setup, lifespan, mounts
 │   │   ├── config.py
-│   │   ├── cli.py                 # mia init|backup|restore|rotate-key|doctor|demo|rebuild-warehouse|compact|dev record
+│   │   ├── cli.py                 # mia init|backup|restore|rotate-key|doctor|demo|rebuild-warehouse|compact|mcp-token|dev record
 │   │   ├── datadir.py             # data folder layout, mia init
 │   │   ├── doctor.py              # mia doctor checks and redacted report
 │   │   ├── vault/                 # S-01

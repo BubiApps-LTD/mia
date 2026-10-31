@@ -8,10 +8,12 @@ from pathlib import Path
 
 from fastapi import FastAPI
 from mcp.server.auth.provider import TokenVerifier
+from sqlalchemy import Engine
 from starlette.routing import Route
 
 from mia import __version__
 from mia.mcp.server import MCP_PATH, apply_public_url, build_server, mount_app
+from mia.mcp.tokens import StateTokenVerifier
 from mia.state import open_state, state_path
 from mia.state.settings import public_url
 from mia.vault import MASTER_KEY_PATH_ENV, install_log_redaction, load_master_key
@@ -28,11 +30,16 @@ def create_app(
 ) -> FastAPI:
     """Build the MIA ASGI application; ``data_dir`` defaults to ``$MIA_DATA_DIR`` or ``/data``.
 
-    ``token_verifier`` checks MCP bearer tokens (S-03); the default admits none until P3.02 issues tokens.
+    ``token_verifier`` checks MCP bearer tokens (S-03); the default checks the panel-issued tokens hashed in
+    ``state.sqlite`` (P3.02) and admits nothing before the state is open.
     """
     install_log_redaction()  # S-01: every log record of the process is scrubbed of known secrets
     key_path = master_key_path if master_key_path is not None else configured_master_key_path()
-    mcp_server = build_server(token_verifier)
+    app_state: dict[str, Engine] = {}
+    verifier = (
+        token_verifier if token_verifier is not None else StateTokenVerifier(lambda: app_state.get("engine"))
+    )
+    mcp_server = build_server(verifier)
     mcp_app = mount_app(mcp_server)
 
     @asynccontextmanager
@@ -43,6 +50,7 @@ def create_app(
         # T-05: state.sqlite is created or upgraded to the head revision before serving; a database
         # written by a newer version stops startup (no downgrade).
         app.state.state_engine = open_state(state_path(data_dir))
+        app_state["engine"] = app.state.state_engine
         try:
             # Host/Origin validation admits the configured public URL next to the loopback hosts.
             apply_public_url(mcp_server, public_url(app.state.state_engine))
@@ -50,6 +58,7 @@ def create_app(
             async with mcp_server.session_manager.run():
                 yield
         finally:
+            app_state.pop("engine", None)
             app.state.state_engine.dispose()
 
     app = FastAPI(title="MIA", version=__version__, lifespan=lifespan)
