@@ -1,6 +1,6 @@
 # Storage, layers and retention
 
-> Last updated: 2026-10-31 — P1.04 · Source: blueprint §8.1, §8.2, §8.9 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P1.05 · Source: blueprint §8.1, §8.2, §8.9 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Why DuckDB + Parquet + SQLite (D-03)
 
@@ -39,6 +39,16 @@ Implementation: `backend/mia/lake/writer.py` (P1.04, PyArrow per [ADR-0028](../a
 - Every row gets `source`, `stream`, `account_id`, `pulled_at` (UTC), `pull_id` and `source_revision` (the source's own column if present, else the pull's); these names and `project_id` are rejected in a connector schema (V-02, U-09).
 - Files are written as `.<name>.tmp`, fsynced, made read-only (`0440`) and renamed; the pull manifest entry (`_manifest/source=…/stream=…/account=…/pull=….json`: window, revision, `complete`, API version, content hash, rows, status, files with size and SHA-256) is committed last the same way. Only files listed in the manifest are visible; a failed pull removes its own files and `sweep()` removes crash leftovers (temporary and unlisted files). Committed files are never rewritten (V-01).
 - **No file for unchanged content (V-08):** a complete pull whose content hash (SHA-256 of the Arrow schema and the IPC serialization of the batches as delivered) equals the newest earlier complete pull of the same source, stream, account and window is recorded as `unchanged` with `same_as` and writes no file. An empty complete pull is an explicit `empty` record. An incomplete pull (`complete = false`, truncated pagination) is written but is never a baseline and never published (P1.05).
+
+## Replacement rules (V-02)
+
+Implementation: `backend/mia/lake/replacement.py` (P1.05); `replacement:test` runs its cases against it.
+
+- `resolve(rule, pulls, as_of)` takes the scoped pulls of one stream (`pull_id`, `scope`, `source_revision`, `pulled_at`, `complete`, rows as (key, value)) and returns `core`, the retracted rows with `retracted_at`, and every version with its validity interval ([hist layer](hist-layer.md)).
+- `append`: every row of every complete pull. `keyed_upsert`: per (scope, key) the row of the winning pull; absent keys keep their older row. `replace_scope`: the winning pull replaces the scope in full; a complete pull without rows is an explicit empty scope.
+- Winner precedence is (`source_revision`, `pulled_at`, `pull_id`), so a stale out-of-order download never wins; a pull without a revision ranks by `pulled_at`. Incomplete pulls are dropped before anything else and never reach `hist`. `as_of` keeps only pulls with `pulled_at <= as_of`, which equals the versions whose interval is open at that instant.
+- `retracted_at` (`replace_scope` only) is the `pulled_at` since which the row's (scope, key) has been absent from `core`, never earlier than the row's own pull; a key that comes back is not retracted.
+- Manifest helpers: `publishable(records)` keeps complete pulls only; `data_pull_id(record)` points an `unchanged` pull at the `same_as` pull holding its rows, while the `unchanged` pull keeps its own `pulled_at` and revision for precedence.
 
 ## State database (`state.sqlite`)
 

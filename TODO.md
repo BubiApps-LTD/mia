@@ -12,7 +12,7 @@ NOT_STARTED · IN_PROGRESS (at least one task done) · BLOCKED (only manual task
 | Phase | Status | Theme | Next open task |
 |---|---|---|---|
 | P0 | BLOCKED | Foundation, gates and desk spikes | P0.13 (⏸M03) |
-| P1 | IN_PROGRESS | Core platform | P1.05 |
+| P1 | IN_PROGRESS | Core platform | P1.06 |
 | P2 | NOT_STARTED | Panel shell and setup wizard | P2.01 |
 | P3 | NOT_STARTED | MCP core | P3.01 |
 | P4 | NOT_STARTED | Connector wave 1 | P4.02 |
@@ -75,7 +75,7 @@ infra/scripts/gate next --check-budget
 - [x] ⛓P1.01 **P1.02 — mia rotate-key.** Re-wrap every data key with a new master key; optionally keep the old key for old backups; test that rotated secrets decrypt and old ones do not with a wrong key. Kritik yol.
 - [x] **P1.03 — State schema and migrations.** `state.sqlite` (WAL) with SQLAlchemy Core + Alembic, forward-only; `migrations:test` upgrades a fixture of the previous version. Kritik yol.
 - [x] **P1.04 — Lake writer.** Arrow → Parquet (ZSTD), hive layout of [overview](docs/architecture/overview.md#directory-layout-data-volume), tmp → rename, pull manifest, one file per pull, no file for unchanged content (V-01, V-08). Kritik yol.
-- [ ] ⛓P1.04 **P1.05 — Replacement rules (V-02).** `append` / `keyed_upsert` / `replace_scope` by source revision, explicit empty scope, truncated pagination never published, `retracted_at` in hist; `replacement:test` real. Kritik yol.
+- [x] ⛓P1.04 **P1.05 — Replacement rules (V-02).** `append` / `keyed_upsert` / `replace_scope` by source revision, explicit empty scope, truncated pagination never published, `retracted_at` in hist; `replacement:test` real. Kritik yol.
 - [ ] ⛓P1.05 **P1.06 — Warehouse builder.** Model graph from `warehouse/sql`, incremental runs of changed partitions, deterministic models (T-04); `warehouse:rebuild` proves full = incremental. Kritik yol.
 - [ ] ⛓P1.06 **P1.07 — Catalog loader.** `warehouse/catalog/*.yaml` → `meta.datasets`/`meta.columns` (additivity, `pii_class`, `mcp_exposure`); `catalog:check` real: no undocumented table or column.
 - [ ] ⛓P1.06 **P1.08 — Project model (U-09).** `core.projects`, `core.connections`, `core.project_bindings`, minimal `link.campaign_app`; `project_id` derived in models, never in raw; re-binding moves history to the new project (test). Kritik yol.

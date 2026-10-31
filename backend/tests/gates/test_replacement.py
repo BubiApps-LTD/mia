@@ -9,8 +9,8 @@ explicit empty scope, a row that disappears in a newer ``replace_scope`` pull le
 ``hist`` as retracted, and ``as_of`` sees only pulls made up to that time.
 
 The cases run against a reference model and must catch a row-level "latest pulled_at wins" resolver and a
-resolver that ignores ``as_of``. P1.05 creates ``mia.lake.replacement.resolve`` with the ``Resolve``
-signature below; from then on the same cases run against it.
+resolver that ignores ``as_of``. Since P1.05 the same cases also run against the real
+``mia.lake.replacement.resolve`` (``Resolve`` signature below).
 """
 
 from collections.abc import Callable, Sequence
@@ -180,8 +180,7 @@ def test_reference_model_satisfies_every_case() -> None:
 
 def test_real_resolver_satisfies_every_case() -> None:
     resolve = real_impl("mia.lake.replacement", "resolve", "replacement:test")
-    if resolve is None:
-        return  # P1.05 builds the replacement rules; from then on the cases run against them
+    assert resolve is not None, "mia.lake.replacement must exist since P1.05"
     assert violations(resolve) == []
 
 
