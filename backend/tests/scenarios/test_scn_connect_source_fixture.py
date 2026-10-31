@@ -71,6 +71,13 @@ five default reports are pulled and the build publishes ``core.ga4_report_rows``
 sampling and ``(other)`` flags on every row, V-05) with the bound property's project, invisible from another
 project, and ``meta.ga4_report_defs``. A restatement replaces its property days in full, an unchanged
 re-pull writes no file, and the quota reserve stops the next request before it is sent.
+
+C-07 BigQuery bridge (P5.03): the card lists the GA4 export datasets a service account sees and warns about
+the sandbox's 60-day tables; the daily tables are read through the Storage Read API into the raw layer and the
+build publishes ``core.firebase_events`` (parameters and user properties as MAPs, UTC event times, the
+property's days) with the bound dataset's project, invisible from another project. A late event restates its
+day in full, an unchanged re-pull writes no file, and the extract → Cloud Storage fallback publishes the same
+rows.
 """
 
 import json
@@ -1934,3 +1941,143 @@ async def test_scn_connect_source_fixture_ga4(data_dir: Path) -> None:
         await connector.pull_report_to_lake(client, writer, DOCS_PROPERTY, EVENTS_DAILY, *GA4_WINDOW)
     assert refused.value.retry_after == timedelta(minutes=30)
     assert len(api.queries) == sent + 1
+
+
+BQ_NOW = datetime(2026, 1, 10, 18, 30, tzinfo=UTC)
+BQ_SQL = (
+    "SELECT CAST(source_date AS VARCHAR), source_tz, strftime(timezone('UTC', event_ts), '%H:%M:%S'), "
+    "event_name, user_pseudo_id, platform, app_store_id, app_version, country, traffic_source_name, "
+    "project_id FROM core.firebase_events "
+    "ORDER BY source_date, event_ts, event_name"
+)
+
+
+def bq_snapshot(dataset: str) -> ProjectSnapshot:
+    return ProjectSnapshot(
+        projects=RC_SNAPSHOT.projects,
+        connections=(Connection("conn-bq", "bigquery_bridge", "account", None, "BigQuery", "active", None),),
+        bindings=(Binding("prj-weather", "conn-bq", "bigquery_bridge", "bq_dataset", dataset, "auto"),),
+    )
+
+
+async def test_scn_connect_source_fixture_bigquery_bridge(data_dir: Path) -> None:
+    """C-07 BigQuery bridge (P5.03): card and discovery, the daily export tables through the Storage Read API
+    → core.firebase_events with MAP parameters, project scope, D-1…D-3 restatement and the extract
+    fallback."""
+    from mia.connectors.bigquery_bridge import BigQueryBridgeConnector
+    from mia.connectors.bigquery_bridge.fake import (
+        DOCS_BUCKET,
+        DOCS_DATASET,
+        DOCS_PROJECT,
+        FakeBigQueryApi,
+        docs_credential,
+        docs_key,
+        docs_sample,
+        restate,
+    )
+
+    async def no_sleep(_: float) -> None:
+        return None
+
+    key = docs_key()
+    datasets = docs_sample()
+    api = FakeBigQueryApi(datasets=datasets, public_key=key.public_key())
+    connector = BigQueryBridgeConnector(docs_credential(key), transport=api, now=lambda: BQ_NOW)
+    check = await connector.test_connection(docs_credential(key))
+    assert check.message.startswith("2 GA4 export dataset(s) visible.")
+    assert "expire after 60 days (BigQuery sandbox)" in check.message
+    parts = await connector.discover(docs_credential(key))
+    dataset = f"{DOCS_PROJECT}.{DOCS_DATASET}"
+    assert (parts[0].selector_type, parts[0].selector_value) == ("bq_dataset", dataset)
+
+    writer = LakeWriter(data_dir / "lake", clock=Clock())
+    client = make_client(connector.egress_domains, api)
+    records = await connector.pull_days_to_lake(client, writer, dataset, date(2026, 1, 5), date(2026, 1, 7))
+    assert [r.status for r in records] == ["written"] * 3
+
+    target = data_dir / "mia.duckdb"
+    snapshot = bq_snapshot(dataset)
+    models, catalog = load_models(models_dir()), load_catalog(catalog_dir())
+    rebuild_warehouse(data_dir / "lake", target, models, catalog, snapshot)
+    tz, w = "Europe/Istanbul", "prj-weather"
+    with duckdb.connect(str(target), read_only=True) as conn:
+        rows = conn.execute(BQ_SQL).fetchall()
+        android = ("ANDROID", "com.magicweather.app", "3.2.1", "Turkey", "Winter Push", w)
+        ios = ("IOS", "com.magicweather.ios", "3.2.0", "United States", "(direct)", w)
+        assert rows == [
+            ("2026-01-05", tz, "01:00:00", "first_open", "pseudo-a1", *android),
+            ("2026-01-05", tz, "01:00:05", "session_start", "pseudo-a1", *android),
+            ("2026-01-05", tz, "02:00:00", "in_app_purchase", "pseudo-a1", *android),
+            ("2026-01-05", tz, "02:30:00", "session_start", "pseudo-b2", *ios),
+            ("2026-01-06", tz, "00:10:00", "session_start", "pseudo-a1", *android),
+            ("2026-01-06", tz, "00:15:00", "ad_impression", "pseudo-a1", *android),
+            ("2026-01-07", tz, "00:20:00", "session_start", "pseudo-b2", *ios),
+        ]  # event_ts in UTC; source_date the table's day in the property's zone
+        # parameters and user properties as MAPs of the export's typed value structs
+        assert conn.execute(
+            "SELECT params['product_id'].string_value, params['value'].double_value, "
+            "user_props['plan'].string_value, typeof(params) FROM core.firebase_events "
+            "WHERE event_name IN ('in_app_purchase', 'first_open') ORDER BY event_ts"
+        ).fetchall() == [
+            (None, None, "free", "MAP(VARCHAR, STRUCT(string_value VARCHAR, int_value BIGINT, "
+             "float_value DOUBLE, double_value DOUBLE))"),
+            ("pro_monthly", 129.99, None, "MAP(VARCHAR, STRUCT(string_value VARCHAR, int_value BIGINT, "
+             "float_value DOUBLE, double_value DOUBLE))"),
+        ]  # fmt: skip
+        assert conn.execute(
+            "SELECT count(*) FROM meta.columns WHERE dataset = 'core.firebase_events'"
+        ).fetchall() == [(26,)]
+
+        # project scope (U-09): the other project sees none of the dataset's events
+        catalog_rows = conn.execute(
+            "SELECT dataset, column_name, pii_class, mcp_exposure FROM meta.columns"
+        ).fetchall()
+        columns = conn.execute(
+            "SELECT table_schema || '.' || table_name, list(column_name ORDER BY ordinal_position) "
+            "FROM information_schema.columns WHERE table_schema IN ('core', 'link', 'raw', 'meta') "
+            "GROUP BY ALL"
+        ).fetchall()
+        relations = Relations.from_columns(dict(columns), Exposure.from_catalog(catalog_rows))
+        policy = Policy(hash_key="k" * 32)
+        count = "SELECT count(*) FROM core.firebase_events"
+        mine = compile_query(count, Scope("prj-weather"), relations, policy)
+        other = compile_query(count, Scope("prj-other"), relations, policy)
+        assert conn.execute(mine.sql).fetchall() == [(7,)]
+        assert conn.execute(other.sql).fetchall() == [(0,)]
+
+    # the restatement window D-1…D-3: an unchanged table writes no file (V-08); a late event added to 01-06
+    # gives the table a newer revision and its pull replaces the day in full (V-02)
+    lake_files = sorted((data_dir / "lake").rglob("*.parquet"))
+    same = await connector.pull_days_to_lake(client, writer, dataset, date(2026, 1, 7), date(2026, 1, 7))
+    assert [r.status for r in same] == ["unchanged"]
+    assert sorted((data_dir / "lake").rglob("*.parquet")) == lake_files
+    [docs] = [d for d in datasets if d.dataset == DOCS_DATASET]
+    late = dict(docs.tables[date(2026, 1, 6)][0], event_name="late_event")
+    late["event_timestamp"] += 3_600_000_000
+    restate(docs, date(2026, 1, 6), [*docs.tables[date(2026, 1, 6)], late])
+    await connector.pull_days_to_lake(client, writer, dataset, date(2026, 1, 6), date(2026, 1, 7))
+    rebuild_warehouse(data_dir / "lake", target, models, catalog, snapshot)
+    with duckdb.connect(str(target), read_only=True) as conn:
+        day6 = [r[3] for r in conn.execute(BQ_SQL).fetchall() if r[0] == "2026-01-06"]
+        assert day6 == ["session_start", "ad_impression", "late_event"]
+        assert conn.execute("SELECT count(*) FROM core.firebase_events").fetchall() == [(8,)]
+
+    # the extract → Cloud Storage fallback (Storage Read API refused) publishes the same rows
+    fallback_dir = data_dir / "fallback"
+    blocked = FakeBigQueryApi(datasets=docs_sample(), public_key=key.public_key(), storage_forbidden=True)
+    fallback = BigQueryBridgeConnector(
+        docs_credential(key, extract_bucket=f"gs://{DOCS_BUCKET}"), transport=blocked, now=lambda: BQ_NOW,
+        sleep=no_sleep,
+    )  # fmt: skip
+    fallback_writer = LakeWriter(fallback_dir / "lake", clock=Clock())
+    await fallback.pull_days_to_lake(
+        make_client(fallback.egress_domains, blocked),
+        fallback_writer,
+        dataset,
+        date(2026, 1, 5),
+        date(2026, 1, 7),
+    )
+    assert {path for _, path in fallback.read_paths} == {"extract"}
+    rebuild_warehouse(fallback_dir / "lake", fallback_dir / "mia.duckdb", models, catalog, snapshot)
+    with duckdb.connect(str(fallback_dir / "mia.duckdb"), read_only=True) as conn:
+        assert conn.execute(BQ_SQL).fetchall() == rows

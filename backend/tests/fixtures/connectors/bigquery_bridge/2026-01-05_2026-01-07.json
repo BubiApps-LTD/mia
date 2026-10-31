@@ -1,0 +1,382 @@
+{
+ "connector": "bigquery_bridge",
+ "exchanges": [
+  {
+   "request": {
+    "body": {
+     "json": {
+      "maxStreamCount": 4,
+      "parent": "projects/magicweather-prod",
+      "readSession": {
+       "dataFormat": "ARROW",
+       "readOptions": {
+        "selectedFields": [
+         "event_date",
+         "event_timestamp",
+         "event_name"
+        ]
+       },
+       "table": "projects/magicweather-prod/datasets/analytics_312345678/tables/events_20260105"
+      }
+     }
+    },
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "[REDACTED]",
+     "Content-Type": "application/json"
+    },
+    "method": "POST",
+    "url": "https://bigquerystorage.googleapis.com/v1/projects/magicweather-prod/datasets/analytics_312345678/tables/events_20260105"
+   },
+   "response": {
+    "headers": {
+     "Content-Type": "application/json; charset=UTF-8"
+    },
+    "json": {
+     "arrowSchema": {
+      "serializedSchema": "/////+gAAAAQAAAAAAAKAAwABgAFAAgACgAAAAABBAAMAAAACAAIAAAABAAIAAAABAAAAAMAAACIAAAANAAAAAQAAACU////AAABBRAAAAAcAAAABAAAAAAAAAAKAAAAZXZlbnRfbmFtZQAAhP///8D///8AAAECEAAAACgAAAAEAAAAAAAAAA8AAABldmVudF90aW1lc3RhbXAACAAMAAgABwAIAAAAAAAAAUAAAAAQABQACAAGAAcADAAAABAAEAAAAAAAAQUQAAAAIAAAAAQAAAAAAAAACgAAAGV2ZW50X2RhdGUAAAQABAAEAAAA"
+     },
+     "dataFormat": "ARROW",
+     "estimatedRowCount": "4",
+     "name": "projects/magicweather-prod/locations/us/sessions/s1",
+     "streams": [
+      {
+       "name": "projects/magicweather-prod/locations/us/sessions/s1/streams/k0"
+      },
+      {
+       "name": "projects/magicweather-prod/locations/us/sessions/s1/streams/k1"
+      },
+      {
+       "name": "projects/magicweather-prod/locations/us/sessions/s1/streams/k2"
+      },
+      {
+       "name": "projects/magicweather-prod/locations/us/sessions/s1/streams/k3"
+      }
+     ],
+     "table": "projects/magicweather-prod/datasets/analytics_312345678/tables/events_20260105"
+    },
+    "status": 200
+   }
+  },
+  {
+   "request": {
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "[REDACTED]"
+    },
+    "method": "GET",
+    "url": "https://bigquerystorage.googleapis.com/v1/projects/magicweather-prod/locations/us/sessions/s1/streams/k0?offset=0"
+   },
+   "response": {
+    "headers": {
+     "Content-Type": "application/json; charset=UTF-8"
+    },
+    "json": [
+     {
+      "arrowRecordBatch": {
+       "rowCount": "1",
+       "serializedRecordBatch": "/////wgBAAAUAAAAAAAAAAwAFgAGAAUACAAMAAwAAAAAAwQAGAAAAIgAAAAAAAAAAAAKABgADAAEAAgACgAAAJwAAAAQAAAAAQAAAAAAAAAAAAAACAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgAAAAAAAAACAAAAAAAAAAgAAAAAAAAACgAAAAAAAAAAAAAAAAAAAAoAAAAAAAAACAAAAAAAAAASAAAAAAAAAAAAAAAAAAAAEgAAAAAAAAACAAAAAAAAABQAAAAAAAAADMAAAAAAAAAAAAAAAMAAAABAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAACAAAADIwMjYwMTA1MjAyNjAxMDUyMDI2MDEwNTIwMjYwMTA1AGQRlJlHBgBAr12UmUcGAAAIpWqaRwYAANru1ZpHBgAAAAAACgAAAGZpcnN0X29wZW5zZXNzaW9uX3N0YXJ0aW5fYXBwX3B1cmNoYXNlc2Vzc2lvbl9zdGFydAAAAAAA"
+      },
+      "rowCount": "1",
+      "stats": {
+       "progress": {
+        "atResponseEnd": 1.0,
+        "atResponseStart": 0.0
+       }
+      }
+     }
+    ],
+    "status": 200
+   }
+  },
+  {
+   "request": {
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "[REDACTED]"
+    },
+    "method": "GET",
+    "url": "https://bigquerystorage.googleapis.com/v1/projects/magicweather-prod/locations/us/sessions/s1/streams/k1?offset=0"
+   },
+   "response": {
+    "headers": {
+     "Content-Type": "application/json; charset=UTF-8"
+    },
+    "json": [
+     {
+      "arrowRecordBatch": {
+       "rowCount": "1",
+       "serializedRecordBatch": "/////wgBAAAUAAAAAAAAAAwAFgAGAAUACAAMAAwAAAAAAwQAGAAAAGAAAAAAAAAAAAAKABgADAAEAAgACgAAAJwAAAAQAAAAAQAAAAAAAAAAAAAACAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgAAAAAAAAACAAAAAAAAAAYAAAAAAAAACAAAAAAAAAAAAAAAAAAAAAgAAAAAAAAAAgAAAAAAAAAKAAAAAAAAAAAAAAAAAAAACgAAAAAAAAACAAAAAAAAAAwAAAAAAAAACkAAAAAAAAAAAAAAAMAAAABAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAACAAAADIwMjYwMTA1MjAyNjAxMDUyMDI2MDEwNUCvXZSZRwYAAAAAAA0AAABzZXNzaW9uX3N0YXJ0aW5fYXBwX3B1cmNoYXNlc2Vzc2lvbl9zdGFydAAAAAAAAAA="
+      },
+      "rowCount": "1",
+      "stats": {
+       "progress": {
+        "atResponseEnd": 1.0,
+        "atResponseStart": 0.0
+       }
+      }
+     }
+    ],
+    "status": 200
+   }
+  },
+  {
+   "request": {
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "[REDACTED]"
+    },
+    "method": "GET",
+    "url": "https://bigquerystorage.googleapis.com/v1/projects/magicweather-prod/locations/us/sessions/s1/streams/k2?offset=0"
+   },
+   "response": {
+    "headers": {
+     "Content-Type": "application/json; charset=UTF-8"
+    },
+    "json": [
+     {
+      "arrowRecordBatch": {
+       "rowCount": "1",
+       "serializedRecordBatch": "/////wgBAAAUAAAAAAAAAAwAFgAGAAUACAAMAAwAAAAAAwQAGAAAAEgAAAAAAAAAAAAKABgADAAEAAgACgAAAJwAAAAQAAAAAQAAAAAAAAAAAAAACAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgAAAAAAAAACAAAAAAAAAAQAAAAAAAAABgAAAAAAAAAAAAAAAAAAAAYAAAAAAAAAAgAAAAAAAAAIAAAAAAAAAAAAAAAAAAAACAAAAAAAAAACAAAAAAAAAAoAAAAAAAAABwAAAAAAAAAAAAAAAMAAAABAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAACAAAADIwMjYwMTA1MjAyNjAxMDUACKVqmkcGAAAAAAAPAAAAaW5fYXBwX3B1cmNoYXNlc2Vzc2lvbl9zdGFydAAAAAA="
+      },
+      "rowCount": "1",
+      "stats": {
+       "progress": {
+        "atResponseEnd": 1.0,
+        "atResponseStart": 0.0
+       }
+      }
+     }
+    ],
+    "status": 200
+   }
+  },
+  {
+   "request": {
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "[REDACTED]"
+    },
+    "method": "GET",
+    "url": "https://bigquerystorage.googleapis.com/v1/projects/magicweather-prod/locations/us/sessions/s1/streams/k3?offset=0"
+   },
+   "response": {
+    "headers": {
+     "Content-Type": "application/json; charset=UTF-8"
+    },
+    "json": [
+     {
+      "arrowRecordBatch": {
+       "rowCount": "1",
+       "serializedRecordBatch": "/////wgBAAAUAAAAAAAAAAwAFgAGAAUACAAMAAwAAAAAAwQAGAAAADAAAAAAAAAAAAAKABgADAAEAAgACgAAAJwAAAAQAAAAAQAAAAAAAAAAAAAACAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgAAAAAAAAACAAAAAAAAAAIAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAgAAAAAAAAAGAAAAAAAAAAAAAAAAAAAABgAAAAAAAAACAAAAAAAAAAgAAAAAAAAAA0AAAAAAAAAAAAAAAMAAAABAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAACAAAADIwMjYwMTA1ANru1ZpHBgAAAAAADQAAAHNlc3Npb25fc3RhcnQAAAA="
+      },
+      "rowCount": "1",
+      "stats": {
+       "progress": {
+        "atResponseEnd": 1.0,
+        "atResponseStart": 0.0
+       }
+      }
+     }
+    ],
+    "status": 200
+   }
+  },
+  {
+   "request": {
+    "body": {
+     "json": {
+      "maxStreamCount": 4,
+      "parent": "projects/magicweather-prod",
+      "readSession": {
+       "dataFormat": "ARROW",
+       "readOptions": {
+        "selectedFields": [
+         "event_date",
+         "event_timestamp",
+         "event_name"
+        ]
+       },
+       "table": "projects/magicweather-prod/datasets/analytics_312345678/tables/events_20260106"
+      }
+     }
+    },
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "[REDACTED]",
+     "Content-Type": "application/json"
+    },
+    "method": "POST",
+    "url": "https://bigquerystorage.googleapis.com/v1/projects/magicweather-prod/datasets/analytics_312345678/tables/events_20260106"
+   },
+   "response": {
+    "headers": {
+     "Content-Type": "application/json; charset=UTF-8"
+    },
+    "json": {
+     "arrowSchema": {
+      "serializedSchema": "/////+gAAAAQAAAAAAAKAAwABgAFAAgACgAAAAABBAAMAAAACAAIAAAABAAIAAAABAAAAAMAAACIAAAANAAAAAQAAACU////AAABBRAAAAAcAAAABAAAAAAAAAAKAAAAZXZlbnRfbmFtZQAAhP///8D///8AAAECEAAAACgAAAAEAAAAAAAAAA8AAABldmVudF90aW1lc3RhbXAACAAMAAgABwAIAAAAAAAAAUAAAAAQABQACAAGAAcADAAAABAAEAAAAAAAAQUQAAAAIAAAAAQAAAAAAAAACgAAAGV2ZW50X2RhdGUAAAQABAAEAAAA"
+     },
+     "dataFormat": "ARROW",
+     "estimatedRowCount": "2",
+     "name": "projects/magicweather-prod/locations/us/sessions/s2",
+     "streams": [
+      {
+       "name": "projects/magicweather-prod/locations/us/sessions/s2/streams/k0"
+      },
+      {
+       "name": "projects/magicweather-prod/locations/us/sessions/s2/streams/k1"
+      }
+     ],
+     "table": "projects/magicweather-prod/datasets/analytics_312345678/tables/events_20260106"
+    },
+    "status": 200
+   }
+  },
+  {
+   "request": {
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "[REDACTED]"
+    },
+    "method": "GET",
+    "url": "https://bigquerystorage.googleapis.com/v1/projects/magicweather-prod/locations/us/sessions/s2/streams/k0?offset=0"
+   },
+   "response": {
+    "headers": {
+     "Content-Type": "application/json; charset=UTF-8"
+    },
+    "json": [
+     {
+      "arrowRecordBatch": {
+       "rowCount": "1",
+       "serializedRecordBatch": "/////wgBAAAUAAAAAAAAAAwAFgAGAAUACAAMAAwAAAAAAwQAGAAAAFAAAAAAAAAAAAAKABgADAAEAAgACgAAAJwAAAAQAAAAAQAAAAAAAAAAAAAACAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgAAAAAAAAACAAAAAAAAAAQAAAAAAAAABgAAAAAAAAAAAAAAAAAAAAYAAAAAAAAABAAAAAAAAAAKAAAAAAAAAAAAAAAAAAAACgAAAAAAAAACAAAAAAAAAAwAAAAAAAAABoAAAAAAAAAAAAAAAMAAAABAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAACAAAADIwMjYwMTA2MjAyNjAxMDYAZhj/rEcGAAAJ+hCtRwYAAAAAAA0AAABzZXNzaW9uX3N0YXJ0YWRfaW1wcmVzc2lvbgAAAAAAAA=="
+      },
+      "rowCount": "1",
+      "stats": {
+       "progress": {
+        "atResponseEnd": 1.0,
+        "atResponseStart": 0.0
+       }
+      }
+     }
+    ],
+    "status": 200
+   }
+  },
+  {
+   "request": {
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "[REDACTED]"
+    },
+    "method": "GET",
+    "url": "https://bigquerystorage.googleapis.com/v1/projects/magicweather-prod/locations/us/sessions/s2/streams/k1?offset=0"
+   },
+   "response": {
+    "headers": {
+     "Content-Type": "application/json; charset=UTF-8"
+    },
+    "json": [
+     {
+      "arrowRecordBatch": {
+       "rowCount": "1",
+       "serializedRecordBatch": "/////wgBAAAUAAAAAAAAAAwAFgAGAAUACAAMAAwAAAAAAwQAGAAAADAAAAAAAAAAAAAKABgADAAEAAgACgAAAJwAAAAQAAAAAQAAAAAAAAAAAAAACAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgAAAAAAAAACAAAAAAAAAAIAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAgAAAAAAAAAGAAAAAAAAAAAAAAAAAAAABgAAAAAAAAACAAAAAAAAAAgAAAAAAAAAA0AAAAAAAAAAAAAAAMAAAABAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAACAAAADIwMjYwMTA2AAn6EK1HBgAAAAAADQAAAGFkX2ltcHJlc3Npb24AAAA="
+      },
+      "rowCount": "1",
+      "stats": {
+       "progress": {
+        "atResponseEnd": 1.0,
+        "atResponseStart": 0.0
+       }
+      }
+     }
+    ],
+    "status": 200
+   }
+  },
+  {
+   "request": {
+    "body": {
+     "json": {
+      "maxStreamCount": 4,
+      "parent": "projects/magicweather-prod",
+      "readSession": {
+       "dataFormat": "ARROW",
+       "readOptions": {
+        "selectedFields": [
+         "event_date",
+         "event_timestamp",
+         "event_name"
+        ]
+       },
+       "table": "projects/magicweather-prod/datasets/analytics_312345678/tables/events_20260107"
+      }
+     }
+    },
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "[REDACTED]",
+     "Content-Type": "application/json"
+    },
+    "method": "POST",
+    "url": "https://bigquerystorage.googleapis.com/v1/projects/magicweather-prod/datasets/analytics_312345678/tables/events_20260107"
+   },
+   "response": {
+    "headers": {
+     "Content-Type": "application/json; charset=UTF-8"
+    },
+    "json": {
+     "arrowSchema": {
+      "serializedSchema": "/////+gAAAAQAAAAAAAKAAwABgAFAAgACgAAAAABBAAMAAAACAAIAAAABAAIAAAABAAAAAMAAACIAAAANAAAAAQAAACU////AAABBRAAAAAcAAAABAAAAAAAAAAKAAAAZXZlbnRfbmFtZQAAhP///8D///8AAAECEAAAACgAAAAEAAAAAAAAAA8AAABldmVudF90aW1lc3RhbXAACAAMAAgABwAIAAAAAAAAAUAAAAAQABQACAAGAAcADAAAABAAEAAAAAAAAQUQAAAAIAAAAAQAAAAAAAAACgAAAGV2ZW50X2RhdGUAAAQABAAEAAAA"
+     },
+     "dataFormat": "ARROW",
+     "estimatedRowCount": "1",
+     "name": "projects/magicweather-prod/locations/us/sessions/s3",
+     "streams": [
+      {
+       "name": "projects/magicweather-prod/locations/us/sessions/s3/streams/k0"
+      }
+     ],
+     "table": "projects/magicweather-prod/datasets/analytics_312345678/tables/events_20260107"
+    },
+    "status": 200
+   }
+  },
+  {
+   "request": {
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "[REDACTED]"
+    },
+    "method": "GET",
+    "url": "https://bigquerystorage.googleapis.com/v1/projects/magicweather-prod/locations/us/sessions/s3/streams/k0?offset=0"
+   },
+   "response": {
+    "headers": {
+     "Content-Type": "application/json; charset=UTF-8"
+    },
+    "json": [
+     {
+      "arrowRecordBatch": {
+       "rowCount": "1",
+       "serializedRecordBatch": "/////wgBAAAUAAAAAAAAAAwAFgAGAAUACAAMAAwAAAAAAwQAGAAAADAAAAAAAAAAAAAKABgADAAEAAgACgAAAJwAAAAQAAAAAQAAAAAAAAAAAAAACAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgAAAAAAAAACAAAAAAAAAAIAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAgAAAAAAAAAGAAAAAAAAAAAAAAAAAAAABgAAAAAAAAACAAAAAAAAAAgAAAAAAAAAA0AAAAAAAAAAAAAAAMAAAABAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAACAAAADIwMjYwMTA3AAyzQMFHBgAAAAAADQAAAHNlc3Npb25fc3RhcnQAAAA="
+      },
+      "rowCount": "1",
+      "stats": {
+       "progress": {
+        "atResponseEnd": 1.0,
+        "atResponseStart": 0.0
+       }
+      }
+     }
+    ],
+    "status": 200
+   }
+  }
+ ],
+ "fixture_origin": "docs",
+ "format": "mia-connector-fixture",
+ "redacted": true,
+ "version": 1
+}

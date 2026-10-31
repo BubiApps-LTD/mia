@@ -1,0 +1,90 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# C-07 Firebase / BigQuery bridge, deep mode (docs/connectors/bigquery-bridge.md, ADR-0008, ADR-0029): the
+# GA4 export's daily tables events_YYYYMMDD read with the BigQuery Storage Read API (Arrow) into the raw
+# layer as is, D-1…D-3 read again, extract → Cloud Storage as the fallback path. No SDK.
+id: bigquery_bridge
+display_name: Firebase / BigQuery export
+category: analytics
+connection_level: account
+api_version: v1
+auth:
+  type: service_account
+  credential_schema:
+    type: object
+    required: [service_account_json]
+    properties:
+      service_account_json:
+        type: string
+        title: Service account JSON key
+        description: >-
+          The whole content of the service account's JSON key file (type service_account), as Google Cloud
+          downloaded it.
+        format: textarea
+        writeOnly: true
+      extract_bucket:
+        type: string
+        title: Extract bucket (optional)
+        description: >-
+          A Cloud Storage bucket for the fallback path, e.g. gs://my-mia-exports. Only used when the
+          BigQuery Storage Read API is not available; MIA writes Parquet files under mia-bigquery-bridge/
+          and never deletes them, so give the bucket a short lifecycle rule.
+        pattern: "^((gs://)?[a-z0-9][a-z0-9._-]{1,220}[a-z0-9]/?)?$"
+      property_time_zone:
+        type: string
+        title: GA4 property time zone (optional)
+        description: >-
+          The GA4 property's reporting time zone, e.g. Europe/Istanbul. Leave empty when the service account
+          is a Viewer on the GA4 property; MIA then reads it from the property.
+  guides:
+    - https://support.google.com/analytics/answer/9358801
+    - https://support.google.com/firebase/answer/6318765
+    - https://cloud.google.com/bigquery/docs/reference/storage
+  notice: >-
+    Deep mode needs the BigQuery export of your Firebase / GA4 property (daily export; streaming export is
+    paid and lacks attribution fields). In the BigQuery sandbox tables are deleted after 60 days, so MIA has
+    to pull every day; a standard property's daily export stops above 1M events a day. A short table
+    expiration in BigQuery (e.g. 7 days) keeps your BigQuery cost near zero once MIA has pulled the days; MIA
+    recommends it but never changes your dataset.
+  steps:
+    - text: In Firebase (Project settings → Integrations → BigQuery) or GA4 (Admin → BigQuery links) turn on the daily export.
+      url: https://support.google.com/analytics/answer/9823238
+    - text: In Google Cloud create a service account and a JSON key; enable the BigQuery Storage API.
+      url: https://console.cloud.google.com/iam-admin/serviceaccounts
+    - text: Grant it BigQuery Data Viewer on the analytics_<property id> dataset and BigQuery Read Session User on the project; add its e-mail as a Viewer of the GA4 property (for the time zone).
+      url: https://console.cloud.google.com/bigquery
+    - text: Paste the whole JSON key file here; MIA lists the export datasets it can read.
+egress_domains:
+  - oauth2.googleapis.com
+  - bigquery.googleapis.com
+  - bigquerystorage.googleapis.com
+  - storage.googleapis.com
+  - analyticsadmin.googleapis.com
+rate_limit:
+  # read sessions and ReadRows are quota-light; the extract fallback polls its job with growing pauses
+  requests_per_second: 5
+  retry_after_headers: [Retry-After]
+  max_inline_wait_seconds: 60
+streams:
+  - name: events
+    cursor: date_window
+    max_window_days: 1
+    backfill_depth_days: 395
+    restatement_days: 3
+    replacement:
+      mode: replace_scope
+      scope: [account, source_date]
+      source_revision: last_modified_time
+    schedule:
+      every: 12h
+      publication_lag_days: 1
+    retention_window_days: null
+    caveats: >-
+      Every event of the GA4 BigQuery export's daily table events_YYYYMMDD, in the export's own columns
+      (event_params and user_properties as key/value lists, device, geo, app_info, traffic_source…), one
+      pull per table. source_date is the table's day in the GA4 property's reporting time zone (source_tz);
+      event_timestamp is UTC microseconds. Late events are added to a daily table for up to 3 days, so
+      D-1…D-3 are read again and the newest pull replaces a dataset day in full. Warnings: in the BigQuery
+      sandbox (or with a table expiration) tables are deleted after their expiration (60 days in the
+      sandbox) and a day MIA did not pull is lost; a standard property's daily export stops above 1M events
+      a day and missed days are not exported again; streaming (intraday) tables are not read. A field the
+      export adds later is not stored until MIA pins it.

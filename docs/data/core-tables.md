@@ -1,6 +1,6 @@
 # `core` tables and common columns
 
-> Last updated: 2026-10-31 — P5.02 · Source: blueprint §8.4, §8.5 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P5.03 · Source: blueprint §8.4, §8.5 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Common columns (in every fact table)
 
@@ -89,7 +89,7 @@ The grain and natural key of each table are defined in the catalog. The list bel
 | Table | Grain | Note |
 |---|---|---|
 | `core.ga4_report_rows` | report definition × row × metric | `report_def_id`, `range_start`/`range_end` (agent reports), `dimensions` (JSON object), `metric`, `value`, `thresholded`, `sampled`, `other_row_loss`; default definitions in `meta.ga4_report_defs`, agent ones saved per project in `state.sqlite` |
-| `core.firebase_events` | event (deep mode) | `event_ts`, `event_name`, `user_pseudo_id`, `user_id`, `platform`, `app_version`, `country`, `traffic_source_*`, `params` (MAP), `user_props` (MAP); partitioned by `app_id/date` |
+| `core.firebase_events` | event (deep mode) | `event_ts` (UTC), `source_date`/`source_tz` (the property's day), `event_name`, `user_pseudo_id`, `user_id`, `platform`, `app_store_id`, `app_version`, `country`, `traffic_source_*`, `params` (MAP), `user_props` (MAP); the lake partitions by dataset and month (P5.03) |
 
 **Ad revenue**
 

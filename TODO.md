@@ -186,7 +186,7 @@ infra/scripts/gate verify:smoke
 ### Tasks
 - [x] **P5.01 — C-06 GA4 reports.** Data API runReport with the five default report definitions, quota tracking via `returnPropertyQuota`, thresholding/sampling/other flags per row (V-05), cohorts → `core.ga4_report_rows`. Kritik yol.
 - [x] ⛓P5.01 **P5.02 — source_query_ga4.** MCP tool for runReport and runFunnelReport (v1alpha) with a token budget, saved definitions and optional schedule; GA4 quota protection test.
-- [ ] **P5.03 — C-07 BigQuery bridge.** Storage Read API (Arrow) → Parquet for `events_YYYYMMDD`, D-1…D-3 restatement, warnings (sandbox 60 days, 1M events/day), extract → GCS fallback → `core.firebase_events`. Kritik yol.
+- [x] **P5.03 — C-07 BigQuery bridge.** Storage Read API (Arrow) → Parquet for `events_YYYYMMDD`, D-1…D-3 restatement, warnings (sandbox 60 days, 1M events/day), extract → GCS fallback → `core.firebase_events`. Kritik yol.
 - [ ] **P5.04 — C-12 AdMob.** OAuth, network and mediation reports (micros), 30-day restatement → `core.ad_revenue_daily`; capability entry: no campaign-level ad revenue. Kritik yol.
 - [ ] **P5.05 — C-13 AppLovin MAX.** Revenue Reporting (45-day window) and User-Level Ad Revenue (CSV, 08:00 UTC) → `core.ad_revenue_daily`, `core.user_ad_revenue`; missed-day recovery test (V-06). Kritik yol.
 - [ ] **P5.06 — meta.capabilities.** Source × platform × question type matrix filled from connections and plan detection; `instructions` points agents to it.

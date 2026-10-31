@@ -119,6 +119,12 @@ def _duckdb_type(kind: pa.DataType) -> str:
         return "BIGINT"
     if pa.types.is_floating(kind):
         return "DOUBLE"
+    # nested columns (the GA4 BigQuery export, P5.03): repeated fields and records
+    if pa.types.is_list(kind) or pa.types.is_large_list(kind):
+        return f"{_duckdb_type(kind.value_type)}[]"
+    if pa.types.is_struct(kind):
+        fields = ", ".join(f"{quote_identifier(f.name)} {_duckdb_type(f.type)}" for f in kind)
+        return f"STRUCT({fields})"
     raise ValueError(f"no stand-in column type for {kind}")
 
 

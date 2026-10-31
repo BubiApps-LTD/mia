@@ -117,3 +117,31 @@ apis:
     checked: 2026-10-31
     shutdown: null
     source: https://developers.google.com/analytics/devguides/config/admin/v1/changelog
+  - connector: bigquery_bridge
+    api: BigQuery Storage Read API (read sessions, ReadRows over the REST mapping; ADR-0029)
+    version: v1
+    owner: maintainer
+    checked: 2026-10-31
+    shutdown: null
+    source: https://cloud.google.com/bigquery/docs/reference/storage/rest
+  - connector: bigquery_bridge
+    api: BigQuery API (projects, datasets, tables, extract jobs)
+    version: v2
+    owner: maintainer
+    checked: 2026-10-31
+    shutdown: null
+    source: https://cloud.google.com/bigquery/docs/reference/rest
+  - connector: bigquery_bridge
+    api: Cloud Storage JSON API (the extract fallback's files)
+    version: v1
+    owner: maintainer
+    checked: 2026-10-31
+    shutdown: null
+    source: https://cloud.google.com/storage/docs/json_api
+  - connector: bigquery_bridge
+    api: Google Analytics Admin API (the property's time zone)
+    version: v1beta
+    owner: maintainer
+    checked: 2026-10-31
+    shutdown: null
+    source: https://developers.google.com/analytics/devguides/config/admin/v1/changelog

@@ -1,6 +1,6 @@
 # ARCHITECTURE.md — MIA architecture rules, ADR index, deferred decisions
 
-> Last updated: 2026-10-30 — P0.17 · Not auto-loaded. Details: [docs/architecture/overview.md](docs/architecture/overview.md), invariants: [docs/architecture/invariants.md](docs/architecture/invariants.md).
+> Last updated: 2026-10-31 — P5.03 · Not auto-loaded. Details: [docs/architecture/overview.md](docs/architecture/overview.md), invariants: [docs/architecture/invariants.md](docs/architecture/invariants.md).
 
 ## MUST
 - Pull, store, link, serve and apply approved changes — nothing else ([philosophy](docs/product/philosophy.md)).
@@ -68,6 +68,7 @@
 | [0026](docs/architecture/adr/0026-sp07-as-of-validity-intervals-and-table-macros.md) | SP-07 result: `as_of` through validity intervals on `hist` versions and `core_as_of` table macros (1.0–1.24x of `core`) | — |
 | [0027](docs/architecture/adr/0027-sp08-mcp-sdk-2-fastapi-mount-and-bearer-hook.md) | SP-08 result: MCP SDK 2.x in FastAPI (exact `/mcp` route since P3.01), SDK bearer hook without OAuth metadata, explicit Host/Origin allowlist | — |
 | [0028](docs/architecture/adr/0028-pyarrow-and-600-mb-image-limit.md) | Keep PyArrow, trim its unused native libraries, image limit 600 MB | D-05 |
+| [0029](docs/architecture/adr/0029-bigquery-storage-read-over-rest.md) | BigQuery Storage Read API over its REST mapping through the base client; no gRPC SDK | D-05, D-08 |
 
 ## Deferred decisions and their triggers
 Source: blueprint §23.2. A deferred decision becomes an ADR when its trigger fires.
