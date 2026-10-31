@@ -18,7 +18,7 @@
 | Panel ↔ API | OpenAPI → generated TypeScript client | Type safety |
 | Test | pytest, pytest-asyncio, hypothesis (normalization models), Playwright (panel E2E), MCP SDK client (end-to-end tool tests) | [§19](verification.md) |
 | Lint and format | ruff, mypy (strict), import-linter (T-07); eslint, prettier, tsc | |
-| Packaging | Multi-stage Dockerfile (panel build → Python wheel → distroless-like runtime image); buildx multi-arch | < 400 MB |
+| Packaging | Multi-stage Dockerfile (panel build → Python wheel → distroless-like runtime image); buildx multi-arch | < 600 MB ([ADR-0028](../architecture/adr/0028-pyarrow-and-600-mb-image-limit.md)) |
 | Documentation site | Astro Starlight (getmia.dev) | Static; `site/` in the repo |
 
 ## Backend toolchain

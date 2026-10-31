@@ -1,6 +1,6 @@
 # Storage, layers and retention
 
-> Last updated: 2026-10-30 — P1.10 · Source: blueprint §8.1, §8.2, §8.9 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P1.04 · Source: blueprint §8.1, §8.2, §8.9 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Why DuckDB + Parquet + SQLite (D-03)
 
@@ -30,6 +30,15 @@
 | `link` | Cross-source matches and attribution claims | Read |
 | `meta` | Catalog, column dictionary, pull records, stream status, source caveats, coverage | Read |
 | `state` (SQLite, not ATTACHed) | Secrets, proposals, settings | **None** (S-02) |
+
+## Lake writer
+
+Implementation: `backend/mia/lake/writer.py` (P1.04, PyArrow per [ADR-0028](../architecture/adr/0028-pyarrow-and-600-mb-image-limit.md)); only the writer process calls it (T-01).
+
+- `LakeWriter(<data dir>/lake).write_pull(meta, schema, batches)` streams Arrow batches into ZSTD Parquet at `source=<source>/stream=<stream>/account=<account>/month=<YYYY-MM>/pull=<pulled_at>-<uuid>.parquet`: one file per pull and month partition. The month comes from the `source_date` column (a date, never null), or from `pulled_at` for streams without one. Source and stream names match `[a-z][a-z0-9_]*`; the account id is percent-encoded.
+- Every row gets `source`, `stream`, `account_id`, `pulled_at` (UTC), `pull_id` and `source_revision` (the source's own column if present, else the pull's); these names and `project_id` are rejected in a connector schema (V-02, U-09).
+- Files are written as `.<name>.tmp`, fsynced, made read-only (`0440`) and renamed; the pull manifest entry (`_manifest/source=…/stream=…/account=…/pull=….json`: window, revision, `complete`, API version, content hash, rows, status, files with size and SHA-256) is committed last the same way. Only files listed in the manifest are visible; a failed pull removes its own files and `sweep()` removes crash leftovers (temporary and unlisted files). Committed files are never rewritten (V-01).
+- **No file for unchanged content (V-08):** a complete pull whose content hash (SHA-256 of the Arrow schema and the IPC serialization of the batches as delivered) equals the newest earlier complete pull of the same source, stream, account and window is recorded as `unchanged` with `same_as` and writes no file. An empty complete pull is an explicit `empty` record. An incomplete pull (`complete = false`, truncated pagination) is written but is never a baseline and never published (P1.05).
 
 ## State database (`state.sqlite`)
 

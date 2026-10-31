@@ -35,7 +35,7 @@ Every workflow command and gate runs through one entry point: `infra/scripts/gat
 | `migrations:test` | K1/K2 | T-05: no working Alembic `downgrade`, unique revisions; the previous version's fixture upgrades to the fresh schema with its data; against `mia.state.migrations.upgrade` and `tests/fixtures/state/previous.sql` ([gates](gates.md)) |
 | `ci:guard` | K1/K2 | `.github/workflows`: self-hosted literal labels only, no hosted fallback, no foreign reusable workflow, no mobile builds |
 | `container:check` | K1/K2 | S-07: the locked-down settings of `deploy/compose.yaml` and the `Dockerfile` runtime stage ([gates](gates.md)) |
-| `image:size` | K1/K2 | Builds the image as `mia:dev` (`--no-build` inspects an existing tag) and fails at 400 MB unpacked or more; skipped with a SKIP line when no Docker daemon is reachable |
+| `image:size` | K1/K2 | Builds the image as `mia:dev` (`--no-build` inspects an existing tag) and fails at 600 MB unpacked or more; skipped with a SKIP line when no Docker daemon is reachable |
 | `gates:test` | K1/K2 | Regression tests of the gate scripts (`infra/scripts/test_*.py`) |
 
 Planned gates (built in P0, added here and to `infra/scripts/gate` when they exist): `mcp:conformance`, `repo:test`, `oauth:test`, `perf:bench` ([gates](gates.md)).

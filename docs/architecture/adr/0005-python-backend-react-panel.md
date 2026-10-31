@@ -15,4 +15,4 @@ Rejected: Fully TypeScript (no official libraries for Google Ads and BigQuery St
 Backend in Python 3.13 with uv, FastAPI and the official MCP SDK; panel in React 19 + Vite + TypeScript strict, served as static files.
 
 ## Enforcement
-Toolchain checks in `verify:batch` (ruff, mypy strict, eslint, tsc); `image:size` keeps the single image < 400 MB.
+Toolchain checks in `verify:batch` (ruff, mypy strict, eslint, tsc); `image:size` keeps the single image < 600 MB (raised from 400 MB by [ADR-0028](0028-pyarrow-and-600-mb-image-limit.md)).

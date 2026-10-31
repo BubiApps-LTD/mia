@@ -13,4 +13,4 @@
 | Idle memory | < 300 MB | `perf:bench` |
 | Agent query share | The query worker is a separate process: by default 40% of RAM, half of the cores, at most 2 concurrent queries; a worker OOM does not stop ingestion | Load test + SP-01 |
 | Panel first load | < 300 KB JS (gzip), LCP < 1.5 s (local) | Lighthouse CI (manual) |
-| Image size | < 400 MB | `image:size` |
+| Image size | < 600 MB ([ADR-0028](../architecture/adr/0028-pyarrow-and-600-mb-image-limit.md)) | `image:size` |

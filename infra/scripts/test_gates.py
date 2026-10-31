@@ -199,7 +199,7 @@ def test_container(root):
 
 def test_image_size(_root):
     limit = image_size.LIMIT_BYTES
-    assert limit == 400 * 1000 * 1000
+    assert limit == 600 * 1000 * 1000  # ADR-0028
     assert image_size.verdict(limit - 1) is None
     assert 'exceeds' in image_size.verdict(limit)
     assert 'exceeds' in image_size.verdict(limit + 1)

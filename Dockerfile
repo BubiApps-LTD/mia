@@ -22,9 +22,17 @@ RUN uv sync --frozen --no-dev --no-install-project
 COPY backend/mia ./mia
 COPY backend/migrations ./migrations
 RUN uv sync --frozen --no-dev --no-editable
-# Debug symbols are not needed at runtime; stripping native extensions keeps image:size under 400 MB.
-RUN apt-get update && apt-get install -y --no-install-recommends binutils \
- && find /app/.venv -name '*.so' -exec strip --strip-unneeded {} +
+# PyArrow parts MIA never loads (ADR-0028): Flight, S3, C++ headers, sources and tests. Substrait stays because
+# pyarrow's core extension links it. Debug symbols are not needed at runtime, so native libraries are stripped;
+# both keep image:size under 600 MB. The final Parquet check fails the build if a needed library was removed.
+RUN cd /app/.venv/lib/python3.13/site-packages/pyarrow \
+ && rm -rf include src tests libarrow_flight.so* libarrow_python_flight.so* _flight.*.so \
+      libarrow_s3.so* _s3fs.*.so _pyarrow_cpp_tests.*.so \
+ && apt-get update && apt-get install -y --no-install-recommends binutils \
+ && find /app/.venv -type f -regex '.*\.so\(\.[0-9]+\)*' -exec strip --strip-unneeded {} + \
+ && cd / && /app/.venv/bin/python -c "import pyarrow as pa, pyarrow.compute, pyarrow.fs, pyarrow.parquet as pq; \
+pq.write_table(pa.table({'a': [1]}), '/tmp/check.parquet', compression='zstd')" \
+ && rm /tmp/check.parquet
 
 # --- runtime -------------------------------------------------------------------------------------------
 FROM python:3.13-slim AS runtime

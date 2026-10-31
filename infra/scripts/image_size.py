@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-only
-"""image:size: the single MIA image stays under 400 MB (ADR-0005, docs/operations/performance.md).
+"""image:size: the single MIA image stays under 600 MB (ADR-0005 as amended by ADR-0028).
 
 Builds the image from the repo Dockerfile under one fixed local tag (unless --no-build) and compares
 its unpacked size with LIMIT_BYTES (decimal megabytes, as Docker prints them). With the containerd image
@@ -15,7 +15,7 @@ import re
 import subprocess
 import sys
 
-LIMIT_BYTES = 400 * 1000 * 1000
+LIMIT_BYTES = 600 * 1000 * 1000
 DEFAULT_TAG = 'mia:dev'
 
 
