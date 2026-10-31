@@ -77,10 +77,10 @@ infra/scripts/gate next --check-budget
 ### Tasks
 - [x] **P2.01 — Panel API and client.** Panel REST endpoints, OpenAPI → generated TypeScript client, FastAPI serves the built SPA.
 - [x] **P2.02 — Panel auth (S-06).** argon2id password, server-side expiring and revocable sessions, rate-limited login, CSRF, `HttpOnly`/`Secure`/`SameSite=Strict` cookies, optional TOTP; `panel:security` tests.
-- [ ] ⛓P2.02 **P2.03 — Setup wizard.** The nine steps of [panel](docs/panel/panel.md#setup-wizard-first-launch) incl. one-time master key download and demo/connect choice.
-- [ ] **P2.04 — Projects.** Create/edit with aliases, apps (from an account connection or bundle/package name), project sources and bindings, repos tab placeholder; `scn_app_registry_mapping` (J-03) basic path.
+- [x] ⛓P2.02 **P2.03 — Setup wizard.** The nine steps of [panel](docs/panel/panel.md#setup-wizard-first-launch) incl. one-time master key download and demo/connect choice.
+- [ ] **P2.04 — Projects.** Create/edit with aliases, apps (from an account connection or bundle/package name), project sources and bindings, repos tab placeholder; `scn_app_registry_mapping` (J-03) basic path; wizard step 5 adds apps with the same flow.
 - [ ] **P2.05 — Connections.** Account-level connections and their project assignments, hidden credentials with replace-only (U-08), streams on/off and schedule, backfill progress, last errors, token expiry.
-- [ ] **P2.06 — Source card framework.** Form generated from the connector JSON schema, step-by-step official-console guide, test, discovery, readable error with fix link (J-02).
+- [ ] **P2.06 — Source card framework.** Form generated from the connector JSON schema, step-by-step official-console guide, test, discovery, readable error with fix link (J-02); wizard step 6 shows the same cards in category order.
 - [ ] **P2.07 — Unassigned.** Unassigned campaigns, store apps and ad units with one-click assignment to a project.
 - [ ] ⛓P3.05 **P2.08 — Data page.** Catalog explorer, table preview, column dictionary, freshness, `meta.gaps`, read-only SQL console through the same sandbox as MCP.
 - [ ] **P2.09 — Settings.** Public URL (HTTPS only, S-09), backups, retention, password/TOTP/key rotation, update check (off by default), logs, about.
@@ -257,7 +257,7 @@ infra/scripts/gate verify:smoke
 - **Amaç:** Projects are linked to their repos and the agent can read code safely ([github](docs/integrations/github.md)).
 
 ### Tasks
-- [ ] **P8.01 — PAT connection and repo binding.** Account-level fine-grained PAT (several orgs allowed, expiry shown), project ↔ repo binding with monorepo `paths` and role.
+- [ ] **P8.01 — PAT connection and repo binding.** Account-level fine-grained PAT (several orgs allowed, expiry shown), project ↔ repo binding with monorepo `paths` and role; wizard step 7 offers the same binding (skippable).
 - [ ] ⛓P8.01 **P8.02 — Repo sync.** `git clone --depth 1 --filter=blob:none` into `/data/repos`, hourly fetch, `sync_request`, optional `repo_log` depth (default 500 commits); git subprocess egress inventoried (S-11).
 - [ ] ⛓P8.02 **P8.03 — Repo tools (S-04).** `repo_list`, `repo_tree`, `repo_search` (ripgrep), `repo_read`, `repo_log`; path normalization, `..`/symlink escape blocked, deny list, untrusted marking; `repo:test`. Kritik yol.
 - [ ] ⛓P8.03,P5.02 **P8.04 — scn_funnel_with_repo (J-06).** GA4 fixture + repo fixture: the agent locates the funnel break and answers with file and line references.

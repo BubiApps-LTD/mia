@@ -3,13 +3,36 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
+import { createApiClient } from "@/api/client";
+
 import { App } from "./app";
 import { createAppRouter } from "./router";
+
+// A signed-in panel whose setup is complete: the home route renders instead of redirecting.
+const COMPLETE: Record<string, unknown> = {
+  "/api/auth/status": {
+    setup_required: false,
+    authenticated: true,
+    totp_enabled: false,
+    csrf_token: "t",
+  },
+  "/api/setup": { completed: true },
+};
+const client = createApiClient({
+  baseUrl: "http://panel.test",
+  fetch: (input: RequestInfo | URL) => {
+    const request = input instanceof Request ? input : new Request(input);
+    const body = COMPLETE[new URL(request.url).pathname] ?? { detail: "Not Found" };
+    return Promise.resolve(
+      new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" } }),
+    );
+  },
+});
 
 describe("panel shell", () => {
   it("renders the home route inside the router and query providers", async () => {
     const router = createAppRouter({ initialPath: "/" });
-    render(<App router={router} />);
+    render(<App router={router} client={client} />);
 
     expect(await screen.findByRole("heading", { level: 1, name: "MIA" })).toBeInTheDocument();
     expect(screen.getByRole("main")).toBeInTheDocument();
@@ -17,7 +40,7 @@ describe("panel shell", () => {
 
   it("renders a not-found page for unknown routes", async () => {
     const router = createAppRouter({ initialPath: "/does-not-exist" });
-    render(<App router={router} />);
+    render(<App router={router} client={client} />);
 
     expect(
       await screen.findByRole("heading", { level: 1, name: "Page not found" }),

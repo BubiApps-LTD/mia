@@ -40,6 +40,9 @@ export function createApiClient(
 export type ApiClient = ReturnType<typeof createApiClient>;
 export type SystemInfo = components["schemas"]["SystemInfo"];
 export type AuthStatus = components["schemas"]["AuthStatus"];
+export type SetupState = components["schemas"]["SetupState"];
+export type AgentToken = components["schemas"]["AgentToken"];
+export type TotpEnrollmentInfo = components["schemas"]["TotpEnrollmentInfo"];
 
 let currentCsrfToken: string | null = null;
 
@@ -48,5 +51,10 @@ export function setCsrfToken(token: string | null): void {
   currentCsrfToken = token;
 }
 
+/** The CSRF token of the current session, or null before login. */
+export function getCsrfToken(): string | null {
+  return currentCsrfToken;
+}
+
 /** The one client the panel uses; tests build their own with a stubbed `fetch`. */
-export const api = createApiClient({ csrfToken: () => currentCsrfToken });
+export const api = createApiClient({ csrfToken: getCsrfToken });

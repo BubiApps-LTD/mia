@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import { type SyntheticEvent, useId, useState } from "react";
+
+import { setCsrfToken } from "@/api/client";
+import { errorMessage, useApi } from "@/api/context";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+
+/** Password (and a code when two-factor sign-in is on); calls `onSignedIn` with a live session. */
+export function LoginForm({ totp, onSignedIn }: { totp: boolean; onSignedIn: () => void }) {
+  const client = useApi();
+  const passwordId = useId();
+  const codeId = useId();
+  const [password, setPassword] = useState("");
+  const [code, setCode] = useState("");
+  const [error, setError] = useState<string | null>(null);
+
+  async function submit(event: SyntheticEvent) {
+    event.preventDefault();
+    setError(null);
+    const { data, error: failure } = await client.POST("/api/auth/login", {
+      body: totp ? { password, totp_code: code.trim() } : { password },
+    });
+    if (data === undefined) {
+      setError(errorMessage(failure, "Sign-in failed."));
+      return;
+    }
+    setCsrfToken(data.csrf_token);
+    onSignedIn();
+  }
+
+  return (
+    <form className="max-w-sm space-y-4" onSubmit={(event) => void submit(event)}>
+      <div className="space-y-1">
+        <label htmlFor={passwordId} className="block text-sm font-medium">
+          Password
+        </label>
+        <Input
+          id={passwordId}
+          type="password"
+          autoComplete="current-password"
+          value={password}
+          onChange={(event) => {
+            setPassword(event.target.value);
+          }}
+        />
+      </div>
+      {totp ? (
+        <div className="space-y-1">
+          <label htmlFor={codeId} className="block text-sm font-medium">
+            Code from your authenticator app
+          </label>
+          <Input
+            id={codeId}
+            inputMode="numeric"
+            autoComplete="one-time-code"
+            value={code}
+            onChange={(event) => {
+              setCode(event.target.value);
+            }}
+          />
+        </div>
+      ) : null}
+      {error === null ? null : (
+        <p role="alert" className="text-sm font-medium text-destructive">
+          {error}
+        </p>
+      )}
+      <Button type="submit">Sign in</Button>
+    </form>
+  );
+}

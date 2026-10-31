@@ -20,11 +20,13 @@ from mia.mcp.server import MCP_PATH, apply_public_url, build_server, mount_app
 from mia.mcp.tokens import StateTokenVerifier
 from mia.panel_api import router as panel_router
 from mia.panel_api.security import LoginRateLimiter, PanelAuth
+from mia.panel_api.setup import DemoLoader
 from mia.panel_api.spa import mount_spa
 from mia.panel_api.spa import panel_dir as configured_panel_dir
 from mia.state import data_dir as configured_data_dir
 from mia.state import open_state, state_path
 from mia.state.settings import public_url
+from mia.state.setup import mark_master_key_generated
 from mia.supervisor import QueryWorkerSupervisor
 from mia.vault import MASTER_KEY_PATH_ENV, install_log_redaction, load_master_key
 from mia.vault import master_key_path as configured_master_key_path
@@ -69,6 +71,7 @@ def create_app(
             return workers["query"]
 
     login_limiter = LoginRateLimiter()
+    demo_loader = DemoLoader(folder)
     reader = ReadService(lambda: app_state.get("engine"), worker)
 
     def audit() -> AuditLog | None:
@@ -88,10 +91,14 @@ def create_app(
         # written by a newer version stops startup (no downgrade).
         app.state.state_engine = open_state(state_path(data_dir))
         app_state["engine"] = app.state.state_engine
+        if app.state.master_key.generated:
+            # P2.03: the setup wizard offers the generated key file for a one-time download.
+            mark_master_key_generated(app.state.state_engine, app.state.master_key.key.key_id)
         # S-06: the panel's password, sessions and TOTP; the login rate limit lives as long as the app.
         app.state.panel_auth = PanelAuth(
             app.state.state_engine, app.state.master_key.key, limiter=login_limiter
         )
+        app.state.demo_loader = demo_loader
         try:
             # Host/Origin validation admits the configured public URL next to the loopback hosts.
             apply_public_url(mcp_server, public_url(app.state.state_engine))
@@ -99,6 +106,7 @@ def create_app(
             async with mcp_server.session_manager.run():
                 yield
         finally:
+            demo_loader.join()  # a demo load started by the wizard finishes before the state closes
             app_state.pop("engine", None)
             running = workers.pop("query", None)
             if running is not None:

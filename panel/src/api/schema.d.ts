@@ -205,6 +205,126 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/setup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Setup State
+         * @description Where the wizard stands; the panel resumes from here after a reload.
+         */
+        get: operations["getSetupState"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/setup/agent-token": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create Agent Token
+         * @description A read token for all projects and the ready-to-paste client configuration, shown once.
+         */
+        post: operations["createSetupAgentToken"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/setup/complete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Complete Setup
+         * @description Finish the wizard; needs the demo data loaded or the first project created.
+         */
+        post: operations["completeSetup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/setup/master-key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Download Master Key
+         * @description The generated master key file, exactly once. Restore it as ``/run/secrets/mia_master_key``.
+         */
+        post: operations["downloadMasterKey"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/setup/mode": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Choose Mode
+         * @description Demo data or a real source. "demo" starts the demo load (poll ``GET /api/setup``).
+         */
+        post: operations["chooseSetupMode"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/setup/project": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create First Project
+         * @description Connect mode: the first project (name and aliases).
+         */
+        post: operations["createFirstProject"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/system": {
         parameters: {
             query?: never;
@@ -230,6 +350,34 @@ export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
         /**
+         * AgentToken
+         * @description Shown once: only the token's hash is stored.
+         */
+        AgentToken: {
+            /** Endpoint */
+            endpoint: string;
+            /** Name */
+            name: string;
+            /** Public Url */
+            public_url: string | null;
+            /** Snippets */
+            snippets: {
+                [key: string]: string;
+            };
+            /** Token */
+            token: string;
+            /** Token Id */
+            token_id: string;
+        };
+        /** AgentTokenRequest */
+        AgentTokenRequest: {
+            /**
+             * Name
+             * @default setup wizard
+             */
+            name: string;
+        };
+        /**
          * AuthStatus
          * @description What the panel needs to route: setup, login or the app; the CSRF token of the current session.
          */
@@ -243,6 +391,23 @@ export interface components {
             /** Totp Enabled */
             totp_enabled: boolean;
         };
+        /** DemoState */
+        DemoState: {
+            /** Error */
+            error: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "idle" | "running" | "done" | "failed";
+        };
+        /** FirstProject */
+        FirstProject: {
+            /** Aliases */
+            aliases?: string[];
+            /** Name */
+            name: string;
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
@@ -254,6 +419,25 @@ export interface components {
             password: string;
             /** Totp Code */
             totp_code?: string | null;
+        };
+        /** MasterKeyState */
+        MasterKeyState: {
+            /** Downloadable */
+            downloadable: boolean;
+            /** Downloaded At */
+            downloaded_at: string | null;
+            /** Generated */
+            generated: boolean;
+            /** Key Id */
+            key_id: string;
+        };
+        /** ModeChoice */
+        ModeChoice: {
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "demo" | "connect";
         };
         /** PasswordChange */
         PasswordChange: {
@@ -286,6 +470,19 @@ export interface components {
             session_id: string;
             /** User Agent */
             user_agent: string | null;
+        };
+        /** SetupState */
+        SetupState: {
+            /** Completed */
+            completed: boolean;
+            /** Completed At */
+            completed_at: string | null;
+            demo: components["schemas"]["DemoState"];
+            master_key: components["schemas"]["MasterKeyState"];
+            /** Mode */
+            mode: ("demo" | "connect") | null;
+            /** Project Id */
+            project_id: string | null;
         };
         /**
          * SystemInfo
@@ -609,6 +806,172 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TotpEnrollmentInfo"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getSetupState: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SetupState"];
+                };
+            };
+        };
+    };
+    createSetupAgentToken: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgentTokenRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentToken"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    completeSetup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SetupState"];
+                };
+            };
+        };
+    };
+    downloadMasterKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The master key file (32 raw bytes), served once. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            /** @description Already downloaded, or the key was supplied by the owner. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    chooseSetupMode: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ModeChoice"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SetupState"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    createFirstProject: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FirstProject"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SetupState"];
                 };
             };
             /** @description Validation Error */

@@ -8,8 +8,10 @@ import {
 } from "@tanstack/react-router";
 
 import { HomePage } from "@/routes/home";
+import { LoginPage } from "@/routes/login";
 import { NotFoundPage } from "@/routes/not-found";
 import { RootLayout } from "@/routes/root";
+import { SetupPage } from "@/routes/setup";
 
 const rootRoute = createRootRoute({
   component: RootLayout,
@@ -22,7 +24,19 @@ const homeRoute = createRoute({
   component: HomePage,
 });
 
-const routeTree = rootRoute.addChildren([homeRoute]);
+const setupRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/setup",
+  component: SetupPage,
+});
+
+const loginRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/login",
+  component: LoginPage,
+});
+
+const routeTree = rootRoute.addChildren([homeRoute, setupRoute, loginRoute]);
 
 interface CreateAppRouterOptions {
   /** Start at this path with in-memory history (tests); browser history otherwise. */

@@ -1,6 +1,70 @@
 {
   "components": {
     "schemas": {
+      "AgentToken": {
+        "additionalProperties": false,
+        "description": "Shown once: only the token's hash is stored.",
+        "properties": {
+          "endpoint": {
+            "title": "Endpoint",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "public_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Public Url"
+          },
+          "snippets": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Snippets",
+            "type": "object"
+          },
+          "token": {
+            "title": "Token",
+            "type": "string"
+          },
+          "token_id": {
+            "title": "Token Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token_id",
+          "name",
+          "token",
+          "endpoint",
+          "public_url",
+          "snippets"
+        ],
+        "title": "AgentToken",
+        "type": "object"
+      },
+      "AgentTokenRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "default": "setup wizard",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "title": "AgentTokenRequest",
+        "type": "object"
+      },
       "AuthStatus": {
         "additionalProperties": false,
         "description": "What the panel needs to route: setup, login or the app; the CSRF token of the current session.",
@@ -36,6 +100,62 @@
           "csrf_token"
         ],
         "title": "AuthStatus",
+        "type": "object"
+      },
+      "DemoState": {
+        "additionalProperties": false,
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "status": {
+            "enum": [
+              "idle",
+              "running",
+              "done",
+              "failed"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "error"
+        ],
+        "title": "DemoState",
+        "type": "object"
+      },
+      "FirstProject": {
+        "additionalProperties": false,
+        "properties": {
+          "aliases": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50,
+            "title": "Aliases",
+            "type": "array"
+          },
+          "name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "FirstProject",
         "type": "object"
       },
       "HTTPValidationError": {
@@ -76,6 +196,60 @@
           "password"
         ],
         "title": "LoginRequest",
+        "type": "object"
+      },
+      "MasterKeyState": {
+        "additionalProperties": false,
+        "properties": {
+          "downloadable": {
+            "title": "Downloadable",
+            "type": "boolean"
+          },
+          "downloaded_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Downloaded At"
+          },
+          "generated": {
+            "title": "Generated",
+            "type": "boolean"
+          },
+          "key_id": {
+            "title": "Key Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key_id",
+          "generated",
+          "downloadable",
+          "downloaded_at"
+        ],
+        "title": "MasterKeyState",
+        "type": "object"
+      },
+      "ModeChoice": {
+        "additionalProperties": false,
+        "properties": {
+          "mode": {
+            "enum": [
+              "demo",
+              "connect"
+            ],
+            "title": "Mode",
+            "type": "string"
+          }
+        },
+        "required": [
+          "mode"
+        ],
+        "title": "ModeChoice",
         "type": "object"
       },
       "PasswordChange": {
@@ -173,6 +347,68 @@
           "current"
         ],
         "title": "SessionInfo",
+        "type": "object"
+      },
+      "SetupState": {
+        "additionalProperties": false,
+        "properties": {
+          "completed": {
+            "title": "Completed",
+            "type": "boolean"
+          },
+          "completed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completed At"
+          },
+          "demo": {
+            "$ref": "#/components/schemas/DemoState"
+          },
+          "master_key": {
+            "$ref": "#/components/schemas/MasterKeyState"
+          },
+          "mode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "demo",
+                  "connect"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mode"
+          },
+          "project_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Id"
+          }
+        },
+        "required": [
+          "master_key",
+          "mode",
+          "demo",
+          "project_id",
+          "completed",
+          "completed_at"
+        ],
+        "title": "SetupState",
         "type": "object"
       },
       "SystemInfo": {
@@ -643,6 +879,208 @@
         "tags": [
           "panel",
           "auth"
+        ]
+      }
+    },
+    "/api/setup": {
+      "get": {
+        "description": "Where the wizard stands; the panel resumes from here after a reload.",
+        "operationId": "getSetupState",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SetupState"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Setup State",
+        "tags": [
+          "panel",
+          "setup"
+        ]
+      }
+    },
+    "/api/setup/agent-token": {
+      "post": {
+        "description": "A read token for all projects and the ready-to-paste client configuration, shown once.",
+        "operationId": "createSetupAgentToken",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentTokenRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentToken"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Agent Token",
+        "tags": [
+          "panel",
+          "setup"
+        ]
+      }
+    },
+    "/api/setup/complete": {
+      "post": {
+        "description": "Finish the wizard; needs the demo data loaded or the first project created.",
+        "operationId": "completeSetup",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SetupState"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Complete Setup",
+        "tags": [
+          "panel",
+          "setup"
+        ]
+      }
+    },
+    "/api/setup/master-key": {
+      "post": {
+        "description": "The generated master key file, exactly once. Restore it as ``/run/secrets/mia_master_key``.",
+        "operationId": "downloadMasterKey",
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The master key file (32 raw bytes), served once."
+          },
+          "410": {
+            "description": "Already downloaded, or the key was supplied by the owner."
+          }
+        },
+        "summary": "Download Master Key",
+        "tags": [
+          "panel",
+          "setup"
+        ]
+      }
+    },
+    "/api/setup/mode": {
+      "post": {
+        "description": "Demo data or a real source. \"demo\" starts the demo load (poll ``GET /api/setup``).",
+        "operationId": "chooseSetupMode",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModeChoice"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SetupState"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Choose Mode",
+        "tags": [
+          "panel",
+          "setup"
+        ]
+      }
+    },
+    "/api/setup/project": {
+      "post": {
+        "description": "Connect mode: the first project (name and aliases).",
+        "operationId": "createFirstProject",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FirstProject"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SetupState"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create First Project",
+        "tags": [
+          "panel",
+          "setup"
         ]
       }
     },

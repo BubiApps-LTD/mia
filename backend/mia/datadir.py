@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Final
 
 from mia.state import head_revision, open_state, state_path
+from mia.state.setup import mark_master_key_generated
 from mia.vault import LoadedMasterKey, load_master_key
 
 LAYOUT: Final = ("lake", "published", "tmp", "repos", "exports", "backups", "logs")
@@ -38,5 +39,10 @@ def init_data_dir(folder: Path, key_path: Path) -> InitResult:
             created.append(name)
     master = load_master_key(key_path)
     engine = open_state(state_path(folder))
-    engine.dispose()
+    try:
+        if master.generated:
+            # P2.03: the panel's setup wizard offers the generated key file for a one-time download.
+            mark_master_key_generated(engine, master.key.key_id)
+    finally:
+        engine.dispose()
     return InitResult(folder, tuple(created), master, head_revision())

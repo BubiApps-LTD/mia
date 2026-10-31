@@ -10,7 +10,7 @@ from fastapi import APIRouter
 from pydantic import BaseModel, ConfigDict
 
 from mia import __version__
-from mia.panel_api import auth
+from mia.panel_api import auth, setup
 
 __all__ = ["API_PREFIX", "SystemInfo", "router"]
 
@@ -37,3 +37,5 @@ async def system_info() -> SystemInfo:
 # P2.02 (S-06): login, setup and session management; every later router depends on auth.require_session.
 router.include_router(auth.router)
 router.include_router(auth.session_router)
+# P2.03: the setup wizard (steps 3-9; steps 1-2 are the auth routes above).
+router.include_router(setup.router)

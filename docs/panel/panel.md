@@ -1,6 +1,6 @@
 # Panel
 
-> Last updated: 2026-10-31 — P2.02 · Source: blueprint §14.1, §14.2, §14.3 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P2.03 · Source: blueprint §14.1, §14.2, §14.3 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Principles
 
@@ -39,6 +39,19 @@ S-06, P2.02; code in `backend/mia/panel_api/auth.py` (routes, guard) and `securi
    Later projects are added from the Projects page with the same flow; account-level connections are not asked for again.
 8. **Connect your agent:** Create a token; copyable commands for Claude Code, Cursor, Codex and Gemini CLI. Public URL and OAuth guide for claude.ai and ChatGPT.
 9. **Done:** "Ask your agent: *What's connected in MIA and how fresh is the data?*"
+
+**Implementation (P2.03).** SPA route `/setup` (`panel/src/setup/`); the home route sends the browser there until the setup is complete, and to `/login` without a session. Steps 1-2 use `/api/auth/*` (setup, then the optional TOTP enrollment); steps 3-9 use `backend/mia/panel_api/setup.py`, every route behind `require_session`. Progress lives in `state.sqlite` → `settings` (`mia.state.setup`: `setup.master_key_backup`, `setup.mode`, `setup.project_id`, `setup.demo`, `setup.completed_at`), so a reload resumes at the right step.
+
+| Endpoint | Step | Behaviour |
+|---|---|---|
+| `GET /api/setup` | all | Master key (`generated`, `downloadable`), mode, demo load status, first project, completion |
+| `POST /api/setup/master-key` | 3 | The generated key file (`mia_master_key`, 32 raw bytes), once; 410 afterwards or for a key the owner supplied ([secrets](../security/secrets.md)) |
+| `POST /api/setup/mode` | 4 | `demo` loads the demo set on a background thread of the writer process (`mia demo` + `mia rebuild-warehouse` + publish, T-01; idempotent, a failure is shown and can be retried); `connect` goes to step 5. The other mode is refused once demo data or a project exists |
+| `POST /api/setup/project` | 5 | Connect mode: the first project's name and aliases |
+| `POST /api/setup/agent-token` | 8 | A `read` token for all projects with the client snippets, shown once (`no-store`) |
+| `POST /api/setup/complete` | 9 | Needs the demo data loaded or the first project; afterwards the mode, project and token routes answer 409 |
+
+In demo mode steps 5-7 are skipped (marked in the progress list): the demo world brings its projects, connections and bindings. Until their tasks land, step 5 creates name and aliases only (apps: P2.04), step 6 lists the source categories in order (cards: P2.06; no connector ships yet) and step 7 is a skip (GitHub: P8.01); step 8's token flow moves to the MCP tab's endpoints with P2.12.
 
 ## Information architecture
 
