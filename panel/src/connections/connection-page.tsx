@@ -159,6 +159,9 @@ function CredentialSection({ detail }: { detail: ConnectionDetail }) {
           {notice}
         </p>
       )}
+      {detail.user_oauth && c.credential_set ? (
+        <SignInSection connectionId={c.connection_id} />
+      ) : null}
       {!detail.connector_available ? (
         <p className="text-sm text-muted-foreground">
           The connector for {c.source} has not shipped yet; its credential form arrives with it.
@@ -219,6 +222,39 @@ function CredentialSection({ detail }: { detail: ConnectionDetail }) {
         </Button>
       )}
     </section>
+  );
+}
+
+/** User-OAuth sources (Google Ads): the refresh token comes from a browser sign-in, never from a form. */
+function SignInSection({ connectionId }: { connectionId: string }) {
+  const client = useApi();
+  const [error, setError] = useState<string | null>(null);
+
+  async function start() {
+    setError(null);
+    const { data, error: failure } = await client.POST(
+      "/api/connections/{connection_id}/oauth/start",
+      {
+        params: { path: { connection_id: connectionId } },
+        body: { redirect_uri: `${window.location.origin}/oauth/callback` },
+      },
+    );
+    if (data === undefined) {
+      setError(errorMessage(failure, "The sign-in could not start."));
+      return;
+    }
+    window.location.assign(data.authorization_url);
+  }
+
+  return (
+    <div className="space-y-2 rounded-md border border-border p-4">
+      <p className="text-sm">
+        This source reads with your own OAuth client. Sign in with a Google user that can read the
+        account; MIA keeps the refresh token sealed and never shows it.
+      </p>
+      <Button onClick={() => void start()}>Sign in with Google</Button>
+      {error === null ? null : <ErrorText>{error}</ErrorText>}
+    </div>
   );
 }
 

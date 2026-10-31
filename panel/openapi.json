@@ -905,12 +905,17 @@
             },
             "title": "Streams",
             "type": "array"
+          },
+          "user_oauth": {
+            "title": "User Oauth",
+            "type": "boolean"
           }
         },
         "required": [
           "connection",
           "connector_available",
           "credential_fields",
+          "user_oauth",
           "bindings",
           "streams",
           "errors"
@@ -1755,6 +1760,89 @@
           "mode"
         ],
         "title": "ModeChoice",
+        "type": "object"
+      },
+      "OAuthComplete": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "maxLength": 2048,
+            "minLength": 1,
+            "title": "Code",
+            "type": "string"
+          },
+          "state": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "code"
+        ],
+        "title": "OAuthComplete",
+        "type": "object"
+      },
+      "OAuthCompleteResult": {
+        "additionalProperties": false,
+        "properties": {
+          "connection_id": {
+            "title": "Connection Id",
+            "type": "string"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CardError"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "connection_id",
+          "error"
+        ],
+        "title": "OAuthCompleteResult",
+        "type": "object"
+      },
+      "OAuthStart": {
+        "additionalProperties": false,
+        "properties": {
+          "redirect_uri": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Redirect Uri",
+            "type": "string"
+          }
+        },
+        "required": [
+          "redirect_uri"
+        ],
+        "title": "OAuthStart",
+        "type": "object"
+      },
+      "OAuthStartResult": {
+        "additionalProperties": false,
+        "properties": {
+          "authorization_url": {
+            "title": "Authorization Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "authorization_url"
+        ],
+        "title": "OAuthStartResult",
         "type": "object"
       },
       "PasswordChange": {
@@ -3687,6 +3775,62 @@
         ]
       }
     },
+    "/api/connections/{connection_id}/oauth/start": {
+      "post": {
+        "description": "The provider's consent URL for a fresh PKCE pair and one-time state bound to this connection.",
+        "operationId": "startOAuthSignIn",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connection_id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "minLength": 1,
+              "title": "Connection Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OAuthStart"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthStartResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Start Sign In",
+        "tags": [
+          "panel",
+          "sources"
+        ]
+      }
+    },
     "/api/connections/{connection_id}/streams/{stream}": {
       "patch": {
         "description": "Switch a stream on or off, or change its schedule (never shorter than the declared interval).",
@@ -4026,6 +4170,49 @@
         "tags": [
           "panel",
           "data"
+        ]
+      }
+    },
+    "/api/oauth/complete": {
+      "post": {
+        "description": "Trade the code of a started sign-in (once) for the refresh token and seal it into the credential.",
+        "operationId": "completeOAuthSignIn",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OAuthComplete"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthCompleteResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Complete Sign In",
+        "tags": [
+          "panel",
+          "sources"
         ]
       }
     },

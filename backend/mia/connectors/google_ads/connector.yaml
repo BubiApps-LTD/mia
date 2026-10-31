@@ -1,0 +1,213 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# C-08 Google Ads read (docs/connectors/google-ads.md): App campaigns through GAQL searchStream with the
+# user's own OAuth client (loopback/PKCE sign-in, refresh token).
+id: google_ads
+display_name: Google Ads
+category: ads
+connection_level: account
+api_version: v26
+auth:
+  type: oauth2_user
+  credential_schema:
+    type: object
+    required: [client_id, client_secret, customer_id]
+    properties:
+      client_id:
+        type: string
+        title: OAuth client ID
+        description: >-
+          The client ID of the OAuth client you created in your own Google Cloud project (type Desktop app
+          for a local MIA, Web application with the redirect URI <public URL>/oauth/callback for a remote one).
+        pattern: "^[0-9A-Za-z._-]+\\.apps\\.googleusercontent\\.com$"
+      client_secret:
+        type: string
+        title: OAuth client secret
+        description: The client secret of the same OAuth client.
+        writeOnly: true
+      customer_id:
+        type: string
+        title: Google Ads customer ID
+        description: The advertising account to read, e.g. 123-456-7890 (top right in Google Ads).
+        pattern: "^[0-9]{3}-?[0-9]{3}-?[0-9]{4}$"
+      login_customer_id:
+        type: string
+        title: Manager account ID (optional)
+        description: Only when you reach the account through a manager account (MCC); its ID, e.g. 111-222-3333.
+        pattern: "^[0-9]{3}-?[0-9]{3}-?[0-9]{4}$"
+      refresh_token:
+        type: string
+        title: Refresh token (optional)
+        description: >-
+          Filled by "Sign in with Google" after you save the connection. Paste one only when the browser
+          cannot reach MIA's address.
+        writeOnly: true
+  guides:
+    - https://developers.google.com/google-ads/api/docs/oauth/cloud-project
+    - https://developers.google.com/google-ads/api/docs/oauth/overview
+  notice: >-
+    Set the OAuth consent screen of your Google Cloud project to "In production" (the unverified-app warning
+    is expected for your own app). In "Testing" status Google expires the refresh token after 7 days and the
+    connection stops with invalid_grant. No developer token is needed.
+  steps:
+    - text: In your Google Cloud project enable the Google Ads API.
+      url: https://console.cloud.google.com/apis/library/googleads.googleapis.com
+    - text: Configure the OAuth consent screen (External, your own e-mail as a user) and set its publishing status to "In production".
+      url: https://console.cloud.google.com/auth/audience
+    - text: Create an OAuth client ID (Desktop app for a local MIA; Web application with <public URL>/oauth/callback as redirect URI for a remote one).
+      url: https://console.cloud.google.com/auth/clients
+    - text: Enter the client ID, the client secret and the Google Ads customer ID here and save, then use "Sign in with Google" with a Google user that can read the account.
+egress_domains:
+  - googleads.googleapis.com
+  - oauth2.googleapis.com
+rate_limit:
+  # Explorer access: about 2,880 operations a day; one searchStream request is one operation
+  requests_per_second: 2
+  requests_per_hour: 100
+  retry_after_headers: [Retry-After]
+  max_inline_wait_seconds: 60
+streams:
+  - name: campaigns
+    cursor: full_snapshot
+    max_window_days: 1
+    backfill_depth_days: 0
+    restatement_days: 0
+    replacement:
+      mode: keyed_upsert
+      scope: [campaign_id]
+    schedule:
+      every: 6h
+      publication_lag_days: 0
+    retention_window_days: null
+    caveats: >-
+      App campaigns only (MULTI_CHANNEL with the APP_CAMPAIGN, APP_CAMPAIGN_FOR_ENGAGEMENT and
+      APP_CAMPAIGN_FOR_PRE_REGISTRATION subtypes), removed ones included; promoted_app_ref is the app ID
+      Google reports (the App Store ID or the Android package name). config_json keeps every selected
+      field (bidding targets as Google reports them); the newest snapshot of a campaign wins.
+  - name: ad_groups
+    cursor: full_snapshot
+    max_window_days: 1
+    backfill_depth_days: 0
+    restatement_days: 0
+    replacement:
+      mode: keyed_upsert
+      scope: [ad_group_id]
+    schedule:
+      every: 6h
+      publication_lag_days: 0
+    retention_window_days: null
+    caveats: >-
+      Ad groups of the App campaigns; the newest snapshot wins. Raw only.
+  - name: conversion_actions
+    cursor: full_snapshot
+    max_window_days: 1
+    backfill_depth_days: 0
+    restatement_days: 0
+    replacement:
+      mode: keyed_upsert
+      scope: [conversion_action_id]
+    schedule:
+      every: 6h
+      publication_lag_days: 0
+    retention_window_days: null
+    caveats: >-
+      Every conversion action of the account with its settings (category, counting, click-through and
+      view-through lookback windows, attribution model, value settings, primary for goal). The newest
+      snapshot wins; core.conversion_actions adds the App campaigns that optimize for each action.
+  - name: campaign_country_daily
+    cursor: date_window
+    max_window_days: 31
+    backfill_depth_days: 1125
+    restatement_days: 3
+    replacement:
+      mode: replace_scope
+      scope: [account, source_date]
+    schedule:
+      every: 6h
+      publication_lag_days: 0
+    retention_window_days: 1125
+    caveats: >-
+      Cost, impressions and clicks per App campaign, day and segments.geo_target_country (mapped to the
+      ISO code with Google's country constants; NULL when Google reports no country). Cost is in the
+      account currency (micros / 10^6). Google reports installs as conversions, so installs_reported is
+      NULL; installs are in conversions_daily by conversion action. Days are the Google Ads account's time
+      zone days (source_tz); the last 3 days are read again on every pull for publication delay, and the
+      newest pull of an account day replaces it in full. Conversion maturity under the conversion actions'
+      lookback windows is handled by the attribution window and the monthly deep reconciliation (P4.09).
+  - name: conversions_daily
+    cursor: date_window
+    max_window_days: 31
+    backfill_depth_days: 1125
+    restatement_days: 3
+    replacement:
+      mode: replace_scope
+      scope: [account, source_date]
+    schedule:
+      every: 6h
+      publication_lag_days: 0
+    retention_window_days: 1125
+    caveats: >-
+      Conversions per App campaign, day and conversion action (segments.conversion_action) as two
+      measurement products: conversions (the Conversions column, primary actions) and all_conversions.
+      They overlap and are never added; values may be fractional under data-driven attribution. Days are
+      the Google Ads account's time zone days (source_tz); the last 3 days are read again on every pull
+      for publication delay, and the newest pull of an account day replaces it in full. Conversion
+      maturity under the conversion actions' lookback windows is handled by the attribution window and the
+      monthly deep reconciliation (P4.09).
+  - name: conversion_lag_daily
+    cursor: date_window
+    max_window_days: 31
+    backfill_depth_days: 1125
+    restatement_days: 3
+    replacement:
+      mode: replace_scope
+      scope: [account, source_date]
+    schedule:
+      every: 6h
+      publication_lag_days: 0
+    retention_window_days: 1125
+    caveats: >-
+      All conversions per App campaign, day, conversion action and Google's conversion lag bucket
+      (segments.conversion_lag_bucket). Raw only. Days are the Google Ads account's time zone days
+      (source_tz); the last 3 days are read again on every pull for publication delay, and the newest pull
+      of an account day replaces it in full. Conversion maturity under the conversion actions' lookback
+      windows is handled by the attribution window and the monthly deep reconciliation (P4.09).
+  - name: skan_daily
+    cursor: date_window
+    max_window_days: 31
+    backfill_depth_days: 1125
+    restatement_days: 3
+    replacement:
+      mode: replace_scope
+      scope: [account, source_date]
+    schedule:
+      every: 6h
+      publication_lag_days: 0
+    retention_window_days: 1125
+    caveats: >-
+      SKAdNetwork postbacks of iOS App campaigns as Google reports them: sk_ad_network_installs and total
+      conversions per day and postback segment (fine and coarse conversion value, postback sequence, user
+      type, ad event type, attribution credit, source app). Raw only; the values are not comparable with
+      Google's modeled conversions. Days are the Google Ads account's time zone days (source_tz); the last
+      3 days are read again on every pull for publication delay, and the newest pull of an account day
+      replaces it in full. Conversion maturity under the conversion actions' lookback windows is handled
+      by the attribution window and the monthly deep reconciliation (P4.09).
+  - name: asset_perf_daily
+    cursor: date_window
+    max_window_days: 31
+    backfill_depth_days: 1125
+    restatement_days: 3
+    replacement:
+      mode: replace_scope
+      scope: [account, source_date]
+    schedule:
+      every: 6h
+      publication_lag_days: 0
+    retention_window_days: 1125
+    caveats: >-
+      ad_group_ad_asset_view per ad group, asset, field type and day: impressions, clicks, cost,
+      conversions and Google's performance_label (vendor_computed). An asset's results are its share of
+      the ad's results and cannot be added up independently of the other assets. Days are the Google Ads
+      account's time zone days (source_tz); the last 3 days are read again on every pull for publication
+      delay, and the newest pull of an account day replaces it in full. Conversion maturity under the
+      conversion actions' lookback windows is handled by the attribution window and the monthly deep
+      reconciliation (P4.09).

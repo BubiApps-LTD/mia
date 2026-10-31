@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { App } from "@/app";
 import {
@@ -21,6 +21,8 @@ const SECRET = "panel-test-credential-value";
 /** An in-memory stand-in for the P2.05 connections API: one account connection with two streams. */
 class FakeConnections {
   credential: Record<string, string> | null = null;
+  userOAuth = false;
+  completed: unknown = null;
   requests: string[] = [];
   streams: StreamInfo[] = [
     stream("insights_daily", "6h", { total: 4, done: 2, failed: 1, pending: 1 }),
@@ -50,6 +52,7 @@ class FakeConnections {
     return {
       connection: this.summary(),
       connector_available: true,
+      user_oauth: this.userOAuth,
       credential_fields: [
         {
           name: "token",
@@ -110,6 +113,29 @@ class FakeConnections {
     if (url.pathname === "/api/connections/conn-ex/credential" && request.method === "PUT") {
       this.credential = (body as { values: Record<string, string> }).values;
       return json(this.detail());
+    }
+    if (url.pathname === "/api/connections/conn-ex/oauth/start" && request.method === "POST") {
+      const redirect = (body as { redirect_uri: string }).redirect_uri;
+      return json({
+        authorization_url: `https://accounts.google.com/o/oauth2/v2/auth?redirect_uri=${redirect}`,
+      });
+    }
+    if (url.pathname === "/api/oauth/complete" && request.method === "POST") {
+      this.completed = body;
+      const { code } = body as { code: string };
+      return json(
+        code === "good"
+          ? { ok: true, connection_id: "conn-ex", error: null }
+          : {
+              ok: false,
+              connection_id: "conn-ex",
+              error: {
+                kind: "AuthError",
+                reason: "Google refused the sign-in code.",
+                fix_url: null,
+              },
+            },
+      );
     }
     const match = /^\/api\/connections\/conn-ex\/streams\/(\w+)$/.exec(url.pathname);
     if (match !== null && request.method === "PATCH") {
@@ -246,6 +272,47 @@ describe("connections", () => {
     expect(expiryText("2026-01-01T00:00:00Z", new Date("2026-10-31T00:00:00Z"))).toBe(
       "Expired on 2026-01-01 00:00 UTC",
     );
+  });
+});
+
+describe("sign in with the user's own OAuth client (P4.08)", () => {
+  it("starts the sign-in with the panel's callback and opens the consent page", async () => {
+    const server = new FakeConnections();
+    server.userOAuth = true;
+    server.credential = { client_id: "x" };
+    const assign = vi.fn();
+    vi.stubGlobal("location", { origin: "http://127.0.0.1:8484", assign });
+    try {
+      renderPanel(server, "/connections/conn-ex");
+      fireEvent.click(await screen.findByRole("button", { name: "Sign in with Google" }));
+      await waitFor(() => {
+        expect(assign).toHaveBeenCalledWith(
+          "https://accounts.google.com/o/oauth2/v2/auth?redirect_uri=http://127.0.0.1:8484/oauth/callback",
+        );
+      });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("hands the code back on the callback page and opens the connection", async () => {
+    const server = new FakeConnections();
+    renderPanel(server, "/oauth/callback?state=st-1&code=good");
+    await screen.findByRole("heading", { level: 1, name: "Example Ads (Studio)" });
+    expect(server.completed).toEqual({ state: "st-1", code: "good" });
+  });
+
+  it("shows why a sign-in failed and links back to the connection", async () => {
+    renderPanel(new FakeConnections(), "/oauth/callback?state=st-1&code=bad");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Google refused the sign-in code.");
+    expect(screen.getByRole("link", { name: "Back to the connection" })).toBeInTheDocument();
+  });
+
+  it("says when the sign-in was cancelled", async () => {
+    const server = new FakeConnections();
+    renderPanel(server, "/oauth/callback?error=access_denied&state=st-1");
+    expect(await screen.findByRole("alert")).toHaveTextContent("The sign-in was cancelled.");
+    expect(server.completed).toBeNull();
   });
 });
 

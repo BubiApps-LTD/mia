@@ -34,6 +34,15 @@ build publishes ``core.store_engagement_daily`` and the first-time downloads and
 (V-05), invisible from another project. An instance processed later replaces its app day in full, one
 processed earlier does not win, a request stopped for inactivity is created anew, and the instance cursor
 skips what was read.
+
+C-08 Google Ads (P4.08): the user's OAuth client signs in with PKCE (the code is traded once for a refresh
+token), the card test and discovery read the account, its App campaigns and conversion actions; the
+snapshots and day streams are pulled through ``searchStream`` and the build publishes the Google rows of
+``core.ad_campaigns``, ``core.ad_perf_campaign_country_daily`` (countries from Google's constants),
+``core.ad_conversions_daily`` (per conversion action, two overlapping products), ``core.conversion_actions``
+(with the campaigns optimizing for each action) and ``core.google_asset_perf_daily`` with the bound projects,
+invisible from another project. A newer pull replaces its account days in full; the campaign-country rows
+replayed from the committed fixture equal the golden rows.
 """
 
 import json
@@ -969,3 +978,193 @@ async def test_scn_connect_source_fixture_google_play(data_dir: Path) -> None:
             ("2026-01-07", "DE", 4, 4, WEATHER_PKG, "prj-weather"),
             ("2026-01-05", "GB", 3, 3, SKY_PKG, "prj-other"),
         ]
+
+
+ADS_FIXTURE = FIXTURES / "connectors" / "google_ads" / "2026-01-05_2026-01-07.json"
+ADS_GOLDEN = FIXTURES / "golden" / "google_ads" / "raw_campaign_country_daily.json"
+ADS_NOW = datetime(2026, 1, 10, 18, tzinfo=UTC)
+NY = "America/New_York"
+ADS_SNAPSHOT = ProjectSnapshot(
+    projects=RC_SNAPSHOT.projects,
+    connections=(Connection("conn-gads", "google_ads", "account", None, "Google Ads", "active", None),),
+    bindings=(
+        Binding("prj-weather", "conn-gads", "google_ads", "campaign", "111", "manual"),
+        Binding("prj-weather", "conn-gads", "google_ads", "campaign", "222", "manual"),
+        Binding("prj-other", "conn-gads", "google_ads", "campaign", "333", "manual"),
+    ),
+)
+ADS_PERF_SQL = (
+    "SELECT CAST(source_date AS VARCHAR), campaign_id, country, CAST(spend AS VARCHAR), currency, "
+    "impressions, clicks, installs_reported, source_tz, project_id FROM core.ad_perf_campaign_country_daily "
+    "WHERE platform = 'google_ads' ORDER BY source_date, campaign_id, country NULLS LAST"
+)
+
+
+def ads_build(data_dir: Path) -> duckdb.DuckDBPyConnection:
+    target = data_dir / "mia.duckdb"
+    rebuild_warehouse(
+        data_dir / "lake", target, load_models(models_dir()), load_catalog(catalog_dir()), ADS_SNAPSHOT
+    )
+    return duckdb.connect(str(target), read_only=True)
+
+
+async def test_scn_connect_source_fixture_google_ads(data_dir: Path) -> None:
+    """C-08 Google Ads read (P4.08): sign-in, card, pulls, build, project scope and replacement."""
+    from mia.connectors.google_ads import DATED_STREAMS, SNAPSHOT_STREAMS, GoogleAdsConnector
+    from mia.connectors.google_ads.fake import (
+        DOCS_REFRESH_TOKEN,
+        FakeGoogleAdsApi,
+        docs_credential,
+        docs_sample,
+    )
+    from mia.connectors.google_ads.gaql import ASSET_PERF_DAILY, CAMPAIGN_COUNTRY_DAILY
+    from mia.connectors.google_ads.oauth import pkce_pair
+
+    account = docs_sample()
+    api = FakeGoogleAdsApi(accounts=[account])
+    card = GoogleAdsConnector(transport=api, now=lambda: ADS_NOW)
+
+    # sign in with Google: PKCE, the redirect back with a code, the code traded once for a refresh token
+    saved = {k: v for k, v in docs_credential().items() if k != "refresh_token"}
+    verifier, challenge = pkce_pair()
+    redirect = "http://127.0.0.1:8484/oauth/callback"
+    url = card.authorization_url(saved, redirect, "state-1", challenge)
+    assert "code_challenge_method=S256" in url
+    assert "access_type=offline" in url
+    code = api.authorize(challenge, redirect)
+    stored = await card.complete_authorization(saved, code, redirect, verifier)
+    assert stored["refresh_token"] != DOCS_REFRESH_TOKEN
+    credential = {**saved, **stored}
+
+    # the card: the account, its App campaigns and conversion actions; discovery offers account and campaigns
+    message = (await card.test_connection(credential)).message
+    assert message.startswith("Account MagicWeather Ads (1234567890) is readable: 3 App campaign(s)")
+    parts = await card.discover(credential)
+    assert [(p.selector_type, p.selector_value) for p in parts] == [
+        ("ad_account", "1234567890"),
+        ("campaign", "111"),
+        ("campaign", "222"),
+        ("campaign", "333"),
+    ]
+
+    connector = GoogleAdsConnector(credential, now=lambda: ADS_NOW)
+    writer = LakeWriter(data_dir / "lake", clock=Clock())
+    client = make_client(connector.egress_domains, api)
+    for stream in SNAPSHOT_STREAMS:
+        assert (await connector.pull_snapshot_to_lake(client, writer, stream)).status == "written"
+    for stream in DATED_STREAMS:
+        [record] = await connector.pull_window_to_lake(
+            client, writer, stream, date(2026, 1, 5), date(2026, 1, 7)
+        )
+        assert record.status == "written"
+    assert all(
+        "advertising_channel_type = 'MULTI_CHANNEL'" in q for q in api.queries if "FROM campaign " in q
+    )
+
+    with ads_build(data_dir) as conn:
+        assert conn.execute(
+            "SELECT campaign_id, name, status, promoted_app_ref, project_id FROM core.ad_campaigns "
+            "WHERE platform = 'google_ads' ORDER BY campaign_id"
+        ).fetchall() == [
+            ("111", "MW iOS installs", "ENABLED", "1500000001", "prj-weather"),
+            ("222", "MW Android purchases", "ENABLED", "com.example.magicweather", "prj-weather"),
+            ("333", "PocketSky Android", "PAUSED", "com.example.pocketsky", "prj-other"),
+        ]
+        assert conn.execute(ADS_PERF_SQL).fetchall() == [
+            ("2026-01-05", "111", "TR", "1.500000000", "USD", 300, 0, None, NY, "prj-weather"),
+            ("2026-01-05", "111", "US", "12.340000000", "USD", 1500, 40, None, NY, "prj-weather"),
+            ("2026-01-06", "222", "US", "20.000000000", "USD", 2100, 55, None, NY, "prj-weather"),
+            ("2026-01-07", "222", None, "0.010000000", "USD", 3, 0, None, NY, "prj-weather"),
+        ]  # fmt: skip
+        assert conn.execute(
+            "SELECT campaign_id, action_type, measurement_product, CAST(value_count AS VARCHAR), "
+            "CAST(value_amount AS VARCHAR), currency FROM core.ad_conversions_daily "
+            "WHERE platform = 'google_ads' AND action_type = '902' ORDER BY measurement_product"
+        ).fetchall() == [
+            ("222", "902", "all_conversions", "2.250000000", "11.227500000", "USD"),
+            ("222", "902", "conversions", "1.500000000", "7.485000000", "USD"),
+        ]
+        assert conn.execute(
+            "SELECT conversion_action_id, category, click_through_lookback_window_days, primary_for_goal, "
+            "optimized_by_campaign_ids, project_id FROM core.conversion_actions ORDER BY 1"
+        ).fetchall() == [
+            ("901", "DOWNLOAD", 30, True, ["222", "333"], None),
+            ("902", "PURCHASE", 90, True, ["222"], "prj-weather"),
+            ("903", "DOWNLOAD", 30, False, ["111"], "prj-weather"),
+        ]
+        assert conn.execute(
+            "SELECT asset_id, field_type, performance_label, CAST(spend AS VARCHAR), "
+            "CAST(conversions AS VARCHAR), vendor_computed, project_id FROM core.google_asset_perf_daily "
+            "ORDER BY asset_id"
+        ).fetchall() == [
+            ("7001", "HEADLINE", "BEST", "8.000000000", "5.500000000", True, "prj-weather"),
+            ("7002", "YOUTUBE_VIDEO", "LEARNING", "12.000000000", "6.500000000", True, "prj-weather"),
+        ]
+        assert conn.execute(
+            "SELECT count(*), sum(sk_ad_network_installs) FROM raw.google_ads__skan_daily"
+        ).fetchall() == [(2, 4)]
+        assert conn.execute(
+            "SELECT vendor_computed FROM meta.columns WHERE dataset = 'core.google_asset_perf_daily' "
+            "AND column_name = 'performance_label'"
+        ).fetchall() == [(True,)]
+
+        # project scope (U-09): PocketSky's project sees only its own campaign and no asset row
+        catalog = conn.execute(
+            "SELECT dataset, column_name, pii_class, mcp_exposure FROM meta.columns"
+        ).fetchall()
+        exposure = Exposure.from_catalog(catalog)
+        columns = conn.execute(
+            "SELECT table_schema || '.' || table_name, list(column_name ORDER BY ordinal_position) "
+            "FROM information_schema.columns WHERE table_schema IN ('core', 'link', 'raw', 'meta') "
+            "GROUP BY ALL"
+        ).fetchall()
+        relations = Relations.from_columns(dict(columns), exposure)
+        policy = Policy(hash_key="k" * 32)
+        for table, other_rows in (
+            ("core.google_asset_perf_daily", 0),
+            ("core.ad_perf_campaign_country_daily", 0),
+            ("core.ad_campaigns", 1),
+            ("core.conversion_actions", 0),
+        ):
+            other = compile_query(f"SELECT count(*) FROM {table}", Scope("prj-other"), relations, policy)  # noqa: S608
+            mine = compile_query(f"SELECT count(*) FROM {table}", Scope("prj-weather"), relations, policy)  # noqa: S608
+            assert conn.execute(other.sql).fetchall() == [(other_rows,)]
+            assert conn.execute(mine.sql).fetchall()[0][0] > 0
+
+    # Google restates: the next pull of 01-07 has no row left and 01-06 changed; the account days are
+    # replaced in full (V-02); the unchanged asset window writes no file (V-08)
+    account.rows[CAMPAIGN_COUNTRY_DAILY.name] = [
+        {**r, "metrics.cost_micros": "21000000"} if r["segments.date"] == "2026-01-06" else r
+        for r in account.rows[CAMPAIGN_COUNTRY_DAILY.name]
+        if r["segments.date"] != "2026-01-07"
+    ]
+    lake_files = sorted((data_dir / "lake").rglob("*.parquet"))
+    [same] = await connector.pull_window_to_lake(
+        client, writer, ASSET_PERF_DAILY, date(2026, 1, 5), date(2026, 1, 7)
+    )
+    assert same.status == "unchanged"
+    assert sorted((data_dir / "lake").rglob("*.parquet")) == lake_files
+    await connector.pull_window_to_lake(
+        client, writer, CAMPAIGN_COUNTRY_DAILY, date(2026, 1, 6), date(2026, 1, 7)
+    )
+    with ads_build(data_dir) as conn:
+        assert [(r[0], r[1], r[3]) for r in conn.execute(ADS_PERF_SQL).fetchall()] == [
+            ("2026-01-05", "111", "1.500000000"),
+            ("2026-01-05", "111", "12.340000000"),
+            ("2026-01-06", "222", "21.000000000"),
+        ]
+
+    # the campaign-country rows replayed from the committed fixture equal the golden rows
+    replay = ReplayTransport(load_fixture(ADS_FIXTURE))
+    replayed = GoogleAdsConnector(now=lambda: ADS_NOW)
+    rows = await replayed.read(
+        make_client(replayed.egress_domains, replay),
+        CAMPAIGN_COUNTRY_DAILY,
+        date(2026, 1, 5),
+        date(2026, 1, 7),
+        countries={},
+    )
+    golden = json.loads(ADS_GOLDEN.read_text(encoding="utf-8"))
+    assert [[r["source_date"].isoformat(), r["campaign_id"], str(r["spend"])] for r in rows] == [
+        [g["source_date"], g["campaign_id"], g["spend"]] for g in golden
+    ]

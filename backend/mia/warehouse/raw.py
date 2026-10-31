@@ -74,14 +74,28 @@ _PUBLISHED_PULLS_DDL: Final = f"""CREATE OR REPLACE TABLE {PUBLISHED_PULLS} (
 def declared_raw_schemas() -> dict[str, pa.Schema]:
     """The raw schema of every stream a shipped connector declares (``<source>__<stream>`` → schema).
 
-    The demo's synthetic RevenueCat lifecycle feed (``revenuecat__events``) and store install day files
-    (``<store>__installs_daily``) are declared too, so the revenue models and ``core.store_installs_daily``
-    build without them.
+    The demo's synthetic RevenueCat lifecycle feed (``revenuecat__events``), store install day files
+    (``<store>__installs_daily``) and ad network streams (``<network>__campaigns``,
+    ``__campaign_country_daily``, ``__conversions_daily``; a connector's own declaration wins) are declared
+    too, so the revenue, store and ad models build without them.
     """
     from mia.connectors.registry import raw_schemas  # connectors and the demo load lazily
-    from mia.demo.generator import ASC_SCHEMA, EVENTS_SCHEMA, PLAY_SCHEMA, REVENUE_SOURCE
+    from mia.demo.generator import (
+        ASC_SCHEMA,
+        CAMPAIGNS_SCHEMA,
+        CONVERSIONS_SCHEMA,
+        EVENTS_SCHEMA,
+        PERF_SCHEMA,
+        PLAY_SCHEMA,
+        REVENUE_SOURCE,
+    )
+    from mia.demo.identity import AD_NETWORKS
 
     return {
+        # the demo's ad network streams, so the ad models build from the networks a user has connected
+        **{f"{n}__campaigns": CAMPAIGNS_SCHEMA for n in AD_NETWORKS},
+        **{f"{n}__campaign_country_daily": PERF_SCHEMA for n in AD_NETWORKS},
+        **{f"{n}__conversions_daily": CONVERSIONS_SCHEMA for n in ("google_ads", "meta_ads")},
         **raw_schemas(),
         f"{REVENUE_SOURCE}__events": EVENTS_SCHEMA,
         "app_store_connect__installs_daily": ASC_SCHEMA,
@@ -107,13 +121,18 @@ def _duckdb_type(kind: pa.DataType) -> str:
     raise ValueError(f"no stand-in column type for {kind}")
 
 
-def _stand_in(view: str, schema: pa.Schema) -> str:
-    """An empty view with the columns a stream's lake files have (its own and the provenance columns)."""
+def _empty_select(schema: pa.Schema) -> str:
+    """A row-less SELECT with the columns a stream's lake files have (its own and the provenance columns)."""
     columns = ", ".join(
         f"CAST(NULL AS {_duckdb_type(f.type)}) AS {quote_identifier(f.name)}"
         for f in LakeWriter.output_schema(schema)
     )
-    return f"CREATE OR REPLACE VIEW raw.{quote_identifier(view)} AS SELECT {columns} WHERE false"
+    return f"SELECT {columns} WHERE false"
+
+
+def _stand_in(view: str, schema: pa.Schema) -> str:
+    """An empty view with the columns a stream's lake files have (its own and the provenance columns)."""
+    return f"CREATE OR REPLACE VIEW raw.{quote_identifier(view)} AS {_empty_select(schema)}"
 
 
 def attach_lake(
@@ -151,17 +170,21 @@ def attach_lake(
             ],
         )
     names = []
+    schemas = declared_raw_schemas() if declared is None else declared
     for view in sorted(files):
         paths = sorted(files[view])
         if not paths:
             continue
         listed = ", ".join(_literal(str(p)) for p in paths)
+        # a declared stream always has its declared columns, NULL in files written before they existed
+        # (e.g. the demo's narrower day files next to a connector's)
+        declared_columns = f" UNION ALL BY NAME {_empty_select(schemas[view])}" if view in schemas else ""
         conn.execute(
             f"CREATE OR REPLACE VIEW raw.{quote_identifier(view)} AS SELECT * FROM read_parquet([{listed}],"  # noqa: S608
-            " union_by_name = true, hive_partitioning = false)"
+            f" union_by_name = true, hive_partitioning = false){declared_columns}"
         )
         names.append(f"raw.{view}")
-    for view, schema in sorted((declared_raw_schemas() if declared is None else declared).items()):
+    for view, schema in sorted(schemas.items()):
         if f"raw.{view}" not in names:
             conn.execute(_stand_in(view, schema))
     return tuple(names)

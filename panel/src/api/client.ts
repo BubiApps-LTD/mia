@@ -58,6 +58,7 @@ export type SourceCard = components["schemas"]["SourceCard"];
 export type CardError = components["schemas"]["CardError"];
 export type ConnectionTestResult = components["schemas"]["ConnectionTestResult"];
 export type DiscoveredPartInfo = components["schemas"]["DiscoveredPartInfo"];
+export type OAuthCompleteResult = components["schemas"]["OAuthCompleteResult"];
 export type UnassignedList = components["schemas"]["UnassignedList"];
 export type UnassignedItem = components["schemas"]["UnassignedItem"];
 export type DataCatalog = components["schemas"]["DataCatalog"];

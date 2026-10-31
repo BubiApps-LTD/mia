@@ -75,3 +75,10 @@ apis:
     checked: 2026-10-31
     shutdown: null
     source: https://cloud.google.com/storage/docs/json_api
+  - connector: google_ads
+    api: Google Ads API (REST, GAQL searchStream; v26.1 under the v26 path)
+    version: v26
+    owner: maintainer
+    checked: 2026-10-31
+    shutdown: null
+    source: https://developers.google.com/google-ads/api/docs/sunset-dates

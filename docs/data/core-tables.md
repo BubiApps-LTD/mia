@@ -1,6 +1,6 @@
 # `core` tables and common columns
 
-> Last updated: 2026-10-31 — P4.07 · Source: blueprint §8.4, §8.5 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P4.08 · Source: blueprint §8.4, §8.5 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Common columns (in every fact table)
 
@@ -19,7 +19,7 @@
 
 ## `core` tables
 
-Built so far (P1.13, fed by the demo generator until the connectors arrive; column subsets of the rows below, documented in `warehouse/catalog/core/`): `core.ad_campaigns`, `core.ad_perf_campaign_country_daily`, `core.ad_conversions_daily`, `core.store_installs_daily`, `core.revenue_events`; from the RevenueCat REST scan (P4.03, [revenuecat](../connectors/revenuecat.md)): `core.customers`, `core.subscriptions`, `core.customer_attributes` (contact details and device ids in `personal_value`, hashed for agents), `core.products`; from the RevenueCat export, webhook and Charts paths (P4.04): `core.transactions` (newest revision per store transaction; REST purchases for a project without export files), `core.revenue_events` (now also export purchase/refund events and webhook events, with `amount_semantics` and `observation_source`), `core.vendor_charts`.
+Built so far (P1.13, fed by the demo generator until the connectors arrive; column subsets of the rows below, documented in `warehouse/catalog/core/`): `core.ad_campaigns`, `core.ad_perf_campaign_country_daily`, `core.ad_conversions_daily`, `core.store_installs_daily`, `core.revenue_events`; from the RevenueCat REST scan (P4.03, [revenuecat](../connectors/revenuecat.md)): `core.customers`, `core.subscriptions`, `core.customer_attributes` (contact details and device ids in `personal_value`, hashed for agents), `core.products`; from the RevenueCat export, webhook and Charts paths (P4.04): `core.transactions` (newest revision per store transaction; REST purchases for a project without export files), `core.revenue_events` (now also export purchase/refund events and webhook events, with `amount_semantics` and `observation_source`), `core.vendor_charts`; from Google Ads (P4.08, [google-ads](../connectors/google-ads.md)): Google rows of `core.ad_campaigns`, `core.ad_perf_campaign_country_daily` and `core.ad_conversions_daily` (now also `action_name`, `action_category`, `value_amount` and `currency`; `value_count` is `DECIMAL(38,9)` because Google's counts can be fractional), `core.conversion_actions` (newest snapshot with `optimized_by_campaign_ids`) and `core.google_asset_perf_daily`.
 
 The grain and natural key of each table are defined in the catalog. The list below is the complete list for v1.
 

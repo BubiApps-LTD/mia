@@ -11,6 +11,7 @@ import {
   ConnectionRoute,
   ConnectionsRoute,
   DataRoute,
+  OAuthCallbackRoute,
   SettingsRoute,
   UnassignedRoute,
 } from "@/routes/connections";
@@ -86,6 +87,12 @@ const settingsRoute = createRoute({
   component: SettingsRoute,
 });
 
+const oauthCallbackRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/oauth/callback",
+  component: OAuthCallbackRoute,
+});
+
 const routeTree = rootRoute.addChildren([
   homeRoute,
   setupRoute,
@@ -96,6 +103,7 @@ const routeTree = rootRoute.addChildren([
   unassignedRoute,
   dataRoute,
   settingsRoute,
+  oauthCallbackRoute,
 ]);
 
 interface CreateAppRouterOptions {

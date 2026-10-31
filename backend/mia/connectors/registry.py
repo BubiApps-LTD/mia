@@ -14,6 +14,7 @@ import pyarrow as pa
 from mia.connectors.app_store_connect import AppStoreConnectConnector
 from mia.connectors.base.recorder import RecordableConnector
 from mia.connectors.ecb_fx import EcbFxConnector
+from mia.connectors.google_ads import GoogleAdsConnector
 from mia.connectors.google_play import GooglePlayConnector
 from mia.connectors.revenuecat import RevenueCatConnector
 
@@ -24,6 +25,7 @@ CONNECTORS: Sequence[ConnectorFactory] = (
     RevenueCatConnector,
     AppStoreConnectConnector,
     GooglePlayConnector,
+    GoogleAdsConnector,
 )
 
 

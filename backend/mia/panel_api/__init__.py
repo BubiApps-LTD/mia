@@ -13,7 +13,17 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict
 
 from mia import __version__
-from mia.panel_api import auth, connections, data, projects, settings, setup, sources, unassigned
+from mia.panel_api import (
+    auth,
+    connections,
+    data,
+    projects,
+    settings,
+    setup,
+    sources,
+    unassigned,
+    user_oauth,
+)
 
 __all__ = ["API_PREFIX", "SystemInfo", "router", "validation_error"]
 
@@ -48,6 +58,8 @@ router.include_router(projects.router)
 router.include_router(connections.router)
 # P2.06: source cards (guide, generated credential form, test, discovery).
 router.include_router(sources.router)
+# P4.08: sign in with the user's own OAuth client (oauth2_user sources: PKCE, refresh token).
+router.include_router(user_oauth.router)
 # P2.07: the Unassigned page (campaigns, store apps and ad units of no project, one-click assignment).
 router.include_router(unassigned.router)
 # P2.08: the Data page (catalog, column dictionary, preview, freshness, meta.gaps, SQL console).

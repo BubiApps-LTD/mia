@@ -27,7 +27,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import Engine
 
 from mia.connectors.base.card import CardConnector
-from mia.connectors.base.spec import ConnectorSpec, StreamSpec
+from mia.connectors.base.spec import AuthType, ConnectorSpec, StreamSpec
 from mia.connectors.registry import CONNECTORS
 from mia.panel_api.auth import require_session
 from mia.panel_api.forms import CredentialField, credential_fields, validate_credential
@@ -133,6 +133,9 @@ class ConnectionDetail(_Body):
     connector_available: bool
     """False while the source's connector has not shipped: no streams and no credential form yet."""
     credential_fields: list[CredentialField]
+    user_oauth: bool
+    """True when the source signs in with the user's own OAuth client: the refresh token comes from the
+    panel's sign-in (``/oauth/start``), not from the form."""
     bindings: list[ConnectionBindingInfo]
     streams: list[StreamInfo]
     errors: list[ErrorInfo]
@@ -292,6 +295,7 @@ def connection_detail(request: Request, connection_id: str) -> ConnectionDetail:
     return ConnectionDetail(
         connection=_summary(c, snapshot, vault_of(request), spec, settings),
         connector_available=spec is not None,
+        user_oauth=spec is not None and spec.auth.type is AuthType.OAUTH2_USER,
         credential_fields=credential_fields(spec),
         bindings=[
             ConnectionBindingInfo(

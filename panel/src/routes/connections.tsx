@@ -7,6 +7,7 @@ import { useAuthStatus } from "@/api/queries";
 import { ConnectionPage } from "@/connections/connection-page";
 import { ConnectionsList } from "@/connections/connections-list";
 import { DataPage } from "@/data/data-page";
+import { OAuthCallbackPage } from "@/oauth/oauth-callback";
 import { SettingsPage } from "@/settings/settings-page";
 import { UnassignedPage } from "@/unassigned/unassigned-page";
 
@@ -54,6 +55,14 @@ export function SettingsRoute() {
   return (
     <SignedIn>
       <SettingsPage />
+    </SignedIn>
+  );
+}
+
+export function OAuthCallbackRoute() {
+  return (
+    <SignedIn>
+      <OAuthCallbackPage />
     </SignedIn>
   );
 }

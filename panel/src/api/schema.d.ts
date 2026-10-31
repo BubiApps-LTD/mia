@@ -285,6 +285,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/connections/{connection_id}/oauth/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start Sign In
+         * @description The provider's consent URL for a fresh PKCE pair and one-time state bound to this connection.
+         */
+        post: operations["startOAuthSignIn"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/connections/{connection_id}/streams/{stream}": {
         parameters: {
             query?: never;
@@ -419,6 +439,26 @@ export interface paths {
         get: operations["previewDataTable"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/oauth/complete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Complete Sign In
+         * @description Trade the code of a started sign-in (once) for the refresh token and seal it into the credential.
+         */
+        post: operations["completeOAuthSignIn"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1164,6 +1204,8 @@ export interface components {
             errors: components["schemas"]["ErrorInfo"][];
             /** Streams */
             streams: components["schemas"]["StreamInfo"][];
+            /** User Oauth */
+            user_oauth: boolean;
         };
         /**
          * ConnectionInfo
@@ -1432,6 +1474,31 @@ export interface components {
              * @enum {string}
              */
             mode: "demo" | "connect";
+        };
+        /** OAuthComplete */
+        OAuthComplete: {
+            /** Code */
+            code: string;
+            /** State */
+            state: string;
+        };
+        /** OAuthCompleteResult */
+        OAuthCompleteResult: {
+            /** Connection Id */
+            connection_id: string;
+            error: components["schemas"]["CardError"] | null;
+            /** Ok */
+            ok: boolean;
+        };
+        /** OAuthStart */
+        OAuthStart: {
+            /** Redirect Uri */
+            redirect_uri: string;
+        };
+        /** OAuthStartResult */
+        OAuthStartResult: {
+            /** Authorization Url */
+            authorization_url: string;
         };
         /** PasswordChange */
         PasswordChange: {
@@ -2244,6 +2311,41 @@ export interface operations {
             };
         };
     };
+    startOAuthSignIn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                connection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OAuthStart"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OAuthStartResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     updateConnectionStream: {
         parameters: {
             query?: never;
@@ -2449,6 +2551,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["QueryRows"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    completeOAuthSignIn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OAuthComplete"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OAuthCompleteResult"];
                 };
             };
             /** @description Validation Error */

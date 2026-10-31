@@ -1,6 +1,6 @@
 # C-08 Google Ads
 
-> Last updated: 2026-10-30 — P0.01 · Source: blueprint §10.10 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P4.08 · Source: blueprint §10.10 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 - **Version:** v26.1 (2026-10-28). Version pin T-08.
 - **Credential:**
@@ -27,3 +27,15 @@
   - Ad group pausing in App campaigns (SP-09).
   - Legacy App campaigns are managed only through the UI; MIA rejects the write action.
 - **Quotas:** A mutate request counts as its number of operations; at most 10,000 per request. Response limit 64 MB.
+
+## Implementation (P4.08, read)
+
+`backend/mia/connectors/google_ads/` (`connector.py`, `oauth.py`, `gaql.py`, `fake.py`, `connector.yaml`); account-level connection (account = the Google Ads customer ID, digits only), card category `ads`, auth `oauth2_user`, egress only `googleads.googleapis.com` and `oauth2.googleapis.com`, 2 requests/second and 100/hour (Explorer access). `API_VERSION` = `v26` (v26.1 is served under the major version's path; [deprecations](../deprecations.yaml)).
+
+- **Credential:** the user's OAuth client ID and secret, the customer ID (`123-456-7890` or digits) and, for an account reached through a manager account, the manager's ID (sent as `login-customer-id`). No developer token is sent. The refresh token comes from the panel's sign-in ([panel](../panel/panel.md#source-cards)): consent URL with PKCE S256, `access_type=offline`, `prompt=consent` and the `adwords` scope; the code is traded once with the verifier and the same redirect URI (the panel's `/oauth/callback` on a loopback host, or under the public URL). Each run trades the refresh token for an access token, cached until 5 minutes before expiry. HTTP 400 on the refresh is `invalid_grant` and its `AuthError` names the "Testing" consent screen (7-day refresh tokens) first; HTTP 401 names the OAuth client. A pasted refresh token is accepted for a browser that cannot reach MIA. `mia dev record google_ads` reads `MIA_GOOGLE_ADS_CLIENT_ID`, `_CLIENT_SECRET`, `_REFRESH_TOKEN`, `_CUSTOMER_ID` and optional `_LOGIN_CUSTOMER_ID` and records the campaign-country days.
+- **Card:** `test_connection` trades the token and reads the account (`FROM customer`; a manager account as customer ID is refused with the fix), its App campaigns and conversion actions; 403 names the access the signed-in user needs. `discover` offers the account (`ad_account`) and each App campaign (`campaign`, label with the app ID).
+- **Reads** (`gaql.py`): one `googleAds:searchStream` request per stream and window (the answer is a JSON array of batches), every campaign query filtered to App campaigns. The REST encoding omits zero metrics, so a missing selected metric reads 0. Money in micros → `DECIMAL(38,9)` in the account currency; doubles → exact decimals (9 digits).
+  - Snapshots (`full_snapshot`, `keyed_upsert`): `campaigns` (app ID and store, subtype, bidding strategy and goal type, budget, selective optimization actions, `config_json` with every selected field), `ad_groups`, `conversion_actions` (every action of the account and its settings).
+  - Day streams (`date_window`, 31-day requests, 3 restatement days, `replace_scope` by account × `source_date`, the account's time zone): `campaign_country_daily` (cost, impressions, clicks by `segments.geo_target_country`, mapped to ISO with one `geo_target_constant` query per run; `installs_reported` NULL because Google reports installs as conversions), `conversions_daily` (per `segments.conversion_action`: products `conversions` and `all_conversions` with count and value), `conversion_lag_daily` (`segments.conversion_lag_bucket`), `skan_daily` (`metrics.sk_ad_network_installs` and total conversions by fine and coarse value, postback sequence, user type, ad event type, attribution credit, source app), `asset_perf_daily` (`ad_group_ad_asset_view` with `performance_label`).
+- **Models:** `core.ad_campaigns`, `core.ad_perf_campaign_country_daily`, `core.ad_conversions_daily` (now with `action_name`, `action_category`, `value_amount`, `currency`; `value_count` decimal), `core.conversion_actions` (newest snapshot, with the App campaigns whose selective optimization names the action) and `core.google_asset_perf_daily`; ad groups, lag and SKAN stay in `raw`. `app_top_combination_view`, `change_event`, the attribution lookback and the monthly deep reconciliation come with P4.09; the field set is checked against a real account in P4.14/SP-09.
+- **Tests:** `tests/unit/test_google_ads.py`, `tests/unit/test_user_oauth_api.py`, `scn_connect_source_fixture`; fixture `google_ads/2026-01-05_2026-01-07.json` (`fixture_origin: docs`).

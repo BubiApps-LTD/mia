@@ -1,6 +1,6 @@
 # Panel
 
-> Last updated: 2026-10-31 — P2.10 · Source: blueprint §14.1, §14.2, §14.3 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P4.08 · Source: blueprint §14.1, §14.2, §14.3 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Principles
 
@@ -105,6 +105,7 @@ P2.06, J-02; code in `backend/mia/panel_api/sources.py`, `forms.py`, `backend/mi
 - **Form from the schema:** every `credential_schema` property is a text field (`title`, `description` as hint, `required`); `enum` → a choice, `format: textarea`/`multiline` → a pasted key file, `writeOnly`/`format: password` → masked. The server applies `required`, `enum`, `pattern`, `minLength`/`maxLength` (the same check guards the Connections page's replace) and names the field, never the value.
 - **Readable errors:** missing permission (named), rejected credential and refused request link the connector's first official guide; rate limit, timeout (60 s) and unreadable answers say when to try again. The connector's own message follows as detail after redaction: every credential field is registered with the redactor before the call (S-01); `secrets:test` runs a source that echoes the credential.
 - 404 unknown connection or a source whose connector has not shipped; 409 no credential saved. Test and discovery never write the warehouse (T-01).
+- **Sign in with the user's OAuth client** (P4.08, `backend/mia/panel_api/user_oauth.py`, `panel/src/oauth/`): an `oauth2_user` source (Google Ads) saves the client ID and secret first; the connection page (`ConnectionDetail.user_oauth`) then offers "Sign in with Google". `POST /api/connections/{id}/oauth/start` with `redirect_uri` = `<origin>/oauth/callback` (http only on a loopback host with a port, https only under the public URL, else 422) answers the consent URL with a PKCE S256 challenge and a one-time `state` kept in memory for 10 minutes. The provider redirects the browser to the SPA's `/oauth/callback` (the `SameSite=Strict` cookie is not needed there); the page posts `state` and `code` to `POST /api/oauth/complete`, which uses the state once (400 unknown, used or expired), trades the code through the connector and seals the refresh token into the credential (U-08); the status becomes `untested`. A refused code is a readable card error without the code.
 
 ## Unassigned
 

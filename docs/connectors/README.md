@@ -1,6 +1,6 @@
 # Source catalog
 
-> Last updated: 2026-10-31 — P4.07 · Source: blueprint §10, §10.1, §10.2 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P4.08 · Source: blueprint §10, §10.1, §10.2 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 The information in this section was verified against official documentation on 2026-10-30 (references [§29](../reference/bibliography.md)). The "(SP-xx)" mark indicates a point that could not be verified and will be closed by a spike. Each connector's `connector.yaml` file is generated from this section; changes require an ADR.
 
@@ -15,7 +15,7 @@ The information in this section was verified against official documentation on 2
 | C-05 | [Google Play](google-play.md) | Store | Service account | GCS report bucket, Reporting API (vitals), voided purchases, reviews; all four since P4.07 | Everything in the bucket | The month file changes entirely | — | P4 |
 | C-06 | Firebase / GA4 (standard mode) | Analytics | Service account / OAuth | runReport (report definitions), runFunnelReport (alpha), cohort | Aggregate reports can also be older than 14 months; funnels are limited by the retention period | 14 days | — | P5 |
 | C-07 | Firebase / BigQuery bridge (deep mode) | Analytics | Service account | `events_YYYYMMDD` → Parquet | Whatever is in BigQuery | D-1…D-3 | — | P5 |
-| C-08 | Google Ads | Ads | OAuth (the user's Cloud project) | GAQL: campaign, ad group, asset, country, conversion action, SKAN | Daily 37 months | 30 days | ✓ | P4 |
+| C-08 | [Google Ads](google-ads.md) | Ads | OAuth (the user's Cloud project) | GAQL: campaign, ad group, asset, country, conversion action, SKAN; read since P4.08 | Daily 37 months | 30 days | ✓ | P4 |
 | C-09 | Meta Ads | Ads | System user token | Insights (async): account, campaign, set, ad × country × action; entities | 37 months | 28 days | ✓ | P4 |
 | C-10 | Apple Ads | Ads | OAuth client credentials (ES256 JWT) | Campaign, ad group, ad, keyword and search term reports; impression share | Daily chunks 90 days/request; hourly 365 days | 7 days | ✓ | P4 |
 | C-11 | TikTok Ads | Ads | Advertiser OAuth → permanent token | Integrated report (campaign, set, ad × country) | SP-11 | 2 days | ✓ | P6 |

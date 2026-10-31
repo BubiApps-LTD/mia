@@ -53,6 +53,24 @@ class CardConnector(Protocol):
     async def discover(self, credential: Mapping[str, str]) -> Sequence[DiscoveredPart]: ...
 
 
+@runtime_checkable
+class UserOAuthConnector(Protocol):
+    """A connector whose credential is the user's own OAuth client (``auth.type: oauth2_user``).
+
+    The panel sends the browser to ``authorization_url`` (PKCE S256, a one-time ``state``) and hands the
+    code Google redirected back with to ``complete_authorization``, which returns the credential fields to
+    store (the refresh token). Neither ever puts a secret in a message (S-01).
+    """
+
+    def authorization_url(
+        self, credential: Mapping[str, str], redirect_uri: str, state: str, code_challenge: str
+    ) -> str: ...
+
+    async def complete_authorization(
+        self, credential: Mapping[str, str], code: str, redirect_uri: str, code_verifier: str
+    ) -> Mapping[str, str]: ...
+
+
 @dataclass(frozen=True, slots=True)
 class ReadableError:
     """A failed test or discovery as the card shows it: what went wrong and where to fix it."""
