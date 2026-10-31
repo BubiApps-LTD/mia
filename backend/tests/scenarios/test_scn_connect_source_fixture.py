@@ -26,6 +26,14 @@ replaces the scan's purchases), ``core.revenue_events`` (export purchase and ref
 once per id and without the ones the export reports), ``link.transaction_xref`` (copies linked through the
 store transaction id) and ``core.vendor_charts`` (vendor_computed), all with the bound project and invisible
 from another project. A newer Charts pull replaces the days of its window.
+
+C-04 App Store Connect Analytics Reports (P4.06): the first run keeps an app's existing requests and creates
+an ONGOING request and a one-time snapshot for an app without them; every DAILY instance is one pull and the
+build publishes ``core.store_engagement_daily`` and the first-time downloads and redownloads of
+``core.store_installs_daily`` with the bound project, Apple's privacy caveat on every row and in the catalog
+(V-05), invisible from another project. An instance processed later replaces its app day in full, one
+processed earlier does not win, a request stopped for inactivity is created anew, and the instance cursor
+skips what was read.
 """
 
 import json
@@ -660,3 +668,125 @@ async def test_scn_connect_source_fixture_app_store_connect(data_dir: Path) -> N
             "SELECT reply_body FROM core.store_reviews WHERE review_id LIKE '%0001'"
         ).fetchall() == [("Dark mode ships in 3.3.",)]
         assert conn.execute("SELECT count(*) FROM core.store_reviews").fetchall() == [(4,)]
+
+
+# --- C-04 App Store Connect Analytics Reports (P4.06) ------------------------------------------------------
+
+INSTALLS_SQL = (
+    "SELECT CAST(source_date AS VARCHAR), country, download_type, first_time_installs, redownloads, "
+    "app_version, CAST(processing_date AS VARCHAR), store_app_ref, project_id FROM core.store_installs_daily "
+    "ORDER BY source_date, line_number"
+)
+
+
+async def test_scn_connect_source_fixture_app_store_connect_analytics(data_dir: Path) -> None:
+    from mia.connectors.app_store_connect import AppStoreConnectConnector
+    from mia.connectors.app_store_connect.analytics import ONGOING, PRIVACY_NOTE
+    from mia.connectors.app_store_connect.fake import (
+        DOWNLOAD_COLUMNS,
+        FakeAppStoreConnectApi,
+        docs_credential,
+        docs_key,
+        docs_sample,
+        download_line,
+        tsv,
+    )
+
+    key = docs_key()
+    team = docs_sample()
+    api = FakeAppStoreConnectApi(team=team, public_key=key.public_key())
+    connector = AppStoreConnectConnector(docs_credential(key), transport=api, now=lambda: ASC_NOW)
+    writer = LakeWriter(data_dir / "lake", clock=Clock())
+    client = make_client(connector.egress_domains, api)
+
+    # connection: MagicWeather already has its requests; PocketSky gets an ONGOING request and a snapshot
+    weather = await connector.pull_analytics_to_lake(client, writer, MAGIC_WEATHER)
+    assert [(r.status, r.rows) for r in weather.records] == [("written", 2), ("written", 1)] + [
+        ("written", 3)
+    ] * 2
+    sky = await connector.pull_analytics_to_lake(client, writer, POCKET_SKY)
+    assert (sky.requests.created, sky.records) == ((ONGOING, "ONE_TIME_SNAPSHOT"), [])
+
+    first, again = "First-time download", "Redownload"
+    with asc_build(data_dir) as conn:
+        # updates are not installs: the Manual update line stays in raw
+        assert conn.execute(INSTALLS_SQL).fetchall() == [
+            ("2026-01-05", "US", first, 12, None, "3.2.1", "2026-01-06", MAGIC_WEATHER, "prj-weather"),
+            ("2026-01-05", "US", again, None, 3, "3.2.1", "2026-01-06", MAGIC_WEATHER, "prj-weather"),
+            ("2026-01-05", "TR", first, 6, None, "3.2.0", "2026-01-06", MAGIC_WEATHER, "prj-weather"),
+            ("2026-01-06", "US", first, 9, None, "3.2.1", "2026-01-07", MAGIC_WEATHER, "prj-weather"),
+            ("2026-01-06", "DE", first, 5, None, "3.2.1", "2026-01-07", MAGIC_WEATHER, "prj-weather"),
+        ]
+        assert conn.execute(
+            "SELECT count(*) FROM raw.app_store_connect__analytics_downloads_daily "
+            "WHERE json_extract_string(fields_json, '$.\"Download Type\"') = 'Manual update'"
+        ).fetchall() == [(1,)]
+        assert conn.execute(
+            "SELECT CAST(source_date AS VARCHAR), country, event, counts, unique_counts, source_tz, "
+            "project_id FROM core.store_engagement_daily ORDER BY source_date, line_number"
+        ).fetchall() == [
+            ("2026-01-05", "US", "Impression", 420, 310, "UTC", "prj-weather"),
+            ("2026-01-05", "US", "Page view", 61, 55, "UTC", "prj-weather"),
+            ("2026-01-06", "DE", "Impression", 88, None, "UTC", "prj-weather"),
+        ]
+        # V-05: Apple's privacy caveat is on every row and in the catalog
+        assert conn.execute(
+            "SELECT DISTINCT privacy_note FROM core.store_engagement_daily UNION "
+            "SELECT DISTINCT privacy_note FROM core.store_installs_daily"
+        ).fetchall() == [(PRIVACY_NOTE,)]
+        pitfalls = conn.execute(
+            "SELECT dataset, pitfalls FROM meta.datasets "
+            "WHERE dataset IN ('core.store_engagement_daily', 'core.store_installs_daily') ORDER BY dataset"
+        ).fetchall()
+        assert [d for d, _ in pitfalls] == ["core.store_engagement_daily", "core.store_installs_daily"]
+        assert all(any("5-user privacy threshold" in p for p in ps) for _, ps in pitfalls)
+        # project scope (U-09): PocketSky's project sees no MagicWeather line
+        catalog = conn.execute(
+            "SELECT dataset, column_name, pii_class, mcp_exposure FROM meta.columns"
+        ).fetchall()
+        exposure = Exposure.from_catalog(catalog)
+        rows = conn.execute(
+            "SELECT table_schema || '.' || table_name, list(column_name ORDER BY ordinal_position) "
+            "FROM information_schema.columns WHERE table_schema IN ('core', 'link', 'raw', 'meta') "
+            "GROUP BY ALL"
+        ).fetchall()
+        relations = Relations.from_columns(dict(rows), exposure)
+        policy = Policy(hash_key="k" * 32)
+        for table in ("core.store_engagement_daily", "core.store_installs_daily"):
+            mine = compile_query(f"SELECT count(*) FROM {table}", Scope("prj-weather"), relations, policy)  # noqa: S608
+            other = compile_query(f"SELECT count(*) FROM {table}", Scope("prj-other"), relations, policy)  # noqa: S608
+            assert conn.execute(other.sql).fetchall() == [(0,)]
+            assert conn.execute(mine.sql).fetchall()[0][0] > 0
+
+    # restatement: an instance processed later for 2026-01-06 replaces the day in full (DE drops out); an
+    # instance listed later but processed earlier does not win; 2026-01-05 stays (V-02)
+    team.analytics_instances["rep-dl-on"].append(
+        {"id": "inst-dl-0108", "granularity": "DAILY", "processingDate": "2026-01-08",
+         "segments": [tsv(DOWNLOAD_COLUMNS, [download_line("2026-01-06", "US", first, "11")])]}
+    )  # fmt: skip
+    team.analytics_instances["rep-dl-snap"].append(
+        {"id": "inst-dl-late", "granularity": "DAILY", "processingDate": "2026-01-06",
+         "segments": [tsv(DOWNLOAD_COLUMNS, [download_line("2026-01-06", "US", first, "99")])]}
+    )  # fmt: skip
+    # Apple stopped the ONGOING request for inactivity: the next run creates it anew
+    team.analytics_requests[MAGIC_WEATHER][0]["stoppedDueToInactivity"] = True
+    later = await connector.pull_analytics_to_lake(client, writer, MAGIC_WEATHER, seen=weather.instance_ids)
+    assert (later.requests.created, later.requests.recreated) == ((ONGOING,), True)
+    assert sorted((r.source_revision, r.rows) for r in later.records) == [
+        ("2026-01-06", 1),
+        ("2026-01-08", 1),
+    ]
+    with asc_build(data_dir) as conn:
+        assert conn.execute(INSTALLS_SQL).fetchall() == [
+            ("2026-01-05", "US", first, 12, None, "3.2.1", "2026-01-06", MAGIC_WEATHER, "prj-weather"),
+            ("2026-01-05", "US", again, None, 3, "3.2.1", "2026-01-06", MAGIC_WEATHER, "prj-weather"),
+            ("2026-01-05", "TR", first, 6, None, "3.2.0", "2026-01-06", MAGIC_WEATHER, "prj-weather"),
+            ("2026-01-06", "US", first, 11, None, "3.2.1", "2026-01-08", MAGIC_WEATHER, "prj-weather"),
+        ]
+        assert conn.execute("SELECT count(*) FROM core.store_engagement_daily").fetchall() == [(3,)]
+
+    # the next run with the instance cursor: nothing downloaded, no new file, the same rows (T-02, V-08)
+    files = sorted((data_dir / "lake").rglob("*.parquet"))
+    repeat = await connector.pull_analytics_to_lake(client, writer, MAGIC_WEATHER, seen=later.instance_ids)
+    assert (repeat.records, repeat.requests.created) == ([], ())
+    assert sorted((data_dir / "lake").rglob("*.parquet")) == files

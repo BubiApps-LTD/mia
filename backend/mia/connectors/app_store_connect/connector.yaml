@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # C-04 App Store Connect (docs/connectors/app-store-connect.md): Sales & Trends report files, the monthly
-# financial report, customer reviews and the team's app list. Analytics Reports follow in P4.06.
+# financial report, Analytics Reports (App Store engagement, App Downloads), customer reviews and the team's
+# app list.
 id: app_store_connect
 display_name: App Store Connect
 category: store
@@ -54,6 +55,9 @@ auth:
       url: https://appstoreconnect.apple.com/itc/payments_and_financial_reports
 egress_domains:
   - api.appstoreconnect.apple.com
+  # Analytics Reports segments are pre-signed download URLs on Apple hosts; the exact host name is
+  # confirmed by the live check (SP-06). The API token is never sent to them.
+  - "*.apple.com"
 rate_limit:
   # 3,500 requests per rolling hour per API key; the X-Rate-Limit header reports the remaining budget.
   requests_per_second: 2
@@ -149,6 +153,52 @@ streams:
       The FINANCIAL report of all regions (region code ZZ) per Apple fiscal month; source_date is the first
       day of the fiscal month's label (YYYY-MM), not of Apple's fiscal calendar. Needs the Finance role.
       Apple's own totals block at the end of the file is not stored. History depth is open (SP-06).
+  - name: analytics_engagement_daily
+    cursor: report_instance
+    max_window_days: 1
+    # the ONGOING request starts from the connection day; the one-time snapshot brings what Apple keeps
+    # (instances are reported to drop off after ~35 days, SP-06)
+    backfill_depth_days: 35
+    restatement_days: 0
+    replacement:
+      mode: replace_scope
+      scope: [account, app_id, source_date]
+      source_revision: processing_date
+    schedule:
+      every: 6h
+      publication_lag_days: 2
+    retention_window_days: 35
+    caveats: >-
+      Apple's App Store Discovery and Engagement Standard report (impressions, product page views, taps) by
+      source type, page type, device and territory. One pull per DAILY report instance of an app; an instance with a newer processingDate
+      replaces the older rows of the same app and Date (rows it no longer has drop out); instances are not
+      summed. Apple omits rows below its 5-user privacy threshold and adds noise to the counts (V-05); every
+      row carries privacy_note. Creating the ONGOING request needs the Admin role once; Apple stops a
+      request nobody reads (stoppedDueToInactivity) and MIA then creates it anew, so days of the gap can be
+      missing.
+  - name: analytics_downloads_daily
+    cursor: report_instance
+    max_window_days: 1
+    # the ONGOING request starts from the connection day; the one-time snapshot brings what Apple keeps
+    # (instances are reported to drop off after ~35 days, SP-06)
+    backfill_depth_days: 35
+    restatement_days: 0
+    replacement:
+      mode: replace_scope
+      scope: [account, app_id, source_date]
+      source_revision: processing_date
+    schedule:
+      every: 6h
+      publication_lag_days: 2
+    retention_window_days: 35
+    caveats: >-
+      Apple's App Downloads Standard report (first-time downloads, redownloads, updates, restores) by
+      download type, app version, device, source type and territory. One pull per DAILY report instance of an app; an instance with a newer processingDate
+      replaces the older rows of the same app and Date (rows it no longer has drop out); instances are not
+      summed. Apple omits rows below its 5-user privacy threshold and adds noise to the counts (V-05); every
+      row carries privacy_note. Creating the ONGOING request needs the Admin role once; Apple stops a
+      request nobody reads (stoppedDueToInactivity) and MIA then creates it anew, so days of the gap can be
+      missing.
   - name: customer_reviews
     cursor: updated_since
     max_window_days: 1

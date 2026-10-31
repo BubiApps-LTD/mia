@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""C-04 App Store Connect: Sales & Trends and Finance report files, customer reviews and the team's apps
-→ ``raw.app_store_connect__*`` → ``core.store_sales``, ``core.store_reviews``."""
+"""C-04 App Store Connect: Sales & Trends and Finance report files, Analytics Reports, customer reviews and
+the team's apps → ``raw.app_store_connect__*`` → ``core.store_sales``, ``core.store_reviews``,
+``core.store_engagement_daily``, ``core.store_installs_daily``."""
 
 from mia.connectors.app_store_connect.connector import (
     API_VERSION,

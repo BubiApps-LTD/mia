@@ -1,6 +1,6 @@
 # Source catalog
 
-> Last updated: 2026-10-31 — P4.05 · Source: blueprint §10, §10.1, §10.2 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P4.06 · Source: blueprint §10, §10.1, §10.2 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 The information in this section was verified against official documentation on 2026-10-30 (references [§29](../reference/bibliography.md)). The "(SP-xx)" mark indicates a point that could not be verified and will be closed by a spike. Each connector's `connector.yaml` file is generated from this section; changes require an ADR.
 
@@ -11,7 +11,7 @@ The information in this section was verified against official documentation on 2
 | C-01 | [RevenueCat](revenuecat.md) | Revenue | v2 secret key (+ bucket) | Export files / customers, subscriptions, transactions, attributes; Charts (vendor); REST path since P4.03, export, webhook and Charts since P4.04 | As much as the export contains; REST: all | Export `updated_at`; REST 7 days | — | P4 |
 | C-02 | Adapty | Revenue | API key + bucket | S3/GCS daily events; analytics export (vendor) | Manual date-range export | 3 days | — | P6 |
 | C-03 | Superwall | Paywall + revenue | Org API key (`data:read`) | Query API (ClickHouse SQL): events, transactions, subscription status | As much as the provider retains (SP-14) | 48 hours | — | P6 |
-| C-04 | [App Store Connect](app-store-connect.md) | Store | ES256 API key | Sales & Trends, Analytics Reports, Finance, reviews; Sales & Trends, Finance, reviews and apps since P4.05 | Daily sales 365 days; Analytics ~35 days (SP-06) | Analytics: the newest `processingDate` applies | — | P4 |
+| C-04 | [App Store Connect](app-store-connect.md) | Store | ES256 API key | Sales & Trends, Analytics Reports, Finance, reviews; Sales & Trends, Finance, reviews and apps since P4.05; Analytics Reports (engagement, downloads) since P4.06 | Daily sales 365 days; Analytics ~35 days (SP-06) | Analytics: the newest `processingDate` applies | — | P4 |
 | C-05 | Google Play | Store | Service account | GCS report bucket, Reporting API (vitals), voided purchases, reviews | Everything in the bucket | The month file changes entirely | — | P4 |
 | C-06 | Firebase / GA4 (standard mode) | Analytics | Service account / OAuth | runReport (report definitions), runFunnelReport (alpha), cohort | Aggregate reports can also be older than 14 months; funnels are limited by the retention period | 14 days | — | P5 |
 | C-07 | Firebase / BigQuery bridge (deep mode) | Analytics | Service account | `events_YYYYMMDD` → Parquet | Whatever is in BigQuery | D-1…D-3 | — | P5 |

@@ -1,6 +1,6 @@
 # `core` tables and common columns
 
-> Last updated: 2026-10-31 — P4.05 · Source: blueprint §8.4, §8.5 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P4.06 · Source: blueprint §8.4, §8.5 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Common columns (in every fact table)
 
@@ -63,8 +63,8 @@ The grain and natural key of each table are defined in the catalog. The list bel
 
 | Table | Grain | Source |
 |---|---|---|
-| `core.store_engagement_daily` | app × day × country × source type (`source_type`) | ASC Analytics (impressions, page views, taps), Play `store_performance` (visitors, acquisitions) |
-| `core.store_installs_daily` | app × day × country × dimension (device, version, source; whichever the store provides) | ASC Analytics Downloads, Play `installs` |
+| `core.store_engagement_daily` | app × day × country × source type (`source_type`) | ASC Analytics (impressions, page views, taps), Play `store_performance` (visitors, acquisitions). ASC since P4.06: one row per line of the newest DAILY instance of each app day (Apple's dimensions, `counts`, `unique_counts`, `processing_date`, `privacy_note`) |
+| `core.store_installs_daily` | app × day × country × dimension (device, version, source; whichever the store provides) | ASC Analytics Downloads, Play `installs`. ASC Analytics since P4.06: first-time downloads and redownloads per line of the newest instance of each app day, with download type, version, device, source and `privacy_note`; updates and restores stay in raw |
 | `core.store_sales` | sales row (ASC Sales & Trends / Play sales/earnings) | Units, `proceeds`, `currency`, country, SKU. ASC since P4.05: one row per SALES line of the newest file of each vendor day, Apple's per-unit `developer_proceeds_per_unit` and `customer_price_per_unit` as reported (never multiplied or converted) |
 | `core.store_reviews` | review | Rating, text, country, version, date, reply. ASC since P4.05 (`keyed_upsert` on the review id; text untrusted, nickname hashed for agents) |
 | `core.store_vitals_daily` | app × day × metric | Play Vitals, ASC Crashes (opt-in) |

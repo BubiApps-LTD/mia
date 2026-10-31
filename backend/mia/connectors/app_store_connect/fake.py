@@ -9,6 +9,11 @@ with ``aud = appstoreconnect-v1`` and a lifetime of at most 20 minutes (signatur
 given the key's ``public_key``), else HTTP 401; ``/v1/salesReports`` and ``/v1/financeReports`` answer a
 gzip TSV file (``application/a-gzip``) or HTTP 404 ``NOT_FOUND`` when there is no file; ``/v1/apps`` and
 ``/v1/apps/{id}/customerReviews`` are JSON:API lists paged by ``limit`` with an absolute ``links.next``.
+Analytics Reports: ``GET /v1/apps/{id}/analyticsReportRequests``, ``POST /v1/analyticsReportRequests``
+(HTTP 409 when an active ONGOING request exists, 403 without ``admin``), ``.../reports`` filtered by
+``filter[category]``, ``.../instances`` filtered by ``filter[granularity]``, ``.../segments`` with a
+pre-signed ``url`` on ``SEGMENT_HOST`` (served without a token; a token sent there is recorded in
+``segment_tokens``) and the MD5 ``checksum`` of the gzip file.
 
 - ``docs_sample()``: the committed fixture's team (``fixture_origin: docs``): vendor 85012345, two apps,
   SALES files for 2026-01-05 and 2026-01-07 (none on 01-06), one file of each subscription report, the
@@ -18,11 +23,15 @@ gzip TSV file (``application/a-gzip``) or HTTP 404 ``NOT_FOUND`` when there is n
   and points ``links.next`` at it (the contract's egress probe); ``forbidden`` answers 403 for those
   endpoints (``salesReports``, ``financeReports``, ``customerReviews``, ``apps``); ``compress=False`` serves
   plain TSV (``text/tab-separated-values``), the form a recorded fixture keeps.
+- Analytics in ``docs_sample()``: MagicWeather has an ONGOING and a snapshot request with the engagement and
+  downloads reports (instances processed 2026-01-06 and 2026-01-07, the latter in two segments); PocketSky
+  has no request yet.
 - ``docs_key()`` makes a fresh P-256 key (never committed); ``docs_credential(key)`` is its credential.
 """
 
 import base64
 import gzip
+import hashlib
 import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
@@ -45,6 +54,18 @@ DOCS_VENDOR: Final = "85012345"
 DOCS_ISSUER: Final = "57246542-96fe-1a63-e053-0824d011072a"
 DOCS_KEY_ID: Final = "2X9R4HXF34"
 MAX_LIFETIME: Final = 20 * 60
+SEGMENT_HOST: Final = "analytics-segments.apple.com"
+"""Where the fake's pre-signed segment URLs point (any host under the declared ``*.apple.com``)."""
+ENGAGEMENT_NAME: Final = "App Store Discovery and Engagement Standard"
+DOWNLOADS_NAME: Final = "App Downloads Standard"
+ENGAGEMENT_COLUMNS: Final = (
+    "Date", "App Name", "App Apple Identifier", "Event", "Page Type", "Source Type", "Engagement Type",
+    "Device", "Platform Version", "Territory", "Counts", "Unique Counts",
+)  # fmt: skip
+DOWNLOAD_COLUMNS: Final = (
+    "Date", "App Name", "App Apple Identifier", "Download Type", "App Version", "Device", "Platform Version",
+    "Source Type", "Source Info", "Campaign", "Page Type", "Page Title", "Pre-Order", "Territory", "Counts",
+)  # fmt: skip
 
 SUBSCRIPTION_COLUMNS: Final = (
     "App Name", "App Apple ID", "Subscription Name", "Subscription Apple ID", "Subscription Group ID",
@@ -99,6 +120,86 @@ class FakeTeam:
     """(report type, report date) → TSV text."""
     reviews: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
     """App id → reviews newest first (id, rating, title, body, nickname, territory, created, response)."""
+    analytics_requests: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
+    """App id → its Analytics Reports requests (id, accessType, stoppedDueToInactivity)."""
+    analytics_reports: dict[str, list[dict[str, str]]] = field(default_factory=dict)
+    """Request id → its reports (id, name, category)."""
+    analytics_instances: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
+    """Report id → its instances (id, granularity, processingDate, segments: TSV texts)."""
+
+
+def download_line(day: str, territory: str, kind: str, counts: str, **cells: str) -> dict[str, str]:
+    """An App Downloads Standard line of MagicWeather."""
+    base = {
+        "Date": day, "App Name": "MagicWeather", "App Apple Identifier": "1584931234", "Download Type": kind,
+        "App Version": "3.2.1", "Device": "iPhone", "Platform Version": "iOS 18.2",
+        "Source Type": "App Store search", "Territory": territory, "Counts": counts,
+    }  # fmt: skip
+    return {**base, **cells}
+
+
+def engagement_line(day: str, territory: str, event: str, counts: str, unique: str) -> dict[str, str]:
+    """An App Store Discovery and Engagement Standard line of MagicWeather."""
+    return {
+        "Date": day, "App Name": "MagicWeather", "App Apple Identifier": "1584931234", "Event": event,
+        "Page Type": "Product page", "Source Type": "App Store search", "Engagement Type": "",
+        "Device": "iPhone", "Platform Version": "iOS 18.2", "Territory": territory, "Counts": counts,
+        "Unique Counts": unique,
+    }  # fmt: skip
+
+
+def analytics_sample() -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
+    """MagicWeather's analytics: requests, reports and instances (``docs_sample``)."""
+    requests = {
+        "1584931234": [
+            {"id": "req-ongoing", "accessType": "ONGOING", "stoppedDueToInactivity": False},
+            {"id": "req-snapshot", "accessType": "ONE_TIME_SNAPSHOT", "stoppedDueToInactivity": False},
+        ]
+    }
+    reports = {
+        "req-ongoing": [
+            {"id": "rep-eng-on", "name": ENGAGEMENT_NAME, "category": "APP_STORE_ENGAGEMENT"},
+            {"id": "rep-eng-detail", "name": "App Store Discovery and Engagement Detailed",
+             "category": "APP_STORE_ENGAGEMENT"},
+            {"id": "rep-dl-on", "name": DOWNLOADS_NAME, "category": "COMMERCE"},
+        ],
+        "req-snapshot": [
+            {"id": "rep-eng-snap", "name": ENGAGEMENT_NAME, "category": "APP_STORE_ENGAGEMENT"},
+            {"id": "rep-dl-snap", "name": DOWNLOADS_NAME, "category": "COMMERCE"},
+        ],
+    }  # fmt: skip
+    first, again = "First-time download", "Redownload"
+    instances = {
+        "rep-dl-snap": [
+            {"id": "inst-dl-0106", "granularity": "DAILY", "processingDate": "2026-01-06", "segments": [
+                tsv(DOWNLOAD_COLUMNS, [download_line("2026-01-05", "US", first, "12"),
+                                       download_line("2026-01-05", "US", again, "3"),
+                                       download_line("2026-01-05", "TR", first, "6",
+                                                     **{"App Version": "3.2.0"})])]},
+            {"id": "inst-dl-weekly", "granularity": "WEEKLY", "processingDate": "2026-01-06", "segments": [
+                tsv(DOWNLOAD_COLUMNS, [download_line("2026-01-05", "US", first, "40")])]},
+        ],
+        "rep-dl-on": [
+            {"id": "inst-dl-0107", "granularity": "DAILY", "processingDate": "2026-01-07", "segments": [
+                tsv(DOWNLOAD_COLUMNS, [download_line("2026-01-06", "US", first, "9"),
+                                       download_line("2026-01-06", "DE", first, "5")]),
+                tsv(DOWNLOAD_COLUMNS, [download_line("2026-01-06", "US", "Manual update", "20")])]},
+        ],
+        "rep-eng-snap": [
+            {"id": "inst-eng-0106", "granularity": "DAILY", "processingDate": "2026-01-06", "segments": [
+                tsv(ENGAGEMENT_COLUMNS, [engagement_line("2026-01-05", "US", "Impression", "420", "310"),
+                                         engagement_line("2026-01-05", "US", "Page view", "61", "55")])]},
+        ],
+        "rep-eng-on": [
+            {"id": "inst-eng-0107", "granularity": "DAILY", "processingDate": "2026-01-07", "segments": [
+                tsv(ENGAGEMENT_COLUMNS, [engagement_line("2026-01-06", "DE", "Impression", "88", "")])]},
+        ],
+        "rep-eng-detail": [
+            {"id": "inst-eng-detail", "granularity": "DAILY", "processingDate": "2026-01-07", "segments": [
+                tsv(ENGAGEMENT_COLUMNS, [engagement_line("2026-01-06", "US", "Tap", "7", "7")])]},
+        ],
+    }  # fmt: skip
+    return requests, reports, instances
 
 
 def docs_sample() -> FakeTeam:
@@ -167,6 +268,7 @@ def docs_sample() -> FakeTeam:
         "Product Type Identifier": "IAY", "Country Of Sale": "US", "Customer Price": "9.99",
         "Customer Currency": "USD",
     }  # fmt: skip
+    requests, reports, instances = analytics_sample()
     footer = "\nTotal_Rows\t1\nTotal_Amount\t782.88\nTotal_Units\t112\n"
     return FakeTeam(
         apps=[
@@ -193,6 +295,9 @@ def docs_sample() -> FakeTeam:
             ("SUBSCRIBER", "2026-01-05"): tsv(SUBSCRIBER_COLUMNS, [subscriber]),
             ("FINANCIAL", "2025-12"): tsv(FINANCE_COLUMNS, [finance], footer),
         },
+        analytics_requests=requests,
+        analytics_reports=reports,
+        analytics_instances=instances,
         reviews={
             "1584931234": [
                 {
@@ -262,7 +367,10 @@ class FakeAppStoreConnectApi:
     public_key: ec.EllipticCurvePublicKey | None = None
     forbidden: frozenset[str] = frozenset()
     compress: bool = True
+    admin: bool = True
     seen: list[str] = field(default_factory=list)
+    posts: list[dict[str, Any]] = field(default_factory=list)
+    segment_tokens: list[str] = field(default_factory=list)
     headers_seen: list[dict[str, str]] = field(default_factory=list)
     tokens_seen: list[dict[str, Any]] = field(default_factory=list)
 
@@ -309,6 +417,8 @@ class FakeAppStoreConnectApi:
         self.headers_seen.append(dict(request.headers))
         if self.status != 200:
             return Response(self.status, b"fake error", {"Content-Type": "text/plain"})
+        if urlsplit(url).hostname == SEGMENT_HOST:
+            return self._segment(request)
         if not self._authorized(request.headers):
             return _error(401, "NOT_AUTHORIZED", "Authentication credentials are missing or invalid.")
         parts = urlsplit(url)
@@ -321,6 +431,38 @@ class FakeAppStoreConnectApi:
             if self.redirect_host is not None:
                 return Response(302, b"", {"Location": f"https://{self.redirect_host}{path}?{parts.query}"})
             return self._report(q)
+        if path == "/v1/analyticsReportRequests" and request.method == "POST":
+            return self._create_request(request)
+        if path.startswith("/v1/apps/") and path.endswith("/analyticsReportRequests"):
+            items = [
+                {"type": "analyticsReportRequests", "id": r["id"],
+                 "attributes": {k: v for k, v in r.items() if k != "id"}}
+                for r in (self.team.analytics_requests if self.team else {}).get(path.split("/")[3], [])
+            ]  # fmt: skip
+            return self._page(path, q, items, [])
+        if path.startswith("/v1/analyticsReportRequests/") and path.endswith("/reports"):
+            reports = (self.team.analytics_reports if self.team else {}).get(path.split("/")[3], [])
+            items = [
+                {
+                    "type": "analyticsReports",
+                    "id": r["id"],
+                    "attributes": {"name": r["name"], "category": r["category"]},
+                }
+                for r in reports
+                if r["category"] == q.get("filter[category]", r["category"])
+            ]
+            return self._page(path, q, items, [])
+        if path.startswith("/v1/analyticsReports/") and path.endswith("/instances"):
+            instances = (self.team.analytics_instances if self.team else {}).get(path.split("/")[3], [])
+            items = [
+                {"type": "analyticsReportInstances", "id": i["id"],
+                 "attributes": {"granularity": i["granularity"], "processingDate": i["processingDate"]}}
+                for i in instances
+                if i["granularity"] == q.get("filter[granularity]", i["granularity"])
+            ]  # fmt: skip
+            return self._page(path, q, items, [])
+        if path.startswith("/v1/analyticsReportInstances/") and path.endswith("/segments"):
+            return self._page(path, q, self._segment_items(path.split("/")[3]), [])
         if path == "/v1/apps":
             items = [
                 {"type": "apps", "id": a["id"], "attributes": {k: v for k, v in a.items() if k != "id"}}
@@ -334,6 +476,64 @@ class FakeAppStoreConnectApi:
                 return _error(404, "NOT_FOUND", "The specified resource does not exist.")
             return self._reviews(path, q, reviews)
         return _error(404, "NOT_FOUND", "The specified resource does not exist.")
+
+    def _instance(self, instance_id: str) -> dict[str, Any] | None:
+        for instances in (self.team.analytics_instances if self.team else {}).values():
+            for instance in instances:
+                if instance["id"] == instance_id:
+                    return instance
+        return None
+
+    @staticmethod
+    def _gzip(text: str) -> bytes:
+        return gzip.compress(text.encode("utf-8"), mtime=0)
+
+    def _segment_items(self, instance_id: str) -> list[dict[str, Any]]:
+        instance = self._instance(instance_id) or {"segments": []}
+        return [
+            {
+                "type": "analyticsReportSegments",
+                "id": f"{instance_id}-seg{n}",
+                "attributes": {
+                    "checksum": hashlib.md5(self._gzip(text)).hexdigest(),  # noqa: S324 - Apple's checksum
+                    "sizeInBytes": len(self._gzip(text)),
+                    "url": f"https://{SEGMENT_HOST}/{instance_id}/{n}.csv.gz?sig=presigned",
+                },
+            }
+            for n, text in enumerate(instance["segments"])
+        ]
+
+    def _segment(self, request: Request) -> Response:
+        auth = next((v for k, v in request.headers.items() if k.lower() == "authorization"), None)
+        if auth is not None:
+            self.segment_tokens.append(auth)
+        _, instance_id, name = urlsplit(request.url).path.split("/")
+        instance = self._instance(instance_id)
+        n = int(name.split(".")[0])
+        if instance is None or n >= len(instance["segments"]):
+            return Response(404, b"not found", {"Content-Type": "text/plain"})
+        return Response(200, self._gzip(instance["segments"][n]), GZIP)
+
+    def _create_request(self, request: Request) -> Response:
+        if not self.admin:
+            return _error(403, "FORBIDDEN_ERROR", "The API key in use does not allow this request.")
+        body = json.loads(request.content or b"{}")
+        data = body.get("data") or {}
+        access = (data.get("attributes") or {}).get("accessType")
+        app_id = (((data.get("relationships") or {}).get("app") or {}).get("data") or {}).get("id")
+        if self.team is None or access not in ("ONGOING", "ONE_TIME_SNAPSHOT") or not app_id:
+            return _error(422, "ENTITY_ERROR", "The request entity is invalid.")
+        self.posts.append({"app": app_id, "accessType": access})
+        requests = self.team.analytics_requests.setdefault(app_id, [])
+        if access == "ONGOING" and any(
+            r["accessType"] == "ONGOING" and not r["stoppedDueToInactivity"] for r in requests
+        ):
+            return _error(409, "CONFLICT_ERROR", "An ongoing request already exists for this app.")
+        created = {"id": f"req-new-{len(self.posts)}", "accessType": access, "stoppedDueToInactivity": False}
+        requests.append(created)
+        attributes = {k: v for k, v in created.items() if k != "id"}
+        return Response(201, {"data": {"type": "analyticsReportRequests", "id": created["id"],
+                                       "attributes": attributes}}, JSON)  # fmt: skip
 
     def _report(self, q: Mapping[str, str]) -> Response:
         kind, day = q.get("filter[reportType]", ""), q.get("filter[reportDate]", "")

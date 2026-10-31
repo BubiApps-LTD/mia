@@ -1,6 +1,6 @@
 # C-04 App Store Connect
 
-> Last updated: 2026-10-31 — P4.05 · Source: blueprint §10.6 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P4.06 · Source: blueprint §10.6 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 - **Credential:** ES256 JWT, `aud = appstoreconnect-v1`. Most endpoints reject a token with a lifetime longer than 20 minutes; MIA generates a token on every run.
   - Creating the Analytics report request **for the first time requires the Admin role**. After that, the "Sales and Reports" or "Finance" role is enough to download.
@@ -24,7 +24,7 @@
 
 ## Implementation (P4.05)
 
-`backend/mia/connectors/app_store_connect/` (`connector.py`, `token.py`, `reports.py`, `fake.py`, `connector.yaml`); account-level connection, card category `store`, egress only `api.appstoreconnect.apple.com`, 2 requests/second and 3,500/hour (`X-Rate-Limit` kept as the quota header). Analytics Reports follow in P4.06.
+`backend/mia/connectors/app_store_connect/` (`connector.py`, `token.py`, `reports.py`, `fake.py`, `connector.yaml`); account-level connection, card category `store`, egress only `api.appstoreconnect.apple.com`, 2 requests/second and 3,500/hour (`X-Rate-Limit` kept as the quota header). Analytics Reports since P4.06 (below).
 
 - **Credential:** issuer ID, key ID, the pasted `.p8` text (multi-line, masked) and the vendor number. `token.py` signs an ES256 JWT (`kid`, `iss`, `iat`, `exp`, `aud = appstoreconnect-v1`, JWS `r || s` signature) that lives 15 minutes and is signed anew once less than a minute is left. A key that is not a P-256 PEM is an `AuthError` that never echoes the key. `mia dev record app_store_connect` reads `MIA_ASC_ISSUER_ID`, `MIA_ASC_KEY_ID`, `MIA_ASC_PRIVATE_KEY_FILE` and `MIA_ASC_VENDOR_NUMBER`.
 - **Card:** `test_connection` lists the apps, reads the SALES file of three Pacific days ago (a 404 there still proves the role and the vendor; a 403 names the "Sales and Reports role"), then the financial report and one review page as optional checks that name the missing Finance or Customer Support role. `discover` offers every app as a `store_app` binding (Apple ID).
@@ -33,3 +33,14 @@
 - **Reviews:** `customer_reviews`, newest first (`sort=-createdDate`, `include=response`, 200 a page), stopping at the last seen review id; one pull per read, `keyed_upsert` on the review id; a monthly full re-read (`deep_reconcile`) brings replies written later to older reviews.
 - **Apps:** `apps`, full snapshot by account; maps an in-app purchase line's Parent Identifier (the app's SKU) to the app's Apple ID.
 - **Models:** `core.store_sales` (one row per SALES line of the newest pull of each vendor day; Apple's per-unit proceeds and price as `DECIMAL(38,9)` in their own currencies, units negative for refunds; `store_app_ref` and `project_id` through the `store_app` binding) and `core.store_reviews` (newest observation per review; the reviewer nickname is `pii_class: direct`, hashed for agents). The subscription reports and the financial report stay in `raw`.
+
+## Analytics Reports (P4.06)
+
+`analytics.py` + `connector.py` (`ensure_requests`, `pull_analytics_to_lake`); streams `analytics_engagement_daily` ("App Store Discovery and Engagement Standard", category `APP_STORE_ENGAGEMENT`) and `analytics_downloads_daily` ("App Downloads Standard", category `COMMERCE`), cursor `report_instance`.
+
+- **Request lifecycle (per app):** `ensure_requests` lists the app's requests. With no active `ONGOING` request it creates one; when every `ONGOING` request has `stoppedDueToInactivity`, it creates a new one and reports `recreated`. It creates a `ONE_TIME_SNAPSHOT` once, when the app has none. Creating needs the Admin role: a 403 is `PermissionMissing` naming it. A 409 means Apple already has the request, and the next listing reads it. Every analytics pull runs this first, so the first run after connecting starts the requests.
+- **Instances:** every report of every request of the app (snapshot and stopped requests included), `DAILY` granularity only. Each instance is one pull: `source_revision` = `processingDate`, window = the span of its `Date` values, account = vendor number. The pulls run oldest `processingDate` first. The caller keeps the read instance ids (`AnalyticsResult.instance_ids`) and passes them as `seen`, so a read instance is not downloaded again. An instance without lines is an `empty` pull that replaces no day.
+- **Segments:** pre-signed gzip TSV downloads. The API token is not sent with them. The MD5 `checksum` is checked, and a mismatch is `BadResponse`. Egress allows `*.apple.com` for them; the live check confirms the exact host (SP-06).
+- **Raw row:** one data line: `app_id`, `report_id`, `report_name`, `instance_id`, `granularity`, `processing_date`, `line_number` (segments in id order, from 1), `fields_json` (Apple's headers) and `privacy_note` (V-05: Apple's 5-user threshold and noise). Before a line is stored, its `Date` (`YYYY-MM-DD`), integer `Counts`/`Unique Counts` and app id are checked. `source_tz` is `UTC` until the live check confirms Apple's day boundary (SP-06).
+- **Replacement:** `replace_scope` by account x `app_id` x `source_date`, revision `processing_date`. Per app day, the instance with the newest `processingDate` wins in full: its rows replace the day, and lines it no longer has drop out of `core`. Instances are never summed.
+- **Models:** `core.store_engagement_daily` holds one row per engagement line with Apple's dimensions, `counts` and `unique_counts` (not additive). `core.store_installs_daily` adds the downloads lines with `download_type` First-time download or Redownload, carrying Apple's dimensions, `line_number`, `processing_date` and `privacy_note`. Updates and restores stay in raw. The demo install day files are declared streams now, so the table builds from Analytics Reports alone.

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""C-04 App Store Connect (docs/connectors/app-store-connect.md): sales, finance, reviews and apps.
+"""C-04 App Store Connect (docs/connectors/app-store-connect.md): sales, finance, analytics, reviews, apps.
 
 - **Credential:** a team API key (issuer id, key id, ``.p8`` private key) and the vendor number. Every
   request carries a short ES256 token (``token.py``, < 20 minutes), signed anew before it expires.
@@ -12,6 +12,12 @@
   SALES → ``core.store_sales``; the subscription reports stay in ``raw``.
 - **Finance** (``/v1/financeReports``): the FINANCIAL report of all regions (``ZZ``) per fiscal month, one
   pull per month; raw only.
+- **Analytics Reports** (``analytics.py``, per app): ``ensure_requests`` keeps one active ``ONGOING`` request
+  (created anew when Apple stopped the old one for inactivity, ``stoppedDueToInactivity``) and takes one
+  ``ONE_TIME_SNAPSHOT`` of the history; creating a request needs the Admin role once. Every DAILY instance of
+  the App Store engagement and App Downloads reports is one pull (``source_revision`` = ``processingDate``);
+  a newer instance replaces the older rows of the same app day → ``core.store_engagement_daily``,
+  ``core.store_installs_daily``.
 - **Reviews** (``/v1/apps/{id}/customerReviews``): newest first, down to the newest review already stored
   (``keyed_upsert`` on the review id) → ``core.store_reviews``.
 - **Apps** (``/v1/apps``): the team's apps (full snapshot): discovery offers each as a ``store_app``
@@ -21,6 +27,8 @@
 - **Fake API** (``fake.py``): the contract suite and the fixture scenario drive the connector through it.
 """
 
+import hashlib
+import json
 import os
 from collections.abc import AsyncGenerator, AsyncIterator, Callable, Mapping, Sequence
 from contextlib import aclosing, asynccontextmanager
@@ -34,6 +42,18 @@ from zoneinfo import ZoneInfo
 import pyarrow as pa
 from cryptography.hazmat.primitives.asymmetric import ec
 
+from mia.connectors.app_store_connect.analytics import (
+    ANALYTICS_REPORTS,
+    ANALYTICS_SCHEMA,
+    GRANULARITY,
+    ONE_TIME_SNAPSHOT,
+    ONGOING,
+    AnalyticsReport,
+    Instance,
+    instance_rows,
+    iso_day,
+    to_analytics_batch,
+)
 from mia.connectors.app_store_connect.reports import (
     FINANCE,
     REPORT_KINDS,
@@ -86,6 +106,7 @@ ROLE_SALES: Final = "Sales and Reports role"
 ROLE_FINANCE: Final = "Finance role"
 ROLE_REVIEWS: Final = "Customer Support role"
 ROLE_APPS: Final = "App Store Connect API access to apps"
+ROLE_ADMIN: Final = "Admin role, needed once to create the Analytics Reports requests"
 
 ENV_ISSUER: Final = "MIA_ASC_ISSUER_ID"
 ENV_KEY_ID: Final = "MIA_ASC_KEY_ID"
@@ -124,6 +145,7 @@ APPS_SCHEMA: Final[pa.Schema] = schema_of(
 )
 RAW_SCHEMAS: Final[Mapping[str, pa.Schema]] = {
     **{kind.stream: REPORT_SCHEMA for kind in REPORT_KINDS},
+    **{report.stream: ANALYTICS_SCHEMA for report in ANALYTICS_REPORTS},
     REVIEWS_STREAM: REVIEWS_SCHEMA,
     APPS_STREAM: APPS_SCHEMA,
 }
@@ -229,6 +251,49 @@ class ReviewsResult:
 
     record: PullRecord
     newest_id: str | None
+
+
+@dataclass(frozen=True)
+class AnalyticsRequest:
+    """One Analytics Reports request of an app as listed."""
+
+    request_id: str
+    access_type: str
+    stopped: bool
+    """``stoppedDueToInactivity``: Apple stopped an ONGOING request nobody read for a long time."""
+
+
+@dataclass(frozen=True)
+class RequestsState:
+    """The app's requests after ``ensure_requests``: what is read and what was created now."""
+
+    app_id: str
+    requests: tuple[AnalyticsRequest, ...]
+    created: tuple[str, ...]
+    """The access types created by this call (``ONGOING``, ``ONE_TIME_SNAPSHOT``)."""
+    recreated: bool
+    """The ONGOING request had been stopped for inactivity and was created anew."""
+
+
+@dataclass(frozen=True)
+class AnalyticsResult:
+    """What one analytics pull of an app wrote; ``instance_ids`` is the caller's cursor (read or seen)."""
+
+    requests: RequestsState
+    records: list[PullRecord]
+    instance_ids: frozenset[str]
+
+
+def _json_object(body: object, where: str) -> Mapping[str, Any]:
+    if isinstance(body, Mapping):
+        return body
+    try:
+        decoded = json.loads(body) if isinstance(body, bytes | bytearray | str) else None
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        decoded = None
+    if not isinstance(decoded, dict):
+        raise BadResponse(f"{where}: the answer is not a JSON object")
+    return decoded
 
 
 def fiscal_months(start: date, end: date) -> list[date]:
@@ -528,6 +593,171 @@ class AppStoreConnectConnector:
         batch = pa.RecordBatch.from_pylist(ordered, schema=REVIEWS_SCHEMA)
         record = writer.write_pull(meta, REVIEWS_SCHEMA, [batch] if ordered else [])
         return ReviewsResult(record, str(rows[0]["review_id"]) if rows else last_seen_id)
+
+    # --- Analytics Reports -----------------------------------------------------------------------------
+
+    async def analytics_requests(
+        self, client: HttpClient, tokens: TokenSource, app_id: str
+    ) -> list[AnalyticsRequest]:
+        """Every Analytics Reports request of the app, sorted by id."""
+        path = f"/apps/{quote(app_id, safe='')}/analyticsReportRequests"
+        params = {
+            "limit": str(PAGE_LIMIT),
+            "fields[analyticsReportRequests]": "accessType,stoppedDueToInactivity",
+        }
+        found: dict[str, AnalyticsRequest] = {}
+        async for page in self._pages(client, tokens, path, params, ROLE_SALES):
+            for item in page["data"]:
+                rid, attrs = _resource(item, "analyticsReportRequests", "analytics report request")
+                access = _text(attrs, "accessType", "analytics report request", required=True)
+                stopped = attrs.get("stoppedDueToInactivity")
+                if stopped is not None and not isinstance(stopped, bool):
+                    raise BadResponse("analytics report request: stoppedDueToInactivity is not a boolean")
+                found.setdefault(rid, AnalyticsRequest(rid, str(access), bool(stopped)))
+        return [found[k] for k in sorted(found)]
+
+    async def _create_request(
+        self, client: HttpClient, tokens: TokenSource, app_id: str, access: str
+    ) -> None:
+        body = {
+            "data": {
+                "type": "analyticsReportRequests",
+                "attributes": {"accessType": access},
+                "relationships": {"app": {"data": {"type": "apps", "id": app_id}}},
+            }
+        }
+        headers = {
+            "Authorization": tokens.bearer(),
+            "Accept": "application/json",
+            "Content-Type": "application/json",
+        }
+        try:
+            async with self._needs(ROLE_ADMIN):
+                response = await client.request(
+                    "POST",
+                    f"{BASE_URL}/analyticsReportRequests",
+                    headers=headers,
+                    content=json.dumps(body, separators=(",", ":")).encode("utf-8"),
+                )
+        except RequestRejected as exc:
+            if exc.status == 409:  # Apple already has one: the next listing shows it
+                return
+            raise
+        _resource(_json_object(response.body, "analytics report request").get("data"),
+                  "analyticsReportRequests", "created analytics report request")  # fmt: skip
+
+    async def ensure_requests(self, client: HttpClient, tokens: TokenSource, app_id: str) -> RequestsState:
+        """One active ONGOING request (re-created after ``stoppedDueToInactivity``) and one snapshot."""
+        requests = await self.analytics_requests(client, tokens, app_id)
+        ongoing = [r for r in requests if r.access_type == ONGOING]
+        recreated = bool(ongoing) and all(r.stopped for r in ongoing)
+        created = []
+        if not any(not r.stopped for r in ongoing):
+            await self._create_request(client, tokens, app_id, ONGOING)
+            created.append(ONGOING)
+        if not any(r.access_type == ONE_TIME_SNAPSHOT for r in requests):
+            await self._create_request(client, tokens, app_id, ONE_TIME_SNAPSHOT)
+            created.append(ONE_TIME_SNAPSHOT)
+        if created:
+            requests = await self.analytics_requests(client, tokens, app_id)
+        return RequestsState(app_id, tuple(requests), tuple(created), recreated)
+
+    async def _report_ids(
+        self, client: HttpClient, tokens: TokenSource, request_id: str, report: AnalyticsReport
+    ) -> list[str]:
+        path = f"/analyticsReportRequests/{quote(request_id, safe='')}/reports"
+        params = {"filter[category]": report.category, "limit": str(PAGE_LIMIT)}
+        ids = []
+        async for page in self._pages(client, tokens, path, params, ROLE_SALES):
+            for item in page["data"]:
+                report_id, attrs = _resource(item, "analyticsReports", "analytics report")
+                if attrs.get("name") == report.name:
+                    ids.append(report_id)
+        return sorted(set(ids))
+
+    async def _instances(self, client: HttpClient, tokens: TokenSource, report_id: str) -> list[Instance]:
+        path = f"/analyticsReports/{quote(report_id, safe='')}/instances"
+        params = {"filter[granularity]": GRANULARITY, "limit": str(PAGE_LIMIT)}
+        out = []
+        async for page in self._pages(client, tokens, path, params, ROLE_SALES):
+            for item in page["data"]:
+                iid, attrs = _resource(item, "analyticsReportInstances", "analytics report instance")
+                if attrs.get("granularity") not in (None, GRANULARITY):
+                    continue
+                processed = _text(attrs, "processingDate", "analytics report instance", required=True)
+                out.append(
+                    Instance(iid, iso_day(str(processed), "processingDate", "analytics report instance"))
+                )
+        return out
+
+    async def _segments(self, client: HttpClient, tokens: TokenSource, instance_id: str) -> list[str]:
+        """The texts of the instance's segments in segment id order; each file's MD5 checksum is checked."""
+        path = f"/analyticsReportInstances/{quote(instance_id, safe='')}/segments"
+        where = f"analytics report instance {instance_id}"
+        listed: list[tuple[str, str, str | None]] = []
+        async for page in self._pages(client, tokens, path, {"limit": str(PAGE_LIMIT)}, ROLE_SALES):
+            for item in page["data"]:
+                sid, attrs = _resource(item, "analyticsReportSegments", where)
+                url = _text(attrs, "url", where, required=True)
+                listed.append((sid, str(url), _text(attrs, "checksum", where)))
+        texts = []
+        for sid, url, checksum in sorted(listed):
+            # a pre-signed download: the API token is not sent along (another host may serve it)
+            response = await client.request("GET", url, headers={"Accept": "application/a-gzip, */*"})
+            body = response.body
+            if not isinstance(body, bytes | bytearray):
+                raise BadResponse(f"{where}: segment {sid} is not a file")
+            if checksum and hashlib.md5(bytes(body)).hexdigest() != checksum.lower():  # noqa: S324 - Apple's checksum
+                raise BadResponse(f"{where}: segment {sid} does not match its checksum")
+            texts.append(decode_body(body, f"{where} segment {sid}"))
+        return texts
+
+    async def pull_analytics_to_lake(
+        self,
+        client: HttpClient,
+        writer: LakeWriter,
+        app_id: str,
+        reports: Sequence[AnalyticsReport] = ANALYTICS_REPORTS,
+        seen: frozenset[str] = frozenset(),
+    ) -> AnalyticsResult:
+        """One pull per DAILY instance of the app's reports not in ``seen``, oldest ``processingDate`` first.
+
+        First makes sure the requests exist (``ensure_requests``). The pull's window is the span of the
+        instance's ``Date`` values and its ``source_revision`` the ``processingDate``; an instance without
+        lines is an ``empty`` pull that replaces no day. Only the writer process calls this (T-01).
+        """
+        tokens, vendor = self._tokens_for(None), self._vendor()
+        state = await self.ensure_requests(client, tokens, app_id)
+        read = set(seen)
+        records = []
+        for report in reports:
+            found: dict[str, tuple[str, Instance]] = {}
+            for request in state.requests:
+                for report_id in await self._report_ids(client, tokens, request.request_id, report):
+                    for instance in await self._instances(client, tokens, report_id):
+                        found.setdefault(instance.instance_id, (report_id, instance))
+            ordered = sorted(found.values(), key=lambda v: (v[1].processing_date, v[1].instance_id))
+            for report_id, instance in ordered:
+                if instance.instance_id in read:
+                    continue
+                texts = await self._segments(client, tokens, instance.instance_id)
+                where = f"{report.name} instance {instance.instance_id}"
+                rows = instance_rows(report, app_id, report_id, instance, texts, where)
+                days = [r["source_date"] for r in rows]
+                meta = PullMeta(
+                    source=SOURCE,
+                    stream=report.stream,
+                    account_id=vendor,
+                    window_start=min(days) if days else None,
+                    window_end=max(days) if days else None,
+                    source_revision=instance.processing_date.isoformat(),
+                    api_version=API_VERSION,
+                )
+                records.append(
+                    writer.write_pull(meta, ANALYTICS_SCHEMA, [to_analytics_batch(rows)] if rows else [])
+                )
+                read.add(instance.instance_id)
+        return AnalyticsResult(state, records, frozenset(read))
 
     # --- source card ----------------------------------------------------------------------------------
 

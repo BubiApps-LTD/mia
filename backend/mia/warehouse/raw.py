@@ -74,13 +74,19 @@ _PUBLISHED_PULLS_DDL: Final = f"""CREATE OR REPLACE TABLE {PUBLISHED_PULLS} (
 def declared_raw_schemas() -> dict[str, pa.Schema]:
     """The raw schema of every stream a shipped connector declares (``<source>__<stream>`` → schema).
 
-    The demo's synthetic RevenueCat lifecycle feed (``revenuecat__events``) is declared too, so the revenue
-    models build without it.
+    The demo's synthetic RevenueCat lifecycle feed (``revenuecat__events``) and store install day files
+    (``<store>__installs_daily``) are declared too, so the revenue models and ``core.store_installs_daily``
+    build without them.
     """
     from mia.connectors.registry import raw_schemas  # connectors and the demo load lazily
-    from mia.demo.generator import EVENTS_SCHEMA, REVENUE_SOURCE
+    from mia.demo.generator import ASC_SCHEMA, EVENTS_SCHEMA, PLAY_SCHEMA, REVENUE_SOURCE
 
-    return {**raw_schemas(), f"{REVENUE_SOURCE}__events": EVENTS_SCHEMA}
+    return {
+        **raw_schemas(),
+        f"{REVENUE_SOURCE}__events": EVENTS_SCHEMA,
+        "app_store_connect__installs_daily": ASC_SCHEMA,
+        "google_play__installs_daily": PLAY_SCHEMA,
+    }
 
 
 def _duckdb_type(kind: pa.DataType) -> str:

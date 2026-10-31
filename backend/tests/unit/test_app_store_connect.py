@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""C-04 App Store Connect sales (P4.05): declaration, ES256 tokens, report files, finance, reviews, card.
+"""C-04 App Store Connect (P4.05, P4.06): declaration, ES256 tokens, report files, finance, Analytics
+Reports (request lifecycle, instances, segments), reviews, card.
 
 The committed fixture (``tests/fixtures/connectors/app_store_connect``, ``fixture_origin: docs``) is what the
 recorder writes from the fake API's documented sample (SALES files of 2026-01-05..07, served as plain TSV the
@@ -14,6 +15,7 @@ import json
 import os
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
+from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -28,13 +30,27 @@ from mia.connectors.app_store_connect import (
     SALES_SUMMARY,
     AppStoreConnectConnector,
 )
+from mia.connectors.app_store_connect.analytics import (
+    ANALYTICS_REPORTS,
+    DOWNLOADS,
+    ENGAGEMENT,
+    ONE_TIME_SNAPSHOT,
+    ONGOING,
+    PRIVACY_NOTE,
+    Instance,
+    instance_rows,
+)
 from mia.connectors.app_store_connect.fake import (
     DOCS_VENDOR,
+    DOWNLOAD_COLUMNS,
+    SEGMENT_HOST,
     FakeAppStoreConnectApi,
     FakeTeam,
     docs_credential,
     docs_key,
     docs_sample,
+    download_line,
+    tsv,
 )
 from mia.connectors.app_store_connect.reports import decode_body, parse_tsv, report_rows
 from mia.connectors.app_store_connect.token import TOKEN_LIFETIME, TokenSource, load_key
@@ -93,14 +109,27 @@ def test_declaration_is_an_account_level_es256_store_source() -> None:
         ConnectionLevel.ACCOUNT,
         API_VERSION,
     )
-    assert spec.egress_domains == frozenset({"api.appstoreconnect.apple.com"})
+    # analytics segments are pre-signed downloads on Apple hosts (SP-06 confirms the exact name)
+    assert spec.egress_domains == frozenset({"api.appstoreconnect.apple.com", "*.apple.com"})
     assert spec.auth.credential_schema["required"] == ["issuer_id", "key_id", "private_key", "vendor_number"]
     assert spec.auth.credential_schema["properties"]["private_key"]["format"] == "textarea"
     assert spec.auth.notice
     assert spec.auth.steps
     assert spec.rate_limit.requests_per_hour == 3500
     names = [s.name for s in spec.streams]
-    assert names == [k.stream for k in (*SALES_REPORTS, FINANCE)] + ["customer_reviews", "apps"]
+    assert names == [k.stream for k in (*SALES_REPORTS, FINANCE, *ANALYTICS_REPORTS)] + [
+        "customer_reviews",
+        "apps",
+    ]
+    for report in ANALYTICS_REPORTS:
+        stream = spec.stream(report.stream)
+        assert stream.cursor is Cursor.REPORT_INSTANCE
+        assert (stream.replacement.mode, stream.replacement.scope, stream.replacement.source_revision) == (
+            ReplacementMode.REPLACE_SCOPE,
+            ("account", "app_id", "source_date"),
+            "processing_date",
+        )
+        assert "5-user privacy threshold" in stream.caveats  # V-05 is visible on the card and in the catalog
     for kind in SALES_REPORTS:
         stream = spec.stream(kind.stream)
         assert (stream.cursor, stream.max_window_days, stream.backfill_depth_days) == (
@@ -349,6 +378,142 @@ async def test_redirect_outside_the_allowlist_is_refused() -> None:
     with pytest.raises(EgressRefused):
         await connector.pull(make_client(connector.egress_domains, api), *ASC_WINDOW)
     assert not any("attacker" in u for u in api.seen)
+
+
+# --- Analytics Reports -------------------------------------------------------------------------------------
+
+MW, PS = "1584931234", "1601234567"
+
+
+async def test_existing_requests_are_kept_and_missing_ones_created() -> None:
+    connector, api = setup()
+    client = make_client(connector.egress_domains, api)
+    tokens = connector._tokens_for(None)
+    kept = await connector.ensure_requests(client, tokens, MW)
+    assert (kept.created, kept.recreated, api.posts) == ((), False, [])
+    assert [(r.access_type, r.stopped) for r in kept.requests] == [
+        (ONGOING, False),
+        (ONE_TIME_SNAPSHOT, False),
+    ]
+    fresh = await connector.ensure_requests(client, tokens, PS)
+    assert fresh.created == (ONGOING, ONE_TIME_SNAPSHOT)
+    assert api.posts == [{"app": PS, "accessType": ONGOING}, {"app": PS, "accessType": ONE_TIME_SNAPSHOT}]
+    assert {r.access_type for r in fresh.requests} == {ONGOING, ONE_TIME_SNAPSHOT}
+    again = await connector.ensure_requests(client, tokens, PS)
+    assert again.created == ()  # the snapshot is taken once, the ONGOING request is not duplicated
+
+
+async def test_a_request_stopped_for_inactivity_is_created_anew() -> None:
+    team = docs_sample()
+    team.analytics_requests[MW][0]["stoppedDueToInactivity"] = True
+    connector, api = setup(team)
+    state = await connector.ensure_requests(
+        make_client(connector.egress_domains, api), connector._tokens_for(None), MW
+    )
+    assert (state.created, state.recreated) == ((ONGOING,), True)
+    assert api.posts == [{"app": MW, "accessType": ONGOING}]
+    active = [r for r in state.requests if r.access_type == ONGOING and not r.stopped]
+    assert len(active) == 1
+    assert active[0].request_id != "req-ongoing"
+
+
+async def test_creating_a_request_without_admin_names_the_role() -> None:
+    connector, api = setup(admin=False)
+    with pytest.raises(PermissionMissing, match="Admin role") as caught:
+        await connector.ensure_requests(
+            make_client(connector.egress_domains, api), connector._tokens_for(None), PS
+        )
+    assert "Admin" in str(caught.value.permission)
+
+
+async def test_a_conflict_on_create_reads_the_existing_request() -> None:
+    connector, api = setup()
+    client = make_client(connector.egress_domains, api)
+    # another MIA (or the console) created the ONGOING request between the listing and the POST
+    await connector._create_request(client, connector._tokens_for(None), MW, ONGOING)
+    assert api.posts == [{"app": MW, "accessType": ONGOING}]
+    assert len(docs_sample().analytics_requests[MW]) == len(api.team.analytics_requests[MW])  # type: ignore[union-attr]
+
+
+async def test_each_daily_instance_is_one_pull_revised_by_its_processing_date(tmp_path: Path) -> None:
+    connector, api = setup()
+    writer = LakeWriter(tmp_path / "lake", clock=Clock())
+    client = make_client(connector.egress_domains, api)
+    result = await connector.pull_analytics_to_lake(client, writer, MW)
+    got = [
+        (r.stream, r.window_start, r.window_end, r.source_revision, r.status, r.rows) for r in result.records
+    ]
+    d5, d6 = date(2026, 1, 5), date(2026, 1, 6)
+    assert got == [
+        (ENGAGEMENT.stream, d5, d5, "2026-01-06", "written", 2),
+        (ENGAGEMENT.stream, d6, d6, "2026-01-07", "written", 1),
+        (DOWNLOADS.stream, d5, d5, "2026-01-06", "written", 3),
+        (DOWNLOADS.stream, d6, d6, "2026-01-07", "written", 3),  # two segments, one pull
+    ]
+    assert all(r.account_id == DOCS_VENDOR and r.api_version == API_VERSION for r in result.records)
+    # the WEEKLY instance and the Detailed report are not read
+    assert result.instance_ids == {"inst-eng-0106", "inst-eng-0107", "inst-dl-0106", "inst-dl-0107"}
+    assert not any("inst-eng-detail" in u or "inst-dl-weekly" in u for u in api.seen)
+    assert all(
+        query(u).get("filter[granularity]") == "DAILY"
+        for u in api.seen
+        if u.endswith("instances") or "/instances?" in u
+    )
+    # segments are pre-signed downloads: the API token never goes to their host
+    assert [u for u in api.seen if SEGMENT_HOST in u]
+    assert api.segment_tokens == []
+    # seen instances are not downloaded again; a re-read without the cursor writes nothing (V-08)
+    before = len([u for u in api.seen if SEGMENT_HOST in u])
+    skipped = await connector.pull_analytics_to_lake(client, writer, MW, seen=result.instance_ids)
+    assert skipped.records == []
+    assert len([u for u in api.seen if SEGMENT_HOST in u]) == before
+    files = sorted((tmp_path / "lake").rglob("*.parquet"))
+    again = await connector.pull_analytics_to_lake(client, writer, MW)
+    assert [r.status for r in again.records] == ["unchanged"] * 4
+    assert sorted((tmp_path / "lake").rglob("*.parquet")) == files
+
+
+async def test_a_segment_that_does_not_match_its_checksum_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    connector, api = setup()
+    original = api._segment_items
+
+    def tampered(instance_id: str) -> list[dict[str, Any]]:
+        items = original(instance_id)
+        for item in items:
+            item["attributes"]["checksum"] = "0" * 32
+        return items
+
+    monkeypatch.setattr(api, "_segment_items", tampered)
+    with pytest.raises(BadResponse, match="checksum"):
+        await connector.pull_analytics_to_lake(
+            make_client(connector.egress_domains, api), LakeWriter(tmp_path / "lake", clock=Clock()), MW
+        )
+
+
+def test_instance_lines_carry_the_privacy_note_and_are_checked() -> None:
+    instance = Instance("inst-1", date(2026, 1, 7))
+    text = tsv(DOWNLOAD_COLUMNS, [download_line("2026-01-06", "US", "Redownload", "4")])
+    [row] = instance_rows(DOWNLOADS, MW, "rep-1", instance, [text], "w")
+    assert (row["source_date"], row["processing_date"], row["line_number"]) == (
+        date(2026, 1, 6),
+        date(2026, 1, 7),
+        1,
+    )
+    assert row["privacy_note"] == PRIVACY_NOTE
+    assert "5-user" in PRIVACY_NOTE
+    assert json.loads(row["fields_json"])["Download Type"] == "Redownload"
+    for change, problem in [
+        ({"Date": "01/06/2026"}, "YYYY-MM-DD"),
+        ({"Counts": "4.5"}, "not an integer"),
+        ({"App Apple Identifier": PS}, "belongs to app"),
+    ]:
+        bad = tsv(DOWNLOAD_COLUMNS, [download_line("2026-01-06", "US", "Redownload", "4", **change)])
+        with pytest.raises(BadResponse, match=problem):
+            instance_rows(DOWNLOADS, MW, "rep-1", instance, [bad], "w")
+    with pytest.raises(BadResponse, match="lacks the columns Counts"):
+        instance_rows(DOWNLOADS, MW, "rep-1", instance, ["Date\tTerritory\n2026-01-06\tUS\n"], "w")
 
 
 # --- reviews and apps ---------------------------------------------------------------------------------------
