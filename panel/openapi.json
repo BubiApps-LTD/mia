@@ -479,6 +479,201 @@
         "title": "CardError",
         "type": "object"
       },
+      "CatalogTable": {
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "grain": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Grain"
+          },
+          "in_generation": {
+            "title": "In Generation",
+            "type": "boolean"
+          },
+          "last_pull": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Pull"
+          },
+          "layer": {
+            "title": "Layer",
+            "type": "string"
+          },
+          "restatement_window": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Restatement Window"
+          },
+          "sources": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "table": {
+            "title": "Table",
+            "type": "string"
+          }
+        },
+        "required": [
+          "table",
+          "layer",
+          "description",
+          "grain",
+          "sources",
+          "last_pull",
+          "restatement_window",
+          "in_generation"
+        ],
+        "title": "CatalogTable",
+        "type": "object"
+      },
+      "ColumnInfo": {
+        "additionalProperties": false,
+        "properties": {
+          "additivity": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Additivity"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "example": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Example"
+          },
+          "mcp_exposure": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mcp Exposure"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "pii_class": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pii Class"
+          },
+          "source_field": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Field"
+          },
+          "type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Type"
+          },
+          "unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit"
+          },
+          "vendor_computed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vendor Computed"
+          }
+        },
+        "required": [
+          "name",
+          "type",
+          "description",
+          "unit",
+          "source_field",
+          "vendor_computed",
+          "additivity",
+          "pii_class",
+          "mcp_exposure",
+          "example"
+        ],
+        "title": "ColumnInfo",
+        "type": "object"
+      },
       "ConnectionBindingInfo": {
         "additionalProperties": false,
         "properties": {
@@ -858,6 +1053,102 @@
         "title": "CredentialReplace",
         "type": "object"
       },
+      "DataCatalog": {
+        "additionalProperties": false,
+        "properties": {
+          "generation": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Generation"
+          },
+          "projects": {
+            "items": {
+              "$ref": "#/components/schemas/ProjectChoice"
+            },
+            "title": "Projects",
+            "type": "array"
+          },
+          "provenance": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provenance"
+          },
+          "published_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published At"
+          },
+          "tables": {
+            "items": {
+              "$ref": "#/components/schemas/CatalogTable"
+            },
+            "title": "Tables",
+            "type": "array"
+          }
+        },
+        "required": [
+          "generation",
+          "published_at",
+          "provenance",
+          "tables",
+          "projects"
+        ],
+        "title": "DataCatalog",
+        "type": "object"
+      },
+      "DataFreshness": {
+        "additionalProperties": false,
+        "properties": {
+          "gaps": {
+            "items": {
+              "$ref": "#/components/schemas/GapRecord"
+            },
+            "title": "Gaps",
+            "type": "array"
+          },
+          "provenance": {
+            "title": "Provenance",
+            "type": "string"
+          },
+          "scope": {
+            "title": "Scope",
+            "type": "string"
+          },
+          "streams": {
+            "items": {
+              "$ref": "#/components/schemas/StreamFreshness"
+            },
+            "title": "Streams",
+            "type": "array"
+          }
+        },
+        "required": [
+          "provenance",
+          "scope",
+          "streams",
+          "gaps"
+        ],
+        "title": "DataFreshness",
+        "type": "object"
+      },
       "DemoState": {
         "additionalProperties": false,
         "properties": {
@@ -1053,6 +1344,45 @@
           "name"
         ],
         "title": "FirstProject",
+        "type": "object"
+      },
+      "GapRecord": {
+        "additionalProperties": false,
+        "properties": {
+          "detected_at": {
+            "title": "Detected At",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "source_date": {
+            "title": "Source Date",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "stream": {
+            "title": "Stream",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "stream",
+          "source_date",
+          "status",
+          "reason",
+          "detected_at"
+        ],
+        "title": "GapRecord",
         "type": "object"
       },
       "GuideStepInfo": {
@@ -1446,6 +1776,70 @@
         "title": "ProjectUpdate",
         "type": "object"
       },
+      "QueryRows": {
+        "additionalProperties": false,
+        "properties": {
+          "columns": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Columns",
+            "type": "array"
+          },
+          "provenance": {
+            "title": "Provenance",
+            "type": "string"
+          },
+          "row_count": {
+            "title": "Row Count",
+            "type": "integer"
+          },
+          "rows": {
+            "items": {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "scope": {
+            "title": "Scope",
+            "type": "string"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "provenance",
+          "scope",
+          "columns",
+          "rows",
+          "row_count",
+          "truncated"
+        ],
+        "title": "QueryRows",
+        "type": "object"
+      },
       "SessionInfo": {
         "additionalProperties": false,
         "properties": {
@@ -1687,6 +2081,168 @@
         "title": "SourceConnect",
         "type": "object"
       },
+      "SqlRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "max_rows": {
+            "default": 200,
+            "maximum": 1000.0,
+            "minimum": 1.0,
+            "title": "Max Rows",
+            "type": "integer"
+          },
+          "project": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Project",
+            "type": "string"
+          },
+          "sql": {
+            "maxLength": 100000,
+            "minLength": 1,
+            "title": "Sql",
+            "type": "string"
+          },
+          "timeout": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 120.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timeout"
+          }
+        },
+        "required": [
+          "project",
+          "sql"
+        ],
+        "title": "SqlRequest",
+        "type": "object"
+      },
+      "StreamFreshness": {
+        "additionalProperties": false,
+        "properties": {
+          "covered_through": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Covered Through"
+          },
+          "jobs": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Jobs",
+            "type": "object"
+          },
+          "last_complete_pull": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Complete Pull"
+          },
+          "last_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error"
+          },
+          "last_pull": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Pull"
+          },
+          "last_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Status"
+          },
+          "next_due": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Due"
+          },
+          "open_gaps": {
+            "title": "Open Gaps",
+            "type": "integer"
+          },
+          "permanent_gaps": {
+            "title": "Permanent Gaps",
+            "type": "integer"
+          },
+          "pulls": {
+            "title": "Pulls",
+            "type": "integer"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "stream": {
+            "title": "Stream",
+            "type": "string"
+          },
+          "truncated_pulls": {
+            "title": "Truncated Pulls",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "source",
+          "stream",
+          "pulls",
+          "last_pull",
+          "last_complete_pull",
+          "last_status",
+          "covered_through",
+          "truncated_pulls",
+          "next_due",
+          "jobs",
+          "last_error",
+          "open_gaps",
+          "permanent_gaps"
+        ],
+        "title": "StreamFreshness",
+        "type": "object"
+      },
       "StreamInfo": {
         "additionalProperties": false,
         "properties": {
@@ -1808,6 +2364,113 @@
           "version"
         ],
         "title": "SystemInfo",
+        "type": "object"
+      },
+      "TableDetail": {
+        "additionalProperties": false,
+        "properties": {
+          "columns": {
+            "items": {
+              "$ref": "#/components/schemas/ColumnInfo"
+            },
+            "title": "Columns",
+            "type": "array"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "grain": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Grain"
+          },
+          "join_recipes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Join Recipes",
+            "type": "array"
+          },
+          "keys": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Keys",
+            "type": "array"
+          },
+          "last_pull": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Pull"
+          },
+          "pitfalls": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Pitfalls",
+            "type": "array"
+          },
+          "provenance": {
+            "title": "Provenance",
+            "type": "string"
+          },
+          "restatement_window": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Restatement Window"
+          },
+          "sources": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "table": {
+            "title": "Table",
+            "type": "string"
+          }
+        },
+        "required": [
+          "provenance",
+          "table",
+          "description",
+          "grain",
+          "keys",
+          "sources",
+          "join_recipes",
+          "pitfalls",
+          "restatement_window",
+          "last_pull",
+          "columns"
+        ],
+        "title": "TableDetail",
         "type": "object"
       },
       "TotpCode": {
@@ -2710,6 +3373,235 @@
         "tags": [
           "panel",
           "sources"
+        ]
+      }
+    },
+    "/api/data/catalog": {
+      "get": {
+        "description": "The tables of the published generation with their description, sources and freshness.",
+        "operationId": "getDataCatalog",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataCatalog"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Catalog",
+        "tags": [
+          "panel",
+          "data"
+        ]
+      }
+    },
+    "/api/data/freshness": {
+      "get": {
+        "description": "Per stream: last pulls, coverage, schedule, jobs and gaps; and the ``meta.gaps`` records.",
+        "operationId": "getDataFreshness",
+        "parameters": [
+          {
+            "description": "A project ID or 'portfolio'.",
+            "in": "query",
+            "name": "project",
+            "required": false,
+            "schema": {
+              "default": "portfolio",
+              "description": "A project ID or 'portfolio'.",
+              "maxLength": 64,
+              "minLength": 1,
+              "title": "Project",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataFreshness"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Freshness",
+        "tags": [
+          "panel",
+          "data"
+        ]
+      }
+    },
+    "/api/data/sql": {
+      "post": {
+        "description": "Run one read-only query in a project (or the portfolio) through the same sandbox as MCP.",
+        "operationId": "runDataSql",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SqlRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueryRows"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Run Sql",
+        "tags": [
+          "panel",
+          "data"
+        ]
+      }
+    },
+    "/api/data/tables/{table}": {
+      "get": {
+        "description": "The column dictionary and catalog documentation of one table.",
+        "operationId": "getDataTable",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "table",
+            "required": true,
+            "schema": {
+              "title": "Table",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TableDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Table Detail",
+        "tags": [
+          "panel",
+          "data"
+        ]
+      }
+    },
+    "/api/data/tables/{table}/preview": {
+      "get": {
+        "description": "The first rows of a table in a project (or the portfolio), through the sandbox.",
+        "operationId": "previewDataTable",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "table",
+            "required": true,
+            "schema": {
+              "title": "Table",
+              "type": "string"
+            }
+          },
+          {
+            "description": "A project ID or 'portfolio'.",
+            "in": "query",
+            "name": "project",
+            "required": false,
+            "schema": {
+              "default": "portfolio",
+              "description": "A project ID or 'portfolio'.",
+              "maxLength": 64,
+              "minLength": 1,
+              "title": "Project",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 1000,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueryRows"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Table Preview",
+        "tags": [
+          "panel",
+          "data"
         ]
       }
     },

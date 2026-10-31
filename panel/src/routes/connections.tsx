@@ -6,6 +6,7 @@ import type { ReactNode } from "react";
 import { useAuthStatus } from "@/api/queries";
 import { ConnectionPage } from "@/connections/connection-page";
 import { ConnectionsList } from "@/connections/connections-list";
+import { DataPage } from "@/data/data-page";
 import { UnassignedPage } from "@/unassigned/unassigned-page";
 
 function SignedIn({ children }: { children: ReactNode }) {
@@ -36,6 +37,14 @@ export function UnassignedRoute() {
   return (
     <SignedIn>
       <UnassignedPage />
+    </SignedIn>
+  );
+}
+
+export function DataRoute() {
+  return (
+    <SignedIn>
+      <DataPage />
     </SignedIn>
   );
 }

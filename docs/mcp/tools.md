@@ -1,6 +1,6 @@
 # MCP tools
 
-> Last updated: 2026-10-31 — P3.10 · Source: blueprint §11.5 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P2.08 · Source: blueprint §11.5 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 All data tools (except `catalog_*`) take a mandatory `project` field; its value is a project ID or (if permitted) `"portfolio"`. All tools have an `inputSchema` and an `outputSchema`. Structured content (`structuredContent`) and the text form of the same JSON are returned together. Annotations reflect actual behavior. ChatGPT treats a tool without `readOnlyHint` as a write; this hint is mandatory on read tools. Every result carries `provenance` first and `untrusted` second: the columns or fields that hold source or repo text (S-08, [untrusted data](server.md#untrusted-data)).
 
@@ -33,7 +33,7 @@ All data tools (except `catalog_*`) take a mandatory `project` field; its value 
 
 ## Read tools as built (P3.07)
 
-`mia.mcp.read_tools` registers the first ten read tools of the table (`mia_overview` to `entity_history`) on the server in `mia.app.create_app`; the logic is `mia.mcp.reader.ReadService`.
+`mia.mcp.read_tools` registers the first ten read tools of the table (`mia_overview` to `entity_history`) on the server in `mia.app.create_app`; the logic is `mia.mcp.reader.ReadService`. The panel's Data page (P2.08) uses the same service: `ReadService.query` is `sql_query` without the token budget and paging, and `ReadService.gaps` lists the `meta.gaps` records of a scope.
 
 - **Contract:** every tool has `inputSchema`, `outputSchema` (pydantic models) and the annotations `readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`, `openWorldHint: false`. The token needs the `read` scope. `project_overview`, `sql_query`, `sql_page`, `sync_status` and `entity_history` require `project` (a project ID or `"portfolio"`, which only a token for all projects may use); `catalog_describe` takes an optional `project` for sample rows. `mia_overview`, `projects_list`, `project_resolve` and `catalog_list` show only the projects, connections and sources the token may read.
 - **Provenance first (U-03):** the JSON tools return `structuredContent` and the same JSON as text, `provenance` first (what was read and when). `sql_query`, `sql_page` and `entity_history` return a result page (`mia.mcp.budget`): text = provenance line + CSV page, `structuredContent` = the page's structured form.

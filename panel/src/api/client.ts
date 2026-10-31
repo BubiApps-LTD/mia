@@ -60,6 +60,11 @@ export type ConnectionTestResult = components["schemas"]["ConnectionTestResult"]
 export type DiscoveredPartInfo = components["schemas"]["DiscoveredPartInfo"];
 export type UnassignedList = components["schemas"]["UnassignedList"];
 export type UnassignedItem = components["schemas"]["UnassignedItem"];
+export type DataCatalog = components["schemas"]["DataCatalog"];
+export type CatalogTable = components["schemas"]["CatalogTable"];
+export type TableDetail = components["schemas"]["TableDetail"];
+export type QueryRows = components["schemas"]["QueryRows"];
+export type DataFreshness = components["schemas"]["DataFreshness"];
 
 let currentCsrfToken: string | null = null;
 

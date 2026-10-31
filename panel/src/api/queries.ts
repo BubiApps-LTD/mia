@@ -6,10 +6,14 @@ import {
   type AuthStatus,
   type ConnectionDetail,
   type ConnectionSummary,
+  type DataCatalog,
+  type DataFreshness,
   type ProjectDetail,
   type ProjectInfo,
   type SetupState,
   type SourceCard,
+  type TableDetail,
+  type QueryRows,
   type UnassignedList,
   setCsrfToken,
 } from "@/api/client";
@@ -21,6 +25,7 @@ export const PROJECTS_QUERY_KEY = ["projects"] as const;
 export const CONNECTIONS_QUERY_KEY = ["connections"] as const;
 export const SOURCES_QUERY_KEY = ["sources"] as const;
 export const UNASSIGNED_QUERY_KEY = ["unassigned"] as const;
+export const DATA_QUERY_KEY = ["data"] as const;
 
 export function connectionQueryKey(connectionId: string) {
   return ["connections", connectionId] as const;
@@ -146,6 +151,70 @@ export function useUnassigned() {
       const { data, error } = await client.GET("/api/unassigned");
       if (data === undefined)
         throw new Error(errorMessage(error, "The unassigned list is not available."));
+      return data;
+    },
+  });
+}
+
+/** The catalog of the published generation and the projects the Data page can scope to. */
+export function useDataCatalog() {
+  const client = useApi();
+  return useQuery({
+    queryKey: [...DATA_QUERY_KEY, "catalog"] as const,
+    queryFn: async (): Promise<DataCatalog> => {
+      const { data, error } = await client.GET("/api/data/catalog");
+      if (data === undefined) throw new Error(errorMessage(error, "The catalog is not available."));
+      return data;
+    },
+  });
+}
+
+/** One table's column dictionary and catalog documentation. */
+export function useDataTable(table: string | null) {
+  const client = useApi();
+  return useQuery({
+    queryKey: [...DATA_QUERY_KEY, "table", table] as const,
+    enabled: table !== null,
+    retry: false,
+    queryFn: async (): Promise<TableDetail> => {
+      const { data, error } = await client.GET("/api/data/tables/{table}", {
+        params: { path: { table: table ?? "" } },
+      });
+      if (data === undefined) throw new Error(errorMessage(error, "The table is not available."));
+      return data;
+    },
+  });
+}
+
+/** The first rows of a table in a project or the portfolio, read through the sandbox. */
+export function useTablePreview(table: string | null, project: string) {
+  const client = useApi();
+  return useQuery({
+    queryKey: [...DATA_QUERY_KEY, "preview", table, project] as const,
+    enabled: table !== null,
+    retry: false,
+    queryFn: async (): Promise<QueryRows> => {
+      const { data, error } = await client.GET("/api/data/tables/{table}/preview", {
+        params: { path: { table: table ?? "" }, query: { project } },
+      });
+      if (data === undefined) throw new Error(errorMessage(error, "The preview is not available."));
+      return data;
+    },
+  });
+}
+
+/** Per stream freshness, schedule, jobs and gaps, and the meta.gaps records of a scope. */
+export function useDataFreshness(project: string) {
+  const client = useApi();
+  return useQuery({
+    queryKey: [...DATA_QUERY_KEY, "freshness", project] as const,
+    retry: false,
+    queryFn: async (): Promise<DataFreshness> => {
+      const { data, error } = await client.GET("/api/data/freshness", {
+        params: { query: { project } },
+      });
+      if (data === undefined)
+        throw new Error(errorMessage(error, "The freshness is not available."));
       return data;
     },
   });

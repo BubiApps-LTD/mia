@@ -325,6 +325,106 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/data/catalog": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Catalog
+         * @description The tables of the published generation with their description, sources and freshness.
+         */
+        get: operations["getDataCatalog"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/data/freshness": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Freshness
+         * @description Per stream: last pulls, coverage, schedule, jobs and gaps; and the ``meta.gaps`` records.
+         */
+        get: operations["getDataFreshness"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/data/sql": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run Sql
+         * @description Run one read-only query in a project (or the portfolio) through the same sandbox as MCP.
+         */
+        post: operations["runDataSql"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/data/tables/{table}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Table Detail
+         * @description The column dictionary and catalog documentation of one table.
+         */
+        get: operations["getDataTable"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/data/tables/{table}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Table Preview
+         * @description The first rows of a table in a project (or the portfolio), through the sandbox.
+         */
+        get: operations["previewDataTable"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects": {
         parameters: {
             query?: never;
@@ -824,6 +924,48 @@ export interface components {
             /** Reason */
             reason: string;
         };
+        /** CatalogTable */
+        CatalogTable: {
+            /** Description */
+            description: string;
+            /** Grain */
+            grain: string | null;
+            /** In Generation */
+            in_generation: boolean;
+            /** Last Pull */
+            last_pull: string | null;
+            /** Layer */
+            layer: string;
+            /** Restatement Window */
+            restatement_window: string | null;
+            /** Sources */
+            sources: string[];
+            /** Table */
+            table: string;
+        };
+        /** ColumnInfo */
+        ColumnInfo: {
+            /** Additivity */
+            additivity: string | null;
+            /** Description */
+            description: string | null;
+            /** Example */
+            example: string | null;
+            /** Mcp Exposure */
+            mcp_exposure: string | null;
+            /** Name */
+            name: string;
+            /** Pii Class */
+            pii_class: string | null;
+            /** Source Field */
+            source_field: string | null;
+            /** Type */
+            type: string | null;
+            /** Unit */
+            unit: string | null;
+            /** Vendor Computed */
+            vendor_computed: boolean | null;
+        };
         /** ConnectionBindingInfo */
         ConnectionBindingInfo: {
             /**
@@ -960,6 +1102,30 @@ export interface components {
                 [key: string]: string;
             };
         };
+        /** DataCatalog */
+        DataCatalog: {
+            /** Generation */
+            generation: number | null;
+            /** Projects */
+            projects: components["schemas"]["ProjectChoice"][];
+            /** Provenance */
+            provenance: string | null;
+            /** Published At */
+            published_at: string | null;
+            /** Tables */
+            tables: components["schemas"]["CatalogTable"][];
+        };
+        /** DataFreshness */
+        DataFreshness: {
+            /** Gaps */
+            gaps: components["schemas"]["GapRecord"][];
+            /** Provenance */
+            provenance: string;
+            /** Scope */
+            scope: string;
+            /** Streams */
+            streams: components["schemas"]["StreamFreshness"][];
+        };
         /** DemoState */
         DemoState: {
             /** Error */
@@ -1012,6 +1178,21 @@ export interface components {
             aliases?: string[];
             /** Name */
             name: string;
+        };
+        /** GapRecord */
+        GapRecord: {
+            /** Detected At */
+            detected_at: string;
+            /** Reason */
+            reason: string;
+            /** Source */
+            source: string;
+            /** Source Date */
+            source_date: string;
+            /** Status */
+            status: string;
+            /** Stream */
+            stream: string;
         };
         /** GuideStepInfo */
         GuideStepInfo: {
@@ -1125,6 +1306,21 @@ export interface components {
             /** Reporting Currency Hint */
             reporting_currency_hint?: string | null;
         };
+        /** QueryRows */
+        QueryRows: {
+            /** Columns */
+            columns: string[];
+            /** Provenance */
+            provenance: string;
+            /** Row Count */
+            row_count: number;
+            /** Rows */
+            rows: (string | number | boolean | null)[][];
+            /** Scope */
+            scope: string;
+            /** Truncated */
+            truncated: boolean;
+        };
         /** SessionInfo */
         SessionInfo: {
             /** Created At */
@@ -1196,6 +1392,51 @@ export interface components {
                 [key: string]: string;
             };
         };
+        /** SqlRequest */
+        SqlRequest: {
+            /**
+             * Max Rows
+             * @default 200
+             */
+            max_rows: number;
+            /** Project */
+            project: string;
+            /** Sql */
+            sql: string;
+            /** Timeout */
+            timeout?: number | null;
+        };
+        /** StreamFreshness */
+        StreamFreshness: {
+            /** Covered Through */
+            covered_through: string | null;
+            /** Jobs */
+            jobs: {
+                [key: string]: number;
+            };
+            /** Last Complete Pull */
+            last_complete_pull: string | null;
+            /** Last Error */
+            last_error: string | null;
+            /** Last Pull */
+            last_pull: string | null;
+            /** Last Status */
+            last_status: string | null;
+            /** Next Due */
+            next_due: string | null;
+            /** Open Gaps */
+            open_gaps: number;
+            /** Permanent Gaps */
+            permanent_gaps: number;
+            /** Pulls */
+            pulls: number;
+            /** Source */
+            source: string;
+            /** Stream */
+            stream: string;
+            /** Truncated Pulls */
+            truncated_pulls: number;
+        };
         /** StreamInfo */
         StreamInfo: {
             backfill: components["schemas"]["BackfillInfo"];
@@ -1237,6 +1478,31 @@ export interface components {
             name: string;
             /** Version */
             version: string;
+        };
+        /** TableDetail */
+        TableDetail: {
+            /** Columns */
+            columns: components["schemas"]["ColumnInfo"][];
+            /** Description */
+            description: string | null;
+            /** Grain */
+            grain: string | null;
+            /** Join Recipes */
+            join_recipes: string[];
+            /** Keys */
+            keys: string[];
+            /** Last Pull */
+            last_pull: string | null;
+            /** Pitfalls */
+            pitfalls: string[];
+            /** Provenance */
+            provenance: string;
+            /** Restatement Window */
+            restatement_window: string | null;
+            /** Sources */
+            sources: string[];
+            /** Table */
+            table: string;
         };
         /** TotpCode */
         TotpCode: {
@@ -1778,6 +2044,157 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ConnectionTestResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getDataCatalog: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataCatalog"];
+                };
+            };
+        };
+    };
+    getDataFreshness: {
+        parameters: {
+            query?: {
+                /** @description A project ID or 'portfolio'. */
+                project?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataFreshness"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    runDataSql: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SqlRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QueryRows"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getDataTable: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                table: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TableDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    previewDataTable: {
+        parameters: {
+            query?: {
+                /** @description A project ID or 'portfolio'. */
+                project?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                table: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QueryRows"];
                 };
             };
             /** @description Validation Error */

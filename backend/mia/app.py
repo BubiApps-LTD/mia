@@ -123,6 +123,8 @@ def create_app(
     app.state.mcp_server = mcp_server
     # P2.07: the panel's fixed warehouse reads (Unassigned) go through the same query worker (T-01).
     app.state.query_worker = worker
+    # P2.08: the Data page reads through the MCP read service: the same compiler and sandbox (S-02, U-09).
+    app.state.read_service = reader
     # U-08: a rejected request body is described, never echoed (a credential sent in a wrong shape).
     app.add_exception_handler(RequestValidationError, validation_error)
 

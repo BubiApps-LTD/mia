@@ -782,6 +782,51 @@ class ReadService:
         except ValueError as exc:
             raise ReadError(str(exc)) from exc
 
+    def query(
+        self,
+        caller: Caller,
+        project: str,
+        sql: str,
+        *,
+        max_rows: int = DEFAULT_MAX_ROWS,
+        timeout: float | None = None,
+    ) -> QueryResult:
+        """``sql_query`` without the token budget and paging: the whole (row-capped) result with its
+        provenance, through the same compiler and sandbox (the panel's SQL console and preview, P2.08)."""
+        snapshot = self._snapshot()
+        scope = self._scope(caller, project, snapshot)
+        if isinstance(max_rows, bool) or not isinstance(max_rows, int) or not 1 <= max_rows <= MAX_ROWS:
+            raise ReadError(f"max_rows must be between 1 and {MAX_ROWS}")
+        text = bind_params(sql, None)
+        meta = self._require_meta()
+        return self._query(scope, text, meta, snapshot, caller, max_rows=max_rows, timeout=timeout)
+
+    def gaps(self, caller: Caller, project: str) -> list[dict[str, Any]]:
+        """The ``meta.gaps`` records (``state.sqlite`` ``gaps``) of the sources a scope may see, by date."""
+        snapshot = self._snapshot()
+        scope = self._scope(caller, project, snapshot)
+        sources = self._scope_sources(caller, snapshot, scope)
+        connection_ids = None if scope.portfolio else self._project_sources(snapshot, {str(scope.project)})[1]
+        out = []
+        with self._engine().connect() as conn:
+            for r in conn.execute(select(gaps).order_by(gaps.c.source_date, gaps.c.source_id)).all():
+                visible = (sources is None and connection_ids is None) or r.source_id in (
+                    (sources or set()) | (connection_ids or set())
+                )
+                if not visible:
+                    continue
+                out.append(
+                    {
+                        "source": r.source_id,
+                        "stream": r.stream,
+                        "source_date": r.source_date,
+                        "status": r.status,
+                        "reason": escape(str(r.reason)),
+                        "detected_at": r.detected_at,
+                    }
+                )
+        return out
+
     def sql_page(self, caller: Caller, project: str, query_id: str, *, budget: int | None = None) -> Page:
         scope = self._scope(caller, project)
         try:

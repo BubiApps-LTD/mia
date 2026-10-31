@@ -7,7 +7,12 @@ import {
   createRouter,
 } from "@tanstack/react-router";
 
-import { ConnectionRoute, ConnectionsRoute, UnassignedRoute } from "@/routes/connections";
+import {
+  ConnectionRoute,
+  ConnectionsRoute,
+  DataRoute,
+  UnassignedRoute,
+} from "@/routes/connections";
 import { HomePage } from "@/routes/home";
 import { LoginPage } from "@/routes/login";
 import { NotFoundPage } from "@/routes/not-found";
@@ -68,6 +73,12 @@ const unassignedRoute = createRoute({
   component: UnassignedRoute,
 });
 
+const dataRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/data",
+  component: DataRoute,
+});
+
 const routeTree = rootRoute.addChildren([
   homeRoute,
   setupRoute,
@@ -76,6 +87,7 @@ const routeTree = rootRoute.addChildren([
   connectionsRoute,
   connectionRoute,
   unassignedRoute,
+  dataRoute,
 ]);
 
 interface CreateAppRouterOptions {

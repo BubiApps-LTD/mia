@@ -1,6 +1,6 @@
 # Panel
 
-> Last updated: 2026-10-31 — P2.07 · Source: blueprint §14.1, §14.2, §14.3 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P2.08 · Source: blueprint §14.1, §14.2, §14.3 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Principles
 
@@ -10,7 +10,7 @@
 
 ## Panel API and client
 
-- **Endpoints** live in `backend/mia/panel_api/` under `/api` (P2.01: `GET /api/system` → product name and version; P2.02: `/api/auth/*`, see [Authentication](#authentication); P2.03: `/api/setup/*`; P2.04: `/api/projects/*`, see [Projects](#projects); P2.05: `/api/connections/*`, see [Connections](#connections); P2.06: `/api/sources/*` and the connection test and discovery, see [Source cards](#source-cards); P2.07: `/api/unassigned/*`, see [Unassigned](#unassigned)). A rejected request body is a 422 that names the field and the problem but never echoes the input (U-08). Unknown `/api/*` paths are JSON 404s, never the SPA.
+- **Endpoints** live in `backend/mia/panel_api/` under `/api` (P2.01: `GET /api/system` → product name and version; P2.02: `/api/auth/*`, see [Authentication](#authentication); P2.03: `/api/setup/*`; P2.04: `/api/projects/*`, see [Projects](#projects); P2.05: `/api/connections/*`, see [Connections](#connections); P2.06: `/api/sources/*` and the connection test and discovery, see [Source cards](#source-cards); P2.07: `/api/unassigned/*`, see [Unassigned](#unassigned); P2.08: `/api/data/*`, see [Data](#data)). A rejected request body is a 422 that names the field and the problem but never echoes the input (U-08). Unknown `/api/*` paths are JSON 404s, never the SPA.
 - **No runtime API docs:** the app serves no `/openapi.json`, `/docs` or `/redoc`. The OpenAPI 3.1 document of the panel routes is written into the repo as `panel/openapi.json` (`cd backend && uv run python -m mia.panel_api.openapi ../panel/openapi.json`; `--check` fails on drift).
 - **Generated client:** `openapi-typescript` turns `openapi.json` into `panel/src/api/schema.d.ts` (`pnpm api:generate`); `src/api/client.ts` wraps it with `openapi-fetch` (same origin, `credentials: "same-origin"`). Two tests keep the chain in step: the backend test compares `openapi.json` with the code, the panel test compares `schema.d.ts` with `openapi.json`.
 - **SPA serving:** with `MIA_PANEL_DIR` (the image sets `/app/panel`) or `create_app(panel_dir=...)`, a GET of an existing build file returns it (`assets/*` cached as immutable, everything else `no-cache`), a client route (last segment without a dot) returns `index.html`, and a missing file is 404. `/api*`, `/mcp/*` and `/healthz` are never shadowed, `/mcp` stays exact (ADR-0027) and paths cannot leave the build folder. A configured folder without `index.html` stops startup.
@@ -116,6 +116,22 @@ P2.07, J-03; code in `backend/mia/panel_api/unassigned.py`, `ProjectStore.assign
 - **Reading the warehouse:** fixed SQL through the query worker on the published generation (T-01); no user text reaches it. Campaigns come from `core.ad_campaigns`; store apps and ad units from every `core` table with `source`, `account_id`, `project_id` and `store_app_ref` / `ad_unit_id` (today `core.store_installs_daily`; ad units appear with the ad revenue models), at most 5,000 rows per list (`truncated`).
 - **When it applies:** the binding is stored at once; the next warehouse run moves the part and its whole history to the project (`project_id` is derived in `core`, never written to raw data). Until then the row says "Assigned to …". Campaign names are source text and shown as plain text (S-08).
 - Automatic campaign → app assignment and unsupported promotion types arrive with `link.campaign_app` (P7.01); they land here when no project matches.
+
+## Data
+
+P2.08; code in `backend/mia/panel_api/data.py` and `panel/src/data/`; every route behind `require_session`. The Projects page links to `/data`. A scope selector (portfolio, or one project) applies to the preview, freshness and console.
+
+| Endpoint | Behaviour |
+|---|---|
+| `GET /api/data/catalog` | The tables of the published generation (`catalog_list`): layer, description, grain, sources, last pull, restatement window, `in_generation`; with the projects to scope to. `generation` is `null` before the first warehouse run |
+| `GET /api/data/tables/{table}` | Column dictionary (type, description, unit, `vendor_computed`, `pii_class`, `mcp_exposure`), keys, joins, caveats and freshness (`catalog_describe`); 404 unknown table |
+| `GET /api/data/tables/{table}/preview?project=&limit=` | The first rows (50 by default, at most 1,000) of a table in the scope |
+| `GET /api/data/freshness?project=` | Per stream the pulls, last complete pull, coverage, next pull, jobs, last error and open/permanent gap counts (`sync_status`), and the `meta.gaps` records of the scope (`state.sqlite` `gaps`) |
+| `POST /api/data/sql` | `project`, `sql`, `max_rows` (1-1,000, default 200), `timeout` (at most 120 s): one read-only query; 400 with the reason when the sandbox refuses it |
+
+- **Same sandbox as MCP:** every read goes through `mia.mcp.reader.ReadService` (`query` is `sql_query` without the token budget and paging): the pre-check, the permission-aware compiler, the exposure policy (S-10) and the query worker on the published generation opened READ_ONLY (S-02, T-01). The panel reads like a token for every project; a project scope filters exactly as it does for an agent (U-09), and every result starts with its provenance line (U-03).
+- Cells are JSON-safe (exact decimals as strings, long values cut at 1,000 characters) and render as plain text (S-08). A result longer than `max_rows` says so (`truncated`).
+- No chart, metric or computed value (U-01): the page shows what the warehouse holds.
 
 ## Information architecture
 
