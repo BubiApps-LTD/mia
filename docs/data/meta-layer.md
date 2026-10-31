@@ -1,6 +1,6 @@
 # `meta` layer
 
-> Last updated: 2026-10-31 — P1.15 · Source: blueprint §8.8 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P5.01 · Source: blueprint §8.8 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 | Table | Contents |
 |---|---|
@@ -14,4 +14,4 @@
 | `meta.caveats` | Known limits per source (in natural language, in English): thresholding, latency, restatement |
 | `meta.coverage` | Source × app × date range: which data exists for which day (plain counts; not a business metric) |
 | `meta.capabilities` | Source × platform × question type: `user_level_join`, `aggregate_only`, `campaign_cohort_ad_revenue`, `ios_user_level_attribution`… → `available` / `restricted` / `observed` / `vendor_modeled` / `unavailable`, effective date, evidence link. Filled automatically from the user's connections and plan detection. |
-| `meta.ga4_report_defs` | GA4 report definitions in standard mode (the default set + the ones the agent creates on demand) |
+| `meta.ga4_report_defs` | GA4 report definitions in standard mode (the default set + the ones the agent creates on demand). Since P5.01 the five defaults of the GA4 connector, written on every build: id, title, origin `default`, stream, dimensions, metrics, cohort flag, definition JSON |

@@ -1,0 +1,116 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# C-06 Firebase / GA4 standard mode (docs/connectors/ga4.md, ADR-0008): Data API runReport with the five
+# default report definitions (meta.ga4_report_defs), property quota tracking and GA4's thresholding,
+# sampling and (other) flags on every row. No SDK; the BigQuery bridge (C-07) is the deep mode.
+id: ga4
+display_name: Firebase / GA4
+category: analytics
+connection_level: account
+api_version: v1beta
+auth:
+  type: service_account
+  credential_schema:
+    type: object
+    required: [service_account_json]
+    properties:
+      service_account_json:
+        type: string
+        title: Service account JSON key
+        description: >-
+          The whole content of the service account's JSON key file (type service_account), as Google Cloud
+          downloaded it.
+        format: textarea
+        writeOnly: true
+  guides:
+    - https://developers.google.com/analytics/devguides/reporting/data/v1/quickstart-client-libraries
+    - https://support.google.com/analytics/answer/9305788
+  notice: >-
+    Add the service account's e-mail to each GA4 property (the Firebase project's Analytics property) with
+    the Viewer role. MIA asks for the analytics.readonly scope only and keeps a reserve of every GA4 quota
+    for your own use.
+  steps:
+    - text: In Google Cloud create a service account and a JSON key, and enable the Google Analytics Data API and the Google Analytics Admin API.
+      url: https://console.cloud.google.com/iam-admin/serviceaccounts
+    - text: In Google Analytics open Admin → Property access management of each property and add the service account's e-mail as a Viewer.
+      url: https://analytics.google.com/analytics/web/#/admin
+    - text: Paste the whole JSON key file here; MIA lists the properties it can read.
+egress_domains:
+  - oauth2.googleapis.com
+  - analyticsdata.googleapis.com
+  - analyticsadmin.googleapis.com
+rate_limit:
+  # 10 concurrent requests per property; the token budgets are tracked from returnPropertyQuota
+  requests_per_second: 2
+  retry_after_headers: [Retry-After]
+  max_inline_wait_seconds: 60
+streams:
+  - name: events_daily
+    cursor: date_window
+    max_window_days: 31
+    backfill_depth_days: 2190
+    restatement_days: 14
+    replacement:
+      mode: replace_scope
+      scope: [account, source_date]
+    schedule:
+      every: 12h
+      publication_lag_days: 1
+    retention_window_days: null
+    caveats: >-
+      Day × event name × platform × app version: eventCount and activeUsers per GA4 day. Values are GA4's own aggregates (vendor_computed), never recomputed; user counts are not additive across days, rows or reports. Days are the property's time zone. GA4 processes data for 24-48 hours, some arrives up to 7 days late and key event attribution changes for 12 days, so the restatement window is read again on every pull and the newest pull replaces a property day in full. Every row carries GA4's flags (V-05): thresholded (subjectToThresholding), sampled with the sample sizes, other_row_loss (dataLossFromOtherRow) and other_row (a dimension value of (other)).
+  - name: geo_daily
+    cursor: date_window
+    max_window_days: 31
+    backfill_depth_days: 2190
+    restatement_days: 14
+    replacement:
+      mode: replace_scope
+      scope: [account, source_date]
+    schedule:
+      every: 12h
+      publication_lag_days: 1
+    retention_window_days: null
+    caveats: >-
+      Day × country (countryId, ISO code) × platform: activeUsers, newUsers, totalRevenue and totalAdRevenue (the property's currency). Values are GA4's own aggregates (vendor_computed), never recomputed; user counts are not additive across days, rows or reports. Days are the property's time zone. GA4 processes data for 24-48 hours, some arrives up to 7 days late and key event attribution changes for 12 days, so the restatement window is read again on every pull and the newest pull replaces a property day in full. Every row carries GA4's flags (V-05): thresholded (subjectToThresholding), sampled with the sample sizes, other_row_loss (dataLossFromOtherRow) and other_row (a dimension value of (other)).
+  - name: acquisition_daily
+    cursor: date_window
+    max_window_days: 31
+    backfill_depth_days: 2190
+    restatement_days: 14
+    replacement:
+      mode: replace_scope
+      scope: [account, source_date]
+    schedule:
+      every: 12h
+      publication_lag_days: 1
+    retention_window_days: null
+    caveats: >-
+      Day × firstUserSource / firstUserMedium / firstUserCampaignName × platform: newUsers and activeUsers. Values are GA4's own aggregates (vendor_computed), never recomputed; user counts are not additive across days, rows or reports. Days are the property's time zone. GA4 processes data for 24-48 hours, some arrives up to 7 days late and key event attribution changes for 12 days, so the restatement window is read again on every pull and the newest pull replaces a property day in full. Every row carries GA4's flags (V-05): thresholded (subjectToThresholding), sampled with the sample sizes, other_row_loss (dataLossFromOtherRow) and other_row (a dimension value of (other)).
+  - name: google_ads_daily
+    cursor: date_window
+    max_window_days: 31
+    backfill_depth_days: 2190
+    restatement_days: 14
+    replacement:
+      mode: replace_scope
+      scope: [account, source_date]
+    schedule:
+      every: 12h
+      publication_lag_days: 1
+    retention_window_days: null
+    caveats: >-
+      Day × firstUserGoogleAdsCampaignName × country: newUsers. Values are GA4's own aggregates (vendor_computed), never recomputed; user counts are not additive across days, rows or reports. Days are the property's time zone. GA4 processes data for 24-48 hours, some arrives up to 7 days late and key event attribution changes for 12 days, so the restatement window is read again on every pull and the newest pull replaces a property day in full. Every row carries GA4's flags (V-05): thresholded (subjectToThresholding), sampled with the sample sizes, other_row_loss (dataLossFromOtherRow) and other_row (a dimension value of (other)).
+  - name: cohort_daily
+    cursor: date_window
+    max_window_days: 7
+    backfill_depth_days: 2190
+    restatement_days: 44
+    replacement:
+      mode: replace_scope
+      scope: [account, source_date]
+    schedule:
+      every: 12h
+      publication_lag_days: 1
+    retention_window_days: null
+    caveats: >-
+      Daily firstSessionDate cohorts × cohortNthDay (0..30) × firstUserCampaignName: cohortActiveUsers. source_date is the cohort's first-session day; a cohort keeps changing for 30 days, so the last 44 days (30 + the 14-day restatement window) are read again. Values are GA4's own aggregates (vendor_computed), never recomputed; user counts are not additive across days, rows or reports. Days are the property's time zone. GA4 processes data for 24-48 hours, some arrives up to 7 days late and key event attribution changes for 12 days, so the restatement window is read again on every pull and the newest pull replaces a property day in full. Every row carries GA4's flags (V-05): thresholded (subjectToThresholding), sampled with the sample sizes, other_row_loss (dataLossFromOtherRow) and other_row (a dimension value of (other)).

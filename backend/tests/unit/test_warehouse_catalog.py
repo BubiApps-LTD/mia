@@ -228,7 +228,8 @@ def test_publish_writes_meta_datasets_and_columns(tmp_path: Path) -> None:
     assert rows(
         conn,
         "SELECT dataset, layer, keys, sources, join_recipes, pitfalls, restatement_window,"
-        " catalog_file FROM meta.datasets WHERE dataset NOT IN ('meta.pulls', 'meta.retention_log')"
+        " catalog_file FROM meta.datasets"
+        " WHERE dataset NOT IN ('meta.pulls', 'meta.retention_log', 'meta.ga4_report_defs')"
         " ORDER BY dataset",
     ) == [
         (
@@ -347,6 +348,7 @@ def test_rebuild_flows_lake_to_core_to_catalog(tmp_path: Path) -> None:
             ("core.days",),
             ("meta.columns",),
             ("meta.datasets",),
+            ("meta.ga4_report_defs",),
             ("meta.pulls",),
             ("meta.retention_log",),
         ]

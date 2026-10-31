@@ -15,6 +15,7 @@ from mia.connectors.app_store_connect import AppStoreConnectConnector
 from mia.connectors.apple_ads import AppleAdsConnector
 from mia.connectors.base.recorder import RecordableConnector
 from mia.connectors.ecb_fx import EcbFxConnector
+from mia.connectors.ga4 import Ga4Connector
 from mia.connectors.google_ads import GoogleAdsConnector
 from mia.connectors.google_play import GooglePlayConnector
 from mia.connectors.meta_ads import MetaAdsConnector
@@ -30,6 +31,7 @@ CONNECTORS: Sequence[ConnectorFactory] = (
     GoogleAdsConnector,
     MetaAdsConnector,
     AppleAdsConnector,
+    Ga4Connector,
 )
 
 

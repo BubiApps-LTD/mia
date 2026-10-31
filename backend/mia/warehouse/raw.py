@@ -52,6 +52,7 @@ from mia.warehouse.catalog import Catalog, publish_catalog
 from mia.warehouse.graph import ModelGraph
 from mia.warehouse.lakemeta import publish_lake_meta
 from mia.warehouse.projects import publish_projects
+from mia.warehouse.reportdefs import publish_report_defs
 
 _PARQUET_LITERAL: Final = re.compile(r"'((?:[^']|'')*\.parquet)'")
 
@@ -257,6 +258,7 @@ def rebuild_warehouse(
         with duckdb.connect(str(tmp)) as conn:
             views = attach_lake(conn, lake, declared)
             publish_lake_meta(conn, lake)
+            publish_report_defs(conn)
             if projects is not None:
                 publish_projects(conn, projects)
             report = WarehouseBuilder(graph).build(conn)

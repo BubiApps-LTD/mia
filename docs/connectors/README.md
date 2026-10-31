@@ -1,6 +1,6 @@
 # Source catalog
 
-> Last updated: 2026-10-31 — P4.12 · Source: blueprint §10, §10.1, §10.2 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P5.01 · Source: blueprint §10, §10.1, §10.2 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 The information in this section was verified against official documentation on 2026-10-30 (references [§29](../reference/bibliography.md)). The "(SP-xx)" mark indicates a point that could not be verified and will be closed by a spike. Each connector's `connector.yaml` file is generated from this section; changes require an ADR.
 
@@ -13,7 +13,7 @@ The information in this section was verified against official documentation on 2
 | C-03 | Superwall | Paywall + revenue | Org API key (`data:read`) | Query API (ClickHouse SQL): events, transactions, subscription status | As much as the provider retains (SP-14) | 48 hours | — | P6 |
 | C-04 | [App Store Connect](app-store-connect.md) | Store | ES256 API key | Sales & Trends, Analytics Reports, Finance, reviews; Sales & Trends, Finance, reviews and apps since P4.05; Analytics Reports (engagement, downloads) since P4.06 | Daily sales 365 days; Analytics ~35 days (SP-06) | Analytics: the newest `processingDate` applies | — | P4 |
 | C-05 | [Google Play](google-play.md) | Store | Service account | GCS report bucket, Reporting API (vitals), voided purchases, reviews; all four since P4.07 | Everything in the bucket | The month file changes entirely | — | P4 |
-| C-06 | Firebase / GA4 (standard mode) | Analytics | Service account / OAuth | runReport (report definitions), runFunnelReport (alpha), cohort | Aggregate reports can also be older than 14 months; funnels are limited by the retention period | 14 days | — | P5 |
+| C-06 | [Firebase / GA4 (standard mode)](ga4.md) | Analytics | Service account / OAuth | runReport (report definitions), runFunnelReport (alpha), cohort; the five default reports with quota tracking since P5.01 | Aggregate reports can also be older than 14 months; funnels are limited by the retention period | 14 days | — | P5 |
 | C-07 | Firebase / BigQuery bridge (deep mode) | Analytics | Service account | `events_YYYYMMDD` → Parquet | Whatever is in BigQuery | D-1…D-3 | — | P5 |
 | C-08 | [Google Ads](google-ads.md) | Ads | OAuth (the user's Cloud project) | GAQL: campaign, ad group, asset, country, conversion action, SKAN; read since P4.08; `change_event` history, attribution lookback, deep reconciliation, `live_get` since P4.09 | Daily 37 months | 30 days | ✓ | P4 |
 | C-09 | [Meta Ads](meta-ads.md) | Ads | System user token | Insights (async): account, campaign, set, ad × country × action; entities; insights since P4.10, entities, activities and `live_get` since P4.11 | 37 months | 28 days | ✓ | P4 |

@@ -96,3 +96,17 @@ apis:
     checked: 2026-10-31
     shutdown: null
     source: https://developer.apple.com/documentation/apple_ads
+  - connector: ga4
+    api: Google Analytics Data API (runReport; runFunnelReport stays v1alpha and is not used yet)
+    version: v1beta
+    owner: maintainer
+    checked: 2026-10-31
+    shutdown: null
+    source: https://developers.google.com/analytics/devguides/reporting/data/v1/changelog
+  - connector: ga4
+    api: Google Analytics Admin API (account summaries, the property list)
+    version: v1beta
+    owner: maintainer
+    checked: 2026-10-31
+    shutdown: null
+    source: https://developers.google.com/analytics/devguides/config/admin/v1/changelog

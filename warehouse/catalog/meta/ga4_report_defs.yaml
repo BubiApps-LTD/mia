@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+table: meta.ga4_report_defs
+description: >-
+  The GA4 report definitions MIA pulls (C-06): one row per definition with its dimensions, metrics and the
+  Data API request it makes. core.ga4_report_rows refers to it by report_def_id. Written on every
+  warehouse build.
+grain: one row per GA4 report definition
+keys: [report_def_id]
+sources: [connectors/ga4]
+join_recipes:
+  - "core.ga4_report_rows.report_def_id = meta.ga4_report_defs.report_def_id"
+pitfalls:
+  - The definitions are kept low-dimensional so GA4 thresholds and folds fewer rows into (other); a report with more dimensions is a different definition, not a breakdown of these.
+columns:
+  - {name: report_def_id, type: VARCHAR, description: "Id of the definition, e.g. events_daily or cohort_daily."}
+  - {name: title, type: VARCHAR, description: "What the report holds in words."}
+  - {name: origin, type: VARCHAR, description: "default: one of the five reports MIA schedules for every property."}
+  - {name: stream, type: VARCHAR, description: "The lake stream the report is pulled into, <source>/<stream>."}
+  - {name: dimensions, type: "VARCHAR[]", description: "GA4 dimension names the report asks, in request order."}
+  - {name: metrics, type: "VARCHAR[]", description: "GA4 metric names the report asks, in request order."}
+  - {name: cohort, type: BOOLEAN, description: "True for a cohort report (daily firstSessionDate cohorts over 30 days)."}
+  - {name: definition_json, type: VARCHAR, description: "The definition as JSON: dimensions, metrics and, for a cohort report, the cohort spec."}

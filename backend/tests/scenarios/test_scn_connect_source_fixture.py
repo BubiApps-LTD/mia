@@ -65,6 +65,12 @@ project) and ``core.asa_search_term_popularity`` (account scope) with the bound 
 another project. An access token Apple stops accepting is traded anew, a restatement replaces its account
 days in full, ``live_get`` reads a bound ad group, and the rows replayed from the committed fixture equal the
 golden rows.
+
+C-06 GA4 (P5.01): the card lists the properties a read-only service account sees and reads one report; the
+five default reports are pulled and the build publishes ``core.ga4_report_rows`` (GA4's thresholding,
+sampling and ``(other)`` flags on every row, V-05) with the bound property's project, invisible from another
+project, and ``meta.ga4_report_defs``. A restatement replaces its property days in full, an unchanged
+re-pull writes no file, and the quota reserve stops the next request before it is sent.
 """
 
 import json
@@ -72,6 +78,7 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 import duckdb
+import pytest
 
 from mia.connectors.base import make_client
 from mia.connectors.base.recorder import ReplayTransport, load_fixture
@@ -1783,3 +1790,147 @@ async def test_scn_connect_source_fixture_apple_ads(data_dir: Path) -> None:
     assert [[r["source_date"].isoformat(), r["campaign_id"], str(r["spend"])] for r in rows] == [
         [g["source_date"], g["campaign_id"], g["spend"]] for g in golden
     ]
+
+
+# --- C-06 Firebase / GA4 reports (P5.01) --------------------------------------------------------------------
+
+GA4_WINDOW = (date(2026, 1, 5), date(2026, 1, 7))
+GA4_NOW = datetime(2026, 1, 10, 18, 30, tzinfo=UTC)
+GA4_SQL = (
+    "SELECT report_def_id, CAST(source_date AS VARCHAR), cohort_nth_day, dimensions, metric, "
+    "CAST(value AS VARCHAR), currency, thresholded, sampled, other_row_loss, other_row, source_tz, "
+    "project_id FROM core.ga4_report_rows "
+    "ORDER BY report_def_id, source_date, cohort_nth_day, dimensions, metric"
+)
+
+
+def ga4_snapshot(property_id: str) -> ProjectSnapshot:
+    return ProjectSnapshot(
+        projects=RC_SNAPSHOT.projects,
+        connections=(Connection("conn-ga4", "ga4", "account", None, "GA4", "active", None),),
+        bindings=(Binding("prj-weather", "conn-ga4", "ga4", "ga4_property", property_id, "auto"),),
+    )
+
+
+async def test_scn_connect_source_fixture_ga4(data_dir: Path) -> None:
+    """C-06 GA4 (P5.01): card and discovery with a read-only service account, the five default reports →
+    core.ga4_report_rows with GA4's flags (V-05), meta.ga4_report_defs, project scope, restatement
+    replacement and quota protection."""
+    from mia.connectors.base import RateLimited
+    from mia.connectors.ga4 import Ga4Connector
+    from mia.connectors.ga4.fake import DOCS_PROPERTY, FakeGa4Api, docs_credential, docs_key, docs_sample
+    from mia.connectors.ga4.reports import EVENTS_DAILY, GEO_DAILY
+
+    key = docs_key()
+    properties = docs_sample()
+    api = FakeGa4Api(properties=properties, public_key=key.public_key())
+    connector = Ga4Connector(docs_credential(key), transport=api, now=lambda: GA4_NOW)
+    assert (await connector.test_connection(docs_credential(key))).message.startswith(
+        "2 GA4 property(ies) visible; reports of MagicWeather - GA4 are readable."
+    )
+    parts = await connector.discover(docs_credential(key))
+    assert (parts[0].selector_type, parts[0].selector_value) == ("ga4_property", DOCS_PROPERTY)
+
+    writer = LakeWriter(data_dir / "lake", clock=Clock())
+    client = make_client(connector.egress_domains, api)
+    records = await connector.pull_reports_to_lake(client, writer, DOCS_PROPERTY, *GA4_WINDOW)
+    assert [r.status for r in records] == ["written"] * 5
+
+    target = data_dir / "mia.duckdb"
+    snapshot = ga4_snapshot(DOCS_PROPERTY)
+    models, catalog = load_models(models_dir()), load_catalog(catalog_dir())
+    rebuild_warehouse(data_dir / "lake", target, models, catalog, snapshot)
+    tz, w = "Europe/Istanbul", "prj-weather"
+    with duckdb.connect(str(target), read_only=True) as conn:
+        rows = conn.execute(GA4_SQL).fetchall()
+        assert len(rows) == 10 + 12 + 6 + 2 + 4
+        assert [r for r in rows if r[0] in ("cohort_daily", "google_ads_daily")] == [
+            ("cohort_daily", "2026-01-05", 0, '{"firstUserCampaignName":"(organic)"}', "cohortActiveUsers",
+             "10.000000000", None, False, True, False, False, tz, w),
+            ("cohort_daily", "2026-01-05", 0, '{"firstUserCampaignName":"Winter Push"}', "cohortActiveUsers",
+             "4.000000000", None, False, True, False, False, tz, w),
+            ("cohort_daily", "2026-01-05", 1, '{"firstUserCampaignName":"Winter Push"}', "cohortActiveUsers",
+             "2.000000000", None, False, True, False, False, tz, w),
+            ("cohort_daily", "2026-01-06", 0, '{"firstUserCampaignName":"Winter Push"}', "cohortActiveUsers",
+             "6.000000000", None, False, True, False, False, tz, w),
+            ("google_ads_daily", "2026-01-05", None,
+             '{"countryId":"TR","firstUserGoogleAdsCampaignName":"Winter Push"}', "newUsers", "4.000000000",
+             None, True, False, False, False, tz, w),
+            ("google_ads_daily", "2026-01-06", None,
+             '{"countryId":"TR","firstUserGoogleAdsCampaignName":"Winter Push"}', "newUsers", "6.000000000",
+             None, True, False, False, False, tz, w),
+        ]  # fmt: skip
+        assert [r[5:7] for r in rows if r[0] == "geo_daily" and r[4] == "totalRevenue"] == [
+            ("129.990000000", "TRY"),
+            ("0.000000000", "TRY"),
+            ("64.990000000", "TRY"),
+        ]
+        assert [r[3] for r in rows if r[0] == "events_daily" and r[10]] == [
+            '{"appVersion":"3.2.1","eventName":"(other)","platform":"Android"}'
+        ] * 2
+        assert conn.execute(
+            "SELECT report_def_id, stream, dimensions, metrics, cohort FROM meta.ga4_report_defs "
+            "ORDER BY report_def_id"
+        ).fetchall()[1] == (
+            "cohort_daily",
+            "ga4/cohort_daily",
+            ["cohort", "cohortNthDay", "firstUserCampaignName"],
+            ["cohortActiveUsers"],
+            True,
+        )
+        assert conn.execute(
+            "SELECT count(*) FROM meta.columns WHERE dataset = 'core.ga4_report_rows'"
+        ).fetchall() == [(20,)]
+
+        # project scope (U-09): the other project sees none of the property's rows
+        catalog_rows = conn.execute(
+            "SELECT dataset, column_name, pii_class, mcp_exposure FROM meta.columns"
+        ).fetchall()
+        columns = conn.execute(
+            "SELECT table_schema || '.' || table_name, list(column_name ORDER BY ordinal_position) "
+            "FROM information_schema.columns WHERE table_schema IN ('core', 'link', 'raw', 'meta') "
+            "GROUP BY ALL"
+        ).fetchall()
+        relations = Relations.from_columns(dict(columns), Exposure.from_catalog(catalog_rows))
+        policy = Policy(hash_key="k" * 32)
+        count = "SELECT count(*) FROM core.ga4_report_rows"
+        mine = compile_query(count, Scope("prj-weather"), relations, policy)
+        other = compile_query(count, Scope("prj-other"), relations, policy)
+        assert conn.execute(mine.sql).fetchall() == [(34,)]
+        assert conn.execute(other.sql).fetchall() == [(0,)]
+
+    # GA4 restates inside its 14 days: 01-06 lost its row and 01-05 changed; the property days of the window
+    # are replaced in full (V-02), an unchanged re-pull writes no file (V-08)
+    [prop] = [p for p in properties if p.property_id == DOCS_PROPERTY]
+    lake_files = sorted((data_dir / "lake").rglob("*.parquet"))
+    [same] = await connector.pull_report_to_lake(client, writer, DOCS_PROPERTY, EVENTS_DAILY, *GA4_WINDOW)
+    assert same.status == "unchanged"
+    assert sorted((data_dir / "lake").rglob("*.parquet")) == lake_files
+    prop.rows = [
+        {**r, "metrics": {**r["metrics"], "totalRevenue": "99.5"}}
+        if r["dims"].get("date") == "20260105"
+        else r
+        for r in prop.rows
+        if not (r["dims"].get("date") == "20260106" and "countryId" in r["dims"] and "platform" in r["dims"])
+    ]
+    await connector.pull_report_to_lake(
+        client, writer, DOCS_PROPERTY, GEO_DAILY, date(2026, 1, 5), date(2026, 1, 6)
+    )
+    rebuild_warehouse(data_dir / "lake", target, models, catalog, snapshot)
+    with duckdb.connect(str(target), read_only=True) as conn:
+        assert [
+            (r[1], r[3], r[5]) for r in conn.execute(GA4_SQL).fetchall()
+            if r[0] == "geo_daily" and r[4] == "totalRevenue"
+        ] == [
+            ("2026-01-05", '{"countryId":"TR","platform":"Android"}', "99.500000000"),
+            ("2026-01-05", '{"countryId":"US","platform":"iOS"}', "99.500000000"),
+        ]  # fmt: skip
+
+    # quota protection: once the hourly tokens are at the reserve, no further request is sent
+    prop.remaining["tokensPerHour"] = 4_000
+    sent = len(api.queries)
+    await connector.pull_report_to_lake(client, writer, DOCS_PROPERTY, EVENTS_DAILY, *GA4_WINDOW)
+    with pytest.raises(RateLimited) as refused:
+        await connector.pull_report_to_lake(client, writer, DOCS_PROPERTY, EVENTS_DAILY, *GA4_WINDOW)
+    assert refused.value.retry_after == timedelta(minutes=30)
+    assert len(api.queries) == sent + 1
