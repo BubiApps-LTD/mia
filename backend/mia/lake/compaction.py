@@ -9,7 +9,8 @@ columns (``pull_id``, ``pulled_at``, ``source_revision``…), so the ``raw`` vie
 the same before and after. The merged file is a new object listed by a compaction record, committed before
 the replaced files stop being live. The replaced files stay on disk: an existing warehouse and every
 published generation read them through ``raw`` views with explicit paths. ``release_replaced`` deletes
-them once no reader names them any more (``mia.warehouse.raw.lake_files_in_use``); ``sweep`` never does.
+them once no reader names them any more (``mia.warehouse.raw.lake_files_in_use``); the daily maintenance
+job (``mia.lake.maintenance``), ``mia compact`` and ``mia rebuild-warehouse`` call it. ``sweep`` never does.
 Raw rows are never rewritten in place (V-01). Truncated pulls are never merged: they are never published.
 
 A month is closed when its last day plus the stream's restatement window (``close_after_days``, default
@@ -28,6 +29,7 @@ an ``unchanged`` baseline again.
 **Retention** (V-01 exception): ``apply_retention`` deletes the live files of whole months older than the
 setting (deep mode Firebase events: ``retention.deep_mode_months``, default 25) after committing a
 retention record that names the setting, months, files and counts, never content (``meta.retention_log``).
+Files of those months that a compaction replaced earlier go with the next ``release_replaced``.
 
 Only the writer process runs these (T-01).
 """

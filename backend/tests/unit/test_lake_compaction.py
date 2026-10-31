@@ -510,3 +510,71 @@ def test_lake_maintenance_runs_daily_from_the_scheduler(tmp_path: Path) -> None:
         asyncio.run(run())
     finally:
         engine.dispose()
+
+
+def test_scheduled_maintenance_releases_replaced_files_no_reader_uses(data_dir: Path) -> None:
+    lake = data_dir / "lake"
+    engine = open_state(state_path(data_dir))
+    try:
+        writer = LakeWriter(lake, clock=Clock(datetime(2025, 2, 2, tzinfo=UTC)))
+        pull(writer, date(2025, 1, 1), ("a", 1))
+        pull(writer, date(2025, 1, 2), ("a", 2))
+        first = parquet_files(lake)
+        expected = raw_rows(lake)
+        assert cli.main(["rebuild-warehouse", "--data-dir", str(data_dir)]) == 0  # a reader of ``first``
+
+        report = run_maintenance(lake, engine, clock=Clock(TODAY))
+
+        assert report.compaction is not None
+        assert len(report.compaction.compacted) == 1
+        assert report.released == ()  # the warehouse still reads the replaced files
+        assert not report.release_blocked
+        assert all((lake / f).exists() for f in first)
+
+        (data_dir / "mia.duckdb").unlink()  # no reader is left
+        report = run_maintenance(lake, engine, clock=Clock(TODAY))
+        assert sorted(p.relative_to(lake).as_posix() for p in report.released) == first
+        assert raw_rows(lake) == expected
+
+        # a later pull for the compacted month: the next compaction replaces the first compaction file too
+        compacted = parquet_files(lake)
+        pull(writer, date(2025, 1, 3), ("a", 3))
+        later = [f for f in parquet_files(lake) if f not in compacted]
+        report = run_maintenance(lake, engine, clock=Clock(TODAY))
+        assert sorted(p.relative_to(lake).as_posix() for p in report.released) == sorted(compacted + later)
+        assert len(parquet_files(lake)) == 1  # obsolete snapshots never accumulate
+
+        # a reader that cannot be checked blocks every deletion
+        pull(writer, date(2025, 1, 4), ("a", 4))
+        report = run_maintenance(lake, engine, clock=Clock(TODAY), in_use=lambda: None)
+        assert report.release_blocked
+        assert report.released == ()
+        assert len(parquet_files(lake)) == 3
+        report = run_maintenance(lake, engine, clock=Clock(TODAY))
+        assert len(report.released) == 2
+        assert len(parquet_files(lake)) == 1
+        assert LakeWriter(lake).sweep() == []
+    finally:
+        engine.dispose()
+
+
+def test_retention_leaves_no_replaced_original_of_an_expired_month(data_dir: Path) -> None:
+    lake = data_dir / "lake"
+    engine = open_state(state_path(data_dir))
+    try:
+        ((source, stream),) = sorted(DEEP_MODE_STREAMS)
+        writer = LakeWriter(lake, clock=Clock(datetime(2024, 2, 2, tzinfo=UTC)))
+        pull(writer, date(2024, 1, 1), ("secret-payload-key", 1), source=source, stream=stream)
+        pull(writer, date(2024, 1, 2), ("secret-payload-key", 2), source=source, stream=stream)
+        originals = parquet_files(lake)
+        Compactor(lake, clock=Clock(datetime(2024, 3, 1, tzinfo=UTC))).compact()  # originals now replaced
+        assert all((lake / f).exists() for f in originals)
+
+        report = run_maintenance(lake, engine, clock=Clock(TODAY))
+
+        (record,) = report.retention
+        assert record.months == ("2024-01",)
+        assert parquet_files(lake) == []  # neither the compaction file nor the originals it replaced
+        assert sorted(p.relative_to(lake).as_posix() for p in report.released) == originals
+    finally:
+        engine.dispose()
