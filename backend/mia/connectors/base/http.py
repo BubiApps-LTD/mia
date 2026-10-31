@@ -205,7 +205,7 @@ class HttpClient:
                 raise EgressRefused(str(exc)) from exc
             except TransportFailure as exc:
                 tries[Outcome.TRANSIENT] += 1
-                await self._back_off(tries[Outcome.TRANSIENT], f"transport failure ({exc})")
+                await self._back_off(tries[Outcome.TRANSIENT], f"transport failure ({exc})", None)
                 continue
             response = Response(
                 status=raw.status, body=raw.body, headers=dict(getattr(raw, "headers", None) or {})
@@ -216,10 +216,10 @@ class HttpClient:
             text = f"HTTP {response.status} from {host}"
             outcome = classify(response.status)
             if outcome is None:
-                raise self._permanent(response.status, text)
+                raise self._permanent(response, text)
             tries[outcome] += 1
             if outcome is Outcome.TRANSIENT:
-                await self._back_off(tries[outcome], text)
+                await self._back_off(tries[outcome], text, response)
                 continue
             wait = requested_wait(response.headers, self._policy.retry_after_headers)
             self.bucket.pause(wait if wait is not None else self._policy.max_inline_wait)
@@ -231,10 +231,12 @@ class HttpClient:
                 raise RateLimited(text, retry_after=wait)
             # the paused bucket makes the next acquire wait the requested time
 
-    async def _back_off(self, tries: int, text: str) -> None:
+    async def _back_off(self, tries: int, text: str, last: Response | None) -> None:
         rule = RETRY_TABLE[Outcome.TRANSIENT]
         if tries >= rule.attempts:
-            raise TransientError(text)
+            if last is None:
+                raise TransientError(text)
+            raise TransientError(text, body=last.body, headers=last.headers)
         await self._sleep(backoff_delay(rule, tries).total_seconds())
 
     def _record_quota(self, headers: Mapping[str, str]) -> None:
@@ -244,12 +246,12 @@ class HttpClient:
                 self.quota[name] = lowered[name.lower()]
 
     @staticmethod
-    def _permanent(status: int, text: str) -> ConnectorError:
-        if status == 401:
+    def _permanent(response: Response, text: str) -> ConnectorError:
+        if response.status == 401:
             return AuthError(text)
-        if status == 403:
+        if response.status == 403:
             return PermissionMissing(text)
-        return RequestRejected(text, status)
+        return RequestRejected(text, response.status, body=response.body, headers=response.headers)
 
 
 # --- network transport ---------------------------------------------------------------------------

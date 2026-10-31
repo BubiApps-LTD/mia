@@ -16,6 +16,7 @@ from mia.connectors.base.recorder import RecordableConnector
 from mia.connectors.ecb_fx import EcbFxConnector
 from mia.connectors.google_ads import GoogleAdsConnector
 from mia.connectors.google_play import GooglePlayConnector
+from mia.connectors.meta_ads import MetaAdsConnector
 from mia.connectors.revenuecat import RevenueCatConnector
 
 ConnectorFactory = Callable[[], RecordableConnector]
@@ -26,6 +27,7 @@ CONNECTORS: Sequence[ConnectorFactory] = (
     AppStoreConnectConnector,
     GooglePlayConnector,
     GoogleAdsConnector,
+    MetaAdsConnector,
 )
 
 

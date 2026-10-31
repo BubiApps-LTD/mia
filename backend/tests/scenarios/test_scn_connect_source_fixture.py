@@ -43,6 +43,13 @@ snapshots and day streams are pulled through ``searchStream`` and the build publ
 (with the campaigns optimizing for each action) and ``core.google_asset_perf_daily`` with the bound projects,
 invisible from another project. A newer pull replaces its account days in full; the campaign-country rows
 replayed from the committed fixture equal the golden rows.
+
+C-09 Meta Ads insights (P4.10): the card test reads the token's permissions, the ad account and its
+campaigns; each stream is one asynchronous Insights report (started, polled, read page by page) and the build
+publishes the Meta rows of ``core.ad_perf_campaign_country_daily`` (Meta's install claim, "unknown" country
+NULL) and ``core.ad_conversions_daily`` (one product per attribution window and the account's setting) with
+the bound projects, invisible from another project. A restatement inside the 28 days replaces the account
+days in full; the rows replayed from the committed fixture equal the golden rows.
 """
 
 import json
@@ -1249,3 +1256,150 @@ async def test_scn_connect_source_fixture_google_ads_history(data_dir: Path) -> 
         "ENABLED",
         "75.500000000",
     )
+
+
+# --- C-09 Meta Ads insights (P4.10) ------------------------------------------------------------------------
+
+META_FIXTURE = FIXTURES / "connectors" / "meta_ads" / "2026-01-05_2026-01-07.json"
+META_GOLDEN = FIXTURES / "golden" / "meta_ads" / "raw_campaign_country_daily.json"
+META_WINDOW = (date(2026, 1, 5), date(2026, 1, 7))
+LA = "America/Los_Angeles"
+META_IOS, META_ANDROID, META_SKY = "120210000000000111", "120210000000000222", "120210000000000333"
+META_SNAPSHOT = ProjectSnapshot(
+    projects=RC_SNAPSHOT.projects,
+    connections=(Connection("conn-meta", "meta_ads", "account", None, "Meta Ads", "active", None),),
+    bindings=(
+        Binding("prj-weather", "conn-meta", "meta_ads", "campaign", META_IOS, "manual"),
+        Binding("prj-weather", "conn-meta", "meta_ads", "campaign", META_ANDROID, "manual"),
+        Binding("prj-other", "conn-meta", "meta_ads", "campaign", META_SKY, "manual"),
+    ),
+)
+META_PERF_SQL = (
+    "SELECT CAST(source_date AS VARCHAR), campaign_id, country, CAST(spend AS VARCHAR), currency, "
+    "impressions, clicks, installs_reported, source_tz, project_id FROM core.ad_perf_campaign_country_daily "
+    "WHERE platform = 'meta_ads' ORDER BY source_date, campaign_id, country NULLS LAST"
+)
+
+
+def meta_build(data_dir: Path) -> duckdb.DuckDBPyConnection:
+    target = data_dir / "mia.duckdb"
+    rebuild_warehouse(
+        data_dir / "lake", target, load_models(models_dir()), load_catalog(catalog_dir()), META_SNAPSHOT
+    )
+    return duckdb.connect(str(target), read_only=True)
+
+
+async def test_scn_connect_source_fixture_meta_ads(data_dir: Path) -> None:
+    """C-09 Meta Ads insights (P4.10): card, asynchronous reports, build, project scope and replacement."""
+    from mia.connectors.meta_ads import STREAMS, MetaAdsConnector
+    from mia.connectors.meta_ads.fake import DOCS_ACCOUNT, FakeMetaApi, docs_credential, docs_sample
+    from mia.connectors.meta_ads.insights import CAMPAIGN_COUNTRY_DAILY, CONVERSIONS_DAILY
+
+    async def no_wait(_: float) -> None:
+        return None
+
+    account = docs_sample()
+    api = FakeMetaApi(accounts=[account])
+    card = MetaAdsConnector(transport=api, sleep=no_wait)
+
+    # the card: the token's permissions, the ad account and its campaigns; discovery offers both
+    message = (await card.test_connection(docs_credential())).message
+    assert message.startswith(
+        f"Ad account MagicWeather Meta (act_{DOCS_ACCOUNT}, active) is readable: 3 campaign"
+    )
+    parts = await card.discover(docs_credential())
+    assert [(p.selector_type, p.selector_value) for p in parts] == [
+        ("ad_account", DOCS_ACCOUNT),
+        ("campaign", META_IOS),
+        ("campaign", META_ANDROID),
+        ("campaign", META_SKY),
+    ]
+
+    # every stream is one asynchronous report (started, polled until Job Completed, read page by page)
+    connector = MetaAdsConnector(docs_credential(), sleep=no_wait)
+    writer = LakeWriter(data_dir / "lake", clock=Clock())
+    client = make_client(connector.egress_domains, api)
+    for stream in STREAMS:
+        [record] = await connector.pull_window_to_lake(client, writer, stream, *META_WINDOW)
+        assert record.status == "written"
+    assert [s for s, *_ in api.reports] == [s.name for s in STREAMS]
+
+    with meta_build(data_dir) as conn:
+        assert conn.execute(META_PERF_SQL).fetchall() == [
+            ("2026-01-05", META_IOS, "TR", "1.500000000", "USD", 300, 0, None, LA, "prj-weather"),
+            ("2026-01-05", META_IOS, "US", "12.340000000", "USD", 1500, 40, 7, LA, "prj-weather"),
+            ("2026-01-06", META_ANDROID, "US", "20.000000000", "USD", 2100, 55, 9, LA, "prj-weather"),
+            ("2026-01-06", META_SKY, "GB", "3.100000000", "USD", 400, 12, 2, LA, "prj-other"),
+            ("2026-01-07", META_ANDROID, None, "0.010000000", "USD", 3, 0, None, LA, "prj-weather"),
+        ]  # fmt: skip
+        assert conn.execute(
+            "SELECT measurement_product, CAST(value_count AS VARCHAR), CAST(value_amount AS VARCHAR), "
+            "currency FROM core.ad_conversions_daily WHERE platform = 'meta_ads' "
+            "AND action_type = 'app_custom_event.fb_mobile_purchase' ORDER BY measurement_product"
+        ).fetchall() == [
+            ("7d_click", "2.000000000", "19.980000000", "USD"),
+            ("default", "2.000000000", "19.980000000", "USD"),
+        ]
+        assert conn.execute(
+            "SELECT list(measurement_product ORDER BY measurement_product) FROM core.ad_conversions_daily "
+            "WHERE platform = 'meta_ads' AND campaign_id = ?",
+            [META_IOS],
+        ).fetchall() == [(["1d_click", "1d_view", "28d_click", "7d_click", "default"],)]
+        assert conn.execute(
+            "SELECT count(*), CAST(sum(value_count) AS VARCHAR) FROM raw.meta_ads__skan_daily"
+        ).fetchall() == [(2, "6.000000000")]
+
+        # project scope (U-09): PocketSky's project sees only its own campaign
+        catalog = conn.execute(
+            "SELECT dataset, column_name, pii_class, mcp_exposure FROM meta.columns"
+        ).fetchall()
+        exposure = Exposure.from_catalog(catalog)
+        columns = conn.execute(
+            "SELECT table_schema || '.' || table_name, list(column_name ORDER BY ordinal_position) "
+            "FROM information_schema.columns WHERE table_schema IN ('core', 'link', 'raw', 'meta') "
+            "GROUP BY ALL"
+        ).fetchall()
+        relations = Relations.from_columns(dict(columns), exposure)
+        policy = Policy(hash_key="k" * 32)
+        for table, other_rows in (
+            ("core.ad_perf_campaign_country_daily", 1),
+            ("core.ad_conversions_daily", 2),
+            ("raw.meta_ads__skan_daily", 0),
+        ):
+            other = compile_query(f"SELECT count(*) FROM {table}", Scope("prj-other"), relations, policy)  # noqa: S608
+            mine = compile_query(f"SELECT count(*) FROM {table}", Scope("prj-weather"), relations, policy)  # noqa: S608
+            assert conn.execute(other.sql).fetchall() == [(other_rows,)]
+            assert conn.execute(mine.sql).fetchall()[0][0] > other_rows
+
+    # Meta restates inside its 28 days: the next pull of 01-07 has no row left and 01-06 changed; the
+    # account days are replaced in full (V-02); the unchanged conversions window writes no file (V-08)
+    account.rows[CAMPAIGN_COUNTRY_DAILY.name] = [
+        {**r, "spend": "21.00"} if r["date_start"] == "2026-01-06" and r["campaign_id"] == META_ANDROID else r
+        for r in account.rows[CAMPAIGN_COUNTRY_DAILY.name]
+        if r["date_start"] != "2026-01-07"
+    ]
+    lake_files = sorted((data_dir / "lake").rglob("*.parquet"))
+    [same] = await connector.pull_window_to_lake(client, writer, CONVERSIONS_DAILY, *META_WINDOW)
+    assert same.status == "unchanged"
+    assert sorted((data_dir / "lake").rglob("*.parquet")) == lake_files
+    await connector.pull_window_to_lake(
+        client, writer, CAMPAIGN_COUNTRY_DAILY, date(2026, 1, 6), date(2026, 1, 7)
+    )
+    with meta_build(data_dir) as conn:
+        assert [(r[0], r[1], r[3]) for r in conn.execute(META_PERF_SQL).fetchall()] == [
+            ("2026-01-05", META_IOS, "1.500000000"),
+            ("2026-01-05", META_IOS, "12.340000000"),
+            ("2026-01-06", META_ANDROID, "21.000000000"),
+            ("2026-01-06", META_SKY, "3.100000000"),
+        ]
+
+    # the campaign-country rows replayed from the committed fixture equal the golden rows
+    replayed = MetaAdsConnector(docs_credential(), sleep=no_wait)
+    replay = ReplayTransport(load_fixture(META_FIXTURE))
+    rows = await replayed.read(
+        make_client(replayed.egress_domains, replay), CAMPAIGN_COUNTRY_DAILY, *META_WINDOW
+    )
+    golden = json.loads(META_GOLDEN.read_text(encoding="utf-8"))
+    assert [[r["source_date"].isoformat(), r["campaign_id"], str(r["spend"])] for r in rows] == [
+        [g["source_date"], g["campaign_id"], g["spend"]] for g in golden
+    ]

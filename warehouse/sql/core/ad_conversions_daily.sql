@@ -6,6 +6,9 @@
 -- conversions in different ways and overlap; they are never added to each other. Google Ads (C-08) reports
 -- per conversion action (action_type = the conversion action id) with its Conversions and All conversions
 -- columns as two products; its counts may be fractional, so value_count is a decimal for every network.
+-- Meta Ads (C-09) reports per action type with one product per attribution window (1d_click, 7d_click,
+-- 28d_click, 1d_ev, 1d_view) and default (the ad account's own setting); value_count is NULL where Meta
+-- reports only a value.
 WITH reported AS (
     SELECT
         source, account_id, campaign_id, source_date, source_tz, measurement_product, action_type,
@@ -14,7 +17,7 @@ WITH reported AS (
     UNION ALL BY NAME
     SELECT
         source, account_id, campaign_id, source_date, source_tz, measurement_product, action_type,
-        value_count, source_revision, pulled_at, pull_id
+        value_count, value_amount, currency, source_revision, pulled_at, pull_id
     FROM raw.meta_ads__conversions_daily
 ),
 pulls AS (

@@ -163,12 +163,14 @@ def test_routes_need_a_session_and_csrf(data_dir: Path) -> None:
         assert c.post("/api/connections/c/discover").status_code == 401
         assert c.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
         # the shipped card sources in wizard order: RevenueCat since P4.03, App Store Connect since P4.05,
-        # Google Play since P4.07, Google Ads since P4.08 (ECB FX needs no credential, so it has no card)
+        # Google Play since P4.07, Google Ads since P4.08, Meta Ads since P4.10 (ECB FX needs no credential,
+        # so it has no card)
         assert [card["source"] for card in c.get("/api/sources").json()] == [
             "revenuecat",
             "app_store_connect",
             "google_play",
             "google_ads",
+            "meta_ads",
         ]
         assert c.post("/api/connections/c/test").status_code == 403
         assert c.post("/api/connections/c/discover").status_code == 403

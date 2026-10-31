@@ -82,3 +82,10 @@ apis:
     checked: 2026-10-31
     shutdown: null
     source: https://developers.google.com/google-ads/api/docs/sunset-dates
+  - connector: meta_ads
+    api: Meta Graph/Marketing API (Insights)
+    version: v26.0
+    owner: maintainer
+    checked: 2026-10-31
+    shutdown: null
+    source: https://developers.facebook.com/docs/graph-api/changelog/versions

@@ -24,6 +24,23 @@ def split_window(start: date, end: date, max_days: int) -> list[tuple[date, date
     return chunks
 
 
+def backfill_windows(start: date, end: date, max_days: int) -> list[tuple[date, date]]:
+    """Inclusive chunks of at most ``max_days`` covering ``[start, end]``, **newest first** and aligned to
+    ``end``: the first chunk is the newest ``max_days`` days (a new user sees the last month first, then
+    history fills in backward; blueprint §9.2 step 6)."""
+    if max_days < 1:
+        raise ValueError("max_days must be at least 1")
+    if end < start:
+        raise ValueError(f"window end {end} is before its start {start}")
+    chunks: list[tuple[date, date]] = []
+    cur = end
+    while cur >= start:
+        first = max(cur - timedelta(days=max_days - 1), start)
+        chunks.append((first, cur))
+        cur = first - timedelta(days=1)
+    return chunks
+
+
 def pull_window(
     last_successful_end: date | None,
     *,

@@ -1,0 +1,258 @@
+{
+ "connector": "meta_ads",
+ "exchanges": [
+  {
+   "request": {
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "[REDACTED]"
+    },
+    "method": "GET",
+    "url": "https://graph.facebook.com/v26.0/act_123456789012345?fields=name,currency,timezone_name,account_status"
+   },
+   "response": {
+    "headers": {
+     "Content-Type": "application/json; charset=UTF-8",
+     "X-Ad-Account-Usage": "{\"acc_id_util_pct\": 3.0, \"reset_time_duration\": 0}",
+     "X-Business-Use-Case-Usage": "{\"123456789012345\": [{\"type\": \"ads_insights\", \"call_count\": 3.0, \"total_cputime\": 3.0, \"total_time\": 3.0, \"estimated_time_to_regain_access\": 0, \"ads_api_access_tier\": \"standard_access\"}]}",
+     "X-FB-Ads-Insights-Throttle": "{\"app_id_util_pct\": 3.0, \"acc_id_util_pct\": 3.0, \"ads_api_access_tier\": \"standard_access\"}"
+    },
+    "json": {
+     "account_status": 1,
+     "currency": "USD",
+     "id": "act_123456789012345",
+     "name": "MagicWeather Meta",
+     "timezone_name": "America/Los_Angeles"
+    },
+    "status": 200
+   }
+  },
+  {
+   "request": {
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "[REDACTED]"
+    },
+    "method": "POST",
+    "url": "https://graph.facebook.com/v26.0/act_123456789012345/insights?level=campaign&fields=campaign_id,date_start,date_stop,account_currency,spend,impressions,clicks,actions&time_range=%7B%22since%22:%222026-01-05%22,%22until%22:%222026-01-07%22%7D&time_increment=1&breakdowns=[%22country%22]"
+   },
+   "response": {
+    "headers": {
+     "Content-Type": "application/json; charset=UTF-8",
+     "X-Ad-Account-Usage": "{\"acc_id_util_pct\": 3.0, \"reset_time_duration\": 0}",
+     "X-Business-Use-Case-Usage": "{\"123456789012345\": [{\"type\": \"ads_insights\", \"call_count\": 3.0, \"total_cputime\": 3.0, \"total_time\": 3.0, \"estimated_time_to_regain_access\": 0, \"ads_api_access_tier\": \"standard_access\"}]}",
+     "X-FB-Ads-Insights-Throttle": "{\"app_id_util_pct\": 3.0, \"acc_id_util_pct\": 3.0, \"ads_api_access_tier\": \"standard_access\"}"
+    },
+    "json": {
+     "report_run_id": "6000000000001"
+    },
+    "status": 200
+   }
+  },
+  {
+   "request": {
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "[REDACTED]"
+    },
+    "method": "GET",
+    "url": "https://graph.facebook.com/v26.0/6000000000001?fields=async_status,async_percent_completion"
+   },
+   "response": {
+    "headers": {
+     "Content-Type": "application/json; charset=UTF-8",
+     "X-Ad-Account-Usage": "{\"acc_id_util_pct\": 3.0, \"reset_time_duration\": 0}",
+     "X-Business-Use-Case-Usage": "{\"123456789012345\": [{\"type\": \"ads_insights\", \"call_count\": 3.0, \"total_cputime\": 3.0, \"total_time\": 3.0, \"estimated_time_to_regain_access\": 0, \"ads_api_access_tier\": \"standard_access\"}]}",
+     "X-FB-Ads-Insights-Throttle": "{\"app_id_util_pct\": 3.0, \"acc_id_util_pct\": 3.0, \"ads_api_access_tier\": \"standard_access\"}"
+    },
+    "json": {
+     "async_percent_completion": 50,
+     "async_status": "Job Running",
+     "id": "6000000000001"
+    },
+    "status": 200
+   }
+  },
+  {
+   "request": {
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "[REDACTED]"
+    },
+    "method": "GET",
+    "url": "https://graph.facebook.com/v26.0/6000000000001?fields=async_status,async_percent_completion"
+   },
+   "response": {
+    "headers": {
+     "Content-Type": "application/json; charset=UTF-8",
+     "X-Ad-Account-Usage": "{\"acc_id_util_pct\": 3.0, \"reset_time_duration\": 0}",
+     "X-Business-Use-Case-Usage": "{\"123456789012345\": [{\"type\": \"ads_insights\", \"call_count\": 3.0, \"total_cputime\": 3.0, \"total_time\": 3.0, \"estimated_time_to_regain_access\": 0, \"ads_api_access_tier\": \"standard_access\"}]}",
+     "X-FB-Ads-Insights-Throttle": "{\"app_id_util_pct\": 3.0, \"acc_id_util_pct\": 3.0, \"ads_api_access_tier\": \"standard_access\"}"
+    },
+    "json": {
+     "async_percent_completion": 100,
+     "async_status": "Job Completed",
+     "id": "6000000000001"
+    },
+    "status": 200
+   }
+  },
+  {
+   "request": {
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "[REDACTED]"
+    },
+    "method": "GET",
+    "url": "https://graph.facebook.com/v26.0/6000000000001/insights?limit=500"
+   },
+   "response": {
+    "headers": {
+     "Content-Type": "application/json; charset=UTF-8",
+     "X-Ad-Account-Usage": "{\"acc_id_util_pct\": 3.0, \"reset_time_duration\": 0}",
+     "X-Business-Use-Case-Usage": "{\"123456789012345\": [{\"type\": \"ads_insights\", \"call_count\": 3.0, \"total_cputime\": 3.0, \"total_time\": 3.0, \"estimated_time_to_regain_access\": 0, \"ads_api_access_tier\": \"standard_access\"}]}",
+     "X-FB-Ads-Insights-Throttle": "{\"app_id_util_pct\": 3.0, \"acc_id_util_pct\": 3.0, \"ads_api_access_tier\": \"standard_access\"}"
+    },
+    "json": {
+     "data": [
+      {
+       "account_currency": "USD",
+       "actions": [
+        {
+         "action_type": "link_click",
+         "value": "40"
+        },
+        {
+         "action_type": "mobile_app_install",
+         "value": "7"
+        }
+       ],
+       "campaign_id": "120210000000000111",
+       "clicks": "40",
+       "country": "US",
+       "date_start": "2026-01-05",
+       "date_stop": "2026-01-05",
+       "impressions": "1500",
+       "spend": "12.34"
+      },
+      {
+       "account_currency": "USD",
+       "campaign_id": "120210000000000111",
+       "country": "TR",
+       "date_start": "2026-01-05",
+       "date_stop": "2026-01-05",
+       "impressions": "300",
+       "spend": "1.5"
+      }
+     ],
+     "paging": {
+      "cursors": {
+       "after": "2",
+       "before": "0"
+      },
+      "next": "https://graph.facebook.com/v26.0/6000000000001/insights?limit=2&after=2"
+     }
+    },
+    "status": 200
+   }
+  },
+  {
+   "request": {
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "[REDACTED]"
+    },
+    "method": "GET",
+    "url": "https://graph.facebook.com/v26.0/6000000000001/insights?limit=2&after=2"
+   },
+   "response": {
+    "headers": {
+     "Content-Type": "application/json; charset=UTF-8",
+     "X-Ad-Account-Usage": "{\"acc_id_util_pct\": 3.0, \"reset_time_duration\": 0}",
+     "X-Business-Use-Case-Usage": "{\"123456789012345\": [{\"type\": \"ads_insights\", \"call_count\": 3.0, \"total_cputime\": 3.0, \"total_time\": 3.0, \"estimated_time_to_regain_access\": 0, \"ads_api_access_tier\": \"standard_access\"}]}",
+     "X-FB-Ads-Insights-Throttle": "{\"app_id_util_pct\": 3.0, \"acc_id_util_pct\": 3.0, \"ads_api_access_tier\": \"standard_access\"}"
+    },
+    "json": {
+     "data": [
+      {
+       "account_currency": "USD",
+       "actions": [
+        {
+         "action_type": "mobile_app_install",
+         "value": "9"
+        }
+       ],
+       "campaign_id": "120210000000000222",
+       "clicks": "55",
+       "country": "US",
+       "date_start": "2026-01-06",
+       "date_stop": "2026-01-06",
+       "impressions": "2100",
+       "spend": "20.00"
+      },
+      {
+       "account_currency": "USD",
+       "actions": [
+        {
+         "action_type": "mobile_app_install",
+         "value": "2"
+        }
+       ],
+       "campaign_id": "120210000000000333",
+       "clicks": "12",
+       "country": "GB",
+       "date_start": "2026-01-06",
+       "date_stop": "2026-01-06",
+       "impressions": "400",
+       "spend": "3.1"
+      }
+     ],
+     "paging": {
+      "cursors": {
+       "after": "4",
+       "before": "2"
+      },
+      "next": "https://graph.facebook.com/v26.0/6000000000001/insights?limit=2&after=4"
+     }
+    },
+    "status": 200
+   }
+  },
+  {
+   "request": {
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "[REDACTED]"
+    },
+    "method": "GET",
+    "url": "https://graph.facebook.com/v26.0/6000000000001/insights?limit=2&after=4"
+   },
+   "response": {
+    "headers": {
+     "Content-Type": "application/json; charset=UTF-8",
+     "X-Ad-Account-Usage": "{\"acc_id_util_pct\": 3.0, \"reset_time_duration\": 0}",
+     "X-Business-Use-Case-Usage": "{\"123456789012345\": [{\"type\": \"ads_insights\", \"call_count\": 3.0, \"total_cputime\": 3.0, \"total_time\": 3.0, \"estimated_time_to_regain_access\": 0, \"ads_api_access_tier\": \"standard_access\"}]}",
+     "X-FB-Ads-Insights-Throttle": "{\"app_id_util_pct\": 3.0, \"acc_id_util_pct\": 3.0, \"ads_api_access_tier\": \"standard_access\"}"
+    },
+    "json": {
+     "data": [
+      {
+       "account_currency": "USD",
+       "campaign_id": "120210000000000222",
+       "country": "unknown",
+       "date_start": "2026-01-07",
+       "date_stop": "2026-01-07",
+       "impressions": "3",
+       "spend": "0.01"
+      }
+     ]
+    },
+    "status": 200
+   }
+  }
+ ],
+ "fixture_origin": "docs",
+ "format": "mia-connector-fixture",
+ "redacted": true,
+ "version": 1
+}

@@ -13,6 +13,7 @@ pitfalls:
   - Measurement products describe the same conversions in different ways; never add rows of different products.
   - "google_ads products are conversions (actions counted in the Conversions column) and all_conversions; a non-primary action has 0 conversions but its all_conversions."
   - google_ads conversions are reported on the conversion's click or interaction day and keep maturing for the action's lookback window (core.conversion_actions).
+  - "meta_ads products are attribution windows (1d_click, 7d_click, 28d_click, 1d_ev, 1d_view) and default (the ad account's attribution setting); they overlap, and a window Meta does not report has no row."
 restatement_window: 28 days
 columns:
   - {name: platform, description: "Connector id of the ad network, e.g. google_ads."}
@@ -20,12 +21,12 @@ columns:
   - {name: campaign_id, description: Campaign id as the network reports it.}
   - {name: source_date, description: "The day the network reports, in source_tz."}
   - {name: source_tz, description: IANA time zone of the ad account that defines source_date.}
-  - {name: measurement_product, description: "The network's measurement product, e.g. observed, modeled, skan or aem."}
-  - {name: action_type, description: "The conversion action, e.g. install; for google_ads the conversion action id (core.conversion_actions)."}
+  - {name: measurement_product, description: "The network's measurement product, e.g. observed, modeled, skan or aem; for meta_ads the attribution window (7d_click, ...) or default."}
+  - {name: action_type, description: "The conversion action, e.g. install; for google_ads the conversion action id (core.conversion_actions); for meta_ads Meta's action type, e.g. mobile_app_install."}
   - {name: action_name, description: "The conversion action's name as the network reports it (google_ads); NULL otherwise."}
   - {name: action_category, description: "The conversion action's category, e.g. DOWNLOAD or PURCHASE (google_ads); NULL otherwise."}
-  - {name: value_count, type: "DECIMAL(38,9)", additivity: "overlaps_with:measurement_product", vendor_computed: true, description: "Conversions the network attributes to the campaign under this product; fractional under data-driven attribution."}
-  - {name: value_amount, type: "DECIMAL(38,9)", additivity: "overlaps_with:measurement_product", vendor_computed: true, description: "Conversion value the network attributes under this product, in currency (google_ads conversions_value / all_conversions_value); NULL where the network reports none."}
+  - {name: value_count, type: "DECIMAL(38,9)", additivity: "overlaps_with:measurement_product", vendor_computed: true, description: "Conversions the network attributes to the campaign under this product; fractional under data-driven attribution; NULL where the network reports only a value (meta_ads)."}
+  - {name: value_amount, type: "DECIMAL(38,9)", additivity: "overlaps_with:measurement_product", vendor_computed: true, description: "Conversion value the network attributes under this product, in currency (google_ads conversions_value / all_conversions_value, meta_ads action_values); NULL where the network reports none."}
   - {name: currency, description: "ISO 4217 currency of value_amount: the ad account currency; NULL without value_amount."}
   - {name: project_id, description: "The campaign's project from link.campaign_app; NULL when unassigned."}
   - {name: source_revision, description: The source revision of the winning pull.}
