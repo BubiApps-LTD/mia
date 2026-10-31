@@ -3,7 +3,8 @@ table: core.ad_campaigns
 description: >-
   Ad campaigns of the ad networks in their newest observed state, with the app key the network reports
   for the promoted app and the project the campaign is bound to; for Google Ads and Meta Ads also the bid
-  strategy and campaign budget, for Meta the objective and the Advantage+ facts.
+  strategy and campaign budget, for Meta the objective and the Advantage+ facts, for Apple Ads the
+  campaign budgets and countries or regions.
 grain: one row per ad platform campaign, its newest snapshot
 keys: [platform, campaign_id]
 sources: [apple_ads/campaigns, google_ads/campaigns, meta_ads/campaigns, tiktok_ads/campaigns]
@@ -24,12 +25,13 @@ columns:
   - {name: status, description: "Campaign status as the network reports it, e.g. active or paused."}
   - {name: objective, source_field: objective, description: "The campaign objective (Meta), e.g. OUTCOME_APP_PROMOTION; NULL for networks without one."}
   - {name: bid_strategy, description: "The bid strategy as the network names it: Google campaign.bidding_strategy_type (e.g. TARGET_CPA), Meta bid_strategy (e.g. LOWEST_COST_WITHOUT_CAP); NULL when the network reports none on the campaign."}
-  - {name: daily_budget, type: "DECIMAL(38,9)", description: "The campaign's daily budget in currency (Google campaign budget, Meta Advantage campaign budget); NULL when the budget is elsewhere or unknown."}
-  - {name: lifetime_budget, type: "DECIMAL(38,9)", source_field: lifetime_budget, description: "The campaign's lifetime budget in currency (Meta); NULL otherwise."}
+  - {name: daily_budget, type: "DECIMAL(38,9)", description: "The campaign's daily budget in currency (Google campaign budget, Meta Advantage campaign budget, Apple Ads dailyBudgetAmount); NULL when the budget is elsewhere or unknown."}
+  - {name: lifetime_budget, type: "DECIMAL(38,9)", source_field: lifetime_budget, description: "The campaign's lifetime budget in currency (Meta lifetime_budget, Apple Ads budgetAmount); NULL otherwise."}
   - {name: currency, description: "ISO 4217 currency of the budgets (the ad account currency)."}
   - {name: budget_level, description: "Where the network keeps the budget: campaign or adset; NULL when the snapshot does not say."}
   - {name: smart_promotion_type, source_field: smart_promotion_type, description: "Meta's campaign type label, e.g. SMART_APP_PROMOTION (Advantage+ app campaign) or GUIDED_CREATION."}
   - {name: advantage_state, source_field: advantage_state_info.advantage_state, description: "Meta's Advantage+ state of the campaign, e.g. ADVANTAGE_PLUS_APP or DISABLED."}
+  - {name: countries, type: "VARCHAR[]", source_field: countriesOrRegions, description: "The countries or regions the campaign targets (Apple Ads, ISO codes, sorted); NULL for networks that keep countries elsewhere."}
   - {name: promoted_app_ref, description: "The network's own key for the promoted app; NULL when the campaign promotes no app."}
   - {name: project_id, description: "The campaign's project from link.campaign_app; NULL when unassigned."}
   - {name: pulled_at, description: When MIA pulled the snapshot (UTC).}

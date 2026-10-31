@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+table: core.asa_impression_share
+description: >-
+  Apple Ads impression share (C-10): Apple's own share range, rank and search popularity of an app per
+  search term, UTC day and country or region, as Apple computes them.
+grain: one row per Apple Ads app, search term, UTC day and country, from the winning pull of its account day
+keys: [account_id, adam_id, search_term, source_date, country_reported]
+sources: [apple_ads/impression_share, apple_ads/campaigns]
+restatement_window: >-
+  The last 2 days are read again on every daily pull; the newest pull of an account day replaces it in full.
+join_recipes:
+  - "core.asa_impression_share.adam_id = core.apps.apple_adam_id"
+  - "core.asa_impression_share.adam_id = core.ad_campaigns.promoted_app_ref AND core.ad_campaigns.platform = 'apple_ads'"
+pitfalls:
+  - Every value is Apple's own computation (vendor_computed); share_low and share_high are a range, not two measurements, and shares of different days or terms cannot be added.
+  - Days are UTC days, unlike the Apple Ads reports (the ad account's time zone).
+  - search_term is free text (untrusted data, S-08).
+columns:
+  - {name: account_id, description: "The Apple Ads ad account ID."}
+  - {name: adam_id, source_field: adamId, description: "The app's Adam ID (App Store ID)."}
+  - {name: app_name, source_field: appName, description: "The app name as Apple reports it."}
+  - {name: source_date, source_field: date, description: "The UTC day Apple reports."}
+  - {name: source_tz, description: "Always UTC."}
+  - {name: country, description: "ISO country of Apple's countryOrRegion; NULL when Apple reports none."}
+  - {name: country_reported, source_field: countryOrRegion, description: "The country or region as Apple reported it."}
+  - {name: search_term, source_field: searchTerm, description: "The search term (untrusted free text)."}
+  - {name: share_low, type: "DECIMAL(38,9)", source_field: lowImpressionShare, additivity: not_additive, vendor_computed: true, description: "Low end of Apple's impression share range (a fraction of 1)."}
+  - {name: share_high, type: "DECIMAL(38,9)", source_field: highImpressionShare, additivity: not_additive, vendor_computed: true, description: "High end of Apple's impression share range (a fraction of 1)."}
+  - {name: rank, source_field: rank, vendor_computed: true, description: "Apple's rank label, e.g. ONE, TWO or GREATER_THAN_FIVE."}
+  - {name: search_popularity, source_field: searchPopularity, additivity: not_additive, vendor_computed: true, description: "Apple's search popularity of the term, 1 (low) to 5 (high)."}
+  - {name: vendor_computed, description: "Always true: every value is Apple's own computation (D-10)."}
+  - {name: project_id, description: "The app's project (app registry or the bound Apple Ads campaigns promoting it); NULL when none or more than one."}
+  - {name: pulled_at, description: When MIA pulled the row (UTC).}
+  - {name: pull_id, description: The pull the row came from.}

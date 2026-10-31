@@ -1,0 +1,543 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+
+"""C-10 Apple Ads (docs/connectors/apple-ads.md): Apple Ads Platform API 1.0 only (D-14, ADR-0014).
+
+- **Credential:** OAuth client credentials of an API user of the ad account: client ID, team ID, key ID,
+  the ES256 private key whose public key the user uploaded, and the ad account ID. MIA signs the client
+  secret JWT and trades it for one-hour access tokens (``token.py``), renewing both before they expire; an
+  access token Apple refuses (HTTP 401) is traded anew once. Every API call carries ``X-AP-Context:
+  adAccountId=<id>``; the ad account's time zone and currency come from ``GET /v1/acls``.
+- **Reports** (``reports.py``): ``campaign_country_daily`` and ``search_terms_daily`` (daily, ad account time
+  zone, country or region, at most 90 days per request), ``impression_share`` (UTC days, 30 per request) and
+  ``search_term_popularity`` (weekly, per country the account's campaigns target); every window is one pull
+  that replaces its account days in full (V-02). Backfill runs newest first.
+- **Entities and history** (``entities.py``, ``live.py``): daily snapshots of campaigns, ad groups and
+  keywords; Apple's audit history by day windows → ``core.ad_change_events``; ``live_get`` of one campaign,
+  ad group or keyword for the approval engine.
+- **Rate limits:** Apple publishes no number. ``Retry-After`` on HTTP 429 is obeyed by the base client;
+  ``RateLimit-Remaining: 0`` holds the connection's next request for ``RateLimit-Reset`` seconds.
+- **T-08:** ``API_VERSION`` pins the Platform API path version in every URL (docs/deprecations.yaml). There is
+  no code path for Campaign Management API v5 (shuts down 2027-01-26).
+- **Fake API** (``fake.py``): the contract suite and the fixture scenario drive the connector through it.
+"""
+
+import json
+import os
+import re
+from collections.abc import Callable, Mapping, Sequence
+from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
+from typing import Any, Final
+
+import pyarrow as pa
+
+from mia.connectors.apple_ads.entities import (
+    AUDIT_PATH,
+    AUDIT_SCHEMA,
+    AUDIT_STREAM,
+    CAMPAIGNS,
+    ENTITY_STREAMS,
+    EntityStream,
+    audit_body,
+    audit_rows,
+    countries_of,
+    zone,
+)
+from mia.connectors.apple_ads.live import ENTITY_PATHS, entity_fields, parse_entity
+from mia.connectors.apple_ads.reports import (
+    CAMPAIGN_COUNTRY_DAILY,
+    PAGE_LIMIT,
+    POPULARITY_PATH,
+    POPULARITY_SCHEMA,
+    REPORT_STREAMS,
+    Account,
+    ReportStream,
+    items,
+    popularity_body,
+    popularity_rows,
+    text,
+)
+from mia.connectors.apple_ads.token import TOKEN_HOST, AccessTokens
+from mia.connectors.base import (
+    AuthError,
+    BadResponse,
+    ConnectorSpec,
+    HttpClient,
+    PermissionMissing,
+    RequestRejected,
+    Transport,
+    backfill_windows,
+    load_spec,
+    make_client,
+    split_window,
+)
+from mia.connectors.base.card import ConnectionCheck, DiscoveredPart
+from mia.connectors.base.live import EntityNotFoundError, LiveEntity
+from mia.connectors.base.spec import RateLimitSpec
+from mia.lake.manifest import PullRecord
+from mia.lake.writer import LakeWriter, PullMeta
+
+API_VERSION: Final = "v1"
+"""Apple Ads Platform API 1.0 (August 2026), path version ``/v1/`` (T-08, docs/deprecations.yaml)."""
+SOURCE: Final = "apple_ads"
+API_HOST: Final = "api.ads.apple.com"
+API_URL: Final = f"https://{API_HOST}/{API_VERSION}"
+CONTEXT_HEADER: Final = "X-AP-Context"
+POPULARITY_STREAM: Final = "search_term_popularity"
+
+ENV_PREFIX: Final = "MIA_APPLE_ADS_"
+CREDENTIAL_FIELDS: Final = ("client_id", "team_id", "key_id", "private_key", "ad_account_id")
+"""``mia dev record apple_ads`` (no connection) reads ``MIA_APPLE_ADS_<FIELD>`` for each field."""
+DOCS_TOKEN: Final = "mia-docs-token"  # noqa: S105 - a placeholder only a fake API accepts
+NO_ACCOUNT: Final = "4000001"
+_ACCOUNT: Final = re.compile(r"\A\d{1,20}\Z")
+READ_ROLE: Final = "API Account Read Only"
+PERMISSION_READ: Final = (
+    "the API user needs the API Account Read Only (or Limited Access: API Read Only) role on this ad "
+    "account: Apple Ads → Account Settings → User Management"
+)
+RATE_REMAINING: Final = "RateLimit-Remaining"
+RATE_RESET: Final = "RateLimit-Reset"
+DEFAULT_RESET: Final = timedelta(seconds=60)
+
+RAW_SCHEMAS: Final[Mapping[str, pa.Schema]] = {
+    **{s.name: s.schema for s in REPORT_STREAMS},
+    POPULARITY_STREAM: POPULARITY_SCHEMA,
+    **{s.name: s.schema for s in ENTITY_STREAMS},
+    AUDIT_STREAM: AUDIT_SCHEMA,
+}
+"""Every declared stream's raw schema; the warehouse stands in an empty view for a stream without pulls."""
+
+Row = dict[str, Any]
+
+
+def account_digits(value: str) -> str:
+    """The ad account ID (digits); ``AuthError`` otherwise."""
+    text_value = value.strip()
+    if not _ACCOUNT.match(text_value):
+        raise AuthError("the Apple Ads ad account ID is digits, e.g. 1234567 (Account Settings → Overview)")
+    return text_value
+
+
+def _header(headers: Mapping[str, str], name: str) -> str | None:
+    lowered = name.lower()
+    return next((v for k, v in headers.items() if k.lower() == lowered), None)
+
+
+class AppleAdsConnector:
+    """The C-10 connector: reports, insights, entities and audit history of one Apple Ads ad account."""
+
+    id: str = SOURCE
+    API_VERSION: str = API_VERSION
+    RAW_SCHEMAS: Mapping[str, pa.Schema] = RAW_SCHEMAS
+    secret_fields: frozenset[str] = frozenset({"private_key", "client_secret", "access_token"})
+
+    def __init__(
+        self,
+        credential: Mapping[str, str] | None = None,
+        *,
+        transport: Transport | None = None,
+        spec_path: Path | None = None,
+        now: Callable[[], datetime] | None = None,
+    ) -> None:
+        self.spec: ConnectorSpec = load_spec(
+            spec_path or Path(__file__).with_name("connector.yaml"), API_VERSION
+        )
+        self.egress_domains: frozenset[str] = self.spec.egress_domains
+        self.rate_limit: RateLimitSpec = self.spec.rate_limit
+        self.max_window_days: int = self.spec.stream(CAMPAIGN_COUNTRY_DAILY.name).max_window_days
+        self._credential = dict(credential) if credential is not None else None
+        self._transport = transport
+        self._now = now or (lambda: datetime.now(UTC))
+        self._tokens: AccessTokens | None = None
+        self._card_tokens: tuple[tuple[tuple[str, str], ...], AccessTokens] | None = None
+        """The tokens of the credential a card test or discovery was last given (one trade per test)."""
+        self._account: Account | None = None
+
+    @staticmethod
+    def contract_api(host: str, status: int = 200, next_host: str | None = None) -> object:
+        """The fake Apple Ads API ``connector:contract`` drives this connector with."""
+        from mia.connectors.apple_ads.fake import FakeAppleAdsApi
+
+        return FakeAppleAdsApi(status=status, redirect_host=next_host)
+
+    # --- credential --------------------------------------------------------------------------------------
+
+    def _environment(self) -> dict[str, str] | None:
+        values = {f: os.environ.get(f"{ENV_PREFIX}{f.upper()}", "").strip() for f in CREDENTIAL_FIELDS}
+        return values if values["client_id"] else None
+
+    def _chosen(self, credential: Mapping[str, str] | None) -> Mapping[str, str] | None:
+        if credential is not None:
+            return credential
+        return self._credential if self._credential is not None else self._environment()
+
+    def tokens(self, credential: Mapping[str, str] | None = None) -> AccessTokens:
+        """The access tokens of ``credential`` (a fresh source) or of the connection (cached)."""
+        if credential is not None:
+            key = tuple(sorted((k, str(v)) for k, v in credential.items()))
+            if self._card_tokens is None or self._card_tokens[0] != key:
+                self._card_tokens = (key, AccessTokens.from_credential(credential, self._now))
+            return self._card_tokens[1]
+        if self._tokens is None:
+            chosen = self._chosen(None)
+            self._tokens = (
+                AccessTokens.from_credential(chosen, self._now)
+                if chosen is not None
+                else AccessTokens(None, None, None, None, self._now, static=DOCS_TOKEN)
+            )
+        return self._tokens
+
+    def account_id(self, credential: Mapping[str, str] | None = None) -> str:
+        """The ad account the connection reads: the connection's account (V-02)."""
+        chosen = self._chosen(credential)
+        value = str(chosen.get("ad_account_id") or "") if chosen is not None else NO_ACCOUNT
+        if not value.strip():
+            raise AuthError("the credential needs the Apple Ads ad account ID")
+        return account_digits(value)
+
+    def client(self) -> HttpClient:
+        """The connection's client: paced by the declared rate limit on the network (T-03)."""
+        if self._transport is None:
+            return make_client(self.egress_domains, rate_limit=self.rate_limit)
+        return make_client(self.egress_domains, self._transport)
+
+    # --- requests ------------------------------------------------------------------------------------
+
+    async def call(
+        self,
+        client: HttpClient,
+        method: str,
+        path: str,
+        *,
+        body: Mapping[str, Any] | None = None,
+        params: Mapping[str, str] | None = None,
+        credential: Mapping[str, str] | None = None,
+        tokens: AccessTokens | None = None,
+    ) -> Mapping[str, Any]:
+        """One Platform API call with the ad account context; a refused access token is traded anew once."""
+        tokens = tokens or self.tokens(credential)
+        content = None if body is None else json.dumps(body, separators=(",", ":")).encode("utf-8")
+        for attempt in (1, 2):
+            headers = {
+                "Authorization": await tokens.bearer(client),
+                CONTEXT_HEADER: f"adAccountId={self.account_id(credential)}",
+                "Accept": "application/json",
+            }
+            if content is not None:
+                headers["Content-Type"] = "application/json"
+            try:
+                response = await client.request(
+                    method, f"{API_URL}/{path}", params=params, headers=headers, content=content
+                )
+                break
+            except PermissionMissing:
+                raise PermissionMissing(
+                    f"Apple Ads refused {method} /{path} ({PERMISSION_READ})", permission=READ_ROLE
+                ) from None
+            except AuthError:
+                if tokens.static is not None or attempt == 2:
+                    raise AuthError(
+                        "Apple Ads refused the access token: check that the API user still exists and the "
+                        "uploaded public key matches the private key (Account Settings → API)"
+                    ) from None
+                tokens.forget()
+        self._obey(client, response.headers)
+        answer: object = response.body
+        if isinstance(answer, bytes | bytearray):
+            try:
+                answer = json.loads(answer)
+            except (UnicodeDecodeError, ValueError):
+                raise BadResponse(f"the answer of {method} {API_HOST}/{path} is not JSON") from None
+        if not isinstance(answer, Mapping):
+            raise BadResponse(f"the answer of {method} {API_HOST}/{path} is not a JSON object")
+        return answer
+
+    @staticmethod
+    def _obey(client: HttpClient, headers: Mapping[str, str]) -> None:
+        """At ``RateLimit-Remaining: 0`` hold the next request until Apple's reset (``RateLimit-Reset``)."""
+        remaining = _header(headers, RATE_REMAINING)
+        if remaining is None or remaining.strip() != "0":
+            return
+        reset = _header(headers, RATE_RESET)
+        try:
+            wait = timedelta(seconds=max(0, int(str(reset).strip()))) if reset else DEFAULT_RESET
+        except ValueError:
+            wait = DEFAULT_RESET
+        client.bucket.pause(wait)
+
+    async def paged(
+        self,
+        client: HttpClient,
+        method: str,
+        path: str,
+        rows_of: Sequence[str],
+        body: Callable[[int, int], Mapping[str, Any]] | None = None,
+        credential: Mapping[str, str] | None = None,
+    ) -> list[Mapping[str, Any]]:
+        """Every item of a paged list or query (``offset``/``limit``, ``pagination.totalResults``)."""
+        out: list[Mapping[str, Any]] = []
+        offset = 0
+        while True:
+            if body is None:
+                params = {"limit": str(PAGE_LIMIT), "offset": str(offset)}
+                page = await self.call(client, method, path, params=params, credential=credential)
+            else:
+                page = await self.call(
+                    client, method, path, body=body(offset, PAGE_LIMIT), credential=credential
+                )
+            found = items(page, *rows_of)
+            out += found
+            offset += len(found)
+            pagination = page.get("pagination")
+            total = pagination.get("totalResults") if isinstance(pagination, Mapping) else None
+            if not found or not isinstance(total, int) or isinstance(total, bool) or offset >= total:
+                return out
+
+    async def account(self, client: HttpClient, credential: Mapping[str, str] | None = None) -> Account:
+        """The ad account (name, currency, time zone, the API user's roles) from ``GET /v1/acls``."""
+        wanted = self.account_id(credential)
+        body = await self.call(client, "GET", "acls", credential=credential)
+        for acl in items(body, "data"):
+            if text(acl, "adAccountId") != wanted:
+                continue
+            tz = text(acl, "timeZone")
+            if tz is None:
+                raise BadResponse(f"ad account {wanted}: no time zone")
+            roles = acl.get("roleNames") or []
+            return Account(
+                account_id=wanted,
+                name=text(acl, "name"),
+                currency=text(acl, "currency"),
+                time_zone=tz,
+                roles=tuple(str(r) for r in roles) if isinstance(roles, list) else (),
+            )
+        raise PermissionMissing(
+            f"the API user has no role on ad account {wanted} ({PERMISSION_READ})", permission=READ_ROLE
+        )
+
+    async def account_info(self, client: HttpClient) -> Account:
+        """The connection's ad account, read once per connector instance (``source_tz`` of every row)."""
+        if self._account is None:
+            self._account = await self.account(client)
+        return self._account
+
+    # --- reports -------------------------------------------------------------------------------------
+
+    async def read(self, client: HttpClient, stream: ReportStream, start: date, end: date) -> list[Row]:
+        """The raw rows of ``stream`` for ``[start, end]`` (one paged query; at most ``max_days``)."""
+        if (end - start).days + 1 > stream.max_days:
+            raise ValueError(f"{stream.name}: a window of at most {stream.max_days} days")
+        account = await self.account_info(client)
+        results = await self.paged(
+            client, "POST", stream.path, stream.rows_of, lambda o, n: stream.body(start, end, o, n)
+        )
+        return stream.rows(results, account)
+
+    def _meta(self, stream: str, first: date | None = None, last: date | None = None) -> PullMeta:
+        return PullMeta(
+            source=SOURCE,
+            stream=stream,
+            account_id=self.account_id(),
+            window_start=first,
+            window_end=last,
+            api_version=API_VERSION,
+        )
+
+    @staticmethod
+    def _write(writer: LakeWriter, meta: PullMeta, schema: pa.Schema, rows: list[Row]) -> PullRecord:
+        batches = [pa.RecordBatch.from_pylist(rows, schema=schema)] if rows else []
+        return writer.write_pull(meta, schema, batches)
+
+    async def pull_window_to_lake(
+        self, client: HttpClient, writer: LakeWriter, stream: ReportStream, start: date, end: date
+    ) -> list[PullRecord]:
+        """One pull per window chunk of ``[start, end]`` (oldest first): each replaces the account days of
+        its window in full, even with no row left (V-02)."""
+        window = self.spec.stream(stream.name).max_window_days
+        return [
+            self._write(
+                writer, self._meta(stream.name, a, b), stream.schema, await self.read(client, stream, a, b)
+            )
+            for a, b in split_window(start, end, window)
+        ]
+
+    def backfill_plan(self, stream: str, today: date) -> list[tuple[date, date]]:
+        """The history windows of ``stream`` newest first, back to its declared history depth."""
+        declared = self.spec.stream(stream)
+        oldest = today - timedelta(days=declared.backfill_depth_days)
+        return backfill_windows(oldest, today, declared.max_window_days)
+
+    async def pull_backfill_to_lake(
+        self, client: HttpClient, writer: LakeWriter, stream: ReportStream, start: date, end: date
+    ) -> list[PullRecord]:
+        """The backfill of ``[start, end]``: one pull per chunk, **newest chunk first**."""
+        window = self.spec.stream(stream.name).max_window_days
+        return [
+            self._write(
+                writer, self._meta(stream.name, a, b), stream.schema, await self.read(client, stream, a, b)
+            )
+            for a, b in backfill_windows(start, end, window)
+        ]
+
+    async def pull(self, client: HttpClient, start: date, end: date) -> list[tuple[str, str]]:
+        """``(day, campaign/country)`` of every campaign-country day of the window (``connector:contract``,
+        ``mia dev record``): one paged report per window of at most ``max_window_days``."""
+        out: list[tuple[str, str]] = []
+        for first, last in split_window(start, end, self.max_window_days):
+            rows = await self.read(client, CAMPAIGN_COUNTRY_DAILY, first, last)
+            out += [
+                (r["source_date"].isoformat(), f"{r['campaign_id']}/{r['country_reported'] or '-'}")
+                for r in rows
+            ]
+        return out
+
+    # --- search term popularity ----------------------------------------------------------------------
+
+    async def campaign_countries(self, client: HttpClient) -> list[str]:
+        """The countries or regions the ad account's campaigns target (where popularity is read)."""
+        campaigns = await self.paged(client, "GET", CAMPAIGNS.path, ("data",))
+        return sorted({c for campaign in campaigns for c in countries_of(campaign)})
+
+    async def read_popularity(self, client: HttpClient, start: date, end: date) -> list[Row]:
+        """Apple's weekly search term popularity of ``[start, end]`` for every targeted country."""
+        results: list[Mapping[str, Any]] = []
+        for code in await self.campaign_countries(client):
+
+            def body(offset: int, limit: int, country: str = code) -> dict[str, Any]:
+                return popularity_body(country, start, end, offset, limit)
+
+            results += await self.paged(client, "POST", POPULARITY_PATH, ("data",), body)
+        return popularity_rows(results)
+
+    async def pull_popularity_to_lake(
+        self, client: HttpClient, writer: LakeWriter, start: date, end: date
+    ) -> list[PullRecord]:
+        """One pull per window chunk: each replaces the weeks starting in its window (V-02)."""
+        window = self.spec.stream(POPULARITY_STREAM).max_window_days
+        return [
+            self._write(
+                writer,
+                self._meta(POPULARITY_STREAM, a, b),
+                POPULARITY_SCHEMA,
+                await self.read_popularity(client, a, b),
+            )
+            for a, b in split_window(start, end, window)
+        ]
+
+    # --- entities and audit history ----------------------------------------------------------------
+
+    async def read_entities(self, client: HttpClient, stream: EntityStream) -> list[Row]:
+        account = await self.account_info(client)
+        return stream.rows(await self.paged(client, "GET", stream.path, ("data",)), account)
+
+    async def pull_snapshot_to_lake(
+        self, client: HttpClient, writer: LakeWriter, stream: EntityStream
+    ) -> PullRecord:
+        """One full snapshot of an entity stream as one pull (``keyed_upsert``; daily and after a write)."""
+        if stream not in ENTITY_STREAMS:
+            raise ValueError(f"{stream.name} is not an entity stream")
+        return self._write(
+            writer, self._meta(stream.name), stream.schema, await self.read_entities(client, stream)
+        )
+
+    async def read_audit(self, client: HttpClient, start: date, end: date) -> list[Row]:
+        """Every change of the ad account days ``[start, end]`` (the account's time zone)."""
+        account = await self.account_info(client)
+        tz = zone(account.time_zone)
+        since = datetime(start.year, start.month, start.day, tzinfo=tz)
+        after = end + timedelta(days=1)
+        until = datetime(after.year, after.month, after.day, tzinfo=tz)
+        results = await self.paged(
+            client, "POST", AUDIT_PATH, ("data",), lambda o, n: audit_body(since, until, o, n)
+        )
+        return audit_rows(results, account, start, end)
+
+    async def pull_audit_to_lake(
+        self, client: HttpClient, writer: LakeWriter, start: date, end: date
+    ) -> list[PullRecord]:
+        """One pull per window chunk of the audit history: each replaces its account days in full."""
+        window = self.spec.stream(AUDIT_STREAM).max_window_days
+        return [
+            self._write(
+                writer, self._meta(AUDIT_STREAM, a, b), AUDIT_SCHEMA, await self.read_audit(client, a, b)
+            )
+            for a, b in split_window(start, end, window)
+        ]
+
+    async def live_get(self, entity: str, client: HttpClient | None = None) -> LiveEntity:
+        """The live state of ``campaign/<id>``, ``adgroup/<id>`` or ``keyword/<id>`` of the connection's ad
+        account with the fields the write actions touch; ``EntityNotFoundError`` otherwise."""
+        kind, entity_id = parse_entity(entity)
+        client = client or self.client()
+        account = await self.account_info(client)
+        try:
+            body = await self.call(client, "GET", f"{ENTITY_PATHS[kind]}/{entity_id}")
+        except RequestRejected as exc:
+            if exc.status in (400, 404):
+                raise EntityNotFoundError(
+                    f"{entity} is not a {kind} of ad account {account.account_id}"
+                ) from None
+            raise
+        result = body.get("data")
+        if not isinstance(result, Mapping) or text(result, "id") != entity_id:
+            raise EntityNotFoundError(f"{entity} is not a {kind} of ad account {account.account_id}")
+        owner = text(result, "adAccountId")
+        if owner is not None and owner != account.account_id:
+            raise EntityNotFoundError(f"{entity} belongs to another ad account")
+        return LiveEntity(f"{kind}/{entity_id}", entity_fields(kind, result, account.currency), self._now())
+
+    # --- source card --------------------------------------------------------------------------------
+
+    async def discover(self, credential: Mapping[str, str]) -> Sequence[DiscoveredPart]:
+        """The ad account (``ad_account``) and each of its campaigns (``campaign``) as binding parts."""
+        client = self.client()
+        account = await self.account(client, credential)
+        parts = [
+            DiscoveredPart(
+                selector_type="ad_account",
+                selector_value=account.account_id,
+                label=(
+                    f"{account.name or account.account_id} ({account.account_id}, {account.currency or '?'})"
+                ),
+            )
+        ]
+        campaigns = await self.paged(client, "GET", CAMPAIGNS.path, ("data",), credential=credential)
+        for campaign in sorted(campaigns, key=lambda c: str(c.get("id") or "")):
+            campaign_id = text(campaign, "id")
+            if campaign_id is None:
+                raise BadResponse("an Apple Ads campaign without id")
+            parts.append(
+                DiscoveredPart(
+                    selector_type="campaign",
+                    selector_value=campaign_id,
+                    label=f"{campaign.get('name') or campaign_id} (app {campaign.get('adamId') or '?'})",
+                )
+            )
+        return parts
+
+    async def test_connection(self, credential: Mapping[str, str]) -> ConnectionCheck:
+        """The client secret traded for a token, the ad account and the API user's roles, its campaigns."""
+        client = self.client()
+        tokens = self.tokens(credential)
+        await tokens.bearer(client)
+        account = await self.account(client, credential)
+        campaigns = await self.paged(client, "GET", CAMPAIGNS.path, ("data",), credential=credential)
+        roles = ", ".join(account.roles) or "no role named"
+        expires = tokens.client_secret_expires_at
+        renewal = (
+            f" MIA signs the client secret itself and renews it before it expires "
+            f"(current one valid until {expires.strftime('%Y-%m-%d %H:%M')} UTC)."
+            if expires is not None
+            else ""
+        )
+        return ConnectionCheck(
+            message=(
+                f"Ad account {account.name or account.account_id} ({account.account_id}) is readable with "
+                f"{roles}: {len(campaigns)} campaign(s); currency {account.currency}, time zone "
+                f"{account.time_zone}.{renewal}"
+            )
+        )
+
+
+__all__ = ["API_VERSION", "RAW_SCHEMAS", "TOKEN_HOST", "AppleAdsConnector"]

@@ -5,10 +5,27 @@
 -- countries and learning stage as Meta reports them. Budgets and bid_amount are amounts in the account
 -- currency; bid_constraints is Meta's object as reported (unscaled). project_id comes from the ad set's campaign
 -- binding (link.campaign_app, U-09).
-WITH newest AS (
-    SELECT *
+-- Apple Ads ad groups (C-10, P4.12): bid strategy, default bid (bid_amount) and Search Match as Apple
+-- reports them, amounts in their currency (Apple's acquisition goal stays in config); Apple keeps no budget
+-- on an ad group.
+WITH snapshots AS (
+    SELECT
+        source, account_id, adset_id, campaign_id, adset_name, status, effective_status, daily_budget,
+        lifetime_budget, bid_amount, currency, bid_strategy, bid_constraints_json, countries_json,
+        advantage_audience, optimization_goal, optimization_event, billing_event, attribution_spec_json,
+        learning_stage, promoted_app_ref, targeting_json, config_json, pulled_at, pull_id
     FROM raw.meta_ads__adsets
-    QUALIFY row_number() OVER (PARTITION BY adset_id ORDER BY pulled_at DESC, pull_id DESC) = 1
+    UNION ALL BY NAME
+    SELECT
+        source, account_id, adgroup_id AS adset_id, campaign_id, adgroup_name AS adset_name, status,
+        serving_status AS effective_status, default_bid AS bid_amount, currency, bid_strategy,
+        search_match, targeting_json, config_json, pulled_at, pull_id
+    FROM raw.apple_ads__adgroups
+),
+newest AS (
+    SELECT *
+    FROM snapshots
+    QUALIFY row_number() OVER (PARTITION BY source, adset_id ORDER BY pulled_at DESC, pull_id DESC) = 1
 )
 SELECT
     n.source AS platform,
@@ -23,6 +40,7 @@ SELECT
     n.bid_amount AS bid_amount,
     n.currency AS currency,
     n.bid_strategy AS bid_strategy,
+    n.search_match AS search_match,
     n.bid_constraints_json AS bid_constraints,
     CAST(json_extract_string(n.countries_json, '$[*]') AS VARCHAR[]) AS countries,
     n.advantage_audience AS advantage_audience,

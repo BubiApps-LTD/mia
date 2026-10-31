@@ -89,3 +89,10 @@ apis:
     checked: 2026-10-31
     shutdown: null
     source: https://developers.facebook.com/docs/graph-api/changelog/versions
+  - connector: apple_ads
+    api: Apple Ads Platform API 1.0 (reports, insights, campaigns, audit history; replaces Campaign Management API v5, which shuts down 2027-01-26 and is not used)
+    version: v1
+    owner: maintainer
+    checked: 2026-10-31
+    shutdown: null
+    source: https://developer.apple.com/documentation/apple_ads

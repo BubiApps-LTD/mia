@@ -6,9 +6,13 @@
 -- Google Ads (P4.08) adds its bidding strategy type and campaign budget; Meta Ads (P4.11) its objective,
 -- bid strategy, campaign budget and the Advantage+ facts. budget_level says where the network keeps the
 -- budget: Google always on the campaign; Meta on the campaign when it has one (Advantage campaign budget),
--- else on its ad sets.
+-- else on its ad sets. Apple Ads (P4.12) adds the campaign's daily and total budget (always on the campaign)
+-- and its countries or regions; promoted_app_ref is the Adam ID Apple reports.
 WITH snapshots AS (
-    SELECT source, account_id, campaign_id, campaign_name, status, promoted_app_ref, pulled_at, pull_id
+    SELECT
+        source, account_id, campaign_id, campaign_name, status, promoted_app_ref, daily_budget,
+        lifetime_budget, currency, CASE WHEN config_json IS NOT NULL THEN 'campaign' END AS budget_level,
+        CAST(json_extract_string(countries_json, '$[*]') AS VARCHAR[]) AS countries, pulled_at, pull_id
     FROM raw.apple_ads__campaigns
     UNION ALL BY NAME
     SELECT
@@ -49,6 +53,7 @@ SELECT
     n.budget_level AS budget_level,
     n.smart_promotion_type AS smart_promotion_type,
     n.advantage_state AS advantage_state,
+    n.countries AS countries,
     n.promoted_app_ref AS promoted_app_ref,
     l.project_id AS project_id,
     n.pulled_at AS pulled_at,

@@ -12,11 +12,17 @@
 -- campaign, CAMPAIGN an ad set, ADGROUP an ad. The campaign and ad set of an ad set or ad come from the
 -- entity snapshots (Meta never moves an ad set or ad to another parent). actor_type: ui for Meta's own
 -- apps (Ads Manager, Business Suite), api for any other app, NULL when Meta names none.
+-- Apple Ads audit history (C-10, P4.12): one row per change and changed field; actor_type from Apple's
+-- source (UI ui, API api, SYSTEM automation); entity_type is Apple's object type in lower case (campaign,
+-- adgroup, keyword, ...); Apple names the campaign and ad group of every change itself.
 WITH pulls AS (
     -- every published pull of the streams; an unchanged pull reads its rows from data_pull_id (V-08)
     SELECT source, account_id, pull_id, data_pull_id, pulled_at, window_start, window_end
     FROM raw.published_pulls
-    WHERE (source = 'google_ads' AND stream = 'change_events') OR (source = 'meta_ads' AND stream = 'activities')
+    WHERE
+        (source = 'google_ads' AND stream = 'change_events')
+        OR (source = 'meta_ads' AND stream = 'activities')
+        OR (source = 'apple_ads' AND stream = 'audit_history')
 ),
 covered AS (
     SELECT
@@ -151,10 +157,39 @@ google_events AS (
         g.pull_id AS pull_id
     FROM google AS g
 ),
+apple_events AS (
+    SELECT
+        r.source AS platform,
+        r.account_id AS account_id,
+        r.change_id AS change_event_id,
+        r.effective_at AS effective_at,
+        r.source_date AS source_date,
+        r.source_tz AS source_tz,
+        CASE upper(r.actor_source) WHEN 'UI' THEN 'ui' WHEN 'API' THEN 'api' WHEN 'SYSTEM' THEN 'automation' END
+            AS actor_type,
+        r.actor AS actor,
+        r.actor_source AS client_type,
+        lower(r.object_type) AS entity_type,
+        r.object_id AS entity,
+        CASE upper(r.operation) WHEN 'DELETE' THEN 'REMOVE' ELSE upper(r.operation) END AS operation,
+        r.campaign_id AS campaign_id,
+        r.adgroup_id AS ad_group_id,
+        r.field AS field,
+        r.old_value AS old_value,
+        r.new_value AS new_value,
+        w.pulled_at AS pulled_at,
+        w.pull_id AS pull_id
+    FROM winners AS w
+    JOIN raw.apple_ads__audit_history AS r
+        ON w.source = 'apple_ads' AND r.account_id = w.account_id AND r.source_date = w.source_date
+        AND r.pull_id = w.data_pull_id
+),
 events AS (
     SELECT * FROM google_events
     UNION ALL BY NAME
     SELECT * FROM meta_events
+    UNION ALL BY NAME
+    SELECT * FROM apple_events
 )
 SELECT
     e.platform, e.account_id, e.change_event_id, e.effective_at, e.source_date, e.source_tz, e.actor_type,

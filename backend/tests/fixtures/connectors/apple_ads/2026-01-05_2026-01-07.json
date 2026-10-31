@@ -1,0 +1,180 @@
+{
+ "connector": "apple_ads",
+ "exchanges": [
+  {
+   "request": {
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "[REDACTED]",
+     "X-AP-Context": "adAccountId=4000001"
+    },
+    "method": "GET",
+    "url": "https://api.ads.apple.com/v1/acls"
+   },
+   "response": {
+    "headers": {
+     "Content-Type": "application/json"
+    },
+    "json": {
+     "data": [
+      {
+       "adAccountId": 4000001,
+       "currency": "USD",
+       "name": "MagicWeather Apple Ads",
+       "paymentModel": "LOC",
+       "roleNames": [
+        "API Account Read Only"
+       ],
+       "timeZone": "America/Los_Angeles"
+      }
+     ]
+    },
+    "status": 200
+   }
+  },
+  {
+   "request": {
+    "body": {
+     "json": {
+      "endTime": "2026-01-07",
+      "granularity": "DAILY",
+      "groupBy": [
+       "countryOrRegion"
+      ],
+      "returnGrandTotals": false,
+      "returnRecordsWithNoMetrics": false,
+      "returnRowTotals": false,
+      "selector": {
+       "orderBy": [
+        {
+         "field": "countryOrRegion",
+         "sortOrder": "ASCENDING"
+        }
+       ],
+       "pagination": {
+        "limit": 1000,
+        "offset": 0
+       }
+      },
+      "startTime": "2026-01-05",
+      "timeZone": "ORTZ"
+     }
+    },
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "[REDACTED]",
+     "Content-Type": "application/json",
+     "X-AP-Context": "adAccountId=4000001"
+    },
+    "method": "POST",
+    "url": "https://api.ads.apple.com/v1/reports/apps/campaigns/query"
+   },
+   "response": {
+    "headers": {
+     "Content-Type": "application/json"
+    },
+    "json": {
+     "data": {
+      "reportingDataResponse": {
+       "row": [
+        {
+         "granularity": [
+          {
+           "date": "2026-01-05",
+           "impressions": 200,
+           "localSpend": {
+            "amount": "1.25",
+            "currency": "USD"
+           },
+           "tapInstalls": 1,
+           "taps": 5,
+           "totalInstalls": 1,
+           "viewInstalls": 0
+          }
+         ],
+         "metadata": {
+          "campaignId": 1100000001,
+          "countryOrRegion": "TR"
+         }
+        },
+        {
+         "granularity": [
+          {
+           "date": "2026-01-05",
+           "impressions": 1200,
+           "localSpend": {
+            "amount": "30.50",
+            "currency": "USD"
+           },
+           "tapInstalls": 18,
+           "taps": 60,
+           "totalInstalls": 20,
+           "totalNewDownloads": 17,
+           "totalRedownloads": 3,
+           "viewInstalls": 2
+          },
+          {
+           "date": "2026-01-06",
+           "impressions": 1100,
+           "localSpend": {
+            "amount": "28.00",
+            "currency": "USD"
+           },
+           "tapInstalls": 17,
+           "taps": 55,
+           "totalInstalls": 18,
+           "viewInstalls": 1
+          },
+          {
+           "date": "2026-01-07",
+           "impressions": 900,
+           "localSpend": {
+            "amount": "20.00",
+            "currency": "USD"
+           },
+           "taps": 40
+          }
+         ],
+         "metadata": {
+          "campaignId": 1100000001,
+          "countryOrRegion": "US"
+         }
+        },
+        {
+         "granularity": [
+          {
+           "date": "2026-01-06",
+           "impressions": 300,
+           "localSpend": {
+            "amount": "4.10",
+            "currency": "USD"
+           },
+           "tapInstalls": 2,
+           "taps": 9,
+           "totalInstalls": 2,
+           "viewInstalls": 0
+          }
+         ],
+         "metadata": {
+          "campaignId": 1100000003,
+          "countryOrRegion": "GB"
+         }
+        }
+       ]
+      }
+     },
+     "pagination": {
+      "itemsPerPage": 1000,
+      "startIndex": 0,
+      "totalResults": 3
+     }
+    },
+    "status": 200
+   }
+  }
+ ],
+ "fixture_origin": "docs",
+ "format": "mia-connector-fixture",
+ "redacted": true,
+ "version": 1
+}

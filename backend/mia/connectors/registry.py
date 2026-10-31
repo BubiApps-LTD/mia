@@ -12,6 +12,7 @@ from collections.abc import Callable, Mapping, Sequence
 import pyarrow as pa
 
 from mia.connectors.app_store_connect import AppStoreConnectConnector
+from mia.connectors.apple_ads import AppleAdsConnector
 from mia.connectors.base.recorder import RecordableConnector
 from mia.connectors.ecb_fx import EcbFxConnector
 from mia.connectors.google_ads import GoogleAdsConnector
@@ -28,6 +29,7 @@ CONNECTORS: Sequence[ConnectorFactory] = (
     GooglePlayConnector,
     GoogleAdsConnector,
     MetaAdsConnector,
+    AppleAdsConnector,
 )
 
 

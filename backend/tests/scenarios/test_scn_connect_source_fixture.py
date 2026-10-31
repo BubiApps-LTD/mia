@@ -55,6 +55,16 @@ C-09 Meta Ads entities (P4.11): campaign, ad set and ad snapshots build ``core.a
 facts, budget level) and ``core.ad_sets``; the activities build ``core.ad_change_events`` with the campaign of
 an ad set or ad taken from the snapshots, in project scope with the actor hashed; a re-read day is replaced in
 full and ``live_get`` reads a bound campaign.
+
+C-10 Apple Ads (P4.12): the card test signs the client secret JWT, trades it for an access token and reads
+the ad account with ``X-AP-Context``; the report, impression share, search term popularity, snapshot and
+audit streams are pulled and the build publishes the Apple rows of ``core.ad_perf_campaign_country_daily``,
+``core.ad_campaigns`` (budgets, countries), ``core.ad_sets`` (ad groups), ``core.ad_change_events`` (audit
+history) and ``core.asa_keywords``, ``core.asa_search_terms_daily``, ``core.asa_impression_share`` (the app's
+project) and ``core.asa_search_term_popularity`` (account scope) with the bound projects, invisible from
+another project. An access token Apple stops accepting is traded anew, a restatement replaces its account
+days in full, ``live_get`` reads a bound ad group, and the rows replayed from the committed fixture equal the
+golden rows.
 """
 
 import json
@@ -1526,3 +1536,250 @@ async def test_scn_connect_source_fixture_meta_ads_entities(data_dir: Path) -> N
         "50.000000000",
         "campaign",
     )
+
+
+# --- C-10 Apple Ads (P4.12) ---------------------------------------------------------------------------------
+
+APPLE_FIXTURE = FIXTURES / "connectors" / "apple_ads" / "2026-01-05_2026-01-07.json"
+APPLE_GOLDEN = FIXTURES / "golden" / "apple_ads" / "raw_campaign_country_daily.json"
+APPLE_IOS, APPLE_SKY = "1100000001", "1100000003"
+APPLE_SNAPSHOT = ProjectSnapshot(
+    projects=RC_SNAPSHOT.projects,
+    connections=(Connection("conn-asa", "apple_ads", "account", None, "Apple Ads", "active", None),),
+    bindings=(
+        Binding("prj-weather", "conn-asa", "apple_ads", "campaign", APPLE_IOS, "manual"),
+        Binding("prj-other", "conn-asa", "apple_ads", "campaign", APPLE_SKY, "manual"),
+    ),
+)
+APPLE_PERF_SQL = (
+    "SELECT CAST(source_date AS VARCHAR), campaign_id, country, CAST(spend AS VARCHAR), currency, "
+    "impressions, clicks, installs_reported, source_tz, project_id FROM core.ad_perf_campaign_country_daily "
+    "WHERE platform = 'apple_ads' ORDER BY source_date, campaign_id, country"
+)
+
+
+def apple_build(data_dir: Path) -> duckdb.DuckDBPyConnection:
+    target = data_dir / "mia.duckdb"
+    rebuild_warehouse(
+        data_dir / "lake", target, load_models(models_dir()), load_catalog(catalog_dir()), APPLE_SNAPSHOT
+    )
+    return duckdb.connect(str(target), read_only=True)
+
+
+async def test_scn_connect_source_fixture_apple_ads(data_dir: Path) -> None:
+    """C-10 Apple Ads (P4.12): card with the client secret JWT, reports, insights, entities and audit
+    history → core, project scope, token renewal, replacement, live_get and the fixture's golden rows."""
+    from mia.connectors.apple_ads import REPORT_STREAMS, AppleAdsConnector
+    from mia.connectors.apple_ads.entities import ENTITY_STREAMS
+    from mia.connectors.apple_ads.fake import (
+        ADGROUP_IOS,
+        ADGROUP_SKY,
+        DOCS_ACCOUNT,
+        KEYWORD_WEATHER,
+        FakeAppleAdsApi,
+        docs_credential,
+        docs_sample,
+    )
+    from mia.connectors.apple_ads.reports import CAMPAIGN_COUNTRY_DAILY
+
+    account = docs_sample()
+    api = FakeAppleAdsApi(accounts=[account])
+
+    # the card: the signed client secret is traded for a token, the ad account and its campaigns are read
+    card = AppleAdsConnector(transport=api, now=lambda: ADS_NOW)
+    message = (await card.test_connection(docs_credential())).message
+    assert message.startswith(
+        f"Ad account MagicWeather Apple Ads ({DOCS_ACCOUNT}) is readable with API Account Read Only: "
+        "2 campaign(s)"
+    )
+    assert "renews it before it expires" in message
+    assert api.token_requests == 1
+    assert api.secrets_seen[0]["claims"]["aud"] == "https://appleid.apple.com"
+    parts = await card.discover(docs_credential())
+    assert [(p.selector_type, p.selector_value) for p in parts] == [
+        ("ad_account", DOCS_ACCOUNT),
+        ("campaign", APPLE_IOS),
+        ("campaign", APPLE_SKY),
+    ]
+
+    connector = AppleAdsConnector(docs_credential(), transport=api, now=lambda: ADS_NOW)
+    writer = LakeWriter(data_dir / "lake", clock=Clock())
+    client = make_client(connector.egress_domains, api)
+    for stream in REPORT_STREAMS:
+        [record] = await connector.pull_window_to_lake(client, writer, stream, *META_WINDOW)
+        assert record.status == "written"
+    [popularity] = await connector.pull_popularity_to_lake(client, writer, *META_WINDOW)
+    assert (popularity.status, popularity.rows) == ("written", 4)
+    for entity_stream in ENTITY_STREAMS:
+        assert (await connector.pull_snapshot_to_lake(client, writer, entity_stream)).status == "written"
+    # Apple stops accepting the access token mid-run: the next call trades a new one and goes on
+    api.revoke()
+    [audit] = await connector.pull_audit_to_lake(client, writer, *META_WINDOW)
+    assert (audit.status, audit.rows) == ("written", 5)
+    assert api.token_requests == 3  # the card's, the connection's, the renewal
+    assert all(
+        h.get("X-AP-Context") == f"adAccountId={DOCS_ACCOUNT}"
+        for h in api.headers_seen
+        if "Authorization" in h
+    )
+
+    with apple_build(data_dir) as conn:
+        assert conn.execute(APPLE_PERF_SQL).fetchall() == [
+            ("2026-01-05", APPLE_IOS, "TR", "1.250000000", "USD", 200, 5, 1, LA, "prj-weather"),
+            ("2026-01-05", APPLE_IOS, "US", "30.500000000", "USD", 1200, 60, 20, LA, "prj-weather"),
+            ("2026-01-06", APPLE_IOS, "US", "28.000000000", "USD", 1100, 55, 18, LA, "prj-weather"),
+            ("2026-01-06", APPLE_SKY, "GB", "4.100000000", "USD", 300, 9, 2, LA, "prj-other"),
+            ("2026-01-07", APPLE_IOS, "US", "20.000000000", "USD", 900, 40, None, LA, "prj-weather"),
+        ]  # fmt: skip
+        assert conn.execute(
+            "SELECT campaign_id, status, CAST(daily_budget AS VARCHAR), currency, budget_level, countries, "
+            "promoted_app_ref, project_id FROM core.ad_campaigns WHERE platform = 'apple_ads' "
+            "ORDER BY campaign_id"
+        ).fetchall() == [
+            (APPLE_IOS, "ENABLED", "50.000000000", "USD", "campaign", ["TR", "US"], "1500000001",
+             "prj-weather"),
+            (APPLE_SKY, "PAUSED", "10.000000000", "USD", "campaign", ["GB"], "1500000003", "prj-other"),
+        ]  # fmt: skip
+        assert conn.execute(
+            "SELECT adset_id, campaign_id, bid_strategy, CAST(bid_amount AS VARCHAR), "
+            "json_extract_string(config, '$.cpaGoal.amount'), search_match, project_id FROM core.ad_sets "
+            "WHERE platform = 'apple_ads' ORDER BY adset_id"
+        ).fetchall() == [
+            (ADGROUP_IOS, APPLE_IOS, "MANUAL_CPT", "1.500000000", None, False, "prj-weather"),
+            (ADGROUP_SKY, APPLE_SKY, "MAX_CONVERSIONS", "1.000000000", "4.00", True, "prj-other"),
+        ]  # fmt: skip
+        assert conn.execute(
+            "SELECT keyword_id, text, match_type, status, CAST(bid AS VARCHAR), project_id "
+            "FROM core.asa_keywords ORDER BY keyword_id"
+        ).fetchall() == [
+            (KEYWORD_WEATHER, "weather app", "EXACT", "ACTIVE", "2.100000000", "prj-weather"),
+            ("1300000002", "rain radar", "BROAD", "PAUSED", None, "prj-weather"),
+        ]
+        assert conn.execute(
+            "SELECT CAST(source_date AS VARCHAR), adgroup_id, keyword_id, search_term_text, "
+            "search_term_source, country, CAST(spend AS VARCHAR), taps, installs_reported, project_id "
+            "FROM core.asa_search_terms_daily ORDER BY source_date, adgroup_id, search_term_text NULLS LAST"
+        ).fetchall() == [
+            ("2026-01-05", ADGROUP_IOS, KEYWORD_WEATHER, "weather app", "TARGETED", "US", "21.000000000", 40,
+             15, "prj-weather"),
+            ("2026-01-05", ADGROUP_IOS, KEYWORD_WEATHER, None, "TARGETED", "US", "9.500000000", 20, 5,
+             "prj-weather"),
+            ("2026-01-06", ADGROUP_SKY, None, "sky map", "AUTO", "GB", "4.100000000", 9, 2, "prj-other"),
+        ]  # fmt: skip
+        assert conn.execute(
+            "SELECT CAST(source_date AS VARCHAR), adam_id, search_term, CAST(share_low AS VARCHAR), "
+            "CAST(share_high AS VARCHAR), rank, search_popularity, source_tz, vendor_computed, project_id "
+            "FROM core.asa_impression_share ORDER BY source_date, adam_id, search_term"
+        ).fetchall() == [
+            ("2026-01-05", "1500000001", "weather app", "0.210000000", "0.300000000", "ONE", 4, "UTC", True,
+             "prj-weather"),
+            ("2026-01-05", "1500000003", "sky map", "0.050000000", "0.100000000", "GREATER_THAN_FIVE", 2,
+             "UTC", True, "prj-other"),
+            ("2026-01-06", "1500000001", "rain radar", "0.110000000", "0.200000000", "TWO", 3, "UTC", True,
+             "prj-weather"),
+        ]  # fmt: skip
+        assert conn.execute(
+            "SELECT country, genre, search_term, rank, popularity_1_5, popularity_1_100 "
+            "FROM core.asa_search_term_popularity ORDER BY country, rank"
+        ).fetchall() == [
+            ("GB", "Reference", "sky map", 3, 3, 40),
+            ("TR", "Weather", "hava durumu", 1, 5, 90),
+            ("US", "Weather", "weather app", 1, 5, 88),
+            ("US", "Weather", "rain radar", 2, 4, 61),
+        ]
+        assert conn.execute(
+            "SELECT CAST(source_date AS VARCHAR), actor_type, entity_type, operation, campaign_id, "
+            "ad_group_id, field, old_value, new_value, project_id FROM core.ad_change_events "
+            "WHERE platform = 'apple_ads' ORDER BY effective_at, field"
+        ).fetchall() == [
+            ("2026-01-05", "ui", "campaign", "UPDATE", APPLE_IOS, None, "dailyBudgetAmount",
+             '{"amount":"40","currency":"USD"}', '{"amount":"50","currency":"USD"}', "prj-weather"),
+            ("2026-01-06", "api", "keyword", "UPDATE", APPLE_IOS, ADGROUP_IOS, "bidAmount",
+             '{"amount":"1.80","currency":"USD"}', '{"amount":"2.10","currency":"USD"}', "prj-weather"),
+            ("2026-01-06", "ui", "adgroup", "UPDATE", APPLE_SKY, ADGROUP_SKY, "bidStrategy", "MANUAL_CPT",
+             "MAX_CONVERSIONS", "prj-other"),
+            ("2026-01-06", "ui", "adgroup", "UPDATE", APPLE_SKY, ADGROUP_SKY, "status", "ENABLED", "PAUSED",
+             "prj-other"),
+            ("2026-01-07", "automation", "keyword", "CREATE", APPLE_IOS, ADGROUP_IOS, None, None, None,
+             "prj-weather"),
+        ]  # fmt: skip
+
+        # project scope (U-09): PocketSky's project sees only its own campaign's rows; the account-level
+        # popularity is shared by two projects, so neither sees it
+        catalog = conn.execute(
+            "SELECT dataset, column_name, pii_class, mcp_exposure FROM meta.columns"
+        ).fetchall()
+        columns = conn.execute(
+            "SELECT table_schema || '.' || table_name, list(column_name ORDER BY ordinal_position) "
+            "FROM information_schema.columns WHERE table_schema IN ('core', 'link', 'raw', 'meta') "
+            "GROUP BY ALL"
+        ).fetchall()
+        relations = Relations.from_columns(dict(columns), Exposure.from_catalog(catalog))
+        policy = Policy(hash_key="k" * 32)
+        for table, other_rows in (
+            ("core.ad_perf_campaign_country_daily", 1),
+            ("core.ad_sets", 1),
+            ("core.asa_keywords", 0),
+            ("core.asa_search_terms_daily", 1),
+            ("core.asa_impression_share", 1),
+            ("core.asa_search_term_popularity", 0),
+            ("core.ad_change_events", 2),
+        ):
+            other = compile_query(f"SELECT count(*) FROM {table}", Scope("prj-other"), relations, policy)  # noqa: S608
+            assert conn.execute(other.sql).fetchall() == [(other_rows,)], table
+        mine = compile_query(
+            "SELECT actor FROM core.ad_change_events WHERE actor IS NOT NULL",
+            Scope("prj-weather"),
+            relations,
+            policy,
+        )
+        actors = {r[0] for r in conn.execute(mine.sql).fetchall()}
+        assert len(actors) == 2
+        assert "owner@example.com" not in actors
+
+    # Apple restates inside its 7 days: 01-07 has no row left and 01-06 changed; the account days are
+    # replaced in full (V-02); the unchanged search terms window writes no file (V-08)
+    account.perf = [
+        {**r, "localSpend": {"amount": "27.00", "currency": "USD"}}
+        if r["date"] == "2026-01-06" and str(r["campaignId"]) == APPLE_IOS
+        else r
+        for r in account.perf
+        if r["date"] != "2026-01-07"
+    ]
+    lake_files = sorted((data_dir / "lake").rglob("*.parquet"))
+    [same] = await connector.pull_window_to_lake(client, writer, REPORT_STREAMS[1], *META_WINDOW)
+    assert same.status == "unchanged"
+    assert sorted((data_dir / "lake").rglob("*.parquet")) == lake_files
+    await connector.pull_window_to_lake(
+        client, writer, CAMPAIGN_COUNTRY_DAILY, date(2026, 1, 6), date(2026, 1, 7)
+    )
+    with apple_build(data_dir) as conn:
+        assert [(r[0], r[1], r[3]) for r in conn.execute(APPLE_PERF_SQL).fetchall()] == [
+            ("2026-01-05", APPLE_IOS, "1.250000000"),
+            ("2026-01-05", APPLE_IOS, "30.500000000"),
+            ("2026-01-06", APPLE_IOS, "27.000000000"),
+            ("2026-01-06", APPLE_SKY, "4.100000000"),
+        ]
+
+    # live_get: a bound ad group's live state, the fields the approval engine compares
+    live = await connector.live_get(f"adgroup/{ADGROUP_SKY}", client)
+    assert (
+        live.fields["bid_strategy"],
+        str(live.fields["cpa_goal"]),
+        live.fields["keyword_bids_ignored"],
+    ) == (
+        "MAX_CONVERSIONS",
+        "4.000000000",
+        True,
+    )
+
+    # the campaign-country rows replayed from the committed fixture equal the golden rows
+    replayed = AppleAdsConnector()
+    replay = ReplayTransport(load_fixture(APPLE_FIXTURE))
+    rows = await replayed.read(
+        make_client(replayed.egress_domains, replay), CAMPAIGN_COUNTRY_DAILY, *META_WINDOW
+    )
+    golden = json.loads(APPLE_GOLDEN.read_text(encoding="utf-8"))
+    assert [[r["source_date"].isoformat(), r["campaign_id"], str(r["spend"])] for r in rows] == [
+        [g["source_date"], g["campaign_id"], g["spend"]] for g in golden
+    ]
