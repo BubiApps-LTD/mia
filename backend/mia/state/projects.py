@@ -372,10 +372,16 @@ class ProjectStore:
         *,
         method: str = "manual",
     ) -> None:
-        """Give ``project_id`` one part of a connection; a campaign already bound elsewhere is refused."""
+        """Give ``project_id`` one part of a connection; a campaign already bound elsewhere is refused.
+
+        A ``store_app`` registered as an app of another project is refused too (U-09, P2.13): the store key
+        belongs to that project, and a second binding would turn the part into a conflict.
+        """
         values = self._binding(project_id, connection_id, selector_type, selector_value, method)
         with self._engine.begin() as conn:
             self._check_owner(conn, project_id, connection_id)
+            if selector_type == "store_app":
+                self._refuse_foreign_app(conn, project_id, values["selector_value"])
             try:
                 conn.execute(insert(project_bindings).values(values))
             except IntegrityError as exc:
@@ -408,19 +414,11 @@ class ProjectStore:
         _check(selector_type in ASSIGNABLE, f"selector_type must be one of {', '.join(ASSIGNABLE)}")
         values = self._binding(project_id, connection_id, selector_type, selector_value, "manual")
         value = values["selector_value"]
-        b, c, a = project_bindings.c, connections.c, apps.c
+        b, c = project_bindings.c, connections.c
         with self._engine.begin() as conn:
             self._check_owner(conn, project_id, connection_id)
             if selector_type == "store_app":
-                owner = conn.execute(
-                    select(a.project_id).where(
-                        a.project_id != project_id, or_(a.apple_adam_id == value, a.package_name == value)
-                    )
-                ).first()
-                if owner is not None:
-                    raise ProjectConflictError(
-                        f"store app {value} is registered as an app of project {owner.project_id}"
-                    )
+                self._refuse_foreign_app(conn, project_id, value)
             source = select(c.source).where(c.connection_id == connection_id).scalar_subquery()
             same_source = select(c.connection_id).where(c.source == source)
             conn.execute(
@@ -552,6 +550,20 @@ class ProjectStore:
             _check(
                 row.owner_project_id == project_id,
                 f"connection {connection_id} belongs to another project and cannot be bound to {project_id}",
+            )
+
+    @staticmethod
+    def _refuse_foreign_app(conn: SAConnection, project_id: str, store_key: str) -> None:
+        """A store key registered as an app of another project stays that project's (U-09)."""
+        a = apps.c
+        owner = conn.execute(
+            select(a.project_id).where(
+                a.project_id != project_id, or_(a.apple_adam_id == store_key, a.package_name == store_key)
+            )
+        ).first()
+        if owner is not None:
+            raise ProjectConflictError(
+                f"store app {store_key} is registered as an app of project {owner.project_id}"
             )
 
     @staticmethod

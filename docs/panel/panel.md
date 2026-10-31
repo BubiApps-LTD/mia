@@ -1,6 +1,6 @@
 # Panel
 
-> Last updated: 2026-10-31 — P4.13 · Source: blueprint §14.1, §14.2, §14.3 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P2.13 · Source: blueprint §14.1, §14.2, §14.3 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Principles
 
@@ -67,7 +67,7 @@ P2.04, J-03; code in `backend/mia/panel_api/projects.py` and `panel/src/projects
 | `PATCH /api/projects/{id}` | Edit name, aliases, description, currency hint (only the sent fields; `null` clears the optional ones) |
 | `POST /api/projects/{id}/apps` | An iOS app by bundle ID (optional numeric App Store ID) or an Android app by package name. Picked through a connection, it also binds that connection's `store_app` part (App Store ID for iOS, which is then required; package name for Android) |
 | `DELETE /api/projects/{id}/apps/{app_id}` | Removes the app and the `store_app` binding it created |
-| `POST /api/projects/{id}/bindings`, `DELETE …/bindings?connection_id&selector_type&selector_value` | Mark or unmark the part of a connection that belongs to the project (`method = manual`) |
+| `POST /api/projects/{id}/bindings`, `DELETE …/bindings?connection_id&selector_type&selector_value` | Mark or unmark the part of a connection that belongs to the project (`method = manual`). 409 when the part is already bound, a campaign is bound elsewhere, or a `store_app` is registered as another project's app (U-09) |
 
 - **Isolation (U-09):** a store key (bundle ID, package name, App Store ID) belongs to one project (409 for a second registration); another project's project-level connection cannot be bound (422); a campaign stays bound to one project per connection (409; moving it is the Unassigned flow, P2.07).
 - **Errors:** 404 unknown project, app, connection or binding; 409 conflict; 422 invalid input (bundle ID `com.example.app` form, package name Java-identifier segments, App Store ID digits).
