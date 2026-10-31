@@ -1,0 +1,205 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# C-10 Apple Ads (docs/connectors/apple-ads.md): Apple Ads Platform API 1.0 only (D-14, ADR-0014). Reports,
+# impression share, search term popularity, entity snapshots and the audit history of one ad account with
+# OAuth client credentials (an ES256 client secret JWT MIA signs and renews itself).
+id: apple_ads
+display_name: Apple Ads
+category: ads
+connection_level: account
+api_version: v1
+auth:
+  type: jwt_es256
+  credential_schema:
+    type: object
+    required: [client_id, team_id, key_id, private_key, ad_account_id]
+    properties:
+      client_id:
+        type: string
+        title: Client ID
+        description: The client ID Apple Ads shows for the API user after you upload the public key (SEARCHADS.…).
+        pattern: "^SEARCHADS\\.[A-Za-z0-9-]{8,}$"
+      team_id:
+        type: string
+        title: Team ID
+        description: The team ID shown next to the client ID (SEARCHADS.…).
+        pattern: "^SEARCHADS\\.[A-Za-z0-9-]{8,}$"
+      key_id:
+        type: string
+        title: Key ID
+        description: The key ID shown next to the client ID.
+        pattern: "^[A-Za-z0-9-]{8,}$"
+      private_key:
+        type: string
+        title: Private key
+        description: >-
+          The whole content of the ES256 (prime256v1) private key file whose public key you uploaded,
+          including the BEGIN and END lines. MIA signs the client secret with it and renews it itself.
+        format: textarea
+        writeOnly: true
+      ad_account_id:
+        type: string
+        title: Ad account ID
+        description: The ad account to read (Account Settings → Overview), digits only.
+        pattern: "^[0-9]{1,20}$"
+  guides:
+    - https://developer.apple.com/documentation/apple_ads
+    - https://ads.apple.com/help/campaigns/0022-use-the-campaign-management-api
+  notice: >-
+    MIA only reads with this API user; give it the "API Account Read Only" role (or "Limited Access: API
+    Read Only"). Writing needs "API Read & Write" and is enabled separately. MIA reads the last 90 days
+    first and fills older history in the background.
+  steps:
+    - text: >-
+        Create a key pair on your computer: openssl ecparam -genkey -name prime256v1 -noout -out
+        private-key.pem, then openssl ec -in private-key.pem -pubout -out public-key.pem.
+    - text: In Apple Ads → Account Settings → User Management invite an API user with the API Account Read Only role.
+      url: https://app-ads.apple.com/cm/app/settings/users
+    - text: Signed in as that API user, open Account Settings → API, upload public-key.pem and copy the client ID, team ID and key ID.
+      url: https://app-ads.apple.com/cm/app/settings/apicertificates
+    - text: Paste them, the content of private-key.pem and the ad account ID here.
+egress_domains:
+  - api.ads.apple.com
+  - appleid.apple.com
+rate_limit:
+  # Apple publishes no number; RateLimit-* headers and Retry-After on HTTP 429 are obeyed
+  requests_per_second: 2
+  quota_headers: [RateLimit-Limit, RateLimit-Remaining, RateLimit-Reset]
+  retry_after_headers: [Retry-After, RateLimit-Reset]
+  max_inline_wait_seconds: 60
+streams:
+  - name: campaign_country_daily
+    cursor: date_window
+    max_window_days: 90
+    backfill_depth_days: 730
+    restatement_days: 7
+    replacement:
+      mode: replace_scope
+      scope: [account, source_date]
+    schedule:
+      every: 6h
+      publication_lag_days: 0
+    retention_window_days: 730
+    caveats: >-
+      Spend (localSpend, in the ad account currency), impressions, taps (clicks) and Apple's installs per
+      campaign, day and country or region. installs_reported is Apple's totalInstalls (tap-through plus
+      view-through installs, each in its own column); new downloads and redownloads are Apple's split of
+      the same installs, never to be added to them. Days are the ad account's time zone days (ORTZ,
+      source_tz). The last 7 days are read again on every pull; the newest pull of an account day replaces
+      it in full. At most 90 days per request; the last 90 days are read first. History depth is not
+      documented (2 years assumed until SP-10).
+  - name: search_terms_daily
+    cursor: date_window
+    max_window_days: 90
+    backfill_depth_days: 730
+    restatement_days: 7
+    replacement:
+      mode: replace_scope
+      scope: [account, source_date]
+    schedule:
+      every: 1d
+      publication_lag_days: 0
+    retention_window_days: 730
+    caveats: >-
+      Spend, impressions, taps and installs per ad group, keyword, search term, day and country or region.
+      Search terms exist only in the ad account's time zone (ORTZ). Apple hides search terms with too few
+      impressions: their rows have no search_term_text (Apple's low volume bucket). Search term text is
+      what people typed in the App Store (untrusted free text). Rows of different keywords may match the
+      same search term.
+  - name: impression_share
+    cursor: date_window
+    max_window_days: 30
+    backfill_depth_days: 84
+    restatement_days: 2
+    replacement:
+      mode: replace_scope
+      scope: [account, source_date]
+    schedule:
+      every: 1d
+      publication_lag_days: 1
+    retention_window_days: 84
+    caveats: >-
+      Apple's own impression share range (low and high, fractions of 1), rank and search popularity (1-5)
+      per app, UTC day, country or region and search term, as Apple computes them (vendor_computed). Days
+      are UTC days, not the ad account's time zone. At most 30 days per request.
+  - name: search_term_popularity
+    cursor: date_window
+    max_window_days: 28
+    backfill_depth_days: 84
+    restatement_days: 7
+    replacement:
+      mode: replace_scope
+      scope: [account, source_date]
+    schedule:
+      every: 1d
+      publication_lag_days: 0
+    retention_window_days: 730
+    caveats: >-
+      Apple's weekly rank and popularity (1-5 and 1-100 scales) of App Store search terms per country or
+      region and genre, read for the countries the ad account's campaigns target; source_date is the week's
+      first day (UTC). For keyword candidates outside the existing campaigns; Apple's own computation
+      (vendor_computed). The endpoint's exact shape is verified with SP-10.
+  - name: campaigns
+    cursor: full_snapshot
+    max_window_days: 1
+    backfill_depth_days: 0
+    restatement_days: 0
+    replacement:
+      mode: keyed_upsert
+      scope: [campaign_id]
+    schedule:
+      every: 1d
+      publication_lag_days: 0
+    retention_window_days: null
+    caveats: >-
+      Every campaign of the ad account with status, daily and total budget (amounts in the ad account
+      currency), countries or regions, ad channel and the promoted app's Adam ID (promoted_app_ref).
+      config_json keeps every field as Apple returned it. A full snapshot a day and after every write; the
+      newest snapshot of a campaign wins.
+  - name: adgroups
+    cursor: full_snapshot
+    max_window_days: 1
+    backfill_depth_days: 0
+    restatement_days: 0
+    replacement:
+      mode: keyed_upsert
+      scope: [adgroup_id]
+    schedule:
+      every: 1d
+      publication_lag_days: 0
+    retention_window_days: null
+    caveats: >-
+      Every ad group with bid strategy (MANUAL_CPT or MAX_CONVERSIONS: keyword bids are ignored then),
+      default bid, CPA goal, Search Match and targeting dimensions. Names are free text the account owner
+      typed (untrusted). The newest snapshot wins.
+  - name: keywords
+    cursor: full_snapshot
+    max_window_days: 1
+    backfill_depth_days: 0
+    restatement_days: 0
+    replacement:
+      mode: keyed_upsert
+      scope: [keyword_id]
+    schedule:
+      every: 1d
+      publication_lag_days: 0
+    retention_window_days: null
+    caveats: >-
+      Every targeting keyword with its ad group, text, match type (EXACT or BROAD), status and bid. The
+      newest snapshot wins.
+  - name: audit_history
+    cursor: date_window
+    max_window_days: 30
+    backfill_depth_days: 180
+    restatement_days: 1
+    replacement:
+      mode: replace_scope
+      scope: [account, source_date]
+    schedule:
+      every: 1d
+      publication_lag_days: 0
+    retention_window_days: 180
+    caveats: >-
+      Apple's change history of the ad account: one row per change and changed field with the object, the
+      user (e-mail, hashed for agents), where it came from (UI, API, system) and the old and new value as
+      Apple reports them (non-string values as JSON). Apple keeps 6 months. Days are the ad account's time
+      zone days (source_tz); effective_at is UTC. Pulled daily, the previous day read again.

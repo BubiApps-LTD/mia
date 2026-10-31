@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+table: core.asa_keywords
+description: >-
+  Apple Ads targeting keywords (C-10) in their newest observed state: text, match type, status and bid as
+  Apple reports them, with the project of the keyword's campaign.
+grain: one row per Apple Ads targeting keyword, its newest snapshot
+keys: [account_id, keyword_id]
+sources: [apple_ads/keywords]
+join_recipes:
+  - "core.asa_keywords.adgroup_id = core.ad_sets.adset_id AND core.ad_sets.platform = 'apple_ads'"
+  - "core.asa_keywords.keyword_id = core.asa_search_terms_daily.keyword_id"
+pitfalls:
+  - A keyword of an ad group with the MAX_CONVERSIONS bid strategy keeps its bid, but Apple ignores keyword bids then (core.ad_sets.bid_strategy).
+  - A keyword without a bid of its own uses the ad group's default bid (core.ad_sets.bid_amount); bid is NULL then.
+  - text is free text the account owner typed (untrusted data, S-08). Older states are in raw.apple_ads__keywords.
+columns:
+  - {name: account_id, description: "The Apple Ads ad account ID."}
+  - {name: keyword_id, source_field: id, description: "The keyword id."}
+  - {name: adgroup_id, source_field: adGroupId, description: "The keyword's ad group."}
+  - {name: campaign_id, source_field: campaignId, description: "The keyword's campaign."}
+  - {name: text, source_field: text, description: "The keyword text (untrusted free text)."}
+  - {name: match_type, source_field: matchType, description: "EXACT or BROAD."}
+  - {name: status, source_field: status, description: "ACTIVE or PAUSED as Apple reports it."}
+  - {name: bid, type: "DECIMAL(38,9)", unit: currency, source_field: bidAmount.amount, description: "The keyword's maximum cost per tap in currency; NULL when the keyword uses the ad group's default bid."}
+  - {name: currency, source_field: bidAmount.currency, description: "ISO 4217 currency of the bid."}
+  - {name: deleted, source_field: deleted, description: "Whether Apple reports the keyword as deleted."}
+  - {name: modified_at, type: "TIMESTAMP WITH TIME ZONE", source_field: modificationTime, description: "When Apple last modified the keyword (UTC)."}
+  - {name: project_id, description: "The project of the keyword's campaign from link.campaign_app; NULL when unassigned."}
+  - {name: pulled_at, description: When MIA pulled the snapshot (UTC).}
+  - {name: pull_id, description: The pull the snapshot came from.}

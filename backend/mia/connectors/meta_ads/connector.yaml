@@ -1,0 +1,175 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# C-09 Meta Ads (docs/connectors/meta-ads.md): asynchronous Insights reports, entity snapshots and the
+# activities change log of one ad account with a system user token from the user's own Business Manager.
+id: meta_ads
+display_name: Meta Ads
+category: ads
+connection_level: account
+api_version: v26.0
+auth:
+  type: api_key
+  credential_schema:
+    type: object
+    required: [access_token, ad_account_id]
+    properties:
+      access_token:
+        type: string
+        title: System user access token
+        description: >-
+          The token of a system user in your own Business Manager with the ads_read permission and the ad
+          account assigned to it. No App Review is needed for your own ad accounts.
+        pattern: "^[A-Za-z0-9_|.-]{20,}$"
+        writeOnly: true
+      ad_account_id:
+        type: string
+        title: Ad account ID
+        description: The ad account to read, e.g. act_123456789012345 (Ads Manager → account menu).
+        pattern: "^(act_)?[0-9]{1,20}$"
+  guides:
+    - https://developers.facebook.com/docs/marketing-api/system-users/overview
+    - https://developers.facebook.com/docs/marketing-api/insights/best-practices
+  notice: >-
+    MIA only reads with this token. Meta's default "Limited Access" tier has strict hourly limits; MIA reads
+    the last 30 days first and fills older history in the background.
+  steps:
+    - text: In your Meta app (Business type) add the Marketing API product.
+      url: https://developers.facebook.com/apps
+    - text: In Business settings → Users → System users, add a system user and assign it your ad account with view access.
+      url: https://business.facebook.com/settings/system-users
+    - text: Generate a token for the system user with the ads_read permission (no expiry), then paste it and the ad account ID here.
+egress_domains:
+  - graph.facebook.com
+rate_limit:
+  # Limited Access tier: about 300 points an hour per ad account (+40 per active ad); a read is 1 point
+  requests_per_second: 2
+  requests_per_hour: 250
+  quota_headers: [X-Business-Use-Case-Usage, X-FB-Ads-Insights-Throttle, X-Ad-Account-Usage]
+  retry_after_headers: [Retry-After]
+  max_inline_wait_seconds: 60
+streams:
+  - name: campaign_country_daily
+    cursor: date_window
+    max_window_days: 30
+    backfill_depth_days: 1125
+    restatement_days: 28
+    replacement:
+      mode: replace_scope
+      scope: [account, source_date]
+    schedule:
+      every: 6h
+      publication_lag_days: 0
+    retention_window_days: 1125
+    caveats: >-
+      Spend, impressions, clicks and Meta's mobile_app_install claim (under the ad account's own attribution
+      setting) per campaign, day and country (Meta's country breakdown; "unknown" is a NULL country, the
+      reported value stays in country_reported). Spend is in the ad account currency. Days are the ad
+      account's time zone days (source_tz). Meta refreshes insights every 15 minutes and does not change
+      them after 28 days: the last 28 days are read again on every pull and the newest pull of an account
+      day replaces it in full. History goes back 37 months; the last 30 days are read first.
+  - name: conversions_daily
+    cursor: date_window
+    max_window_days: 30
+    backfill_depth_days: 1125
+    restatement_days: 28
+    attribution_lookback_days: 28
+    replacement:
+      mode: replace_scope
+      scope: [account, source_date]
+    schedule:
+      every: 6h
+      publication_lag_days: 0
+    retention_window_days: 1125
+    caveats: >-
+      Meta's conversions (actions) and conversion values (action_values) per campaign, day and action type,
+      one measurement product per attribution window: 1d_click, 7d_click, 28d_click, 1d_ev (engaged view),
+      1d_view, and default (the ad account's own attribution setting). The windows overlap and are never
+      added; a window Meta does not report is no row. 7d_view and 28d_view were removed by Meta on
+      2026-01-12. Days are the ad account's time zone days (source_tz); conversions keep arriving for the
+      28-day click window, which the 28 restatement days cover.
+  - name: skan_daily
+    cursor: date_window
+    max_window_days: 30
+    backfill_depth_days: 1125
+    restatement_days: 28
+    replacement:
+      mode: replace_scope
+      scope: [account, source_date]
+    schedule:
+      every: 6h
+      publication_lag_days: 0
+    retention_window_days: 1125
+    caveats: >-
+      SKAdNetwork postbacks of iOS campaigns as Meta reports them: actions per campaign, day, SKAN campaign id
+      and SKAN conversion value (skan_campaign_id, skan_conversion_id breakdowns). Raw only; not comparable
+      with Meta's modeled conversions. Days are the ad account's time zone days (source_tz).
+  - name: campaigns
+    cursor: full_snapshot
+    max_window_days: 1
+    backfill_depth_days: 0
+    restatement_days: 0
+    replacement:
+      mode: keyed_upsert
+      scope: [campaign_id]
+    schedule:
+      every: 1d
+      publication_lag_days: 0
+    retention_window_days: null
+    caveats: >-
+      Every campaign of the ad account (Meta's default edge: deleted ones are not listed) with objective,
+      bid strategy, budgets, smart_promotion_type and advantage_state (Advantage+ facts as Meta reports
+      them) and promoted_app_ref (promoted_object.object_store_url, the store URL Meta reports). Budgets
+      are amounts in the account currency (Meta's integers in the smallest unit divided by the currency
+      offset); config_json keeps every field as Meta returned it. A full snapshot a day and after every
+      write; the newest snapshot of a campaign wins, hist keeps every snapshot.
+  - name: adsets
+    cursor: full_snapshot
+    max_window_days: 1
+    backfill_depth_days: 0
+    restatement_days: 0
+    replacement:
+      mode: keyed_upsert
+      scope: [adset_id]
+    schedule:
+      every: 1d
+      publication_lag_days: 0
+    retention_window_days: null
+    caveats: >-
+      Every ad set with budgets, bid_amount (amount in the account currency), bid_strategy,
+      bid_constraints (Meta's object, unscaled), optimization goal and event
+      (promoted_object.custom_event_type), the promoted app's store URL, targeting countries, the
+      Advantage+ audience flag, attribution_spec and learning stage; targeting_json is the entire targeting
+      object. Targeting and names are free text the account owner typed (untrusted). The newest snapshot
+      wins.
+  - name: ads
+    cursor: full_snapshot
+    max_window_days: 1
+    backfill_depth_days: 0
+    restatement_days: 0
+    replacement:
+      mode: keyed_upsert
+      scope: [ad_id]
+    schedule:
+      every: 1d
+      publication_lag_days: 0
+    retention_window_days: null
+    caveats: >-
+      Every ad with its ad set, campaign, status and creative id. The newest snapshot wins. Raw only.
+  - name: activities
+    cursor: date_window
+    max_window_days: 30
+    backfill_depth_days: 90
+    restatement_days: 1
+    replacement:
+      mode: replace_scope
+      scope: [account, source_date]
+    schedule:
+      every: 1d
+      publication_lag_days: 0
+    retention_window_days: 90
+    caveats: >-
+      Meta's ad account activity log (act_<id>/activities): one row per activity with the event type, the
+      changed object, the person or app that made it (actor_name, hashed for agents) and old_value /
+      new_value from extra_data as Meta reports them (strings as is, other values as JSON; budgets in the
+      currency's smallest unit). Meta gives an activity no id: activity_id is a hash of the activity. Days
+      are the ad account's time zone days (source_tz); effective_at is UTC. Pulled daily, the previous day
+      read again; how far back Meta keeps activities is not documented (90 days assumed until SP-02).

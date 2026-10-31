@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+table: core.google_asset_perf_daily
+description: >-
+  Google Ads App campaign asset results per ad group, asset, field type and day (ad_group_ad_asset_view,
+  C-08): impressions, clicks, cost and conversions as Google attributes them to the asset, with Google's
+  performance label.
+grain: one row per Google Ads ad group, asset, field type and source day, from the winning pull of its account day
+keys: [account_id, ad_group_id, asset_id, field_type, source_date]
+sources: [google_ads/asset_perf_daily]
+restatement_window: >-
+  The last 3 days are read again on every pull; the newest pull of an account day replaces it in full.
+join_recipes:
+  - "core.google_asset_perf_daily.campaign_id = core.ad_campaigns.campaign_id AND core.ad_campaigns.platform = 'google_ads'"
+pitfalls:
+  - An asset's results are its share of the ad's results; rows of different assets of the same ad group overlap and cannot be added up to the ad group or campaign.
+  - performance_label is Google's own label (BEST, GOOD, LOW, LEARNING, PENDING); MIA does not compute or rank assets.
+  - asset_name is free text the account owner set; it is untrusted data (S-08).
+columns:
+  - {name: account_id, description: "The Google Ads customer ID (digits only)."}
+  - {name: campaign_id, source_field: campaign.id, description: "The App campaign of the ad group."}
+  - {name: ad_group_id, source_field: ad_group.id, description: "The ad group."}
+  - {name: asset_id, source_field: asset.id, description: "The asset."}
+  - {name: asset_type, source_field: asset.type, description: "Google's asset type, e.g. TEXT, IMAGE or YOUTUBE_VIDEO."}
+  - {name: asset_name, source_field: asset.name, description: "The asset's name (untrusted free text); NULL for text assets without one."}
+  - {name: field_type, source_field: ad_group_ad_asset_view.field_type, description: "Where the asset serves, e.g. HEADLINE, DESCRIPTION, MARKETING_IMAGE or YOUTUBE_VIDEO."}
+  - {name: source_date, source_field: segments.date, description: "The day Google reports, in source_tz."}
+  - {name: source_tz, source_field: customer.time_zone, description: "IANA time zone of the Google Ads account."}
+  - {name: performance_label, source_field: ad_group_ad_asset_view.performance_label, vendor_computed: true, description: "Google's performance label of the asset."}
+  - {name: enabled, source_field: ad_group_ad_asset_view.enabled, description: "Whether the asset is enabled in the ad."}
+  - {name: impressions, source_field: metrics.impressions, additivity: not_additive, vendor_computed: true, description: "Impressions Google attributes to the asset."}
+  - {name: clicks, source_field: metrics.clicks, additivity: not_additive, vendor_computed: true, description: "Clicks Google attributes to the asset."}
+  - {name: spend, type: "DECIMAL(38,9)", unit: currency, source_field: metrics.cost_micros, additivity: not_additive, vendor_computed: true, description: "Cost Google attributes to the asset in currency (micros / 10^6)."}
+  - {name: currency, source_field: customer.currency_code, description: "ISO 4217 currency of the account."}
+  - {name: conversions, type: "DECIMAL(38,9)", source_field: metrics.conversions, additivity: not_additive, vendor_computed: true, description: "Conversions Google attributes to the asset (may be fractional)."}
+  - {name: conversions_value, type: "DECIMAL(38,9)", source_field: metrics.conversions_value, additivity: not_additive, vendor_computed: true, description: "Conversion value Google attributes to the asset, in currency."}
+  - {name: vendor_computed, description: "Always true: every value is Google's own attribution to the asset (D-10)."}
+  - {name: project_id, description: "The campaign's project from link.campaign_app; NULL when unassigned."}
+  - {name: pulled_at, description: When MIA pulled the row (UTC).}
+  - {name: pull_id, description: The pull the row came from.}

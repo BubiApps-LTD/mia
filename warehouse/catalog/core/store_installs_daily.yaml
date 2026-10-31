@@ -1,25 +1,45 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 table: core.store_installs_daily
 description: >-
-  Daily install counts per store app and country as App Store Connect and Google Play report them.
-grain: one row per store app, source day and country
-keys: [source, store_app_ref, source_date, country]
-sources: [app_store_connect/installs_daily, google_play/installs_daily]
+  Daily install counts per store app and country as App Store Connect and Google Play report them; App Store
+  Connect Analytics Reports lines (App Downloads Standard, C-04) keep Apple's dimensions; Google Play report
+  bucket lines (country files of stats/installs, C-05) keep their file line number.
+grain: one row per store app, source day, country and the dimensions the store reports
+keys: [source, account_id, store_app_ref, source_date, country, line_number]
+sources: [app_store_connect/installs_daily, google_play/installs_daily, app_store_connect/analytics_downloads_daily, google_play/stats_installs]
+restatement_window: >-
+  Analytics Reports: an instance with a newer processingDate for the same app and Date replaces that day in
+  full; lines it no longer has drop out. Google Play bucket: the current and the previous month's files are
+  rewritten daily; the newest generation of a file replaces its lines in full.
 join_recipes:
   - "core.store_installs_daily.project_id = core.projects.project_id"
 pitfalls:
   - App Store Connect folds countries below its privacy threshold into country ZZ; per-country rows do not show them.
   - first_time_installs excludes reinstalls; redownloads (App Store) and install_events (Google Play, reinstalls included) are different counts and are not added to it.
   - store_app_ref is the Adam ID on the App Store and the package name on Google Play.
+  - Analytics Reports lines (line_number set) are split by download type, app version, device, source type and territory; Apple omits lines below its 5-user privacy threshold and adds noise (privacy_note), so a sum over lines is a lower bound.
+  - Google Play bucket lines (source google_play, line_number set) are the country breakdown of Play Console's install statistics; the other breakdowns (app version, device, language...) stay in raw.google_play__stats_installs and must not be added to them.
+  - Analytics Reports updates and restores are not installs and stay in raw (raw.app_store_connect__analytics_downloads_daily).
 columns:
   - {name: source, description: "Connector id of the store: app_store_connect or google_play."}
   - {name: account_id, description: Store account the report belongs to (vendor number or developer account).}
   - {name: store_app_ref, description: "The store's app key: Adam ID or package name."}
   - {name: source_date, description: The day the store reports.}
+  - {name: source_tz, description: "Time zone of source_date for Analytics Reports and Google Play bucket lines (UTC as MIA reads the stores' days until the live check, SP-06, P4.14); NULL for day files."}
   - {name: country, description: "ISO 3166 alpha-2 country code; ZZ for counts the store does not attribute to a country."}
   - {name: first_time_installs, additivity: sum_safe, description: "First-time installs or downloads as the store reports them."}
   - {name: redownloads, additivity: sum_safe, description: "App Store redownloads (reinstalls); NULL on Google Play."}
   - {name: install_events, additivity: "overlaps_with:first_time_installs", description: "Google Play install events, reinstalls included; NULL on the App Store."}
+  - {name: download_type, source_field: Download Type, description: "Analytics Reports download type (First-time download or Redownload); NULL for day files."}
+  - {name: app_version, source_field: App Version, description: "App version of the line, when reported."}
+  - {name: device, source_field: Device, description: "Device type of the line, when reported."}
+  - {name: platform_version, source_field: Platform Version, description: "OS version of the line, when reported."}
+  - {name: source_type, source_field: Source Type, description: "How the user reached the app (App Store search, browse, web referrer...), when reported."}
+  - {name: source_info, source_field: Source Info, description: "The referring app or site of the line, when reported."}
+  - {name: page_type, source_field: Page Type, description: "The App Store page type of the download, when reported."}
+  - {name: line_number, description: "Line number in the Analytics Reports instance (segments in order) or in the Google Play bucket file; NULL for day files."}
+  - {name: processing_date, source_field: processingDate, description: "processingDate of the Analytics Reports instance the line comes from (its revision); NULL for day files."}
+  - {name: privacy_note, description: "Apple's privacy threshold and noise caveat of Analytics Reports lines (V-05); NULL for day files."}
   - {name: project_id, description: "The app's project from its store_app binding; NULL when unbound or bound to several projects."}
   - {name: pulled_at, description: When MIA pulled the row (UTC).}
   - {name: pull_id, description: The pull the row came from.}

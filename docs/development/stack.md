@@ -1,6 +1,6 @@
 # Technology stack and repo structure
 
-> Last updated: 2026-10-30 — P1.14 · Source: blueprint §18.1, §18.2 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P2.01 · Source: blueprint §18.1, §18.2 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Stack (D-05)
 
@@ -10,6 +10,8 @@
 | Web | FastAPI + Uvicorn | ASGI; the MCP SDK is mounted into the same app |
 | MCP | `mcp` 2.x (`MCPServer`, streamable HTTP) | Official SDK; 2026-07-28 + 2025-11-25 |
 | Analytics | DuckDB 2.0.0 (locked by ADR; patch versions after tests), PyArrow | [§8.1](../data/storage.md) |
+| SQL parsing | `sqlglot` (DuckDB dialect, pinned exact version) | Query sandbox pre-check and permission-aware compiler ([sandbox](../mcp/sandbox.md)) |
+| Time zones for DuckDB results | `pytz` | DuckDB's Python client needs it to return `TIMESTAMPTZ` values from the query worker (P3.07) |
 | State | SQLite (WAL) + SQLAlchemy Core + Alembic | Small and robust; migrations |
 | HTTP | `httpx` (async) | Uniform client; allowlist wrapper (U-05). Official SDKs only where the protocol requires them: BigQuery Storage Read API (`google-cloud-bigquery-storage`). |
 | Encryption | `cryptography` (AESGCM), `argon2-cffi` | S-01, S-06 |
@@ -27,7 +29,7 @@
 
 ## Panel toolchain
 
-`panel/package.json` pins pnpm through `packageManager` (`corepack pnpm` works when `pnpm` is not on PATH) and requires Node >= 22.12; `pnpm-lock.yaml` is committed. Stack: React 19, Vite, TypeScript 6 (`strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`; typescript-eslint does not support TypeScript 7 yet), Tailwind 4 via `@tailwindcss/vite`, shadcn/ui (`components.json`, tokens in `src/index.css`, components in `src/components/ui/`), TanStack Router (code-based route tree in `src/router.tsx`) and TanStack Query (one `QueryClient` in `src/app.tsx`). Scripts: `lint` (eslint `strictTypeChecked` + react-hooks, then `prettier --check`), `typecheck` (`tsc -b`), `test` (vitest + jsdom + Testing Library, `src/**/*.test.tsx`), `build`, `dev` (proxies `/api` and `/healthz` to `127.0.0.1:8790`) and `e2e` (Playwright skeleton in `e2e/`; browsers are installed on demand and the suite is not yet part of a gate). `gate verify:task` (when `panel/` changed) and `gate verify:batch` run lint, typecheck and test, installing from the lockfile first when `node_modules` is missing.
+`panel/package.json` pins pnpm through `packageManager` (`corepack pnpm` works when `pnpm` is not on PATH) and requires Node >= 22.12; `pnpm-lock.yaml` is committed. Stack: React 19, Vite, TypeScript 6 (`strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`; typescript-eslint does not support TypeScript 7 yet), Tailwind 4 via `@tailwindcss/vite`, shadcn/ui (`components.json`, tokens in `src/index.css`, components in `src/components/ui/`), TanStack Router (code-based route tree in `src/router.tsx`) and TanStack Query (one `QueryClient` in `src/app.tsx`). Scripts: `lint` (eslint `strictTypeChecked` + react-hooks, then `prettier --check`), `typecheck` (`tsc -b`), `test` (vitest + jsdom + Testing Library, `src/**/*.test.{ts,tsx}`), `build`, `api:generate` (rewrites the generated API types, see [panel API](../panel/panel.md#panel-api-and-client)), `dev` (proxies `/api` and `/healthz` to `127.0.0.1:8790`) and `e2e` (Playwright in `e2e/`: the `shell` project under `vite preview`, the `wizard` project against the real backend (P2.11); browsers are installed on demand with `pnpm exec playwright install chromium`; `verify:smoke` runs the wizard project). `gate verify:task` (when `panel/` changed) and `gate verify:batch` run lint, typecheck and test, installing from the lockfile first when `node_modules` is missing.
 
 ## Repo structure
 
@@ -40,7 +42,7 @@ mia/
 │   ├── mia/
 │   │   ├── app.py                 # FastAPI setup, lifespan, mounts
 │   │   ├── config.py
-│   │   ├── cli.py                 # mia init|backup|restore|rotate-key|doctor|demo|rebuild-warehouse|compact|dev record
+│   │   ├── cli.py                 # mia init|backup|restore|rotate-key|doctor|demo|rebuild-warehouse|compact|mcp-token|mcp-calls|mcp-stdio|mcp-bundle|dev record
 │   │   ├── datadir.py             # data folder layout, mia init
 │   │   ├── doctor.py              # mia doctor checks and redacted report
 │   │   ├── vault/                 # S-01

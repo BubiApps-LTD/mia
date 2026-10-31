@@ -1,0 +1,269 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import { useQuery } from "@tanstack/react-query";
+
+import {
+  type AuthStatus,
+  type ConnectionDetail,
+  type ConnectionSummary,
+  type DataCatalog,
+  type DataFreshness,
+  type ProjectDetail,
+  type ProjectInfo,
+  type SetupState,
+  type SourceCard,
+  type TableDetail,
+  type LogList,
+  type QueryRows,
+  type SessionInfo,
+  type SettingsState,
+  type UnassignedList,
+  setCsrfToken,
+} from "@/api/client";
+import { errorMessage, useApi } from "@/api/context";
+
+export const AUTH_QUERY_KEY = ["auth-status"] as const;
+export const SETUP_QUERY_KEY = ["setup"] as const;
+export const PROJECTS_QUERY_KEY = ["projects"] as const;
+export const CONNECTIONS_QUERY_KEY = ["connections"] as const;
+export const SOURCES_QUERY_KEY = ["sources"] as const;
+export const UNASSIGNED_QUERY_KEY = ["unassigned"] as const;
+export const DATA_QUERY_KEY = ["data"] as const;
+export const SETTINGS_QUERY_KEY = ["settings"] as const;
+export const SESSIONS_QUERY_KEY = ["auth-sessions"] as const;
+
+export function connectionQueryKey(connectionId: string) {
+  return ["connections", connectionId] as const;
+}
+
+export function projectQueryKey(projectId: string) {
+  return ["projects", projectId] as const;
+}
+
+/** Whether the admin password is set and this browser is signed in; remembers the session's CSRF token. */
+export function useAuthStatus() {
+  const client = useApi();
+  return useQuery({
+    queryKey: AUTH_QUERY_KEY,
+    queryFn: async (): Promise<AuthStatus> => {
+      const { data, error } = await client.GET("/api/auth/status");
+      if (data === undefined) throw new Error(errorMessage(error, "The panel is not reachable."));
+      setCsrfToken(data.csrf_token);
+      return data;
+    },
+  });
+}
+
+/** The setup wizard's progress; only for a signed-in browser. */
+export function useSetupState(enabled: boolean) {
+  const client = useApi();
+  return useQuery({
+    queryKey: SETUP_QUERY_KEY,
+    enabled,
+    queryFn: async (): Promise<SetupState> => {
+      const { data, error } = await client.GET("/api/setup");
+      if (data === undefined)
+        throw new Error(errorMessage(error, "The setup state is not available."));
+      return data;
+    },
+  });
+}
+
+/** Every project with its apps (the Projects page). */
+export function useProjects(enabled = true) {
+  const client = useApi();
+  return useQuery({
+    queryKey: PROJECTS_QUERY_KEY,
+    enabled,
+    queryFn: async (): Promise<ProjectInfo[]> => {
+      const { data, error } = await client.GET("/api/projects");
+      if (data === undefined)
+        throw new Error(errorMessage(error, "The projects are not available."));
+      return data;
+    },
+  });
+}
+
+/** One project with its apps, source bindings and the connections it may use. */
+export function useProject(projectId: string) {
+  const client = useApi();
+  return useQuery({
+    queryKey: projectQueryKey(projectId),
+    retry: false, // a missing project is shown at once; the next mount or focus asks again
+    queryFn: async (): Promise<ProjectDetail> => {
+      const { data, error } = await client.GET("/api/projects/{project_id}", {
+        params: { path: { project_id: projectId } },
+      });
+      if (data === undefined) throw new Error(errorMessage(error, "The project is not available."));
+      return data;
+    },
+  });
+}
+
+/** Every connection with its projects, credential state, expiry and stream count (the Connections page). */
+export function useConnections() {
+  const client = useApi();
+  return useQuery({
+    queryKey: CONNECTIONS_QUERY_KEY,
+    queryFn: async (): Promise<ConnectionSummary[]> => {
+      const { data, error } = await client.GET("/api/connections");
+      if (data === undefined)
+        throw new Error(errorMessage(error, "The connections are not available."));
+      return data;
+    },
+  });
+}
+
+/** One connection with its bindings, credential form, streams and recent errors. */
+export function useConnection(connectionId: string) {
+  const client = useApi();
+  return useQuery({
+    queryKey: connectionQueryKey(connectionId),
+    retry: false,
+    queryFn: async (): Promise<ConnectionDetail> => {
+      const { data, error } = await client.GET("/api/connections/{connection_id}", {
+        params: { path: { connection_id: connectionId } },
+      });
+      if (data === undefined)
+        throw new Error(errorMessage(error, "The connection is not available."));
+      return data;
+    },
+  });
+}
+
+/** The source cards of the shipped connectors in category order; project-level connections of `projectId`. */
+export function useSourceCards(projectId: string) {
+  const client = useApi();
+  return useQuery({
+    queryKey: [...SOURCES_QUERY_KEY, projectId] as const,
+    queryFn: async (): Promise<SourceCard[]> => {
+      const { data, error } = await client.GET("/api/sources", {
+        params: { query: { project_id: projectId } },
+      });
+      if (data === undefined)
+        throw new Error(errorMessage(error, "The source cards are not available."));
+      return data;
+    },
+  });
+}
+
+/** The campaigns, store apps and ad units that belong to no project (the Unassigned page). */
+export function useUnassigned() {
+  const client = useApi();
+  return useQuery({
+    queryKey: UNASSIGNED_QUERY_KEY,
+    queryFn: async (): Promise<UnassignedList> => {
+      const { data, error } = await client.GET("/api/unassigned");
+      if (data === undefined)
+        throw new Error(errorMessage(error, "The unassigned list is not available."));
+      return data;
+    },
+  });
+}
+
+/** The catalog of the published generation and the projects the Data page can scope to. */
+export function useDataCatalog() {
+  const client = useApi();
+  return useQuery({
+    queryKey: [...DATA_QUERY_KEY, "catalog"] as const,
+    queryFn: async (): Promise<DataCatalog> => {
+      const { data, error } = await client.GET("/api/data/catalog");
+      if (data === undefined) throw new Error(errorMessage(error, "The catalog is not available."));
+      return data;
+    },
+  });
+}
+
+/** One table's column dictionary and catalog documentation. */
+export function useDataTable(table: string | null) {
+  const client = useApi();
+  return useQuery({
+    queryKey: [...DATA_QUERY_KEY, "table", table] as const,
+    enabled: table !== null,
+    retry: false,
+    queryFn: async (): Promise<TableDetail> => {
+      const { data, error } = await client.GET("/api/data/tables/{table}", {
+        params: { path: { table: table ?? "" } },
+      });
+      if (data === undefined) throw new Error(errorMessage(error, "The table is not available."));
+      return data;
+    },
+  });
+}
+
+/** The first rows of a table in a project or the portfolio, read through the sandbox. */
+export function useTablePreview(table: string | null, project: string) {
+  const client = useApi();
+  return useQuery({
+    queryKey: [...DATA_QUERY_KEY, "preview", table, project] as const,
+    enabled: table !== null,
+    retry: false,
+    queryFn: async (): Promise<QueryRows> => {
+      const { data, error } = await client.GET("/api/data/tables/{table}/preview", {
+        params: { path: { table: table ?? "" }, query: { project } },
+      });
+      if (data === undefined) throw new Error(errorMessage(error, "The preview is not available."));
+      return data;
+    },
+  });
+}
+
+/** Per stream freshness, schedule, jobs and gaps, and the meta.gaps records of a scope. */
+export function useDataFreshness(project: string) {
+  const client = useApi();
+  return useQuery({
+    queryKey: [...DATA_QUERY_KEY, "freshness", project] as const,
+    retry: false,
+    queryFn: async (): Promise<DataFreshness> => {
+      const { data, error } = await client.GET("/api/data/freshness", {
+        params: { query: { project } },
+      });
+      if (data === undefined)
+        throw new Error(errorMessage(error, "The freshness is not available."));
+      return data;
+    },
+  });
+}
+
+/** Every setting of the Settings page (public URL, backups, retention, security, update check, about). */
+export function useSettings() {
+  const client = useApi();
+  return useQuery({
+    queryKey: SETTINGS_QUERY_KEY,
+    queryFn: async (): Promise<SettingsState> => {
+      const { data, error } = await client.GET("/api/settings");
+      if (data === undefined)
+        throw new Error(errorMessage(error, "The settings are not available."));
+      return data;
+    },
+  });
+}
+
+/** The newest log records of the running service at a level or above, newest first. */
+export function useLogs(level: "DEBUG" | "INFO" | "WARNING" | "ERROR" | "CRITICAL") {
+  const client = useApi();
+  return useQuery({
+    queryKey: [...SETTINGS_QUERY_KEY, "logs", level] as const,
+    queryFn: async (): Promise<LogList> => {
+      const { data, error } = await client.GET("/api/settings/logs", {
+        params: { query: { level, limit: 200 } },
+      });
+      if (data === undefined) throw new Error(errorMessage(error, "The logs are not available."));
+      return data;
+    },
+  });
+}
+
+/** The live panel sessions (this browser marked `current`). */
+export function useSessions() {
+  const client = useApi();
+  return useQuery({
+    queryKey: SESSIONS_QUERY_KEY,
+    queryFn: async (): Promise<SessionInfo[]> => {
+      const { data, error } = await client.GET("/api/auth/sessions");
+      if (data === undefined)
+        throw new Error(errorMessage(error, "The sessions are not available."));
+      return data;
+    },
+  });
+}

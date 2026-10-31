@@ -151,3 +151,17 @@ class GenerationPublisher:
         generation = self._store.record_and_switch(n, final.stat().st_size)
         self.publishes += 1
         return generation
+
+
+def publish_warehouse(warehouse: Path, data_dir: Path, store: GenerationStore) -> Generation:
+    """Publish the warehouse file ``warehouse`` as the next generation and switch the pointer to it.
+
+    For a process that writes ``mia.duckdb`` outside the writer loop (``mia rebuild-warehouse``): it opens
+    the file as its writer for the copy, so it fails while another process holds the file (T-01). Without a
+    published generation the query worker has nothing to read and every MCP data tool answers "no data".
+    """
+    with duckdb.connect(str(warehouse)) as conn:
+        generation = GenerationPublisher(conn, data_dir, store).publish()
+    if generation is None:  # pragma: no cover - a fresh publisher never coalesces
+        raise RuntimeError("the publish was coalesced into another publish")
+    return generation

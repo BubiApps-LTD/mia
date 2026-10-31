@@ -7,9 +7,20 @@ import {
   createRouter,
 } from "@tanstack/react-router";
 
+import {
+  ConnectionRoute,
+  ConnectionsRoute,
+  DataRoute,
+  OAuthCallbackRoute,
+  SettingsRoute,
+  UnassignedRoute,
+} from "@/routes/connections";
 import { HomePage } from "@/routes/home";
+import { LoginPage } from "@/routes/login";
 import { NotFoundPage } from "@/routes/not-found";
+import { ProjectRoute } from "@/routes/project";
 import { RootLayout } from "@/routes/root";
+import { SetupPage } from "@/routes/setup";
 
 const rootRoute = createRootRoute({
   component: RootLayout,
@@ -22,7 +33,78 @@ const homeRoute = createRoute({
   component: HomePage,
 });
 
-const routeTree = rootRoute.addChildren([homeRoute]);
+const setupRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/setup",
+  component: SetupPage,
+});
+
+const loginRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/login",
+  component: LoginPage,
+});
+
+const projectRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/projects/$projectId",
+  component: function ProjectRouteComponent() {
+    const { projectId } = projectRoute.useParams();
+    return <ProjectRoute projectId={projectId} />;
+  },
+});
+
+const connectionsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/connections",
+  component: ConnectionsRoute,
+});
+
+const connectionRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/connections/$connectionId",
+  component: function ConnectionRouteComponent() {
+    const { connectionId } = connectionRoute.useParams();
+    return <ConnectionRoute connectionId={connectionId} />;
+  },
+});
+
+const unassignedRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/unassigned",
+  component: UnassignedRoute,
+});
+
+const dataRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/data",
+  component: DataRoute,
+});
+
+const settingsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/settings",
+  component: SettingsRoute,
+});
+
+const oauthCallbackRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/oauth/callback",
+  component: OAuthCallbackRoute,
+});
+
+const routeTree = rootRoute.addChildren([
+  homeRoute,
+  setupRoute,
+  loginRoute,
+  projectRoute,
+  connectionsRoute,
+  connectionRoute,
+  unassignedRoute,
+  dataRoute,
+  settingsRoute,
+  oauthCallbackRoute,
+]);
 
 interface CreateAppRouterOptions {
   /** Start at this path with in-memory history (tests); browser history otherwise. */

@@ -11,5 +11,88 @@
 #     shutdown: 2027-05-01             # announced shutdown date, or null
 #     source: https://vendor.example/changelog   # vendor notice for the shutdown date
 #
-# Empty until the first connector with an API_VERSION constant lands.
-apis: []
+apis:
+  - connector: ecb_fx
+    api: ECB Data Portal SDMX 2.1 REST data API (SDMX-CSV)
+    version: 1.0.0
+    owner: maintainer
+    checked: 2026-10-31
+    shutdown: null
+    source: https://data.ecb.europa.eu/help/api/overview
+  - connector: revenuecat
+    api: RevenueCat REST API
+    version: v2
+    owner: maintainer
+    checked: 2026-10-31
+    shutdown: null
+    source: https://www.revenuecat.com/docs/api-v2
+  - connector: revenuecat
+    api: Amazon S3 REST API (export bucket, also GCS XML API interoperability)
+    version: 2006-03-01
+    owner: maintainer
+    checked: 2026-10-31
+    shutdown: null
+    source: https://docs.aws.amazon.com/AmazonS3/latest/API/API_ListObjectsV2.html
+  - connector: revenuecat
+    api: Azure Blob Storage REST API (export bucket)
+    version: 2021-08-06
+    owner: maintainer
+    checked: 2026-10-31
+    shutdown: null
+    source: https://learn.microsoft.com/en-us/rest/api/storageservices/versioning-for-the-azure-storage-services
+  - connector: revenuecat
+    api: RevenueCat webhooks
+    version: "1.0"
+    owner: maintainer
+    checked: 2026-10-31
+    shutdown: null
+    source: https://www.revenuecat.com/docs/integrations/webhooks
+  - connector: app_store_connect
+    api: App Store Connect API (Sales and Trends, Finance, customer reviews, apps)
+    version: v1
+    owner: maintainer
+    checked: 2026-10-31
+    shutdown: null
+    source: https://developer.apple.com/documentation/appstoreconnectapi
+  - connector: google_play
+    api: Google Play Android Developer API (voided purchases, reviews)
+    version: v3
+    owner: maintainer
+    checked: 2026-10-31
+    shutdown: null
+    source: https://developers.google.com/android-publisher
+  - connector: google_play
+    api: Google Play Developer Reporting API (vitals, app list)
+    version: v1beta1
+    owner: maintainer
+    checked: 2026-10-31
+    shutdown: null
+    source: https://developers.google.com/play/developer/reporting
+  - connector: google_play
+    api: Cloud Storage JSON API (Play Console report bucket)
+    version: v1
+    owner: maintainer
+    checked: 2026-10-31
+    shutdown: null
+    source: https://cloud.google.com/storage/docs/json_api
+  - connector: google_ads
+    api: Google Ads API (REST, GAQL searchStream; v26.1 under the v26 path)
+    version: v26
+    owner: maintainer
+    checked: 2026-10-31
+    shutdown: null
+    source: https://developers.google.com/google-ads/api/docs/sunset-dates
+  - connector: meta_ads
+    api: Meta Graph/Marketing API (Insights)
+    version: v26.0
+    owner: maintainer
+    checked: 2026-10-31
+    shutdown: null
+    source: https://developers.facebook.com/docs/graph-api/changelog/versions
+  - connector: apple_ads
+    api: Apple Ads Platform API 1.0 (reports, insights, campaigns, audit history; replaces Campaign Management API v5, which shuts down 2027-01-26 and is not used)
+    version: v1
+    owner: maintainer
+    checked: 2026-10-31
+    shutdown: null
+    source: https://developer.apple.com/documentation/apple_ads

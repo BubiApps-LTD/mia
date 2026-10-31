@@ -3,8 +3,10 @@
 """Shared test setup: the app loads its master key (S-01) and opens ``state.sqlite`` (T-05) on startup, so
 every test gets its own key file and data folder."""
 
+import logging
 import os
 import secrets
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -29,3 +31,36 @@ def data_dir(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.Monke
     path = tmp_path_factory.mktemp("data")
     monkeypatch.setenv(DATA_DIR_ENV, str(path))
     return path
+
+
+_UVICORN_LOGGERS = ("uvicorn", "uvicorn.error", "uvicorn.access", "uvicorn.asgi")
+
+
+def _restoring_uvicorn_loggers() -> Iterator[None]:
+    """Undo what ``uvicorn.Config(log_level=...)`` does to the global ``uvicorn`` loggers.
+
+    A test that starts a server would otherwise change the level, handlers and ``propagate`` of these
+    loggers for every later test, and a test that expects their records would depend on test order.
+    """
+    saved = []
+    for name in _UVICORN_LOGGERS:
+        logger = logging.getLogger(name)
+        saved.append((logger, logger.level, logger.propagate, list(logger.handlers), logger.disabled))
+    yield
+    for logger, level, propagate, handlers, disabled in saved:
+        logger.setLevel(level)
+        logger.propagate = propagate
+        logger.handlers[:] = handlers
+        logger.disabled = disabled
+
+
+@pytest.fixture(autouse=True, scope="module")
+def restore_uvicorn_loggers_per_module() -> Iterator[None]:
+    """Module-scoped servers (autouse runs before them, so this restores after their teardown)."""
+    yield from _restoring_uvicorn_loggers()
+
+
+@pytest.fixture(autouse=True)
+def restore_uvicorn_loggers() -> Iterator[None]:
+    """Servers started by a test or a function-scoped fixture."""
+    yield from _restoring_uvicorn_loggers()

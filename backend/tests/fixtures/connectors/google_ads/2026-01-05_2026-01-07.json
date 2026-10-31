@@ -1,0 +1,112 @@
+{
+ "connector": "google_ads",
+ "exchanges": [
+  {
+   "request": {
+    "body": {
+     "json": {
+      "query": "SELECT customer.currency_code, customer.time_zone, campaign.id, segments.date, segments.geo_target_country, metrics.cost_micros, metrics.impressions, metrics.clicks FROM campaign WHERE campaign.advertising_channel_type = 'MULTI_CHANNEL' AND campaign.advertising_channel_sub_type IN ('APP_CAMPAIGN', 'APP_CAMPAIGN_FOR_ENGAGEMENT', 'APP_CAMPAIGN_FOR_PRE_REGISTRATION') AND segments.date BETWEEN '2026-01-05' AND '2026-01-07'"
+     }
+    },
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "[REDACTED]",
+     "Content-Type": "application/json"
+    },
+    "method": "POST",
+    "url": "https://googleads.googleapis.com/v26/customers/1234567890/googleAds:searchStream"
+   },
+   "response": {
+    "headers": {
+     "Content-Type": "application/json; charset=UTF-8"
+    },
+    "json": [
+     {
+      "requestId": "fake-1",
+      "results": [
+       {
+        "campaign": {
+         "id": "111"
+        },
+        "customer": {
+         "currencyCode": "USD",
+         "timeZone": "America/New_York"
+        },
+        "metrics": {
+         "clicks": "40",
+         "costMicros": "12340000",
+         "impressions": "1500"
+        },
+        "segments": {
+         "date": "2026-01-05",
+         "geoTargetCountry": "geoTargetConstants/2840"
+        }
+       },
+       {
+        "campaign": {
+         "id": "111"
+        },
+        "customer": {
+         "currencyCode": "USD",
+         "timeZone": "America/New_York"
+        },
+        "metrics": {
+         "costMicros": "1500000",
+         "impressions": "300"
+        },
+        "segments": {
+         "date": "2026-01-05",
+         "geoTargetCountry": "geoTargetConstants/2792"
+        }
+       }
+      ]
+     },
+     {
+      "requestId": "fake-1",
+      "results": [
+       {
+        "campaign": {
+         "id": "222"
+        },
+        "customer": {
+         "currencyCode": "USD",
+         "timeZone": "America/New_York"
+        },
+        "metrics": {
+         "clicks": "55",
+         "costMicros": "20000000",
+         "impressions": "2100"
+        },
+        "segments": {
+         "date": "2026-01-06",
+         "geoTargetCountry": "geoTargetConstants/2840"
+        }
+       },
+       {
+        "campaign": {
+         "id": "222"
+        },
+        "customer": {
+         "currencyCode": "USD",
+         "timeZone": "America/New_York"
+        },
+        "metrics": {
+         "costMicros": "10000",
+         "impressions": "3"
+        },
+        "segments": {
+         "date": "2026-01-07"
+        }
+       }
+      ]
+     }
+    ],
+    "status": 200
+   }
+  }
+ ],
+ "fixture_origin": "docs",
+ "format": "mia-connector-fixture",
+ "redacted": true,
+ "version": 1
+}

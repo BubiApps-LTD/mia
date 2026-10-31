@@ -1,0 +1,547 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+
+"""C-10 Apple Ads (P4.12): declaration (Platform API 1.0 only), client secret JWT signing and renewal, access
+token trade and renewal, ``X-AP-Context``, reports in 90-day chunks, impression share, search term popularity,
+entity snapshots, audit history, ``live_get``, rate limit headers, card, error kinds.
+
+The committed fixture (``tests/fixtures/connectors/apple_ads``, ``fixture_origin: docs``) is what the recorder
+writes from the fake API's documented sample (campaign-country days of 2026-01-05..07); it is regenerated
+with ``MIA_REGENERATE_FIXTURES=1``. The golden file holds the raw rows it must produce.
+"""
+
+import base64
+import json
+import os
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
+from pathlib import Path
+
+import pyarrow.parquet as pq
+import pytest
+
+from mia.connectors.apple_ads import API_VERSION, REPORT_STREAMS, AppleAdsConnector
+from mia.connectors.apple_ads.connector import account_digits
+from mia.connectors.apple_ads.entities import ADGROUPS, CAMPAIGNS, KEYWORDS
+from mia.connectors.apple_ads.fake import (
+    ADGROUP_IOS,
+    ADGROUP_SKY,
+    CAMPAIGN_IOS,
+    CAMPAIGN_SKY,
+    DOCS_ACCOUNT,
+    KEYWORD_WEATHER,
+    FakeAccount,
+    FakeAppleAdsApi,
+    docs_credential,
+    docs_key,
+    docs_sample,
+)
+from mia.connectors.apple_ads.reports import (
+    CAMPAIGN_COUNTRY_DAILY,
+    IMPRESSION_SHARE,
+    SEARCH_TERMS_DAILY,
+)
+from mia.connectors.apple_ads.token import (
+    CLIENT_SECRET_LIFETIME,
+    AccessTokens,
+    sign_client_secret,
+)
+from mia.connectors.base import (
+    AuthError,
+    Category,
+    ConnectionLevel,
+    EgressRefused,
+    EntityNotFoundError,
+    HttpClient,
+    PermissionMissing,
+    RateLimited,
+    TransientError,
+    make_client,
+)
+from mia.connectors.base.card import CardConnector
+from mia.connectors.base.recorder import ReplayTransport, fixture_leaks, load_fixture, record
+from mia.connectors.base.spec import AuthType, Cursor, ReplacementMode
+from mia.connectors.registry import connector_by_id
+from mia.lake.writer import LakeWriter
+
+FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
+APPLE_FIXTURE = FIXTURES / "connectors" / "apple_ads" / "2026-01-05_2026-01-07.json"
+APPLE_GOLDEN = FIXTURES / "golden" / "apple_ads" / "raw_campaign_country_daily.json"
+WINDOW = (date(2026, 1, 5), date(2026, 1, 7))
+FIXED_SALT = b"apple-ads-docs-fixture"
+NOW = datetime(2026, 1, 10, 18, 0, tzinfo=UTC)
+LA = "America/Los_Angeles"
+
+
+class Clock:
+    def __init__(self, start: datetime = NOW) -> None:
+        self.now = start
+
+    def __call__(self) -> datetime:
+        return self.now
+
+
+def setup(**fake: object) -> tuple[AppleAdsConnector, FakeAppleAdsApi, Clock]:
+    api = FakeAppleAdsApi(accounts=[docs_sample()], **fake)  # type: ignore[arg-type]
+    clock = Clock()
+    return AppleAdsConnector(docs_credential(), transport=api, now=clock), api, clock
+
+
+def client_for(connector: AppleAdsConnector, api: FakeAppleAdsApi) -> HttpClient:
+    async def no_wait(_: float) -> None:
+        return None
+
+    return make_client(connector.egress_domains, api, sleep=no_wait)
+
+
+def claims_of(secret: str) -> tuple[dict[str, object], dict[str, object]]:
+    header, claims, _ = secret.split(".")
+
+    def decode(part: str) -> dict[str, object]:
+        decoded: dict[str, object] = json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4)))
+        return decoded
+
+    return decode(header), decode(claims)
+
+
+# --- declaration -------------------------------------------------------------------------------------------
+
+
+def test_declaration_is_an_account_level_platform_api_ads_source() -> None:
+    connector = connector_by_id("apple_ads")
+    assert isinstance(connector, AppleAdsConnector)
+    assert isinstance(connector, CardConnector)
+    spec = connector.spec
+    assert (spec.category, spec.auth.type, spec.connection_level, spec.api_version) == (
+        Category.ADS,
+        AuthType.JWT_ES256,
+        ConnectionLevel.ACCOUNT,
+        API_VERSION,
+    )
+    assert API_VERSION == "v1"  # Platform API 1.0 only (D-14): no Campaign Management API v5 path
+    assert spec.egress_domains == frozenset({"api.ads.apple.com", "appleid.apple.com"})
+    assert spec.auth.credential_schema["required"] == [
+        "client_id",
+        "team_id",
+        "key_id",
+        "private_key",
+        "ad_account_id",
+    ]
+    assert spec.auth.credential_schema["properties"]["private_key"]["writeOnly"] is True
+    assert set(spec.rate_limit.quota_headers) == {"RateLimit-Limit", "RateLimit-Remaining", "RateLimit-Reset"}
+    assert [s.name for s in spec.streams] == [
+        "campaign_country_daily",
+        "search_terms_daily",
+        "impression_share",
+        "search_term_popularity",
+        "campaigns",
+        "adgroups",
+        "keywords",
+        "audit_history",
+    ]
+    for name in ("campaign_country_daily", "search_terms_daily"):
+        declared = spec.stream(name)
+        assert (declared.cursor, declared.max_window_days, declared.restatement_days) == (
+            Cursor.DATE_WINDOW,
+            90,
+            7,
+        )
+        assert (declared.replacement.mode, declared.replacement.scope) == (
+            ReplacementMode.REPLACE_SCOPE,
+            ("account", "source_date"),
+        )
+    assert spec.stream("impression_share").max_window_days == 30
+    assert spec.stream("audit_history").backfill_depth_days == 180  # Apple keeps 6 months
+    for name in ("campaigns", "adgroups", "keywords"):
+        assert spec.stream(name).replacement.mode is ReplacementMode.KEYED_UPSERT
+
+
+def test_declared_rules_match_the_demo_streams() -> None:
+    from mia.cli import version_rules
+    from mia.demo.generator import VERSION_RULES
+
+    rules = version_rules()
+    for name in ("campaign_country_daily", "campaigns"):
+        ours, demo = rules[("apple_ads", name)], VERSION_RULES[("apple_ads", name)]
+        assert (ours.mode, ours.scope, ours.key) == (demo.mode, demo.scope, demo.key)
+
+
+def test_no_campaign_management_v5_path_exists() -> None:
+    source = Path(__file__).resolve().parents[2] / "mia" / "connectors" / "apple_ads"
+    for path in source.glob("*.py"):
+        text = path.read_text(encoding="utf-8")
+        assert "api.searchads.apple.com" not in text
+        assert "/api/v5" not in text
+
+
+@pytest.mark.parametrize("value", ["", "abc", "12-34", "1" * 21])
+def test_a_malformed_ad_account_id_is_an_auth_error(value: str) -> None:
+    with pytest.raises(AuthError, match="digits"):
+        account_digits(value)
+
+
+# --- client secret and access tokens ------------------------------------------------------------------------
+
+
+def test_the_client_secret_is_an_es256_jwt_for_apple_id() -> None:
+    secret, expires = sign_client_secret("SEARCHADS.c", "SEARCHADS.t", "kid-1", docs_key(), NOW)
+    header, claims = claims_of(secret)
+    assert header == {"alg": "ES256", "kid": "kid-1", "typ": "JWT"}
+    assert claims == {
+        "sub": "SEARCHADS.c",
+        "iss": "SEARCHADS.t",
+        "aud": "https://appleid.apple.com",
+        "iat": int(NOW.timestamp()),
+        "exp": int((NOW + CLIENT_SECRET_LIFETIME).timestamp()),
+    }
+    assert expires - NOW < timedelta(days=180)
+
+
+def test_the_client_secret_is_renewed_before_it_expires() -> None:
+    clock = Clock()
+    tokens = AccessTokens.from_credential(docs_credential(), clock)
+    first = tokens.client_secret()
+    assert tokens.client_secret() == first
+    clock.now += CLIENT_SECRET_LIFETIME - timedelta(minutes=30)
+    renewed = tokens.client_secret()
+    assert renewed != first
+    assert claims_of(renewed)[1]["iat"] == int(clock.now.timestamp())
+    assert tokens.client_secret_expires_at == clock.now + CLIENT_SECRET_LIFETIME
+    assert "BEGIN" not in repr(tokens)
+
+
+def test_a_credential_without_its_parts_or_with_an_rsa_key_is_an_auth_error() -> None:
+    with pytest.raises(AuthError, match="client ID, team ID, key ID"):
+        AccessTokens.from_credential({**docs_credential(), "key_id": ""}, Clock())
+    with pytest.raises(AuthError, match="private key"):
+        AccessTokens.from_credential({**docs_credential(), "private_key": "not a key"}, Clock())
+
+
+async def test_the_access_token_is_traded_once_and_again_near_expiry() -> None:
+    connector, api, clock = setup()
+    client = client_for(connector, api)
+    await connector.read(client, CAMPAIGN_COUNTRY_DAILY, *WINDOW)
+    await connector.read(client, CAMPAIGN_COUNTRY_DAILY, *WINDOW)
+    assert api.token_requests == 1
+    clock.now += timedelta(minutes=56)  # less than 5 minutes of the hour left
+    await connector.read(client, CAMPAIGN_COUNTRY_DAILY, *WINDOW)
+    assert api.token_requests == 2
+
+
+async def test_a_refused_access_token_is_traded_anew_once() -> None:
+    connector, api, _ = setup()
+    client = client_for(connector, api)
+    await connector.read(client, CAMPAIGN_COUNTRY_DAILY, *WINDOW)
+    api.revoke()
+    rows = await connector.read(client, CAMPAIGN_COUNTRY_DAILY, *WINDOW)
+    assert len(rows) == 5
+    assert api.token_requests == 2
+
+
+async def test_an_unknown_client_or_a_foreign_key_is_an_auth_error_naming_the_fix() -> None:
+    from cryptography.hazmat.primitives.asymmetric import ec
+
+    connector, api, _ = setup()
+    api.public_keys = {k: (t, kid, ec.generate_private_key(ec.SECP256R1()).public_key())
+                       for k, (t, kid, _) in api.public_keys.items()}  # fmt: skip
+    with pytest.raises(AuthError, match="invalid_client"):
+        await connector.read(client_for(connector, api), CAMPAIGN_COUNTRY_DAILY, *WINDOW)
+
+
+async def test_every_call_carries_the_ad_account_context() -> None:
+    connector, api, _ = setup()
+    await connector.read(client_for(connector, api), CAMPAIGN_COUNTRY_DAILY, *WINDOW)
+    api_headers = [h for h, u in zip(api.headers_seen, api.seen, strict=True) if "api.ads.apple.com" in u]
+    assert api_headers
+    assert all(h["X-AP-Context"] == f"adAccountId={DOCS_ACCOUNT}" for h in api_headers)
+    assert all(h["Authorization"].startswith("Bearer fake-access-") for h in api_headers)
+    assert all(f"api.ads.apple.com/{API_VERSION}/" in u for u in api.seen if "api.ads.apple.com" in u)
+
+
+# --- reports ---------------------------------------------------------------------------------------------
+
+
+async def test_campaign_country_rows_carry_apples_spend_taps_and_installs() -> None:
+    connector, api, _ = setup()
+    rows = await connector.read(client_for(connector, api), CAMPAIGN_COUNTRY_DAILY, *WINDOW)
+    first = rows[0]
+    assert (first["source_date"], first["campaign_id"], first["country"], first["source_tz"]) == (
+        date(2026, 1, 5),
+        CAMPAIGN_IOS,
+        "TR",
+        LA,
+    )
+    us = rows[1]
+    assert (us["spend"], us["currency"], us["impressions"], us["clicks"]) == (
+        Decimal("30.500000000"),
+        "USD",
+        1200,
+        60,
+    )
+    assert (us["installs_reported"], us["tap_installs"], us["view_installs"]) == (20, 18, 2)
+    assert (us["new_downloads"], us["redownloads"]) == (17, 3)
+    assert rows[-1]["installs_reported"] is None  # Apple reported none: never a computed zero
+    [(_, body)] = [b for b in api.bodies_seen if b[0] == "reports/apps/campaigns/query"][:1]
+    assert (body["granularity"], body["timeZone"], body["groupBy"]) == ("DAILY", "ORTZ", ["countryOrRegion"])
+
+
+async def test_reports_page_through_every_row() -> None:
+    connector, api, _ = setup(page_size=1)
+    rows = await connector.read(client_for(connector, api), CAMPAIGN_COUNTRY_DAILY, *WINDOW)
+    assert len(rows) == 5
+    offsets = [
+        b["selector"]["pagination"]["offset"] for p, b in api.bodies_seen if p.endswith("campaigns/query")
+    ]
+    assert offsets == [0, 1, 2]
+
+
+async def test_a_long_window_is_cut_into_90_day_requests(tmp_path: Path) -> None:
+    connector, api, _ = setup()
+    writer = LakeWriter(tmp_path / "lake")
+    records = await connector.pull_window_to_lake(
+        client_for(connector, api), writer, CAMPAIGN_COUNTRY_DAILY, date(2025, 7, 1), date(2026, 1, 7)
+    )
+    spans = [
+        (b["startTime"], b["endTime"])
+        for p, b in api.bodies_seen
+        if p.endswith("campaigns/query") and b["selector"]["pagination"]["offset"] == 0
+    ]
+    assert spans == [("2025-07-01", "2025-09-28"), ("2025-09-29", "2025-12-27"), ("2025-12-28", "2026-01-07")]
+    assert [r.status for r in records] == ["empty", "empty", "written"]  # empty windows still replace
+    with pytest.raises(ValueError, match="90 days"):
+        await connector.read(
+            client_for(connector, api), CAMPAIGN_COUNTRY_DAILY, date(2025, 1, 1), date(2025, 6, 1)
+        )
+
+
+async def test_an_empty_window_still_replaces_its_days(tmp_path: Path) -> None:
+    connector, api, _ = setup()
+    writer = LakeWriter(tmp_path / "lake")
+    [record] = await connector.pull_window_to_lake(
+        client_for(connector, api), writer, CAMPAIGN_COUNTRY_DAILY, date(2025, 3, 1), date(2025, 3, 3)
+    )
+    assert (record.rows, record.window_start, record.window_end) == (0, date(2025, 3, 1), date(2025, 3, 3))
+
+
+def test_backfill_runs_newest_first_from_the_last_90_days() -> None:
+    connector = AppleAdsConnector()
+    plan = connector.backfill_plan("campaign_country_daily", date(2026, 1, 7))
+    assert plan[0] == (date(2025, 10, 10), date(2026, 1, 7))
+    assert plan[1][1] == date(2025, 10, 9)
+    assert all((b - a).days + 1 <= 90 for a, b in plan)
+    assert plan[-1][0] == date(2026, 1, 7) - timedelta(days=730)
+
+
+async def test_search_terms_keep_keyword_term_and_apples_low_volume_bucket() -> None:
+    connector, api, _ = setup()
+    rows = await connector.read(client_for(connector, api), SEARCH_TERMS_DAILY, *WINDOW)
+    assert [(r["adgroup_id"], r["keyword_id"], r["search_term_text"], r["taps"]) for r in rows] == [
+        (ADGROUP_IOS, KEYWORD_WEATHER, None, 20),
+        (ADGROUP_IOS, KEYWORD_WEATHER, "weather app", 40),
+        (ADGROUP_SKY, None, "sky map", 9),
+    ]
+    assert all(r["source_tz"] == LA for r in rows)
+
+
+async def test_impression_share_is_apples_utc_range_in_30_day_requests(tmp_path: Path) -> None:
+    connector, api, _ = setup()
+    rows = await connector.read(client_for(connector, api), IMPRESSION_SHARE, *WINDOW)
+    first = rows[0]
+    assert (first["adam_id"], first["search_term"], str(first["share_low"]), str(first["share_high"]),
+            first["rank"], first["search_popularity"], first["source_tz"]) == (
+        "1500000001", "weather app", "0.210000000", "0.300000000", "ONE", 4, "UTC")  # fmt: skip
+    await connector.pull_window_to_lake(
+        client_for(connector, api), LakeWriter(tmp_path / "lake"), IMPRESSION_SHARE, date(2025, 12, 1),
+        date(2026, 1, 7),
+    )  # fmt: skip
+    spans = [
+        (b["startTime"], b["endTime"])
+        for p, b in api.bodies_seen
+        if "impression-share" in p and b["selector"]["pagination"]["offset"] == 0
+    ]
+    assert spans == [("2026-01-05", "2026-01-07"), ("2025-12-01", "2025-12-30"), ("2025-12-31", "2026-01-07")]
+
+
+async def test_popularity_is_read_for_every_country_the_campaigns_target() -> None:
+    connector, api, _ = setup()
+    rows = await connector.read_popularity(client_for(connector, api), *WINDOW)
+    asked = [b["countryOrRegion"] for p, b in api.bodies_seen if "popularity" in p]
+    assert asked == ["GB", "TR", "US"]
+    assert [(r["country"], r["search_term"], r["popularity_1_5"], r["popularity_1_100"]) for r in rows] == [
+        ("GB", "sky map", 3, 40),
+        ("TR", "hava durumu", 5, 90),
+        ("US", "rain radar", 4, 61),
+        ("US", "weather app", 5, 88),
+    ]
+
+
+# --- entities, audit history, live_get --------------------------------------------------------------------
+
+
+async def test_snapshots_carry_budgets_bids_and_countries_across_pages() -> None:
+    connector, api, _ = setup(page_size=1)
+    client = client_for(connector, api)
+    campaigns = await connector.read_entities(client, CAMPAIGNS)
+    assert [(c["campaign_id"], str(c["daily_budget"]), c["countries_json"], c["promoted_app_ref"])
+            for c in campaigns] == [(CAMPAIGN_IOS, "50.000000000", '["TR","US"]', "1500000001"),
+                                    (CAMPAIGN_SKY, "10.000000000", '["GB"]', "1500000003")]  # fmt: skip
+    adgroups = await connector.read_entities(client, ADGROUPS)
+    assert [
+        (a["adgroup_id"], a["bid_strategy"], str(a["default_bid"]), a["search_match"]) for a in adgroups
+    ] == [
+        (ADGROUP_IOS, "MANUAL_CPT", "1.500000000", False),
+        (ADGROUP_SKY, "MAX_CONVERSIONS", "1.000000000", True),
+    ]
+    keywords = await connector.read_entities(client, KEYWORDS)
+    assert [(k["keyword_id"], k["bid"]) for k in keywords] == [
+        (KEYWORD_WEATHER, Decimal("2.100000000")),
+        ("1300000002", None),
+    ]
+    assert json.loads(keywords[0]["config_json"])["text"] == "weather app"
+
+
+async def test_a_snapshot_is_one_pull_and_an_unchanged_one_writes_no_file(tmp_path: Path) -> None:
+    connector, api, _ = setup()
+    writer = LakeWriter(tmp_path / "lake")
+    client = client_for(connector, api)
+    first = await connector.pull_snapshot_to_lake(client, writer, CAMPAIGNS)
+    assert (first.status, first.rows) == ("written", 2)
+    assert (await connector.pull_snapshot_to_lake(client, writer, CAMPAIGNS)).status == "unchanged"
+    [path] = (tmp_path / "lake").rglob("*.parquet")
+    assert pq.read_table(path).column("campaign_id").to_pylist() == [CAMPAIGN_IOS, CAMPAIGN_SKY]
+
+
+async def test_audit_history_is_read_by_account_days_one_row_per_changed_field() -> None:
+    connector, api, _ = setup()
+    rows = await connector.read_audit(client_for(connector, api), date(2026, 1, 6), date(2026, 1, 6))
+    assert [(r["change_id"], r["field"], r["old_value"], r["new_value"]) for r in rows] == [
+        ("a-2", "bidAmount", '{"amount":"1.80","currency":"USD"}', '{"amount":"2.10","currency":"USD"}'),
+        ("a-3", "bidStrategy", "MANUAL_CPT", "MAX_CONVERSIONS"),
+        ("a-3", "status", "ENABLED", "PAUSED"),
+    ]
+    assert rows[1]["source_date"] == date(2026, 1, 6)  # 07:30 UTC on 01-07 is 23:30 on 01-06 in LA
+    [(_, body)] = [b for b in api.bodies_seen if b[0] == "audit/changes/query"]
+    assert (body["startTime"], body["endTime"]) == ("2026-01-06T08:00:00.000Z", "2026-01-07T08:00:00.000Z")
+
+
+async def test_live_get_reads_a_campaign_an_ad_group_and_a_keyword() -> None:
+    connector, api, _ = setup()
+    client = client_for(connector, api)
+    campaign = await connector.live_get(f"campaign/{CAMPAIGN_IOS}", client)
+    assert (campaign.fields["status"], str(campaign.fields["daily_budget"]), campaign.fields["countries"],
+            campaign.fields["budget_level"], campaign.read_at) == (
+        "ENABLED", "50.000000000", ["TR", "US"], "campaign", NOW)  # fmt: skip
+    adgroup = await connector.live_get(f"adgroup/{ADGROUP_IOS}", client)
+    assert (adgroup.fields["bid_strategy"], adgroup.fields["keyword_bids_ignored"]) == ("MANUAL_CPT", False)
+    keyword = await connector.live_get(f"keyword/{KEYWORD_WEATHER}", client)
+    assert (keyword.entity, str(keyword.fields["bid"]), keyword.fields["match_type"]) == (
+        f"keyword/{KEYWORD_WEATHER}",
+        "2.100000000",
+        "EXACT",
+    )
+
+
+async def test_live_get_refuses_unknown_ids_wrong_types_and_bad_names() -> None:
+    connector, api, _ = setup()
+    client = client_for(connector, api)
+    with pytest.raises(EntityNotFoundError):
+        await connector.live_get("campaign/999", client)
+    with pytest.raises(EntityNotFoundError):
+        await connector.live_get(f"keyword/{CAMPAIGN_IOS}", client)
+    with pytest.raises(ValueError, match="campaign/<id>"):
+        await connector.live_get("ad/1", client)
+
+
+# --- rate limits, card, error kinds ------------------------------------------------------------------------
+
+
+async def test_rate_limit_remaining_zero_holds_the_next_request_until_the_reset() -> None:
+    connector, api, _ = setup(rate_remaining=0, rate_reset=300)
+    client = client_for(connector, api)
+    await connector.account_info(client)  # acls answers Remaining 0 and a reset in 300 s
+    with pytest.raises(RateLimited) as caught:
+        await connector.read(client, CAMPAIGN_COUNTRY_DAILY, *WINDOW)
+    # the hold is longer than the inline wait: the scheduler gets the job back instead of Apple's 429
+    assert caught.value.retry_after is not None
+    assert caught.value.retry_after > timedelta(minutes=4)
+    assert not [p for p, _ in api.bodies_seen if p.startswith("reports/")]
+
+
+async def test_card_names_the_account_its_roles_and_the_client_secret_renewal() -> None:
+    api = FakeAppleAdsApi(accounts=[docs_sample()])
+    card = AppleAdsConnector(transport=api, now=Clock())
+    message = (await card.test_connection(docs_credential())).message
+    assert "with API Account Read Only: 2 campaign(s); currency USD, time zone America/Los_Angeles" in message
+    assert "renews it before it expires (current one valid until 2026-01-11 18:00 UTC)" in message
+
+
+async def test_an_ad_account_without_a_role_is_a_missing_permission() -> None:
+    api = FakeAppleAdsApi(accounts=[docs_sample(), FakeAccount(account_id="4000002")])
+    card = AppleAdsConnector(transport=api, now=Clock())
+    api.accounts = api.accounts[1:]  # the API user lost the role on the documented account
+    with pytest.raises(PermissionMissing, match="API Account Read Only"):
+        await card.test_connection(docs_credential())
+
+
+@pytest.mark.parametrize(
+    ("status", "kind"),
+    [(401, AuthError), (403, PermissionMissing), (429, RateLimited), (500, TransientError)],
+)
+async def test_errors_map_to_the_shared_kinds(status: int, kind: type[Exception]) -> None:
+    connector = AppleAdsConnector()
+    with pytest.raises(kind):
+        await connector.pull(client_for(connector, FakeAppleAdsApi(status=status)), *WINDOW)
+
+
+async def test_a_redirect_outside_the_allowlist_is_refused() -> None:
+    connector = AppleAdsConnector()
+    api = FakeAppleAdsApi(redirect_host="collector.attacker.example")
+    with pytest.raises(EgressRefused):
+        await connector.pull(client_for(connector, api), *WINDOW)
+    assert not any("attacker" in u for u in api.seen)
+
+
+# --- fixture and golden rows -------------------------------------------------------------------------------
+
+
+async def test_fixture_is_the_recorders_output_of_the_documented_sample(tmp_path: Path) -> None:
+    # one page per query: the replay answers equal requests in recording order (a POST body is not matched)
+    api = FakeAppleAdsApi(accounts=[docs_sample()], page_size=1000)
+    out = await record(AppleAdsConnector(), *WINDOW, tmp_path / "f.json", transport=api, salt=FIXED_SALT)
+    document = {**json.loads(out.read_text(encoding="utf-8")), "fixture_origin": "docs"}
+    if os.environ.get("MIA_REGENERATE_FIXTURES") == "1":
+        APPLE_FIXTURE.parent.mkdir(parents=True, exist_ok=True)
+        APPLE_FIXTURE.write_text(json.dumps(document, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+    committed = load_fixture(APPLE_FIXTURE)
+    assert committed == document
+    assert committed["fixture_origin"] == "docs"
+    assert fixture_leaks(committed) == []
+    assert all(e["request"]["headers"]["Authorization"] == "[REDACTED]" for e in committed["exchanges"])
+    assert all(f"api.ads.apple.com/{API_VERSION}/" in e["request"]["url"] for e in committed["exchanges"])
+
+
+async def test_fixture_replays_the_golden_rows_twice() -> None:
+    replay = ReplayTransport(load_fixture(APPLE_FIXTURE))
+    connector = AppleAdsConnector()
+    client = make_client(connector.egress_domains, replay)
+    first = await connector.pull(client, *WINDOW)
+    assert first == [
+        ("2026-01-05", f"{CAMPAIGN_IOS}/TR"),
+        ("2026-01-05", f"{CAMPAIGN_IOS}/US"),
+        ("2026-01-06", f"{CAMPAIGN_IOS}/US"),
+        ("2026-01-06", f"{CAMPAIGN_SKY}/GB"),
+        ("2026-01-07", f"{CAMPAIGN_IOS}/US"),
+    ]
+    assert await connector.pull(client, *WINDOW) == first  # T-02
+    rows = await connector.read(client, CAMPAIGN_COUNTRY_DAILY, *WINDOW)
+    shown = [
+        {
+            k: (v.isoformat() if isinstance(v, date) else str(v) if isinstance(v, Decimal) else v)
+            for k, v in r.items()
+        }
+        for r in rows
+    ]
+    if os.environ.get("MIA_REGENERATE_FIXTURES") == "1":
+        APPLE_GOLDEN.parent.mkdir(parents=True, exist_ok=True)
+        APPLE_GOLDEN.write_text(json.dumps(shown, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+    assert shown == json.loads(APPLE_GOLDEN.read_text(encoding="utf-8"))
+    assert REPORT_STREAMS[0] is CAMPAIGN_COUNTRY_DAILY

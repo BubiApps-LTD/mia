@@ -1,12 +1,31 @@
 # Panel
 
-> Last updated: 2026-10-30 — P0.01 · Source: blueprint §14.1, §14.2, §14.3 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P4.13 · Source: blueprint §14.1, §14.2, §14.3 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Principles
 
 - The panel is a **setup and control** surface; it is not an analysis surface. It has no business metric charts (U-01). It has only operational visuals: freshness, row counts, storage, quota.
 - Single user. The session cookie is `HttpOnly`, `Secure` (on HTTPS), `SameSite=Strict`. Optional TOTP.
-- Accessible (WCAG 2.2 AA), usable with the keyboard, light/dark theme.
+- Accessible (WCAG 2.2 AA), usable with the keyboard, light/dark theme; see [Theme, accessibility and budget](#theme-accessibility-and-budget).
+
+## Panel API and client
+
+- **Endpoints** live in `backend/mia/panel_api/` under `/api` (P2.01: `GET /api/system` → product name and version; P2.02: `/api/auth/*`, see [Authentication](#authentication); P2.03: `/api/setup/*`; P2.04: `/api/projects/*`, see [Projects](#projects); P2.05: `/api/connections/*`, see [Connections](#connections); P2.06: `/api/sources/*` and the connection test and discovery, see [Source cards](#source-cards); P2.07: `/api/unassigned/*`, see [Unassigned](#unassigned); P2.08: `/api/data/*`, see [Data](#data); P2.09: `/api/settings/*`, see [Settings](#settings)). A rejected request body is a 422 that names the field and the problem but never echoes the input (U-08). Unknown `/api/*` paths are JSON 404s, never the SPA.
+- **No runtime API docs:** the app serves no `/openapi.json`, `/docs` or `/redoc`. The OpenAPI 3.1 document of the panel routes is written into the repo as `panel/openapi.json` (`cd backend && uv run python -m mia.panel_api.openapi ../panel/openapi.json`; `--check` fails on drift).
+- **Generated client:** `openapi-typescript` turns `openapi.json` into `panel/src/api/schema.d.ts` (`pnpm api:generate`); `src/api/client.ts` wraps it with `openapi-fetch` (same origin, `credentials: "same-origin"`). Two tests keep the chain in step: the backend test compares `openapi.json` with the code, the panel test compares `schema.d.ts` with `openapi.json`.
+- **SPA serving:** with `MIA_PANEL_DIR` (the image sets `/app/panel`) or `create_app(panel_dir=...)`, a GET of an existing build file returns it (`assets/*` cached as immutable, everything else `no-cache`), a client route (last segment without a dot) returns `index.html`, and a missing file is 404. `/api*`, `/mcp/*` and `/healthz` are never shadowed, `/mcp` stays exact (ADR-0027) and paths cannot leave the build folder. A configured folder without `index.html` stops startup.
+
+## Authentication
+
+S-06, P2.02; code in `backend/mia/panel_api/auth.py` (routes, guard) and `security.py` (services); gate `panel:security`.
+
+- **Password:** one admin, argon2id hash in `state.sqlite` → `panel_admin`, 12 to 1,024 characters. `POST /api/auth/setup` sets it on first launch only (409 afterwards) and logs in.
+- **Sessions:** server-side rows in `panel_sessions`; the cookie `mia_session` holds 256 random bits and only their SHA-256 is stored. A session ends after 12 h without a request or 7 days after login. `POST /api/auth/logout`, `GET /api/auth/sessions` and `DELETE /api/auth/sessions/{id}` revoke on the server; a password change (`POST /api/auth/password`, current password required) revokes every session and issues a fresh one.
+- **Cookie:** `HttpOnly`, `SameSite=Strict`, `Path=/`, `Secure` when the request is HTTPS or arrives at the configured public URL (TLS at a reverse proxy).
+- **Rate limit:** 5 failed password checks per client in 15 minutes, 50 in total, then 429 with `Retry-After`; password re-authentication counts too. In memory (single process, U-06).
+- **CSRF:** state-changing requests need `X-CSRF-Token` = HMAC of the session cookie (returned by setup, login and `GET /api/auth/status`; the generated client adds it, `setCsrfToken`), and a same-origin `Origin`/`Sec-Fetch-Site`; login and setup also refuse cross-origin requests.
+- **TOTP (optional):** `POST /api/auth/totp/setup` (password) shows the secret and `otpauth://` URI once, `/totp/enable` confirms a code, `/totp/disable` needs password and code. RFC 6238, SHA-1, 6 digits, 30 s, one step of skew; the secret is sealed in the vault (`panel.totp`), a time step is never accepted twice.
+- **Guard:** only `GET /api/system`, `GET /api/auth/status`, `POST /api/auth/setup` and `POST /api/auth/login` (`auth.PUBLIC_ROUTES`) answer without a session; every new panel router declares `dependencies=[Depends(require_session)]`.
 
 ## Setup wizard (first launch)
 
@@ -20,6 +39,130 @@
    Later projects are added from the Projects page with the same flow; account-level connections are not asked for again.
 8. **Connect your agent:** Create a token; copyable commands for Claude Code, Cursor, Codex and Gemini CLI. Public URL and OAuth guide for claude.ai and ChatGPT.
 9. **Done:** "Ask your agent: *What's connected in MIA and how fresh is the data?*"
+
+**Implementation (P2.03).** SPA route `/setup` (`panel/src/setup/`); the home route sends the browser there until the setup is complete, and to `/login` without a session. Steps 1-2 use `/api/auth/*` (setup, then the optional TOTP enrollment); steps 3-9 use `backend/mia/panel_api/setup.py`, every route behind `require_session`. Progress lives in `state.sqlite` → `settings` (`mia.state.setup`: `setup.master_key_backup`, `setup.mode`, `setup.project_id`, `setup.demo`, `setup.completed_at`), so a reload resumes at the right step.
+
+| Endpoint | Step | Behaviour |
+|---|---|---|
+| `GET /api/setup` | all | Master key (`generated`, `downloadable`), mode, demo load status, first project, completion |
+| `POST /api/setup/master-key` | 3 | The generated key file (`mia_master_key`, 32 raw bytes), once; 410 afterwards or for a key the owner supplied ([secrets](../security/secrets.md)) |
+| `POST /api/setup/mode` | 4 | `demo` loads the demo set on a background thread of the writer process (`mia demo` + `mia rebuild-warehouse` + publish, T-01; idempotent, a failure is shown and can be retried); `connect` goes to step 5. The other mode is refused once demo data or a project exists |
+| `POST /api/setup/project` | 5 | Connect mode: the first project's name and aliases; its apps then go through `POST /api/projects/{id}/apps` ([Projects](#projects)) |
+| `POST /api/setup/agent-token` | 8 | A `read` token for all projects with the client snippets, shown once (`no-store`) |
+| `POST /api/setup/complete` | 9 | Needs the demo data loaded or the first project; afterwards the mode, project and token routes answer 409 |
+
+**Wizard E2E (P2.11).** `panel/e2e/wizard.spec.ts` drives the wizard in demo mode with Playwright against a real MIA: welcome → password (TOTP skipped) → master key (a generated key is downloaded once and is 32 bytes; a supplied key has nothing to download) → demo load → steps 5-7 marked skipped → agent token and snippets → finish → done → "Open the panel" lands on the three demo projects, and a reload of `/setup` resumes at step 9. axe runs on every step in a real browser (colour contrast included); a critical or serious finding fails the run. Locally `pnpm e2e` starts the backend on a fresh data folder (`panel/scripts/e2e-server.sh`); `verify:smoke` runs it against the smoke container (`MIA_E2E_BASE_URL`, `--project wizard`). Finishing the wizard refreshes the cached auth status and setup state, so "Open the panel" does not send the owner back to step 1.
+
+In demo mode steps 5-7 are skipped (marked in the progress list): the demo world brings its projects, connections and bindings. Step 5 creates the name and aliases, then shows the same apps editor as the project's Apps tab (P2.04; a reload resumes at step 6, apps stay editable on the Apps tab); step 6 shows the [source cards](#source-cards) of the first project in category order (a category without a shipped connector says so) and, until its task lands, step 7 is a skip (GitHub: P8.01); step 8's token flow moves to the MCP tab's endpoints with P2.12.
+
+## Projects
+
+P2.04, J-03; code in `backend/mia/panel_api/projects.py` and `panel/src/projects/`; every route behind `require_session`. The home page (`/`) lists the projects once the setup is complete; `/projects/{id}` is the project page.
+
+| Endpoint | Behaviour |
+|---|---|
+| `GET /api/projects` | Every project with its apps (the cards) |
+| `POST /api/projects` | New project: name, aliases, optional description and reporting currency hint |
+| `GET /api/projects/{id}` | The project, its apps, its bindings and the connections it may use: account-level ones and its own project-level ones, never a credential (U-08) |
+| `PATCH /api/projects/{id}` | Edit name, aliases, description, currency hint (only the sent fields; `null` clears the optional ones) |
+| `POST /api/projects/{id}/apps` | An iOS app by bundle ID (optional numeric App Store ID) or an Android app by package name. Picked through a connection, it also binds that connection's `store_app` part (App Store ID for iOS, which is then required; package name for Android) |
+| `DELETE /api/projects/{id}/apps/{app_id}` | Removes the app and the `store_app` binding it created |
+| `POST /api/projects/{id}/bindings`, `DELETE …/bindings?connection_id&selector_type&selector_value` | Mark or unmark the part of a connection that belongs to the project (`method = manual`) |
+
+- **Isolation (U-09):** a store key (bundle ID, package name, App Store ID) belongs to one project (409 for a second registration); another project's project-level connection cannot be bound (422); a campaign stays bound to one project per connection (409; moving it is the Unassigned flow, P2.07).
+- **Errors:** 404 unknown project, app, connection or binding; 409 conflict; 422 invalid input (bundle ID `com.example.app` form, package name Java-identifier segments, App Store ID digits).
+- **Warehouse:** the rows live in `state.sqlite` (`apps`, revision `0009`); the next warehouse run copies them into `core.apps` and `core.project_bindings` ([core tables](../data/core-tables.md)). The demo world registers its apps the same way.
+- **Project page tabs (P2.04):** **Apps** (list, remove, add form: platform, optional store connection, name, bundle ID/package name, App Store ID), **Sources** (bindings table with unbind; bind form: connection, part type, part ID), **Repos** (placeholder until the GitHub integration, P8.01). Campaigns, Actions and Data tabs arrive with P2.07/P7.01, P9 and P2.08. Tabs follow the WAI-ARIA tabs pattern (arrow keys, Home/End). Name, aliases and description are edited above the tabs.
+- Account connections are created on the source cards (P2.06; the Sources tab shows them below the bindings) and managed on the [Connections](#connections) page (P2.05); campaign assignment is P7.01/P7.10.
+
+## Connections
+
+P2.05; code in `backend/mia/panel_api/connections.py`, `backend/mia/state/connections.py` and `panel/src/connections/`; every route behind `require_session`. The Projects page links to `/connections`; `/connections/{id}` is one connection.
+
+| Endpoint | Behaviour |
+|---|---|
+| `GET /api/connections` | Every connection (account-level first): source, level, owner project, status, token expiry (`expires_at`), `credential_set`, the projects bound to it (with their part count), streams on of total |
+| `GET /api/connections/{id}` | Plus its bindings, the credential form's fields (from the connector's `credential_schema`), its streams and the 10 most recent failed jobs |
+| `PUT /api/connections/{id}/credential` | Replace the saved credential: the fields are sealed in the vault as record `connection.<id>` (JSON); 422 for an unknown or an empty required field, 409 while the source's connector has not shipped; the status becomes `untested`, which ends the hold of a connection whose credential was rejected (`auth_error`, J-09) |
+| `PATCH /api/connections/{id}/streams/{stream}` | `enabled` on/off; `every` (`30m`, `12h`, `1d`, at most `30d`) overrides the declared `schedule.every`, `null` restores it; 404 for a stream the connector does not declare |
+
+- **Credentials (U-08):** replace-only. No response carries a credential or any part of it; the page says only whether one is saved and offers "Change the credential" (password inputs, cleared after saving). `secrets:test` saves a canary through this route and scans every response and log.
+- **Streams:** listed from the connector's `connector.yaml` ([framework](../connectors/framework.md)): on/off, effective and declared schedule, restatement window, history depth and source retention. A setting lives in `state.sqlite` → `connection_streams`; `ConnectionStreamStore.plans` drops a switched-off stream from the scheduler's plans and applies the override. An override is never shorter than the declared interval (the connector's quota plan stays the ceiling). A source whose connector has not shipped shows no streams and no credential form.
+- **Backfill progress, last success, errors:** read from the scheduler's `jobs` table, whose `source_id` is the connection ID (an account-level connection is pulled once): backfill windows done/failed/pending of total per stream, the newest finished pull, and failed jobs with their redacted error (S-01).
+- **Token expiry:** `connections.expires_at`, shown as a UTC date or "Expired on …".
+
+## Source cards
+
+P2.06, J-02; code in `backend/mia/panel_api/sources.py`, `forms.py`, `backend/mia/connectors/base/card.py` and `panel/src/sources/`; every route behind `require_session`. Wizard step 6 and the project's Sources tab show the same cards.
+
+| Endpoint | Behaviour |
+|---|---|
+| `GET /api/sources?project_id` | One card per shipped connector, grouped revenue → store → ads → analytics → ad revenue → MMP (`reference` sources and `auth.type: none` get none): level, auth type, `notice`, the guide steps (`auth.steps`, each with an optional official console link), the official guides, the credential form and the existing connections (account-level ones, plus the project-level ones of `project_id`, U-09) |
+| `POST /api/sources/{source}/connections` | A new connection (status `untested`) with its credential sealed as `connection.<id>`; a project-level source needs `project_id` (its owner, 404 unknown), an account-level one refuses it (its parts are marked after discovery). 404 for a source without a card |
+| `POST /api/connections/{id}/test` | The connector's `test_connection`: `ok` + what it reached, or a readable `error` (`kind`, `reason`, `fix_url`); a pass sets the status `active`, a rejected credential or missing permission `auth_error` (the card turns red, J-09) |
+| `POST /api/connections/{id}/discover` | The connector's `discover`: the parts the credential sees (binding type, ID, label) with the project each is bound to; "Mark for this project" posts `POST /api/projects/{id}/bindings` |
+
+- **Form from the schema:** every `credential_schema` property is a text field (`title`, `description` as hint, `required`); `enum` → a choice, `format: textarea`/`multiline` → a pasted key file, `writeOnly`/`format: password` → masked. The server applies `required`, `enum`, `pattern`, `minLength`/`maxLength` (the same check guards the Connections page's replace) and names the field, never the value.
+- **Readable errors:** missing permission (named), rejected credential and refused request link the connector's first official guide; rate limit, timeout (60 s) and unreadable answers say when to try again. The connector's own message follows as detail after redaction: every credential field is registered with the redactor before the call (S-01); `secrets:test` runs a source that echoes the credential.
+- 404 unknown connection or a source whose connector has not shipped; 409 no credential saved. Test and discovery never write the warehouse (T-01).
+- **Sign in with the user's OAuth client** (P4.08, `backend/mia/panel_api/user_oauth.py`, `panel/src/oauth/`): an `oauth2_user` source (Google Ads) saves the client ID and secret first; the connection page (`ConnectionDetail.user_oauth`) then offers "Sign in with Google". `POST /api/connections/{id}/oauth/start` with `redirect_uri` = `<origin>/oauth/callback` (http only on a loopback host with a port, https only under the public URL, else 422) answers the consent URL with a PKCE S256 challenge and a one-time `state` kept in memory for 10 minutes. The provider redirects the browser to the SPA's `/oauth/callback` (the `SameSite=Strict` cookie is not needed there); the page posts `state` and `code` to `POST /api/oauth/complete`, which uses the state once (400 unknown, used or expired), trades the code through the connector and seals the refresh token into the credential (U-08); the status becomes `untested`. A refused code is a readable card error without the code.
+
+## Unassigned
+
+P2.07, J-03; code in `backend/mia/panel_api/unassigned.py`, `ProjectStore.assign_part` and `panel/src/unassigned/`; every route behind `require_session`. The Projects page links to `/unassigned`.
+
+| Endpoint | Behaviour |
+|---|---|
+| `GET /api/unassigned` | The campaigns, store apps and ad units of the current published generation with `project_id` NULL in `core`, each with `reason` (`unbound`: no project has it; `conflict`: several projects do, so it mixes into none), the connections of its source it can be assigned through (narrowed to those whose `ad_account` binding is the item's account), and `assigned_project_id` when `state.sqlite` already gives it one project. Before the first warehouse run `generation` is `null` and the lists are empty |
+| `POST /api/unassigned/assign` | `kind` (`campaign` / `store_app` / `ad_unit`), `connection_id`, `value`, `project_id`: one manual binding replaces every binding of the same part on the connections of the same source (resolves a conflict). 404 unknown project or connection; 409 a store app registered as another project's app (remove the app first, U-09); 422 another project's project-level connection or another kind |
+
+- **Reading the warehouse:** fixed SQL through the query worker on the published generation (T-01); no user text reaches it. Campaigns come from `core.ad_campaigns`; store apps and ad units from every `core` table with `source`, `account_id`, `project_id` and `store_app_ref` / `ad_unit_id` (today `core.store_installs_daily`; ad units appear with the ad revenue models), at most 5,000 rows per list (`truncated`).
+- **When it applies:** the binding is stored at once; the next warehouse run moves the part and its whole history to the project (`project_id` is derived in `core`, never written to raw data). Until then the row says "Assigned to …". Campaign names are source text and shown as plain text (S-08).
+- Automatic campaign → app assignment and unsupported promotion types arrive with `link.campaign_app` (P7.01); they land here when no project matches.
+
+## Data
+
+P2.08; code in `backend/mia/panel_api/data.py` and `panel/src/data/`; every route behind `require_session`. The Projects page links to `/data`. A scope selector (portfolio, or one project) applies to the preview, freshness and console.
+
+| Endpoint | Behaviour |
+|---|---|
+| `GET /api/data/catalog` | The tables of the published generation (`catalog_list`): layer, description, grain, sources, last pull, restatement window, `in_generation`; with the projects to scope to. `generation` is `null` before the first warehouse run |
+| `GET /api/data/tables/{table}` | Column dictionary (type, description, unit, `vendor_computed`, `pii_class`, `mcp_exposure`), keys, joins, caveats and freshness (`catalog_describe`); 404 unknown table |
+| `GET /api/data/tables/{table}/preview?project=&limit=` | The first rows (50 by default, at most 1,000) of a table in the scope |
+| `GET /api/data/freshness?project=` | Per stream the pulls, last complete pull, coverage, next pull, jobs, last error and open/permanent gap counts (`sync_status`), and the `meta.gaps` records of the scope (`state.sqlite` `gaps`) |
+| `POST /api/data/sql` | `project`, `sql`, `max_rows` (1-1,000, default 200), `timeout` (at most 120 s): one read-only query; 400 with the reason when the sandbox refuses it |
+
+- **Same sandbox as MCP:** every read goes through `mia.mcp.reader.ReadService` (`query` is `sql_query` without the token budget and paging): the pre-check, the permission-aware compiler, the exposure policy (S-10) and the query worker on the published generation opened READ_ONLY (S-02, T-01). The panel reads like a token for every project; a project scope filters exactly as it does for an agent (U-09), and every result starts with its provenance line (U-03).
+- Cells are JSON-safe (exact decimals as strings, long values cut at 1,000 characters) and render as plain text (S-08). A result longer than `max_rows` says so (`truncated`).
+- No chart, metric or computed value (U-01): the page shows what the warehouse holds.
+
+## Settings
+
+P2.09; code in `backend/mia/panel_api/settings.py`, `logs.py` and `panel/src/settings/`; every route behind `require_session`. `/settings` is linked from the Projects page.
+
+| Endpoint | Behaviour |
+|---|---|
+| `GET /api/settings` | The public URL and the MCP endpoint it gives, backups (count kept, the `<data dir>/backups` folder and its files, newest first), retention, security (TOTP on/off, the master key's id, source, path and rotation state with the rotate command), the update check and "about" (version, license, data folder, state schema revision, published generation) |
+| `PUT /api/settings/public-url` | `https://host[:port]` only (S-09; http, user info, path, query and fragment are a 422), or `null` to clear; stored as `server.public_url` and the MCP Host/Origin allowlist follows at once (`apply_public_url`) |
+| `PUT /api/settings/backups` | `keep` 1-90 (default 7): `backup.keep`, read by the daily backup of P10.05 ([backup](../operations/backup-restore.md)) |
+| `PUT /api/settings/retention` | `deep_mode_months` 1-120 (default 25) and `compaction` (default on): `retention.deep_mode_months`, `lake.compaction` ([storage](../data/storage.md)) |
+| `PUT /api/settings/update-check` | `enabled` (default off): `updates.check`. With it off MIA makes no request for it (U-05); the check itself ships with the upgrade path (P10.06) |
+| `GET /api/settings/logs` | `level` (default `INFO`) and `limit` (1-1,000, default 200): the newest records of the process, newest first |
+
+- **Security:** the password, TOTP and sessions use the [auth](#authentication) routes (a password change signs every other session out). The master key is rotated with `mia rotate-key` on the server ([secrets](../security/secrets.md)), because the service holds the key in memory and must restart; the page shows the command (`--new-key-file <data dir>/mia_master_key.new` when the key folder is read-only, as with a Docker secret), and the state from the vault's key fence: `ready`, `rotating` (an interrupted run), `restart_required` (rotated, this service still has the old key) or `environment` (a key from `MIA_MASTER_KEY` is not rotated in place). Key material is never returned (U-08).
+- **Logs:** `LogBuffer` is a handler on the root logger for the app's lifetime that keeps the newest 1,000 records in memory (no log file, no extra service, U-06). Records are already scrubbed by the process-wide redaction and the buffer redacts once more (S-01); a message is cut at 4,000 characters; the page renders it as plain text (S-08).
+- All values are JSON in `state.sqlite` → `settings`; the body fields are strict (no `"7"` for a number, no `1` for a boolean).
+
+## Theme, accessibility and budget
+
+P2.10; code in `panel/src/theme/` and `panel/src/index.css`.
+
+- **Tokens only:** `index.css` holds the only colour values: a light and a dark token block (`background`, `foreground`, `muted`, `muted-foreground`, `primary`, `primary-foreground`, `border`, `input`, `ring`, `destructive`). Components use the token utilities; `border` is for decorative separators, `input` for the boundary of form controls. A test fails on any raw palette class, hex, `rgb()`/`oklch()` value or arbitrary colour in `panel/src`.
+- **Contrast:** the theme test converts every token to sRGB and holds both themes to WCAG 2.2 AA: text pairs (foreground and muted-foreground on background and muted, primary-foreground on primary, destructive on background and muted) at 4.5:1, control boundaries (`input`), the focus ring and primary at 3:1.
+- **Theme choice:** a Theme selector (System, Light, Dark) sits in the panel header. System follows `prefers-color-scheme` live; a pick is stored in this browser only (`localStorage` key `mia.theme`, nothing goes to the server) and applied to `<html data-theme>` before the first paint. Tailwind's `dark:` variant follows the chosen theme.
+- **Keyboard:** the first tab stop is a "Skip to main content" link to `<main id="main">`; every shared control (button, input, select, textarea) shows a `focus-visible` ring; forms use native elements and the project tabs use the ARIA tab roles.
+- **axe audit:** `axe-core` runs in the panel unit tests (WCAG 2.0/2.1/2.2 A and AA plus best practices) on the shell, every setup wizard step of the demo run, Projects (list and each project tab), Connections (list and a connection), source cards, Unassigned, Data (with a table open) and Settings. A critical or serious finding fails the test. jsdom cannot paint, so `color-contrast` is covered by the token contrast test instead.
+- **Budget:** `pnpm budget` builds the panel and gzips every JavaScript file of `dist/`; together they stay under 300 KB (first measurement 135.7 KB). It runs in `verify:task` and `verify:batch` with the other panel steps.
 
 ## Information architecture
 

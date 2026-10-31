@@ -1,0 +1,332 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+
+"""MCP bearer tokens (P3.02, S-03, ADR-0018, ADR-0027, docs/mcp/server.md#authentication).
+
+- ``TokenStore`` is the service behind the panel MCP tab and ``mia mcp-token``: create, list, revoke.
+  A token is ``mia_`` + 43 URL-safe characters (256 random bits). Only its SHA-256 is stored in
+  ``state.sqlite`` (``mcp_tokens``); the token itself is returned once by ``create`` and never again (U-08).
+- Scopes: ``read`` (read tools) and ``propose`` (proposals and sync requests), any non-empty subset.
+- Project restriction: all projects (the default; includes portfolio scope) or a non-empty list of existing
+  projects (``mcp_token_projects``).
+- Table access (P3.09, S-10): every table (the default) or a non-empty allowlist of logical relations
+  (``core.ad_campaigns``), and a switch that refuses the user-level tables. The query compiler enforces both
+  (``mia.mcp.sandbox.exposure``).
+- ``StateTokenVerifier`` is the SDK ``TokenVerifier``: it hashes the presented token and compares it with
+  every active stored hash with ``hmac.compare_digest``. Unknown, malformed and revoked tokens get ``None``,
+  which the SDK turns into ``401``. The returned ``MiaAccessToken`` carries the token ID (never the token),
+  its scopes and its project restriction for the tools.
+- ``client_snippets`` builds the ready-to-paste configuration for Claude Code, Cursor, Codex CLI and Gemini
+  CLI; it is shown together with the token, once.
+"""
+
+import hashlib
+import hmac
+import json
+import re
+import secrets
+import shlex
+import uuid
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import Final
+
+import anyio.to_thread
+from mcp.server.auth.provider import AccessToken
+from sqlalchemy import Engine, insert, select, update
+from sqlalchemy.exc import IntegrityError
+
+from mia.mcp.sandbox.precheck import SCHEMAS
+from mia.state.schema import mcp_token_projects, mcp_tokens
+from mia.state.schema import projects as projects_table
+
+TOKEN_PREFIX: Final = "mia_"  # noqa: S105 - a format prefix, not a secret
+SCOPES: Final = ("read", "propose")
+DEFAULT_PORT: Final = 8790
+LOCAL_ENDPOINT: Final = f"http://127.0.0.1:{DEFAULT_PORT}/mcp"
+CODEX_TOKEN_ENV: Final = "MIA_MCP_TOKEN"  # noqa: S105 - an env variable name
+_TOKEN_SHAPE = re.compile(r"mia_[A-Za-z0-9_-]{43}")
+_NAME_MAX = 80
+_RELATION = re.compile(r"[a-z_][a-z0-9_]*\.[a-z_][a-z0-9_]*")
+
+
+class TokenError(ValueError):
+    """A token request the store refuses (bad name, scope, project or unknown token ID)."""
+
+
+class MiaAccessToken(AccessToken):
+    """The SDK access token plus the token's project restriction; ``token`` holds the token ID only."""
+
+    token_id: str
+    projects: list[str] | None = None  # None = all projects (portfolio scope included)
+    tables: list[str] | None = None  # None = every table; else the allowlist of logical relations
+    user_level_tables: bool = True  # False = the user-level tables are refused (S-10)
+
+
+@dataclass(frozen=True)
+class TokenInfo:
+    """What the panel lists about a token: never the token, never its hash."""
+
+    token_id: str
+    name: str
+    scopes: tuple[str, ...]
+    projects: tuple[str, ...] | None  # None = all projects
+    created_at: str
+    revoked_at: str | None
+    tables: tuple[str, ...] | None = None  # None = every table
+    user_level_tables: bool = True
+
+    @property
+    def active(self) -> bool:
+        return self.revoked_at is None
+
+
+@dataclass(frozen=True)
+class IssuedToken:
+    """The result of ``create``: the only moment the token itself exists outside the client."""
+
+    info: TokenInfo
+    token: str
+
+    def __repr__(self) -> str:  # never print the token by accident (S-01)
+        return f"IssuedToken(info={self.info!r}, token='***')"
+
+
+def hash_token(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def _iso(moment: datetime) -> str:
+    return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _scopes(values: Iterable[str]) -> tuple[str, ...]:
+    chosen = set(values)
+    unknown = sorted(chosen - set(SCOPES))
+    if unknown:
+        raise TokenError(f"unknown scope(s): {', '.join(unknown)}; allowed: {', '.join(SCOPES)}")
+    if not chosen:
+        raise TokenError("a token needs at least one scope")
+    return tuple(s for s in SCOPES if s in chosen)
+
+
+def _tables(values: Iterable[str] | None) -> tuple[str, ...] | None:
+    if values is None:
+        return None
+    chosen = sorted({str(v).strip().lower() for v in values})
+    if not chosen:
+        raise TokenError("a table allowlist needs at least one table")
+    for relation in chosen:
+        if _RELATION.fullmatch(relation) is None or relation.partition(".")[0] not in SCHEMAS:
+            raise TokenError(
+                f"not a table name: {relation}; use <schema>.<table> with one of {', '.join(sorted(SCHEMAS))}"
+            )
+    return tuple(chosen)
+
+
+def _name(value: str) -> str:
+    name = value.strip() if isinstance(value, str) else ""
+    if not name or len(name) > _NAME_MAX or any(ord(c) < 32 for c in name):
+        raise TokenError(f"the token name must be 1-{_NAME_MAX} printable characters")
+    return name
+
+
+class TokenStore:
+    """Create, list and revoke MCP bearer tokens in ``state.sqlite``."""
+
+    def __init__(self, engine: Engine, *, clock: Callable[[], datetime] | None = None) -> None:
+        self._engine = engine
+        self._clock = clock or (lambda: datetime.now(UTC))
+
+    def create(
+        self,
+        name: str,
+        *,
+        scopes: Iterable[str] = ("read",),
+        projects: Iterable[str] | None = None,
+        tables: Iterable[str] | None = None,
+        user_level_tables: bool = True,
+    ) -> IssuedToken:
+        """Issue a token; ``projects=None`` means all projects, otherwise a non-empty list of project IDs.
+
+        ``tables=None`` means every table, otherwise a non-empty allowlist of ``<schema>.<table>`` names;
+        ``user_level_tables=False`` refuses the user-level tables to this token (S-10).
+        """
+        clean_name = _name(name)
+        clean_scopes = _scopes(scopes)
+        clean_tables = _tables(tables)
+        if not isinstance(user_level_tables, bool):
+            raise TokenError("user_level_tables must be true or false")
+        restricted = None if projects is None else tuple(sorted(set(projects)))
+        if restricted is not None and not restricted:
+            raise TokenError("a project-restricted token needs at least one project")
+        token = TOKEN_PREFIX + secrets.token_urlsafe(32)
+        token_id = f"tok_{uuid.uuid4().hex[:16]}"
+        created_at = _iso(self._clock())
+        with self._engine.begin() as conn:
+            if restricted is not None:
+                known = set(
+                    conn.execute(
+                        select(projects_table.c.project_id).where(projects_table.c.project_id.in_(restricted))
+                    ).scalars()
+                )
+                missing = [p for p in restricted if p not in known]
+                if missing:
+                    raise TokenError(f"unknown project(s): {', '.join(missing)}")
+            try:
+                conn.execute(
+                    insert(mcp_tokens).values(
+                        token_id=token_id,
+                        name=clean_name,
+                        token_hash=hash_token(token),
+                        scopes=json.dumps(list(clean_scopes)),
+                        all_projects=1 if restricted is None else 0,
+                        created_at=created_at,
+                        revoked_at=None,
+                        tables=None if clean_tables is None else json.dumps(list(clean_tables)),
+                        user_level_tables=1 if user_level_tables else 0,
+                    )
+                )
+                if restricted is not None:
+                    conn.execute(
+                        insert(mcp_token_projects),
+                        [{"token_id": token_id, "project_id": p} for p in restricted],
+                    )
+            except IntegrityError as exc:  # pragma: no cover - 256 random bits do not collide
+                raise TokenError("token could not be stored") from exc
+        info = TokenInfo(
+            token_id, clean_name, clean_scopes, restricted, created_at, None, clean_tables, user_level_tables
+        )
+        return IssuedToken(info=info, token=token)
+
+    def list(self) -> list[TokenInfo]:
+        """Every token, active and revoked, oldest first."""
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                select(
+                    mcp_tokens.c.token_id,
+                    mcp_tokens.c.name,
+                    mcp_tokens.c.scopes,
+                    mcp_tokens.c.all_projects,
+                    mcp_tokens.c.created_at,
+                    mcp_tokens.c.revoked_at,
+                    mcp_tokens.c.tables,
+                    mcp_tokens.c.user_level_tables,
+                ).order_by(mcp_tokens.c.created_at, mcp_tokens.c.token_id)
+            ).all()
+            bound = _projects_by_token(conn.execute(select(mcp_token_projects)).all())
+        return [
+            TokenInfo(
+                r.token_id,
+                r.name,
+                tuple(json.loads(r.scopes)),
+                None if r.all_projects else tuple(bound.get(r.token_id, ())),
+                r.created_at,
+                r.revoked_at,
+                None if r.tables is None else tuple(json.loads(r.tables)),
+                bool(r.user_level_tables),
+            )
+            for r in rows
+        ]
+
+    def revoke(self, token_id: str) -> bool:
+        """Revoke a token; ``False`` when it was already revoked. Takes effect on the next request."""
+        with self._engine.begin() as conn:
+            row = conn.execute(
+                select(mcp_tokens.c.revoked_at).where(mcp_tokens.c.token_id == token_id)
+            ).one_or_none()
+            if row is None:
+                raise TokenError(f"unknown token {token_id}")
+            if row.revoked_at is not None:
+                return False
+            conn.execute(
+                update(mcp_tokens)
+                .where(mcp_tokens.c.token_id == token_id)
+                .values(revoked_at=_iso(self._clock()))
+            )
+        return True
+
+    def verify(self, token: str) -> MiaAccessToken | None:
+        """The access token for a presented bearer token, or ``None`` (unknown, malformed or revoked)."""
+        if not isinstance(token, str) or _TOKEN_SHAPE.fullmatch(token) is None:
+            return None
+        presented = hash_token(token)
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                select(
+                    mcp_tokens.c.token_id,
+                    mcp_tokens.c.token_hash,
+                    mcp_tokens.c.scopes,
+                    mcp_tokens.c.all_projects,
+                    mcp_tokens.c.tables,
+                    mcp_tokens.c.user_level_tables,
+                ).where(mcp_tokens.c.revoked_at.is_(None))
+            ).all()
+            match = None
+            for row in rows:  # compare with every active hash, no early exit (ADR-0027)
+                if hmac.compare_digest(row.token_hash, presented) and match is None:
+                    match = row
+            if match is None:
+                return None
+            restricted = None
+            if not match.all_projects:
+                restricted = sorted(
+                    conn.execute(
+                        select(mcp_token_projects.c.project_id).where(
+                            mcp_token_projects.c.token_id == match.token_id
+                        )
+                    ).scalars()
+                )
+        return MiaAccessToken(
+            token=match.token_id,
+            client_id=match.token_id,
+            token_id=match.token_id,
+            scopes=list(json.loads(match.scopes)),
+            projects=restricted,
+            tables=None if match.tables is None else list(json.loads(match.tables)),
+            user_level_tables=bool(match.user_level_tables),
+        )
+
+
+def _projects_by_token(rows: Iterable[object]) -> dict[str, list[str]]:
+    out: dict[str, list[str]] = {}
+    for row in rows:
+        out.setdefault(row.token_id, []).append(row.project_id)  # type: ignore[attr-defined]
+    return {k: sorted(v) for k, v in out.items()}
+
+
+class StateTokenVerifier:
+    """SDK ``TokenVerifier`` over the tokens in ``state.sqlite``; admits nothing until the state is open."""
+
+    def __init__(self, engine: Callable[[], Engine | None]) -> None:
+        self._engine = engine
+
+    async def verify_token(self, token: str) -> AccessToken | None:
+        engine = self._engine()
+        if engine is None:
+            return None
+        return await anyio.to_thread.run_sync(TokenStore(engine).verify, token)
+
+
+def endpoint_url(public_url: str | None) -> str:
+    """The MCP URL a client uses: the public URL when set (HTTPS, S-09), else the local loopback address."""
+    return f"{public_url.rstrip('/')}/mcp" if public_url else LOCAL_ENDPOINT
+
+
+def client_snippets(url: str, token: str) -> Mapping[str, str]:
+    """Ready-to-paste configuration per client (the shapes proven in SP-08, ADR-0027)."""
+    header = f"Authorization: Bearer {token}"
+    servers = {"mcpServers": {"mia": {"url": url, "headers": {"Authorization": f"Bearer {token}"}}}}
+    gemini = {"mcpServers": {"mia": {"httpUrl": url, "headers": {"Authorization": f"Bearer {token}"}}}}
+    return {
+        "claude_code": (
+            f"claude mcp add --transport http mia {shlex.quote(url)} --header {shlex.quote(header)}"
+        ),
+        "cursor": "# .cursor/mcp.json\n" + json.dumps(servers, indent=2),
+        "codex": (
+            f"# ~/.codex/config.toml\n[mcp_servers.mia]\nurl = {json.dumps(url)}\n"
+            f'bearer_token_env_var = "{CODEX_TOKEN_ENV}"\n\n'
+            f"# shell profile\nexport {CODEX_TOKEN_ENV}={shlex.quote(token)}"
+        ),
+        "gemini_cli": "# .gemini/settings.json\n" + json.dumps(gemini, indent=2),
+    }

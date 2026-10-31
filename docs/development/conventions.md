@@ -1,12 +1,12 @@
 # Code conventions
 
-> Last updated: 2026-10-30 — P0.04 · Source: blueprint §18.4 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P2.10 · Source: blueprint §18.4 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 - Everything is in English (U-07). Docstrings only when needed; no comments that repeat the code.
 - Connectors use only the `connectors/base` interfaces. `httpx.AsyncClient()` is never opened directly (T-07).
 - Money is `Decimal`/`DECIMAL`, time is `datetime` (tz-aware). `float` is forbidden for money.
 - Warehouse SQL: uses CTEs, one model per file, `-- grain:` and `-- keys:` comments in the header (read by `catalog:check`).
-- Panel: shadcn components; theme tokens; no raw color or spacing values.
+- Panel: shadcn components; theme tokens; no raw color or spacing values (colours: the token test in `panel/src/theme/theme.test.tsx` enforces it; form control borders use `border-input`).
 
 ## Repository conventions (setup, 2026-10-30)
 

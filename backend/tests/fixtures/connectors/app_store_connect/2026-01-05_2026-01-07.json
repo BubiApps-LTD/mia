@@ -1,0 +1,69 @@
+{
+ "connector": "app_store_connect",
+ "exchanges": [
+  {
+   "request": {
+    "headers": {
+     "Accept": "application/a-gzip, application/json",
+     "Authorization": "[REDACTED]"
+    },
+    "method": "GET",
+    "url": "https://api.appstoreconnect.apple.com/v1/salesReports?filter[frequency]=DAILY&filter[reportDate]=2026-01-05&filter[reportType]=SALES&filter[vendorNumber]=85012345&filter[reportSubType]=SUMMARY&filter[version]=1_1"
+   },
+   "response": {
+    "headers": {
+     "Content-Type": "text/tab-separated-values; charset=utf-8"
+    },
+    "status": 200,
+    "text": "Provider\tProvider Country\tSKU\tDeveloper\tTitle\tVersion\tProduct Type Identifier\tUnits\tDeveloper Proceeds\tBegin Date\tEnd Date\tCustomer Currency\tCountry Code\tCurrency of Proceeds\tApple Identifier\tCustomer Price\tPromo Code\tParent Identifier\tSubscription\tPeriod\tCategory\tCMB\tDevice\tSupported Platforms\tProceeds Reason\tPreserved Pricing\tClient\tOrder Type\nAPPLE\tUS\tMW-IOS\tExample Labs\tMagicWeather\t3.2.0\t1F\t14\t0\t01/05/2026\t01/05/2026\tUSD\tUS\tUSD\t1584931234\t0\t\t\t\t\tWeather\t\tiPhone\tiOS\t\t\t\t\nAPPLE\tUS\tMW-IOS\tExample Labs\tMagicWeather\t3.2.0\t3F\t5\t0\t01/05/2026\t01/05/2026\tTRY\tTR\tTRY\t1584931234\t0\t\t\t\t\tWeather\t\tiPhone\tiOS\t\t\t\t\nAPPLE\tUS\tmw_premium_monthly\tExample Labs\tPremium Monthly\t\tIAY\t3\t6.99\t01/05/2026\t01/05/2026\tUSD\tUS\tUSD\t1584939876\t9.99\t\tMW-IOS\tRenewal\t1 Month\tWeather\t\tiPhone\tiOS\tRate After One Year\t\t\t\n"
+   }
+  },
+  {
+   "request": {
+    "headers": {
+     "Accept": "application/a-gzip, application/json",
+     "Authorization": "[REDACTED]"
+    },
+    "method": "GET",
+    "url": "https://api.appstoreconnect.apple.com/v1/salesReports?filter[frequency]=DAILY&filter[reportDate]=2026-01-06&filter[reportType]=SALES&filter[vendorNumber]=85012345&filter[reportSubType]=SUMMARY&filter[version]=1_1"
+   },
+   "response": {
+    "headers": {
+     "Content-Type": "application/json"
+    },
+    "json": {
+     "errors": [
+      {
+       "code": "[REDACTED]",
+       "detail": "There were no sales for the date specified.",
+       "status": "404",
+       "title": "NOT_FOUND"
+      }
+     ]
+    },
+    "status": 404
+   }
+  },
+  {
+   "request": {
+    "headers": {
+     "Accept": "application/a-gzip, application/json",
+     "Authorization": "[REDACTED]"
+    },
+    "method": "GET",
+    "url": "https://api.appstoreconnect.apple.com/v1/salesReports?filter[frequency]=DAILY&filter[reportDate]=2026-01-07&filter[reportType]=SALES&filter[vendorNumber]=85012345&filter[reportSubType]=SUMMARY&filter[version]=1_1"
+   },
+   "response": {
+    "headers": {
+     "Content-Type": "text/tab-separated-values; charset=utf-8"
+    },
+    "status": 200,
+    "text": "Provider\tProvider Country\tSKU\tDeveloper\tTitle\tVersion\tProduct Type Identifier\tUnits\tDeveloper Proceeds\tBegin Date\tEnd Date\tCustomer Currency\tCountry Code\tCurrency of Proceeds\tApple Identifier\tCustomer Price\tPromo Code\tParent Identifier\tSubscription\tPeriod\tCategory\tCMB\tDevice\tSupported Platforms\tProceeds Reason\tPreserved Pricing\tClient\tOrder Type\nAPPLE\tUS\tMW-IOS\tExample Labs\tMagicWeather\t3.2.1\t1F\t9\t0\t01/07/2026\t01/07/2026\tEUR\tDE\tEUR\t1584931234\t0\t\t\t\t\tWeather\t\tiPhone\tiOS\t\t\t\t\nAPPLE\tUS\tmw_premium_monthly\tExample Labs\tPremium Monthly\t\tIAY\t-1\t6.99\t01/07/2026\t01/07/2026\tUSD\tUS\tUSD\t1584939876\t9.99\t\tMW-IOS\tRenewal\t1 Month\tWeather\t\tiPhone\tiOS\t\t\t\t\nAPPLE\tUS\tPS-IOS\tExample Labs\tPocketSky\t1.0\t1F\t2\t1.4\t01/07/2026\t01/07/2026\tGBP\tGB\tGBP\t1601234567\t1.99\t\t\t\t\tWeather\t\tiPhone\tiOS\t\t\t\t\n"
+   }
+  }
+ ],
+ "fixture_origin": "docs",
+ "format": "mia-connector-fixture",
+ "redacted": true,
+ "version": 1
+}

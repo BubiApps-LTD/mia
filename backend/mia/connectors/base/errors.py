@@ -6,6 +6,7 @@ A connector never lets a raw HTTP or library error escape: the base client raise
 ``job_signal`` turns each kind into what the scheduler should do with the job.
 """
 
+from collections.abc import Mapping
 from datetime import timedelta
 
 from mia.scheduler.runner import RetryLater, StopJob
@@ -27,11 +28,17 @@ class AuthError(ConnectorError):
 
 
 class PermissionMissing(AuthError):  # noqa: N818 - shared error kind name
-    """The credential is valid but lacks a permission (403); ``permission`` names it when known."""
+    """The credential is valid but lacks a permission (403); ``permission`` names it when known.
 
-    def __init__(self, message: str, permission: str | None = None) -> None:
+    ``optional`` is true when the permission only serves an optional stream of the connection (RevenueCat
+    Charts, its export bucket): that stream's job stops, but the connection is not put on ``auth_error``
+    hold, so its other streams keep being pulled (``credential_guard``).
+    """
+
+    def __init__(self, message: str, permission: str | None = None, *, optional: bool = False) -> None:
         super().__init__(message)
         self.permission = permission
+        self.optional = optional
 
 
 class RateLimited(ConnectorError):  # noqa: N818 - shared error kind name (connector:contract)
@@ -43,7 +50,14 @@ class RateLimited(ConnectorError):  # noqa: N818 - shared error kind name (conne
 
 
 class TransientError(ConnectorError):
-    """A 5xx, timeout or connection error that outlived the in-request retries."""
+    """A 5xx, timeout or connection error that outlived the in-request retries; ``body`` and ``headers``
+    are the last answer's when there was one (a source that explains a 5xx there, e.g. Meta's "reduce the
+    amount of data" error)."""
+
+    def __init__(self, message: str, body: object = None, headers: Mapping[str, str] | None = None) -> None:
+        super().__init__(message)
+        self.body = body
+        self.headers: Mapping[str, str] = dict(headers or {})
 
 
 class BadResponse(ConnectorError):  # noqa: N818 - shared error kind name
@@ -59,11 +73,16 @@ class NotPublished(ConnectorError):  # noqa: N818 - shared error kind name
 
 
 class RequestRejected(ConnectorError):  # noqa: N818 - shared error kind name
-    """Any other 4xx: the request itself is wrong, so repeating it cannot help."""
+    """Any other 4xx: the request itself is wrong, so repeating it cannot help. ``body`` and ``headers``
+    are the answer's, for a connector whose source names the reason there (Meta's error codes and usage)."""
 
-    def __init__(self, message: str, status: int) -> None:
+    def __init__(
+        self, message: str, status: int, body: object = None, headers: Mapping[str, str] | None = None
+    ) -> None:
         super().__init__(message)
         self.status = status
+        self.body = body
+        self.headers: Mapping[str, str] = dict(headers or {})
 
 
 def job_signal(error: ConnectorError) -> Exception:

@@ -17,18 +17,22 @@ worker and never under the lake root (it is refused there).
 ``python -m mia.warehouse.worker`` runs the worker as a separate process under
 ``mia.supervisor.QueryWorkerSupervisor``. Protocol: one JSON object per line on stdin and stdout. The
 worker first prints ``{"event": "ready"}``; requests are ``{"op": "open", "generation": <path>}`` and
-``{"op": "query", "id": <id>, "sql": <text>, "max_rows": <n>}``. A query error (also out of memory or the
-``max_execution_time`` interrupt) is answered with ``{"event": "error"}`` and the worker keeps serving; if
-the process itself dies (cgroup OOM killer), the supervisor restarts it and the writer never notices.
+``{"op": "query", "id": <id>, "sql": <text>, "max_rows": <n>, "timeout_ms": <ms>}`` (``timeout_ms`` is
+optional: the query is interrupted after it, below the locked ``max_execution_time`` ceiling). A query
+error (also out of memory or an interrupt) is answered with ``{"event": "error"}`` and the worker keeps
+serving; if the process itself dies (cgroup OOM killer), the supervisor restarts it and the writer
+never notices.
 
-The worker runs what it is given: the single-statement pre-check, the allowlist and the project scope of
-the query sandbox (P3.04, ``mia.mcp.sandbox``) sit in front of it. The locked settings are the last line.
+The worker runs what it is given: the single-statement pre-check and the timeout of the query sandbox
+(P3.04, ``mia.mcp.sandbox``) and the project scope of the compiler (P3.05) sit in front of it. The locked
+settings are the last line.
 """
 
 import argparse
 import json
 import os
 import sys
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final
@@ -118,6 +122,40 @@ def _error(exc: BaseException, **extra: Any) -> dict[str, Any]:
     return {"event": "error", "error": type(exc).__name__, "message": str(exc)[:500], **extra}
 
 
+class _Interrupter:
+    """Interrupts the running query after ``seconds`` (the per-query timeout below the locked ceiling).
+
+    The timer only fires while the query runs: leaving the block disarms it under the same lock, so an
+    interrupt can never reach the next query.
+    """
+
+    def __init__(self, con: duckdb.DuckDBPyConnection, seconds: float | None) -> None:
+        self._con = con
+        self._seconds = seconds
+        self._lock = threading.Lock()
+        self._armed = False
+        self._timer: threading.Timer | None = None
+
+    def _fire(self) -> None:
+        with self._lock:
+            if self._armed:
+                self._con.interrupt()
+
+    def __enter__(self) -> None:
+        if self._seconds is None:
+            return
+        self._armed = True
+        self._timer = threading.Timer(self._seconds, self._fire)
+        self._timer.daemon = True
+        self._timer.start()
+
+    def __exit__(self, *_: object) -> None:
+        with self._lock:
+            self._armed = False
+        if self._timer is not None:
+            self._timer.cancel()
+
+
 def serve(lake_root: Path, temp_dir: Path, limits: WorkerLimits) -> int:
     con: duckdb.DuckDBPyConnection | None = None
     generation: str | None = None
@@ -147,11 +185,14 @@ def serve(lake_root: Path, temp_dir: Path, limits: WorkerLimits) -> int:
             if con is None:
                 _emit({"event": "error", "id": qid, "error": "NoGeneration", "message": "no generation open"})
                 continue
+            timeout_ms = request.get("timeout_ms")
+            guard = _Interrupter(con, None if timeout_ms is None else int(timeout_ms) / 1000)
             try:
-                cur = con.execute(str(request["sql"]))
-                columns = [d[0] for d in cur.description or ()]
-                max_rows = int(request.get("max_rows", 10_000))
-                rows = cur.fetchmany(max_rows + 1)
+                with guard:
+                    cur = con.execute(str(request["sql"]))
+                    columns = [d[0] for d in cur.description or ()]
+                    max_rows = int(request.get("max_rows", 10_000))
+                    rows = cur.fetchmany(max_rows + 1)
                 _emit({
                     "event": "result", "id": qid, "generation": generation, "columns": columns,
                     "rows": [list(r) for r in rows[:max_rows]], "truncated": len(rows) > max_rows,

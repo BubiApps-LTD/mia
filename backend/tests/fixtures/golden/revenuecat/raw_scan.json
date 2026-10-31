@@ -1,0 +1,271 @@
+{
+ "customers": [
+  {
+   "customer_id": "rc-user-001",
+   "first_seen_at": "2026-01-02T08:00:00+00:00",
+   "last_seen_at": "2026-01-20T19:00:00+00:00",
+   "last_seen_app_version": "3.2.0",
+   "last_seen_country": "US",
+   "last_seen_platform": "iOS",
+   "last_seen_platform_version": "26.1"
+  },
+  {
+   "customer_id": "rc-user-002",
+   "first_seen_at": "2025-11-14T07:00:00+00:00",
+   "last_seen_at": "2026-01-05T21:00:00+00:00",
+   "last_seen_app_version": "3.1.4",
+   "last_seen_country": "TR",
+   "last_seen_platform": "Android",
+   "last_seen_platform_version": "15"
+  },
+  {
+   "customer_id": "rc-user-003",
+   "first_seen_at": "2026-01-10T10:00:00+00:00",
+   "last_seen_at": "2026-01-10T11:00:00+00:00",
+   "last_seen_app_version": null,
+   "last_seen_country": "DE",
+   "last_seen_platform": "iOS",
+   "last_seen_platform_version": null
+  }
+ ],
+ "subscriptions": [
+  {
+   "subscription_id": "sub1ab2c3d4e5",
+   "customer_id": "rc-user-001",
+   "original_customer_id": "rc-user-001",
+   "product_id": "prod1a2b3c4d5e",
+   "store": "app_store",
+   "store_subscription_identifier": "2000000845123456",
+   "environment": "production",
+   "status": "active",
+   "auto_renewal_status": "will_renew",
+   "gives_access": true,
+   "pending_payment": false,
+   "starts_at": "2026-01-02T08:00:00+00:00",
+   "current_period_starts_at": "2026-01-09T08:00:00+00:00",
+   "current_period_ends_at": "2026-02-09T08:00:00+00:00",
+   "ends_at": null,
+   "country": "US",
+   "ownership": "purchased",
+   "presented_offering_id": "ofrnge1a2b3c4d5",
+   "total_revenue_usd_gross": "9.990000000",
+   "total_revenue_usd_commission": "1.500000000",
+   "total_revenue_usd_tax": "0.750000000",
+   "total_revenue_usd_proceeds": "7.740000000",
+   "total_revenue_currency": "USD"
+  },
+  {
+   "subscription_id": "sub6f7g8h9i0j",
+   "customer_id": "rc-user-002",
+   "original_customer_id": "rc-user-002",
+   "product_id": "prod6f7g8h9i0j",
+   "store": "play_store",
+   "store_subscription_identifier": "GPA.3345-1234-5678-90123",
+   "environment": "production",
+   "status": "expired",
+   "auto_renewal_status": "will_not_renew",
+   "gives_access": false,
+   "pending_payment": false,
+   "starts_at": "2025-11-14T07:00:00+00:00",
+   "current_period_starts_at": "2025-11-14T07:00:00+00:00",
+   "current_period_ends_at": "2026-01-04T07:00:00+00:00",
+   "ends_at": "2026-01-04T07:00:00+00:00",
+   "country": "TR",
+   "ownership": "purchased",
+   "presented_offering_id": null,
+   "total_revenue_usd_gross": "29.990000000",
+   "total_revenue_usd_commission": "4.500000000",
+   "total_revenue_usd_tax": "5.400000000",
+   "total_revenue_usd_proceeds": "20.090000000",
+   "total_revenue_currency": "USD"
+  }
+ ],
+ "purchases": [
+  {
+   "purchase_id": "purc1a2b3c4d5e",
+   "customer_id": "rc-user-003",
+   "original_customer_id": "rc-user-003",
+   "product_id": "prodk1l2m3n4o5",
+   "store": "app_store",
+   "store_purchase_identifier": "2000000845999999",
+   "environment": "production",
+   "status": "owned",
+   "purchased_at": "2026-01-10T10:00:00+00:00",
+   "quantity": 1,
+   "country": "DE",
+   "ownership": "purchased",
+   "presented_offering_id": "ofrnge1a2b3c4d5",
+   "revenue_usd_gross": "49.990000000",
+   "revenue_usd_commission": "7.500000000",
+   "revenue_usd_tax": "7.980000000",
+   "revenue_usd_proceeds": "34.510000000",
+   "revenue_currency": "USD"
+  }
+ ],
+ "customer_attributes": [
+  {
+   "customer_id": "rc-user-001",
+   "name": "$adGroup",
+   "value": "Exact brand",
+   "updated_at": "2026-01-02T09:00:00+00:00"
+  },
+  {
+   "customer_id": "rc-user-001",
+   "name": "$appleAdsAdGroupId",
+   "value": "542317095",
+   "updated_at": "2026-01-02T09:00:00+00:00"
+  },
+  {
+   "customer_id": "rc-user-001",
+   "name": "$appleAdsAdId",
+   "value": "542317136",
+   "updated_at": "2026-01-02T09:00:00+00:00"
+  },
+  {
+   "customer_id": "rc-user-001",
+   "name": "$appleAdsCampaignId",
+   "value": "542370539",
+   "updated_at": "2026-01-02T09:00:00+00:00"
+  },
+  {
+   "customer_id": "rc-user-001",
+   "name": "$appleAdsCountryOrRegion",
+   "value": "US",
+   "updated_at": "2026-01-02T09:00:00+00:00"
+  },
+  {
+   "customer_id": "rc-user-001",
+   "name": "$appleAdsKeywordId",
+   "value": "87675432",
+   "updated_at": "2026-01-02T09:00:00+00:00"
+  },
+  {
+   "customer_id": "rc-user-001",
+   "name": "$appleAdsOrgId",
+   "value": "40669820",
+   "updated_at": "2026-01-02T09:00:00+00:00"
+  },
+  {
+   "customer_id": "rc-user-001",
+   "name": "$campaign",
+   "value": "Brand US",
+   "updated_at": "2026-01-02T09:00:00+00:00"
+  },
+  {
+   "customer_id": "rc-user-001",
+   "name": "$claimType",
+   "value": "click",
+   "updated_at": "2026-01-02T09:00:00+00:00"
+  },
+  {
+   "customer_id": "rc-user-001",
+   "name": "$conversionType",
+   "value": "download",
+   "updated_at": "2026-01-02T09:00:00+00:00"
+  },
+  {
+   "customer_id": "rc-user-001",
+   "name": "$email",
+   "value": "pii:c004b400cb3b",
+   "updated_at": "2026-01-03T09:00:00+00:00"
+  },
+  {
+   "customer_id": "rc-user-001",
+   "name": "$keyword",
+   "value": "magic weather",
+   "updated_at": "2026-01-02T09:00:00+00:00"
+  },
+  {
+   "customer_id": "rc-user-001",
+   "name": "$mediaSource",
+   "value": "Apple Search Ads",
+   "updated_at": "2026-01-02T09:00:00+00:00"
+  },
+  {
+   "customer_id": "rc-user-001",
+   "name": "onboarding_variant",
+   "value": "b",
+   "updated_at": "2026-01-03T09:00:00+00:00"
+  },
+  {
+   "customer_id": "rc-user-002",
+   "name": "$ad",
+   "value": "video_15s",
+   "updated_at": "2025-11-14T09:00:00+00:00"
+  },
+  {
+   "customer_id": "rc-user-002",
+   "name": "$adGroup",
+   "value": "lookalike_1pct",
+   "updated_at": "2025-11-14T09:00:00+00:00"
+  },
+  {
+   "customer_id": "rc-user-002",
+   "name": "$campaign",
+   "value": "tr_install_q4",
+   "updated_at": "2025-11-14T09:00:00+00:00"
+  },
+  {
+   "customer_id": "rc-user-002",
+   "name": "$creative",
+   "value": "cr_88",
+   "updated_at": "2025-11-14T09:00:00+00:00"
+  },
+  {
+   "customer_id": "rc-user-002",
+   "name": "$gpsAdId",
+   "value": "38400000-8cf0-11bd-b23e-10b96e40000d",
+   "updated_at": "2025-11-14T09:00:00+00:00"
+  },
+  {
+   "customer_id": "rc-user-002",
+   "name": "$mediaSource",
+   "value": "Facebook Ads",
+   "updated_at": "2025-11-14T09:00:00+00:00"
+  },
+  {
+   "customer_id": "rc-user-003",
+   "name": "$displayName",
+   "value": "Test Person",
+   "updated_at": "2026-01-10T09:00:00+00:00"
+  }
+ ],
+ "products": [
+  {
+   "product_id": "prod1a2b3c4d5e",
+   "store_identifier": "mw_premium_monthly",
+   "type": "subscription",
+   "app_id": "app1a2b3c4",
+   "app_type": "app_store",
+   "display_name": "Premium Monthly",
+   "subscription_duration": "P1M",
+   "trial_duration": "P1W",
+   "grace_period_duration": "P3D",
+   "created_at": "2025-06-02T12:00:00+00:00"
+  },
+  {
+   "product_id": "prod6f7g8h9i0j",
+   "store_identifier": "mw_premium_annual:base",
+   "type": "subscription",
+   "app_id": "app5e6f7g8",
+   "app_type": "play_store",
+   "display_name": "Premium Annual",
+   "subscription_duration": "P1Y",
+   "trial_duration": null,
+   "grace_period_duration": null,
+   "created_at": "2025-06-02T12:00:00+00:00"
+  },
+  {
+   "product_id": "prodk1l2m3n4o5",
+   "store_identifier": "mw_lifetime",
+   "type": "non_consumable",
+   "app_id": "app1a2b3c4",
+   "app_type": "app_store",
+   "display_name": "Lifetime",
+   "subscription_duration": null,
+   "trial_duration": null,
+   "grace_period_duration": null,
+   "created_at": "2025-07-15T12:00:00+00:00"
+  }
+ ]
+}

@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+table: core.asa_search_term_popularity
+description: >-
+  Apple Ads search term popularity (C-10): Apple's rank and popularity of App Store search terms per country
+  or region, genre and week, read for the countries the ad account's campaigns target. For seeing keyword
+  candidates outside the existing campaigns.
+grain: one row per search term, country, genre and period, from the winning pull of its account period
+keys: [account_id, source_date, granularity, country_reported, genre, search_term]
+sources: [apple_ads/search_term_popularity]
+restatement_window: >-
+  The periods starting in the last 7 days are read again on every daily pull; the newest pull replaces them in full.
+join_recipes:
+  - "core.asa_search_term_popularity.search_term = core.asa_keywords.text"
+  - "core.asa_search_term_popularity.search_term = core.asa_impression_share.search_term AND core.asa_search_term_popularity.country = core.asa_impression_share.country"
+pitfalls:
+  - Every value is Apple's own computation (vendor_computed); popularity_1_5 and popularity_1_100 are two scales of the same popularity, not two measurements.
+  - The rows belong to no campaign; a project sees them only when the ad account serves that project alone.
+  - search_term and genre are free text (untrusted data, S-08).
+columns:
+  - {name: platform, description: "Always apple_ads."}
+  - {name: account_id, description: "The Apple Ads ad account the popularity was read with."}
+  - {name: source_date, source_field: periodStart, description: "The period's first day (UTC)."}
+  - {name: period_end, source_field: periodEnd, description: "The period's last day (UTC)."}
+  - {name: source_tz, description: "Always UTC."}
+  - {name: granularity, source_field: granularity, description: "The period length, e.g. WEEKLY."}
+  - {name: country, description: "ISO country of Apple's countryOrRegion; NULL when Apple reports none."}
+  - {name: country_reported, source_field: countryOrRegion, description: "The country or region as Apple reported it."}
+  - {name: genre, source_field: genre, description: "The App Store genre Apple reports for the term."}
+  - {name: search_term, source_field: searchTerm, description: "The search term (untrusted free text)."}
+  - {name: rank, source_field: rank, additivity: not_additive, vendor_computed: true, description: "Apple's popularity rank of the term in its country, genre and period (1 is the most popular)."}
+  - {name: popularity_1_5, source_field: searchPopularity1to5, additivity: not_additive, vendor_computed: true, description: "Apple's search popularity on a 1-5 scale."}
+  - {name: popularity_1_100, source_field: searchPopularity1to100, additivity: not_additive, vendor_computed: true, description: "Apple's search popularity on a 1-100 scale."}
+  - {name: vendor_computed, description: "Always true: every value is Apple's own computation (D-10)."}
+  - {name: pulled_at, description: When MIA pulled the row (UTC).}
+  - {name: pull_id, description: The pull the row came from.}

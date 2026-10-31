@@ -1,0 +1,437 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# ruff: noqa: E501 - the documented sample is laid out one object per line group (fmt: skip)
+
+"""A fake Apple Ads Platform API ``v1`` and Apple ID token endpoint for tests.
+
+It is a transport for the base client (``make_client(..., transport=FakeAppleAdsApi(...))``), never a server,
+and reaches no network. It answers the way the documented API does:
+
+- ``POST appleid.apple.com/auth/oauth2/token`` (form ``grant_type=client_credentials``, ``client_id``,
+  ``client_secret``, ``scope=searchadsorg``) checks the client secret JWT against the uploaded public key of
+  the client (``alg=ES256``, ``kid``, ``sub``, ``iss``, ``aud=https://appleid.apple.com``, not expired, less
+  than 180 days) and issues a one-hour access token; anything else is HTTP 400 ``invalid_client``.
+  ``revoke()`` makes every issued token stale (HTTP 401 on its next use).
+- Every API call needs ``Authorization: Bearer <issued token>`` (or ``DOCS_TOKEN``: no credential), else HTTP
+  401, and ``X-AP-Context: adAccountId=<id>`` of an account the fake has, else HTTP 403.
+- ``GET /v1/acls``; ``GET /v1/campaigns|adgroups|keywords`` (``limit``/``offset``) and ``GET
+  /v1/<type>/<id>`` (HTTP 404 for an id of another account or type).
+- ``POST /v1/reports/apps/campaigns/query`` and ``/searchterms/query`` (daily, ``timeZone: ORTZ``, at most 90
+  days, ``countryOrRegion`` grouping): one report row per entity and country with its days in
+  ``granularity``; ``POST /v1/insights/apps/impression-share/query`` (at most 30 days);
+  ``POST /v1/insights/search-terms/popularity/query`` (one country per query); ``POST
+  /v1/audit/changes/query`` (``startTime``/``endTime`` UTC). Queries page by ``selector.pagination``,
+  ``page_size`` rows at most, with ``pagination.totalResults``.
+- ``rate_remaining`` adds ``RateLimit-Remaining``/``RateLimit-Reset`` to every answer.
+
+``docs_sample()`` is the committed fixture's account (``fixture_origin: docs``). Without an account the fake
+serves two campaign-country rows a day for any ad account (``connector:contract``); ``redirect_host``
+answers every request with a redirect to that host (the contract's egress probe); ``status`` forces an HTTP
+error.
+"""
+
+import base64
+import json
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta
+from typing import Any, Final
+from urllib.parse import parse_qs, urlsplit
+
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature
+
+from mia.connectors.apple_ads.connector import API_HOST, API_VERSION, CONTEXT_HEADER, DOCS_TOKEN, NO_ACCOUNT
+from mia.connectors.apple_ads.token import AUDIENCE, TOKEN_HOST
+from mia.connectors.base.http import Request, Response
+
+JSON: Final = {"Content-Type": "application/json"}
+DOCS_ACCOUNT: Final = NO_ACCOUNT
+CAMPAIGN_IOS: Final = "1100000001"
+CAMPAIGN_SKY: Final = "1100000003"
+ADGROUP_IOS: Final = "1200000001"
+ADGROUP_SKY: Final = "1200000003"
+KEYWORD_WEATHER: Final = "1300000001"
+KEYWORD_RADAR: Final = "1300000002"
+ADAM_WEATHER: Final = "1500000001"
+ADAM_SKY: Final = "1500000003"
+CONTRACT_CAMPAIGN: Final = "1100000999"
+DOCS_CLIENT_ID: Final = "SEARCHADS.11111111-2222-3333-4444-555555555555"
+DOCS_TEAM_ID: Final = "SEARCHADS.11111111-2222-3333-4444-555555555555"
+DOCS_KEY_ID: Final = "66666666-7777-8888-9999-000000000000"
+REPORT_MAX_DAYS: Final = 90
+SHARE_MAX_DAYS: Final = 30
+MAX_SECRET_LIFETIME: Final = timedelta(days=180)
+
+
+def _usd(amount: str) -> dict[str, str]:
+    return {"amount": amount, "currency": "USD"}
+
+
+@dataclass
+class FakeAccount:
+    account_id: str = DOCS_ACCOUNT
+    name: str = "MagicWeather Apple Ads"
+    currency: str = "USD"
+    time_zone: str = "America/Los_Angeles"
+    roles: list[str] = field(default_factory=lambda: ["API Account Read Only"])
+    campaigns: list[dict[str, Any]] = field(default_factory=list)
+    adgroups: list[dict[str, Any]] = field(default_factory=list)
+    keywords: list[dict[str, Any]] = field(default_factory=list)
+    perf: list[dict[str, Any]] = field(default_factory=list)
+    """Campaign-country days: ``campaignId``, ``countryOrRegion``, ``date`` and the day's metrics."""
+    search_terms: list[dict[str, Any]] = field(default_factory=list)
+    impression_share: list[dict[str, Any]] = field(default_factory=list)
+    popularity: list[dict[str, Any]] = field(default_factory=list)
+    audit: list[dict[str, Any]] = field(default_factory=list)
+
+
+def docs_sample() -> FakeAccount:
+    """The documented sample: two campaigns (MagicWeather, PocketSky), report days 2026-01-05..07."""
+    return FakeAccount(
+        campaigns=[
+            {"id": int(CAMPAIGN_IOS), "adAccountId": int(DOCS_ACCOUNT), "name": "MW US search",
+             "adamId": int(ADAM_WEATHER), "dailyBudgetAmount": _usd("50"), "budgetAmount": None,
+             "countriesOrRegions": ["US", "TR"], "status": "ENABLED", "servingStatus": "RUNNING",
+             "displayStatus": "RUNNING", "adChannelType": "SEARCH", "supplySources": ["APPSTORE_SEARCH_RESULTS"],
+             "billingEvent": "TAPS", "paymentModel": "LOC", "deleted": False,
+             "startTime": "2025-12-01T00:00:00.000", "modificationTime": "2026-01-05T18:15:00.000"},
+            {"id": int(CAMPAIGN_SKY), "adAccountId": int(DOCS_ACCOUNT), "name": "PocketSky GB",
+             "adamId": int(ADAM_SKY), "dailyBudgetAmount": _usd("10"), "countriesOrRegions": ["GB"],
+             "status": "PAUSED", "servingStatus": "NOT_RUNNING", "displayStatus": "PAUSED",
+             "adChannelType": "SEARCH", "supplySources": ["APPSTORE_SEARCH_RESULTS"], "billingEvent": "TAPS",
+             "paymentModel": "LOC", "deleted": False, "startTime": "2025-11-20T00:00:00.000",
+             "modificationTime": "2026-01-07T07:30:00.000"},
+        ],
+        adgroups=[
+            {"id": int(ADGROUP_IOS), "campaignId": int(CAMPAIGN_IOS), "adAccountId": int(DOCS_ACCOUNT),
+             "name": "MW exact", "status": "ENABLED", "servingStatus": "RUNNING", "displayStatus": "RUNNING",
+             "bidStrategy": "MANUAL_CPT", "defaultBidAmount": _usd("1.50"), "automatedKeywordsOptIn": False,
+             "pricingModel": "CPC", "targetingDimensions": {"deviceClass": {"included": ["IPHONE"]}},
+             "deleted": False, "modificationTime": "2026-01-02T10:00:00.000"},
+            {"id": int(ADGROUP_SKY), "campaignId": int(CAMPAIGN_SKY), "adAccountId": int(DOCS_ACCOUNT),
+             "name": "PocketSky discovery", "status": "PAUSED", "servingStatus": "NOT_RUNNING",
+             "displayStatus": "PAUSED", "bidStrategy": "MAX_CONVERSIONS", "cpaGoal": _usd("4.00"),
+             "defaultBidAmount": _usd("1.00"), "automatedKeywordsOptIn": True, "pricingModel": "CPC",
+             "deleted": False, "modificationTime": "2026-01-07T07:30:00.000"},
+        ],
+        keywords=[
+            {"id": int(KEYWORD_WEATHER), "adGroupId": int(ADGROUP_IOS), "campaignId": int(CAMPAIGN_IOS),
+             "adAccountId": int(DOCS_ACCOUNT), "text": "weather app", "matchType": "EXACT",
+             "status": "ACTIVE", "bidAmount": _usd("2.10"), "deleted": False,
+             "modificationTime": "2026-01-06T16:00:00.000"},
+            {"id": int(KEYWORD_RADAR), "adGroupId": int(ADGROUP_IOS), "campaignId": int(CAMPAIGN_IOS),
+             "adAccountId": int(DOCS_ACCOUNT), "text": "rain radar", "matchType": "BROAD",
+             "status": "PAUSED", "deleted": False, "modificationTime": "2026-01-07T15:00:00.000"},
+        ],
+        perf=[
+            {"campaignId": int(CAMPAIGN_IOS), "countryOrRegion": "US", "date": "2026-01-05", "impressions": 1200,
+             "taps": 60, "totalInstalls": 20, "tapInstalls": 18, "viewInstalls": 2, "totalNewDownloads": 17,
+             "totalRedownloads": 3, "localSpend": _usd("30.50")},
+            {"campaignId": int(CAMPAIGN_IOS), "countryOrRegion": "TR", "date": "2026-01-05", "impressions": 200,
+             "taps": 5, "totalInstalls": 1, "tapInstalls": 1, "viewInstalls": 0, "localSpend": _usd("1.25")},
+            {"campaignId": int(CAMPAIGN_IOS), "countryOrRegion": "US", "date": "2026-01-06", "impressions": 1100,
+             "taps": 55, "totalInstalls": 18, "tapInstalls": 17, "viewInstalls": 1, "localSpend": _usd("28.00")},
+            {"campaignId": int(CAMPAIGN_SKY), "countryOrRegion": "GB", "date": "2026-01-06", "impressions": 300,
+             "taps": 9, "totalInstalls": 2, "tapInstalls": 2, "viewInstalls": 0, "localSpend": _usd("4.10")},
+            {"campaignId": int(CAMPAIGN_IOS), "countryOrRegion": "US", "date": "2026-01-07", "impressions": 900,
+             "taps": 40, "localSpend": _usd("20.00")},
+        ],
+        search_terms=[
+            {"campaignId": int(CAMPAIGN_IOS), "adGroupId": int(ADGROUP_IOS), "keywordId": int(KEYWORD_WEATHER),
+             "keyword": "weather app", "matchType": "EXACT", "searchTermText": "weather app",
+             "searchTermSource": "TARGETED", "countryOrRegion": "US", "date": "2026-01-05",
+             "impressions": 800, "taps": 40, "totalInstalls": 15, "tapInstalls": 14, "viewInstalls": 1,
+             "localSpend": _usd("21.00")},
+            {"campaignId": int(CAMPAIGN_IOS), "adGroupId": int(ADGROUP_IOS), "keywordId": int(KEYWORD_WEATHER),
+             "keyword": "weather app", "matchType": "EXACT", "searchTermText": None,
+             "searchTermSource": "TARGETED", "countryOrRegion": "US", "date": "2026-01-05",
+             "impressions": 400, "taps": 20, "totalInstalls": 5, "tapInstalls": 4, "viewInstalls": 1,
+             "localSpend": _usd("9.50")},
+            {"campaignId": int(CAMPAIGN_SKY), "adGroupId": int(ADGROUP_SKY), "keywordId": None,
+             "searchTermText": "sky map", "searchTermSource": "AUTO", "countryOrRegion": "GB",
+             "date": "2026-01-06", "impressions": 300, "taps": 9, "totalInstalls": 2, "tapInstalls": 2,
+             "viewInstalls": 0, "localSpend": _usd("4.10")},
+        ],
+        impression_share=[
+            {"date": "2026-01-05", "adamId": int(ADAM_WEATHER), "appName": "MagicWeather",
+             "countryOrRegion": "US", "searchTerm": "weather app", "lowImpressionShare": 0.21,
+             "highImpressionShare": 0.3, "rank": "ONE", "searchPopularity": 4},
+            {"date": "2026-01-05", "adamId": int(ADAM_SKY), "appName": "PocketSky", "countryOrRegion": "GB",
+             "searchTerm": "sky map", "lowImpressionShare": 0.05, "highImpressionShare": 0.1,
+             "rank": "GREATER_THAN_FIVE", "searchPopularity": 2},
+            {"date": "2026-01-06", "adamId": int(ADAM_WEATHER), "appName": "MagicWeather",
+             "countryOrRegion": "US", "searchTerm": "rain radar", "lowImpressionShare": 0.11,
+             "highImpressionShare": 0.2, "rank": "TWO", "searchPopularity": 3},
+        ],
+        popularity=[
+            {"periodStart": "2026-01-05", "periodEnd": "2026-01-11", "granularity": "WEEKLY",
+             "countryOrRegion": "US", "genre": "Weather", "searchTerm": "weather app", "rank": 1,
+             "searchPopularity1to5": 5, "searchPopularity1to100": 88},
+            {"periodStart": "2026-01-05", "periodEnd": "2026-01-11", "granularity": "WEEKLY",
+             "countryOrRegion": "US", "genre": "Weather", "searchTerm": "rain radar", "rank": 2,
+             "searchPopularity1to5": 4, "searchPopularity1to100": 61},
+            {"periodStart": "2026-01-05", "periodEnd": "2026-01-11", "granularity": "WEEKLY",
+             "countryOrRegion": "TR", "genre": "Weather", "searchTerm": "hava durumu", "rank": 1,
+             "searchPopularity1to5": 5, "searchPopularity1to100": 90},
+            {"periodStart": "2026-01-05", "periodEnd": "2026-01-11", "granularity": "WEEKLY",
+             "countryOrRegion": "GB", "genre": "Reference", "searchTerm": "sky map", "rank": 3,
+             "searchPopularity1to5": 3, "searchPopularity1to100": 40},
+        ],
+        audit=[
+            {"id": "a-1", "eventTime": "2026-01-05T18:15:00.000Z", "userEmail": "owner@example.com",
+             "source": "UI", "objectType": "CAMPAIGN", "objectId": int(CAMPAIGN_IOS),
+             "campaignId": int(CAMPAIGN_IOS), "action": "UPDATE",
+             "changes": [{"field": "dailyBudgetAmount", "oldValue": _usd("40"), "newValue": _usd("50")}]},
+            {"id": "a-2", "eventTime": "2026-01-06T16:00:00.000Z", "userEmail": "api-user@example.com",
+             "source": "API", "objectType": "KEYWORD", "objectId": int(KEYWORD_WEATHER),
+             "campaignId": int(CAMPAIGN_IOS), "adGroupId": int(ADGROUP_IOS), "action": "UPDATE",
+             "changes": [{"field": "bidAmount", "oldValue": _usd("1.80"), "newValue": _usd("2.10")}]},
+            {"id": "a-3", "eventTime": "2026-01-07T07:30:00.000Z", "userEmail": "other@example.com",
+             "source": "UI", "objectType": "ADGROUP", "objectId": int(ADGROUP_SKY),
+             "campaignId": int(CAMPAIGN_SKY), "adGroupId": int(ADGROUP_SKY), "action": "UPDATE",
+             "changes": [{"field": "status", "oldValue": "ENABLED", "newValue": "PAUSED"},
+                         {"field": "bidStrategy", "oldValue": "MANUAL_CPT", "newValue": "MAX_CONVERSIONS"}]},
+            {"id": "a-4", "eventTime": "2026-01-07T15:00:00.000Z", "source": "SYSTEM",
+             "objectType": "KEYWORD", "objectId": int(KEYWORD_RADAR), "campaignId": int(CAMPAIGN_IOS),
+             "adGroupId": int(ADGROUP_IOS), "action": "CREATE", "changes": []},
+        ],
+    )  # fmt: skip
+
+
+def docs_key() -> ec.EllipticCurvePrivateKey:
+    """A fixed test key (P-256) for the documented sample's API user; never a real key."""
+    return ec.derive_private_key(0x5EED_A991_E0AD_5000_0001, ec.SECP256R1())
+
+
+def docs_credential(**extra: str) -> dict[str, str]:
+    from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption, PrivateFormat
+
+    pem = docs_key().private_bytes(Encoding.PEM, PrivateFormat.PKCS8, NoEncryption()).decode("ascii")
+    return {
+        "client_id": DOCS_CLIENT_ID,
+        "team_id": DOCS_TEAM_ID,
+        "key_id": DOCS_KEY_ID,
+        "private_key": pem,
+        "ad_account_id": DOCS_ACCOUNT,
+        **extra,
+    }
+
+
+def _error(status: int, code: str, message: str) -> Response:
+    return Response(
+        status, {"error": {"errors": [{"messageCode": code, "message": message, "field": ""}]}}, JSON
+    )
+
+
+def _unb64(part: str) -> bytes:
+    return base64.urlsafe_b64decode(part + "=" * (-len(part) % 4))
+
+
+@dataclass
+class FakeAppleAdsApi:
+    accounts: list[FakeAccount] = field(default_factory=list)
+    status: int = 200
+    redirect_host: str | None = None
+    page_size: int = 2
+    rate_remaining: int | None = None
+    rate_reset: int = 30
+    public_keys: dict[str, tuple[str, str, ec.EllipticCurvePublicKey]] = field(default_factory=dict)
+    """client_id → (team_id, key_id, the uploaded public key); the documented API user by default."""
+    issued: set[str] = field(default_factory=set)
+    token_requests: int = 0
+    secrets_seen: list[dict[str, Any]] = field(default_factory=list)
+    """The decoded header and claims of every client secret the token endpoint checked."""
+    seen: list[str] = field(default_factory=list)
+    headers_seen: list[dict[str, str]] = field(default_factory=list)
+    bodies_seen: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
+    now: datetime | None = None
+    """The token endpoint's clock for ``exp``; None: the secret's own ``iat``."""
+
+    def __post_init__(self) -> None:
+        if not self.public_keys:
+            self.public_keys[DOCS_CLIENT_ID] = (DOCS_TEAM_ID, DOCS_KEY_ID, docs_key().public_key())
+
+    @staticmethod
+    def window_of(url: str) -> tuple[str, str] | None:
+        return None  # the window travels in the JSON body, not in the URL
+
+    def revoke(self) -> None:
+        """Every issued access token expires (Apple answers HTTP 401 on its next use)."""
+        self.issued.clear()
+
+    def account(self, account_id: str) -> FakeAccount | None:
+        if not self.accounts:  # the contract: any ad account
+            return FakeAccount(account_id=account_id, name="Contract account", campaigns=[])
+        return next((a for a in self.accounts if a.account_id == account_id), None)
+
+    def _headers(self) -> dict[str, str]:
+        if self.rate_remaining is None:
+            return dict(JSON)
+        return {**JSON, "RateLimit-Limit": "100", "RateLimit-Remaining": str(self.rate_remaining),
+                "RateLimit-Reset": str(self.rate_reset)}  # fmt: skip
+
+    def _ok(self, body: Mapping[str, Any]) -> Response:
+        return Response(200, dict(body), self._headers())
+
+    async def __call__(self, request: Request) -> Response:
+        self.seen.append(request.url)
+        self.headers_seen.append(dict(request.headers))
+        parts = urlsplit(request.url)
+        if self.redirect_host is not None:
+            return Response(307, {}, {"Location": f"https://{self.redirect_host}{parts.path}"})
+        if self.status != 200:
+            return _error(self.status, "FAKE", "forced status")
+        if parts.hostname == TOKEN_HOST:
+            return self._token(request)
+        auth = request.headers.get("Authorization", "")
+        token = auth.removeprefix("Bearer ")
+        if not auth.startswith("Bearer ") or (token not in self.issued and token != DOCS_TOKEN):
+            return _error(401, "UNAUTHORIZED", "Invalid or expired access token")
+        context = request.headers.get(CONTEXT_HEADER, "")
+        account = (
+            self.account(context.removeprefix("adAccountId=")) if context.startswith("adAccountId=") else None
+        )
+        if account is None:
+            return _error(403, "FORBIDDEN", "The API user has no access to this ad account")
+        prefix = f"/{API_VERSION}/"
+        if parts.hostname != API_HOST or not parts.path.startswith(prefix):
+            return _error(404, "NOT_FOUND", "Unknown path")
+        path = parts.path[len(prefix) :].split("/")
+        query = {k: v[0] for k, v in parse_qs(parts.query).items()}
+        if request.method == "GET":
+            return self._get(account, path, query)
+        body = json.loads(request.content or b"{}")
+        self.bodies_seen.append(("/".join(path), body))
+        return self._query(account, "/".join(path), body)
+
+    # --- the token endpoint ------------------------------------------------------------------------------
+
+    def _token(self, request: Request) -> Response:
+        self.token_requests += 1
+        form = {k: v[0] for k, v in parse_qs((request.content or b"").decode("ascii")).items()}
+        refused = Response(400, {"error": "invalid_client"}, JSON)
+        known = self.public_keys.get(form.get("client_id", ""))
+        if (
+            form.get("grant_type") != "client_credentials"
+            or form.get("scope") != "searchadsorg"
+            or known is None
+        ):
+            return refused
+        team, key_id, public = known
+        try:
+            header_part, claims_part, signature_part = form.get("client_secret", "").split(".")
+            header, claims = json.loads(_unb64(header_part)), json.loads(_unb64(claims_part))
+            raw = _unb64(signature_part)
+            signature = encode_dss_signature(int.from_bytes(raw[:32], "big"), int.from_bytes(raw[32:], "big"))
+            public.verify(signature, f"{header_part}.{claims_part}".encode(), ec.ECDSA(hashes.SHA256()))
+        except (ValueError, InvalidSignature):
+            return refused
+        self.secrets_seen.append({"header": header, "claims": claims})
+        moment = int(self.now.timestamp()) if self.now is not None else int(claims.get("iat", 0))
+        lifetime = int(claims.get("exp", 0)) - int(claims.get("iat", 0))
+        if (
+            header.get("alg") != "ES256"
+            or header.get("kid") != key_id
+            or claims.get("sub") != form["client_id"]
+            or claims.get("iss") != team
+            or claims.get("aud") != AUDIENCE
+            or not 0 < lifetime < MAX_SECRET_LIFETIME.total_seconds()
+            or int(claims.get("exp", 0)) <= moment
+        ):
+            return refused
+        token = f"fake-access-{len(self.issued) + self.token_requests}"
+        self.issued.add(token)
+        return self._ok({"access_token": token, "token_type": "Bearer", "expires_in": 3600})
+
+    # --- lists and objects -------------------------------------------------------------------------------
+
+    def _get(self, account: FakeAccount, path: list[str], query: dict[str, str]) -> Response:
+        if path == ["acls"]:
+            accounts = self.accounts or [account]
+            return self._ok({"data": [
+                {"adAccountId": int(a.account_id), "name": a.name, "currency": a.currency,
+                 "timeZone": a.time_zone, "roleNames": list(a.roles), "paymentModel": "LOC"}
+                for a in accounts
+            ]})  # fmt: skip
+        lists = {"campaigns": account.campaigns, "adgroups": account.adgroups, "keywords": account.keywords}
+        if len(path) == 1 and path[0] in lists:
+            return self._page(lists[path[0]], int(query.get("offset", "0")), int(query.get("limit", "20")))
+        if len(path) == 2 and path[0] in lists:
+            found = next((o for o in lists[path[0]] if str(o["id"]) == path[1]), None)
+            if found is None:
+                return _error(404, "NOT_FOUND", f"No {path[0][:-1]} with id {path[1]}")
+            return self._ok({"data": found})
+        return _error(404, "NOT_FOUND", "Unknown path")
+
+    def _page(self, rows: Sequence[Mapping[str, Any]], offset: int, limit: int) -> Response:
+        size = min(limit, self.page_size)
+        return self._ok({
+            "data": list(rows[offset : offset + size]),
+            "pagination": {"totalResults": len(rows), "startIndex": offset, "itemsPerPage": size},
+        })  # fmt: skip
+
+    # --- queries ---------------------------------------------------------------------------------------------
+
+    def _query(self, account: FakeAccount, path: str, body: Mapping[str, Any]) -> Response:
+        pagination = (body.get("selector") or {}).get("pagination") or {}
+        offset, limit = int(pagination.get("offset", 0)), int(pagination.get("limit", 20))
+        if path == "audit/changes/query":
+            since, until = str(body["startTime"]), str(body["endTime"])
+
+            def at(value: str) -> datetime:
+                return datetime.fromisoformat(value.replace("Z", "+00:00"))
+
+            rows = [a for a in account.audit if at(since) <= at(a["eventTime"]) < at(until)]
+            return self._page(rows, offset, limit)
+        if path == "insights/search-terms/popularity/query":
+            start, end = date.fromisoformat(body["startTime"]), date.fromisoformat(body["endTime"])
+            rows = [p for p in account.popularity
+                    if p["countryOrRegion"] == body.get("countryOrRegion")
+                    and start <= date.fromisoformat(p["periodStart"]) <= end]  # fmt: skip
+            return self._page(rows, offset, limit)
+        start, end = date.fromisoformat(body["startTime"]), date.fromisoformat(body["endTime"])
+        days = (end - start).days + 1
+        if path == "insights/apps/impression-share/query":
+            if days > SHARE_MAX_DAYS:
+                return _error(400, "INVALID_DATE_RANGE", "At most 30 days per impression share query")
+            rows = [s for s in account.impression_share if start <= date.fromisoformat(s["date"]) <= end]
+            return self._page(rows, offset, limit)
+        if path not in ("reports/apps/campaigns/query", "reports/apps/searchterms/query"):
+            return _error(404, "NOT_FOUND", "Unknown path")
+        if days > REPORT_MAX_DAYS or days < 1 or body.get("granularity") != "DAILY":
+            return _error(400, "INVALID_DATE_RANGE", "A daily report covers at most 90 days")
+        if body.get("timeZone") != "ORTZ":
+            return _error(400, "INVALID_TIME_ZONE", "Search terms are only available in ORTZ")
+        if path.endswith("campaigns/query"):
+            source = account.perf if self.accounts else self._contract_days(start, end)
+            keys: tuple[str, ...] = ("campaignId", "countryOrRegion")
+        else:
+            source = account.search_terms
+            keys = ("campaignId", "adGroupId", "keywordId", "keyword", "matchType", "searchTermText",
+                    "searchTermSource", "countryOrRegion")  # fmt: skip
+        grouped: dict[tuple[Any, ...], list[dict[str, Any]]] = {}
+        for day in source:
+            if start <= date.fromisoformat(day["date"]) <= end:
+                metrics = {k: v for k, v in day.items() if k not in keys}
+                grouped.setdefault(tuple(day.get(k) for k in keys), []).append(metrics)
+        rows = [
+            {"metadata": dict(zip(keys, key, strict=True)), "granularity": grouped[key]}
+            for key in sorted(grouped, key=lambda k: tuple(str(v) for v in k))
+        ]
+        size = min(limit, self.page_size)
+        return self._ok({
+            "data": {"reportingDataResponse": {"row": rows[offset : offset + size]}},
+            "pagination": {"totalResults": len(rows), "startIndex": offset, "itemsPerPage": size},
+        })  # fmt: skip
+
+    @staticmethod
+    def _contract_days(start: date, end: date) -> list[dict[str, Any]]:
+        return [
+            {"campaignId": int(CONTRACT_CAMPAIGN), "countryOrRegion": country,
+             "date": (start + timedelta(d)).isoformat(), "impressions": 10, "taps": 1,
+             "localSpend": _usd("1.00")}
+            for d in range((end - start).days + 1)
+            for country in ("US", "TR")
+        ]  # fmt: skip

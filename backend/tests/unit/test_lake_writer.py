@@ -289,3 +289,31 @@ def test_clock_must_be_utc(lake: Path) -> None:
     writer = LakeWriter(lake, clock=lambda: datetime(2026, 10, 31, 12, 0))  # noqa: DTZ001
     with pytest.raises(LakeWriteError, match="UTC"):
         writer.write_pull(META, SCHEMA, [OCT])
+
+
+def test_lake_coverage_counts_the_windows_of_complete_pulls_per_connection(
+    writer: LakeWriter, lake: Path
+) -> None:
+    """J-09/V-06: the gap scan's coverage is the windows of complete pulls (an empty pull covers its days, a
+    truncated one does not); with accounts named, a day counts only when every account holds it."""
+    from mia.lake.coverage import ConnectionLake, LakeCoverage
+
+    writer.write_pull(META, SCHEMA, [OCT])  # act_123: 09-29 .. 10-02
+    writer.write_pull(PullMeta(**{**META.__dict__, "window_start": date(2026, 10, 3),
+                                  "window_end": date(2026, 10, 4)}), SCHEMA, [])  # fmt: skip
+    truncated = {"window_start": date(2026, 10, 5), "window_end": date(2026, 10, 5), "complete": False}
+    writer.write_pull(PullMeta(**{**META.__dict__, **truncated}), SCHEMA, [OCT])
+    writer.write_pull(PullMeta(**{**META.__dict__, "account_id": "act_999",
+                                  "window_start": date(2026, 10, 1)}), SCHEMA, [OCT])  # fmt: skip
+    days = [date(2026, 9, 29) + timedelta(days=i) for i in range(6)]  # 09-29 .. 10-04
+    coverage = LakeCoverage(
+        lake,
+        {
+            "conn-any": ConnectionLake("meta_ads"),
+            "conn-both": ConnectionLake("meta_ads", ("act_123", "act_999")),
+        },
+    )
+    assert coverage.covered_days("conn-any", "insights_daily") == set(days)
+    assert coverage.covered_days("conn-both", "insights_daily") == {date(2026, 10, 1), date(2026, 10, 2)}
+    assert coverage.covered_days("conn-any", "other_stream") == set()
+    assert coverage.covered_days("conn-unknown", "insights_daily") == set()

@@ -140,6 +140,58 @@ project_bindings = Table(
     ),
 )
 
+# --- app registry (revision 0009, P2.04, J-03) ---------------------------------------------------------
+# A project's apps, entered in the panel by bundle ID/package name or picked through an account connection.
+# An app belongs to one project: a store key is unique across projects (U-09). The writer copies the rows
+# into core.apps on every warehouse run.
+
+apps = Table(
+    "apps",
+    metadata,
+    Column("app_id", Text, primary_key=True),
+    Column("project_id", Text, ForeignKey("projects.project_id", ondelete="RESTRICT"), nullable=False),
+    Column("name", Text, nullable=False),
+    Column("platform", Text, nullable=False),  # ios / android
+    Column("bundle_id", Text),  # iOS bundle ID
+    Column("package_name", Text),  # Android package name
+    Column("apple_adam_id", Text),  # numeric App Store ID (iOS), optional
+    Column("connection_id", Text, ForeignKey("connections.connection_id", ondelete="RESTRICT")),
+    Column("created_at", Text, nullable=False),  # ISO 8601 UTC
+    CheckConstraint("platform IN ('ios', 'android')", name="ck_apps_platform"),
+    CheckConstraint(
+        "(platform = 'ios' AND bundle_id IS NOT NULL AND package_name IS NULL)"
+        " OR (platform = 'android' AND package_name IS NOT NULL AND bundle_id IS NULL"
+        " AND apple_adam_id IS NULL)",
+        name="ck_apps_store_key",
+    ),
+    Index("ix_apps_project_id", "project_id"),
+    Index("ux_apps_bundle_id", "bundle_id", unique=True, sqlite_where=text("bundle_id IS NOT NULL")),
+    Index("ux_apps_package_name", "package_name", unique=True, sqlite_where=text("package_name IS NOT NULL")),
+    Index(
+        "ux_apps_apple_adam_id", "apple_adam_id", unique=True, sqlite_where=text("apple_adam_id IS NOT NULL")
+    ),
+)
+
+# --- connection streams (revision 0010, P2.05) ----------------------------------------------------------
+# What the owner changed on the Connections page for one stream of one connection: switched off, or pulled
+# less often than the connector declares. No row = the declaration applies (on, declared schedule).
+
+connection_streams = Table(
+    "connection_streams",
+    metadata,
+    Column(
+        "connection_id", Text, ForeignKey("connections.connection_id", ondelete="RESTRICT"), primary_key=True
+    ),
+    Column("stream", Text, primary_key=True),
+    Column("enabled", Integer, nullable=False),  # 1 = pulled, 0 = switched off
+    Column("every_seconds", Integer),  # schedule override; NULL = the declared ``schedule.every``
+    Column("updated_at", Text, nullable=False),  # ISO 8601 UTC
+    CheckConstraint("enabled IN (0, 1)", name="ck_connection_streams_enabled_bool"),
+    CheckConstraint(
+        "every_seconds IS NULL OR every_seconds > 0", name="ck_connection_streams_every_positive"
+    ),
+)
+
 # --- published generations (revision 0004, P1.09, T-01) ------------------------------------------------
 # The writer publishes a read-only copy of mia.duckdb as published/gen-<n>.duckdb and switches the pointer
 # in one transaction; the query worker opens only the generation the pointer names (ADR-0022, ADR-0025).
@@ -161,4 +213,77 @@ current_generation = Table(
     Column("n", Integer, ForeignKey("generations.n", ondelete="RESTRICT"), nullable=False),
     Column("switched_at", Text, nullable=False),  # ISO 8601 UTC
     CheckConstraint("id = 1", name="ck_current_generation_single_row"),
+)
+
+# --- MCP bearer tokens (revision 0005, P3.02, S-03) ----------------------------------------------------
+# Only the SHA-256 of a token is stored; the token itself is shown once at creation (U-08). A token is
+# either for all projects (incl. portfolio scope) or restricted to the projects in mcp_token_projects.
+# Since revision 0006 a token may also be limited to some tables and refused the user-level tables (S-10).
+
+mcp_tokens = Table(
+    "mcp_tokens",
+    metadata,
+    Column("token_id", Text, primary_key=True),
+    Column("name", Text, nullable=False),
+    Column("token_hash", Text, nullable=False),  # hex SHA-256 of the token
+    Column("scopes", Text, nullable=False),  # JSON list, subset of read/propose
+    Column("all_projects", Integer, nullable=False),  # 1 = all projects (portfolio included), 0 = restricted
+    Column("created_at", Text, nullable=False),  # ISO 8601 UTC
+    Column("revoked_at", Text),  # ISO 8601 UTC; set once, a revoked token never authenticates again
+    # revision 0006 (P3.09, S-10): table allowlist (JSON list; NULL = every table) and user-level switch
+    Column("tables", Text),
+    Column("user_level_tables", Integer, nullable=False, server_default=text("1")),
+    CheckConstraint("all_projects IN (0, 1)", name="ck_mcp_tokens_all_projects_bool"),
+    Index("ux_mcp_tokens_token_hash", "token_hash", unique=True),
+)
+
+mcp_token_projects = Table(
+    "mcp_token_projects",
+    metadata,
+    Column("token_id", Text, ForeignKey("mcp_tokens.token_id", ondelete="RESTRICT"), primary_key=True),
+    Column("project_id", Text, ForeignKey("projects.project_id", ondelete="RESTRICT"), primary_key=True),
+)
+
+mcp_calls = Table(
+    "mcp_calls",
+    metadata,
+    # revision 0007 (P3.12): the MCP audit, one row per tool call; no field holds a secret
+    Column("call_id", Integer, primary_key=True, autoincrement=True),
+    Column("called_at", Text, nullable=False),  # ISO 8601 UTC, when the call arrived
+    Column("token_id", Text),  # the token ID (never the token); NULL when the call had no token
+    Column("tool", Text, nullable=False),
+    Column("arguments", Text, nullable=False),  # JSON summary of the arguments, the full SQL text included
+    Column("duration_ms", Integer, nullable=False),
+    Column("row_count", Integer),  # rows returned on a result page; NULL for other results
+    Column("error", Text),  # the error the agent saw; NULL on success
+    Index("ix_mcp_calls_token_id", "token_id", "call_id"),
+)
+
+# --- panel auth (revision 0008, P2.02, S-06) -----------------------------------------------------------
+# One admin row. The TOTP secret lives in the vault (record ``panel.totp``), never in this table.
+
+panel_admin = Table(
+    "panel_admin",
+    metadata,
+    Column("admin_id", Integer, primary_key=True),  # always 1: the panel has a single user
+    Column("password_hash", Text, nullable=False),  # argon2id PHC string
+    Column("totp_enabled", Integer, nullable=False),  # 1 = a TOTP code is required at login
+    Column("totp_last_step", Integer),  # the last accepted TOTP time step; a code is never accepted twice
+    Column("created_at", Text, nullable=False),  # ISO 8601 UTC
+    Column("updated_at", Text, nullable=False),  # ISO 8601 UTC
+    CheckConstraint("admin_id = 1", name="ck_panel_admin_single"),
+    CheckConstraint("totp_enabled IN (0, 1)", name="ck_panel_admin_totp_bool"),
+)
+
+panel_sessions = Table(
+    "panel_sessions",
+    metadata,
+    Column("session_id", Text, primary_key=True),  # public ID for listing and revoking; not the cookie
+    Column("token_hash", Text, nullable=False),  # hex SHA-256 of the cookie value
+    Column("created_at", Text, nullable=False),  # ISO 8601 UTC
+    Column("last_seen_at", Text, nullable=False),  # ISO 8601 UTC; idle expiry counts from here
+    Column("expires_at", Text, nullable=False),  # ISO 8601 UTC; absolute expiry
+    Column("revoked_at", Text),  # ISO 8601 UTC; set once, a revoked session never authenticates again
+    Column("user_agent", Text),  # shown in the session list (truncated)
+    Index("ux_panel_sessions_token_hash", "token_hash", unique=True),
 )

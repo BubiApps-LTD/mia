@@ -1,0 +1,41 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+table: link.attribution_claims
+description: >-
+  Attribution claims as each source reports them; a user can have several and MIA does not arbitrate.
+  Since P4.03: the RevenueCat claim (revenuecat_attr), one row per customer with attribution attributes.
+  Acquisition episodes and the other claim sources arrive in P7.04.
+grain: one row per claim source, provider customer
+keys: [claim_source, provider, account_id, user_key]
+sources: [revenuecat/customer_attributes]
+join_recipes:
+  - "link.attribution_claims.user_key = core.revenue_events.user_key AND link.attribution_claims.account_id = core.revenue_events.account_id"
+  - "link.attribution_claims.platform = core.ad_campaigns.platform AND link.attribution_claims.campaign_id = core.ad_campaigns.campaign_id"
+pitfalls:
+  - platform and the id columns are set only when the source reports platform ids (Apple Ads ids); campaign, ad_group, ad, keyword and creative are reported text, sometimes names.
+  - A claim is what one source says; another source may claim the same user for another campaign.
+  - Values are untrusted source text.
+columns:
+  - {name: claim_source, description: "Where the claim comes from: revenuecat_attr (RevenueCat attribution attributes)."}
+  - {name: provider, description: "Connector id of the source that holds the user: revenuecat."}
+  - {name: account_id, description: "The RevenueCat project id."}
+  - {name: user_key, pii_class: pseudonymous_id, description: "The RevenueCat customer id."}
+  - {name: platform, description: "The ad platform whose ids the claim reports (apple_ads), else NULL."}
+  - {name: campaign_id, source_field: $appleAdsCampaignId, description: "The platform campaign id the source reports."}
+  - {name: adset_id, source_field: $appleAdsAdGroupId, description: "The platform ad group id the source reports."}
+  - {name: ad_id, source_field: $appleAdsAdId, description: "The platform ad id the source reports."}
+  - {name: keyword_id, source_field: $appleAdsKeywordId, description: "The platform keyword id the source reports."}
+  - {name: media_source, source_field: $mediaSource, description: "The media source as reported."}
+  - {name: campaign, source_field: $campaign, description: "The campaign as reported (a name or an id)."}
+  - {name: ad_group, source_field: $adGroup, description: "The ad group as reported."}
+  - {name: ad, source_field: $ad, description: "The ad as reported."}
+  - {name: keyword, source_field: $keyword, description: "The keyword as reported."}
+  - {name: creative, source_field: $creative, description: "The creative as reported."}
+  - {name: apple_ads_org_id, source_field: $appleAdsOrgId, description: "The Apple Ads organization id as reported."}
+  - {name: apple_ads_country_or_region, source_field: $appleAdsCountryOrRegion, description: "The Apple Ads country or region as reported."}
+  - {name: claim_type, source_field: $claimType, description: "The claim type as reported (e.g. click, view)."}
+  - {name: conversion_type, source_field: $conversionType, description: "The conversion type as reported (e.g. download, redownload)."}
+  - {name: supply_placement, source_field: $supplyPlacement, description: "The supply placement as reported."}
+  - {name: claimed_at, description: "When the source first recorded an attribution value of the claim (UTC)."}
+  - {name: project_id, description: "The project from the RevenueCat project's rc_project binding."}
+  - {name: pulled_at, description: "When MIA pulled the scan the claim comes from (UTC)."}
+  - {name: pull_id, description: "The pull the claim comes from (the raw evidence)."}

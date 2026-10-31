@@ -94,13 +94,35 @@ def test_catalog(root):
 
 INSTRUCTIONS_OK = """# MIA
 
+## What MIA is and is not
 MIA is a data layer; it does not compute metrics. All computation is done by you.
 
-1. Find the project with `project_resolve`, then `catalog_list` and `sql_query`.
-2. Currencies may be mixed; convert them yourself with `core.fx_rates` (`source_date`/`source_tz`).
-3. Check `meta.capabilities` for the question type (aggregate / per user / none).
-4. Writes: read the current state with `live_entity_get`, then call `actions_propose` with the rationale.
-5. For a funnel question, inspect the code with `repo_search`/`repo_read` and compare day 7 with ga4 data.
+## How to start
+Find the project with `project_resolve`, then `catalog_list` and `sql_query`.
+
+## Provenance discipline
+Name the tables and `meta.caveats`.
+
+## Time and money
+Currencies may be mixed; convert them yourself with `core.fx_rates` (`source_date`/`source_tz`).
+
+## Restatement and maturity
+Recent days can change.
+
+## Attribution and capabilities
+Check `meta.capabilities` for the question type (aggregate / per user / none).
+
+## Matching problems
+Show the reason in the data.
+
+## Writes
+Read the current state with `live_entity_get`, then call `actions_propose` with the rationale.
+
+## Code
+For a funnel question, inspect the code with `repo_search`/`repo_read` and compare day 7 with ga4 data.
+
+## Limits
+Aggregate in SQL.
 """
 
 
@@ -130,6 +152,18 @@ def test_instructions(root):
     write(root, instructions_lint.INSTRUCTIONS, INSTRUCTIONS_OK + 'Read the catalog first. ' * 600)
     hits = instructions_lint.check(root)
     assert len(hits) == 1 and 'token budget' in hits[0], hits
+    # P3.03: the ten headings, in order, are required.
+    write(root, instructions_lint.INSTRUCTIONS, INSTRUCTIONS_OK.replace('## Writes', '## Changes'))
+    hits = instructions_lint.check(root)
+    assert len(hits) == 1 and 'ten headings' in hits[0], hits
+    swapped = INSTRUCTIONS_OK.replace('## Code', '## TMP').replace('## Limits', '## Code').replace('## TMP', '## Limits')
+    write(root, instructions_lint.INSTRUCTIONS, swapped)
+    hits = instructions_lint.check(root)
+    assert len(hits) == 1 and 'ten headings' in hits[0], hits
+    # P3.03: the instruction file itself is required.
+    os.remove(os.path.join(root, instructions_lint.INSTRUCTIONS))
+    hits = instructions_lint.check(root)
+    assert len(hits) == 1 and 'missing' in hits[0], hits
 
 
 def test_deprecations(root):

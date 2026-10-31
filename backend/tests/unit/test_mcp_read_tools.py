@@ -1,0 +1,353 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+
+"""Acceptance test for P3.07: the ten MCP read tools (docs/mcp/tools.md).
+
+Over a real socket with panel-issued tokens, on the demo data set built into a published generation and
+read by the query worker:
+
+- ``tools/list`` has the ten read tools, each with an input and an output schema and ``readOnlyHint``;
+  every data tool takes a mandatory ``project``; no approve/execute tool (U-02);
+- every result carries provenance first (U-03) and its text form; the JSON tools' text is the same JSON;
+- ``project_resolve`` resolves a clear name and returns candidates without guessing when ambiguous;
+- ``sql_query`` runs in the sandbox scoped to the project (U-09), binds ``$`` parameters as literals and
+  pages large results with a ``query_id`` that only the same token and project can open;
+- a token restricted to one project sees only that project and cannot ask for the portfolio; a token
+  without the read scope reads nothing;
+- ``catalog_*``, ``project_overview``, ``mia_overview``, ``sync_status`` and ``entity_history`` answer
+  from the generation and ``state.sqlite``.
+"""
+
+import json
+import os
+import secrets
+import shutil
+import socket
+import threading
+import time
+from collections.abc import Iterator
+from datetime import date
+from typing import Any
+
+import pytest
+import uvicorn
+from mcp import Client
+from mcp.client.streamable_http import streamable_http_client
+from mcp.shared._httpx_utils import create_mcp_http_client
+from mcp.types import CallToolResult
+
+from mia.app import create_app
+from mia.demo.generator import write_demo
+from mia.mcp.read_tools import READ_TOOLS
+from mia.mcp.reader import match_score
+from mia.mcp.server import MCP_PATH
+from mia.mcp.tokens import TokenStore
+from mia.mcp.tools import forbidden_tool_names, tool_names
+from mia.state import open_state, state_path
+from mia.state.generations import PUBLISHED_DIR, GenerationStore, generation_file
+from mia.state.projects import ProjectStore
+from mia.warehouse import catalog_dir, load_catalog, load_models, rebuild_warehouse
+from mia.warehouse.graph import models_dir
+
+PUZZLE = "prj-puzzle-pals"
+HABIT = "prj-habit-harbor"
+DATA_TOOLS = ("project_overview", "sql_query", "sql_page", "sync_status", "entity_history")
+AD_TABLE = "core.ad_perf_campaign_country_daily"
+
+
+def _free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return int(s.getsockname()[1])
+
+
+@pytest.fixture(scope="module")
+def site(tmp_path_factory: pytest.TempPathFactory) -> Iterator[dict[str, str]]:
+    folder = tmp_path_factory.mktemp("read-tools")
+    key = folder / "master_key"
+    key.write_bytes(secrets.token_bytes(32))
+    os.chmod(key, 0o400)
+    engine = open_state(state_path(folder))
+    try:
+        store = ProjectStore(engine)
+        write_demo(folder, store, start=date(2025, 10, 1), months=2)
+        target = folder / "mia.duckdb"
+        rebuild_warehouse(
+            folder / "lake", target, load_models(models_dir()), load_catalog(catalog_dir()), store.snapshot()
+        )
+        published = folder / PUBLISHED_DIR / generation_file(1)
+        published.parent.mkdir(exist_ok=True)
+        shutil.copyfile(target, published)
+        GenerationStore(engine).record_and_switch(1, published.stat().st_size)
+        tokens = TokenStore(engine)
+        issued = {
+            "all": tokens.create("all").token,
+            "puzzle": tokens.create("puzzle", projects=[PUZZLE]).token,
+            "habit": tokens.create("habit", projects=[HABIT]).token,
+            "propose": tokens.create("propose", scopes=["propose"]).token,
+        }
+    finally:
+        engine.dispose()
+    app = create_app(master_key_path=key, data_dir=folder)
+    port = _free_port()
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    deadline = time.monotonic() + 10
+    while not server.started:
+        assert thread.is_alive(), "uvicorn stopped during startup"
+        assert time.monotonic() < deadline, "uvicorn did not start"
+        time.sleep(0.05)
+    try:
+        yield {"url": f"http://127.0.0.1:{port}{MCP_PATH}", **issued}
+    finally:
+        server.should_exit = True
+        thread.join(timeout=10)
+
+
+async def _with(
+    site: dict[str, str], who: str, calls: list[tuple[str, dict[str, Any]]]
+) -> list[CallToolResult]:
+    http = create_mcp_http_client(headers={"Authorization": f"Bearer {site[who]}"})
+    async with http, Client(streamable_http_client(site["url"], http_client=http)) as client:
+        return [await client.call_tool(name, args) for name, args in calls]
+
+
+async def call(site: dict[str, str], who: str, name: str, **args: Any) -> CallToolResult:
+    return (await _with(site, who, [(name, args)]))[0]
+
+
+def ok(result: CallToolResult) -> dict[str, Any]:
+    assert not result.is_error, result.content
+    assert result.structured_content is not None
+    return dict(result.structured_content)
+
+
+def text(result: CallToolResult) -> str:
+    return "".join(getattr(c, "text", "") for c in result.content)
+
+
+def error(result: CallToolResult) -> str:
+    assert result.is_error, result.structured_content
+    return text(result)
+
+
+# --- the list ----------------------------------------------------------------------------------------------
+
+
+async def test_the_ten_read_tools_are_listed_with_schemas_and_read_only_hints(site: dict[str, str]) -> None:
+    http = create_mcp_http_client(headers={"Authorization": f"Bearer {site['all']}"})
+    async with http, Client(streamable_http_client(site["url"], http_client=http)) as client:
+        tools = (await client.list_tools()).tools
+    names = [t.name for t in tools]
+    assert names == sorted(READ_TOOLS)
+    assert sorted(tool_names()) == sorted(READ_TOOLS)
+    assert forbidden_tool_names(names) == []
+    for t in tools:
+        assert t.input_schema["type"] == "object", t.name
+        assert t.output_schema is not None, t.name
+        assert t.output_schema["type"] == "object", t.name
+        assert t.annotations is not None, t.name
+        assert t.annotations.read_only_hint is True, t.name
+        assert t.annotations.destructive_hint is False, t.name
+        assert t.description, t.name
+        if t.name in DATA_TOOLS:
+            assert "project" in t.input_schema.get("required", []), t.name
+    schema = next(t for t in tools if t.name == "sql_query").output_schema
+    assert schema is not None
+    assert "provenance" in schema["properties"]
+    assert schema["required"][0] == "provenance"
+
+
+# --- projects ----------------------------------------------------------------------------------------------
+
+
+def test_match_score_prefers_word_prefixes() -> None:
+    assert match_score("twitter video download", "Twitter Video Downloader") >= 0.9
+    assert match_score("puzzlepals", "com.demostudio.puzzlepals") >= 0.75
+    assert match_score("bravo", "Puzzle Pals") < 0.3
+
+
+async def test_project_resolve_resolves_or_returns_candidates(site: dict[str, str]) -> None:
+    clear, typo, vague, nothing, partial = await _with(
+        site,
+        "all",
+        [
+            ("project_resolve", {"text": "puzzle pal"}),
+            ("project_resolve", {"text": "Habbit Harbour"}),
+            ("project_resolve", {"text": "com.demostudio"}),
+            ("project_resolve", {"text": "zzzz qqqq"}),
+            ("project_resolve", {"text": "snap"}),
+        ],
+    )
+    got = ok(clear)
+    assert next(iter(got)) == "provenance"
+    assert (got["status"], got["project_id"]) == ("resolved", PUZZLE)
+    assert json.loads(text(clear)) == got
+    assert ok(typo)["project_id"] == HABIT
+    amb = ok(vague)
+    assert amb["status"] == "ambiguous"
+    assert amb["project_id"] is None
+    assert len(amb["candidates"]) == 3
+    assert all(0 < c["confidence"] <= 1 for c in amb["candidates"])
+    assert ok(nothing)["status"] == "no_match"
+    assert ok(partial)["project_id"] == "prj-snap-recipes"
+    restricted = ok(await call(site, "puzzle", "project_resolve", text="habit harbor"))
+    assert restricted["project_id"] is None
+    assert all(c["project_id"] == PUZZLE for c in restricted["candidates"])
+
+
+async def test_projects_list_and_overviews_follow_the_token(site: dict[str, str]) -> None:
+    listing = ok(await call(site, "all", "projects_list"))
+    assert {p["project_id"] for p in listing["projects"]} == {PUZZLE, HABIT, "prj-snap-recipes"}
+    assert listing["portfolio_access"] is True
+    assert all(p["apps"] and p["sources"] for p in listing["projects"])
+    mine = ok(await call(site, "puzzle", "projects_list"))
+    assert [p["project_id"] for p in mine["projects"]] == [PUZZLE]
+
+    overview = ok(await call(site, "all", "mia_overview"))
+    assert overview["provenance"].startswith("provenance:")
+    assert overview["generation"]["n"] == 1
+    assert overview["streams"]
+    assert overview["connections"]
+    assert overview["pending_proposals"] == 0
+    narrow = ok(await call(site, "puzzle", "mia_overview"))
+    assert [p["project_id"] for p in narrow["projects"]] == [PUZZLE]
+    assert narrow["portfolio_access"] is False
+    assert not any("revenuecat-habit" in c["connection_id"] for c in narrow["connections"])
+
+    project = ok(await call(site, "puzzle", "project_overview", project=PUZZLE))
+    assert project["project_id"] == PUZZLE
+    assert project["apps"]
+    assert sum(project["campaigns"].values()) > 0
+    assert any(c["last_pull"] for c in project["connections"])
+    assert "habit" not in json.dumps(project).lower()
+
+
+# --- catalog -----------------------------------------------------------------------------------------------
+
+
+async def test_catalog_list_and_describe(site: dict[str, str]) -> None:
+    listing = ok(await call(site, "all", "catalog_list", layer="core"))
+    names = [t["table"] for t in listing["tables"]]
+    assert AD_TABLE in names
+    assert all(n.startswith("core.") for n in names)
+    ad = next(t for t in listing["tables"] if t["table"] == AD_TABLE)
+    assert ad["last_pull"] is not None
+    assert ad["restatement_window"] == "28 days"
+    assert ok(await call(site, "all", "catalog_list", search="campaign"))["tables"]
+
+    bare = ok(await call(site, "all", "catalog_describe", table=AD_TABLE))
+    assert bare["provenance"].startswith(f"provenance: {AD_TABLE} (pulled ")
+    assert bare["sample"] is None
+    assert bare["pitfalls"]
+    assert bare["join_recipes"]
+    spend = next(c for c in bare["columns"] if c["name"] == "spend")
+    assert (spend["unit"], spend["type"]) == ("currency", "DECIMAL(38,9)")
+    sampled = ok(await call(site, "puzzle", "catalog_describe", table=AD_TABLE, project=PUZZLE))
+    assert sampled["sample"]["rows"]
+    if "project_id" in sampled["sample"]["columns"]:
+        i = sampled["sample"]["columns"].index("project_id")
+        assert {r[i] for r in sampled["sample"]["rows"]} == {PUZZLE}
+    assert "unknown table" in error(await call(site, "all", "catalog_describe", table="core.nope"))
+    assert "may not read" in error(
+        await call(site, "puzzle", "catalog_describe", table=AD_TABLE, project=HABIT)
+    )
+
+
+# --- SQL ---------------------------------------------------------------------------------------------------
+
+
+async def test_sql_query_is_project_scoped_with_provenance_first(site: dict[str, str]) -> None:
+    sql = f"SELECT DISTINCT project_id FROM {AD_TABLE}"  # noqa: S608 - fixed name
+    mine, everything = await _with(
+        site,
+        "all",
+        [("sql_query", {"project": PUZZLE, "sql": sql}), ("sql_query", {"project": "portfolio", "sql": sql})],
+    )
+    page = ok(mine)
+    assert text(mine).startswith(f"provenance: {AD_TABLE} (pulled ")
+    assert page["rows"] == [[PUZZLE]]
+    assert page["complete"] is True
+    assert page["query_id"] is None
+    assert page["provenance"]["tables"][0]["restatement_days"] == 28
+    assert page["provenance"]["caveats"]
+    assert {r[0] for r in ok(everything)["rows"]} >= {PUZZLE, HABIT}
+
+
+async def test_params_are_bound_as_literals(site: dict[str, str]) -> None:
+    sql = "SELECT $1 AS a, $2 AS b, $1 AS c"
+    got = ok(await call(site, "all", "sql_query", project=PUZZLE, sql=sql, params=["x'; DROP", 3]))
+    assert got["rows"] == [["x'; DROP", 3, "x'; DROP"]]
+    named = ok(
+        await call(site, "all", "sql_query", project=PUZZLE, sql="SELECT $who AS w", params={"who": "me"})
+    )
+    assert named["rows"] == [["me"]]
+    assert "no value" in error(
+        await call(site, "all", "sql_query", project=PUZZLE, sql="SELECT $2", params=["a"])
+    )
+    assert "placeholders" in error(await call(site, "all", "sql_query", project=PUZZLE, sql="SELECT $1"))
+
+
+async def test_large_results_page_by_query_id_bound_to_token_and_project(site: dict[str, str]) -> None:
+    sql = f"SELECT * FROM {AD_TABLE} ORDER BY source_date, campaign_id, country"  # noqa: S608 - fixed name
+    first = ok(await call(site, "all", "sql_query", project=PUZZLE, sql=sql, budget=1000))
+    qid = first["query_id"]
+    assert qid
+    assert not first["complete"]
+    assert first["rows_shown"] < first["total_rows"]
+    nxt, wrong_project = await _with(
+        site, "all", [("sql_page", {"project": PUZZLE, "query_id": qid, "budget": 1000}),
+                      ("sql_page", {"project": HABIT, "query_id": qid})],
+    )  # fmt: skip
+    second = ok(nxt)
+    assert second["offset"] == first["rows_shown"]
+    assert text(nxt).startswith("provenance: ")
+    assert "query_id" in error(wrong_project)
+    assert "query_id" in error(await call(site, "puzzle", "sql_page", project=PUZZLE, query_id=qid))
+
+
+async def test_scope_refusals(site: dict[str, str]) -> None:
+    sql = "SELECT 1 AS one"
+    portfolio, other, unknown, missing = await _with(
+        site,
+        "puzzle",
+        [
+            ("sql_query", {"project": "portfolio", "sql": sql}),
+            ("sql_query", {"project": HABIT, "sql": sql}),
+            ("sync_status", {"project": "prj-nope"}),
+            ("project_overview", {"project": ""}),
+        ],
+    )
+    assert "portfolio" in error(portfolio)
+    assert "may not read" in error(other)
+    assert "may not read" in error(unknown)
+    assert "project" in error(missing)
+    assert "unknown project" in error(await call(site, "all", "project_overview", project="prj-nope"))
+    assert "read scope" in error(await call(site, "propose", "projects_list"))
+    assert "rejected" in error(
+        await call(site, "all", "sql_query", project=PUZZLE, sql="DROP TABLE core.projects")
+    )
+    assert "rejected" in error(
+        await call(site, "all", "sql_query", project=PUZZLE, sql="SELECT * FROM read_csv('/etc/passwd')")
+    )
+    assert "as_of" in error(await call(site, "all", "sql_query", project=PUZZLE, sql=sql, as_of="2025-10-01"))
+
+
+# --- sync and history --------------------------------------------------------------------------------------
+
+
+async def test_sync_status_and_entity_history(site: dict[str, str]) -> None:
+    status = ok(await call(site, "puzzle", "sync_status", project=PUZZLE))
+    assert status["scope"] == PUZZLE
+    assert status["streams"]
+    assert all(s["last_pull"] for s in status["streams"])
+    sources = {s["source"] for s in status["streams"]}
+    assert "revenuecat" in sources
+    only = ok(await call(site, "all", "sync_status", project="portfolio", source="meta_ads"))
+    assert {s["source"] for s in only["streams"]} == {"meta_ads"}
+
+    history = await call(site, "puzzle", "entity_history", project=PUZZLE, entity_id="123")
+    got = ok(history)
+    assert text(history).startswith("provenance: hist.ad_entity_changes")
+    assert got["rows"] == []
+    assert got["warning"]

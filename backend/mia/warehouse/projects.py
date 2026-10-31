@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 """The project model in the warehouse (U-09, ADR-0021): ``core.projects``, ``core.connections``,
-``core.project_bindings``.
+``core.project_bindings`` and ``core.apps`` (the app registry, P2.04).
 
-The writer copies the rows of ``state.sqlite`` (``mia.state.projects``) into these three tables before it
+The writer copies the rows of ``state.sqlite`` (``mia.state.projects``) into these tables before it
 runs the models; ``state.sqlite`` itself is never attached to DuckDB (S-02) and ``core.connections`` has
 no credential column (U-08). They are external inputs of the model graph: ``link.campaign_app``
 (``warehouse/sql/link/campaign_app.sql``) reads the campaign bindings, and every fact model derives its
@@ -24,7 +24,8 @@ from mia.warehouse.builder import ALL, Partitions
 PROJECTS: Final = "core.projects"
 CONNECTIONS: Final = "core.connections"
 BINDINGS: Final = "core.project_bindings"
-TABLES: Final = (PROJECTS, CONNECTIONS, BINDINGS)
+APPS: Final = "core.apps"
+TABLES: Final = (PROJECTS, CONNECTIONS, BINDINGS, APPS)
 
 _DDL: Final = {
     PROJECTS: """CREATE OR REPLACE TABLE core.projects (
@@ -36,6 +37,9 @@ _DDL: Final = {
     BINDINGS: """CREATE OR REPLACE TABLE core.project_bindings (
     project_id VARCHAR NOT NULL, connection_id VARCHAR NOT NULL, source VARCHAR NOT NULL,
     selector_type VARCHAR NOT NULL, selector_value VARCHAR NOT NULL, method VARCHAR NOT NULL)""",
+    APPS: """CREATE OR REPLACE TABLE core.apps (
+    app_id VARCHAR NOT NULL, project_id VARCHAR NOT NULL, name VARCHAR NOT NULL, platform VARCHAR NOT NULL,
+    bundle_id VARCHAR, package_name VARCHAR, apple_adam_id VARCHAR, created_at TIMESTAMPTZ NOT NULL)""",
 }
 
 
@@ -68,6 +72,19 @@ def _rows(snapshot: ProjectSnapshot) -> dict[str, list[tuple[object, ...]]]:
             (b.project_id, b.connection_id, b.source, b.selector_type, b.selector_value, b.method)
             for b in snapshot.bindings
         ],
+        APPS: [
+            (
+                a.app_id,
+                a.project_id,
+                a.name,
+                a.platform,
+                a.bundle_id,
+                a.package_name,
+                a.apple_adam_id,
+                a.created_at,
+            )
+            for a in snapshot.apps
+        ],
     }
 
 
@@ -90,7 +107,7 @@ def _same(conn: duckdb.DuckDBPyConnection, left: str, right: str) -> bool:
 
 
 def publish_projects(conn: duckdb.DuckDBPyConnection, snapshot: ProjectSnapshot) -> dict[str, Partitions]:
-    """(Re)write the three project tables in one transaction; returns the changed ones as ``ALL``."""
+    """(Re)write the project tables in one transaction; returns the changed ones as ``ALL``."""
     changed: dict[str, Partitions] = {}
     conn.execute("BEGIN TRANSACTION")
     try:

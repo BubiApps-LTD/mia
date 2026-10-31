@@ -6,6 +6,11 @@ Each tick queues due streams, the daily gap scan and, when a handler for it is r
 maintenance (compaction and retention, P1.15), then starts ready jobs in queue order while each
 source's bucket allows it. Handlers are the connectors' pull entry points (P1.11); they must be
 idempotent (T-02) because a crash puts running jobs back in the queue.
+
+A source can be **held** (J-09): while ``held(source_id)`` is true (its credential was rejected), none of its
+streams is queued, its queued jobs wait and the daily gap scan leaves it out; ``next_due`` does not move, so
+the scheduled pull is due again as soon as the hold ends. On the first tick after a hold ends, the gap scan
+runs for that source at once, so the days missed while it was held are re-queued as gap fills.
 """
 
 import asyncio
@@ -16,7 +21,7 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from datetime import datetime, timedelta
 
 from mia.scheduler.buckets import BucketPolicy, SourceBucket
-from mia.scheduler.gaps import Coverage, scan_all
+from mia.scheduler.gaps import Coverage, scan_all, scan_stream
 from mia.scheduler.model import (
     GAP_SCAN_STREAM,
     INTERNAL_SOURCE,
@@ -35,6 +40,7 @@ from mia.scheduler.queue import JobQueue
 log = logging.getLogger(__name__)
 
 Handler = Callable[[Job], Awaitable[None]]
+Held = Callable[[str], bool]
 
 MAX_ATTEMPTS = 5  # transient errors: exponential backoff + jitter, at most 5 attempts (blueprint §9.3)
 BACKOFF_BASE = timedelta(seconds=30)
@@ -67,6 +73,7 @@ class Scheduler:
         max_attempts: int = MAX_ATTEMPTS,
         backoff_base: timedelta = BACKOFF_BASE,
         clock: Clock = utc_now,
+        held: Held | None = None,
     ) -> None:
         if JobKind.GAP_SCAN in handlers:
             raise ValueError("the gap scan is built in")
@@ -83,6 +90,8 @@ class Scheduler:
         self._clock = clock
         self._tasks: set[asyncio.Task[None]] = set()
         self._recovered = False
+        self._held = held
+        self._holding: set[str] = set()  # plan sources held at the last tick
 
     # --- planning --------------------------------------------------------------------------------------
 
@@ -90,7 +99,10 @@ class Scheduler:
         """Queue a pull for every stream whose ``next_due`` arrived, the gap scan and lake maintenance."""
         now = self._clock()
         queued = 0
+        holding = self._update_holds(now)
         for plan in self._plans:
+            if plan.source_id in holding:
+                continue  # stopped until the credential is renewed; next_due stays where it is
             if self._due(plan.source_id, plan.stream, now):
                 queued += (
                     self.queue.enqueue(
@@ -125,6 +137,20 @@ class Scheduler:
             self.queue.set_next_due(INTERNAL_SOURCE, LAKE_MAINTENANCE_STREAM, tomorrow)
         return queued
 
+    def _is_held(self, source_id: str) -> bool:
+        return self._held is not None and source_id != INTERNAL_SOURCE and self._held(source_id)
+
+    def _update_holds(self, now: datetime) -> set[str]:
+        """The plan sources held now; a source whose hold ended since the last tick is gap-scanned at once."""
+        holding = {s for s in {p.source_id for p in self._plans} if self._is_held(s)}
+        resumed = self._holding - holding
+        if resumed and self._coverage is not None:
+            for plan in self._plans:
+                if plan.source_id in resumed:
+                    scan_stream(plan, self._coverage, self.queue, now)
+        self._holding = holding
+        return holding
+
     def _due(self, source_id: str, stream: str, now: datetime) -> bool:
         due = self.queue.next_due(source_id, stream)
         return due is None or from_text(due) <= now
@@ -146,6 +172,7 @@ class Scheduler:
         now = self._clock()
         started = 0
         closed: set[str] = set()  # sources whose bucket cannot start a job now
+        held: dict[str, bool] = {}  # asked once per dispatch
         while len(self._tasks) < self._max_concurrency:
             progressed = False
             batch = self.queue.ready(now, exclude_sources=closed)
@@ -153,6 +180,12 @@ class Scheduler:
                 if len(self._tasks) >= self._max_concurrency:
                     break
                 if job.source_id in closed:
+                    continue
+                if job.source_id not in held:
+                    held[job.source_id] = self._is_held(job.source_id)
+                if held[job.source_id]:
+                    closed.add(job.source_id)
+                    progressed = True  # its jobs wait until the hold ends
                     continue
                 bucket = self._bucket(job.source_id, now)
                 if not bucket.can_start(now):
@@ -176,7 +209,8 @@ class Scheduler:
         try:
             if job.kind is JobKind.GAP_SCAN:
                 if self._coverage is not None:
-                    scan_all(self._plans, self._coverage, self.queue, self._clock())
+                    plans = [p for p in self._plans if not self._is_held(p.source_id)]
+                    scan_all(plans, self._coverage, self.queue, self._clock())
             else:
                 handler = self._handlers.get(job.kind)
                 if handler is None:

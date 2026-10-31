@@ -1,6 +1,6 @@
 # `core` tables and common columns
 
-> Last updated: 2026-10-31 — P1.13 · Source: blueprint §8.4, §8.5 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P4.12 · Source: blueprint §8.4, §8.5 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Common columns (in every fact table)
 
@@ -19,20 +19,20 @@
 
 ## `core` tables
 
-Built so far (P1.13, fed by the demo generator until the connectors arrive; column subsets of the rows below, documented in `warehouse/catalog/core/`): `core.ad_campaigns`, `core.ad_perf_campaign_country_daily`, `core.ad_conversions_daily`, `core.store_installs_daily`, `core.revenue_events`.
+Built so far (P1.13, fed by the demo generator until the connectors arrive; column subsets of the rows below, documented in `warehouse/catalog/core/`): `core.ad_campaigns`, `core.ad_perf_campaign_country_daily`, `core.ad_conversions_daily`, `core.store_installs_daily`, `core.revenue_events`; from the RevenueCat REST scan (P4.03, [revenuecat](../connectors/revenuecat.md)): `core.customers`, `core.subscriptions`, `core.customer_attributes` (contact details and device ids in `personal_value`, hashed for agents), `core.products`; from the RevenueCat export, webhook and Charts paths (P4.04): `core.transactions` (newest revision per store transaction; REST purchases for a project without export files), `core.revenue_events` (now also export purchase/refund events and webhook events, with `amount_semantics` and `observation_source`), `core.vendor_charts`; from Google Ads (P4.08, [google-ads](../connectors/google-ads.md)): Google rows of `core.ad_campaigns`, `core.ad_perf_campaign_country_daily` and `core.ad_conversions_daily` (now also `action_name`, `action_category`, `value_amount` and `currency`; `value_count` is `DECIMAL(38,9)` because Google's counts can be fractional), `core.conversion_actions` (newest snapshot with `optimized_by_campaign_ids`) and `core.google_asset_perf_daily`; from Meta Ads insights (P4.10, [meta-ads](../connectors/meta-ads.md)): Meta rows of `core.ad_perf_campaign_country_daily` (`installs_reported` = Meta's `mobile_app_install` under the account's attribution setting) and `core.ad_conversions_daily` (one `measurement_product` per attribution window plus `default`, `value_count` NULL where Meta reports only a value); from Meta Ads entities (P4.11): `core.ad_campaigns` now also carries `objective`, `bid_strategy`, `daily_budget`, `lifetime_budget`, `currency`, `budget_level`, `smart_promotion_type` and `advantage_state` (Google rows: bidding strategy type and campaign budget), `core.ad_sets` (Meta ad sets: budgets and bid as amounts, `bid_constraints`, `countries`, `advantage_audience`, optimization goal and event, `attribution_setting`, `learning_stage`, `targeting`, `config`), and Meta rows of `core.ad_change_events` (`activities`); from Apple Ads (P4.12, [apple-ads](../connectors/apple-ads.md)): Apple rows of `core.ad_perf_campaign_country_daily` (`clicks` = taps, `installs_reported` = `totalInstalls`), `core.ad_campaigns` (daily and total budget, new column `countries`), `core.ad_sets` (ad groups: default bid as `bid_amount`, bid strategy, new column `search_match`; the acquisition goal stays in `config`) and `core.ad_change_events` (audit history), plus `core.asa_keywords`, `core.asa_search_terms_daily`, `core.asa_impression_share` (project from the app registry or the bound campaigns promoting the app) and `core.asa_search_term_popularity` (no `project_id`: account scope).
 
 The grain and natural key of each table are defined in the catalog. The list below is the complete list for v1.
 
 **Entities and mapping**
 
-`core.projects`, `core.connections` and `core.project_bindings` are written from `state.sqlite` on every warehouse run (`mia.warehouse.projects`, P1.08); `core.project_bindings` also carries the connection's `source`. A campaign binding exists at most once per connection; fact models take `project_id` from `link.campaign_app` ([link layer](link-layer.md)).
+`core.projects`, `core.connections`, `core.project_bindings` and `core.apps` (P2.04) are written from `state.sqlite` on every warehouse run (`mia.warehouse.projects`, P1.08); `core.project_bindings` also carries the connection's `source`. A campaign binding exists at most once per connection; fact models take `project_id` from `link.campaign_app` ([link layer](link-layer.md)).
 
 | Table | Grain | Important columns |
 |---|---|---|
 | `core.projects` | Project | `project_id`, `name`, `aliases` (list), `description`, `reporting_currency_hint`, `created_at` |
 | `core.connections` | Connection (view without secrets) | `connection_id`, `source`, `level` (account/project), `owner_project_id` (if project-level), `display_name`, `status`, `expires_at` |
 | `core.project_bindings` | Project × connection × part | `project_id`, `connection_id`, `source`, `selector_type` (store_app / ad_account / campaign / rc_project / ga4_property / bq_dataset / ad_unit / mmp_app / repo), `selector_value`, `method` (auto/manual) |
-| `core.apps` | App | `app_id`, `project_id`, `name`, `platform` (ios/android), `bundle_id`/`package_name`, `apple_adam_id`, `play_package`, `revenuecat_app_id`, `adapty_app_id`, `superwall_app_id`, `ga4_property_id`, `ga4_stream_id`, `bq_dataset`, `admob_app_id`, `max_package`, `appsflyer_app_id`, `adjust_app_token`, `tenjin_app_id`, `reporting_tz` (informational) |
+| `core.apps` | App | `app_id`, `project_id`, `name`, `platform` (ios/android), `bundle_id`/`package_name`, `apple_adam_id`, `play_package`, `revenuecat_app_id`, `adapty_app_id`, `superwall_app_id`, `ga4_property_id`, `ga4_stream_id`, `bq_dataset`, `admob_app_id`, `max_package`, `appsflyer_app_id`, `adjust_app_token`, `tenjin_app_id`, `reporting_tz` (informational). Built since P2.04 from the panel's app registry: `app_id`, `project_id`, `name`, `platform`, `bundle_id`, `package_name`, `apple_adam_id`, `created_at`; the other source IDs arrive with their sources (P7.02) |
 | `core.project_repos` | Project × repo | `project_id`, `repo`, `default_branch`, `paths` (monorepo subpath), `role` (app/backend/shared) |
 | `core.ad_accounts` | Ad account | `platform`, `account_id`, `name`, `currency`, `timezone`, `status` |
 | `core.ad_campaigns` | Campaign (current state) | `platform`, `campaign_id`, `name`, `status`, `objective`, `bid_strategy`, `target_roas`, `target_cpa`, `daily_budget`, `budget_level` (campaign/adset), `countries`, `promoted_app_ref`, `app_id`, `smart_promotion_type`, `advantage_state` (Meta), `cpa_goal`, `search_match` (Apple Ads), `config` (JSON) |
@@ -57,17 +57,17 @@ The grain and natural key of each table are defined in the catalog. The list bel
 | `core.asa_search_terms_daily` | ad group × search term × day × country | `impressions`, `taps`, `installs_reported`, `spend` |
 | `core.asa_impression_share` | app × search term × week/day × country | `share_low`, `share_high`, `rank`, `search_popularity` (as Apple provides it) |
 | `core.asa_search_term_popularity` | search term × country × genre × period | Apple Ads Platform API search term popularity: rank and popularity (1-5 and 1-100 scales in separate columns); for seeing keyword candidates **outside** the existing campaigns; `vendor_computed` |
-| `core.ad_change_events` | platform × event | The platforms' own change history: Google Ads `change_event` (last 30 days), Apple Ads audit/change history (6 months), Meta account `activities`. Columns: `effective_at`, `actor_type` (ui/api/automation), `actor`, `entity`, `field`, `old_value`, `new_value`, `client_type` |
+| `core.ad_change_events` | platform × event | The platforms' own change history: Google Ads `change_event` (last 30 days), Apple Ads audit/change history (6 months), Meta account `activities`. Columns: `effective_at`, `actor_type` (ui/api/automation), `actor`, `entity`, `field`, `old_value`, `new_value`, `client_type`. Google Ads since P4.09: one row per change event and changed field (`change_event_id`, `entity_type`, `operation`, `campaign_id`, `ad_group_id`, `source_date`/`source_tz`), the newest pull of an account day wins; `actor_type` groups `client_type`; `actor` is the user's e-mail (hashed for agents). Meta Ads since P4.11: one row per activity, `field` = Meta's `event_type`, `change_event_id` = a hash of the activity, the campaign and ad set of an ad set or ad from the entity snapshots, `actor` = `actor_name` (hashed for agents) |
 
 **Store**
 
 | Table | Grain | Source |
 |---|---|---|
-| `core.store_engagement_daily` | app × day × country × source type (`source_type`) | ASC Analytics (impressions, page views, taps), Play `store_performance` (visitors, acquisitions) |
-| `core.store_installs_daily` | app × day × country × dimension (device, version, source; whichever the store provides) | ASC Analytics Downloads, Play `installs` |
-| `core.store_sales` | sales row (ASC Sales & Trends / Play sales/earnings) | Units, `proceeds`, `currency`, country, SKU |
-| `core.store_reviews` | review | Rating, text, country, version, date, reply |
-| `core.store_vitals_daily` | app × day × metric | Play Vitals, ASC Crashes (opt-in) |
+| `core.store_engagement_daily` | app × day × country × source type (`source_type`) | ASC Analytics (impressions, page views, taps), Play `store_performance` (visitors, acquisitions). ASC since P4.06: one row per line of the newest DAILY instance of each app day (Apple's dimensions, `counts`, `unique_counts`, `processing_date`, `privacy_note`) |
+| `core.store_installs_daily` | app × day × country × dimension (device, version, source; whichever the store provides) | ASC Analytics Downloads, Play `installs`. ASC Analytics since P4.06: first-time downloads and redownloads per line of the newest instance of each app day, with download type, version, device, source and `privacy_note`; updates and restores stay in raw. Play since P4.07: the country lines of the newest generation of each `stats/installs` file |
+| `core.store_sales` | sales row (ASC Sales & Trends / Play sales/earnings) | Units, `proceeds`, `currency`, country, SKU. ASC since P4.05: one row per SALES line of the newest file of each vendor day, Apple's per-unit `developer_proceeds_per_unit` and `customer_price_per_unit` as reported (never multiplied or converted) |
+| `core.store_reviews` | review | Rating, text, country, version, date, reply. ASC since P4.05 (`keyed_upsert` on the review id; text untrusted, nickname hashed for agents); Play since P4.07 (Reviews API + bucket review files, newest review update wins, `reviewer_language`, `updated_at`) |
+| `core.store_vitals_daily` | app × day × metric | Play Vitals, ASC Crashes (opt-in). Play since P4.07: Reporting API crash, ANR and slow start metric sets per Pacific day, one row per metric and dimension combination, `value` `vendor_computed` |
 
 **Revenue and subscriptions (provider-independent unified schema + provider-specific tables)**
 
@@ -110,4 +110,4 @@ The grain and natural key of each table are defined in the catalog. The list bel
 
 | Table | Note |
 |---|---|
-| `core.fx_rates` | ECB daily reference rates (`date`, `base`, `quote`, `rate`). A source that requires no credentials (C-17). |
+| `core.fx_rates` | ECB daily reference rates (`source_date`, `source_tz`, `base`, `quote`, `rate` as `DECIMAL(38,9)`; the day is `source_date` per V-03). One row per business day and currency, units of `quote` per one EUR. A source that requires no credentials (C-17, [ecb-fx](../connectors/ecb-fx.md)); public reference data with no `project_id`, readable from every project scope. |

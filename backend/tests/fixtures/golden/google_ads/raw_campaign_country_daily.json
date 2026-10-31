@@ -1,0 +1,50 @@
+[
+ {
+  "campaign_id": "111",
+  "clicks": 0,
+  "country": null,
+  "currency": "USD",
+  "geo_target_country": "geoTargetConstants/2792",
+  "impressions": 300,
+  "installs_reported": null,
+  "source_date": "2026-01-05",
+  "source_tz": "America/New_York",
+  "spend": "1.500000000"
+ },
+ {
+  "campaign_id": "111",
+  "clicks": 40,
+  "country": null,
+  "currency": "USD",
+  "geo_target_country": "geoTargetConstants/2840",
+  "impressions": 1500,
+  "installs_reported": null,
+  "source_date": "2026-01-05",
+  "source_tz": "America/New_York",
+  "spend": "12.340000000"
+ },
+ {
+  "campaign_id": "222",
+  "clicks": 55,
+  "country": null,
+  "currency": "USD",
+  "geo_target_country": "geoTargetConstants/2840",
+  "impressions": 2100,
+  "installs_reported": null,
+  "source_date": "2026-01-06",
+  "source_tz": "America/New_York",
+  "spend": "20.000000000"
+ },
+ {
+  "campaign_id": "222",
+  "clicks": 0,
+  "country": null,
+  "currency": "USD",
+  "geo_target_country": null,
+  "impressions": 3,
+  "installs_reported": null,
+  "source_date": "2026-01-07",
+  "source_tz": "America/New_York",
+  "spend": "0.010000000"
+ }
+]

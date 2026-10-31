@@ -283,6 +283,11 @@ class LakeWriter:
         return Path(f"source={source}", f"stream={stream}", f"account={_segment(account_id)}")
 
     @staticmethod
+    def output_schema(schema: pa.Schema) -> pa.Schema:
+        """The schema of the lake files of a pull of ``schema``: its columns plus the provenance columns."""
+        return LakeWriter._output_schema(schema)
+
+    @staticmethod
     def _output_schema(schema: pa.Schema) -> pa.Schema:
         out = schema
         for col in PROVENANCE:

@@ -190,6 +190,7 @@ def test_publish_writes_the_core_tables_without_credentials(tmp_path: Path) -> N
         "core.projects": ALL,
         "core.connections": ALL,
         "core.project_bindings": ALL,
+        "core.apps": ALL,
     }
     assert conn.execute("SELECT project_id, name, aliases FROM core.projects ORDER BY 1").fetchall() == [
         ("p1", "Twitter Video Downloader", ["tw", "twitter indirici"]),
@@ -250,7 +251,8 @@ def test_rebinding_moves_history_to_the_new_project(tmp_path: Path) -> None:
     lake = lake_with_history(tmp_path)
     target = tmp_path / "mia.duckdb"
     builder = fact_graph()
-    rebuild_warehouse(lake, target, builder.graph, None, s.snapshot())
+    # no stand-ins for declared connector streams: only the models over this lake's streams are built
+    rebuild_warehouse(lake, target, builder.graph, None, s.snapshot(), declared={})
     with duckdb.connect(str(target)) as conn:
         assert by_project(conn) == [
             ("c1", D1, "p1"),

@@ -1,0 +1,417 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+
+"""P2.06: the source card framework (J-02).
+
+Cards in the wizard's category order with the step-by-step console guide and a credential form generated
+from the connector's JSON schema; a connection created from a card keeps its credential in the vault; the
+connection test and discovery call the connector, a failure is a readable reason with a fix link, and the
+connection's status follows; discovered parts carry the project they are bound to (U-09).
+"""
+
+import copy
+from collections.abc import Iterator, Mapping, Sequence
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+from fastapi.testclient import TestClient
+
+from mia.app import create_app
+from mia.connectors.base.card import CardConnector, ConnectionCheck, DiscoveredPart, readable_error
+from mia.connectors.base.errors import (
+    AuthError,
+    BadResponse,
+    ConnectorError,
+    EgressRefused,
+    PermissionMissing,
+    RateLimited,
+    RequestRejected,
+    TransientError,
+)
+from mia.connectors.base.spec import ConnectorSpec, SpecError, parse_spec
+from mia.panel_api.security import CSRF_HEADER, SESSION_COOKIE, csrf_token
+from mia.state import SqliteRecordStore
+from mia.state.connections import credential_record_id
+from mia.state.projects import ProjectStore
+from mia.vault import Vault
+
+PASSWORD = "correct horse battery staple"  # noqa: S105 - a test password
+EXAMPLE = Path(__file__).resolve().parents[1] / "fixtures" / "connectors" / "example" / "connector.yaml"
+TOKEN = "tok-good-1234567890"  # noqa: S105 - a fake credential for the fake connector
+GUIDE = "https://developers.example.com/docs/api-tokens"
+
+
+def _raw() -> dict[str, Any]:
+    raw: dict[str, Any] = yaml.safe_load(EXAMPLE.read_text(encoding="utf-8"))
+    return raw
+
+
+def ads_spec() -> ConnectorSpec:
+    raw = _raw()
+    raw["auth"]["steps"] = [
+        {"text": "Open the developer console and sign in.", "url": "https://console.example.com/"},
+        {"text": "Create an API token with the ads_read permission."},
+    ]
+    raw["auth"]["notice"] = "Example Ads accepts company accounts only."
+    return parse_spec(raw, "ads")
+
+
+def revenue_spec() -> ConnectorSpec:
+    raw = _raw()
+    raw.update(id="example_revenue", display_name="Example Revenue", category="revenue")
+    raw["connection_level"] = "project"
+    raw["auth"]["credential_schema"] = {
+        "type": "object",
+        "required": ["key", "region"],
+        "properties": {
+            "key": {"type": "string", "title": "Secret key", "pattern": "^sk_", "writeOnly": True},
+            "region": {"type": "string", "title": "Region", "enum": ["eu", "us"]},
+            "note": {"type": "string", "title": "Key file", "format": "textarea", "description": "Paste"},
+        },
+    }
+    return parse_spec(raw, "revenue")
+
+
+def reference_spec() -> ConnectorSpec:
+    raw = _raw()
+    raw.update(id="example_fx", display_name="Example FX", category="reference")
+    raw["auth"] = {"type": "none"}
+    return parse_spec(raw, "fx")
+
+
+class FakeCardConnector:
+    """Answers by the token: ``tok-good…`` passes; ``bad``, ``noperm``, ``slow`` and ``leak…`` fail."""
+
+    def __init__(self, spec: ConnectorSpec) -> None:
+        self._spec = spec
+        self.calls: list[str] = []
+
+    @property
+    def spec(self) -> ConnectorSpec:
+        return self._spec
+
+    def _check(self, credential: Mapping[str, str]) -> None:
+        token = credential.get("token", credential.get("key", ""))
+        if token == "bad":  # noqa: S105 - fake credential values
+            raise AuthError("401 invalid token")
+        if token == "noperm":  # noqa: S105
+            raise PermissionMissing("403", permission="ads_read")
+        if token == "busy":  # noqa: S105
+            raise RateLimited("429", retry_after=None)
+        if token.startswith("leak"):
+            raise RequestRejected(f"400 token {token} malformed", status=400)
+
+    async def test_connection(self, credential: Mapping[str, str]) -> ConnectionCheck:
+        self.calls.append("test")
+        self._check(credential)
+        return ConnectionCheck(message="Reached 2 ad accounts.")
+
+    async def discover(self, credential: Mapping[str, str]) -> Sequence[DiscoveredPart]:
+        self.calls.append("discover")
+        self._check(credential)
+        return [
+            DiscoveredPart("ad_account", "act_2", "Run Club ads"),
+            DiscoveredPart("ad_account", "act_1", "Snap Notes ads"),
+            DiscoveredPart("ad_account", "act_1", "duplicate"),
+            DiscoveredPart("pixel", "px_1", "not a binding type"),
+        ]
+
+
+def _headers(client: TestClient) -> dict[str, str]:
+    token = client.cookies.get(SESSION_COOKIE)
+    assert token is not None
+    return {CSRF_HEADER: csrf_token(token)}
+
+
+@pytest.fixture
+def connectors() -> dict[str, FakeCardConnector]:
+    return {s.id: FakeCardConnector(s) for s in (revenue_spec(), ads_spec(), reference_spec())}
+
+
+@pytest.fixture
+def client(connectors: dict[str, FakeCardConnector]) -> Iterator[TestClient]:
+    app = create_app()
+    app.state.source_connectors = connectors
+    with TestClient(app) as c:
+        assert c.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        store = ProjectStore(c.app.state.state_engine)  # type: ignore[attr-defined]
+        store.create_project("Snap Notes", project_id="p-snap")
+        store.create_project("Run Club", project_id="p-run")
+        yield c
+
+
+def _post(client: TestClient, path: str, body: object = None) -> Any:
+    return client.post(path, json=body, headers=_headers(client))
+
+
+def _connect(client: TestClient, token: str = TOKEN) -> str:
+    response = _post(
+        client,
+        "/api/sources/example_ads/connections",
+        {"display_name": "Studio ads", "values": {"token": token}},
+    )
+    assert response.status_code == 201, response.text
+    return str(response.json()["connection"]["connection_id"])
+
+
+def test_routes_need_a_session_and_csrf(data_dir: Path) -> None:
+    with TestClient(create_app()) as c:
+        assert c.get("/api/sources").status_code == 401
+        assert c.post("/api/sources/x/connections", json={}).status_code == 401
+        assert c.post("/api/connections/c/test").status_code == 401
+        assert c.post("/api/connections/c/discover").status_code == 401
+        assert c.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        # the shipped card sources in wizard order: RevenueCat since P4.03, App Store Connect since P4.05,
+        # Google Play since P4.07, Google Ads since P4.08, Meta Ads since P4.10, Apple Ads since P4.12 (ECB FX
+        # needs no credential, so it has no card)
+        assert [card["source"] for card in c.get("/api/sources").json()] == [
+            "revenuecat",
+            "app_store_connect",
+            "google_play",
+            "apple_ads",
+            "google_ads",
+            "meta_ads",
+        ]
+        assert c.post("/api/connections/c/test").status_code == 403
+        assert c.post("/api/connections/c/discover").status_code == 403
+
+
+def test_cards_follow_the_category_order_with_guide_and_generated_form(client: TestClient) -> None:
+    cards = client.get("/api/sources").json()
+    assert [(c["source"], c["category"]) for c in cards] == [
+        ("example_revenue", "revenue"),
+        ("example_ads", "ads"),
+    ]  # revenue before ads; the reference source needs no card
+    revenue, ads = cards
+    assert ads["connection_level"] == "account"
+    assert ads["auth_type"] == "api_key"
+    assert ads["notice"] == "Example Ads accepts company accounts only."
+    assert ads["guide"] == [
+        {"text": "Open the developer console and sign in.", "url": "https://console.example.com/"},
+        {"text": "Create an API token with the ads_read permission.", "url": None},
+    ]
+    assert ads["guides"] == [GUIDE]
+    assert ads["credential_fields"] == [
+        {
+            "name": "token",
+            "title": "API token",
+            "description": None,
+            "required": True,
+            "multiline": False,
+            "secret": True,
+            "options": None,
+        }
+    ]
+    fields = {f["name"]: f for f in revenue["credential_fields"]}
+    assert (fields["key"]["secret"], fields["key"]["required"]) == (True, True)
+    assert (fields["region"]["options"], fields["region"]["secret"]) == (["eu", "us"], False)
+    assert (fields["note"]["multiline"], fields["note"]["required"], fields["note"]["description"]) == (
+        True,
+        False,
+        "Paste",
+    )
+    assert client.get("/api/sources", params={"project_id": "nope"}).status_code == 404
+
+
+def test_a_card_creates_an_account_connection_with_its_credential_sealed(client: TestClient) -> None:
+    connection_id = _connect(client)
+    detail = client.get(f"/api/connections/{connection_id}").json()
+    assert detail["connection"]["level"] == "account"
+    assert detail["connection"]["status"] == "untested"
+    assert detail["connection"]["credential_set"] is True
+    assert TOKEN not in client.get("/api/sources").text
+    app = client.app
+    vault = Vault(app.state.master_key.key, SqliteRecordStore(app.state.state_engine))  # type: ignore[attr-defined]
+    assert TOKEN in vault.get(credential_record_id(connection_id)).reveal()
+    card = next(c for c in client.get("/api/sources").json() if c["source"] == "example_ads")
+    assert [(c["connection_id"], c["credential_set"]) for c in card["connections"]] == [(connection_id, True)]
+    # an account-level source is connected once, not per project
+    refused = _post(
+        client,
+        "/api/sources/example_ads/connections",
+        {"display_name": "x", "project_id": "p-snap", "values": {"token": TOKEN}},
+    )
+    assert refused.status_code == 422
+
+
+def test_a_project_level_card_needs_its_owner_and_the_schema_rules(client: TestClient) -> None:
+    path = "/api/sources/example_revenue/connections"
+    good = {"key": "sk_live_abc", "region": "eu"}
+    assert _post(client, path, {"display_name": "RC", "values": good}).status_code == 422
+    assert (
+        _post(client, path, {"display_name": "RC", "project_id": "nope", "values": good}).status_code == 404
+    )
+    for values, needle in (
+        ({"key": "pk_wrong", "region": "eu"}, "Secret key does not have the expected form"),
+        ({"key": "sk_ok", "region": "mars"}, "Region must be one of eu, us"),
+        ({"key": "sk_ok"}, "required credential fields are empty: region"),
+        ({"key": "sk_ok", "region": "eu", "extra": "1"}, "unknown credential fields: extra"),
+    ):
+        response = _post(client, path, {"display_name": "RC", "project_id": "p-snap", "values": values})
+        assert response.status_code == 422
+        assert needle in response.text
+        assert "pk_wrong" not in response.text
+    created = _post(client, path, {"display_name": "RC", "project_id": "p-snap", "values": good})
+    assert created.status_code == 201
+    connection = created.json()["connection"]
+    assert (connection["level"], connection["owner_project_id"]) == ("project", "p-snap")
+    # another project's card does not offer this project's connection (U-09)
+    run_cards = client.get("/api/sources", params={"project_id": "p-run"}).json()
+    assert next(c for c in run_cards if c["source"] == "example_revenue")["connections"] == []
+    snap_cards = client.get("/api/sources", params={"project_id": "p-snap"}).json()
+    assert len(next(c for c in snap_cards if c["source"] == "example_revenue")["connections"]) == 1
+
+
+def test_unknown_or_cardless_sources_are_refused(client: TestClient) -> None:
+    body = {"display_name": "x", "values": {"token": TOKEN}}
+    assert _post(client, "/api/sources/nope/connections", body).status_code == 404
+    assert _post(client, "/api/sources/example_fx/connections", body).status_code == 404
+
+
+def test_a_passing_test_activates_the_connection(
+    client: TestClient, connectors: dict[str, FakeCardConnector]
+) -> None:
+    connection_id = _connect(client)
+    result = _post(client, f"/api/connections/{connection_id}/test").json()
+    assert result == {"ok": True, "message": "Reached 2 ad accounts.", "error": None, "status": "active"}
+    assert client.get(f"/api/connections/{connection_id}").json()["connection"]["status"] == "active"
+    assert connectors["example_ads"].calls == ["test"]
+
+
+@pytest.mark.parametrize(
+    ("token", "kind", "needle", "fix", "status"),
+    [
+        ("bad", "AuthError", "Example Ads rejected the credential", GUIDE, "auth_error"),
+        ("noperm", "PermissionMissing", "lacks the permission ads_read", GUIDE, "auth_error"),
+        ("busy", "RateLimited", "is limiting requests right now", None, "untested"),
+    ],
+)
+def test_a_failed_test_is_a_readable_reason_with_a_fix_link(
+    client: TestClient, token: str, kind: str, needle: str, fix: str | None, status: str
+) -> None:
+    connection_id = _connect(client, token)
+    result = _post(client, f"/api/connections/{connection_id}/test").json()
+    assert result["ok"] is False
+    assert result["error"]["kind"] == kind
+    assert needle in result["error"]["reason"]
+    assert result["error"]["fix_url"] == fix
+    assert result["status"] == status
+    assert client.get(f"/api/connections/{connection_id}").json()["connection"]["status"] == status
+
+
+def test_a_credential_in_a_source_error_is_redacted(client: TestClient) -> None:
+    secret = "leak-" + "echo" * 4  # a fake credential the fake source echoes back, built at run time
+    connection_id = _connect(client, secret)
+    for path in ("test", "discover"):
+        response = _post(client, f"/api/connections/{connection_id}/{path}")
+        assert response.status_code == 200
+        assert secret not in response.text
+        assert "[REDACTED]" in response.json()["error"]["reason"]
+
+
+def test_discovery_lists_parts_with_their_project(client: TestClient) -> None:
+    connection_id = _connect(client)
+    _post(
+        client,
+        "/api/projects/p-snap/bindings",
+        {
+            "connection_id": connection_id,
+            "selector_type": "ad_account",
+            "selector_value": "act_1",
+        },
+    )
+    result = _post(client, f"/api/connections/{connection_id}/discover").json()
+    assert result["ok"] is True
+    assert result["parts"] == [
+        {
+            "selector_type": "ad_account",
+            "selector_value": "act_1",
+            "label": "Snap Notes ads",
+            "project_id": "p-snap",
+            "project_name": "Snap Notes",
+        },
+        {
+            "selector_type": "ad_account",
+            "selector_value": "act_2",
+            "label": "Run Club ads",
+            "project_id": None,
+            "project_name": None,
+        },
+    ]
+    failed = _post(client, f"/api/connections/{_connect(client, 'bad')}/discover").json()
+    assert (failed["ok"], failed["parts"], failed["error"]["fix_url"]) == (False, [], GUIDE)
+
+
+def test_test_and_discovery_need_a_shipped_connector_and_a_saved_credential(client: TestClient) -> None:
+    store = ProjectStore(client.app.state.state_engine)  # type: ignore[attr-defined]
+    store.add_connection("conn-old", source="meta_ads", level="account", display_name="Meta")
+    store.add_connection("conn-empty", source="example_ads", level="account", display_name="Empty")
+    assert _post(client, "/api/connections/nope/test").status_code == 404
+    assert _post(client, "/api/connections/conn-old/test").status_code == 404
+    assert _post(client, "/api/connections/conn-empty/test").status_code == 409
+    assert _post(client, "/api/connections/conn-empty/discover").status_code == 409
+
+
+# --- the framework pieces ----------------------------------------------------------------------------
+
+
+def test_the_fake_follows_the_card_protocol() -> None:
+    assert isinstance(FakeCardConnector(ads_spec()), CardConnector)
+
+
+@pytest.mark.parametrize(
+    ("error", "needle", "fixed"),
+    [
+        (AuthError("401"), "rejected the credential", True),
+        (PermissionMissing("403"), "lacks the permission it needs", True),
+        (RateLimited("429", retry_after=None), "Test again later", False),
+        (TransientError("timeout"), "did not answer in time", False),
+        (EgressRefused("x"), "outside this connector's allowed domains", False),
+        (RequestRejected("bad", status=400), "HTTP 400", True),
+        (BadResponse("html"), "could not read", False),
+        (ConnectorError("other"), "failed", True),
+    ],
+)
+def test_readable_errors(error: ConnectorError, needle: str, fixed: bool) -> None:
+    readable = readable_error(error, ads_spec())
+    assert needle in readable.reason
+    assert (readable.fix_url == GUIDE) is fixed
+
+
+@pytest.mark.parametrize(
+    ("patch", "needle"),
+    [
+        ({"steps": [{"text": "Open it", "url": "http://console.example.com"}]}, "auth.steps[0].url"),
+        ({"steps": [{"url": "https://console.example.com"}]}, "auth.steps[0].text: is required"),
+        ({"steps": "open the console"}, "auth.steps: must be a list"),
+        ({"notice": ""}, "auth.notice: must be a non-empty string"),
+        (
+            {"credential_schema": {"type": "object", "properties": {"n": {"type": "integer"}}}},
+            "properties.n: must be a mapping with type: string",
+        ),
+        (
+            {"credential_schema": {"type": "object", "properties": {"n": {"type": "string", "enum": []}}}},
+            "properties.n.enum",
+        ),
+        (
+            {
+                "credential_schema": {
+                    "type": "object",
+                    "properties": {"n": {"type": "string", "pattern": "("}},
+                }
+            },
+            "properties.n.pattern",
+        ),
+        (
+            {"credential_schema": {"type": "object", "required": ["x"], "properties": {}}},
+            "auth.credential_schema.required",
+        ),
+    ],
+)
+def test_guide_steps_and_form_schema_are_validated(patch: dict[str, Any], needle: str) -> None:
+    raw = copy.deepcopy(_raw())
+    raw["auth"].update(patch)
+    with pytest.raises(SpecError) as caught:
+        parse_spec(raw, "t")
+    assert any(needle in p for p in caught.value.problems), caught.value.problems

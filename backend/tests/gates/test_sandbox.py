@@ -6,9 +6,9 @@
    query sandbox (``mia.mcp.sandbox``); no other path can run SQL against the store.
 2. The hostile query corpus (more than 40 queries: file reads, extension loading, multiple statements,
    configuration changes, writes, system catalog and catalog-qualified access, runaway CTEs, memory
-   blowups) must be rejected by the sandbox pre-check. Until P3.04 builds ``mia.mcp.sandbox`` the corpus
-   is proven against deliberately weak pre-checks; once the package exists, its ``precheck`` must reject
-   every entry (``test_real_sandbox_rejects_the_corpus`` turns red if it is missing or lets one through).
+   blowups) must be rejected by the sandbox pre-check ``mia.mcp.sandbox.precheck`` (P3.04;
+   ``test_real_sandbox_rejects_the_corpus`` turns red if it is missing or lets one through). The corpus is
+   also proven against deliberately weak pre-checks.
 """
 
 import importlib
@@ -152,12 +152,25 @@ def test_duckdb_check_fails_on_a_planted_import(tmp_path: Path, module: str, sou
 
 
 def test_real_sandbox_rejects_the_corpus() -> None:
-    if importlib.util.find_spec("mia.mcp.sandbox") is None:
-        return  # P3.04 builds the sandbox; from then on this test runs the corpus against it
+    assert importlib.util.find_spec("mia.mcp.sandbox") is not None, "mia.mcp.sandbox is missing (P3.04)"
     sandbox = importlib.import_module("mia.mcp.sandbox")
     precheck = getattr(sandbox, "precheck", None)
     assert callable(precheck), "mia.mcp.sandbox must expose precheck(sql) for sandbox:test"
     assert accepted(precheck) == []
+
+
+def test_real_compiler_rejects_the_corpus() -> None:
+    """The permission-aware compiler (P3.05) runs the pre-check first, in project and portfolio scope."""
+    compiler = importlib.import_module("mia.mcp.sandbox.compiler")
+    relations = compiler.Relations.from_columns(
+        {"core.ad_campaigns": ["project_id", "campaign_id"], "core.events": ["project_id", "id"]}
+    )
+    for scope in (compiler.Scope("p1"), compiler.Scope(None, portfolio=True)):
+
+        def compile_in_scope(sql: str, scope: object = scope) -> None:
+            compiler.compile_query(sql, scope, relations)
+
+        assert accepted(compile_in_scope) == []
 
 
 def permissive(sql: str) -> None:

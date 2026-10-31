@@ -536,3 +536,76 @@ async def test_network_transport_failures_are_transient() -> None:
     t = FakeTime()
     with pytest.raises(TransientError):
         await make_client(ALLOW, transport, sleep=t.sleep).get("https://api.example.com/x")
+
+
+class Statuses:
+    def __init__(self) -> None:
+        self.status: dict[str, str] = {"conn-a": "active"}
+
+    def connection_status(self, connection_id: str) -> str | None:
+        return self.status.get(connection_id)
+
+    def set_connection_status(self, connection_id: str, status: str) -> None:
+        self.status[connection_id] = status
+
+
+async def test_credential_guard_holds_a_connection_whose_credential_is_rejected() -> None:
+    """J-09: an ``AuthError`` (or missing permission) marks ``auth_error`` and stops the job; the hold
+    predicate follows the status; other errors only become their scheduler signal."""
+    from mia.connectors.base import ConnectorError
+    from mia.connectors.base.jobs import AUTH_ERROR, credential_guard, credential_hold
+    from mia.scheduler import Job, JobKind, JobStatus
+
+    statuses = Statuses()
+    held = credential_hold(statuses)
+    job = Job(1, JobKind.PULL, "conn-a", "s", None, None, 10, 1, JobStatus.RUNNING)
+    raised: list[Exception] = []
+
+    async def failing(_: Job) -> None:
+        raise raised[-1]
+
+    guard = credential_guard(failing, statuses)
+    cases: tuple[tuple[ConnectorError, type[Exception]], ...] = (
+        (RateLimited("429", retry_after=timedelta(seconds=5)), RetryLater),
+        (TransientError("503"), TransientError),
+        (RequestRejected("400", 400), StopJob),
+    )
+    for error, signal in cases:
+        raised.append(error)
+        with pytest.raises(signal):
+            await guard(job)
+        assert not held("conn-a")
+    rejected: tuple[ConnectorError, ...] = (
+        AuthError("401 token expired"),
+        PermissionMissing("403", "ads_read"),
+    )
+    for denied in rejected:
+        statuses.status["conn-a"] = "active"
+        raised.append(denied)
+        with pytest.raises(StopJob, match=r"AuthError|PermissionMissing"):
+            await guard(job)
+        assert statuses.status["conn-a"] == AUTH_ERROR
+        assert held("conn-a")
+    statuses.status["conn-a"] = "untested"  # a new credential was saved
+    assert not held("conn-a")
+    assert not held("conn-unknown")
+
+
+async def test_credential_guard_does_not_hold_a_connection_for_an_optional_stream() -> None:
+    """P4 review r1: a 403 on an optional stream (``PermissionMissing(optional=True)``) stops that job but
+    leaves the connection's status alone, so its other streams keep being pulled."""
+    from mia.connectors.base.jobs import credential_guard, credential_hold
+    from mia.scheduler import Job, JobKind, JobStatus
+
+    statuses = Statuses()
+    statuses.status["conn-a"] = "active"
+    job = Job(1, JobKind.PULL, "conn-a", "charts", None, None, 10, 1, JobStatus.RUNNING)
+
+    async def optional_denied(_: Job) -> None:
+        raise PermissionMissing("403", "charts_metrics:charts:read", optional=True)
+
+    with pytest.raises(StopJob, match="PermissionMissing"):
+        await credential_guard(optional_denied, statuses)(job)
+    assert statuses.status["conn-a"] == "active"
+    assert not credential_hold(statuses)("conn-a")
+    assert PermissionMissing("403", "ads_read").optional is False  # required unless a connector says so

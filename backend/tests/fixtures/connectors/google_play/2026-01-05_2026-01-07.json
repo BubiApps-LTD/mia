@@ -1,0 +1,48 @@
+{
+ "connector": "google_play",
+ "exchanges": [
+  {
+   "request": {
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "[REDACTED]"
+    },
+    "method": "GET",
+    "url": "https://androidpublisher.googleapis.com/androidpublisher/v3/applications/com.example.magicweather/purchases/voidedpurchases?startTime=1767571200000&endTime=1767830399999&maxResults=1000&type=1"
+   },
+   "response": {
+    "headers": {
+     "Content-Type": "application/json; charset=UTF-8"
+    },
+    "json": {
+     "voidedPurchases": [
+      {
+       "kind": "androidpublisher#voidedPurchase",
+       "orderId": "GPA.3301-0000-0000-00001",
+       "purchaseTimeMillis": "1767344400000",
+       "purchaseToken": "pii:6e5f79bec2a7",
+       "voidedReason": 6,
+       "voidedSource": 1,
+       "voidedTimeMillis": "1767607200000"
+      },
+      {
+       "kind": "androidpublisher#voidedPurchase",
+       "orderId": "GPA.3301-0000-0000-00002..0",
+       "purchaseTimeMillis": "1765357200000",
+       "purchaseToken": "pii:88c25b28306a",
+       "voidedQuantity": 1,
+       "voidedReason": 1,
+       "voidedSource": 2,
+       "voidedTimeMillis": "1767810600000"
+      }
+     ]
+    },
+    "status": 200
+   }
+  }
+ ],
+ "fixture_origin": "docs",
+ "format": "mia-connector-fixture",
+ "redacted": true,
+ "version": 1
+}

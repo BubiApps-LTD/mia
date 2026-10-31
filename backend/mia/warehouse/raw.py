@@ -6,7 +6,11 @@
 publishable pulls: complete pulls only (truncated pagination is never published, V-02); an ``unchanged``
 pull wrote no file and its rows are those of the ``same_as`` pull (V-08), so every file is read once. The
 files are the live ones of ``LakeIndex``: a compacted month is read from its one compaction file (P1.15). A
-stream whose pulls are all empty has no view yet, and the models that read it wait.
+stream whose pulls are all empty has no view yet, and the models that read it wait, unless the stream is
+**declared** (``declared``: view name → raw Arrow schema; ``declared_raw_schemas`` lists the connectors'
+streams): then an empty stand-in view with the stream's columns and the provenance columns takes its place,
+so a model that unions several optional streams (e.g. the RevenueCat export, REST and webhook paths) builds
+from the streams a user has, not only once every stream has a pull (P4.04).
 
 Rows alone do not say which pull replaced a scope, so ``attach_lake`` also writes ``raw.published_pulls``:
 one row per publishable pull with its own ``pulled_at``, ``source_revision`` and window, and
@@ -29,15 +33,18 @@ table or column.
 
 import os
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 
 import duckdb
+import pyarrow as pa
 
 from mia.datadir import WAREHOUSE_FILE
 from mia.lake import LakeIndex
 from mia.lake.replacement import data_pull_id, publishable
+from mia.lake.writer import LakeWriter
 from mia.state.generations import PUBLISHED_DIR
 from mia.state.projects import ProjectSnapshot
 from mia.warehouse.builder import RunReport, WarehouseBuilder, quote_identifier
@@ -64,8 +71,78 @@ _PUBLISHED_PULLS_DDL: Final = f"""CREATE OR REPLACE TABLE {PUBLISHED_PULLS} (
     window_start DATE, window_end DATE)"""
 
 
-def attach_lake(conn: duckdb.DuckDBPyConnection, lake: Path) -> tuple[str, ...]:
-    """(Re)create the ``raw`` views over the lake and ``raw.published_pulls``; returns the view names."""
+def declared_raw_schemas() -> dict[str, pa.Schema]:
+    """The raw schema of every stream a shipped connector declares (``<source>__<stream>`` → schema).
+
+    The demo's synthetic RevenueCat lifecycle feed (``revenuecat__events``), store install day files
+    (``<store>__installs_daily``) and ad network streams (``<network>__campaigns``,
+    ``__campaign_country_daily``, ``__conversions_daily``; a connector's own declaration wins) are declared
+    too, so the revenue, store and ad models build without them.
+    """
+    from mia.connectors.registry import raw_schemas  # connectors and the demo load lazily
+    from mia.demo.generator import (
+        ASC_SCHEMA,
+        CAMPAIGNS_SCHEMA,
+        CONVERSIONS_SCHEMA,
+        EVENTS_SCHEMA,
+        PERF_SCHEMA,
+        PLAY_SCHEMA,
+        REVENUE_SOURCE,
+    )
+    from mia.demo.identity import AD_NETWORKS
+
+    return {
+        # the demo's ad network streams, so the ad models build from the networks a user has connected
+        **{f"{n}__campaigns": CAMPAIGNS_SCHEMA for n in AD_NETWORKS},
+        **{f"{n}__campaign_country_daily": PERF_SCHEMA for n in AD_NETWORKS},
+        **{f"{n}__conversions_daily": CONVERSIONS_SCHEMA for n in ("google_ads", "meta_ads")},
+        **raw_schemas(),
+        f"{REVENUE_SOURCE}__events": EVENTS_SCHEMA,
+        "app_store_connect__installs_daily": ASC_SCHEMA,
+        "google_play__installs_daily": PLAY_SCHEMA,
+    }
+
+
+def _duckdb_type(kind: pa.DataType) -> str:
+    if pa.types.is_string(kind) or pa.types.is_large_string(kind):
+        return "VARCHAR"
+    if pa.types.is_timestamp(kind):
+        return "TIMESTAMPTZ" if kind.tz else "TIMESTAMP"
+    if pa.types.is_date(kind):
+        return "DATE"
+    if pa.types.is_decimal(kind):
+        return f"DECIMAL({kind.precision}, {kind.scale})"
+    if pa.types.is_boolean(kind):
+        return "BOOLEAN"
+    if pa.types.is_integer(kind):
+        return "BIGINT"
+    if pa.types.is_floating(kind):
+        return "DOUBLE"
+    raise ValueError(f"no stand-in column type for {kind}")
+
+
+def _empty_select(schema: pa.Schema) -> str:
+    """A row-less SELECT with the columns a stream's lake files have (its own and the provenance columns)."""
+    columns = ", ".join(
+        f"CAST(NULL AS {_duckdb_type(f.type)}) AS {quote_identifier(f.name)}"
+        for f in LakeWriter.output_schema(schema)
+    )
+    return f"SELECT {columns} WHERE false"
+
+
+def _stand_in(view: str, schema: pa.Schema) -> str:
+    """An empty view with the columns a stream's lake files have (its own and the provenance columns)."""
+    return f"CREATE OR REPLACE VIEW raw.{quote_identifier(view)} AS {_empty_select(schema)}"
+
+
+def attach_lake(
+    conn: duckdb.DuckDBPyConnection, lake: Path, declared: Mapping[str, pa.Schema] | None = None
+) -> tuple[str, ...]:
+    """(Re)create the ``raw`` views over the lake and ``raw.published_pulls``; returns the view names.
+
+    A ``declared`` stream (default: ``declared_raw_schemas()``; ``{}`` for none) without lake files gets an
+    empty stand-in view (not in the returned names).
+    """
     index = LakeIndex.read(lake)
     published = publishable(index.pulls)
     holders = {data_pull_id(r) for r in published}
@@ -93,16 +170,23 @@ def attach_lake(conn: duckdb.DuckDBPyConnection, lake: Path) -> tuple[str, ...]:
             ],
         )
     names = []
+    schemas = declared_raw_schemas() if declared is None else declared
     for view in sorted(files):
         paths = sorted(files[view])
         if not paths:
             continue
         listed = ", ".join(_literal(str(p)) for p in paths)
+        # a declared stream always has its declared columns, NULL in files written before they existed
+        # (e.g. the demo's narrower day files next to a connector's)
+        declared_columns = f" UNION ALL BY NAME {_empty_select(schemas[view])}" if view in schemas else ""
         conn.execute(
             f"CREATE OR REPLACE VIEW raw.{quote_identifier(view)} AS SELECT * FROM read_parquet([{listed}],"  # noqa: S608
-            " union_by_name = true, hive_partitioning = false)"
+            f" union_by_name = true, hive_partitioning = false){declared_columns}"
         )
         names.append(f"raw.{view}")
+    for view, schema in sorted(schemas.items()):
+        if f"raw.{view}" not in names:
+            conn.execute(_stand_in(view, schema))
     return tuple(names)
 
 
@@ -149,11 +233,13 @@ def rebuild_warehouse(
     graph: ModelGraph,
     catalog: Catalog | None = None,
     projects: ProjectSnapshot | None = None,
+    declared: Mapping[str, pa.Schema] | None = None,
 ) -> RebuildResult:
     """Build ``target`` from the lake from scratch; the old file is replaced only on success.
 
     ``projects`` (the project model of ``state.sqlite``) is published before the models run, so every
-    ``project_id`` is derived from the current bindings (U-09).
+    ``project_id`` is derived from the current bindings (U-09). ``declared`` streams without a pull get
+    empty stand-in views (default: ``declared_raw_schemas()``).
     """
     if target.exists():
         try:
@@ -169,7 +255,7 @@ def rebuild_warehouse(
         leftover.unlink(missing_ok=True)
     try:
         with duckdb.connect(str(tmp)) as conn:
-            views = attach_lake(conn, lake)
+            views = attach_lake(conn, lake, declared)
             publish_lake_meta(conn, lake)
             if projects is not None:
                 publish_projects(conn, projects)

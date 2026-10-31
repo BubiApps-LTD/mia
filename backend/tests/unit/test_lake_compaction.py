@@ -217,10 +217,8 @@ def test_compaction_keeps_files_that_warehouses_still_read(data_dir: Path) -> No
     originals = parquet_files(lake)
     expected = raw_rows(lake)
     assert cli.main(["rebuild-warehouse", "--data-dir", str(data_dir)]) == 0
-    published = data_dir / "published"
-    published.mkdir()
-    generation = published / "gen-1.duckdb"
-    shutil.copyfile(data_dir / "mia.duckdb", generation)  # a published generation a query worker reads
+    generation = data_dir / "published" / "gen-1.duckdb"
+    assert generation.exists()  # rebuild-warehouse publishes the generation a query worker reads
 
     def readable(db: Path) -> list[tuple[object, ...]]:
         with duckdb.connect(str(db), read_only=True) as conn:
@@ -237,13 +235,15 @@ def test_compaction_keeps_files_that_warehouses_still_read(data_dir: Path) -> No
     assert LakeWriter(lake).sweep() == []  # sweep never deletes a file a reader may still use
 
     assert cli.main(["rebuild-warehouse", "--data-dir", str(data_dir)]) == 0  # the warehouse moves on
-    assert all((lake / f).exists() for f in originals)  # the generation still reads them
+    assert (data_dir / "published" / "gen-2.duckdb").exists()
+    assert all((lake / f).exists() for f in originals)  # generation 1 is kept and still reads them
     assert readable(generation) == before
     compacted = lake / LakeIndex.read(lake).compactions[0].file.path
     assert lake_files_in_use(data_dir) == frozenset({*(lake / f for f in originals), compacted})
 
-    generation.unlink()  # the publisher pruned the old generation
+    # generation 3 is published and generation 1 falls out of the newest two: the publisher prunes it
     assert cli.main(["rebuild-warehouse", "--data-dir", str(data_dir)]) == 0
+    assert not generation.exists()
     assert not any((lake / f).exists() for f in originals)
     assert readable(data_dir / "mia.duckdb") == before
     assert raw_rows(lake) == expected
@@ -531,7 +531,12 @@ def test_scheduled_maintenance_releases_replaced_files_no_reader_uses(data_dir: 
         assert not report.release_blocked
         assert all((lake / f).exists() for f in first)
 
-        (data_dir / "mia.duckdb").unlink()  # no reader is left
+        (data_dir / "mia.duckdb").unlink()
+        report = run_maintenance(lake, engine, clock=Clock(TODAY))
+        assert report.released == ()  # the generation rebuild-warehouse published still reads them
+        assert all((lake / f).exists() for f in first)
+
+        shutil.rmtree(data_dir / "published")  # no reader is left
         report = run_maintenance(lake, engine, clock=Clock(TODAY))
         assert sorted(p.relative_to(lake).as_posix() for p in report.released) == first
         assert raw_rows(lake) == expected

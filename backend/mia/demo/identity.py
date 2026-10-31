@@ -219,11 +219,30 @@ class _Ids:
                 return value
 
 
-def build_identity(seed: int = DEFAULT_SEED) -> DemoIdentity:
+DEFAULT_PROJECTS = len(_PROJECTS)
+
+
+def _project_rows(count: int) -> list[tuple[str, str, str, str]]:
+    """The fixed demo projects, then (for a scaled world such as ``perf:bench``) synthetic ``Bench App NN``
+    projects that cycle through the fixed currencies and time zones."""
+    if count < 1:
+        raise ValueError("projects must be at least 1")
+    rows = list(_PROJECTS[:count])
+    for n in range(len(rows), count):
+        _, _, currency, tz = _PROJECTS[n % len(_PROJECTS)]
+        rows.append((f"bench-app-{n + 1:02d}", f"Bench App {n + 1:02d}", currency, tz))
+    return rows
+
+
+def build_identity(seed: int = DEFAULT_SEED, *, projects_count: int = DEFAULT_PROJECTS) -> DemoIdentity:
+    """The demo identity; ``projects_count`` (two apps each) scales the world, the default is the demo set.
+
+    A scaled project ``n`` is promoted by the same ad accounts as fixed project ``n % 3``.
+    """
     ids = _Ids(seed)
     projects: list[DemoProject] = []
     apps: list[DemoApp] = []
-    for slug, name, currency, tz in _PROJECTS:
+    for slug, name, currency, tz in _project_rows(projects_count):
         project_id = f"prj-{slug}"
         projects.append(DemoProject(project_id, name, (slug.replace("-", " "),), currency))
         reverse = "com.demostudio." + slug.replace("-", "")
@@ -266,7 +285,7 @@ def build_identity(seed: int = DEFAULT_SEED) -> DemoIdentity:
         if source == "meta_ads":
             account_id = f"act_{account_id}"
         accounts.append(DemoAdAccount(source, account_id, f"conn-{source}", f"Demo {key}", currency, tz))
-        for index in promoted:
+        for index in (i for i in range(len(projects)) if i % len(_PROJECTS) in promoted):
             project_id = projects[index].project_id
             bindings.append(DemoBinding(project_id, f"conn-{source}", source, "ad_account", account_id))
             for app in (a for a in apps if a.project_id == project_id):

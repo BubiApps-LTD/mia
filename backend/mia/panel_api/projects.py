@@ -1,0 +1,331 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+
+"""Projects page endpoints (P2.04, J-03, docs/panel/panel.md#projects). Every route needs a session.
+
+- ``GET /api/projects``: every project with its apps (the home page cards).
+- ``POST /api/projects``: a new project (name, aliases, description, reporting currency hint).
+- ``GET /api/projects/{id}``: one project with its apps, its source bindings and the connections it may use
+  (account-level connections and its own project-level ones; never a credential, U-08).
+- ``PATCH /api/projects/{id}``: edit the name, aliases, description or currency hint.
+- ``POST /api/projects/{id}/apps``: an iOS app by bundle ID or an Android app by package name; through an
+  account connection the connection's ``store_app`` part is bound to the project as well.
+- ``DELETE /api/projects/{id}/apps/{app_id}``: remove an app (and the store binding it created).
+- ``POST /api/projects/{id}/bindings``, ``DELETE /api/projects/{id}/bindings``: mark or unmark the part of a
+  connection that belongs to the project (an ad account, a RevenueCat project...).
+
+Rows go to ``state.sqlite``; the next warehouse run copies them into ``core.projects``, ``core.apps`` and
+``core.project_bindings`` (``mia.warehouse.projects``). A project's data never leaves its scope (U-09): a
+project-level connection of another project cannot be bound, and a store key belongs to one project.
+"""
+
+from typing import Annotated, Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import Engine
+
+from mia.panel_api.auth import require_session
+from mia.state.projects import (
+    App,
+    Binding,
+    Connection,
+    Project,
+    ProjectConflictError,
+    ProjectModelError,
+    ProjectNotFoundError,
+    ProjectSnapshot,
+    ProjectStore,
+)
+
+__all__ = ["router"]
+
+SelectorType = Literal[
+    "store_app",
+    "ad_account",
+    "campaign",
+    "rc_project",
+    "ga4_property",
+    "bq_dataset",
+    "ad_unit",
+    "mmp_app",
+    "repo",
+]
+
+
+# --- bodies ----------------------------------------------------------------------------------------------
+
+
+class _Body(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class AppInfo(_Body):
+    app_id: str
+    name: str
+    platform: Literal["ios", "android"]
+    bundle_id: str | None
+    package_name: str | None
+    apple_adam_id: str | None
+    connection_id: str | None
+    """The connection the app was picked through; ``None`` when entered by bundle ID/package name."""
+
+
+class ProjectInfo(_Body):
+    project_id: str
+    name: str
+    aliases: list[str]
+    description: str | None
+    reporting_currency_hint: str | None
+    created_at: str
+    apps: list[AppInfo]
+
+
+class BindingInfo(_Body):
+    connection_id: str
+    source: str
+    selector_type: str
+    selector_value: str
+    method: Literal["auto", "manual"]
+
+
+class ConnectionInfo(_Body):
+    """A connection without any credential (U-08)."""
+
+    connection_id: str
+    source: str
+    level: Literal["account", "project"]
+    display_name: str
+    status: str
+
+
+class ProjectDetail(_Body):
+    project: ProjectInfo
+    bindings: list[BindingInfo]
+    connections: list[ConnectionInfo]
+    """Connections this project may use: account-level ones and its own project-level ones."""
+
+
+class ProjectCreate(_Body):
+    name: str = Field(min_length=1, max_length=200)
+    aliases: list[str] = Field(default_factory=list, max_length=50)
+    description: str | None = Field(default=None, max_length=2000)
+    reporting_currency_hint: str | None = Field(default=None, pattern=r"^[A-Z]{3}$")
+
+
+class ProjectUpdate(_Body):
+    """Only the fields sent change; ``null`` clears the description or the currency hint."""
+
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+    aliases: list[str] | None = Field(default=None, max_length=50)
+    description: str | None = Field(default=None, max_length=2000)
+    reporting_currency_hint: str | None = Field(default=None, pattern=r"^[A-Z]{3}$")
+
+
+class AppCreate(_Body):
+    platform: Literal["ios", "android"]
+    name: str = Field(min_length=1, max_length=200)
+    bundle_id: str | None = Field(default=None, max_length=255)
+    package_name: str | None = Field(default=None, max_length=255)
+    apple_adam_id: str | None = Field(default=None, max_length=20)
+    connection_id: str | None = Field(default=None, max_length=64)
+    """Pick the app through this connection (its ``store_app`` part is bound to the project)."""
+
+
+class BindingCreate(_Body):
+    connection_id: str = Field(min_length=1, max_length=64)
+    selector_type: SelectorType
+    selector_value: str = Field(min_length=1, max_length=255)
+
+
+# --- helpers ---------------------------------------------------------------------------------------------
+
+
+def _store(request: Request) -> ProjectStore:
+    engine = getattr(request.app.state, "state_engine", None)
+    if not isinstance(engine, Engine):
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "the panel is starting")
+    return ProjectStore(engine)
+
+
+def _refused(exc: ProjectModelError) -> HTTPException:
+    if isinstance(exc, ProjectNotFoundError):
+        return HTTPException(status.HTTP_404_NOT_FOUND, str(exc))
+    if isinstance(exc, ProjectConflictError):
+        return HTTPException(status.HTTP_409_CONFLICT, str(exc))
+    return HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc))
+
+
+def _app(a: App) -> AppInfo:
+    return AppInfo(
+        app_id=a.app_id,
+        name=a.name,
+        platform=a.platform,  # type: ignore[arg-type]  # the store admits only PLATFORMS
+        bundle_id=a.bundle_id,
+        package_name=a.package_name,
+        apple_adam_id=a.apple_adam_id,
+        connection_id=a.connection_id,
+    )
+
+
+def _project(p: Project, snapshot: ProjectSnapshot) -> ProjectInfo:
+    return ProjectInfo(
+        project_id=p.project_id,
+        name=p.name,
+        aliases=list(p.aliases),
+        description=p.description,
+        reporting_currency_hint=p.reporting_currency_hint,
+        created_at=p.created_at.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        apps=[_app(a) for a in snapshot.apps if a.project_id == p.project_id],
+    )
+
+
+def _binding(b: Binding) -> BindingInfo:
+    return BindingInfo(
+        connection_id=b.connection_id,
+        source=b.source,
+        selector_type=b.selector_type,
+        selector_value=b.selector_value,
+        method=b.method,  # type: ignore[arg-type]  # the store admits only METHODS
+    )
+
+
+def _connection(c: Connection) -> ConnectionInfo:
+    return ConnectionInfo(
+        connection_id=c.connection_id,
+        source=c.source,
+        level=c.level,  # type: ignore[arg-type]  # the store admits only LEVELS
+        display_name=c.display_name,
+        status=c.status,
+    )
+
+
+def _detail(store: ProjectStore, project_id: str) -> ProjectDetail:
+    snapshot = store.snapshot()
+    project = snapshot.project(project_id)
+    if project is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, f"project {project_id} does not exist")
+    return ProjectDetail(
+        project=_project(project, snapshot),
+        bindings=[_binding(b) for b in snapshot.bindings if b.project_id == project_id],
+        connections=[
+            _connection(c)
+            for c in snapshot.connections
+            if c.level == "account" or c.owner_project_id == project_id
+        ],
+    )
+
+
+# --- routes ----------------------------------------------------------------------------------------------
+
+router = APIRouter(prefix="/projects", tags=["projects"], dependencies=[Depends(require_session)])
+
+
+@router.get("", operation_id="listProjects")
+async def list_projects(request: Request) -> list[ProjectInfo]:
+    """Every project with its apps, in project id order."""
+    snapshot = _store(request).snapshot()
+    return [_project(p, snapshot) for p in snapshot.projects]
+
+
+@router.post("", operation_id="createProject", status_code=status.HTTP_201_CREATED)
+async def create_project(body: ProjectCreate, request: Request) -> ProjectDetail:
+    """A new project; its apps and sources are added next."""
+    store = _store(request)
+    try:
+        project_id = store.create_project(
+            body.name,
+            aliases=body.aliases,
+            description=body.description,
+            reporting_currency_hint=body.reporting_currency_hint,
+        )
+    except ProjectModelError as exc:
+        raise _refused(exc) from None
+    return _detail(store, project_id)
+
+
+@router.get("/{project_id}", operation_id="getProject")
+async def get_project(project_id: str, request: Request) -> ProjectDetail:
+    """The project with its apps, source bindings and the connections it may use."""
+    return _detail(_store(request), project_id)
+
+
+@router.patch("/{project_id}", operation_id="updateProject")
+async def update_project(project_id: str, body: ProjectUpdate, request: Request) -> ProjectDetail:
+    """Edit the name, aliases, description or reporting currency hint."""
+    store = _store(request)
+    sent = body.model_fields_set
+    if "name" in sent and body.name is None:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "the project name must not be empty")
+    if "aliases" in sent and body.aliases is None:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "aliases must be a list")
+    clear = [f for f in ("description", "reporting_currency_hint") if f in sent and getattr(body, f) is None]
+    if body.description is not None and not body.description.strip():
+        clear.append("description")
+    try:
+        store.update_project(
+            project_id,
+            name=body.name,
+            aliases=body.aliases,
+            description=body.description if body.description and body.description.strip() else None,
+            reporting_currency_hint=body.reporting_currency_hint,
+            clear=clear,
+        )
+    except ProjectModelError as exc:
+        raise _refused(exc) from None
+    return _detail(store, project_id)
+
+
+@router.post("/{project_id}/apps", operation_id="addProjectApp", status_code=status.HTTP_201_CREATED)
+async def add_app(project_id: str, body: AppCreate, request: Request) -> ProjectDetail:
+    """An app by bundle ID/package name, or picked through a connection (binds its ``store_app`` part)."""
+    store = _store(request)
+    try:
+        store.add_app(
+            project_id,
+            platform=body.platform,
+            name=body.name,
+            bundle_id=body.bundle_id or None,
+            package_name=body.package_name or None,
+            apple_adam_id=body.apple_adam_id or None,
+            connection_id=body.connection_id or None,
+        )
+    except ProjectModelError as exc:
+        raise _refused(exc) from None
+    return _detail(store, project_id)
+
+
+@router.delete("/{project_id}/apps/{app_id}", operation_id="removeProjectApp")
+async def remove_app(project_id: str, app_id: str, request: Request) -> ProjectDetail:
+    """Remove the app; a store binding it created through a connection goes with it."""
+    store = _store(request)
+    try:
+        store.remove_app(project_id, app_id)
+    except ProjectModelError as exc:
+        raise _refused(exc) from None
+    return _detail(store, project_id)
+
+
+@router.post("/{project_id}/bindings", operation_id="addProjectBinding", status_code=status.HTTP_201_CREATED)
+async def add_binding(project_id: str, body: BindingCreate, request: Request) -> ProjectDetail:
+    """Mark one part of a connection (an ad account, a RevenueCat project...) as this project's."""
+    store = _store(request)
+    try:
+        store.bind(project_id, body.connection_id, body.selector_type, body.selector_value, method="manual")
+    except ProjectModelError as exc:
+        raise _refused(exc) from None
+    return _detail(store, project_id)
+
+
+@router.delete("/{project_id}/bindings", operation_id="removeProjectBinding")
+async def remove_binding(
+    project_id: str,
+    request: Request,
+    connection_id: Annotated[str, Query(min_length=1, max_length=64)],
+    selector_type: Annotated[SelectorType, Query()],
+    selector_value: Annotated[str, Query(min_length=1, max_length=255)],
+) -> ProjectDetail:
+    """Unmark a part of a connection; 404 when the project has no such binding."""
+    store = _store(request)
+    if not store.unbind(project_id, connection_id, selector_type, selector_value):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "the project has no such binding")
+    return _detail(store, project_id)

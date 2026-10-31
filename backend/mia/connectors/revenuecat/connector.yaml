@@ -1,0 +1,216 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# C-01 RevenueCat (docs/connectors/revenuecat.md): a nightly full customer scan of one project (REST), the
+# Scheduled Data Exports bucket (transactions), optional Charts and optional webhooks.
+id: revenuecat
+display_name: RevenueCat
+category: revenue
+connection_level: project
+api_version: v2
+auth:
+  type: api_key
+  credential_schema:
+    type: object
+    required: [secret_key]
+    properties:
+      secret_key:
+        type: string
+        title: Secret API key (v2)
+        description: >-
+          A v2 secret key of one RevenueCat project with read access to customer information and project
+          configuration. It starts with sk_.
+        pattern: "^sk_[A-Za-z0-9_]{8,}$"
+        format: password
+      export_provider:
+        type: string
+        title: Export bucket provider (optional)
+        description: >-
+          Where RevenueCat's Scheduled Data Exports arrive: s3 (Amazon S3), gcs (Google Cloud Storage) or
+          azure (Azure Blob Storage). Leave empty without an export plan; transactions then come from the
+          nightly scan.
+        enum: [s3, gcs, azure]
+      export_bucket:
+        type: string
+        title: Export bucket or container
+        description: The bucket (S3, GCS) or container (Azure) RevenueCat writes the export files to.
+      export_prefix:
+        type: string
+        title: Export path prefix (optional)
+        description: The folder inside the bucket that holds the export files, if any.
+      export_region:
+        type: string
+        title: S3 region
+        description: The AWS region of an S3 bucket, e.g. us-east-1. Not used for GCS or Azure.
+      export_access_id:
+        type: string
+        title: Read-only access key id (S3, GCS HMAC) or storage account name (Azure)
+        description: >-
+          A key that can only list and read the export bucket: an IAM access key id (S3), an HMAC access id
+          (GCS) or the storage account name (Azure).
+      export_secret:
+        type: string
+        title: Read-only secret (S3, GCS HMAC) or SAS token (Azure)
+        description: >-
+          The secret of that key, or for Azure a container SAS token with read and list rights only.
+        format: password
+      webhook_authorization:
+        type: string
+        title: Webhook authorization value (optional)
+        description: >-
+          Only with a public MIA URL: the Authorization header value you set for the RevenueCat webhook.
+          MIA accepts a webhook delivery only with this value.
+        format: password
+  guides:
+    - https://www.revenuecat.com/docs/projects/authentication
+    - https://www.revenuecat.com/docs/api-v2
+  steps:
+    - text: Open the RevenueCat dashboard, choose the project and go to Project settings → API keys.
+      url: https://app.revenuecat.com/
+    - text: >-
+        Create a new secret API key, version v2. Give it read-only access to Customer information
+        (customers, subscriptions, purchases) and to Project configuration (projects, apps, products).
+        Charts & metrics read is optional.
+      url: https://www.revenuecat.com/docs/projects/authentication
+    - text: Copy the key (it starts with sk_) and paste it here. RevenueCat shows it only once.
+    - text: >-
+        Optional, with an export plan: in Integrations → Scheduled Data Exports, note the bucket RevenueCat
+        writes to, then create a key that can only list and read that bucket (S3 IAM policy with
+        s3:ListBucket and s3:GetObject, a GCS HMAC key of a Storage Object Viewer, or an Azure SAS token with
+        read and list rights) and enter it below.
+      url: https://www.revenuecat.com/docs/integrations/scheduled-data-exports
+egress_domains:
+  - api.revenuecat.com
+  # the user's own export bucket (read only): S3, GCS (S3-compatible XML API), Azure Blob Storage
+  - "*.amazonaws.com"
+  - storage.googleapis.com
+  - "*.blob.core.windows.net"
+rate_limit:
+  # Customer information endpoints allow 480 requests a minute; project configuration 60 a minute.
+  requests_per_second: 8
+  requests_per_hour: 28800
+  quota_headers: [RevenueCat-Rate-Limit-Current-Usage, RevenueCat-Rate-Limit-Current-Limit]
+  retry_after_headers: [Retry-After]
+  max_inline_wait_seconds: 60
+streams:
+  - name: customers
+    cursor: full_snapshot
+    max_window_days: 1
+    backfill_depth_days: 0
+    restatement_days: 0
+    replacement:
+      mode: replace_scope
+      scope: [account]
+    schedule:
+      every: 1d
+      publication_lag_days: 0
+    retention_window_days: null
+    caveats: >-
+      A nightly full scan: the customer list has no updated-since filter, so every customer is read again
+      each night at up to 480 requests a minute (three requests per customer). A large project takes hours;
+      the Scheduled Data Exports path (P4.04) is faster for transactions.
+  - name: subscriptions
+    cursor: full_snapshot
+    max_window_days: 1
+    backfill_depth_days: 0
+    restatement_days: 0
+    replacement:
+      mode: replace_scope
+      scope: [account]
+    schedule:
+      every: 1d
+      publication_lag_days: 0
+    retention_window_days: null
+    caveats: >-
+      Current state of every subscription as of the last complete scan. total_revenue_in_usd is
+      RevenueCat's own USD figure.
+  - name: purchases
+    cursor: full_snapshot
+    max_window_days: 1
+    backfill_depth_days: 0
+    restatement_days: 0
+    replacement:
+      mode: replace_scope
+      scope: [account]
+    schedule:
+      every: 1d
+      publication_lag_days: 0
+    retention_window_days: null
+    caveats: >-
+      Non-subscription purchases as of the last complete scan; revenue_in_usd is RevenueCat's own USD
+      figure. Store transactions with local prices come from the export path (P4.04).
+  - name: customer_attributes
+    cursor: full_snapshot
+    max_window_days: 1
+    backfill_depth_days: 0
+    restatement_days: 0
+    replacement:
+      mode: replace_scope
+      scope: [account]
+    schedule:
+      every: 1d
+      publication_lag_days: 0
+    retention_window_days: null
+    caveats: >-
+      Reserved ($) and custom subscriber attributes. Apple Ads names arrive only with RevenueCat's Advanced
+      Apple Ads integration (Basic reports "Unspecified"); from September 2026 installs from age- or
+      gender-targeted Apple Ads ad groups report attribution false.
+  - name: products
+    cursor: full_snapshot
+    max_window_days: 1
+    backfill_depth_days: 0
+    restatement_days: 0
+    replacement:
+      mode: replace_scope
+      scope: [account]
+    schedule:
+      every: 1d
+      publication_lag_days: 0
+    retention_window_days: null
+    caveats: >-
+      RevenueCat's product catalog with the store of each product's app. Prices are not part of it.
+  - name: transactions
+    cursor: file_listing
+    max_window_days: 1
+    backfill_depth_days: 0
+    restatement_days: 0
+    replacement:
+      mode: keyed_upsert
+      scope: [account, store_transaction_id]
+      source_revision: updated_at
+    schedule:
+      every: 6h
+      publication_lag_days: 0
+    retention_window_days: null
+    caveats: >-
+      Scheduled Data Exports Transactions files (one pull per file). The feed is incremental: a transaction
+      comes back with a newer updated_at after a refund, and the newest revision wins. Prices are as the
+      export reports them; price_in_usd is RevenueCat's own conversion. Needs an export plan.
+  - name: webhook_events
+    cursor: updated_since
+    max_window_days: 1
+    backfill_depth_days: 0
+    restatement_days: 0
+    replacement:
+      mode: append
+    schedule:
+      every: 1h
+      publication_lag_days: 0
+    retention_window_days: null
+    caveats: >-
+      Optional, only with a public MIA URL. RevenueCat delivers each event at least once (up to five
+      attempts); duplicates stay in raw and the models keep one row per event id. Events missed while MIA
+      was unreachable are not re-sent after the last attempt.
+  - name: charts
+    cursor: date_window
+    max_window_days: 31
+    backfill_depth_days: 365
+    restatement_days: 30
+    replacement:
+      mode: replace_scope
+      scope: [account, source_date]
+    schedule:
+      every: 1d
+      publication_lag_days: 0
+    retention_window_days: null
+    caveats: >-
+      Optional. RevenueCat's own chart values (vendor_computed): RevenueCat recomputes recent days, so the
+      last 30 days are pulled again. Charts & Metrics allow 25 requests a minute.

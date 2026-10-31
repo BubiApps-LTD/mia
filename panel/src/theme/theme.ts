@@ -1,0 +1,71 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// Light/dark theme (P2.10). The owner picks system, light or dark; the choice stays in this browser
+// only (localStorage) and "system" follows `prefers-color-scheme`. The resolved theme is written to
+// `<html data-theme>`, which selects the token block in index.css; components read tokens only.
+
+import { useCallback, useEffect, useState } from "react";
+
+export type ThemePreference = "system" | "light" | "dark";
+export type Theme = "light" | "dark";
+
+export const THEME_STORAGE_KEY = "mia.theme";
+export const THEME_PREFERENCES: readonly ThemePreference[] = ["system", "light", "dark"];
+const DARK_QUERY = "(prefers-color-scheme: dark)";
+
+function isPreference(value: unknown): value is ThemePreference {
+  return typeof value === "string" && (THEME_PREFERENCES as readonly string[]).includes(value);
+}
+
+export function readPreference(): ThemePreference {
+  try {
+    const stored = window.localStorage.getItem(THEME_STORAGE_KEY);
+    return isPreference(stored) ? stored : "system";
+  } catch {
+    return "system";
+  }
+}
+
+function systemTheme(): Theme {
+  return typeof window.matchMedia === "function" && window.matchMedia(DARK_QUERY).matches
+    ? "dark"
+    : "light";
+}
+
+export function resolveTheme(preference: ThemePreference): Theme {
+  return preference === "system" ? systemTheme() : preference;
+}
+
+/** Write the resolved theme to the root element (before the first render and on every change). */
+export function applyTheme(preference: ThemePreference = readPreference()): Theme {
+  const theme = resolveTheme(preference);
+  document.documentElement.dataset["theme"] = theme;
+  return theme;
+}
+
+export function useThemePreference(): [ThemePreference, (next: ThemePreference) => void] {
+  const [preference, setPreference] = useState<ThemePreference>(readPreference);
+
+  useEffect(() => {
+    applyTheme(preference);
+    if (preference !== "system" || typeof window.matchMedia !== "function") return;
+    const query = window.matchMedia(DARK_QUERY);
+    const follow = () => applyTheme("system");
+    query.addEventListener("change", follow);
+    return () => {
+      query.removeEventListener("change", follow);
+    };
+  }, [preference]);
+
+  const choose = useCallback((next: ThemePreference) => {
+    try {
+      if (next === "system") window.localStorage.removeItem(THEME_STORAGE_KEY);
+      else window.localStorage.setItem(THEME_STORAGE_KEY, next);
+    } catch {
+      // storage can be unavailable (private mode); the choice then lasts for this page only
+    }
+    setPreference(next);
+  }, []);
+
+  return [preference, choose];
+}

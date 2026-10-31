@@ -164,13 +164,27 @@ class QueryWorkerSupervisor:
 
     # --- queries -----------------------------------------------------------------------------------------
 
-    def query(self, sql: str, *, timeout: float | None = None, max_rows: int = 10_000) -> QueryResult:
-        """Run ``sql`` on the current generation in the worker process."""
+    def query(
+        self,
+        sql: str,
+        *,
+        timeout: float | None = None,
+        max_rows: int = 10_000,
+        interrupt_after: float | None = None,
+    ) -> QueryResult:
+        """Run ``sql`` on the current generation in the worker process.
+
+        ``interrupt_after`` makes the worker interrupt the query after that many seconds (it answers with
+        an error and keeps serving); ``timeout`` is the hard deadline after which the worker is killed.
+        """
         with self._lock:
             worker = self._ensure_worker()
             generation = self._ensure_generation(worker)
+            request: dict[str, Any] = {"op": "query", "id": 1, "sql": sql, "max_rows": max_rows}
+            if interrupt_after is not None:
+                request["timeout_ms"] = max(1, int(interrupt_after * 1000))
             try:
-                worker.send({"op": "query", "id": 1, "sql": sql, "max_rows": max_rows})
+                worker.send(request)
             except OSError:
                 self._crashed(worker)
             try:

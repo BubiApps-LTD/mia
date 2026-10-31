@@ -29,6 +29,7 @@ from mia.connectors.base.http import (
     host_allowed,
     make_client,
 )
+from mia.connectors.base.live import EntityNotFoundError, LiveEntity
 from mia.connectors.base.ratelimit import RequestBucket
 from mia.connectors.base.retry import RETRY_TABLE, Outcome, RetryRule, classify, requested_wait
 from mia.connectors.base.spec import (
@@ -37,13 +38,20 @@ from mia.connectors.base.spec import (
     ConnectionLevel,
     ConnectorSpec,
     Cursor,
+    GuideStep,
     ReplacementMode,
     SpecError,
     StreamSpec,
     load_spec,
     parse_spec,
 )
-from mia.connectors.base.windows import pull_window, split_window
+from mia.connectors.base.windows import (
+    attribution_window,
+    backfill_windows,
+    deep_reconcile_window,
+    pull_window,
+    split_window,
+)
 
 __all__ = [
     "DEFAULT_RATE_LIMIT",
@@ -57,8 +65,11 @@ __all__ = [
     "ConnectorSpec",
     "Cursor",
     "EgressRefused",
+    "EntityNotFoundError",
+    "GuideStep",
     "HttpClient",
     "HttpxTransport",
+    "LiveEntity",
     "NotPublished",
     "Outcome",
     "PermissionMissing",
@@ -74,7 +85,10 @@ __all__ = [
     "TransientError",
     "Transport",
     "TransportFailure",
+    "attribution_window",
+    "backfill_windows",
     "classify",
+    "deep_reconcile_window",
     "host_allowed",
     "job_signal",
     "load_spec",

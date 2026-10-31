@@ -11,6 +11,10 @@ These rows are the only input from which models derive ``project_id``; raw data 
 campaign is bound to at most one project per connection, and ``assign_campaign`` replaces the previous
 binding, so the next warehouse run moves the campaign's whole history to the new project.
 
+An **app** (P2.04, J-03) is one iOS or Android app of a project, entered by bundle ID/package name or picked
+through a connection; picking it through a connection also binds that connection's ``store_app`` part to
+the project. A store key belongs to one project only.
+
 Connection rows hold no secret: the credential lives in the vault (U-08). ``snapshot`` returns every row
 in a fixed order, which is what the writer copies into the warehouse (``mia.warehouse.projects``).
 """
@@ -23,11 +27,11 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Final
 
-from sqlalchemy import ColumnElement, Engine, Table, and_, delete, insert, select
+from sqlalchemy import ColumnElement, Engine, Table, and_, delete, insert, or_, select, update
 from sqlalchemy import Connection as SAConnection
 from sqlalchemy.exc import IntegrityError
 
-from mia.state.schema import connections, project_bindings, projects
+from mia.state.schema import apps, connections, project_bindings, projects
 
 LEVELS: Final = ("account", "project")
 SELECTOR_TYPES: Final = (
@@ -41,15 +45,30 @@ SELECTOR_TYPES: Final = (
     "mmp_app",
     "repo",
 )
+ASSIGNABLE: Final = ("campaign", "store_app", "ad_unit")
+"""The parts the Unassigned page assigns to a project with one click (P2.07)."""
 METHODS: Final = ("auto", "manual")
+PLATFORMS: Final = ("ios", "android")
 
 _ID: Final = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 _SOURCE: Final = re.compile(r"[a-z][a-z0-9_]*")
 _CURRENCY: Final = re.compile(r"[A-Z]{3}")
+_BUNDLE_ID: Final = re.compile(r"[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+")
+_PACKAGE_NAME: Final = re.compile(r"[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+")
+_ADAM_ID: Final = re.compile(r"[1-9][0-9]{0,19}")
+_KEY_MAX: Final = 255
 
 
 class ProjectModelError(ValueError):
-    """A project, connection or binding that would break the project model."""
+    """A project, connection, app or binding that would break the project model."""
+
+
+class ProjectConflictError(ProjectModelError):
+    """The row already exists or its key is taken (by this or another project)."""
+
+
+class ProjectNotFoundError(ProjectModelError):
+    """The project, connection or app does not exist."""
 
 
 @dataclass(frozen=True)
@@ -85,10 +104,28 @@ class Binding:
 
 
 @dataclass(frozen=True)
+class App:
+    app_id: str
+    project_id: str
+    name: str
+    platform: str
+    bundle_id: str | None
+    package_name: str | None
+    apple_adam_id: str | None
+    connection_id: str | None
+    """The connection the app was picked through; ``None`` when entered by bundle ID/package name."""
+    created_at: datetime
+
+
+@dataclass(frozen=True)
 class ProjectSnapshot:
     projects: tuple[Project, ...] = ()
     connections: tuple[Connection, ...] = ()
     bindings: tuple[Binding, ...] = ()
+    apps: tuple[App, ...] = ()
+
+    def project(self, project_id: str) -> Project | None:
+        return next((p for p in self.projects if p.project_id == project_id), None)
 
 
 def _iso(moment: datetime) -> str:
@@ -136,22 +173,140 @@ class ProjectStore:
         pid = (
             _identifier(project_id, "project_id") if project_id is not None else f"p-{uuid.uuid4().hex[:12]}"
         )
-        clean_aliases = sorted({_label(a, "an alias") for a in aliases})
-        if reporting_currency_hint is not None:
-            _check(
-                _CURRENCY.fullmatch(reporting_currency_hint) is not None,
-                "reporting_currency_hint must be an ISO 4217 code",
-            )
         values = {
             "project_id": pid,
             "name": _label(name, "the project name"),
-            "aliases": json.dumps(clean_aliases),
-            "description": description.strip() if description and description.strip() else None,
-            "reporting_currency_hint": reporting_currency_hint,
+            "aliases": _aliases(aliases),
+            "description": _description(description),
+            "reporting_currency_hint": _currency(reporting_currency_hint),
             "created_at": _iso(self._clock()),
         }
         self._insert(projects, values, f"project {pid} already exists")
         return pid
+
+    def update_project(
+        self,
+        project_id: str,
+        *,
+        name: str | None = None,
+        aliases: Iterable[str] | None = None,
+        description: str | None = None,
+        reporting_currency_hint: str | None = None,
+        clear: Iterable[str] = (),
+    ) -> None:
+        """Change the given fields; ``clear`` names optional fields (description, currency hint) to empty."""
+        cleared = set(clear)
+        _check(
+            cleared <= {"description", "reporting_currency_hint"},
+            "only description and reporting_currency_hint can be cleared",
+        )
+        values: dict[str, str | None] = {}
+        if name is not None:
+            values["name"] = _label(name, "the project name")
+        if aliases is not None:
+            values["aliases"] = _aliases(aliases)
+        if description is not None:
+            values["description"] = _description(description)
+        if reporting_currency_hint is not None:
+            values["reporting_currency_hint"] = _currency(reporting_currency_hint)
+        for field in cleared:
+            values[field] = None
+        with self._engine.begin() as conn:
+            self._require_project(conn, project_id)
+            if values:
+                conn.execute(update(projects).where(projects.c.project_id == project_id).values(values))
+
+    # --- apps ---------------------------------------------------------------------------------------------
+
+    def add_app(
+        self,
+        project_id: str,
+        *,
+        platform: str,
+        name: str,
+        bundle_id: str | None = None,
+        package_name: str | None = None,
+        apple_adam_id: str | None = None,
+        connection_id: str | None = None,
+        app_id: str | None = None,
+    ) -> str:
+        """Register one app of ``project_id``; through a connection it also binds the ``store_app`` part.
+
+        An iOS app has a bundle ID (and through a connection its numeric App Store ID, which is the
+        ``store_app`` the connection reports); an Android app has a package name. A store key already
+        registered for any project is refused (U-09).
+        """
+        _check(platform in PLATFORMS, f"platform must be one of {', '.join(PLATFORMS)}")
+        aid = _identifier(app_id, "app_id") if app_id is not None else f"a-{uuid.uuid4().hex[:12]}"
+        if platform == "ios":
+            _check(package_name is None, "an iOS app has a bundle ID, not a package name")
+            bundle_id = _store_key(bundle_id, _BUNDLE_ID, "the bundle ID")
+            if apple_adam_id is not None:
+                apple_adam_id = _store_key(apple_adam_id, _ADAM_ID, "the App Store ID")
+            if connection_id is not None:
+                _check(
+                    apple_adam_id is not None,
+                    "an iOS app picked through a connection needs its App Store ID",
+                )
+            store_ref = apple_adam_id
+        else:
+            _check(bundle_id is None and apple_adam_id is None, "an Android app has a package name only")
+            package_name = _store_key(package_name, _PACKAGE_NAME, "the package name")
+            store_ref = package_name
+        values = {
+            "app_id": aid,
+            "project_id": project_id,
+            "name": _label(name, "the app name"),
+            "platform": platform,
+            "bundle_id": bundle_id,
+            "package_name": package_name,
+            "apple_adam_id": apple_adam_id,
+            "connection_id": connection_id,
+            "created_at": _iso(self._clock()),
+        }
+        with self._engine.begin() as conn:
+            if connection_id is None:
+                self._require_project(conn, project_id)
+            else:
+                self._check_owner(conn, project_id, connection_id)
+            keys = [
+                column == value
+                for column, value in (
+                    (apps.c.app_id, aid),
+                    (apps.c.bundle_id, bundle_id),
+                    (apps.c.package_name, package_name),
+                    (apps.c.apple_adam_id, apple_adam_id),
+                )
+                if value is not None
+            ]
+            taken = conn.execute(select(apps.c.project_id).where(or_(*keys))).first()
+            if taken is not None:
+                where = "this project" if taken.project_id == project_id else "another project"
+                raise ProjectConflictError(f"this app is already registered for {where}")
+            conn.execute(insert(apps).values(values))
+            if connection_id is not None and store_ref is not None:
+                self._bind_store_app(conn, project_id, connection_id, store_ref)
+        return aid
+
+    def remove_app(self, project_id: str, app_id: str) -> None:
+        """Remove the app; the ``store_app`` binding it created through a connection goes with it."""
+        a = apps.c
+        with self._engine.begin() as conn:
+            row = conn.execute(select(apps).where(a.app_id == app_id, a.project_id == project_id)).first()
+            if row is None:
+                raise ProjectNotFoundError(f"app {app_id} does not exist in project {project_id}")
+            conn.execute(delete(apps).where(a.app_id == app_id))
+            ref = row.apple_adam_id if row.platform == "ios" else row.package_name
+            if row.connection_id is not None and ref is not None:
+                b = project_bindings.c
+                conn.execute(
+                    delete(project_bindings).where(
+                        b.project_id == project_id,
+                        b.connection_id == row.connection_id,
+                        b.selector_type == "store_app",
+                        b.selector_value == ref,
+                    )
+                )
 
     # --- connections --------------------------------------------------------------------------------------
 
@@ -188,6 +343,24 @@ class ProjectStore:
         )
         return connection_id
 
+    def connection_status(self, connection_id: str) -> str | None:
+        """The connection's recorded status (``auth_error`` holds its pulls, J-09); ``None`` if unknown."""
+        with self._engine.connect() as conn:
+            value = conn.execute(
+                select(connections.c.status).where(connections.c.connection_id == connection_id)
+            ).scalar_one_or_none()
+        return None if value is None else str(value)
+
+    def set_connection_status(self, connection_id: str, status: str) -> None:
+        """Record what the last connection test found (``active``, ``auth_error``...; J-02, J-09)."""
+        value = _label(status, "the connection status")
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                update(connections).where(connections.c.connection_id == connection_id).values(status=value)
+            )
+        if result.rowcount == 0:
+            raise ProjectNotFoundError(f"connection {connection_id} does not exist")
+
     # --- bindings -----------------------------------------------------------------------------------------
 
     def bind(
@@ -206,7 +379,7 @@ class ProjectStore:
             try:
                 conn.execute(insert(project_bindings).values(values))
             except IntegrityError as exc:
-                raise ProjectModelError(
+                raise ProjectConflictError(
                     f"{selector_type} {selector_value} of {connection_id} is already bound"
                     " (use assign_campaign to move a campaign)"
                 ) from exc
@@ -220,6 +393,42 @@ class ProjectStore:
             self._check_owner(conn, project_id, connection_id)
             conn.execute(
                 delete(project_bindings).where(self._campaign(connection_id, values["selector_value"]))
+            )
+            conn.execute(insert(project_bindings).values(values))
+
+    def assign_part(
+        self, project_id: str, connection_id: str, selector_type: str, selector_value: str
+    ) -> None:
+        """The Unassigned flow (P2.07): give one campaign, store app or ad unit to ``project_id`` only.
+
+        Every binding of the same part on a connection of the same source is replaced by one manual binding,
+        so a part bound to several projects (a conflict, which mixes into none) ends up in exactly one. A
+        store app registered as an app of another project stays there (U-09; remove the app first).
+        """
+        _check(selector_type in ASSIGNABLE, f"selector_type must be one of {', '.join(ASSIGNABLE)}")
+        values = self._binding(project_id, connection_id, selector_type, selector_value, "manual")
+        value = values["selector_value"]
+        b, c, a = project_bindings.c, connections.c, apps.c
+        with self._engine.begin() as conn:
+            self._check_owner(conn, project_id, connection_id)
+            if selector_type == "store_app":
+                owner = conn.execute(
+                    select(a.project_id).where(
+                        a.project_id != project_id, or_(a.apple_adam_id == value, a.package_name == value)
+                    )
+                ).first()
+                if owner is not None:
+                    raise ProjectConflictError(
+                        f"store app {value} is registered as an app of project {owner.project_id}"
+                    )
+            source = select(c.source).where(c.connection_id == connection_id).scalar_subquery()
+            same_source = select(c.connection_id).where(c.source == source)
+            conn.execute(
+                delete(project_bindings).where(
+                    b.selector_type == selector_type,
+                    b.selector_value == value,
+                    b.connection_id.in_(same_source),
+                )
             )
             conn.execute(insert(project_bindings).values(values))
 
@@ -254,6 +463,7 @@ class ProjectStore:
                 .join(connections, c.connection_id == b.connection_id)
                 .order_by(b.project_id, b.connection_id, b.selector_type, b.selector_value)
             ).all()
+            app_rows = conn.execute(select(apps).order_by(apps.c.project_id, apps.c.app_id)).all()
         return ProjectSnapshot(
             projects=tuple(
                 Project(
@@ -289,6 +499,20 @@ class ProjectStore:
                 )
                 for r in binding_rows
             ),
+            apps=tuple(
+                App(
+                    app_id=r.app_id,
+                    project_id=r.project_id,
+                    name=r.name,
+                    platform=r.platform,
+                    bundle_id=r.bundle_id,
+                    package_name=r.package_name,
+                    apple_adam_id=r.apple_adam_id,
+                    connection_id=r.connection_id,
+                    created_at=_when(r.created_at),
+                )
+                for r in app_rows
+            ),
         )
 
     # -------------------------------------------------------------------------------------------------------
@@ -322,15 +546,37 @@ class ProjectStore:
             select(c.level, c.owner_project_id).where(c.connection_id == connection_id)
         ).one_or_none()
         if row is None:
-            raise ProjectModelError(f"connection {connection_id} does not exist")
-        exists = conn.execute(
-            select(projects.c.project_id).where(projects.c.project_id == project_id)
-        ).first()
-        _check(exists is not None, f"project {project_id} does not exist")
+            raise ProjectNotFoundError(f"connection {connection_id} does not exist")
+        ProjectStore._require_project(conn, project_id)
         if row.level == "project":
             _check(
                 row.owner_project_id == project_id,
                 f"connection {connection_id} belongs to another project and cannot be bound to {project_id}",
+            )
+
+    @staticmethod
+    def _require_project(conn: SAConnection, project_id: str) -> None:
+        exists = conn.execute(
+            select(projects.c.project_id).where(projects.c.project_id == project_id)
+        ).first()
+        if exists is None:
+            raise ProjectNotFoundError(f"project {project_id} does not exist")
+
+    def _bind_store_app(self, conn: SAConnection, project_id: str, connection_id: str, ref: str) -> None:
+        b = project_bindings.c
+        present = conn.execute(
+            select(b.project_id).where(
+                b.project_id == project_id,
+                b.connection_id == connection_id,
+                b.selector_type == "store_app",
+                b.selector_value == ref,
+            )
+        ).first()
+        if present is None:
+            conn.execute(
+                insert(project_bindings).values(
+                    self._binding(project_id, connection_id, "store_app", ref, "manual")
+                )
             )
 
     def _insert(self, table: Table, values: Mapping[str, object], message: str) -> None:
@@ -338,4 +584,25 @@ class ProjectStore:
             with self._engine.begin() as conn:
                 conn.execute(insert(table).values(values))
         except IntegrityError as exc:
-            raise ProjectModelError(message) from exc
+            raise ProjectConflictError(message) from exc
+
+
+def _aliases(aliases: Iterable[str]) -> str:
+    return json.dumps(sorted({_label(a, "an alias") for a in aliases}))
+
+
+def _description(description: str | None) -> str | None:
+    return description.strip() if description and description.strip() else None
+
+
+def _currency(hint: str | None) -> str | None:
+    if hint is not None:
+        _check(_CURRENCY.fullmatch(hint) is not None, "reporting_currency_hint must be an ISO 4217 code")
+    return hint
+
+
+def _store_key(value: str | None, pattern: re.Pattern[str], what: str) -> str:
+    text = value.strip() if isinstance(value, str) else ""
+    _check(bool(text), f"{what} must not be empty")
+    _check(len(text) <= _KEY_MAX and pattern.fullmatch(text) is not None, f"{what} is not valid: {text[:80]}")
+    return text

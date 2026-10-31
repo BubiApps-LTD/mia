@@ -8,7 +8,12 @@ P1.07 and the project model of ``state.sqlite`` since P1.08) and ``dev record`` 
 that records a redacted connector fixture). ``demo`` (P1.13) writes the synthetic demo world into the lake and
 the project model, plus the seeded known-truths file; ``backup``, ``restore``,
 ``reset-password`` arrive with their tasks. ``compact`` (P1.15) merges the files of closed lake months into
-one file per month; ``--versions`` also drops never-visible versions. Output names key ids and paths only,
+one file per month; ``--versions`` also drops never-visible versions. ``mcp-token create|list|revoke``
+(P3.02) manages MCP bearer tokens like the panel MCP tab: ``create`` prints the token and the client
+snippets once, only the hash is stored. ``mcp-calls`` (P3.12) prints the recent MCP calls of the audit
+(``mcp_calls``) like the panel MCP tab, newest first. ``mcp-stdio`` (P3.13) is the stdio bridge to the MCP
+endpoint for stdio-only clients (token from ``MIA_MCP_TOKEN``, ``docker exec -i``), and ``mcp-bundle`` writes
+the ``.mcpb`` package for Claude Desktop. Output names key ids and paths only,
 never key
 material or a credential value.
 """
@@ -30,11 +35,18 @@ from mia.demo.identity import DEFAULT_SEED
 from mia.doctor import run_doctor
 from mia.lake import LakeWriteError
 from mia.lake.compaction import Compactor, StreamId, VersionRule, release_replaced, rule_from_spec
+from mia.mcp import bridge
+from mia.mcp.audit import RECENT_DEFAULT, RECENT_MAX, AuditLog
+from mia.mcp.mcpb import build_mcpb
+from mia.mcp.tokens import TokenError, TokenStore, client_snippets, endpoint_url
 from mia.state import MigrationError, SqliteRecordStore, data_dir, open_state, state_path
+from mia.state.generations import GenerationStore
 from mia.state.projects import ProjectModelError, ProjectStore
+from mia.state.settings import public_url
 from mia.vault import MasterKeyError, RecordStore, VaultError, master_key_path
 from mia.vault.rotate import rotate_key
 from mia.warehouse.catalog import CatalogError, catalog_dir, load_catalog
+from mia.warehouse.generations import publish_warehouse
 from mia.warehouse.graph import GraphError, load_models, models_dir
 from mia.warehouse.raw import WarehouseBusyError, lake_files_in_use, rebuild_warehouse
 
@@ -103,16 +115,18 @@ def _rebuild_warehouse(args: argparse.Namespace) -> int:
     try:
         engine = open_state(state_path(folder))
         try:
-            projects = ProjectStore(engine).snapshot()
+            result = rebuild_warehouse(
+                folder / "lake",
+                folder / WAREHOUSE_FILE,
+                load_models(models_dir()),
+                load_catalog(catalog_dir()),
+                ProjectStore(engine).snapshot(),
+            )
+            # The MCP server reads only published generations (T-01): publish the rebuilt warehouse so the
+            # next agent query answers from it (J-01: demo -> rebuild -> first MCP answer).
+            generation = publish_warehouse(result.path, folder, GenerationStore(engine))
         finally:
             engine.dispose()
-        result = rebuild_warehouse(
-            folder / "lake",
-            folder / WAREHOUSE_FILE,
-            load_models(models_dir()),
-            load_catalog(catalog_dir()),
-            projects,
-        )
     except (WarehouseBusyError, GraphError, CatalogError, MigrationError) as exc:
         print(f"mia rebuild-warehouse: {exc}", file=sys.stderr)
         return 1
@@ -122,6 +136,7 @@ def _rebuild_warehouse(args: argparse.Namespace) -> int:
     print(f"models built: {len(report.rebuilt)}")
     if report.waiting:
         print(f"models waiting for their first pull: {', '.join(report.waiting)}")
+    print(f"generation published: {generation.n} (the MCP server answers from it)")
     _release_replaced(folder)
     return 0
 
@@ -184,6 +199,63 @@ def _rotate_key(args: argparse.Namespace, store: RecordStore) -> int:
         )
         print("until the restart the service cannot open or save credentials")
     return 0
+
+
+def _mcp_token(args: argparse.Namespace) -> int:
+    engine = open_state(state_path(_folder(args)))
+    try:
+        store = TokenStore(engine)
+        if args.subcommand == "create":
+            issued = store.create(
+                args.name,
+                scopes=args.scope or ["read"],
+                projects=args.project or None,
+                tables=args.table or None,
+                user_level_tables=not args.no_user_level_tables,
+            )
+            info = issued.info
+            print(f"token id: {info.token_id} ({info.name})")
+            print(f"scopes: {', '.join(info.scopes)}")
+            print(f"projects: {', '.join(info.projects) if info.projects else 'all (portfolio included)'}")
+            print(f"tables: {', '.join(info.tables) if info.tables else 'all'}")
+            print(f"user-level tables: {'allowed' if info.user_level_tables else 'disabled'}")
+            print("token (shown once, only its hash is stored):")
+            print(issued.token)
+            for client, snippet in client_snippets(endpoint_url(public_url(engine)), issued.token).items():
+                print(f"\n[{client}]\n{snippet}")
+            return 0
+        if args.subcommand == "list":
+            for info in store.list():
+                state = "active" if info.active else f"revoked {info.revoked_at}"
+                where = ",".join(info.projects) if info.projects else "all"
+                tables = ",".join(info.tables) if info.tables else "all"
+                user_level = "user-level" if info.user_level_tables else "no-user-level"
+                print(
+                    f"{info.token_id}\t{info.name}\t{','.join(info.scopes)}\t{where}\t{tables}\t{user_level}"
+                    f"\t{info.created_at}\t{state}"
+                )
+            return 0
+        revoked = store.revoke(args.token_id)
+        print(f"token {args.token_id} {'revoked' if revoked else 'was already revoked'}")
+        return 0
+    finally:
+        engine.dispose()
+
+
+def _mcp_calls(args: argparse.Namespace) -> int:
+    engine = open_state(state_path(_folder(args)))
+    try:
+        for call in AuditLog(engine).recent(args.limit, token_id=args.token):
+            who = f"{call.token_id} ({call.token_name})" if call.token_name else (call.token_id or "-")
+            rows = "-" if call.row_count is None else str(call.row_count)
+            outcome = "ok" if call.error is None else f"error: {call.error}"
+            print(
+                f"{call.called_at}\t{who}\t{call.tool}\t{call.duration_ms} ms\t{rows} rows\t{outcome}"
+                f"\t{call.arguments}"
+            )
+        return 0
+    finally:
+        engine.dispose()
 
 
 def _dev_record(
@@ -272,6 +344,59 @@ def _parser() -> argparse.ArgumentParser:
         help="write the new key to this file instead of replacing the key file (needed when the key is a "
         "read-only Docker secret); install it as the secret afterwards",
     )
+    token = commands.add_parser("mcp-token", help="create, list or revoke MCP bearer tokens (S-03)")
+    token_commands = token.add_subparsers(dest="subcommand", required=True)
+    create = token_commands.add_parser(
+        "create", help="issue a token; it is printed once with client snippets"
+    )
+    create.add_argument("--name", required=True, help="label shown in the token list")
+    create.add_argument(
+        "--scope", action="append", choices=["read", "propose"], help="scope (repeatable, default: read)"
+    )
+    create.add_argument(
+        "--project",
+        action="append",
+        metavar="PROJECT_ID",
+        help="restrict the token to this project (repeatable; default: all projects incl. portfolio)",
+    )
+    create.add_argument(
+        "--table",
+        action="append",
+        metavar="SCHEMA.TABLE",
+        help="allow only this table (repeatable; default: every table) (S-10)",
+    )
+    create.add_argument(
+        "--no-user-level-tables",
+        action="store_true",
+        help="refuse the user-level tables (tables with personal-data columns, and raw pulls) (S-10)",
+    )
+    create.add_argument("--data-dir", help=data_help)
+    listing = token_commands.add_parser("list", help="list tokens (never the token or its hash)")
+    listing.add_argument("--data-dir", help=data_help)
+    revoke = token_commands.add_parser("revoke", help="revoke a token; the next request with it gets 401")
+    revoke.add_argument("token_id")
+    revoke.add_argument("--data-dir", help=data_help)
+    calls = commands.add_parser("mcp-calls", help="show the recent MCP calls of the audit, newest first")
+    calls.add_argument(
+        "--limit",
+        type=int,
+        default=RECENT_DEFAULT,
+        help=f"number of calls (default {RECENT_DEFAULT}, at most {RECENT_MAX})",
+    )
+    calls.add_argument("--token", metavar="TOKEN_ID", help="only the calls of this token")
+    calls.add_argument("--data-dir", help=data_help)
+    stdio = commands.add_parser(
+        "mcp-stdio",
+        help=f"stdio bridge to the MCP endpoint for stdio-only clients (token from ${bridge.ENV_TOKEN})",
+    )
+    stdio.add_argument(
+        "--url",
+        help=f"MCP endpoint (default: ${bridge.ENV_URL} or {bridge.DEFAULT_URL}); http only on loopback",
+    )
+    bundle = commands.add_parser(
+        "mcp-bundle", help="write the .mcpb package of the stdio bridge for Claude Desktop"
+    )
+    bundle.add_argument("--out", default="mia.mcpb", help="bundle file (default: mia.mcpb)")
     dev = commands.add_parser("dev", help="developer tools (not used in production)")
     dev_commands = dev.add_subparsers(dest="dev_command", required=True)
     rec = dev_commands.add_parser(
@@ -314,11 +439,28 @@ def main(
             return _rebuild_warehouse(args)
         if args.command == "compact":
             return _compact(args, connectors)
+        if args.command == "mcp-token":
+            return _mcp_token(args)
+        if args.command == "mcp-calls":
+            return _mcp_calls(args)
+        if args.command == "mcp-stdio":
+            return bridge.main(["--url", args.url] if args.url else [])
+        if args.command == "mcp-bundle":
+            print(f"bundle: {build_mcpb(Path(args.out))}")
+            return 0
         if args.command in NOT_BUILT:
             return _not_built(args.command)
         if args.command == "rotate-key":
             return _rotate_key(args, store if store is not None else _open_record_store(args.data_dir))
-    except (MasterKeyError, VaultError, MigrationError, ProjectModelError, LakeWriteError, OSError) as exc:
+    except (
+        MasterKeyError,
+        VaultError,
+        MigrationError,
+        ProjectModelError,
+        LakeWriteError,
+        TokenError,
+        OSError,
+    ) as exc:
         detail = exc.strerror if isinstance(exc, OSError) and exc.strerror else str(exc)
         print(f"mia {args.command}: {detail}", file=sys.stderr)
         return 1

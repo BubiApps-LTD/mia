@@ -1,0 +1,79 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+
+"""Panel REST API (P2.01): every panel endpoint lives under ``/api``; the SPA calls it through the TypeScript
+client generated from this API's OpenAPI document (``panel/openapi.json`` -> ``src/api/schema.d.ts``).
+
+Only ``auth.PUBLIC_ROUTES`` answer without a session; every other route depends on ``auth.require_session``
+(P2.02, S-06)."""
+
+from fastapi import APIRouter, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict
+
+from mia import __version__
+from mia.panel_api import (
+    auth,
+    connections,
+    data,
+    projects,
+    settings,
+    setup,
+    sources,
+    unassigned,
+    user_oauth,
+)
+
+__all__ = ["API_PREFIX", "SystemInfo", "router", "validation_error"]
+
+API_PREFIX = "/api"
+
+router = APIRouter(prefix=API_PREFIX, tags=["panel"])
+
+
+class SystemInfo(BaseModel):
+    """What the panel shows before anything is configured: the product and its version."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+    version: str
+
+
+@router.get("/system", operation_id="getSystemInfo")
+async def system_info() -> SystemInfo:
+    """The product name and the running version (no secret, no project data)."""
+    return SystemInfo(name="MIA", version=__version__)
+
+
+# P2.02 (S-06): login, setup and session management; every later router depends on auth.require_session.
+router.include_router(auth.router)
+router.include_router(auth.session_router)
+# P2.03: the setup wizard (steps 3-9; steps 1-2 are the auth routes above).
+router.include_router(setup.router)
+# P2.04: the Projects page (projects, apps, source bindings).
+router.include_router(projects.router)
+# P2.05: the Connections page (credentials replace-only, streams, backfill progress, errors).
+router.include_router(connections.router)
+# P2.06: source cards (guide, generated credential form, test, discovery).
+router.include_router(sources.router)
+# P4.08: sign in with the user's own OAuth client (oauth2_user sources: PKCE, refresh token).
+router.include_router(user_oauth.router)
+# P2.07: the Unassigned page (campaigns, store apps and ad units of no project, one-click assignment).
+router.include_router(unassigned.router)
+# P2.08: the Data page (catalog, column dictionary, preview, freshness, meta.gaps, SQL console).
+router.include_router(data.router)
+# P2.09: the Settings page (public URL, backups, retention, security, update check, logs, about).
+router.include_router(settings.router)
+
+
+async def validation_error(request: Request, exc: Exception) -> JSONResponse:
+    """A 422 that names the location and the problem but never echoes the input (U-08, S-01).
+
+    FastAPI's default answer repeats the rejected value; a password or a credential sent in a wrong shape
+    would come straight back. Registered on the app for every route.
+    """
+    errors = exc.errors() if isinstance(exc, RequestValidationError) else []
+    detail = [{k: v for k, v in e.items() if k in ("type", "loc", "msg")} for e in errors]
+    return JSONResponse({"detail": jsonable_encoder(detail)}, status_code=422)

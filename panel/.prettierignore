@@ -3,3 +3,6 @@ node_modules
 pnpm-lock.yaml
 playwright-report
 test-results
+# Generated: the backend writes openapi.json, openapi-typescript writes schema.d.ts.
+openapi.json
+src/api/schema.d.ts

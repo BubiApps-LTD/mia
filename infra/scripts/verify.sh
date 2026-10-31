@@ -39,6 +39,7 @@ panel_steps() {
   run "panel lint" bash -c "cd panel && $PNPM -s lint"
   run "panel typecheck" bash -c "cd panel && $PNPM -s typecheck"
   run "panel test" bash -c "cd panel && $PNPM -s test"
+  run "panel budget" bash -c "cd panel && $PNPM -s budget"
 }
 
 case "$mode" in
@@ -77,8 +78,14 @@ case "$mode" in
       echo "$changed" | grep -qE "^backend/(mia/actions/|mia/connectors/[^/]+/writes\.py|$R|tests/gates/test_writes_recovery)" \
         && run "writes:recovery" $G writes:recovery
       echo "$changed" | grep -qE "^backend/(mia/mcp/|$R|tests/gates/test_mcp_budget)" && run "mcp:budget" $G mcp:budget
+      echo "$changed" | grep -qE "^backend/(mia/(mcp|app|state/projects)|tests/gates/test_mcp_conformance)" \
+        && run "mcp:conformance" $G mcp:conformance
       echo "$changed" | grep -qE "^backend/(mia/(mcp|actions)/|$R|tests/gates/test_isolation)" \
         && run "isolation:test" $G isolation:test
+      echo "$changed" | grep -qE "^backend/(mia/(panel_api/|app|state/schema)|tests/gates/test_panel_security)" \
+        && run "panel:security" $G panel:security
+      echo "$changed" | grep -qE "^backend/(mia/(mcp|warehouse|lake|demo)/|mia/app|tests/perf/)" \
+        && run "perf:bench" $G perf:bench
       echo "$changed" | grep -qE "^backend/(mia/connectors/|$R|tests/gates/test_connector_contract)" \
         && run "connector:contract" $G connector:contract
       echo "$changed" | grep -qE "^(warehouse/|backend/(mia/warehouse/|$R|tests/gates/test_warehouse_rebuild))" \
@@ -123,8 +130,8 @@ case "$mode" in
       run "secrets:test" $G secrets:test
       run "egress:test" $G egress:test
       run "ssrf:test" $G ssrf:test
-      for g in replacement:test erasure:test writes:recovery mcp:budget isolation:test connector:contract \
-        warehouse:rebuild migrations:test; do run "$g" $G "$g"; done
+      for g in replacement:test erasure:test writes:recovery mcp:budget mcp:conformance isolation:test connector:contract \
+        warehouse:rebuild migrations:test panel:security; do run "$g" $G "$g"; done
       run "pytest" bash -c "cd backend && uv run pytest -q"
     else skip "backend (not present yet)"; fi
     if [ -f panel/package.json ]; then panel_steps

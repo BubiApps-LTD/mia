@@ -14,6 +14,7 @@ pitfalls:
   - Spend is in the account currency; accounts use different currencies and MIA converts nothing.
   - installs_reported is the network's attribution claim; networks claim overlapping installs, so claims of different networks or campaigns do not add up to store installs.
   - Apple Ads leaves installs_reported NULL below its privacy threshold.
+  - "meta_ads installs_reported is Meta's mobile_app_install count under the ad account's attribution setting; Meta's \"unknown\" country is a NULL country."
   - A restatement replaces the whole account day; rows that disappeared from the source are not here.
 restatement_window: 28 days
 columns:

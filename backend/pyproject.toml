@@ -6,14 +6,17 @@ license = "AGPL-3.0-only"
 requires-python = ">=3.13,<3.14"
 dependencies = [
     "alembic>=1.14",
+    "argon2-cffi>=23.1",
     "cryptography>=46",
     "duckdb==2.0.0",
     "fastapi>=0.115",
     "httpx>=0.28",
     "mcp==2.3.0",
     "pyarrow>=22",
+    "pytz>=2025.2",
     "pyyaml>=6.0",
     "sqlalchemy>=2.0",
+    "sqlglot==30.27.0",
     "uvicorn[standard]>=0.32",
 ]
 

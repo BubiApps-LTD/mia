@@ -1,0 +1,170 @@
+[
+ {
+  "source_date": "2026-01-02",
+  "source_tz": "Europe/Berlin",
+  "base": "EUR",
+  "quote": "GBP",
+  "rate": "0.871300000"
+ },
+ {
+  "source_date": "2026-01-02",
+  "source_tz": "Europe/Berlin",
+  "base": "EUR",
+  "quote": "JPY",
+  "rate": "183.420000000"
+ },
+ {
+  "source_date": "2026-01-02",
+  "source_tz": "Europe/Berlin",
+  "base": "EUR",
+  "quote": "TRY",
+  "rate": "50.298100000"
+ },
+ {
+  "source_date": "2026-01-02",
+  "source_tz": "Europe/Berlin",
+  "base": "EUR",
+  "quote": "USD",
+  "rate": "1.174500000"
+ },
+ {
+  "source_date": "2026-01-05",
+  "source_tz": "Europe/Berlin",
+  "base": "EUR",
+  "quote": "GBP",
+  "rate": "0.869800000"
+ },
+ {
+  "source_date": "2026-01-05",
+  "source_tz": "Europe/Berlin",
+  "base": "EUR",
+  "quote": "JPY",
+  "rate": "183.850000000"
+ },
+ {
+  "source_date": "2026-01-05",
+  "source_tz": "Europe/Berlin",
+  "base": "EUR",
+  "quote": "TRY",
+  "rate": "50.351700000"
+ },
+ {
+  "source_date": "2026-01-05",
+  "source_tz": "Europe/Berlin",
+  "base": "EUR",
+  "quote": "USD",
+  "rate": "1.171200000"
+ },
+ {
+  "source_date": "2026-01-06",
+  "source_tz": "Europe/Berlin",
+  "base": "EUR",
+  "quote": "GBP",
+  "rate": "0.870200000"
+ },
+ {
+  "source_date": "2026-01-06",
+  "source_tz": "Europe/Berlin",
+  "base": "EUR",
+  "quote": "JPY",
+  "rate": "184.110000000"
+ },
+ {
+  "source_date": "2026-01-06",
+  "source_tz": "Europe/Berlin",
+  "base": "EUR",
+  "quote": "TRY",
+  "rate": "50.409200000"
+ },
+ {
+  "source_date": "2026-01-06",
+  "source_tz": "Europe/Berlin",
+  "base": "EUR",
+  "quote": "USD",
+  "rate": "1.173000000"
+ },
+ {
+  "source_date": "2026-01-07",
+  "source_tz": "Europe/Berlin",
+  "base": "EUR",
+  "quote": "GBP",
+  "rate": "0.868700000"
+ },
+ {
+  "source_date": "2026-01-07",
+  "source_tz": "Europe/Berlin",
+  "base": "EUR",
+  "quote": "JPY",
+  "rate": "183.670000000"
+ },
+ {
+  "source_date": "2026-01-07",
+  "source_tz": "Europe/Berlin",
+  "base": "EUR",
+  "quote": "TRY",
+  "rate": "50.387400000"
+ },
+ {
+  "source_date": "2026-01-07",
+  "source_tz": "Europe/Berlin",
+  "base": "EUR",
+  "quote": "USD",
+  "rate": "1.169800000"
+ },
+ {
+  "source_date": "2026-01-08",
+  "source_tz": "Europe/Berlin",
+  "base": "EUR",
+  "quote": "GBP",
+  "rate": "0.869100000"
+ },
+ {
+  "source_date": "2026-01-08",
+  "source_tz": "Europe/Berlin",
+  "base": "EUR",
+  "quote": "JPY",
+  "rate": "183.200000000"
+ },
+ {
+  "source_date": "2026-01-08",
+  "source_tz": "Europe/Berlin",
+  "base": "EUR",
+  "quote": "TRY",
+  "rate": "50.442100000"
+ },
+ {
+  "source_date": "2026-01-08",
+  "source_tz": "Europe/Berlin",
+  "base": "EUR",
+  "quote": "USD",
+  "rate": "1.170300000"
+ },
+ {
+  "source_date": "2026-01-09",
+  "source_tz": "Europe/Berlin",
+  "base": "EUR",
+  "quote": "GBP",
+  "rate": "0.867900000"
+ },
+ {
+  "source_date": "2026-01-09",
+  "source_tz": "Europe/Berlin",
+  "base": "EUR",
+  "quote": "JPY",
+  "rate": "182.940000000"
+ },
+ {
+  "source_date": "2026-01-09",
+  "source_tz": "Europe/Berlin",
+  "base": "EUR",
+  "quote": "TRY",
+  "rate": "50.506800000"
+ },
+ {
+  "source_date": "2026-01-09",
+  "source_tz": "Europe/Berlin",
+  "base": "EUR",
+  "quote": "USD",
+  "rate": "1.168700000"
+ }
+]

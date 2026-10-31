@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+table: core.customers
+description: >-
+  RevenueCat customers (app user ids) of every connected RevenueCat project as of the newest complete
+  nightly scan (C-01 REST path): when RevenueCat first and last saw them, and their last seen app version,
+  country and platform.
+grain: one row per provider customer
+keys: [provider, account_id, user_key]
+sources: [revenuecat/customers]
+join_recipes:
+  - "core.customers.user_key = core.subscriptions.user_key AND core.customers.account_id = core.subscriptions.account_id"
+  - "core.customers.user_key = core.revenue_events.user_key AND core.customers.account_id = core.revenue_events.account_id"
+  - "core.customers.user_key = link.attribution_claims.user_key AND core.customers.account_id = link.attribution_claims.account_id"
+pitfalls:
+  - The state is that of the last complete nightly scan; a customer created since then is not here yet.
+  - An anonymous RevenueCat id ($RCAnonymousID:...) and the identified id of the same person can both appear; aliases are not merged here.
+columns:
+  - {name: provider, description: "Connector id of the revenue provider: revenuecat."}
+  - {name: account_id, description: "The RevenueCat project id."}
+  - {name: user_key, pii_class: pseudonymous_id, source_field: customer.id, description: "The RevenueCat customer id (the app user id)."}
+  - {name: first_seen_at, source_field: customer.first_seen_at, description: "When RevenueCat first saw the customer (UTC)."}
+  - {name: last_seen_at, source_field: customer.last_seen_at, description: "When RevenueCat last saw the customer (UTC)."}
+  - {name: last_seen_app_version, source_field: customer.last_seen_app_version, description: "The app version the customer last used, as reported."}
+  - {name: last_seen_country, source_field: customer.last_seen_country, description: "ISO 3166 alpha-2 country the customer was last seen in, as reported."}
+  - {name: last_seen_platform, source_field: customer.last_seen_platform, description: "The platform the customer was last seen on, as reported (e.g. iOS, Android)."}
+  - {name: last_seen_platform_version, source_field: customer.last_seen_platform_version, description: "The operating system version the customer was last seen on."}
+  - {name: project_id, description: "The project from the RevenueCat project's rc_project binding."}
+  - {name: pulled_at, description: "When MIA pulled the scan the row comes from (UTC)."}
+  - {name: pull_id, description: "The pull the row comes from."}

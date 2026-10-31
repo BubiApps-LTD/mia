@@ -1,0 +1,221 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+
+"""What the Connections page (P2.05) keeps and reads per connection in ``state.sqlite``.
+
+- **Stream settings** (``connection_streams``): a stream of a connection can be switched off or pulled
+  less often than its connector declares. No row means the declaration applies. ``plans`` turns a
+  connector's stream declarations into the scheduler's ``StreamPlan`` list with these settings applied: a
+  switched-off stream gets no plan, an override replaces ``schedule.every``. An override is never shorter
+  than the declared interval, so the panel cannot spend more of a source's quota than the connector plans.
+- **Activity** (from the scheduler's ``jobs`` table, whose ``source_id`` is the connection ID: an
+  account-level connection is pulled once, blueprint §3.4): backfill progress per stream, the last
+  successful pull and the most recent failures. Job errors are already redacted when written (S-01).
+- **Credential record**: the vault record ID of a connection's credential. The value is only ever
+  replaced, never read back for display (U-08).
+"""
+
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass, replace
+from datetime import UTC, datetime, timedelta
+from typing import Final
+
+from sqlalchemy import Engine, case, func, select
+from sqlalchemy.dialects.sqlite import insert
+
+from mia.scheduler.model import JobKind, JobStatus, StreamPlan, from_text
+from mia.state.projects import ProjectModelError, ProjectNotFoundError
+from mia.state.schema import connection_streams, connections, jobs
+
+__all__ = [
+    "RECENT_ERRORS",
+    "BackfillProgress",
+    "ConnectionActivity",
+    "ConnectionStreamStore",
+    "JobFailure",
+    "StreamSetting",
+    "credential_record_id",
+]
+
+RECENT_ERRORS: Final = 10
+
+
+def credential_record_id(connection_id: str) -> str:
+    """The vault record that holds the connection's credential (U-08: replaced, never shown)."""
+    return f"connection.{connection_id}"
+
+
+@dataclass(frozen=True)
+class StreamSetting:
+    enabled: bool = True
+    every: timedelta | None = None
+    """Schedule override; ``None`` means the connector's declared interval."""
+
+
+@dataclass(frozen=True)
+class BackfillProgress:
+    """Backfill chunks of one stream: ``done`` of ``total`` finished, ``failed`` gave up."""
+
+    total: int = 0
+    done: int = 0
+    failed: int = 0
+    pending: int = 0  # queued or running
+
+
+@dataclass(frozen=True)
+class JobFailure:
+    stream: str
+    kind: str
+    window_start: str | None
+    window_end: str | None
+    failed_at: datetime | None
+    error: str
+
+
+@dataclass(frozen=True)
+class ConnectionActivity:
+    backfill: Mapping[str, BackfillProgress]
+    last_success: Mapping[str, datetime]
+    errors: tuple[JobFailure, ...]
+
+
+class ConnectionStreamStore:
+    def __init__(self, engine: Engine, *, clock: Callable[[], datetime] | None = None) -> None:
+        self._engine = engine
+        self._clock = clock or (lambda: datetime.now(UTC))
+
+    # --- settings -----------------------------------------------------------------------------------------
+
+    def settings(self, connection_id: str) -> dict[str, StreamSetting]:
+        s = connection_streams.c
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                select(s.stream, s.enabled, s.every_seconds)
+                .where(s.connection_id == connection_id)
+                .order_by(s.stream)
+            ).all()
+        return {
+            r.stream: StreamSetting(
+                enabled=bool(r.enabled),
+                every=timedelta(seconds=r.every_seconds) if r.every_seconds is not None else None,
+            )
+            for r in rows
+        }
+
+    def set_stream(
+        self,
+        connection_id: str,
+        stream: str,
+        *,
+        declared_every: timedelta,
+        enabled: bool | None = None,
+        every: timedelta | None = None,
+        reset_every: bool = False,
+    ) -> StreamSetting:
+        """Change the given fields of one stream; ``reset_every`` goes back to the declared interval."""
+        current = self.settings(connection_id).get(stream, StreamSetting())
+        changed = current
+        if enabled is not None:
+            changed = replace(changed, enabled=enabled)
+        if reset_every:
+            changed = replace(changed, every=None)
+        elif every is not None:
+            if every < declared_every:
+                raise ProjectModelError(
+                    f"the schedule cannot be shorter than the connector's interval ({_label(declared_every)})"
+                )
+            changed = replace(changed, every=None if every == declared_every else every)
+        values = {
+            "connection_id": connection_id,
+            "stream": stream,
+            "enabled": 1 if changed.enabled else 0,
+            "every_seconds": int(changed.every.total_seconds()) if changed.every is not None else None,
+            "updated_at": self._clock().astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        }
+        with self._engine.begin() as conn:
+            exists = conn.execute(
+                select(connections.c.connection_id).where(connections.c.connection_id == connection_id)
+            ).first()
+            if exists is None:
+                raise ProjectNotFoundError(f"connection {connection_id} does not exist")
+            conn.execute(
+                insert(connection_streams)
+                .values(values)
+                .on_conflict_do_update(
+                    index_elements=[connection_streams.c.connection_id, connection_streams.c.stream],
+                    set_={k: values[k] for k in ("enabled", "every_seconds", "updated_at")},
+                )
+            )
+        return changed
+
+    def plans(self, connection_id: str, declared: Iterable[StreamPlan]) -> list[StreamPlan]:
+        """The scheduler's plans of a connection: switched-off streams dropped, overrides applied."""
+        settings = self.settings(connection_id)
+        out: list[StreamPlan] = []
+        for plan in declared:
+            setting = settings.get(plan.stream, StreamSetting())
+            if not setting.enabled:
+                continue
+            out.append(replace(plan, every=setting.every) if setting.every is not None else plan)
+        return out
+
+    # --- activity -----------------------------------------------------------------------------------------
+
+    def activity(self, connection_id: str, *, recent_errors: int = RECENT_ERRORS) -> ConnectionActivity:
+        j = jobs.c
+        status = j.status
+        with self._engine.connect() as conn:
+            backfill_rows = conn.execute(
+                select(
+                    j.stream,
+                    func.count(),
+                    func.sum(case((status == JobStatus.DONE.value, 1), else_=0)),
+                    func.sum(case((status == JobStatus.FAILED.value, 1), else_=0)),
+                )
+                .where(j.source_id == connection_id, j.kind == JobKind.BACKFILL.value)
+                .group_by(j.stream)
+                .order_by(j.stream)
+            ).all()
+            success_rows = conn.execute(
+                select(j.stream, func.max(j.finished_at))
+                .where(
+                    j.source_id == connection_id,
+                    status == JobStatus.DONE.value,
+                    j.finished_at.is_not(None),
+                )
+                .group_by(j.stream)
+            ).all()
+            error_rows = conn.execute(
+                select(j.stream, j.kind, j.window_start, j.window_end, j.finished_at, j.error)
+                .where(j.source_id == connection_id, status == JobStatus.FAILED.value, j.error.is_not(None))
+                .order_by(j.finished_at.desc(), j.job_id.desc())
+                .limit(recent_errors)
+            ).all()
+        backfill = {}
+        for stream, total, done, failed in backfill_rows:
+            total, done, failed = int(total), int(done or 0), int(failed or 0)
+            backfill[stream] = BackfillProgress(
+                total=total, done=done, failed=failed, pending=total - done - failed
+            )
+        return ConnectionActivity(
+            backfill=backfill,
+            last_success={stream: from_text(at) for stream, at in success_rows if at is not None},
+            errors=tuple(
+                JobFailure(
+                    stream=r.stream,
+                    kind=r.kind,
+                    window_start=r.window_start,
+                    window_end=r.window_end,
+                    failed_at=from_text(r.finished_at) if r.finished_at is not None else None,
+                    error=r.error,
+                )
+                for r in error_rows
+            ),
+        )
+
+
+def _label(every: timedelta) -> str:
+    seconds = int(every.total_seconds())
+    for unit, size in (("d", 86400), ("h", 3600), ("m", 60)):
+        if seconds % size == 0:
+            return f"{seconds // size}{unit}"
+    return f"{seconds}s"

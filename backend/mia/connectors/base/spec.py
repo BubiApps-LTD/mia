@@ -68,10 +68,22 @@ class ReplacementMode(StrEnum):
 
 
 @dataclass(frozen=True, slots=True)
+class GuideStep:
+    """One step of the source card's credential guide; ``url`` opens the official console page for it."""
+
+    text: str
+    url: str | None
+
+
+@dataclass(frozen=True, slots=True)
 class AuthSpec:
     type: AuthType
     credential_schema: Mapping[str, Any]  # JSON schema; the panel form is generated from it
     guides: tuple[str, ...]  # official setup guide URLs
+    steps: tuple[
+        GuideStep, ...
+    ] = ()  # the step-by-step guide to the official console (credential setup only)
+    notice: str | None = None  # a constraint the source card states up front (e.g. R-03 for TikTok)
 
 
 @dataclass(frozen=True, slots=True)
@@ -229,8 +241,35 @@ class _Checker:
         return items
 
 
+def _credential_form(c: _Checker, schema: Mapping[str, Any]) -> None:
+    """The panel turns the schema into a form of text fields, so every property must be a string."""
+    properties = schema.get("properties", {})
+    if not isinstance(properties, Mapping):
+        c.fail("auth.credential_schema.properties", "must be a mapping")
+        return
+    for name, prop in properties.items():
+        path = f"auth.credential_schema.properties.{name}"
+        if not isinstance(prop, Mapping) or prop.get("type") != "string":
+            c.fail(path, "must be a mapping with type: string (the panel form has text fields only)")
+            continue
+        enum = prop.get("enum")
+        if enum is not None and (
+            not isinstance(enum, list) or not enum or not all(isinstance(v, str) and v for v in enum)
+        ):
+            c.fail(f"{path}.enum", "must be a non-empty list of strings")
+        pattern = prop.get("pattern")
+        if pattern is not None:
+            try:
+                re.compile(str(pattern))
+            except re.error:
+                c.fail(f"{path}.pattern", "is not a valid regular expression")
+    required = schema.get("required", [])
+    if not isinstance(required, list) or any(r not in properties for r in required):
+        c.fail("auth.credential_schema.required", "must list properties of the schema")
+
+
 def _auth(c: _Checker, raw: object) -> AuthSpec:
-    m = c.mapping(raw, "auth", {"type"}, {"credential_schema", "guides"}) or {}
+    m = c.mapping(raw, "auth", {"type"}, {"credential_schema", "guides", "steps", "notice"}) or {}
     kind = c.choice(m.get("type"), "auth.type", AuthType)
     schema = m.get("credential_schema", {})
     if not isinstance(schema, Mapping):
@@ -240,13 +279,38 @@ def _auth(c: _Checker, raw: object) -> AuthSpec:
         c.fail("auth.credential_schema", "must be a JSON schema with type: object")
     elif kind is AuthType.NONE and schema:
         c.fail("auth.credential_schema", "must be empty when auth.type is none")
+    else:
+        _credential_form(c, schema)
     guides = c.strings(m.get("guides"), "auth.guides")
     for i, guide in enumerate(guides):
         if not guide.startswith("https://"):
             c.fail(f"auth.guides[{i}]", "must be an https URL")
     if kind is not AuthType.NONE and not guides:
         c.fail("auth.guides", "must link at least one official setup guide")
-    return AuthSpec(type=kind, credential_schema=dict(schema), guides=guides)
+    steps_raw = m.get("steps", [])
+    steps: list[GuideStep] = []
+    if not isinstance(steps_raw, list):
+        c.fail("auth.steps", "must be a list")
+    else:
+        for i, item in enumerate(steps_raw):
+            step = c.mapping(item, f"auth.steps[{i}]", {"text"}, {"url"}) or {}
+            text = c.text(step.get("text"), f"auth.steps[{i}].text")
+            url = step.get("url")
+            if url is not None:
+                url = c.text(url, f"auth.steps[{i}].url")
+                if not url.startswith("https://"):
+                    c.fail(f"auth.steps[{i}].url", "must be an https URL")
+            steps.append(GuideStep(text=text, url=url))
+    notice = m.get("notice")
+    if notice is not None:
+        notice = c.text(notice, "auth.notice")
+    return AuthSpec(
+        type=kind,
+        credential_schema=dict(schema),
+        guides=guides,
+        steps=tuple(steps),
+        notice=notice,
+    )
 
 
 def _rate_limit(c: _Checker, raw: object) -> RateLimitSpec:

@@ -1,0 +1,37 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+table: core.conversion_actions
+description: >-
+  Conversion actions of the ad accounts and their settings as the network reports them (C-08 Google Ads
+  ConversionAction: category, counting, lookback windows, attribution model, value settings, primary for
+  goal), with the App campaigns that optimize for each action (selective optimization).
+grain: one row per ad platform account and conversion action, its newest snapshot
+keys: [platform, account_id, conversion_action_id]
+sources: [google_ads/conversion_actions, google_ads/campaigns]
+join_recipes:
+  - "core.ad_conversions_daily.platform = core.conversion_actions.platform AND core.ad_conversions_daily.account_id = core.conversion_actions.account_id AND core.ad_conversions_daily.action_type = core.conversion_actions.conversion_action_id"
+  - "list_contains(core.conversion_actions.optimized_by_campaign_ids, core.ad_campaigns.campaign_id) AND core.ad_campaigns.platform = core.conversion_actions.platform"
+pitfalls:
+  - Settings are the current ones; conversions of earlier days were counted under the settings of their time (older snapshots are in raw.google_ads__conversion_actions).
+  - An action used by campaigns of several projects, or by none, has no project_id and appears only in portfolio scope.
+columns:
+  - {name: platform, description: "Connector id of the ad network: google_ads."}
+  - {name: account_id, description: "The Google Ads customer ID (digits only)."}
+  - {name: conversion_action_id, source_field: conversion_action.id, description: "The conversion action id; action_type in core.ad_conversions_daily."}
+  - {name: name, source_field: conversion_action.name, description: "The action's name as the account owner set it (untrusted free text)."}
+  - {name: status, source_field: conversion_action.status, description: "ENABLED, REMOVED or HIDDEN."}
+  - {name: type, source_field: conversion_action.type, description: "Google's action type, e.g. GOOGLE_PLAY_DOWNLOAD or FIREBASE_ANDROID_CUSTOM."}
+  - {name: category, source_field: conversion_action.category, description: "Google's category, e.g. DOWNLOAD or PURCHASE."}
+  - {name: origin, source_field: conversion_action.origin, description: "Where the conversion happens, e.g. APP or WEBSITE."}
+  - {name: primary_for_goal, source_field: conversion_action.primary_for_goal, description: "Whether the action is primary for its goal (counted in the Conversions column and used for bidding)."}
+  - {name: counting_type, source_field: conversion_action.counting_type, description: "ONE_PER_CLICK or MANY_PER_CLICK."}
+  - {name: click_through_lookback_window_days, source_field: conversion_action.click_through_lookback_window_days, description: "Days after a click in which a conversion is attributed (up to 90)."}
+  - {name: view_through_lookback_window_days, source_field: conversion_action.view_through_lookback_window_days, description: "Days after a view in which a conversion is attributed."}
+  - {name: attribution_model, source_field: conversion_action.attribution_model_settings.attribution_model, description: "Google's attribution model, e.g. GOOGLE_SEARCH_ATTRIBUTION_DATA_DRIVEN."}
+  - {name: default_value, type: "DECIMAL(38,9)", source_field: conversion_action.value_settings.default_value, description: "Value used when a conversion carries none, in default_currency."}
+  - {name: default_currency, source_field: conversion_action.value_settings.default_currency_code, description: "ISO 4217 currency of default_value."}
+  - {name: always_use_default_value, source_field: conversion_action.value_settings.always_use_default_value, description: "Whether Google always uses default_value instead of the reported value."}
+  - {name: app_ref, source_field: conversion_action.app_id, description: "The app the action belongs to as Google reports it (App Store ID or package name)."}
+  - {name: optimized_by_campaign_ids, description: "Ids of the App campaigns whose selective optimization names this action, sorted; empty when none."}
+  - {name: project_id, description: "The project of the campaigns optimizing for the action when they all share one; NULL otherwise."}
+  - {name: pulled_at, description: When MIA pulled the snapshot (UTC).}
+  - {name: pull_id, description: The pull the snapshot came from.}

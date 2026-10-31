@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+table: core.apps
+description: >-
+  The app registry: each project's iOS and Android apps, as the user entered them in the panel (by bundle
+  ID or package name, or picked through a store connection). Copied from the panel on every warehouse run.
+grain: one row per app
+keys: [app_id]
+sources: [state/apps]
+join_recipes:
+  - "core.apps.project_id = core.projects.project_id"
+  - "core.project_bindings.selector_value = core.apps.apple_adam_id (iOS, selector_type store_app)"
+  - "core.project_bindings.selector_value = core.apps.package_name (Android, selector_type store_app)"
+pitfalls:
+  - A store key (bundle ID, package name, App Store ID) belongs to one project only.
+  - apple_adam_id is NULL for an iOS app entered by bundle ID alone; it is never derived by matching names.
+columns:
+  - {name: app_id, type: VARCHAR, description: "MIA's app id."}
+  - {name: project_id, type: VARCHAR, description: The project the app belongs to.}
+  - {name: name, type: VARCHAR, description: Display name the user gave the app.}
+  - {name: platform, type: VARCHAR, description: "ios or android."}
+  - {name: bundle_id, type: VARCHAR, description: "iOS bundle ID, e.g. com.example.notes; NULL for Android."}
+  - {name: package_name, type: VARCHAR, description: "Android package name, e.g. com.example.notes; NULL for iOS."}
+  - {name: apple_adam_id, type: VARCHAR, description: "Numeric App Store ID of an iOS app; NULL when not entered."}
+  - {name: created_at, type: TIMESTAMP WITH TIME ZONE, description: When the app was registered (UTC).}

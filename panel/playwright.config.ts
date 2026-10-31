@@ -2,22 +2,60 @@
 
 import { defineConfig, devices } from "@playwright/test";
 
-// E2E skeleton. Browsers are not installed by default; run `pnpm exec playwright install chromium`
-// once, then `pnpm e2e`. Not part of verify:task / verify:batch until the panel has real flows.
+// Browsers are not installed by default; run `pnpm exec playwright install chromium` once, then `pnpm e2e`.
+//
+// Projects:
+// - "shell": the static panel build under `vite preview` (no backend).
+// - "wizard" (P2.11): the setup wizard end to end in demo mode against the real backend. Locally
+//   scripts/e2e-server.sh starts it on a fresh data folder; verify:smoke sets MIA_E2E_BASE_URL to the
+//   smoke container and runs only this project (`--project wizard`), so no local server starts.
+const external = process.env["MIA_E2E_BASE_URL"];
+const SHELL_URL = "http://127.0.0.1:4173";
+const WIZARD_URL = external ?? "http://127.0.0.1:4174";
+
 export default defineConfig({
   testDir: "./e2e",
   fullyParallel: true,
   forbidOnly: !!process.env["CI"],
   retries: 0,
   reporter: "list",
-  use: {
-    baseURL: "http://127.0.0.1:4173",
-    trace: "retain-on-failure",
-  },
-  projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
-  webServer: {
-    command: "pnpm build && pnpm preview --port 4173 --strictPort",
-    url: "http://127.0.0.1:4173",
-    reuseExistingServer: false,
-  },
+  use: { trace: "retain-on-failure" },
+  projects: [
+    {
+      name: "shell",
+      testMatch: "shell.spec.ts",
+      use: { ...devices["Desktop Chrome"], baseURL: SHELL_URL },
+    },
+    {
+      name: "wizard",
+      testMatch: "wizard.spec.ts",
+      // The demo load builds the warehouse in the background: allow it minutes, not seconds.
+      timeout: 300_000,
+      // Full Chromium in new headless mode: axe's colour-contrast rule never returns in the headless shell.
+      use: {
+        ...devices["Desktop Chrome"],
+        channel: "chromium",
+        baseURL: WIZARD_URL,
+        acceptDownloads: true,
+      },
+    },
+  ],
+  webServer:
+    external === undefined
+      ? [
+          {
+            command: "pnpm build && pnpm preview --host 127.0.0.1 --port 4173 --strictPort",
+            url: SHELL_URL,
+            reuseExistingServer: false,
+          },
+          {
+            // Its own build folder, so the two servers never build into the same place at once.
+            command:
+              "pnpm exec vite build --outDir node_modules/.e2e/dist && bash scripts/e2e-server.sh 4174",
+            url: `${WIZARD_URL}/healthz`,
+            reuseExistingServer: false,
+            timeout: 180_000,
+          },
+        ]
+      : undefined,
 });

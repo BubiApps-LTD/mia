@@ -1,0 +1,86 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import createClient, { type Middleware } from "openapi-fetch";
+
+import type { components, paths } from "@/api/schema";
+
+/** The header the backend checks on every state-changing request of a session (S-06, P2.02). */
+export const CSRF_HEADER = "X-CSRF-Token";
+const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
+
+/** Adds the session's CSRF token (from `AuthStatus.csrf_token`) to every non-GET request. */
+export function csrfMiddleware(token: () => string | null): Middleware {
+  return {
+    onRequest({ request }) {
+      const value = token();
+      if (value !== null && !SAFE_METHODS.has(request.method.toUpperCase())) {
+        request.headers.set(CSRF_HEADER, value);
+      }
+      return request;
+    },
+  };
+}
+
+/**
+ * The panel API is served by the same origin as the SPA (ADR-0005); requests carry the `HttpOnly` session
+ * cookie, and state-changing requests the CSRF token returned by login, setup and `GET /api/auth/status`.
+ */
+export function createApiClient(
+  options: { baseUrl?: string; fetch?: typeof fetch; csrfToken?: () => string | null } = {},
+) {
+  const client = createClient<paths>({
+    baseUrl: options.baseUrl ?? "",
+    credentials: "same-origin",
+    ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
+  });
+  client.use(csrfMiddleware(options.csrfToken ?? (() => null)));
+  return client;
+}
+
+export type ApiClient = ReturnType<typeof createApiClient>;
+export type SystemInfo = components["schemas"]["SystemInfo"];
+export type AuthStatus = components["schemas"]["AuthStatus"];
+export type SetupState = components["schemas"]["SetupState"];
+export type AgentToken = components["schemas"]["AgentToken"];
+export type TotpEnrollmentInfo = components["schemas"]["TotpEnrollmentInfo"];
+export type ProjectInfo = components["schemas"]["ProjectInfo"];
+export type ProjectDetail = components["schemas"]["ProjectDetail"];
+export type AppInfo = components["schemas"]["AppInfo"];
+export type AppCreate = components["schemas"]["AppCreate"];
+export type BindingInfo = components["schemas"]["BindingInfo"];
+export type BindingCreate = components["schemas"]["BindingCreate"];
+export type ConnectionInfo = components["schemas"]["ConnectionInfo"];
+export type ConnectionSummary = components["schemas"]["ConnectionSummary"];
+export type ConnectionDetail = components["schemas"]["ConnectionDetail"];
+export type StreamInfo = components["schemas"]["StreamInfo"];
+export type CredentialField = components["schemas"]["CredentialField"];
+export type SourceCard = components["schemas"]["SourceCard"];
+export type CardError = components["schemas"]["CardError"];
+export type ConnectionTestResult = components["schemas"]["ConnectionTestResult"];
+export type DiscoveredPartInfo = components["schemas"]["DiscoveredPartInfo"];
+export type OAuthCompleteResult = components["schemas"]["OAuthCompleteResult"];
+export type UnassignedList = components["schemas"]["UnassignedList"];
+export type UnassignedItem = components["schemas"]["UnassignedItem"];
+export type DataCatalog = components["schemas"]["DataCatalog"];
+export type CatalogTable = components["schemas"]["CatalogTable"];
+export type TableDetail = components["schemas"]["TableDetail"];
+export type QueryRows = components["schemas"]["QueryRows"];
+export type DataFreshness = components["schemas"]["DataFreshness"];
+export type SettingsState = components["schemas"]["SettingsState"];
+export type LogList = components["schemas"]["LogList"];
+export type SessionInfo = components["schemas"]["SessionInfo"];
+
+let currentCsrfToken: string | null = null;
+
+/** Remember the CSRF token of the current session (call with `AuthStatus.csrf_token`). */
+export function setCsrfToken(token: string | null): void {
+  currentCsrfToken = token;
+}
+
+/** The CSRF token of the current session, or null before login. */
+export function getCsrfToken(): string | null {
+  return currentCsrfToken;
+}
+
+/** The one client the panel uses; tests build their own with a stubbed `fetch`. */
+export const api = createApiClient({ csrfToken: getCsrfToken });

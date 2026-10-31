@@ -1,0 +1,55 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- grain: one row per provider subscription
+-- keys: provider, account_id, subscription_id
+-- Current state of every RevenueCat subscription as of the newest complete scan (C-01 REST path, P4.03).
+-- total_revenue_usd_* is RevenueCat's own lifetime USD figure, kept as reported (vendor_computed, U-01).
+WITH latest AS (
+    -- the newest published scan of each RevenueCat project; an unchanged scan reads its rows from
+    -- data_pull_id (V-08), an empty one leaves the project without rows (V-02)
+    SELECT account_id, pull_id, data_pull_id, pulled_at
+    FROM raw.published_pulls
+    WHERE source = 'revenuecat' AND stream = 'subscriptions'
+    QUALIFY row_number() OVER (PARTITION BY account_id ORDER BY pulled_at DESC, pull_id DESC) = 1
+),
+rc_projects AS (
+    SELECT
+        source,
+        selector_value AS account_id,
+        CASE WHEN min(project_id) = max(project_id) THEN min(project_id) END AS project_id
+    FROM core.project_bindings
+    WHERE selector_type = 'rc_project'
+    GROUP BY source, selector_value
+)
+SELECT
+    'revenuecat' AS provider,
+    l.account_id AS account_id,
+    r.subscription_id AS subscription_id,
+    r.customer_id AS user_key,
+    r.original_customer_id AS original_user_key,
+    r.product_id AS product_id,
+    r.store AS store,
+    r.store_subscription_identifier AS store_subscription_id,
+    r.environment AS environment,
+    r.status AS status,
+    r.auto_renewal_status AS auto_renewal_status,
+    r.gives_access AS gives_access,
+    r.pending_payment AS pending_payment,
+    r.starts_at AS starts_at,
+    r.current_period_starts_at AS current_period_starts_at,
+    r.current_period_ends_at AS current_period_ends_at,
+    r.ends_at AS ends_at,
+    r.country AS country,
+    r.ownership AS ownership,
+    r.presented_offering_id AS presented_offering_id,
+    CAST(r.total_revenue_usd_gross AS DECIMAL(38, 9)) AS total_revenue_usd_gross,
+    CAST(r.total_revenue_usd_commission AS DECIMAL(38, 9)) AS total_revenue_usd_commission,
+    CAST(r.total_revenue_usd_tax AS DECIMAL(38, 9)) AS total_revenue_usd_tax,
+    CAST(r.total_revenue_usd_proceeds AS DECIMAL(38, 9)) AS total_revenue_usd_proceeds,
+    r.total_revenue_currency AS total_revenue_currency,
+
+    p.project_id AS project_id,
+    l.pulled_at AS pulled_at,
+    l.pull_id AS pull_id
+FROM latest AS l
+JOIN raw.revenuecat__subscriptions AS r ON r.account_id = l.account_id AND r.pull_id = l.data_pull_id
+LEFT JOIN rc_projects AS p ON p.source = 'revenuecat' AND p.account_id = l.account_id

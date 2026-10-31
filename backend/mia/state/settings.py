@@ -1,21 +1,30 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""Lake maintenance settings in the ``settings`` table of ``state.sqlite`` (P1.15).
+"""Settings in the ``settings`` table of ``state.sqlite`` (P1.15).
 
 - ``lake.compaction`` (bool, default ``true``): the daily lake maintenance merges the files of closed
   months into one file per month (V-08: compaction is on by default).
 - ``retention.deep_mode_months`` (int >= 1, default 25): deep mode Firebase events older than this many
   months are deleted, whole months only, and every deletion is logged (V-01 retention exception). The
   panel's retention setting (P2.09) writes this key.
+- ``server.public_url`` (``https://host[:port]``, default absent): the address remote agents use; the MCP
+  Host/Origin validation admits it (P3.01, S-09).
+- ``backup.keep`` (int 1-90, default 7): how many daily local backups ``<data dir>/backups`` keeps; written by
+  the panel's Settings page (P2.09), read by the backup job (P10.05).
+- ``updates.check`` (bool, default ``false``): the opt-in update check (P2.09); off by default, and with it
+  off MIA makes no request for it (U-05).
 
 Values are JSON text; an absent key means the default.
 """
 
 import json
+import re
+import secrets
 from datetime import UTC, datetime
 from typing import Any, Final
+from urllib.parse import urlsplit
 
-from sqlalchemy import Engine, select
+from sqlalchemy import Engine, delete, select
 from sqlalchemy.dialects.sqlite import insert
 
 from mia.state.schema import settings
@@ -53,6 +62,48 @@ def compaction_enabled(engine: Engine) -> bool:
     return DEFAULT_COMPACTION if value is None else bool(value)
 
 
+def set_compaction_enabled(engine: Engine, enabled: bool) -> None:
+    if not isinstance(enabled, bool):
+        raise SettingError(f"{COMPACTION_KEY} must be true or false, got {enabled!r}")
+    set_setting(engine, COMPACTION_KEY, enabled)
+
+
+BACKUP_KEEP_KEY: Final = "backup.keep"
+DEFAULT_BACKUP_KEEP: Final = 7
+MAX_BACKUP_KEEP: Final = 90
+
+
+def _keep(value: Any) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= MAX_BACKUP_KEEP:
+        raise SettingError(
+            f"{BACKUP_KEEP_KEY} must be a whole number from 1 to {MAX_BACKUP_KEEP}, got {value!r}"
+        )
+    return value
+
+
+def backup_keep(engine: Engine) -> int:
+    value = get_setting(engine, BACKUP_KEEP_KEY)
+    return DEFAULT_BACKUP_KEEP if value is None else _keep(value)
+
+
+def set_backup_keep(engine: Engine, keep: int) -> None:
+    set_setting(engine, BACKUP_KEEP_KEY, _keep(keep))
+
+
+UPDATE_CHECK_KEY: Final = "updates.check"
+
+
+def update_check_enabled(engine: Engine) -> bool:
+    """The opt-in update check; off unless the owner turned it on (U-05: no request by default)."""
+    return get_setting(engine, UPDATE_CHECK_KEY) is True
+
+
+def set_update_check_enabled(engine: Engine, enabled: bool) -> None:
+    if not isinstance(enabled, bool):
+        raise SettingError(f"{UPDATE_CHECK_KEY} must be true or false, got {enabled!r}")
+    set_setting(engine, UPDATE_CHECK_KEY, enabled)
+
+
 def _months(value: Any) -> int:
     if isinstance(value, bool) or not isinstance(value, int) or value < 1:
         raise SettingError(f"{DEEP_MODE_RETENTION_KEY} must be a whole number of months >= 1, got {value!r}")
@@ -66,3 +117,69 @@ def deep_mode_retention_months(engine: Engine) -> int:
 
 def set_deep_mode_retention_months(engine: Engine, months: int) -> None:
     set_setting(engine, DEEP_MODE_RETENTION_KEY, _months(months))
+
+
+# The public URL (panel Settings, docs/architecture/overview.md): the address a remote agent reaches MIA at.
+# The MCP Host/Origin validation admits its host next to the loopback hosts (P3.01). Remote access is HTTPS
+# only (S-09), so an http:// value is refused. Absent means local use only.
+PUBLIC_URL_KEY: Final = "server.public_url"
+
+
+def normalize_public_url(value: str) -> str:
+    """Return ``https://host[:port]`` for a valid public URL, else raise ``SettingError``.
+
+    Only the origin is kept: no user info, query, fragment or path other than ``/`` (MIA serves ``/mcp`` and
+    the panel at the root of its address). The host is lowercased; port 443 is dropped.
+    """
+    if not isinstance(value, str):
+        raise SettingError(f"{PUBLIC_URL_KEY} must be a string, got {type(value).__name__}")
+    try:
+        parts = urlsplit(value.strip())
+        port = parts.port
+    except ValueError as exc:
+        raise SettingError(f"{PUBLIC_URL_KEY} is not a valid URL: {exc}") from None
+    if parts.scheme.lower() != "https":
+        raise SettingError(f"{PUBLIC_URL_KEY} must use https:// (S-09: remote access is HTTPS only)")
+    host = parts.hostname
+    if not host:
+        raise SettingError(f"{PUBLIC_URL_KEY} has no host")
+    if parts.username is not None or parts.password is not None:
+        raise SettingError(f"{PUBLIC_URL_KEY} must not carry user info")
+    if parts.query or parts.fragment or parts.path not in ("", "/"):
+        raise SettingError(f"{PUBLIC_URL_KEY} must be an origin only (no path, query or fragment)")
+    name = f"[{host}]" if ":" in host else host
+    return f"https://{name}" if port in (None, 443) else f"https://{name}:{port}"
+
+
+def public_url(engine: Engine) -> str | None:
+    value = get_setting(engine, PUBLIC_URL_KEY)
+    return None if value is None else normalize_public_url(value)
+
+
+def set_public_url(engine: Engine, value: str | None) -> None:
+    """Store the normalized public URL, or clear it (``None``: local use only)."""
+    if value is None:
+        with engine.begin() as conn:
+            conn.execute(delete(settings).where(settings.c.key == PUBLIC_URL_KEY))
+        return
+    set_setting(engine, PUBLIC_URL_KEY, normalize_public_url(value))
+
+
+# The consistent-hash key of the MCP exposure policy (P3.09, S-10, docs/mcp/sandbox.md). Created once, on
+# first use, by whichever caller gets there first (insert-or-ignore, then read back).
+MCP_HASH_KEY: Final = "mcp.hash_key"
+_HASH_KEY_SHAPE: Final = re.compile(r"[0-9a-f]{64}")
+
+
+def mcp_hash_key(engine: Engine) -> str:
+    """The installation's MCP hash key; created the first time it is asked for."""
+    value = get_setting(engine, MCP_HASH_KEY)
+    if isinstance(value, str) and _HASH_KEY_SHAPE.fullmatch(value):
+        return value
+    if value is not None:
+        raise SettingError(f"{MCP_HASH_KEY} is malformed")
+    now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    stmt = insert(settings).values(key=MCP_HASH_KEY, value=json.dumps(secrets.token_hex(32)), updated_at=now)
+    with engine.begin() as conn:
+        conn.execute(stmt.on_conflict_do_nothing(index_elements=[settings.c.key]))
+    return mcp_hash_key(engine)
