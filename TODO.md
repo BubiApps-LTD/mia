@@ -15,7 +15,7 @@ NOT_STARTED · IN_PROGRESS (at least one task done) · BLOCKED (only manual task
 | P1 | DONE | Core platform | — |
 | P2 | IN_PROGRESS | Panel shell and setup wizard | P2.12 (review follow-ups P2.13–P2.16) |
 | P3 | IN_PROGRESS | MCP core | P3.17 (review follow-ups P3.17, P3.18; MV-03 open) |
-| P4 | NOT_STARTED | Connector wave 1 | P4.02 |
+| P4 | IN_PROGRESS | Connector wave 1 | P4.16 (review follow-up; P4.01, P4.14, P4.15 ⏸M04) |
 | P5 | NOT_STARTED | Connector wave 2 | P5.01 |
 | P6 | NOT_STARTED | Connector wave 3 | P6.01 |
 | P7 | NOT_STARTED | Link layer and automatic assignment | P7.01 |
@@ -162,6 +162,7 @@ Each connector task covers auth, `discover()`, `test_connection()`, streams, nor
 - [x] ⛓P4.02 **P4.13 — scn_expired_credential_recovery (J-09).** Auth error stops the stream, card turns red, `mia_overview`/`sync_status` report it, renewal re-pulls the missed window with no gap.
 - [ ] ⏸M04 **P4.14 — Real-account fixtures and live-check (K4).** Re-record wave-1 fixtures with `mia dev record`, run `mia dev live-check` per connector, fix differences.
 - [ ] ⏸M04 **P4.15 — Account spikes.** SP-02 (Meta), SP-06 (ASC), SP-09 (Google Ads), SP-10 (Apple Ads), SP-16 (product page experiments); each result → ADR or connector doc.
+- [ ] ⛓P4.13 **P4.16 — `sync_status` clears a stream's `last_error` and failed count once it recovers (J-09).** `sync_status` (`backend/mia/mcp/reader.py:947`) sets `last_error` on every failed job and never clears it on a later `done` job, and `failed` counts every failed job ever recorded; after an expired credential is renewed and the stream pulls again, `streams[].last_error` still shows `stopped: AuthError ...` and `mia_overview` still reports `failed_jobs > 0`, while the warning list says the stream is fine. Report only the current failure state (clear `last_error` and leave the stream out of the failed count once a later job is `done`, or label them as historical); extend `scn_expired_credential_recovery` to check both after renewal. Kritik yol. Kaynak: P4 faz review.
 
 ### Kabul kriterleri
 - Every wave-1 connector passes `connector:contract` and `scn_connect_source_fixture`.
