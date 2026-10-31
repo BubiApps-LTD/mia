@@ -2,7 +2,7 @@
 
 """The job queue, stream schedule and gap records in ``state.sqlite`` (ADR-0004: no external queue)."""
 
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
@@ -117,15 +117,20 @@ class JobQueue:
 
     # --- dispatch --------------------------------------------------------------------------------------
 
-    def ready(self, now: datetime, limit: int = 200) -> list[Job]:
-        """Queued jobs whose time has come, in dispatch order.
+    def ready(self, now: datetime, limit: int = 200, *, exclude_sources: Collection[str] = ()) -> list[Job]:
+        """Queued jobs whose time has come, in dispatch order, leaving out ``exclude_sources``.
 
         Priority first; within a priority the newest window first (backfill runs newest → oldest), then
-        the order of arrival.
+        the order of arrival. The dispatcher excludes sources whose bucket is closed, so a long queue of a
+        paused source cannot fill the page and hide other sources' jobs.
         """
         query = (
             select(jobs)
-            .where(jobs.c.status == JobStatus.QUEUED.value, jobs.c.not_before <= to_text(now))
+            .where(
+                jobs.c.status == JobStatus.QUEUED.value,
+                jobs.c.not_before <= to_text(now),
+                jobs.c.source_id.not_in(list(exclude_sources)),
+            )
             .order_by(
                 jobs.c.priority,
                 jobs.c.window_end.is_(None),

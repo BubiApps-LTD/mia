@@ -430,3 +430,32 @@ async def test_gap_scan_runs_once_a_day_inside_the_scheduler(queue: JobQueue) ->
 def test_stream_plan_rejects_the_internal_source() -> None:
     with pytest.raises(ValueError, match="reserved"):
         StreamPlan("mia", "x", every=timedelta(hours=1), max_window_days=1)
+
+
+async def test_a_blocked_source_does_not_hide_ready_jobs_of_other_sources(queue: JobQueue) -> None:
+    """More ready jobs of a paused source than one ``ready()`` page must not starve another source."""
+    ran: list[str] = []
+
+    async def handler(job: Job) -> None:
+        ran.append(job.source_id)
+        if job.source_id == "a":
+            raise RetryLater(timedelta(hours=1))  # pauses source a's bucket for an hour
+
+    for i in range(202):
+        day = date(2026, 10, 1) - timedelta(days=i)
+        queue.enqueue(JobKind.BACKFILL, "a", "s", priority=Priority.BACKFILL, now=T0, window=(day, day))
+    old = date(2020, 1, 1)
+    queue.enqueue(JobKind.BACKFILL, "b", "s", priority=Priority.BACKFILL, now=T0, window=(old, old))
+    sched = Scheduler(
+        queue,
+        {JobKind.BACKFILL: handler},
+        clock=Clock(),
+        buckets={"a": BucketPolicy(capacity=1000, refill_per_second=1000, max_concurrent=1)},
+        default_bucket=UNLIMITED,
+        max_concurrency=4,
+    )
+    await sched.run_once()
+    assert ran.count("a") == 1
+    assert ran.count("b") == 1
+    await sched.run_once()  # a stays paused, nothing else is ready
+    assert ran.count("a") == 1

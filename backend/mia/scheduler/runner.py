@@ -128,18 +128,31 @@ class Scheduler:
             self._recovered = True
         now = self._clock()
         started = 0
-        for job in self.queue.ready(now):
-            if len(self._tasks) >= self._max_concurrency:
+        closed: set[str] = set()  # sources whose bucket cannot start a job now
+        while len(self._tasks) < self._max_concurrency:
+            progressed = False
+            batch = self.queue.ready(now, exclude_sources=closed)
+            for job in batch:
+                if len(self._tasks) >= self._max_concurrency:
+                    break
+                if job.source_id in closed:
+                    continue
+                bucket = self._bucket(job.source_id, now)
+                if not bucket.can_start(now):
+                    closed.add(job.source_id)
+                    progressed = True  # the next page leaves this source out
+                    continue
+                if not self.queue.claim(job.job_id, now):
+                    continue
+                bucket.start(now)
+                job = dataclasses.replace(job, attempts=job.attempts + 1, status=JobStatus.RUNNING)
+                task = asyncio.get_running_loop().create_task(self._run(job, bucket))
+                self._tasks.add(task)
+                task.add_done_callback(self._tasks.discard)
+                started += 1
+                progressed = True
+            if not batch or not progressed:
                 break
-            bucket = self._bucket(job.source_id, now)
-            if not bucket.can_start(now) or not self.queue.claim(job.job_id, now):
-                continue
-            bucket.start(now)
-            job = dataclasses.replace(job, attempts=job.attempts + 1, status=JobStatus.RUNNING)
-            task = asyncio.get_running_loop().create_task(self._run(job, bucket))
-            self._tasks.add(task)
-            task.add_done_callback(self._tasks.discard)
-            started += 1
         return started
 
     async def _run(self, job: Job, bucket: SourceBucket) -> None:
