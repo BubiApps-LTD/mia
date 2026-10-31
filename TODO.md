@@ -13,7 +13,7 @@ NOT_STARTED · IN_PROGRESS (at least one task done) · BLOCKED (only manual task
 |---|---|---|---|
 | P0 | BLOCKED | Foundation, gates and desk spikes | P0.13 (⏸M03) |
 | P1 | DONE | Core platform | — |
-| P2 | NOT_STARTED | Panel shell and setup wizard | P2.01 |
+| P2 | IN_PROGRESS | Panel shell and setup wizard | P2.12 (review follow-ups P2.13–P2.16) |
 | P3 | IN_PROGRESS | MCP core | P3.17 (review follow-ups P3.17, P3.18; MV-03 open) |
 | P4 | NOT_STARTED | Connector wave 1 | P4.02 |
 | P5 | NOT_STARTED | Connector wave 2 | P5.01 |
@@ -70,7 +70,7 @@ infra/scripts/gate next --check-budget
 
 ## P2 — Panel shell and setup wizard
 
-- **Durum:** NOT_STARTED
+- **Durum:** IN_PROGRESS
 - **Bağımlılık:** P1
 - **Amaç:** A panel in which the user completes installation: auth, wizard, projects, connections, unassigned items, data explorer and settings ([panel](docs/panel/panel.md)).
 
@@ -87,6 +87,10 @@ infra/scripts/gate next --check-budget
 - [x] **P2.10 — Theme, accessibility, budget.** Light/dark theme tokens only, keyboard use, WCAG 2.2 AA; axe audit zero critical; < 300 KB JS gzip.
 - [x] ⛓P2.03 **P2.11 — Wizard E2E.** Playwright drives the wizard end to end in demo mode; added to `verify:smoke`.
 - [ ] ⛓P2.02,P3.02 **P2.12 — Panel MCP tab: tokens.** Authenticated panel endpoints and UI over `mia.mcp.tokens.TokenStore`: create (name, scopes, all/selected projects; token and client snippets shown once), list, revoke; the recent-calls view over `mia.mcp.audit.AuditLog.recent`; wizard step 8 uses the same flow (split from P3.02 and P3.12: the panel API and auth did not exist yet).
+- [ ] **P2.13 — Manual store-app binding respects one store key per project (U-09).** `ProjectStore.bind()` (`backend/mia/state/projects.py:388`) ignores the `apps` table, so `POST /api/projects/B/bindings` with `selector_type: store_app` for an App Store ID that project A registered is accepted; both bindings exist, Unassigned then reports the part as `conflict` and A loses its store data. Refuse (409) a store_app binding whose key belongs to another project's app, as `add_app()` and `assign_part()` already do; test the cross-project bind is refused and A keeps its scope. Kaynak: P2 faz review.
+- [ ] **P2.14 — SPA catch-all returns 404 for a path with a NUL byte.** `_inside()` (`backend/mia/panel_api/spa.py:55`) calls `Path.resolve()` on a path containing `\x00`, which raises `ValueError: embedded null byte`; `GET /%00` and `GET /a/%00b` return 500 and log a traceback on the unauthenticated shell. Treat an invalid path as outside the root (404); test both URLs give 404, not 500. Kaynak: P2 faz review.
+- [ ] **P2.15 — Login rate limit works behind the TLS reverse proxy (S-06, S-09).** The limiter (`backend/mia/panel_api/auth.py:109`) keys on `request.client.host`; behind the reverse proxy S-09 requires, every visitor shares the proxy or Docker gateway IP, so five wrong passwords from anyone lock the owner out for 15 minutes. Add an explicit trusted-proxy setting (uvicorn `--forwarded-allow-ips` or equivalent, off by default) and document it in [panel](docs/panel/panel.md) and deployment; test that with a trusted proxy two clients get separate buckets and an untrusted `X-Forwarded-For` is ignored. Kaynak: P2 faz review.
+- [ ] **P2.16 — Sign out of the current browser from the panel.** `panel/src/settings/settings-page.tsx:546` hides Sign out for the current session and nothing in `panel/src` calls `POST /api/auth/logout`, so the owner cannot end their own session on a shared machine (valid up to 12 h idle / 7 d). Add a Sign out control in the panel header that calls logout, clears the cache and goes to `/login`; test it with vitest and axe. Kaynak: P2 faz review.
 
 ### Kabul kriterleri
 - Playwright: the wizard completes end to end in demo mode.
