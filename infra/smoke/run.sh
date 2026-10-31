@@ -3,7 +3,8 @@
 # verify:smoke (K2, docs/development/verification.md): start the compose stack under a per-worktree project
 # name, wait for health, run the checks, and always remove the stack with `docker compose down -v`.
 # Steps so far: build + start (deploy/compose.yaml + infra/smoke/compose.smoke.yaml) → container health →
-# GET /healthz on the published loopback port → S-07 runtime check inside the container.
+# GET /healthz on the published loopback port → S-07 runtime check inside the container → `mia init` and
+# `mia doctor` through `docker exec` (P1.14).
 # Later phases add demo mode, the MCP read tools and the proposal → approve → execute → read-back flow.
 # Exit: 0 PASS · 1 FAIL · 3 NOT RUN (no docker daemon). No paid calls, no real accounts, nothing published.
 set -uo pipefail
@@ -66,5 +67,11 @@ ok "GET /healthz on $addr"
 
 out=$(dc exec -T mia python - <infra/smoke/runtime_check.py 2>&1) || fail "${out:-runtime check failed}"
 ok "$out (uid 10001, read-only /, writable /data and /tmp, secret mounted, no-new-privileges, no capabilities)"
+
+out=$(dc exec -T mia mia init 2>&1) || fail "docker exec mia mia init: ${out:-failed}"
+ok "docker exec mia mia init"
+out=$(dc exec -T mia mia doctor 2>&1) || { printf '%s\n' "$out" | sed 's/^/    /'; fail "docker exec mia mia doctor reported a failed check"; }
+printf '%s\n' "$out" | sed 's/^/    /'
+ok "docker exec mia mia doctor"
 
 echo "verify:smoke PASS"

@@ -1,0 +1,200 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+
+"""CLI skeleton (P1.14): ``mia init``, ``mia doctor``, ``mia demo`` and ``mia rebuild-warehouse``."""
+
+import json
+import stat
+from pathlib import Path
+
+import duckdb
+import pytest
+from sqlalchemy import insert
+
+from mia import cli
+from mia.datadir import LAYOUT, WAREHOUSE_FILE
+from mia.doctor import Status, check_clock, check_ports, run_doctor
+from mia.state import SqliteRecordStore, open_state, state_path
+from mia.state.schema import jobs
+from mia.vault import REDACTED, Redactor, Vault, load_master_key
+
+CANARY = "doctor-canary-" + "7f3a9c-value"  # split so the secret scanner sees no literal token
+
+
+def _init(folder: Path, key: Path) -> None:
+    assert cli.main(["init", "--data-dir", str(folder), "--key-file", str(key)]) == 0
+
+
+def test_init_creates_layout_key_and_state(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    folder, key = tmp_path / "data", tmp_path / "secrets" / "mia_master_key"
+    _init(folder, key)
+    out = capsys.readouterr().out
+    for name in LAYOUT:
+        path = folder / name
+        assert path.is_dir()
+        assert stat.S_IMODE(path.stat().st_mode) == 0o700
+    assert stat.S_IMODE(key.stat().st_mode) == 0o400
+    assert state_path(folder).is_file()
+    assert "back up the key file now" in out
+    key_id = load_master_key(key, create=False).key.key_id
+    assert key_id in out
+
+
+def test_init_is_idempotent(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    folder, key = tmp_path / "data", tmp_path / "mia_master_key"
+    _init(folder, key)
+    material = key.read_bytes()
+    capsys.readouterr()
+    _init(folder, key)
+    out = capsys.readouterr().out
+    assert key.read_bytes() == material
+    assert "already present" in out
+    assert "back up the key file now" not in out
+
+
+def test_init_uses_environment_defaults(data_dir: Path, master_key_file: Path) -> None:
+    assert cli.main(["init"]) == 0
+    assert all((data_dir / name).is_dir() for name in LAYOUT)
+
+
+def _report(capsys: pytest.CaptureFixture[str], *argv: str) -> tuple[int, dict[str, object]]:
+    code = cli.main(["doctor", "--json", *argv])
+    return code, json.loads(capsys.readouterr().out)
+
+
+def _checks(report: dict[str, object]) -> dict[str, dict[str, str]]:
+    return {c["name"]: c for c in report["checks"]}  # type: ignore[attr-defined]
+
+
+def test_doctor_on_fresh_install_passes(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    folder, key = tmp_path / "data", tmp_path / "mia_master_key"
+    _init(folder, key)
+    capsys.readouterr()
+    code, report = _report(capsys, "--data-dir", str(folder), "--key-file", str(key))
+    assert code == 0
+    assert report["result"] == "ok"
+    checks = _checks(report)
+    assert set(checks) == {
+        "disk",
+        "memory",
+        "clock sync",
+        "master key",
+        "state database",
+        "duckdb",
+        "sources",
+        "ports",
+    }
+    assert checks["master key"]["status"] == "ok"
+    assert checks["state database"]["status"] == "ok"
+    assert checks["duckdb"]["status"] == "info"  # not built yet
+    assert checks["sources"]["detail"] == "no source has run yet"
+
+
+def test_doctor_is_read_only_on_an_empty_folder(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    folder, key = tmp_path / "empty", tmp_path / "missing_key"
+    folder.mkdir()
+    code, report = _report(capsys, "--data-dir", str(folder), "--key-file", str(key))
+    assert code == 1
+    checks = _checks(report)
+    assert checks["master key"]["status"] == "fail"
+    assert checks["state database"]["status"] == "fail"
+    assert not key.exists()  # never generates a key
+    assert list(folder.iterdir()) == []  # never creates state.sqlite or folders
+
+
+def test_doctor_report_redacts_stored_credentials(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    folder, key = tmp_path / "data", tmp_path / "mia_master_key"
+    _init(folder, key)
+    engine = open_state(state_path(folder))
+    Vault(load_master_key(key).key, SqliteRecordStore(engine), redactor=Redactor()).put("conn/1", CANARY)
+    with engine.begin() as conn:  # a source id that leaks the credential, as an untrusted worst case
+        conn.execute(
+            insert(jobs).values(
+                kind="pull",
+                source_id=f"meta:{CANARY}",
+                stream="insights",
+                priority=1,
+                status="failed",
+                attempts=3,
+                not_before="2026-10-30T00:00:00Z",
+                dedupe_key="d1",
+                created_at="2026-10-30T00:00:00Z",
+            )
+        )
+    engine.dispose()
+    capsys.readouterr()
+    redactor = Redactor()  # a fresh process: the doctor must teach the redactor the stored values itself
+    report = run_doctor(folder, key, redactor=redactor, clock_probe=lambda: True)
+    for rendered in (report.text(), report.json()):
+        assert CANARY not in rendered
+    checks = {c.name: c for c in report.checks}
+    assert checks["master key"].status is Status.OK
+    assert "all 1 stored credentials open" in checks["master key"].detail
+    assert checks["sources"].status is Status.WARN
+    assert "failed 1" in checks["sources"].detail
+    assert REDACTED in checks["sources"].detail
+
+
+def test_doctor_fails_when_the_key_cannot_open_the_vault(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    folder, key = tmp_path / "data", tmp_path / "mia_master_key"
+    _init(folder, key)
+    engine = open_state(state_path(folder))
+    Vault(load_master_key(key).key, SqliteRecordStore(engine), redactor=Redactor()).put("conn/1", CANARY)
+    engine.dispose()
+    other = tmp_path / "other_key"
+    load_master_key(other)
+    capsys.readouterr()
+    code, report = _report(capsys, "--data-dir", str(folder), "--key-file", str(other))
+    assert code == 1
+    assert _checks(report)["master key"]["status"] == "fail"
+    assert "1 of 1 stored credentials cannot be opened" in _checks(report)["master key"]["detail"]
+
+
+def test_doctor_checks_an_existing_duckdb_read_only(tmp_path: Path) -> None:
+    folder, key = tmp_path / "data", tmp_path / "mia_master_key"
+    _init(folder, key)
+    with duckdb.connect(str(folder / WAREHOUSE_FILE)) as conn:
+        conn.execute("CREATE TABLE t (x INTEGER)")
+    report = run_doctor(folder, key, redactor=Redactor(), clock_probe=lambda: True)
+    duck = next(c for c in report.checks if c.name == "duckdb")
+    assert duck.status is Status.OK
+    assert "1 tables" in duck.detail
+    (folder / WAREHOUSE_FILE).write_bytes(b"not a duckdb file" * 100)
+    report = run_doctor(folder, key, redactor=Redactor(), clock_probe=lambda: True)
+    assert next(c for c in report.checks if c.name == "duckdb").status is Status.FAIL
+
+
+def test_clock_check_states() -> None:
+    assert check_clock(lambda: True).status is Status.OK
+    assert check_clock(lambda: False).status is Status.WARN
+    assert check_clock(lambda: None).status is Status.INFO
+
+
+def test_ports_check_reads_proc_net(tmp_path: Path) -> None:
+    net = tmp_path / "net"
+    net.mkdir()
+    header = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid\n"
+    # 0.0.0.0:8790 (0x2256) listening, 127.0.0.1:5432 (0x1538) listening, one established socket
+    (net / "tcp").write_text(
+        header
+        + "   0: 00000000:2256 00000000:0000 0A 00000000:00000000 00:00000000 00000000 10001\n"
+        + "   1: 0100007F:1538 00000000:0000 0A 00000000:00000000 00:00000000 00000000 10001\n"
+        + "   2: 0100007F:2256 0100007F:9C40 01 00000000:00000000 00:00000000 00000000 10001\n"
+    )
+    check = check_ports(tmp_path)
+    assert check.status is Status.OK
+    assert "8790 bound to 0.0.0.0" in check.detail
+    assert "other listening ports: 5432" in check.detail
+    assert check_ports(tmp_path / "missing").status is Status.INFO
+
+
+@pytest.mark.parametrize(("command", "task"), [("demo", "P1.13"), ("rebuild-warehouse", "P1.06")])
+def test_pending_commands_refuse_clearly(command: str, task: str, capsys: pytest.CaptureFixture[str]) -> None:
+    assert cli.main([command]) == cli.EXIT_NOT_BUILT
+    assert task in capsys.readouterr().err
+
+
+def test_console_script_is_declared() -> None:
+    pyproject = (Path(__file__).parents[2] / "pyproject.toml").read_text()
+    assert 'mia = "mia.cli:main"' in pyproject

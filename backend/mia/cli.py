@@ -2,10 +2,11 @@
 
 """The ``mia`` command line, run inside the container: ``docker exec mia mia <command>``.
 
-Commands so far: ``rotate-key`` (P1.02) and ``dev record`` (P1.12, a developer tool that records a
-redacted connector fixture). ``init``, ``backup``, ``restore``, ``doctor``, ``demo`` and
-``rebuild-warehouse`` arrive with their tasks. Output names key ids and paths only, never key material
-or a credential value.
+Commands: ``init`` and ``doctor`` (P1.14), ``rotate-key`` (P1.02) and ``dev record`` (P1.12, a developer
+tool that records a redacted connector fixture). ``demo`` and ``rebuild-warehouse`` are registered by the
+CLI skeleton (P1.14) and refuse with exit code 3 until the demo generator (P1.13) and the warehouse builder
+(P1.06) are in the build; ``backup``, ``restore``, ``reset-password`` and ``compact`` arrive with their
+tasks. Output names key ids and paths only, never key material or a credential value.
 """
 
 import argparse
@@ -19,7 +20,9 @@ from pathlib import Path
 from mia.connectors.base import ConnectorError, Transport
 from mia.connectors.base.recorder import RecordingRefused, record
 from mia.connectors.registry import CONNECTORS, ConnectorFactory, connector_by_id
-from mia.state import MigrationError, SqliteRecordStore, open_state, state_path
+from mia.datadir import init_data_dir
+from mia.doctor import run_doctor
+from mia.state import MigrationError, SqliteRecordStore, data_dir, open_state, state_path
 from mia.vault import MasterKeyError, RecordStore, VaultError, master_key_path
 from mia.vault.rotate import rotate_key
 
@@ -27,6 +30,45 @@ from mia.vault.rotate import rotate_key
 def _open_record_store(data_dir: str | None) -> RecordStore:
     """The vault records in ``<data dir>/state.sqlite`` (upgraded to the head revision first)."""
     return SqliteRecordStore(open_state(state_path(Path(data_dir) if data_dir else None)))
+
+
+# Commands of the skeleton whose engine is not in this build yet: command -> the task that delivers it.
+NOT_BUILT: dict[str, str] = {"demo": "P1.13 demo generator", "rebuild-warehouse": "P1.06 warehouse builder"}
+EXIT_NOT_BUILT = 3
+
+
+def _folder(args: argparse.Namespace) -> Path:
+    return Path(args.data_dir) if args.data_dir else data_dir()
+
+
+def _key_path(args: argparse.Namespace) -> Path:
+    return Path(args.key_file) if args.key_file else master_key_path()
+
+
+def _init(args: argparse.Namespace) -> int:
+    result = init_data_dir(_folder(args), _key_path(args))
+    print(f"data folder: {result.data_dir}")
+    print(f"folders created: {', '.join(result.created) if result.created else 'none (already present)'}")
+    master = result.master_key
+    where = master.path if master.path is not None else "MIA_MASTER_KEY environment variable"
+    print(f"master key: {master.key.key_id} ({master.source.value}, {where})")
+    if master.generated:
+        print("a new master key was generated: back up the key file now, it is needed to open any backup")
+    print(f"state.sqlite: revision {result.state_revision}")
+    return 0
+
+
+def _doctor(args: argparse.Namespace) -> int:
+    report = run_doctor(_folder(args), _key_path(args))
+    print(report.json() if args.json else report.text())
+    return 1 if report.failed else 0
+
+
+def _not_built(command: str) -> int:
+    print(
+        f"mia {command}: not available in this build yet (arrives with {NOT_BUILT[command]})", file=sys.stderr
+    )
+    return EXIT_NOT_BUILT
 
 
 def _rotate_key(args: argparse.Namespace, store: RecordStore) -> int:
@@ -80,6 +122,25 @@ def _dev_record(
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="mia", description="MIA maintenance commands.")
     commands = parser.add_subparsers(dest="command", required=True)
+    data_help = "data folder (default: $MIA_DATA_DIR or /data)"
+    key_help = "master key file (default: $MIA_MASTER_KEY_PATH or /run/secrets/mia_master_key)"
+    init = commands.add_parser(
+        "init", help="create the data folder layout, the master key and state.sqlite (idempotent)"
+    )
+    init.add_argument("--data-dir", help=data_help)
+    init.add_argument("--key-file", help=key_help)
+    doctor = commands.add_parser(
+        "doctor", help="check the installation and print a shareable report with secrets redacted"
+    )
+    doctor.add_argument("--data-dir", help=data_help)
+    doctor.add_argument("--key-file", help=key_help)
+    doctor.add_argument("--json", action="store_true", help="print the report as JSON")
+    demo = commands.add_parser("demo", help="write the synthetic demo data set into the lake")
+    demo.add_argument("--data-dir", help=data_help)
+    rebuild = commands.add_parser(
+        "rebuild-warehouse", help="rebuild mia.duckdb from the raw lake (after a restore or corruption)"
+    )
+    rebuild.add_argument("--data-dir", help=data_help)
     rotate = commands.add_parser(
         "rotate-key", help="re-wrap every stored data key with a new master key (S-01)"
     )
@@ -126,6 +187,12 @@ def main(
     try:
         if args.command == "dev" and args.dev_command == "record":
             return _dev_record(args, connectors, transport)
+        if args.command == "init":
+            return _init(args)
+        if args.command == "doctor":
+            return _doctor(args)
+        if args.command in NOT_BUILT:
+            return _not_built(args.command)
         if args.command == "rotate-key":
             return _rotate_key(args, store if store is not None else _open_record_store(args.data_dir))
     except (MasterKeyError, VaultError, MigrationError, OSError) as exc:

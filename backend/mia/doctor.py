@@ -1,0 +1,358 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+
+"""``mia doctor``: a shareable health report of one installation (docs/operations/upgrade-diagnostics.md).
+
+Checks disk, memory, clock sync, master key access, the state database, DuckDB integrity, source
+statuses, open ports and the bind address. The doctor only reads: it never creates the master key,
+never migrates ``state.sqlite`` and opens ``mia.duckdb`` read-only. Every stored credential is opened
+once so that the redactor knows it, and the whole report is redacted before it is returned (S-01, U-08);
+no credential value, key material or raw error text from a source is printed.
+"""
+
+import ctypes
+import ctypes.util
+import enum
+import json
+import os
+import shutil
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Final
+
+from sqlalchemy import Engine, func, select
+from sqlalchemy.exc import SQLAlchemyError
+
+from mia import __version__
+from mia.datadir import LAYOUT, WAREHOUSE_FILE
+from mia.state import (
+    STATE_FILE,
+    MigrationError,
+    SqliteRecordStore,
+    create_state_engine,
+    current_revision,
+)
+from mia.state import head_revision as state_head_revision
+from mia.state.schema import gaps, jobs
+from mia.vault import REDACTOR, MasterKeyError, Redactor, VaultError, load_master_key, open_record
+from mia.warehouse import WarehouseState, inspect_warehouse
+
+MIN_FREE_BYTES: Final = 1 << 30  # below 1 GiB free in the data folder the lake writer may fail
+MIN_AVAILABLE_MEMORY: Final = 512 << 20
+SERVICE_PORT: Final = 8790
+_STA_UNSYNC: Final = 0x0040  # adjtimex(2) status bit: the kernel clock is not synchronised
+
+
+class Status(enum.StrEnum):
+    OK = "ok"
+    INFO = "info"
+    WARN = "warn"
+    FAIL = "fail"
+
+
+@dataclass(frozen=True)
+class Check:
+    name: str
+    status: Status
+    detail: str
+
+
+@dataclass(frozen=True)
+class Report:
+    version: str
+    checks: tuple[Check, ...]
+
+    @property
+    def failed(self) -> bool:
+        return any(c.status is Status.FAIL for c in self.checks)
+
+    def text(self) -> str:
+        lines = [f"MIA doctor report (version {self.version}); secrets redacted"]
+        lines += [f"[{c.status.value:>4}] {c.name}: {c.detail}" for c in self.checks]
+        lines.append("result: " + ("FAIL" if self.failed else "OK"))
+        return "\n".join(lines)
+
+    def json(self) -> str:
+        body = {
+            "version": self.version,
+            "result": "fail" if self.failed else "ok",
+            "checks": [{"name": c.name, "status": c.status.value, "detail": c.detail} for c in self.checks],
+        }
+        return json.dumps(body, indent=2)
+
+
+def _size(n: float) -> str:
+    for unit in ("B", "KiB", "MiB", "GiB", "TiB"):
+        if n < 1024 or unit == "TiB":
+            return f"{n:.1f} {unit}" if unit != "B" else f"{int(n)} B"
+        n /= 1024
+    return f"{n:.1f} TiB"  # pragma: no cover
+
+
+def check_disk(folder: Path) -> Check:
+    if not folder.is_dir():
+        return Check("disk", Status.FAIL, f"data folder {folder} does not exist (run `mia init`)")
+    usage = shutil.disk_usage(folder)
+    missing = [name for name in LAYOUT if not (folder / name).is_dir()]
+    detail = f"{_size(usage.free)} free of {_size(usage.total)} at {folder}"
+    if missing:
+        detail += f"; missing folders: {', '.join(missing)} (run `mia init`)"
+    if usage.free < MIN_FREE_BYTES:
+        return Check("disk", Status.FAIL, detail + f"; below the {_size(MIN_FREE_BYTES)} minimum")
+    return Check("disk", Status.WARN if missing else Status.OK, detail)
+
+
+def _cgroup_limit(root: Path) -> int | None:
+    try:
+        raw = (root / "memory.max").read_text().strip()
+    except OSError:
+        return None
+    return None if raw == "max" or not raw.isdigit() else int(raw)
+
+
+def check_memory(proc: Path = Path("/proc"), cgroup: Path = Path("/sys/fs/cgroup")) -> Check:
+    try:
+        fields = dict(
+            line.split(":", 1) for line in (proc / "meminfo").read_text().splitlines() if ":" in line
+        )
+        total = int(fields["MemTotal"].split()[0]) * 1024
+        available = int(fields["MemAvailable"].split()[0]) * 1024
+    except (OSError, KeyError, ValueError):
+        return Check("memory", Status.INFO, "unknown (/proc/meminfo is not readable)")
+    detail = f"{_size(available)} available of {_size(total)}"
+    limit = _cgroup_limit(cgroup)
+    if limit is not None:
+        detail += f"; container limit {_size(limit)}"
+    if available < MIN_AVAILABLE_MEMORY:
+        return Check("memory", Status.WARN, detail + f"; below {_size(MIN_AVAILABLE_MEMORY)}")
+    return Check("memory", Status.OK, detail)
+
+
+class _Timex(ctypes.Structure):
+    # struct timex of adjtimex(2); only `status` is read, the padding covers the rest of the struct.
+    _fields_ = [
+        ("modes", ctypes.c_uint),
+        ("offset", ctypes.c_long),
+        ("freq", ctypes.c_long),
+        ("maxerror", ctypes.c_long),
+        ("esterror", ctypes.c_long),
+        ("status", ctypes.c_int),
+        ("_pad", ctypes.c_byte * 256),
+    ]
+
+
+def kernel_clock_synced() -> bool | None:
+    """Whether the kernel reports a synchronised clock (adjtimex, read-only); None when unknown.
+
+    The doctor never asks a time server itself: U-05 allows no outbound call outside a connector.
+    """
+    name = ctypes.util.find_library("c")
+    if name is None:
+        return None
+    try:
+        libc = ctypes.CDLL(name, use_errno=True)
+        timex = _Timex()
+        state = libc.adjtimex(ctypes.byref(timex))
+    except (OSError, AttributeError):
+        return None
+    if state < 0:
+        return None
+    return not (timex.status & _STA_UNSYNC)
+
+
+def check_clock(probe: Callable[[], bool | None] = kernel_clock_synced) -> Check:
+    synced = probe()
+    if synced is None:
+        return Check("clock sync", Status.INFO, "unknown (the kernel clock status is not readable)")
+    if not synced:
+        return Check(
+            "clock sync", Status.WARN, "the host clock is not synchronised; pull windows may be off (UTC)"
+        )
+    return Check("clock sync", Status.OK, "the host clock is synchronised")
+
+
+def check_state(path: Path, engine: Engine | None) -> Check:
+    if engine is None:
+        return Check("state database", Status.FAIL, f"{path} does not exist (run `mia init`)")
+    try:
+        with engine.connect() as conn:
+            verdict = conn.exec_driver_sql("PRAGMA quick_check").scalar()
+        current, head = current_revision(engine), state_head_revision()
+    except (SQLAlchemyError, MigrationError) as exc:
+        return Check("state database", Status.FAIL, f"cannot read {path}: {type(exc).__name__}")
+    if verdict != "ok":
+        return Check("state database", Status.FAIL, f"integrity check failed for {path}")
+    if current != head:
+        return Check(
+            "state database",
+            Status.WARN,
+            f"revision {current} is not the head revision {head}; it is upgraded on the next start",
+        )
+    return Check("state database", Status.OK, f"integrity ok, revision {current}")
+
+
+def check_master_key(
+    key_path: Path, store: SqliteRecordStore | None, redactor: Redactor, environ: Mapping[str, str]
+) -> Check:
+    try:
+        loaded = load_master_key(key_path, environ=environ, create=False)
+    except MasterKeyError as exc:
+        return Check("master key", Status.FAIL, str(exc))
+    where = str(loaded.path) if loaded.path is not None else "the MIA_MASTER_KEY environment variable"
+    detail = f"key {loaded.key.key_id} read from {where}"
+    if store is None:
+        return Check("master key", Status.WARN, detail + "; stored credentials not checked")
+    try:
+        ids = store.record_ids()
+    except SQLAlchemyError as exc:
+        return Check(
+            "master key", Status.WARN, detail + f"; stored credentials not readable: {type(exc).__name__}"
+        )
+    unreadable = []
+    for record_id in ids:
+        record = store.load(record_id)
+        if record is None:
+            continue
+        try:
+            # Opened only so the redactor knows the value; the value itself is never printed.
+            redactor.register(open_record(record, loaded.key).reveal())
+        except VaultError:
+            unreadable.append(record_id)
+    if unreadable:
+        return Check(
+            "master key",
+            Status.FAIL,
+            detail + f"; {len(unreadable)} of {len(ids)} stored credentials cannot be opened with it",
+        )
+    return Check("master key", Status.OK, detail + f"; all {len(ids)} stored credentials open")
+
+
+def check_warehouse(folder: Path) -> Check:
+    path = folder / WAREHOUSE_FILE
+    found = inspect_warehouse(path)
+    if found.state is WarehouseState.MISSING:
+        return Check("duckdb", Status.INFO, f"{path} is not built yet (no warehouse run so far)")
+    if found.state is WarehouseState.LOCKED:
+        return Check("duckdb", Status.INFO, f"{path} is open in the writer process (lock held); not checked")
+    if found.state is WarehouseState.UNREADABLE:
+        return Check("duckdb", Status.FAIL, f"{path} cannot be opened: {found.error}")
+    return Check("duckdb", Status.OK, f"{path} opens read-only, {found.tables} tables")
+
+
+def check_sources(engine: Engine | None) -> Check:
+    if engine is None:
+        return Check("sources", Status.INFO, "not checked (state database unavailable)")
+    try:
+        with engine.connect() as conn:
+            rows = conn.execute(
+                select(jobs.c.source_id, jobs.c.status, func.count()).group_by(
+                    jobs.c.source_id, jobs.c.status
+                )
+            ).all()
+            open_gaps = conn.execute(
+                select(gaps.c.source_id, func.count())
+                .where(gaps.c.status == "open")
+                .group_by(gaps.c.source_id)
+            ).all()
+    except SQLAlchemyError as exc:
+        return Check("sources", Status.FAIL, f"cannot read the job queue: {type(exc).__name__}")
+    if not rows and not open_gaps:
+        return Check("sources", Status.INFO, "no source has run yet")
+    per_source: dict[str, dict[str, int]] = {}
+    for source_id, status, count in rows:
+        per_source.setdefault(source_id, {})[status] = count
+    for source_id, count in open_gaps:
+        per_source.setdefault(source_id, {})["open gaps"] = count
+    parts = [
+        f"{source_id} ({', '.join(f'{k} {v}' for k, v in sorted(counts.items()))})"
+        for source_id, counts in sorted(per_source.items())
+    ]
+    failing = any("failed" in counts for counts in per_source.values())
+    return Check("sources", Status.WARN if failing else Status.OK, "; ".join(parts))
+
+
+def _listening(proc: Path) -> set[tuple[str, int]]:
+    """(address, port) pairs in LISTEN state from /proc/net/tcp and tcp6."""
+    found: set[tuple[str, int]] = set()
+    for name, width in (("tcp", 8), ("tcp6", 32)):
+        try:
+            lines = (proc / "net" / name).read_text().splitlines()[1:]
+        except OSError:
+            continue
+        for line in lines:
+            parts = line.split()
+            if len(parts) < 4 or parts[3] != "0A":  # 0A = TCP_LISTEN
+                continue
+            address, port = parts[1].split(":")
+            found.add((_address(address, width), int(port, 16)))
+    return found
+
+
+def _address(hex_addr: str, width: int) -> str:
+    raw = bytes.fromhex(hex_addr)
+    if width == 8:
+        return ".".join(str(b) for b in raw[::-1])
+    words = [raw[i : i + 4][::-1] for i in range(0, 16, 4)]
+    joined = b"".join(words)
+    if joined == bytes(16):
+        return "::"
+    if joined == bytes(15) + b"\x01":
+        return "::1"
+    if joined[:12] == bytes(10) + b"\xff\xff":
+        return ".".join(str(b) for b in joined[12:])
+    return ":".join(joined[i : i + 2].hex() for i in range(0, 16, 2))
+
+
+def check_ports(proc: Path = Path("/proc")) -> Check:
+    listening = _listening(proc)
+    service = sorted(addr for addr, port in listening if port == SERVICE_PORT)
+    others = sorted({port for _addr, port in listening if port != SERVICE_PORT})
+    extra = f"; other listening ports: {', '.join(map(str, others))}" if others else ""
+    if not service:
+        return Check(
+            "ports",
+            Status.INFO,
+            f"nothing listens on {SERVICE_PORT} (the service is not running here){extra}",
+        )
+    exposed = [a for a in service if a not in {"127.0.0.1", "::1"}]
+    detail = f"{SERVICE_PORT} bound to {', '.join(service)}{extra}"
+    if exposed:
+        detail += (
+            "; inside the container all addresses are expected, the host publish address decides"
+            " exposure (default 127.0.0.1:8790, remote access only over HTTPS)"
+        )
+    return Check("ports", Status.OK, detail)
+
+
+def run_doctor(
+    folder: Path,
+    key_path: Path,
+    *,
+    environ: Mapping[str, str] | None = None,
+    redactor: Redactor = REDACTOR,
+    clock_probe: Callable[[], bool | None] = kernel_clock_synced,
+    proc: Path = Path("/proc"),
+) -> Report:
+    env = os.environ if environ is None else environ
+    path = folder / STATE_FILE
+    # create_state_engine would create a missing file; the doctor only opens an existing one.
+    engine = create_state_engine(path) if path.is_file() else None
+    try:
+        state = check_state(path, engine)
+        usable = engine if state.status is not Status.FAIL else None
+        store = SqliteRecordStore(usable) if usable is not None else None
+        checks = (
+            check_disk(folder),
+            check_memory(proc),
+            check_clock(clock_probe),
+            check_master_key(key_path, store, redactor, env),
+            state,
+            check_warehouse(folder),
+            check_sources(usable),
+            check_ports(proc),
+        )
+    finally:
+        if engine is not None:
+            engine.dispose()
+    redacted = tuple(Check(c.name, c.status, redactor.redact(c.detail)) for c in checks)
+    return Report(__version__, redacted)
