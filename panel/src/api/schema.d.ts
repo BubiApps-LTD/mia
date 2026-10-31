@@ -537,6 +537,126 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Settings
+         * @description Every setting of the Settings page in one read (no secret, no key material).
+         */
+        get: operations["getSettings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/settings/backups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Put Backups
+         * @description How many daily local backups ``<data dir>/backups`` keeps.
+         */
+        put: operations["setBackupSettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/settings/logs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Logs
+         * @description The newest log records of this process at ``level`` or above, newest first (redacted, S-01).
+         */
+        get: operations["getLogs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/settings/public-url": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Put Public Url
+         * @description Set the public URL (``https://`` only, S-09) or clear it; the MCP host allowlist follows at once.
+         */
+        put: operations["setPublicUrl"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/settings/retention": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Put Retention
+         * @description Deep mode event retention in whole months and lake compaction of closed months.
+         */
+        put: operations["setRetentionSettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/settings/update-check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Put Update Check
+         * @description Turn the opt-in update check on or off (off by default).
+         */
+        put: operations["setUpdateCheck"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/setup": {
         parameters: {
             query?: never;
@@ -761,6 +881,23 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** AboutInfo */
+        AboutInfo: {
+            /** Data Dir */
+            data_dir: string;
+            /** Generation */
+            generation: number | null;
+            /** License */
+            license: string;
+            /** Name */
+            name: string;
+            /** Published At */
+            published_at: string | null;
+            /** State Revision */
+            state_revision: string | null;
+            /** Version */
+            version: string;
+        };
         /**
          * AgentToken
          * @description Shown once: only the token's hash is stored.
@@ -865,6 +1002,31 @@ export interface components {
             pending: number;
             /** Total */
             total: number;
+        };
+        /** BackupFile */
+        BackupFile: {
+            /** Modified At */
+            modified_at: string;
+            /** Name */
+            name: string;
+            /** Size Bytes */
+            size_bytes: number;
+        };
+        /** BackupSettings */
+        BackupSettings: {
+            /** Directory */
+            directory: string;
+            /** Files */
+            files: components["schemas"]["BackupFile"][];
+            /** Keep */
+            keep: number;
+            /** Max Keep */
+            max_keep: number;
+        };
+        /** BackupUpdate */
+        BackupUpdate: {
+            /** Keep */
+            keep: number;
         };
         /** BindingCreate */
         BindingCreate: {
@@ -1206,12 +1368,51 @@ export interface components {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
         };
+        /** LogList */
+        LogList: {
+            /** Capacity */
+            capacity: number;
+            /** Records */
+            records: components["schemas"]["LogRecordInfo"][];
+        };
+        /** LogRecordInfo */
+        LogRecordInfo: {
+            /** Level */
+            level: string;
+            /** Logger */
+            logger: string;
+            /** Message */
+            message: string;
+            /** Seq */
+            seq: number;
+            /** Time */
+            time: string;
+        };
         /** LoginRequest */
         LoginRequest: {
             /** Password */
             password: string;
             /** Totp Code */
             totp_code?: string | null;
+        };
+        /** MasterKeyInfo */
+        MasterKeyInfo: {
+            /** Key Id */
+            key_id: string;
+            /** Path */
+            path: string | null;
+            /** Rotate Command */
+            rotate_command: string | null;
+            /**
+             * Rotation
+             * @enum {string}
+             */
+            rotation: "ready" | "rotating" | "restart_required" | "environment";
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "file" | "generated" | "environment";
         };
         /** MasterKeyState */
         MasterKeyState: {
@@ -1306,6 +1507,18 @@ export interface components {
             /** Reporting Currency Hint */
             reporting_currency_hint?: string | null;
         };
+        /** PublicUrlSettings */
+        PublicUrlSettings: {
+            /** Mcp Endpoint */
+            mcp_endpoint: string;
+            /** Public Url */
+            public_url: string | null;
+        };
+        /** PublicUrlUpdate */
+        PublicUrlUpdate: {
+            /** Public Url */
+            public_url: string | null;
+        };
         /** QueryRows */
         QueryRows: {
             /** Columns */
@@ -1321,6 +1534,28 @@ export interface components {
             /** Truncated */
             truncated: boolean;
         };
+        /** RetentionSettings */
+        RetentionSettings: {
+            /** Compaction */
+            compaction: boolean;
+            /** Deep Mode Months */
+            deep_mode_months: number;
+            /** Max Deep Mode Months */
+            max_deep_mode_months: number;
+        };
+        /** RetentionUpdate */
+        RetentionUpdate: {
+            /** Compaction */
+            compaction: boolean;
+            /** Deep Mode Months */
+            deep_mode_months: number;
+        };
+        /** SecuritySettings */
+        SecuritySettings: {
+            master_key: components["schemas"]["MasterKeyInfo"];
+            /** Totp Enabled */
+            totp_enabled: boolean;
+        };
         /** SessionInfo */
         SessionInfo: {
             /** Created At */
@@ -1335,6 +1570,15 @@ export interface components {
             session_id: string;
             /** User Agent */
             user_agent: string | null;
+        };
+        /** SettingsState */
+        SettingsState: {
+            about: components["schemas"]["AboutInfo"];
+            backups: components["schemas"]["BackupSettings"];
+            public_url: components["schemas"]["PublicUrlSettings"];
+            retention: components["schemas"]["RetentionSettings"];
+            security: components["schemas"]["SecuritySettings"];
+            update_check: components["schemas"]["UpdateCheckSettings"];
         };
         /** SetupState */
         SetupState: {
@@ -1569,6 +1813,16 @@ export interface components {
             store_apps: components["schemas"]["UnassignedItem"][];
             /** Truncated */
             truncated: boolean;
+        };
+        /** UpdateCheckSettings */
+        UpdateCheckSettings: {
+            /** Enabled */
+            enabled: boolean;
+        };
+        /** UpdateCheckUpdate */
+        UpdateCheckUpdate: {
+            /** Enabled */
+            enabled: boolean;
         };
         /** ValidationError */
         ValidationError: {
@@ -2451,6 +2705,190 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProjectDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingsState"];
+                };
+            };
+        };
+    };
+    setBackupSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BackupUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BackupSettings"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getLogs: {
+        parameters: {
+            query?: {
+                limit?: number;
+                level?: "DEBUG" | "INFO" | "WARNING" | "ERROR" | "CRITICAL";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LogList"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    setPublicUrl: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PublicUrlUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicUrlSettings"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    setRetentionSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RetentionUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RetentionSettings"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    setUpdateCheck: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateCheckUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpdateCheckSettings"];
                 };
             };
             /** @description Validation Error */

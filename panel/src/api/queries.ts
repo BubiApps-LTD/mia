@@ -13,7 +13,10 @@ import {
   type SetupState,
   type SourceCard,
   type TableDetail,
+  type LogList,
   type QueryRows,
+  type SessionInfo,
+  type SettingsState,
   type UnassignedList,
   setCsrfToken,
 } from "@/api/client";
@@ -26,6 +29,8 @@ export const CONNECTIONS_QUERY_KEY = ["connections"] as const;
 export const SOURCES_QUERY_KEY = ["sources"] as const;
 export const UNASSIGNED_QUERY_KEY = ["unassigned"] as const;
 export const DATA_QUERY_KEY = ["data"] as const;
+export const SETTINGS_QUERY_KEY = ["settings"] as const;
+export const SESSIONS_QUERY_KEY = ["auth-sessions"] as const;
 
 export function connectionQueryKey(connectionId: string) {
   return ["connections", connectionId] as const;
@@ -215,6 +220,49 @@ export function useDataFreshness(project: string) {
       });
       if (data === undefined)
         throw new Error(errorMessage(error, "The freshness is not available."));
+      return data;
+    },
+  });
+}
+
+/** Every setting of the Settings page (public URL, backups, retention, security, update check, about). */
+export function useSettings() {
+  const client = useApi();
+  return useQuery({
+    queryKey: SETTINGS_QUERY_KEY,
+    queryFn: async (): Promise<SettingsState> => {
+      const { data, error } = await client.GET("/api/settings");
+      if (data === undefined)
+        throw new Error(errorMessage(error, "The settings are not available."));
+      return data;
+    },
+  });
+}
+
+/** The newest log records of the running service at a level or above, newest first. */
+export function useLogs(level: "DEBUG" | "INFO" | "WARNING" | "ERROR" | "CRITICAL") {
+  const client = useApi();
+  return useQuery({
+    queryKey: [...SETTINGS_QUERY_KEY, "logs", level] as const,
+    queryFn: async (): Promise<LogList> => {
+      const { data, error } = await client.GET("/api/settings/logs", {
+        params: { query: { level, limit: 200 } },
+      });
+      if (data === undefined) throw new Error(errorMessage(error, "The logs are not available."));
+      return data;
+    },
+  });
+}
+
+/** The live panel sessions (this browser marked `current`). */
+export function useSessions() {
+  const client = useApi();
+  return useQuery({
+    queryKey: SESSIONS_QUERY_KEY,
+    queryFn: async (): Promise<SessionInfo[]> => {
+      const { data, error } = await client.GET("/api/auth/sessions");
+      if (data === undefined)
+        throw new Error(errorMessage(error, "The sessions are not available."));
       return data;
     },
   });

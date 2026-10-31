@@ -83,7 +83,7 @@ infra/scripts/gate next --check-budget
 - [x] **P2.06 — Source card framework.** Form generated from the connector JSON schema, step-by-step official-console guide, test, discovery, readable error with fix link (J-02); wizard step 6 shows the same cards in category order.
 - [x] **P2.07 — Unassigned.** Unassigned campaigns, store apps and ad units with one-click assignment to a project.
 - [x] ⛓P3.05 **P2.08 — Data page.** Catalog explorer, table preview, column dictionary, freshness, `meta.gaps`, read-only SQL console through the same sandbox as MCP.
-- [ ] **P2.09 — Settings.** Public URL (HTTPS only, S-09), backups, retention, password/TOTP/key rotation, update check (off by default), logs, about.
+- [x] **P2.09 — Settings.** Public URL (HTTPS only, S-09), backups, retention, password/TOTP/key rotation, update check (off by default), logs, about.
 - [ ] **P2.10 — Theme, accessibility, budget.** Light/dark theme tokens only, keyboard use, WCAG 2.2 AA; axe audit zero critical; < 300 KB JS gzip.
 - [ ] ⛓P2.03 **P2.11 — Wizard E2E.** Playwright drives the wizard end to end in demo mode; added to `verify:smoke`.
 - [ ] ⛓P2.02,P3.02 **P2.12 — Panel MCP tab: tokens.** Authenticated panel endpoints and UI over `mia.mcp.tokens.TokenStore`: create (name, scopes, all/selected projects; token and client snippets shown once), list, revoke; the recent-calls view over `mia.mcp.audit.AuditLog.recent`; wizard step 8 uses the same flow (split from P3.02 and P3.12: the panel API and auth did not exist yet).
@@ -313,7 +313,7 @@ infra/scripts/gate verify:smoke
 - [ ] ⛓P10.02 **P10.03 — scn_oauth_remote_client.** A read-only token cannot reach write tools; full remote client flow on fixtures. Kritik yol.
 - [ ] **P10.04 — Public access paths (S-09).** Compose `public` profile with Caddy, Cloudflare Tunnel and Tailscale Funnel guides; the panel refuses an HTTP public URL.
 - [ ] **P10.05 — Backup and restore.** Generation-boundary backup (writer barrier, online `state.sqlite` backup, pinned lake manifest), daily local backups (keep 7), `mia backup` to a remote target, `mia restore` with integrity check and rebuild. Kritik yol.
-- [ ] ⛓P10.05 **P10.06 — Upgrade path.** Version check, automatic pre-backup, migrations, background model rebuild, rollback instructions, `lake_format_version`; `scn_backup_restore_upgrade` (J-10) incl. destroyed volume and crashes between ingestion steps. Kritik yol.
+- [ ] ⛓P10.05 **P10.06 — Upgrade path.** Version check (and the opt-in update check of `updates.check`, P2.09, through an egress allowlist, U-05), automatic pre-backup, migrations, background model rebuild, rollback instructions, `lake_format_version`; `scn_backup_restore_upgrade` (J-10) incl. destroyed volume and crashes between ingestion steps. Kritik yol.
 - [ ] ⏸M10 ⛓P10.03 **P10.07 — Real remote clients (K4).** claude.ai custom connector and ChatGPT developer mode against a public HTTPS install; MV row.
 
 ### Kabul kriterleri

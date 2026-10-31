@@ -1,0 +1,267 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+
+"""Acceptance test for P2.09: the Settings page API on the real app.
+
+The public URL is HTTPS only (S-09) and the MCP host allowlist follows it at once; the backup count, the
+deep mode retention and lake compaction are stored in ``state.sqlite``; the update check is off by default;
+the security section shows the master key's id, source and rotation state with the rotate command but never
+key material (U-08); the logs view returns the newest redacted records of the process (S-01); "about" names
+the version and the license. Every route needs a session, and every change the CSRF token.
+"""
+
+import logging
+import os
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+
+from mia import __version__
+from mia.app import create_app
+from mia.panel_api.security import CSRF_HEADER, SESSION_COOKIE, csrf_token
+from mia.state import SqliteRecordStore
+from mia.state.migrations import head_revision
+from mia.state.settings import (
+    backup_keep,
+    compaction_enabled,
+    deep_mode_retention_months,
+    public_url,
+    update_check_enabled,
+)
+from mia.vault.envelope import KeyFence
+from mia.vault.redact import REDACTOR
+
+PASSWORD = "correct horse battery staple"  # noqa: S105 - a test password
+
+
+def _csrf(client: TestClient) -> dict[str, str]:
+    token = client.cookies.get(SESSION_COOKIE)
+    assert token is not None
+    return {CSRF_HEADER: csrf_token(token)}
+
+
+def _put(client: TestClient, path: str, body: Any) -> Any:
+    return client.put(f"/api/settings/{path}", json=body, headers=_csrf(client))
+
+
+@pytest.fixture
+def client() -> Iterator[TestClient]:
+    with TestClient(create_app()) as c:
+        assert c.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        yield c
+
+
+def _engine(client: TestClient) -> Any:
+    return client.app.state.state_engine  # type: ignore[attr-defined]
+
+
+def test_routes_need_a_session_and_csrf() -> None:
+    with TestClient(create_app()) as c:
+        assert c.get("/api/settings").status_code == 401
+        assert c.get("/api/settings/logs").status_code == 401
+        for path in ("public-url", "backups", "retention", "update-check"):
+            assert c.put(f"/api/settings/{path}", json={}).status_code == 401, path
+        assert c.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        assert c.put("/api/settings/update-check", json={"enabled": True}).status_code == 403
+        assert update_check_enabled(c.app.state.state_engine) is False  # type: ignore[attr-defined]
+
+
+def test_defaults(client: TestClient, data_dir: Path, master_key_file: Path) -> None:
+    body = client.get("/api/settings").json()
+    assert body["public_url"] == {"public_url": None, "mcp_endpoint": "http://127.0.0.1:8790/mcp"}
+    assert body["backups"] == {
+        "keep": 7,
+        "max_keep": 90,
+        "directory": str(data_dir / "backups"),
+        "files": [],
+    }
+    assert body["retention"] == {"deep_mode_months": 25, "max_deep_mode_months": 120, "compaction": True}
+    assert body["update_check"] == {"enabled": False}  # off by default (U-05)
+    assert body["security"]["totp_enabled"] is False
+    key = body["security"]["master_key"]
+    assert key["source"] == "file"
+    assert key["path"] == str(master_key_file)
+    assert key["key_id"].startswith("mk_")
+    assert key["rotation"] == "ready"
+    assert key["rotate_command"] == "docker exec mia mia rotate-key --keep-old-key"
+    assert body["about"] == {
+        "name": "MIA",
+        "version": __version__,
+        "license": "AGPL-3.0-only",
+        "data_dir": str(data_dir),
+        "state_revision": head_revision(),
+        "generation": None,
+        "published_at": None,
+    }
+
+
+def test_the_key_material_never_appears(client: TestClient, master_key_file: Path) -> None:
+    material = master_key_file.read_bytes()
+    text = client.get("/api/settings").text
+    assert material.hex() not in text
+    assert material.hex().upper() not in text
+
+
+def test_public_url_is_https_only_and_feeds_the_mcp_allowlist(client: TestClient) -> None:
+    refused = _put(client, "public-url", {"public_url": "http://mia.example.com"})
+    assert refused.status_code == 422
+    assert "https" in refused.json()["detail"]
+    assert _put(client, "public-url", {"public_url": "https://u:p@mia.example.com"}).status_code == 422
+    assert _put(client, "public-url", {"public_url": "https://mia.example.com/panel"}).status_code == 422
+    assert public_url(_engine(client)) is None
+
+    saved = _put(client, "public-url", {"public_url": "  https://MIA.example.com:443/ "})
+    assert saved.status_code == 200
+    assert saved.json() == {
+        "public_url": "https://mia.example.com",
+        "mcp_endpoint": "https://mia.example.com/mcp",
+    }
+    security = client.app.state.mcp_server.session_manager.security_settings  # type: ignore[attr-defined]
+    assert "mia.example.com" in security.allowed_hosts
+    assert "https://mia.example.com" in security.allowed_origins
+
+    cleared = _put(client, "public-url", {"public_url": None})
+    assert cleared.json()["public_url"] is None
+    assert public_url(_engine(client)) is None
+    security = client.app.state.mcp_server.session_manager.security_settings  # type: ignore[attr-defined]
+    assert "mia.example.com" not in security.allowed_hosts
+    assert _put(client, "public-url", {"public_url": ""}).json()["public_url"] is None
+
+
+def test_backups_keep_count_and_the_local_backup_list(client: TestClient, data_dir: Path) -> None:
+    folder = data_dir / "backups"
+    folder.mkdir()
+    (folder / "mia-2026-10-29.tar").write_bytes(b"x" * 10)
+    (folder / "mia-2026-10-30.tar").write_bytes(b"y" * 20)
+    os.utime(folder / "mia-2026-10-29.tar", (1_793_000_000, 1_793_000_000))
+    os.utime(folder / "mia-2026-10-30.tar", (1_793_100_000, 1_793_100_000))
+    (folder / ".partial").write_bytes(b"z")
+    (folder / "nested").mkdir()
+
+    files = client.get("/api/settings").json()["backups"]["files"]
+    assert [f["name"] for f in files] == ["mia-2026-10-30.tar", "mia-2026-10-29.tar"]
+    assert files[0]["size_bytes"] == 20
+    assert files[0]["modified_at"].endswith("Z")
+
+    assert _put(client, "backups", {"keep": 14}).json()["keep"] == 14
+    assert backup_keep(_engine(client)) == 14
+    for wrong in (0, 91, True, "7"):
+        assert _put(client, "backups", {"keep": wrong}).status_code == 422, wrong
+    assert backup_keep(_engine(client)) == 14
+
+
+def test_retention_and_compaction(client: TestClient) -> None:
+    saved = _put(client, "retention", {"deep_mode_months": 13, "compaction": False})
+    assert saved.status_code == 200
+    assert saved.json() == {"deep_mode_months": 13, "max_deep_mode_months": 120, "compaction": False}
+    assert deep_mode_retention_months(_engine(client)) == 13
+    assert compaction_enabled(_engine(client)) is False
+    assert _put(client, "retention", {"deep_mode_months": 0, "compaction": True}).status_code == 422
+    assert _put(client, "retention", {"deep_mode_months": 13}).status_code == 422
+    assert deep_mode_retention_months(_engine(client)) == 13
+
+
+def test_update_check_is_opt_in(client: TestClient) -> None:
+    assert _put(client, "update-check", {"enabled": True}).json() == {"enabled": True}
+    assert update_check_enabled(_engine(client)) is True
+    assert client.get("/api/settings").json()["update_check"] == {"enabled": True}
+    assert _put(client, "update-check", {"enabled": False}).json() == {"enabled": False}
+    assert update_check_enabled(_engine(client)) is False
+
+
+def test_totp_state_follows_the_auth_routes(client: TestClient) -> None:
+    from mia.panel_api.security import totp_code
+
+    enrollment = client.post(
+        "/api/auth/totp/setup", json={"password": PASSWORD}, headers=_csrf(client)
+    ).json()
+    import time
+
+    code = totp_code(enrollment["secret"], int(time.time()) // 30)
+    assert client.post("/api/auth/totp/enable", json={"code": code}, headers=_csrf(client)).status_code == 204
+    assert client.get("/api/settings").json()["security"]["totp_enabled"] is True
+
+
+def test_rotation_state_and_command(client: TestClient, data_dir: Path) -> None:
+    store = SqliteRecordStore(_engine(client))
+    key_id = client.get("/api/settings").json()["security"]["master_key"]["key_id"]
+    store.set_fence(KeyFence(active_key_id=key_id, rotating_to="mk_0000000000000000"))
+    assert client.get("/api/settings").json()["security"]["master_key"]["rotation"] == "rotating"
+    store.set_fence(KeyFence(active_key_id="mk_0000000000000000"))
+    assert client.get("/api/settings").json()["security"]["master_key"]["rotation"] == "restart_required"
+    store.set_fence(KeyFence(active_key_id=key_id))
+    assert client.get("/api/settings").json()["security"]["master_key"]["rotation"] == "ready"
+
+
+def test_a_read_only_key_folder_stages_the_new_key_on_the_data_volume(
+    tmp_path: Path, data_dir: Path, master_key_file: Path
+) -> None:
+    folder = tmp_path / "secrets"
+    folder.mkdir()
+    key = folder / "mia_master_key"
+    key.write_bytes(master_key_file.read_bytes())
+    key.chmod(0o400)
+    folder.chmod(0o500)
+    try:
+        if os.access(folder, os.W_OK):
+            pytest.skip("running as a user that can write any folder")
+        with TestClient(create_app(master_key_path=key)) as c:
+            assert c.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+            command = c.get("/api/settings").json()["security"]["master_key"]["rotate_command"]
+        assert command == (
+            f"docker exec mia mia rotate-key --keep-old-key --new-key-file {data_dir / 'mia_master_key.new'}"
+        )
+    finally:
+        folder.chmod(0o700)
+
+
+def test_an_environment_key_cannot_be_rotated_in_place(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, master_key_file: Path
+) -> None:
+    import base64
+
+    monkeypatch.setenv("MIA_MASTER_KEY", base64.b64encode(master_key_file.read_bytes()).decode())
+    with TestClient(create_app(master_key_path=tmp_path / "missing" / "key")) as c:
+        assert c.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        key = c.get("/api/settings").json()["security"]["master_key"]
+    assert key["source"] == "environment"
+    assert key["rotation"] == "environment"
+    assert key["rotate_command"] is None
+
+
+def test_logs_show_the_newest_redacted_records(client: TestClient) -> None:
+    secret = "canary-settings-logs-4f1b9c"  # noqa: S105 - a planted test value
+    REDACTOR.register(secret)
+    logger = logging.getLogger("mia.test.settings")
+    logger.warning("first <b>record</b>")
+    logger.error("leaked %s", secret)
+    try:
+        raise ValueError("boom")
+    except ValueError:
+        logger.exception("with a traceback")
+    logger.info("below the default level of the logger")
+
+    body = client.get("/api/settings/logs").json()
+    assert body["capacity"] == 1000
+    mine = [r for r in body["records"] if r["logger"] == "mia.test.settings"]
+    assert [r["level"] for r in mine] == ["ERROR", "ERROR", "WARNING"]  # newest first
+    assert "ValueError: boom" in mine[0]["message"]
+    assert mine[1]["message"] == "leaked [REDACTED]"
+    assert mine[2]["message"] == "first <b>record</b>"
+    assert secret not in client.get("/api/settings/logs?level=DEBUG").text
+
+    errors = client.get("/api/settings/logs", params={"level": "ERROR", "limit": 1}).json()["records"]
+    assert len(errors) == 1
+    assert errors[0]["level"] in ("ERROR", "CRITICAL")
+    assert client.get("/api/settings/logs", params={"level": "LOUD"}).status_code == 422
+    assert client.get("/api/settings/logs", params={"limit": 0}).status_code == 422
+
+
+def test_the_log_buffer_leaves_with_the_app() -> None:
+    root = logging.getLogger()
+    before = list(root.handlers)
+    with TestClient(create_app()):
+        assert len(root.handlers) == len(before) + 1
+    assert root.handlers == before

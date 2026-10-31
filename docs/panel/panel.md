@@ -1,6 +1,6 @@
 # Panel
 
-> Last updated: 2026-10-31 — P2.08 · Source: blueprint §14.1, §14.2, §14.3 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P2.09 · Source: blueprint §14.1, §14.2, §14.3 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Principles
 
@@ -10,7 +10,7 @@
 
 ## Panel API and client
 
-- **Endpoints** live in `backend/mia/panel_api/` under `/api` (P2.01: `GET /api/system` → product name and version; P2.02: `/api/auth/*`, see [Authentication](#authentication); P2.03: `/api/setup/*`; P2.04: `/api/projects/*`, see [Projects](#projects); P2.05: `/api/connections/*`, see [Connections](#connections); P2.06: `/api/sources/*` and the connection test and discovery, see [Source cards](#source-cards); P2.07: `/api/unassigned/*`, see [Unassigned](#unassigned); P2.08: `/api/data/*`, see [Data](#data)). A rejected request body is a 422 that names the field and the problem but never echoes the input (U-08). Unknown `/api/*` paths are JSON 404s, never the SPA.
+- **Endpoints** live in `backend/mia/panel_api/` under `/api` (P2.01: `GET /api/system` → product name and version; P2.02: `/api/auth/*`, see [Authentication](#authentication); P2.03: `/api/setup/*`; P2.04: `/api/projects/*`, see [Projects](#projects); P2.05: `/api/connections/*`, see [Connections](#connections); P2.06: `/api/sources/*` and the connection test and discovery, see [Source cards](#source-cards); P2.07: `/api/unassigned/*`, see [Unassigned](#unassigned); P2.08: `/api/data/*`, see [Data](#data); P2.09: `/api/settings/*`, see [Settings](#settings)). A rejected request body is a 422 that names the field and the problem but never echoes the input (U-08). Unknown `/api/*` paths are JSON 404s, never the SPA.
 - **No runtime API docs:** the app serves no `/openapi.json`, `/docs` or `/redoc`. The OpenAPI 3.1 document of the panel routes is written into the repo as `panel/openapi.json` (`cd backend && uv run python -m mia.panel_api.openapi ../panel/openapi.json`; `--check` fails on drift).
 - **Generated client:** `openapi-typescript` turns `openapi.json` into `panel/src/api/schema.d.ts` (`pnpm api:generate`); `src/api/client.ts` wraps it with `openapi-fetch` (same origin, `credentials: "same-origin"`). Two tests keep the chain in step: the backend test compares `openapi.json` with the code, the panel test compares `schema.d.ts` with `openapi.json`.
 - **SPA serving:** with `MIA_PANEL_DIR` (the image sets `/app/panel`) or `create_app(panel_dir=...)`, a GET of an existing build file returns it (`assets/*` cached as immutable, everything else `no-cache`), a client route (last segment without a dot) returns `index.html`, and a missing file is 404. `/api*`, `/mcp/*` and `/healthz` are never shadowed, `/mcp` stays exact (ADR-0027) and paths cannot leave the build folder. A configured folder without `index.html` stops startup.
@@ -132,6 +132,23 @@ P2.08; code in `backend/mia/panel_api/data.py` and `panel/src/data/`; every rout
 - **Same sandbox as MCP:** every read goes through `mia.mcp.reader.ReadService` (`query` is `sql_query` without the token budget and paging): the pre-check, the permission-aware compiler, the exposure policy (S-10) and the query worker on the published generation opened READ_ONLY (S-02, T-01). The panel reads like a token for every project; a project scope filters exactly as it does for an agent (U-09), and every result starts with its provenance line (U-03).
 - Cells are JSON-safe (exact decimals as strings, long values cut at 1,000 characters) and render as plain text (S-08). A result longer than `max_rows` says so (`truncated`).
 - No chart, metric or computed value (U-01): the page shows what the warehouse holds.
+
+## Settings
+
+P2.09; code in `backend/mia/panel_api/settings.py`, `logs.py` and `panel/src/settings/`; every route behind `require_session`. `/settings` is linked from the Projects page.
+
+| Endpoint | Behaviour |
+|---|---|
+| `GET /api/settings` | The public URL and the MCP endpoint it gives, backups (count kept, the `<data dir>/backups` folder and its files, newest first), retention, security (TOTP on/off, the master key's id, source, path and rotation state with the rotate command), the update check and "about" (version, license, data folder, state schema revision, published generation) |
+| `PUT /api/settings/public-url` | `https://host[:port]` only (S-09; http, user info, path, query and fragment are a 422), or `null` to clear; stored as `server.public_url` and the MCP Host/Origin allowlist follows at once (`apply_public_url`) |
+| `PUT /api/settings/backups` | `keep` 1-90 (default 7): `backup.keep`, read by the daily backup of P10.05 ([backup](../operations/backup-restore.md)) |
+| `PUT /api/settings/retention` | `deep_mode_months` 1-120 (default 25) and `compaction` (default on): `retention.deep_mode_months`, `lake.compaction` ([storage](../data/storage.md)) |
+| `PUT /api/settings/update-check` | `enabled` (default off): `updates.check`. With it off MIA makes no request for it (U-05); the check itself ships with the upgrade path (P10.06) |
+| `GET /api/settings/logs` | `level` (default `INFO`) and `limit` (1-1,000, default 200): the newest records of the process, newest first |
+
+- **Security:** the password, TOTP and sessions use the [auth](#authentication) routes (a password change signs every other session out). The master key is rotated with `mia rotate-key` on the server ([secrets](../security/secrets.md)), because the service holds the key in memory and must restart; the page shows the command (`--new-key-file <data dir>/mia_master_key.new` when the key folder is read-only, as with a Docker secret), and the state from the vault's key fence: `ready`, `rotating` (an interrupted run), `restart_required` (rotated, this service still has the old key) or `environment` (a key from `MIA_MASTER_KEY` is not rotated in place). Key material is never returned (U-08).
+- **Logs:** `LogBuffer` is a handler on the root logger for the app's lifetime that keeps the newest 1,000 records in memory (no log file, no extra service, U-06). Records are already scrubbed by the process-wide redaction and the buffer redacts once more (S-01); a message is cut at 4,000 characters; the page renders it as plain text (S-08).
+- All values are JSON in `state.sqlite` → `settings`; the body fields are strict (no `"7"` for a number, no `1` for a boolean).
 
 ## Information architecture
 

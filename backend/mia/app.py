@@ -21,6 +21,7 @@ from mia.mcp.server import MCP_PATH, apply_public_url, build_server, mount_app
 from mia.mcp.tokens import StateTokenVerifier
 from mia.panel_api import router as panel_router
 from mia.panel_api import validation_error
+from mia.panel_api.logs import LogBuffer
 from mia.panel_api.security import LoginRateLimiter, PanelAuth
 from mia.panel_api.setup import DemoLoader
 from mia.panel_api.spa import mount_spa
@@ -73,6 +74,7 @@ def create_app(
             return workers["query"]
 
     login_limiter = LoginRateLimiter()
+    log_buffer = LogBuffer()
     demo_loader = DemoLoader(folder)
     reader = ReadService(lambda: app_state.get("engine"), worker)
 
@@ -101,6 +103,8 @@ def create_app(
             app.state.state_engine, app.state.master_key.key, limiter=login_limiter
         )
         app.state.demo_loader = demo_loader
+        # P2.09: the Settings page shows the newest records of this process (already redacted, S-01).
+        log_buffer.install()
         try:
             # Host/Origin validation admits the configured public URL next to the loopback hosts.
             apply_public_url(mcp_server, public_url(app.state.state_engine))
@@ -108,6 +112,7 @@ def create_app(
             async with mcp_server.session_manager.run():
                 yield
         finally:
+            log_buffer.uninstall()
             demo_loader.join()  # a demo load started by the wizard finishes before the state closes
             app_state.pop("engine", None)
             running = workers.pop("query", None)
@@ -125,6 +130,9 @@ def create_app(
     app.state.query_worker = worker
     # P2.08: the Data page reads through the MCP read service: the same compiler and sandbox (S-02, U-09).
     app.state.read_service = reader
+    # P2.09: the Settings page (backups folder, about, logs).
+    app.state.data_dir = folder
+    app.state.log_buffer = log_buffer
     # U-08: a rejected request body is described, never echoed (a credential sent in a wrong shape).
     app.add_exception_handler(RequestValidationError, validation_error)
 

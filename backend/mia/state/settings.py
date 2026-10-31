@@ -9,6 +9,10 @@
   panel's retention setting (P2.09) writes this key.
 - ``server.public_url`` (``https://host[:port]``, default absent): the address remote agents use; the MCP
   Host/Origin validation admits it (P3.01, S-09).
+- ``backup.keep`` (int 1-90, default 7): how many daily local backups ``<data dir>/backups`` keeps; written by
+  the panel's Settings page (P2.09), read by the backup job (P10.05).
+- ``updates.check`` (bool, default ``false``): the opt-in update check (P2.09); off by default, and with it
+  off MIA makes no request for it (U-05).
 
 Values are JSON text; an absent key means the default.
 """
@@ -56,6 +60,48 @@ def set_setting(engine: Engine, key: str, value: Any) -> None:
 def compaction_enabled(engine: Engine) -> bool:
     value = get_setting(engine, COMPACTION_KEY)
     return DEFAULT_COMPACTION if value is None else bool(value)
+
+
+def set_compaction_enabled(engine: Engine, enabled: bool) -> None:
+    if not isinstance(enabled, bool):
+        raise SettingError(f"{COMPACTION_KEY} must be true or false, got {enabled!r}")
+    set_setting(engine, COMPACTION_KEY, enabled)
+
+
+BACKUP_KEEP_KEY: Final = "backup.keep"
+DEFAULT_BACKUP_KEEP: Final = 7
+MAX_BACKUP_KEEP: Final = 90
+
+
+def _keep(value: Any) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= MAX_BACKUP_KEEP:
+        raise SettingError(
+            f"{BACKUP_KEEP_KEY} must be a whole number from 1 to {MAX_BACKUP_KEEP}, got {value!r}"
+        )
+    return value
+
+
+def backup_keep(engine: Engine) -> int:
+    value = get_setting(engine, BACKUP_KEEP_KEY)
+    return DEFAULT_BACKUP_KEEP if value is None else _keep(value)
+
+
+def set_backup_keep(engine: Engine, keep: int) -> None:
+    set_setting(engine, BACKUP_KEEP_KEY, _keep(keep))
+
+
+UPDATE_CHECK_KEY: Final = "updates.check"
+
+
+def update_check_enabled(engine: Engine) -> bool:
+    """The opt-in update check; off unless the owner turned it on (U-05: no request by default)."""
+    return get_setting(engine, UPDATE_CHECK_KEY) is True
+
+
+def set_update_check_enabled(engine: Engine, enabled: bool) -> None:
+    if not isinstance(enabled, bool):
+        raise SettingError(f"{UPDATE_CHECK_KEY} must be true or false, got {enabled!r}")
+    set_setting(engine, UPDATE_CHECK_KEY, enabled)
 
 
 def _months(value: Any) -> int:

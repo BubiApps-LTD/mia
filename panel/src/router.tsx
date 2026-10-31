@@ -11,6 +11,7 @@ import {
   ConnectionRoute,
   ConnectionsRoute,
   DataRoute,
+  SettingsRoute,
   UnassignedRoute,
 } from "@/routes/connections";
 import { HomePage } from "@/routes/home";
@@ -79,6 +80,12 @@ const dataRoute = createRoute({
   component: DataRoute,
 });
 
+const settingsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/settings",
+  component: SettingsRoute,
+});
+
 const routeTree = rootRoute.addChildren([
   homeRoute,
   setupRoute,
@@ -88,6 +95,7 @@ const routeTree = rootRoute.addChildren([
   connectionRoute,
   unassignedRoute,
   dataRoute,
+  settingsRoute,
 ]);
 
 interface CreateAppRouterOptions {

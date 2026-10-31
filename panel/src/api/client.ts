@@ -65,6 +65,9 @@ export type CatalogTable = components["schemas"]["CatalogTable"];
 export type TableDetail = components["schemas"]["TableDetail"];
 export type QueryRows = components["schemas"]["QueryRows"];
 export type DataFreshness = components["schemas"]["DataFreshness"];
+export type SettingsState = components["schemas"]["SettingsState"];
+export type LogList = components["schemas"]["LogList"];
+export type SessionInfo = components["schemas"]["SessionInfo"];
 
 let currentCsrfToken: string | null = null;
 

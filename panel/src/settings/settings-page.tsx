@@ -1,0 +1,685 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import { useQueryClient } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
+import { type ReactNode, type SyntheticEvent, useState } from "react";
+
+import { setCsrfToken, type SettingsState, type TotpEnrollmentInfo } from "@/api/client";
+import { errorMessage, useApi } from "@/api/context";
+import {
+  AUTH_QUERY_KEY,
+  SESSIONS_QUERY_KEY,
+  SETTINGS_QUERY_KEY,
+  useLogs,
+  useSessions,
+  useSettings,
+} from "@/api/queries";
+import { ErrorText, Field } from "@/components/form";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { formatUtc } from "@/connections/shared";
+
+type LogLevel = "DEBUG" | "INFO" | "WARNING" | "ERROR" | "CRITICAL";
+const LOG_LEVELS: LogLevel[] = ["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"];
+
+function formatBytes(size: number): string {
+  if (size < 1024) return `${String(size)} B`;
+  if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`;
+  if (size < 1024 * 1024 * 1024) return `${(size / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(size / (1024 * 1024 * 1024)).toFixed(1)} GB`;
+}
+
+function Section({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section aria-label={title} className="space-y-3 rounded-md border border-border p-4">
+      <h2 className="text-xl font-semibold">{title}</h2>
+      {children}
+    </section>
+  );
+}
+
+/** A saved/failed line under a form; the status is announced politely, the error as an alert. */
+function Outcome({ saved, error }: { saved: string | null; error: string | null }) {
+  if (error !== null) return <ErrorText>{error}</ErrorText>;
+  if (saved !== null) return <p role="status">{saved}</p>;
+  return null;
+}
+
+/** Keeps the cached settings in step after a change. */
+function useSettingsUpdate() {
+  const queryClient = useQueryClient();
+  return (patch: Partial<SettingsState>) => {
+    queryClient.setQueryData<SettingsState>(SETTINGS_QUERY_KEY, (current) =>
+      current === undefined ? current : { ...current, ...patch },
+    );
+  };
+}
+
+/** The Settings page: public URL, backups, retention, security, update check, logs and about. */
+export function SettingsPage() {
+  const settings = useSettings();
+  return (
+    <section className="space-y-6">
+      <nav aria-label="Breadcrumb" className="text-sm">
+        <Link to="/" className="underline">
+          Projects
+        </Link>
+      </nav>
+      <h1 className="text-2xl font-semibold">Settings</h1>
+      {settings.isError ? <ErrorText>{settings.error.message}</ErrorText> : null}
+      {settings.data === undefined ? null : (
+        <>
+          <PublicUrlSection state={settings.data} />
+          <BackupsSection state={settings.data} />
+          <RetentionSection state={settings.data} />
+          <SecuritySection state={settings.data} />
+          <UpdateCheckSection state={settings.data} />
+          <LogsSection />
+          <AboutSection state={settings.data} />
+        </>
+      )}
+    </section>
+  );
+}
+
+// --- public URL ----------------------------------------------------------------------------------------
+
+function PublicUrlSection({ state }: { state: SettingsState }) {
+  const client = useApi();
+  const update = useSettingsUpdate();
+  const [value, setValue] = useState(state.public_url.public_url ?? "");
+  const [saved, setSaved] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  async function save(next: string | null) {
+    setSaved(null);
+    setError(null);
+    const { data, error: failure } = await client.PUT("/api/settings/public-url", {
+      body: { public_url: next },
+    });
+    if (data === undefined) {
+      setError(errorMessage(failure, "The public URL was not saved."));
+      return;
+    }
+    update({ public_url: data });
+    setValue(data.public_url ?? "");
+    setSaved(data.public_url === null ? "Public URL cleared." : "Public URL saved.");
+  }
+
+  return (
+    <Section title="Public URL">
+      <p className="text-sm">
+        The address remote agents use to reach MIA. Remote access is HTTPS only; TLS ends at your
+        reverse proxy or tunnel. Leave it empty for local use.
+      </p>
+      <form
+        className="space-y-3"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void save(value.trim() === "" ? null : value.trim());
+        }}
+      >
+        <Field label="Public URL" hint="For example https://mia.example.com (no path).">
+          {(id, hintId) => (
+            <Input
+              id={id}
+              type="url"
+              inputMode="url"
+              placeholder="https://"
+              aria-describedby={hintId}
+              value={value}
+              onChange={(event) => {
+                setValue(event.target.value);
+              }}
+            />
+          )}
+        </Field>
+        <div className="flex gap-2">
+          <Button type="submit">Save public URL</Button>
+          {state.public_url.public_url === null ? null : (
+            <Button type="button" variant="outline" onClick={() => void save(null)}>
+              Clear
+            </Button>
+          )}
+        </div>
+      </form>
+      <p className="text-sm">
+        MCP endpoint: <code className="break-all">{state.public_url.mcp_endpoint}</code>
+      </p>
+      <Outcome saved={saved} error={error} />
+    </Section>
+  );
+}
+
+// --- backups -------------------------------------------------------------------------------------------
+
+function BackupsSection({ state }: { state: SettingsState }) {
+  const client = useApi();
+  const update = useSettingsUpdate();
+  const backups = state.backups;
+  const [keep, setKeep] = useState(String(backups.keep));
+  const [saved, setSaved] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  async function save(event: SyntheticEvent) {
+    event.preventDefault();
+    setSaved(null);
+    setError(null);
+    const { data, error: failure } = await client.PUT("/api/settings/backups", {
+      body: { keep: Number(keep) },
+    });
+    if (data === undefined) setError(errorMessage(failure, "The backup setting was not saved."));
+    else {
+      update({ backups: data });
+      setSaved("Backup setting saved.");
+    }
+  }
+
+  return (
+    <Section title="Backups">
+      <p className="text-sm">
+        Daily local backups are kept in <code className="break-all">{backups.directory}</code>. They
+        sit on the same disk; copy them elsewhere for full recovery. The master key is never part of
+        a backup: keep it separately.
+      </p>
+      <form className="flex flex-wrap items-end gap-2" onSubmit={(event) => void save(event)}>
+        <Field label="Local backups to keep">
+          {(id) => (
+            <Input
+              id={id}
+              type="number"
+              min={1}
+              max={backups.max_keep}
+              className="w-28"
+              value={keep}
+              onChange={(event) => {
+                setKeep(event.target.value);
+              }}
+            />
+          )}
+        </Field>
+        <Button type="submit">Save</Button>
+      </form>
+      <Outcome saved={saved} error={error} />
+      {backups.files.length === 0 ? (
+        <p className="text-sm text-muted-foreground">No local backup yet.</p>
+      ) : (
+        <ul aria-label="Local backups" className="space-y-1 text-sm">
+          {backups.files.map((file) => (
+            <li key={file.name}>
+              <span className="font-mono">{file.name}</span> · {formatBytes(file.size_bytes)} ·{" "}
+              {formatUtc(file.modified_at)}
+            </li>
+          ))}
+        </ul>
+      )}
+    </Section>
+  );
+}
+
+// --- retention -----------------------------------------------------------------------------------------
+
+function RetentionSection({ state }: { state: SettingsState }) {
+  const client = useApi();
+  const update = useSettingsUpdate();
+  const retention = state.retention;
+  const [months, setMonths] = useState(String(retention.deep_mode_months));
+  const [compaction, setCompaction] = useState(retention.compaction);
+  const [saved, setSaved] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  async function save(event: SyntheticEvent) {
+    event.preventDefault();
+    setSaved(null);
+    setError(null);
+    const { data, error: failure } = await client.PUT("/api/settings/retention", {
+      body: { deep_mode_months: Number(months), compaction },
+    });
+    if (data === undefined) setError(errorMessage(failure, "The retention was not saved."));
+    else {
+      update({ retention: data });
+      setSaved("Retention saved.");
+    }
+  }
+
+  return (
+    <Section title="Retention">
+      <form className="space-y-3" onSubmit={(event) => void save(event)}>
+        <Field
+          label="Deep mode events: months to keep"
+          hint="Firebase deep mode events older than this are deleted in whole months; every deletion is logged."
+        >
+          {(id, hintId) => (
+            <Input
+              id={id}
+              type="number"
+              min={1}
+              max={retention.max_deep_mode_months}
+              className="w-28"
+              aria-describedby={hintId}
+              value={months}
+              onChange={(event) => {
+                setMonths(event.target.value);
+              }}
+            />
+          )}
+        </Field>
+        <label className="flex items-center gap-2 text-sm">
+          <input
+            type="checkbox"
+            checked={compaction}
+            onChange={(event) => {
+              setCompaction(event.target.checked);
+            }}
+          />
+          Merge the lake files of closed months into one file per month
+        </label>
+        <Button type="submit">Save retention</Button>
+      </form>
+      <Outcome saved={saved} error={error} />
+    </Section>
+  );
+}
+
+// --- security ------------------------------------------------------------------------------------------
+
+const ROTATION_TEXT: Record<SettingsState["security"]["master_key"]["rotation"], string> = {
+  ready: "Ready to rotate.",
+  rotating:
+    "A rotation started and has not finished. Run the command again to finish it; credentials cannot be saved until then.",
+  restart_required:
+    "The key was rotated. Restart MIA so it loads the new key; credentials cannot be saved until then.",
+  environment:
+    "The key comes from MIA_MASTER_KEY and cannot be rotated in place. Put it in a key file first.",
+};
+
+function SecuritySection({ state }: { state: SettingsState }) {
+  const key = state.security.master_key;
+  return (
+    <Section title="Security">
+      <PasswordForm />
+      <TotpSettings enabled={state.security.totp_enabled} />
+      <SessionsList />
+      <div className="space-y-2">
+        <h3 className="text-lg font-semibold">Master key</h3>
+        <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-sm">
+          <dt className="text-muted-foreground">Key ID</dt>
+          <dd className="font-mono">{key.key_id}</dd>
+          <dt className="text-muted-foreground">Source</dt>
+          <dd>
+            {key.source === "environment"
+              ? "MIA_MASTER_KEY environment variable"
+              : `Key file ${key.path ?? ""}`}
+          </dd>
+        </dl>
+        <p className="text-sm" role="status">
+          {ROTATION_TEXT[key.rotation]}
+        </p>
+        {key.rotate_command === null ? null : (
+          <>
+            <p className="text-sm">
+              Rotation re-wraps every stored credential with a new key. Run on the server, back up
+              the new key, then restart MIA:
+            </p>
+            <pre className="overflow-x-auto rounded bg-muted p-2 text-sm">
+              <code>{key.rotate_command}</code>
+            </pre>
+          </>
+        )}
+      </div>
+    </Section>
+  );
+}
+
+function PasswordForm() {
+  const client = useApi();
+  const queryClient = useQueryClient();
+  const [current, setCurrent] = useState("");
+  const [next, setNext] = useState("");
+  const [saved, setSaved] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  async function save(event: SyntheticEvent) {
+    event.preventDefault();
+    setSaved(null);
+    setError(null);
+    const { data, error: failure } = await client.POST("/api/auth/password", {
+      body: { current_password: current, new_password: next },
+    });
+    if (data === undefined) {
+      setError(errorMessage(failure, "The password was not changed."));
+      return;
+    }
+    setCsrfToken(data.csrf_token);
+    queryClient.setQueryData(AUTH_QUERY_KEY, data);
+    void queryClient.invalidateQueries({ queryKey: SESSIONS_QUERY_KEY });
+    setCurrent("");
+    setNext("");
+    setSaved("Password changed. Every other session was signed out.");
+  }
+
+  return (
+    <form className="space-y-3" onSubmit={(event) => void save(event)}>
+      <h3 className="text-lg font-semibold">Password</h3>
+      <Field label="Current password">
+        {(id) => (
+          <Input
+            id={id}
+            type="password"
+            autoComplete="current-password"
+            value={current}
+            onChange={(event) => {
+              setCurrent(event.target.value);
+            }}
+          />
+        )}
+      </Field>
+      <Field label="New password" hint="12 to 1,024 characters.">
+        {(id, hintId) => (
+          <Input
+            id={id}
+            type="password"
+            autoComplete="new-password"
+            aria-describedby={hintId}
+            value={next}
+            onChange={(event) => {
+              setNext(event.target.value);
+            }}
+          />
+        )}
+      </Field>
+      <Button type="submit">Change password</Button>
+      <Outcome saved={saved} error={error} />
+    </form>
+  );
+}
+
+function TotpSettings({ enabled }: { enabled: boolean }) {
+  const client = useApi();
+  const queryClient = useQueryClient();
+  const [password, setPassword] = useState("");
+  const [code, setCode] = useState("");
+  const [enrollment, setEnrollment] = useState<TotpEnrollmentInfo | null>(null);
+  const [saved, setSaved] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  function refresh() {
+    void queryClient.invalidateQueries({ queryKey: SETTINGS_QUERY_KEY, exact: true });
+    void queryClient.invalidateQueries({ queryKey: AUTH_QUERY_KEY });
+  }
+
+  async function begin(event: SyntheticEvent) {
+    event.preventDefault();
+    setSaved(null);
+    setError(null);
+    const { data, error: failure } = await client.POST("/api/auth/totp/setup", {
+      body: { password },
+    });
+    if (data === undefined) setError(errorMessage(failure, "Two-factor sign-in could not start."));
+    else {
+      setEnrollment(data);
+      setPassword("");
+    }
+  }
+
+  async function confirm(event: SyntheticEvent) {
+    event.preventDefault();
+    setError(null);
+    const { response, error: failure } = await client.POST("/api/auth/totp/enable", {
+      body: { code: code.trim() },
+    });
+    if (!response.ok) {
+      setError(errorMessage(failure, "That code was not accepted."));
+      return;
+    }
+    setEnrollment(null);
+    setCode("");
+    setSaved("Two-factor sign-in is on.");
+    refresh();
+  }
+
+  async function disable(event: SyntheticEvent) {
+    event.preventDefault();
+    setSaved(null);
+    setError(null);
+    const { response, error: failure } = await client.POST("/api/auth/totp/disable", {
+      body: { password, code: code.trim() },
+    });
+    if (!response.ok) {
+      setError(errorMessage(failure, "Two-factor sign-in was not turned off."));
+      return;
+    }
+    setPassword("");
+    setCode("");
+    setSaved("Two-factor sign-in is off.");
+    refresh();
+  }
+
+  const passwordField = (
+    <Field label="Password">
+      {(id) => (
+        <Input
+          id={id}
+          type="password"
+          autoComplete="current-password"
+          value={password}
+          onChange={(event) => {
+            setPassword(event.target.value);
+          }}
+        />
+      )}
+    </Field>
+  );
+  const codeField = (
+    <Field label="Code from the app">
+      {(id) => (
+        <Input
+          id={id}
+          inputMode="numeric"
+          autoComplete="one-time-code"
+          value={code}
+          onChange={(event) => {
+            setCode(event.target.value);
+          }}
+        />
+      )}
+    </Field>
+  );
+
+  return (
+    <div className="space-y-3">
+      <h3 className="text-lg font-semibold">Two-factor sign-in</h3>
+      {enabled ? (
+        <form className="space-y-3" onSubmit={(event) => void disable(event)}>
+          <p className="text-sm">On: sign-ins ask for a code from your authenticator app.</p>
+          {passwordField}
+          {codeField}
+          <Button type="submit" variant="outline">
+            Turn off two-factor sign-in
+          </Button>
+        </form>
+      ) : enrollment === null ? (
+        <form className="space-y-3" onSubmit={(event) => void begin(event)}>
+          <p className="text-sm">Off. Ask for a code from an authenticator app at every sign-in.</p>
+          {passwordField}
+          <Button type="submit" variant="outline">
+            Set up two-factor sign-in
+          </Button>
+        </form>
+      ) : (
+        <form className="space-y-3" onSubmit={(event) => void confirm(event)}>
+          <p className="text-sm">
+            Add this secret to your authenticator app. It is shown only now.{" "}
+            <code className="rounded bg-muted px-1 break-all">{enrollment.secret}</code>
+          </p>
+          <p className="text-sm break-all text-muted-foreground">{enrollment.otpauth_uri}</p>
+          {codeField}
+          <Button type="submit" variant="outline">
+            Turn on two-factor sign-in
+          </Button>
+        </form>
+      )}
+      <Outcome saved={saved} error={error} />
+    </div>
+  );
+}
+
+function SessionsList() {
+  const client = useApi();
+  const queryClient = useQueryClient();
+  const sessions = useSessions();
+  const [error, setError] = useState<string | null>(null);
+
+  async function revoke(sessionId: string) {
+    setError(null);
+    const { response, error: failure } = await client.DELETE("/api/auth/sessions/{session_id}", {
+      params: { path: { session_id: sessionId } },
+    });
+    if (!response.ok) setError(errorMessage(failure, "The session was not signed out."));
+    void queryClient.invalidateQueries({ queryKey: SESSIONS_QUERY_KEY });
+  }
+
+  return (
+    <div className="space-y-2">
+      <h3 className="text-lg font-semibold">Sessions</h3>
+      {sessions.isError ? <ErrorText>{sessions.error.message}</ErrorText> : null}
+      {sessions.data === undefined ? null : (
+        <ul aria-label="Sessions" className="space-y-1 text-sm">
+          {sessions.data.map((session) => (
+            <li key={session.session_id} className="flex flex-wrap items-center gap-2">
+              <span>
+                {session.user_agent ?? "Unknown browser"} · signed in{" "}
+                {formatUtc(session.created_at)} · last seen {formatUtc(session.last_seen_at)}
+                {session.current ? " · this browser" : ""}
+              </span>
+              {session.current ? null : (
+                <Button size="sm" variant="outline" onClick={() => void revoke(session.session_id)}>
+                  Sign out
+                </Button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {error === null ? null : <ErrorText>{error}</ErrorText>}
+    </div>
+  );
+}
+
+// --- update check --------------------------------------------------------------------------------------
+
+function UpdateCheckSection({ state }: { state: SettingsState }) {
+  const client = useApi();
+  const update = useSettingsUpdate();
+  const [error, setError] = useState<string | null>(null);
+
+  async function toggle(enabled: boolean) {
+    setError(null);
+    const { data, error: failure } = await client.PUT("/api/settings/update-check", {
+      body: { enabled },
+    });
+    if (data === undefined) setError(errorMessage(failure, "The update check was not changed."));
+    else update({ update_check: data });
+  }
+
+  return (
+    <Section title="Update check">
+      <label className="flex items-center gap-2 text-sm">
+        <input
+          type="checkbox"
+          checked={state.update_check.enabled}
+          onChange={(event) => void toggle(event.target.checked)}
+        />
+        Check for new MIA versions
+      </label>
+      <p className="text-sm text-muted-foreground">
+        Off by default. MIA sends no telemetry; with the check off it makes no request for it.
+      </p>
+      {error === null ? null : <ErrorText>{error}</ErrorText>}
+    </Section>
+  );
+}
+
+// --- logs ----------------------------------------------------------------------------------------------
+
+function LogsSection() {
+  const [level, setLevel] = useState<LogLevel>("INFO");
+  const logs = useLogs(level);
+  return (
+    <Section title="Logs">
+      <div className="flex flex-wrap items-end gap-2">
+        <Field label="Lowest level">
+          {(id) => (
+            <select
+              id={id}
+              className="h-9 rounded-md border border-border bg-background px-2 text-sm"
+              value={level}
+              onChange={(event) => {
+                setLevel(event.target.value as LogLevel);
+              }}
+            >
+              {LOG_LEVELS.map((name) => (
+                <option key={name} value={name}>
+                  {name}
+                </option>
+              ))}
+            </select>
+          )}
+        </Field>
+        <Button variant="outline" onClick={() => void logs.refetch()}>
+          Refresh
+        </Button>
+      </div>
+      {logs.isError ? <ErrorText>{logs.error.message}</ErrorText> : null}
+      {logs.data === undefined ? null : logs.data.records.length === 0 ? (
+        <p className="text-sm text-muted-foreground">No log records at this level.</p>
+      ) : (
+        <>
+          <p className="text-sm text-muted-foreground">
+            The newest records of the running service, newest first; it keeps the last{" "}
+            {String(logs.data.capacity)} in memory. Secrets are redacted.
+          </p>
+          <ol aria-label="Log records" className="space-y-1 font-mono text-xs">
+            {logs.data.records.map((record) => (
+              <li key={record.seq} className="break-words whitespace-pre-wrap">
+                {record.time.slice(0, 19).replace("T", " ")} {record.level} {record.logger}:{" "}
+                {record.message}
+              </li>
+            ))}
+          </ol>
+        </>
+      )}
+    </Section>
+  );
+}
+
+// --- about ---------------------------------------------------------------------------------------------
+
+function AboutSection({ state }: { state: SettingsState }) {
+  const about = state.about;
+  return (
+    <Section title="About">
+      <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-sm">
+        <dt className="text-muted-foreground">Product</dt>
+        <dd>
+          {about.name} {about.version}
+        </dd>
+        <dt className="text-muted-foreground">License</dt>
+        <dd>{about.license}</dd>
+        <dt className="text-muted-foreground">Data folder</dt>
+        <dd className="font-mono break-all">{about.data_dir}</dd>
+        <dt className="text-muted-foreground">State schema</dt>
+        <dd className="font-mono">{about.state_revision ?? "not created"}</dd>
+        <dt className="text-muted-foreground">Warehouse</dt>
+        <dd>
+          {about.generation === null || about.published_at === null
+            ? "No generation published yet"
+            : `Generation ${String(about.generation)}, published ${formatUtc(about.published_at)}`}
+        </dd>
+      </dl>
+      <p className="text-sm text-muted-foreground">
+        MIA serves your data to your agents; it computes no metric of its own.
+      </p>
+    </Section>
+  );
+}

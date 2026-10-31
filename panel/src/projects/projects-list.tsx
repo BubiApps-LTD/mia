@@ -34,6 +34,9 @@ export function ProjectsList() {
         <Link to="/data" className="underline">
           Data
         </Link>
+        <Link to="/settings" className="underline">
+          Settings
+        </Link>
       </nav>
       <h1 className="text-2xl font-semibold">Projects</h1>
       {projects.isError ? <ErrorText>{projects.error.message}</ErrorText> : null}

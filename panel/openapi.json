@@ -1,6 +1,71 @@
 {
   "components": {
     "schemas": {
+      "AboutInfo": {
+        "additionalProperties": false,
+        "properties": {
+          "data_dir": {
+            "title": "Data Dir",
+            "type": "string"
+          },
+          "generation": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Generation"
+          },
+          "license": {
+            "title": "License",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "published_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published At"
+          },
+          "state_revision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "State Revision"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "version",
+          "license",
+          "data_dir",
+          "state_revision",
+          "generation",
+          "published_at"
+        ],
+        "title": "AboutInfo",
+        "type": "object"
+      },
       "AgentToken": {
         "additionalProperties": false,
         "description": "Shown once: only the token's hash is stored.",
@@ -318,6 +383,78 @@
           "pending"
         ],
         "title": "BackfillInfo",
+        "type": "object"
+      },
+      "BackupFile": {
+        "additionalProperties": false,
+        "properties": {
+          "modified_at": {
+            "title": "Modified At",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "size_bytes",
+          "modified_at"
+        ],
+        "title": "BackupFile",
+        "type": "object"
+      },
+      "BackupSettings": {
+        "additionalProperties": false,
+        "properties": {
+          "directory": {
+            "title": "Directory",
+            "type": "string"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/BackupFile"
+            },
+            "title": "Files",
+            "type": "array"
+          },
+          "keep": {
+            "title": "Keep",
+            "type": "integer"
+          },
+          "max_keep": {
+            "title": "Max Keep",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "keep",
+          "max_keep",
+          "directory",
+          "files"
+        ],
+        "title": "BackupSettings",
+        "type": "object"
+      },
+      "BackupUpdate": {
+        "additionalProperties": false,
+        "properties": {
+          "keep": {
+            "maximum": 90.0,
+            "minimum": 1.0,
+            "title": "Keep",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "keep"
+        ],
+        "title": "BackupUpdate",
         "type": "object"
       },
       "BindingCreate": {
@@ -1424,6 +1561,62 @@
         "title": "HTTPValidationError",
         "type": "object"
       },
+      "LogList": {
+        "additionalProperties": false,
+        "properties": {
+          "capacity": {
+            "title": "Capacity",
+            "type": "integer"
+          },
+          "records": {
+            "items": {
+              "$ref": "#/components/schemas/LogRecordInfo"
+            },
+            "title": "Records",
+            "type": "array"
+          }
+        },
+        "required": [
+          "records",
+          "capacity"
+        ],
+        "title": "LogList",
+        "type": "object"
+      },
+      "LogRecordInfo": {
+        "additionalProperties": false,
+        "properties": {
+          "level": {
+            "title": "Level",
+            "type": "string"
+          },
+          "logger": {
+            "title": "Logger",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "seq": {
+            "title": "Seq",
+            "type": "integer"
+          },
+          "time": {
+            "title": "Time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "seq",
+          "time",
+          "level",
+          "logger",
+          "message"
+        ],
+        "title": "LogRecordInfo",
+        "type": "object"
+      },
       "LoginRequest": {
         "additionalProperties": false,
         "properties": {
@@ -1449,6 +1642,65 @@
           "password"
         ],
         "title": "LoginRequest",
+        "type": "object"
+      },
+      "MasterKeyInfo": {
+        "additionalProperties": false,
+        "properties": {
+          "key_id": {
+            "title": "Key Id",
+            "type": "string"
+          },
+          "path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Path"
+          },
+          "rotate_command": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rotate Command"
+          },
+          "rotation": {
+            "enum": [
+              "ready",
+              "rotating",
+              "restart_required",
+              "environment"
+            ],
+            "title": "Rotation",
+            "type": "string"
+          },
+          "source": {
+            "enum": [
+              "file",
+              "generated",
+              "environment"
+            ],
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key_id",
+          "source",
+          "path",
+          "rotation",
+          "rotate_command"
+        ],
+        "title": "MasterKeyInfo",
         "type": "object"
       },
       "MasterKeyState": {
@@ -1776,6 +2028,54 @@
         "title": "ProjectUpdate",
         "type": "object"
       },
+      "PublicUrlSettings": {
+        "additionalProperties": false,
+        "properties": {
+          "mcp_endpoint": {
+            "title": "Mcp Endpoint",
+            "type": "string"
+          },
+          "public_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Public Url"
+          }
+        },
+        "required": [
+          "public_url",
+          "mcp_endpoint"
+        ],
+        "title": "PublicUrlSettings",
+        "type": "object"
+      },
+      "PublicUrlUpdate": {
+        "additionalProperties": false,
+        "properties": {
+          "public_url": {
+            "anyOf": [
+              {
+                "maxLength": 2048,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Public Url"
+          }
+        },
+        "required": [
+          "public_url"
+        ],
+        "title": "PublicUrlUpdate",
+        "type": "object"
+      },
       "QueryRows": {
         "additionalProperties": false,
         "properties": {
@@ -1840,6 +2140,69 @@
         "title": "QueryRows",
         "type": "object"
       },
+      "RetentionSettings": {
+        "additionalProperties": false,
+        "properties": {
+          "compaction": {
+            "title": "Compaction",
+            "type": "boolean"
+          },
+          "deep_mode_months": {
+            "title": "Deep Mode Months",
+            "type": "integer"
+          },
+          "max_deep_mode_months": {
+            "title": "Max Deep Mode Months",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "deep_mode_months",
+          "max_deep_mode_months",
+          "compaction"
+        ],
+        "title": "RetentionSettings",
+        "type": "object"
+      },
+      "RetentionUpdate": {
+        "additionalProperties": false,
+        "properties": {
+          "compaction": {
+            "title": "Compaction",
+            "type": "boolean"
+          },
+          "deep_mode_months": {
+            "maximum": 120.0,
+            "minimum": 1.0,
+            "title": "Deep Mode Months",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "deep_mode_months",
+          "compaction"
+        ],
+        "title": "RetentionUpdate",
+        "type": "object"
+      },
+      "SecuritySettings": {
+        "additionalProperties": false,
+        "properties": {
+          "master_key": {
+            "$ref": "#/components/schemas/MasterKeyInfo"
+          },
+          "totp_enabled": {
+            "title": "Totp Enabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "totp_enabled",
+          "master_key"
+        ],
+        "title": "SecuritySettings",
+        "type": "object"
+      },
       "SessionInfo": {
         "additionalProperties": false,
         "properties": {
@@ -1884,6 +2247,39 @@
           "current"
         ],
         "title": "SessionInfo",
+        "type": "object"
+      },
+      "SettingsState": {
+        "additionalProperties": false,
+        "properties": {
+          "about": {
+            "$ref": "#/components/schemas/AboutInfo"
+          },
+          "backups": {
+            "$ref": "#/components/schemas/BackupSettings"
+          },
+          "public_url": {
+            "$ref": "#/components/schemas/PublicUrlSettings"
+          },
+          "retention": {
+            "$ref": "#/components/schemas/RetentionSettings"
+          },
+          "security": {
+            "$ref": "#/components/schemas/SecuritySettings"
+          },
+          "update_check": {
+            "$ref": "#/components/schemas/UpdateCheckSettings"
+          }
+        },
+        "required": [
+          "public_url",
+          "backups",
+          "retention",
+          "security",
+          "update_check",
+          "about"
+        ],
+        "title": "SettingsState",
         "type": "object"
       },
       "SetupState": {
@@ -2691,6 +3087,34 @@
           "projects"
         ],
         "title": "UnassignedList",
+        "type": "object"
+      },
+      "UpdateCheckSettings": {
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "title": "UpdateCheckSettings",
+        "type": "object"
+      },
+      "UpdateCheckUpdate": {
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "title": "UpdateCheckUpdate",
         "type": "object"
       },
       "ValidationError": {
@@ -4011,6 +4435,265 @@
         "tags": [
           "panel",
           "projects"
+        ]
+      }
+    },
+    "/api/settings": {
+      "get": {
+        "description": "Every setting of the Settings page in one read (no secret, no key material).",
+        "operationId": "getSettings",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingsState"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Settings",
+        "tags": [
+          "panel",
+          "settings"
+        ]
+      }
+    },
+    "/api/settings/backups": {
+      "put": {
+        "description": "How many daily local backups ``<data dir>/backups`` keeps.",
+        "operationId": "setBackupSettings",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BackupUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackupSettings"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Backups",
+        "tags": [
+          "panel",
+          "settings"
+        ]
+      }
+    },
+    "/api/settings/logs": {
+      "get": {
+        "description": "The newest log records of this process at ``level`` or above, newest first (redacted, S-01).",
+        "operationId": "getLogs",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 200,
+              "maximum": 1000,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "level",
+            "required": false,
+            "schema": {
+              "default": "INFO",
+              "enum": [
+                "DEBUG",
+                "INFO",
+                "WARNING",
+                "ERROR",
+                "CRITICAL"
+              ],
+              "title": "Level",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LogList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Logs",
+        "tags": [
+          "panel",
+          "settings"
+        ]
+      }
+    },
+    "/api/settings/public-url": {
+      "put": {
+        "description": "Set the public URL (``https://`` only, S-09) or clear it; the MCP host allowlist follows at once.",
+        "operationId": "setPublicUrl",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublicUrlUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicUrlSettings"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Public Url",
+        "tags": [
+          "panel",
+          "settings"
+        ]
+      }
+    },
+    "/api/settings/retention": {
+      "put": {
+        "description": "Deep mode event retention in whole months and lake compaction of closed months.",
+        "operationId": "setRetentionSettings",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RetentionUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RetentionSettings"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Retention",
+        "tags": [
+          "panel",
+          "settings"
+        ]
+      }
+    },
+    "/api/settings/update-check": {
+      "put": {
+        "description": "Turn the opt-in update check on or off (off by default).",
+        "operationId": "setUpdateCheck",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateCheckUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpdateCheckSettings"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Update Check",
+        "tags": [
+          "panel",
+          "settings"
         ]
       }
     },
