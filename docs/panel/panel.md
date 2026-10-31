@@ -1,6 +1,6 @@
 # Panel
 
-> Last updated: 2026-10-31 — P4.08 · Source: blueprint §14.1, §14.2, §14.3 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P4.13 · Source: blueprint §14.1, §14.2, §14.3 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Principles
 
@@ -83,7 +83,7 @@ P2.05; code in `backend/mia/panel_api/connections.py`, `backend/mia/state/connec
 |---|---|
 | `GET /api/connections` | Every connection (account-level first): source, level, owner project, status, token expiry (`expires_at`), `credential_set`, the projects bound to it (with their part count), streams on of total |
 | `GET /api/connections/{id}` | Plus its bindings, the credential form's fields (from the connector's `credential_schema`), its streams and the 10 most recent failed jobs |
-| `PUT /api/connections/{id}/credential` | Replace the saved credential: the fields are sealed in the vault as record `connection.<id>` (JSON); 422 for an unknown or an empty required field, 409 while the source's connector has not shipped |
+| `PUT /api/connections/{id}/credential` | Replace the saved credential: the fields are sealed in the vault as record `connection.<id>` (JSON); 422 for an unknown or an empty required field, 409 while the source's connector has not shipped; the status becomes `untested`, which ends the hold of a connection whose credential was rejected (`auth_error`, J-09) |
 | `PATCH /api/connections/{id}/streams/{stream}` | `enabled` on/off; `every` (`30m`, `12h`, `1d`, at most `30d`) overrides the declared `schedule.every`, `null` restores it; 404 for a stream the connector does not declare |
 
 - **Credentials (U-08):** replace-only. No response carries a credential or any part of it; the page says only whether one is saved and offers "Change the credential" (password inputs, cleared after saving). `secrets:test` saves a canary through this route and scans every response and log.

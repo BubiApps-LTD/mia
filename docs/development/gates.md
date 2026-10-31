@@ -1,6 +1,6 @@
 # Scenario registry and gates
 
-> Last updated: 2026-10-31 — P4.12 · Source: blueprint §19.2, §19.3 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P4.13 · Source: blueprint §19.2, §19.3 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Scenario registry
 
@@ -13,7 +13,7 @@
 | `scn_agent_troas_data_path` (the MCP client finds the tables needed for Q-01 in the demo data, queries them and gets provenance) | J-04 | P7 |
 | `scn_propose_approve_execute` (fake ad API; staleness, guardrail, read-back, rollback) | J-05 | P9 |
 | `scn_funnel_with_repo` (GA4 fixture + repo fixture) | J-06 | P8 |
-| `scn_expired_credential_recovery` | J-09 | P4 |
+| `scn_expired_credential_recovery` (`backend/tests/scenarios/test_scn_expired_credential_recovery.py`, P4.13: a Meta Ads connection from its card, pulled by the scheduler through `credential_guard`; Meta rejects the token → the pull fails without retry, the status and the card turn `auth_error`, the connection is held (no request for 40 days), `mia_overview`/`sync_status` report the reason and the stale stream; a new token and a passed test → the next tick gap-scans and re-pulls, every day from the connection date is covered and the next gap scan closes every gap) | J-09 | P4 |
 | `scn_backup_restore_upgrade` (restore after the original volume is destroyed; crash between ingestion steps) | J-10 | P10 (before P11) |
 | `scn_as_of_query` | J-11 | P7 |
 | `scn_oauth_remote_client` (write tools cannot be reached with a read-only token) | — | P10 |

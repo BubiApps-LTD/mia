@@ -459,3 +459,50 @@ async def test_a_blocked_source_does_not_hide_ready_jobs_of_other_sources(queue:
     assert ran.count("b") == 1
     await sched.run_once()  # a stays paused, nothing else is ready
     assert ran.count("a") == 1
+
+
+async def test_a_held_source_is_not_pulled_and_its_missed_days_are_gap_filled_when_the_hold_ends(
+    queue: JobQueue,
+) -> None:
+    """J-09: a held source gets no pull, its queued jobs wait, the daily gap scan skips it; the first tick
+    after the hold ends gap-scans it and its overdue scheduled pull runs."""
+    clock = Clock(datetime(2026, 1, 10, 12, 0, tzinfo=UTC))
+    held = {"conn-a"}
+    covered = {date(2026, 1, 1) + timedelta(days=i) for i in range(5)}  # 01-01 .. 01-05
+    coverage = FakeCoverage({("conn-a", "s"): covered, ("conn-b", "s"): set(covered)})
+    plans = [
+        StreamPlan(sid, "s", every=timedelta(days=1), max_window_days=3, expected_from=date(2026, 1, 1))
+        for sid in ("conn-a", "conn-b")
+    ]
+    rec = Recorder()
+    queue.enqueue(JobKind.BACKFILL, "conn-a", "s", priority=Priority.BACKFILL, now=clock(),
+                  window=(date(2025, 12, 1), date(2025, 12, 3)))  # fmt: skip
+    sched = scheduler(queue, clock, rec, plans=plans, coverage=coverage, held=lambda s: s in held)
+    await sched.run_once()
+    assert {j.source_id for j in rec.ran} == {"conn-b"}  # conn-a: no pull, no gap fill, backfill waits
+    assert queue.gaps("conn-a") == []
+    assert queue.next_due("conn-a", "s") is None  # stays due
+    assert {(j.kind, j.status) for j in queue.jobs() if j.source_id == "conn-a"} == {
+        (JobKind.BACKFILL, JobStatus.QUEUED)
+    }
+
+    clock.advance(timedelta(days=3))
+    await sched.run_once()
+    assert {j.source_id for j in rec.ran} == {"conn-b"}
+
+    held.clear()  # the credential was renewed
+    clock.advance(timedelta(hours=1))
+    rec.ran.clear()
+    await sched.run_once()
+    ran_a = [j for j in rec.ran if j.source_id == "conn-a"]
+    assert {j.kind for j in ran_a} == {JobKind.PULL, JobKind.GAP_FILL, JobKind.BACKFILL}
+    filled = set()
+    for j in ran_a:
+        if j.kind is JobKind.GAP_FILL:
+            assert j.window_start is not None
+            assert j.window_end is not None
+            filled |= {
+                j.window_start + timedelta(days=i) for i in range((j.window_end - j.window_start).days + 1)
+            }
+    assert filled == {date(2026, 1, 6) + timedelta(days=i) for i in range(7)}  # 01-06 .. 01-12
+    assert {g.source_date for g in queue.gaps("conn-a")} == filled

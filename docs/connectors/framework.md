@@ -1,6 +1,6 @@
 # Connector framework
 
-> Last updated: 2026-10-31 — P4.12 · Source: blueprint §9.1, §9.2, §9.3, §9.4 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P4.13 · Source: blueprint §9.1, §9.2, §9.3, §9.4 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Contract
 
@@ -74,10 +74,21 @@ Implementation: `backend/mia/scheduler/` (P1.10; ADR-0004). The queue is the `jo
 |---|---|
 | Rate limit (429, `RESOURCE_EXHAUSTED`, Meta BUC, TikTok 40100) | Wait according to the source's header (`Retry-After`, `RateLimit-Reset`, `X-FB-Ads-Insights-Throttle`); adapt the bucket policy |
 | Transient error (5xx, timeout) | Exponential backoff + jitter, at most 5 attempts |
-| Credential error (401/403, revoked token) | Stop the stream; set the source status to `auth_error`; the panel and `mia_overview` report it (J-09) |
+| Credential error (401/403, revoked token) | Stop the stream; set the source status to `auth_error`; the panel and `mia_overview` report it (J-09; see [expired credential](#expired-credential-j-09)) |
 | Missing permission | `test_connection` message + the name of the missing permission |
 | Schema change (unexpected column) | Raw data is still written (flexible types); the normalized model ignores the unknown column; `meta.pulls.warnings` |
 | Report not ready yet (ASC 404, MAX before 08:00 UTC) | "Not yet published" status; retry at the next publication time |
+
+## Expired credential (J-09)
+
+Implementation: `mia.connectors.base.jobs` (P4.13). A connection's pull handler is wrapped in `credential_guard(handler, ProjectStore)`; the scheduler gets `held=credential_hold(ProjectStore)` and the gap scan `mia.lake.coverage.LakeCoverage` (a day is covered when a complete pull's window contains it, an empty pull included; per connection the source and, optionally, every account it pulls).
+
+1. A pull ends in `AuthError` (401, revoked or expired token, missing permission): the job fails at once (`StopJob`, no retry) and the connection's status becomes `auth_error`. The source card turns red; `mia_overview` and `project_overview` warn that the credential was rejected and the data ends at the last successful pull; `sync_status` shows the stream's error, failed job and overdue `next_due`.
+2. While the status is `auth_error` the connection is **held**: none of its streams is queued, its queued jobs (backfill, gap fills) wait, the daily gap scan leaves it out and `next_due` does not move. The source gets no request with the rejected credential.
+3. Saving a new credential sets the status `untested` (the hold ends); a passed connection test sets `active`.
+4. On the first tick after the hold ends, the scheduler gap-scans the connection at once: the missed days still inside the source's retention window are recorded as open gaps and queued as gap fills, older ones as permanent gaps. The overdue scheduled pull re-reads from its last successful day (`pull_window`: restatement window). The next daily gap scan closes the gaps the fills covered, so no day is left out.
+
+A restart while held forgets which connections were held; the daily gap scan then re-queues their missed days instead of the first tick. Other connector errors only become their scheduler signal (`job_signal`). Scenario: `scn_expired_credential_recovery`.
 
 ## Authentication types
 

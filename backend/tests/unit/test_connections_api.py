@@ -167,6 +167,15 @@ def test_credential_is_replaced_and_never_shown_again(client: TestClient) -> Non
     )
     assert json.loads(vault.get(credential_record_id("conn-ex")).reveal()) == {"token": "second"}
 
+    # a new credential is not proven yet: a connection held by a rejected one (J-09) becomes untested
+    store = ProjectStore(app_state.state_engine)
+    store.set_connection_status("conn-ex", "auth_error")
+    assert (
+        _put(client, "/api/connections/conn-ex/credential", {"values": {"token": "third"}}).status_code == 200
+    )
+    assert store.connection_status("conn-ex") == "untested"
+    assert store.connection_status("conn-none") is None
+
 
 @pytest.mark.parametrize(
     ("connection", "values", "code"),

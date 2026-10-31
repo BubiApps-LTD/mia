@@ -343,6 +343,14 @@ class ProjectStore:
         )
         return connection_id
 
+    def connection_status(self, connection_id: str) -> str | None:
+        """The connection's recorded status (``auth_error`` holds its pulls, J-09); ``None`` if unknown."""
+        with self._engine.connect() as conn:
+            value = conn.execute(
+                select(connections.c.status).where(connections.c.connection_id == connection_id)
+            ).scalar_one_or_none()
+        return None if value is None else str(value)
+
     def set_connection_status(self, connection_id: str, status: str) -> None:
         """Record what the last connection test found (``active``, ``auth_error``...; J-02, J-09)."""
         value = _label(status, "the connection status")

@@ -56,6 +56,7 @@ from mia.supervisor import QueryError
 
 READ_SCOPE: Final = "read"
 PORTFOLIO: Final = "portfolio"
+AUTH_ERROR: Final = "auth_error"  # a connection whose credential the source rejected (J-09)
 DEFAULT_MAX_ROWS: Final = 10_000
 MAX_ROWS: Final = 100_000
 SAMPLE_ROWS: Final = 3
@@ -930,6 +931,7 @@ class ReadService:
 
         failed = 0
         open_gaps = 0
+        failing: set[tuple[str, str]] = set()  # streams whose most recent finished job failed
         with self._engine().connect() as conn:
             for r in conn.execute(select(stream_schedule)).all():
                 if visible(r.source_id):
@@ -943,6 +945,9 @@ class ReadService:
                 if r.status == "failed":
                     failed += 1
                     e["last_error"] = None if r.error is None else escape(str(r.error))
+                    failing.add((r.source_id, r.stream))
+                elif r.status == "done":
+                    failing.discard((r.source_id, r.stream))
             for r in conn.execute(select(gaps).order_by(gaps.c.source_date)).all():
                 if not visible(r.source_id):
                     continue
@@ -955,6 +960,7 @@ class ReadService:
             "failed": failed,
             "open_gaps": open_gaps,
             "all": streams,
+            "failing": failing,
         }
 
     @staticmethod
@@ -991,10 +997,16 @@ class ReadService:
                 out.append(f"{name}: credential expired at {c['expires_at']}")
             elif c["expires_at"] is not None:
                 out.append(f"{name}: credential expires at {c['expires_at']}")
-            if c["status"] != "active":
+            if c["status"] == AUTH_ERROR:
+                out.append(
+                    f"{name}: status {AUTH_ERROR}: the source rejected the credential, so its streams are "
+                    "stopped and their data ends at the last successful pull until the credential is renewed "
+                    "in the panel (see sync_status for the error)"
+                )
+            elif c["status"] != "active":
                 out.append(f"{name}: status {c['status']}")
         for (sid, stream), e in sorted(state["all"].items()):
-            if e["last_error"] is not None:
+            if (sid, stream) in state["failing"]:
                 out.append(f"stream {sid}/{stream}: last job failed")
             if e["gaps"].get("open"):
                 out.append(f"stream {sid}/{stream}: {e['gaps']['open']} open gap day(s)")

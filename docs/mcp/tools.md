@@ -1,6 +1,6 @@
 # MCP tools
 
-> Last updated: 2026-10-31 — P2.08 · Source: blueprint §11.5 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P4.13 · Source: blueprint §11.5 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 All data tools (except `catalog_*`) take a mandatory `project` field; its value is a project ID or (if permitted) `"portfolio"`. All tools have an `inputSchema` and an `outputSchema`. Structured content (`structuredContent`) and the text form of the same JSON are returned together. Annotations reflect actual behavior. ChatGPT treats a tool without `readOnlyHint` as a write; this hint is mandatory on read tools. Every result carries `provenance` first and `untrusted` second: the columns or fields that hold source or repo text (S-08, [untrusted data](server.md#untrusted-data)).
 
@@ -42,5 +42,6 @@ All data tools (except `catalog_*`) take a mandatory `project` field; its value 
 - **`sql_query`:** compiled for the scope (`mia.mcp.sandbox.compiler`), run in the worker with the sandbox timeout (`timeout_s`, 30 s default, 120 s max), `max_rows` 10,000 by default (at most 100,000). `params` fill `$1…` (list) or `$name` (object) placeholders with literals built by the SQL parser; `?` is refused. `as_of` is refused until the hist rewrite exists (P7.06). `sql_page` opens a `query_id` only with the same token, project and permission version.
 - **`catalog_describe` samples:** three rows of the project through the compiler, so `hash` columns come back hashed and `hide` columns are left out ([exposure policy](sandbox.md), S-10). A table outside the token's table access is not listed by `catalog_list` and refused by `catalog_describe`.
 - **`entity_history`:** reads `hist.ad_entity_changes` in the project scope; while the warehouse has no such table it returns an empty page with a warning.
+- **Warnings (J-09):** `mia_overview` and `project_overview` warn for a connection that is not `active`; for `auth_error` the warning says the source rejected the credential, so its streams are stopped and their data ends at the last successful pull until the credential is renewed. "last job failed" is warned only while a stream's most recent finished job failed (a later successful pull clears it); `sync_status` keeps the stream's `last_error` text (untrusted data) and its job counts, gaps and overdue `next_due`.
 - **Pending proposals** are reported as 0 until proposals exist (P9).
 - Acceptance: `backend/tests/unit/test_mcp_read_tools.py` (demo data in a published generation, real socket, issued tokens).

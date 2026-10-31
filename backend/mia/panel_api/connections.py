@@ -9,6 +9,7 @@
   last success) and its most recent errors.
 - ``PUT /api/connections/{id}/credential``: replace the saved credential. The value goes into the vault
   and is never returned, listed or logged afterwards (U-08, S-01): the page only says that one is saved.
+  The status becomes ``untested``, which also ends the hold of a rejected credential (J-09).
 - ``PATCH /api/connections/{id}/streams/{stream}``: switch a stream on or off, or pull it less often
   than the connector declares (``every`` like ``12h``; ``null`` restores the declared interval).
 
@@ -357,7 +358,10 @@ async def replace_credential(
     connection_id: ConnectionId, body: CredentialReplace, request: Request
 ) -> ConnectionDetail:
     """Replace the saved credential; the new value is sealed in the vault and never shown again (U-08)."""
-    snapshot = ProjectStore(state_engine(request)).snapshot()
+    # The new credential is not proven yet, so the status becomes ``untested``: a connection held by a
+    # rejected credential (``auth_error``, J-09) is pulled again, and its connection test sets ``active``.
+    store = ProjectStore(state_engine(request))
+    snapshot = store.snapshot()
     c = _connection(snapshot, connection_id)
     spec = connector_specs(request).get(c.source)
     if spec is None:
@@ -366,6 +370,8 @@ async def replace_credential(
         )
     values = validate_credential(spec, body.values)
     vault_of(request).put(credential_record_id(connection_id), Secret(json.dumps(values, sort_keys=True)))
+    if c.status != "untested":
+        store.set_connection_status(connection_id, "untested")
     return connection_detail(request, connection_id)
 
 
