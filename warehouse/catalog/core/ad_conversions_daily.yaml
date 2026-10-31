@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+table: core.ad_conversions_daily
+description: >-
+  Daily conversion claims per campaign by measurement product (for example observed and modeled, or SKAN
+  and AEM) as the ad network reports them.
+grain: one row per ad platform campaign, source day, measurement product and action type
+keys: [platform, campaign_id, source_date, measurement_product, action_type]
+sources: [google_ads/conversions_daily, meta_ads/conversions_daily]
+join_recipes:
+  - "core.ad_conversions_daily.platform = core.ad_campaigns.platform AND core.ad_conversions_daily.campaign_id = core.ad_campaigns.campaign_id"
+pitfalls:
+  - Measurement products describe the same conversions in different ways; never add rows of different products.
+restatement_window: 28 days
+columns:
+  - {name: platform, description: "Connector id of the ad network, e.g. google_ads."}
+  - {name: account_id, description: Ad account id as the network reports it.}
+  - {name: campaign_id, description: Campaign id as the network reports it.}
+  - {name: source_date, description: "The day the network reports, in source_tz."}
+  - {name: source_tz, description: IANA time zone of the ad account that defines source_date.}
+  - {name: measurement_product, description: "The network's measurement product, e.g. observed, modeled, skan or aem."}
+  - {name: action_type, description: "The conversion action, e.g. install."}
+  - {name: value_count, additivity: "overlaps_with:measurement_product", vendor_computed: true, description: Conversions the network attributes to the campaign under this product.}
+  - {name: project_id, description: "The campaign's project from link.campaign_app; NULL when unassigned."}
+  - {name: source_revision, description: The source revision of the winning pull.}
+  - {name: pulled_at, description: When MIA pulled the row (UTC).}
+  - {name: pull_id, description: The pull the row came from.}

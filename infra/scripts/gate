@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-only
 # Single entry point for every workflow command and gate. The names are fixed: AGENTS.md, /faz and CI
 # call exactly these. docs:check verifies that this list and docs/development/commands.md match.
 set -uo pipefail
@@ -14,7 +15,44 @@ case "$name" in
   blueprint:check)  exec python3 infra/scripts/blueprint_check.py "$@" ;;
   invariants:check) exec python3 infra/scripts/invariants_check.py "$@" ;;
   lang:check)       exec python3 infra/scripts/lang_check.py "$@" ;;
+  spdx:check)       exec python3 infra/scripts/spdx_check.py "$@" ;;
+  metrics:guard)    exec python3 infra/scripts/metrics_guard.py "$@" ;;
+  catalog:check)    exec python3 infra/scripts/catalog_check.py "$@" ;;
+  instructions:lint) exec python3 infra/scripts/instructions_lint.py "$@" ;;
+  deprecations:check) exec python3 infra/scripts/deprecations_check.py "$@" ;;
+  deps:check)       exec python3 infra/scripts/deps_check.py "$@" ;;
+  writes:guard)     cd backend || exit 1
+                    uv run lint-imports --no-logo --no-cache --contract writes-executor-only-from-approval \
+                      --contract writes-mcp-no-approval || exit 1
+                    exec uv run pytest -q tests/gates/test_writes_guard.py "$@" ;;
+  sandbox:test)     cd backend || exit 1
+                    exec uv run pytest -q tests/gates/test_sandbox.py "$@" ;;
+  secrets:test)     python3 infra/scripts/gitleaks_scan.py || exit 1
+                    cd backend || exit 1
+                    exec uv run pytest -q tests/gates/test_secrets.py "$@" ;;
+  egress:test)      cd backend || exit 1
+                    exec uv run pytest -q tests/gates/test_egress.py "$@" ;;
+  ssrf:test)        cd backend || exit 1
+                    exec uv run pytest -q tests/gates/test_ssrf.py "$@" ;;
+  replacement:test) cd backend || exit 1
+                    exec uv run pytest -q tests/gates/test_replacement.py "$@" ;;
+  erasure:test)     cd backend || exit 1
+                    exec uv run pytest -q tests/gates/test_erasure.py "$@" ;;
+  writes:recovery)  cd backend || exit 1
+                    exec uv run pytest -q tests/gates/test_writes_recovery.py "$@" ;;
+  mcp:budget)       cd backend || exit 1
+                    exec uv run pytest -q tests/gates/test_mcp_budget.py "$@" ;;
+  isolation:test)   cd backend || exit 1
+                    exec uv run pytest -q tests/gates/test_isolation.py "$@" ;;
+  connector:contract) cd backend || exit 1
+                    exec uv run pytest -q tests/gates/test_connector_contract.py "$@" ;;
+  warehouse:rebuild) cd backend || exit 1
+                    exec uv run pytest -q tests/gates/test_warehouse_rebuild.py "$@" ;;
+  migrations:test)  cd backend || exit 1
+                    exec uv run pytest -q tests/gates/test_migrations.py "$@" ;;
   ci:guard)         exec python3 infra/scripts/ci_guard.py "$@" ;;
+  container:check)  exec python3 infra/scripts/container_check.py "$@" ;;
+  image:size)       exec python3 infra/scripts/image_size.py "$@" ;;
   gates:test)       fail=0
                     for t in infra/scripts/test_*.py; do python3 "$t" || fail=1; done
                     exit $fail ;;

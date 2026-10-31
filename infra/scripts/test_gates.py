@@ -1,18 +1,30 @@
 #!/usr/bin/env python3
-"""Regression tests for the project gates (lang_check, blueprint_check, docs_check, invariants_check).
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Regression tests for the project gates (lang_check, blueprint_check, docs_check, invariants_check,
+spdx_check, container_check, image_size, metrics_guard) and the verify:smoke harness (infra/smoke/run.sh, fake docker).
 Each gate must catch a deliberate violation and pass the clean case. Run: python3 test_gates.py"""
 import hashlib
+import http.server
 import os
+import socket
+import subprocess
 import sys
 import tempfile
+import threading
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import blueprint_check  # noqa: E402
+import container_check  # noqa: E402
 import docs_check  # noqa: E402
+import image_size  # noqa: E402
 import invariants_check  # noqa: E402
 import lang_check  # noqa: E402
+import metrics_guard  # noqa: E402
+import spdx_check  # noqa: E402
 
 TR = '\u015fu \u0131\u015f'  # a Turkish phrase, written with escapes so this file stays English
+TR_PLAIN = 'G\u00f6nder \u00e7\u00fcnk\u00fc'  # Turkish without the four Turkish-only letters
+SPDX = '// SPDX-License-Identifier: AGPL-3.0-only\n'
 
 
 def write(root, rel, text):
@@ -28,6 +40,75 @@ def test_lang(root):
     write(root, 'TODO.md', f'{TR}\n')
     hits = lang_check.scan(root, ['docs/a.md', 'docs/b.md', 'TODO.md'])
     assert [h[0] for h in hits] == ['docs/a.md'], hits
+
+
+def test_lang_panel_ui(root):
+    # Panel UI strings may not carry any accented letter; elsewhere only Turkish-only letters fail.
+    write(root, 'panel/src/routes/x.tsx', f'export const X = () => <p>{TR_PLAIN}</p>;\n')
+    write(root, 'panel/src/ok.tsx', 'export const Ok = () => <p>Send \u2014 \u00d7 2</p>;\n')
+    write(root, 'panel/index.html', f'<title>{TR_PLAIN}</title>\n')
+    write(root, 'docs/name.md', f'{TR_PLAIN}\n')
+    files = ['panel/src/routes/x.tsx', 'panel/src/ok.tsx', 'panel/index.html', 'docs/name.md']
+    hits = lang_check.scan(root, files)
+    assert sorted(h[0] for h in hits) == ['panel/index.html', 'panel/src/routes/x.tsx'], hits
+
+
+def test_spdx(root):
+    write(root, 'backend/a.py', '# SPDX-License-Identifier: AGPL-3.0-only\n"""Doc."""\n')
+    write(root, 'backend/b.py', '"""No header."""\n')
+    write(root, 'panel/src/a.tsx', SPDX + 'export {};\n')
+    write(root, 'panel/src/b.ts', 'export {};\n' * 6 + SPDX)  # header too late
+    write(root, 'panel/src/c.css', '/* SPDX-License-Identifier: AGPL-3.0-only */\n')
+    write(root, 'infra/scripts/tool', '#!/usr/bin/env bash\necho hi\n')  # shebang, no extension
+    write(root, 'infra/scripts/next_task.py', 'vendored\n')  # exempt
+    write(root, 'panel/package.json', '{}\n')  # not a source file
+    write(root, 'docs/a.md', '# A\n')
+    files = ['backend/a.py', 'backend/b.py', 'panel/src/a.tsx', 'panel/src/b.ts', 'panel/src/c.css',
+             'infra/scripts/tool', 'infra/scripts/next_task.py', 'panel/package.json', 'docs/a.md']
+    missing = spdx_check.check(root, files)
+    assert missing == ['backend/b.py', 'panel/src/b.ts', 'infra/scripts/tool'], missing
+
+
+def test_metrics_guard(root):
+    # U-01: a planted `roas` column fails in SQL and catalog; vendor_computed in the catalog is the only
+    # exception; a cross-column ratio fails; unit conversion by a literal passes.
+    write(root, 'warehouse/sql/core/ad_stats.sql',
+          '-- grain: campaign x day (roas is not computed here)\n'
+          'SELECT campaign_id, spend_micros / 1000000 AS spend, installs, \'ltv\' AS label\nFROM raw\n')
+    write(root, 'warehouse/catalog/core.ad_stats.yaml',
+          'table: core.ad_stats\ncolumns:\n  - name: spend\n    description: ROAS inputs only\n')
+    assert metrics_guard.check(root) == []
+    write(root, 'warehouse/sql/core/ad_stats.sql', 'SELECT campaign_id, revenue AS roas FROM raw\n')
+    hits = metrics_guard.check(root)
+    assert len(hits) == 1 and 'ad_stats.sql:1' in hits[0] and '`roas`' in hits[0], hits
+    write(root, 'warehouse/catalog/core.ad_stats.yaml',
+          'table: core.ad_stats\ncolumns:\n  - name: roas\n')
+    hits = metrics_guard.check(root)
+    assert len(hits) == 2 and any('core.ad_stats.roas' in h for h in hits), hits
+    write(root, 'warehouse/catalog/core.ad_stats.yaml',
+          'table: core.ad_stats\ncolumns:\n  - name: roas\n    vendor_computed: true\n')
+    assert metrics_guard.check(root) == []
+    # the exception is per table: the same name in another model still fails
+    write(root, 'warehouse/sql/core/other.sql', 'SELECT "d7_ROAS", churnScore FROM raw\n')
+    hits = metrics_guard.check(root)
+    assert len(hits) == 2 and all('other.sql' in h for h in hits), hits
+    assert metrics_guard.check(root, ['warehouse/sql/core/ad_stats.sql']) == []
+    os.remove(os.path.join(root, 'warehouse/sql/core/other.sql'))
+    for bad in ('SELECT revenue / spend AS x FROM raw', 'SELECT sum(a) // NULLIF(sum(b), 0) AS x FROM raw',
+                'SELECT divide(a, 100) AS x FROM raw', 'SELECT a\n  / (b) AS x FROM raw'):
+        write(root, 'warehouse/sql/core/r.sql', bad + '\n')
+        hits = metrics_guard.check(root)
+        assert len(hits) == 1 and 'ratio' in hits[0], (bad, hits)
+    write(root, 'warehouse/sql/core/r.sql', 'SELECT a / 1e6, b / (100.0), c FROM raw /* a / b */\n')
+    assert metrics_guard.check(root) == []
+    write(root, 'warehouse/sql/core/daily_roas.sql', 'SELECT 1\n')
+    assert any('model name' in h for h in metrics_guard.check(root))
+    os.remove(os.path.join(root, 'warehouse/sql/core/daily_roas.sql'))
+    write(root, 'warehouse/catalog/meta.sources.yaml',
+          'table: meta.sources\ncolumns:\n  retention_days: {}\n  forecasts: {}\n'
+          'join_recipes:\n  - formula: revenue / spend\n')
+    hits = metrics_guard.check(root)
+    assert len(hits) == 2 and any('forecasts' in h for h in hits) and any('formula' in h for h in hits), hits
 
 
 def test_blueprint(root):
@@ -61,8 +142,150 @@ def test_triggers(root):
     assert len(problems) == 1 and 'bad.yml' in problems[0], problems
 
 
+GOOD_COMPOSE = """\
+services:
+  mia:
+    image: mia:dev
+    user: "10001:10001"
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    ports:
+      - "127.0.0.1:8790:8790"
+    volumes:
+      - mia-data:/data
+    secrets:
+      - mia_master_key
+volumes:
+  mia-data: {}
+secrets:
+  mia_master_key:
+    file: ./mia_master_key
+"""
+GOOD_DOCKERFILE = 'FROM python:3.13-slim AS build\nRUN true\nFROM python:3.13-slim\nUSER 10001:10001\nEXPOSE 8790\n'
+
+
+def test_container(root):
+    # S-07: the clean compose file and Dockerfile pass; each single deviation is reported.
+    write(root, 'deploy/compose.yaml', GOOD_COMPOSE)
+    write(root, 'Dockerfile', GOOD_DOCKERFILE)
+    assert container_check.check(root) == [], container_check.check(root)
+    bad = {
+        'user': GOOD_COMPOSE.replace('"10001:10001"', '"0"'),
+        'read_only': GOOD_COMPOSE.replace('read_only: true', 'read_only: false'),
+        '/tmp': GOOD_COMPOSE.replace('      - /tmp\n', '      - /run\n'),
+        'no-new-privileges': GOOD_COMPOSE.replace('no-new-privileges:true', 'seccomp:unconfined'),
+        '127.0.0.1': GOOD_COMPOSE.replace('"127.0.0.1:8790:8790"', '"8790:8790"'),
+        'mia_master_key': GOOD_COMPOSE.replace('    secrets:\n      - mia_master_key\n', ''),
+        'writable mount': GOOD_COMPOSE.replace('      - mia-data:/data\n',
+                                               '      - mia-data:/data\n      - ./x:/app\n'),
+        'privileged': GOOD_COMPOSE.replace('read_only: true', 'read_only: true\n    privileged: true'),
+    }
+    for needle, text in bad.items():
+        write(root, 'deploy/compose.yaml', text)
+        problems = container_check.check(root)
+        assert len(problems) == 1 and needle in problems[0], (needle, problems)
+    write(root, 'deploy/compose.yaml', GOOD_COMPOSE)
+    for needle, text in {'USER': GOOD_DOCKERFILE.replace('USER 10001:10001', 'USER root'),
+                         'multi-stage': 'FROM python:3.13-slim\nUSER 10001\nEXPOSE 8790\n',
+                         'EXPOSE': GOOD_DOCKERFILE.replace('EXPOSE 8790', 'EXPOSE 80')}.items():
+        write(root, 'Dockerfile', text)
+        problems = container_check.check(root)
+        assert len(problems) == 1 and needle in problems[0], (needle, problems)
+
+
+def test_image_size(_root):
+    limit = image_size.LIMIT_BYTES
+    assert limit == 600 * 1000 * 1000  # ADR-0028
+    assert image_size.verdict(limit - 1) is None
+    assert 'exceeds' in image_size.verdict(limit)
+    assert 'exceeds' in image_size.verdict(limit + 1)
+    assert image_size.parse_human('234MB') == 234_000_000
+    assert image_size.parse_human('1.2GB') == 1_200_000_000
+    assert image_size.parse_human('512kB') == 512_000
+    try:
+        image_size.parse_human('N/A')
+    except ValueError:
+        pass
+    else:
+        raise AssertionError('parse_human accepted N/A')
+
+
+REPO = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))
+SMOKE = os.path.join(REPO, 'infra', 'smoke', 'run.sh')
+# A stand-in for the docker CLI: it logs every call and fails the step named in FAKE_FAIL.
+FAKE_DOCKER = """#!/usr/bin/env bash
+echo "$*" >> "$FAKE_LOG"
+case " $* " in
+  *" info "*) [ "$FAKE_FAIL" = info ] && exit 1; exit 0 ;;
+  *" up "*) [ "$FAKE_FAIL" = up ] && exit 1; exit 0 ;;
+  *" port "*) echo "127.0.0.1:$FAKE_PORT"; exit 0 ;;
+  *" exec "*) [ "$FAKE_FAIL" = exec ] && { echo "runtime FAIL: / is writable"; exit 1; }; echo "runtime ok"; exit 0 ;;
+esac
+exit 0
+"""
+
+
+class _Health(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):  # noqa: N802
+        ok = self.path == '/healthz'
+        body = b'{"status":"ok"}' if ok else b'{}'
+        self.send_response(200 if ok else 404)
+        self.send_header('Content-Type', 'application/json')
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *_args):
+        pass
+
+
+def _smoke(root, fail, port):
+    write(root, 'bin/docker', FAKE_DOCKER)
+    os.chmod(os.path.join(root, 'bin', 'docker'), 0o755)
+    log = os.path.join(root, f'docker-{fail or "ok"}.log')
+    env = dict(os.environ, PATH=os.path.join(root, 'bin') + os.pathsep + os.environ['PATH'],
+               FAKE_LOG=log, FAKE_FAIL=fail, FAKE_PORT=str(port), MIA_SMOKE_HEALTH_TIMEOUT='3')
+    r = subprocess.run(['bash', SMOKE], capture_output=True, text=True, env=env, timeout=60)
+    calls = open(log, encoding='utf-8').read().splitlines() if os.path.exists(log) else []
+    return r.returncode, r.stdout + r.stderr, calls
+
+
+def test_smoke(root):
+    # verify:smoke: per-worktree project name, health wait, checks, and `down -v` on every exit path.
+    server = http.server.HTTPServer(('127.0.0.1', 0), _Health)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    port = server.server_address[1]
+    try:
+        code, out, calls = _smoke(root, '', port)
+        assert code == 0 and 'verify:smoke PASS' in out, (code, out, calls)
+        compose = [c for c in calls if c.startswith('compose ')]
+        project = compose[0].split('-p ', 1)[1].split()[0]
+        assert project.startswith('mia-smoke-') and len(project) > len('mia-smoke-'), project
+        assert all(f'-p {project} ' in c for c in compose), compose
+        assert any(' up ' in f' {c} ' for c in compose) and any(' exec ' in f' {c} ' for c in compose), compose
+        assert ' down ' in f' {compose[-1]} ' and '-v' in compose[-1].split(), compose
+        for fail in ('up', 'exec'):
+            code, out, calls = _smoke(root, fail, port)
+            assert code == 1 and 'verify:smoke FAIL' in out, (fail, code, out)
+            last = [c for c in calls if c.startswith('compose ')][-1]
+            assert ' down ' in f' {last} ' and '-v' in last.split(), (fail, calls)
+        with socket.socket() as closed:  # bound but not listening: nothing answers /healthz
+            closed.bind(('127.0.0.1', 0))
+            code, out, _calls = _smoke(root, '', closed.getsockname()[1])
+        assert code == 1 and 'healthz' in out, (code, out)
+    finally:
+        server.shutdown()
+    code, out, calls = _smoke(root, 'info', port)
+    assert code != 0 and 'NOT RUN' in out and not any(c.startswith('compose ') for c in calls), (code, out, calls)
+
+
 def main():
-    for test in (test_lang, test_blueprint, test_links, test_commands, test_triggers):
+    for test in (test_lang, test_lang_panel_ui, test_spdx, test_metrics_guard, test_blueprint, test_links,
+                 test_commands, test_triggers,
+                 test_container, test_image_size, test_smoke):
         with tempfile.TemporaryDirectory() as root:
             test(root)
     print('gate tests passed')

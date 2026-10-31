@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+table: link.campaign_app
+description: >-
+  Campaign to project link built from campaign bindings. Fact tables join it on platform and campaign_id
+  to get project_id, so re-binding a campaign moves its whole history to the new project.
+grain: one row per ad platform campaign with a campaign binding
+keys: [platform, campaign_id]
+sources: [core.project_bindings]
+join_recipes: ["<ad fact>.platform = link.campaign_app.platform AND <ad fact>.campaign_id = link.campaign_app.campaign_id"]
+pitfalls:
+  - A campaign without a row here is unassigned and belongs to no project.
+  - A manual binding overrides automatic ones; a campaign still bound to two projects has status conflict and no project.
+columns:
+  - {name: platform, type: VARCHAR, description: "Connector id of the ad platform, e.g. meta_ads."}
+  - {name: campaign_id, type: VARCHAR, description: Campaign id as the platform reports it.}
+  - {name: app_id, type: VARCHAR, description: "MIA's app id of the promoted app; NULL until the app registry links campaigns to apps."}
+  - {name: project_id, type: VARCHAR, description: "The campaign's project; NULL when the bindings conflict."}
+  - {name: method, type: VARCHAR, description: "auto or manual: how the winning binding was made."}
+  - {name: status, type: VARCHAR, description: "assigned (one project) or conflict (bound to several projects)."}

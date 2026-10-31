@@ -1,0 +1,164 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+
+"""SQLAlchemy Core tables of ``state.sqlite`` at the head revision.
+
+Revisions under ``backend/migrations/versions`` create these tables with their own frozen DDL; this module
+is what the code queries. ``tests/unit/test_state.py`` fails when the two drift apart.
+"""
+
+from sqlalchemy import (
+    CheckConstraint,
+    Column,
+    ForeignKey,
+    Index,
+    Integer,
+    LargeBinary,
+    MetaData,
+    Table,
+    Text,
+    text,
+)
+
+metadata = MetaData()
+
+settings = Table(
+    "settings",
+    metadata,
+    Column("key", Text, primary_key=True),
+    Column("value", Text, nullable=False),  # JSON text
+    Column("updated_at", Text, nullable=False),  # ISO 8601 UTC, e.g. 2026-10-30T21:10:00Z
+)
+
+vault_records = Table(
+    "vault_records",
+    metadata,
+    Column("record_id", Text, primary_key=True),
+    Column("key_id", Text, nullable=False),
+    Column("wrapped_key", LargeBinary, nullable=False),
+    Column("ciphertext", LargeBinary, nullable=False),
+    Column("version", Integer, nullable=False),
+    Index("ix_vault_records_key_id", "key_id"),
+)
+
+# --- scheduler (revision 0002, P1.10) ------------------------------------------------------------------
+
+jobs = Table(
+    "jobs",
+    metadata,
+    Column("job_id", Integer, primary_key=True, autoincrement=True),
+    Column("kind", Text, nullable=False),  # pull / backfill / gap_fill / gap_scan / lake_maintenance
+    Column("source_id", Text, nullable=False),
+    Column("stream", Text, nullable=False),
+    Column("window_start", Text),  # ISO date, inclusive; NULL = the connector's cursor decides
+    Column("window_end", Text),  # ISO date, inclusive
+    Column("priority", Integer, nullable=False),  # lower runs first
+    Column("status", Text, nullable=False),  # queued / running / done / failed
+    Column("attempts", Integer, nullable=False),
+    Column("not_before", Text, nullable=False),  # ISO 8601 UTC
+    Column("dedupe_key", Text, nullable=False),
+    Column("created_at", Text, nullable=False),
+    Column("started_at", Text),
+    Column("finished_at", Text),
+    Column("error", Text),  # redacted (S-01)
+    Index("ix_jobs_ready", "status", "priority", "not_before"),
+    Index(
+        "ux_jobs_active_dedupe",
+        "dedupe_key",
+        unique=True,
+        sqlite_where=text("status IN ('queued', 'running')"),
+    ),
+)
+
+stream_schedule = Table(
+    "stream_schedule",
+    metadata,
+    Column("source_id", Text, primary_key=True),
+    Column("stream", Text, primary_key=True),
+    Column("next_due", Text, nullable=False),  # ISO 8601 UTC
+)
+
+# Source of `meta.gaps` (V-06): open gaps are re-queued, permanent ones closed with the retention window.
+gaps = Table(
+    "gaps",
+    metadata,
+    Column("source_id", Text, primary_key=True),
+    Column("stream", Text, primary_key=True),
+    Column("source_date", Text, primary_key=True),  # ISO date
+    Column("status", Text, nullable=False),  # open / permanent
+    Column("reason", Text, nullable=False),
+    Column("detected_at", Text, nullable=False),
+    Column("updated_at", Text, nullable=False),
+)
+
+# --- project model (revision 0003, P1.08, U-09) --------------------------------------------------------
+# The panel edits these; the writer copies them into core.projects/core.connections/core.project_bindings
+# on every warehouse run (mia.warehouse.projects). Credentials stay in vault_records (U-08).
+
+projects = Table(
+    "projects",
+    metadata,
+    Column("project_id", Text, primary_key=True),
+    Column("name", Text, nullable=False),
+    Column("aliases", Text, nullable=False),  # JSON list of strings
+    Column("description", Text),
+    Column("reporting_currency_hint", Text),  # ISO 4217 code, informational
+    Column("created_at", Text, nullable=False),  # ISO 8601 UTC
+)
+
+connections = Table(
+    "connections",
+    metadata,
+    Column("connection_id", Text, primary_key=True),
+    Column("source", Text, nullable=False),  # connector id
+    Column("level", Text, nullable=False),  # account / project
+    Column("owner_project_id", Text, ForeignKey("projects.project_id", ondelete="RESTRICT")),
+    Column("display_name", Text, nullable=False),
+    Column("status", Text, nullable=False),
+    Column("expires_at", Text),  # ISO 8601 UTC
+    Column("created_at", Text, nullable=False),
+)
+
+project_bindings = Table(
+    "project_bindings",
+    metadata,
+    Column("project_id", Text, ForeignKey("projects.project_id", ondelete="RESTRICT"), primary_key=True),
+    Column(
+        "connection_id", Text, ForeignKey("connections.connection_id", ondelete="RESTRICT"), primary_key=True
+    ),
+    Column("selector_type", Text, primary_key=True),
+    Column("selector_value", Text, primary_key=True),
+    Column("method", Text, nullable=False),  # auto / manual
+    Column("created_at", Text, nullable=False),
+    # A campaign belongs to one project per connection; a re-binding replaces the row (P1.08).
+    Index(
+        "ux_project_bindings_one_project_per_campaign",
+        "connection_id",
+        "selector_type",
+        "selector_value",
+        unique=True,
+        sqlite_where=text("selector_type = 'campaign'"),
+    ),
+)
+
+# --- published generations (revision 0004, P1.09, T-01) ------------------------------------------------
+# The writer publishes a read-only copy of mia.duckdb as published/gen-<n>.duckdb and switches the pointer
+# in one transaction; the query worker opens only the generation the pointer names (ADR-0022, ADR-0025).
+
+generations = Table(
+    "generations",
+    metadata,
+    Column("n", Integer, primary_key=True, autoincrement=False),
+    Column("file", Text, nullable=False),  # file name under <data dir>/published
+    Column("size_bytes", Integer, nullable=False),
+    Column("published_at", Text, nullable=False),  # ISO 8601 UTC
+    Column("pruned_at", Text),  # ISO 8601 UTC; set when the file is deleted
+)
+
+current_generation = Table(
+    "current_generation",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=False),
+    Column("n", Integer, ForeignKey("generations.n", ondelete="RESTRICT"), nullable=False),
+    Column("switched_at", Text, nullable=False),  # ISO 8601 UTC
+    CheckConstraint("id = 1", name="ck_current_generation_single_row"),
+)

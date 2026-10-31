@@ -1,6 +1,8 @@
 # `link` layer
 
-> Last updated: 2026-10-30 — P0.01 · Source: blueprint §8.7 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P1.08 · Source: blueprint §8.7 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+
+**Minimal `link.campaign_app` (P1.08):** `warehouse/sql/link/campaign_app.sql` builds one row per (`platform`, `campaign_id`) from the campaign bindings in `core.project_bindings` (`platform` = the connection's source). A manual binding overrides automatic ones; a campaign still bound to more than one project gets `status = 'conflict'` and `project_id` NULL, so it mixes into no project. A campaign without a row is unassigned. `app_id` stays NULL until P7.01 adds the automatic campaign → app path.
 
 | Table | Contents | How it is built (V-07) |
 |---|---|---|

@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+table: core.connections
+description: >-
+  Saved source connections without any credential. An account-level connection can serve many projects
+  through bindings; a project-level connection belongs to its owner project only.
+grain: one row per connection
+keys: [connection_id]
+sources: [state/connections]
+join_recipes: ["core.project_bindings.connection_id = core.connections.connection_id"]
+pitfalls:
+  - The credential itself is never in the warehouse; status and expires_at describe it.
+columns:
+  - {name: connection_id, type: VARCHAR, description: "MIA's connection id."}
+  - {name: source, type: VARCHAR, description: "Connector id of the source, e.g. meta_ads or revenuecat."}
+  - {name: level, type: VARCHAR, description: "account (sees many projects) or project (belongs to one project)."}
+  - {name: owner_project_id, type: VARCHAR, description: "The owner project of a project-level connection; NULL for account-level."}
+  - {name: display_name, type: VARCHAR, description: Name the user gave the connection.}
+  - {name: status, type: VARCHAR, description: "Connection state as recorded by MIA, e.g. active."}
+  - {name: expires_at, type: TIMESTAMP WITH TIME ZONE, description: "When the credential expires (UTC); NULL if it does not."}

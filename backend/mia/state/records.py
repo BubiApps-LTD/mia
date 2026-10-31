@@ -1,0 +1,151 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+
+"""The vault's ``RecordStore`` on ``state.sqlite``: sealed records only, never a plain value or data key.
+
+The key fence (P1 review r1) is the ``settings`` row ``vault.key_fence``. A vault write checks it in the
+same SQL statement that writes the record, so a rotation that has set the fence cannot miss a credential
+saved by a service still holding the old key.
+"""
+
+import json
+from datetime import UTC, datetime
+from typing import Final
+
+from sqlalchemy import Engine, delete, select, text, update
+from sqlalchemy.dialects.sqlite import insert
+
+from mia.state.schema import settings, vault_records
+from mia.vault import KeyFence, SealedRecord
+
+FENCE_KEY: Final = "vault.key_fence"
+
+# One statement: the insert happens only when no fence exists or the fence lets this key write.
+_SAVE_IF_ALLOWED = text(
+    """
+    INSERT INTO vault_records (record_id, key_id, wrapped_key, ciphertext, version)
+    SELECT :record_id, :key_id, :wrapped_key, :ciphertext, :version
+    WHERE NOT EXISTS (SELECT 1 FROM settings WHERE key = :fence_key)
+       OR EXISTS (
+            SELECT 1 FROM settings
+            WHERE key = :fence_key
+              AND json_extract(value, '$.active_key_id') = :key_id
+              AND json_extract(value, '$.rotating_to') IS NULL
+       )
+    ON CONFLICT (record_id) DO UPDATE SET
+        key_id = excluded.key_id,
+        wrapped_key = excluded.wrapped_key,
+        ciphertext = excluded.ciphertext,
+        version = excluded.version
+    """
+)
+
+
+def _now() -> str:
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+class SqliteRecordStore:
+    def __init__(self, engine: Engine) -> None:
+        self._engine = engine
+
+    def save_if_allowed(self, record: SealedRecord) -> bool:
+        params = {
+            "record_id": record.record_id,
+            "key_id": record.key_id,
+            "wrapped_key": record.wrapped_key,
+            "ciphertext": record.ciphertext,
+            "version": record.version,
+            "fence_key": FENCE_KEY,
+        }
+        with self._engine.begin() as conn:
+            return conn.execute(_SAVE_IF_ALLOWED, params).rowcount > 0
+
+    def replace_wrapping(self, previous: SealedRecord, record: SealedRecord) -> bool:
+        if record.record_id != previous.record_id:
+            return False
+        c = vault_records.c
+        stmt = (
+            update(vault_records)
+            .where(
+                c.record_id == previous.record_id,
+                c.key_id == previous.key_id,
+                c.wrapped_key == previous.wrapped_key,
+                c.ciphertext == previous.ciphertext,
+                c.version == previous.version,
+            )
+            .values(
+                key_id=record.key_id,
+                wrapped_key=record.wrapped_key,
+                ciphertext=record.ciphertext,
+                version=record.version,
+            )
+        )
+        with self._engine.begin() as conn:
+            return conn.execute(stmt).rowcount > 0
+
+    def fence(self) -> KeyFence | None:
+        with self._engine.connect() as conn:
+            value = conn.execute(
+                select(settings.c.value).where(settings.c.key == FENCE_KEY)
+            ).scalar_one_or_none()
+        if value is None:
+            return None
+        data = json.loads(value)
+        return KeyFence(active_key_id=data["active_key_id"], rotating_to=data.get("rotating_to"))
+
+    def set_fence(self, fence: KeyFence | None) -> None:
+        with self._engine.begin() as conn:
+            if fence is None:
+                conn.execute(delete(settings).where(settings.c.key == FENCE_KEY))
+                return
+            value = json.dumps(
+                {"active_key_id": fence.active_key_id, "rotating_to": fence.rotating_to}, sort_keys=True
+            )
+            stmt = insert(settings).values(key=FENCE_KEY, value=value, updated_at=_now())
+            conn.execute(
+                stmt.on_conflict_do_update(
+                    index_elements=[settings.c.key],
+                    set_={"value": stmt.excluded.value, "updated_at": stmt.excluded.updated_at},
+                )
+            )
+
+    def save(self, record: SealedRecord) -> None:
+        values = {
+            "record_id": record.record_id,
+            "key_id": record.key_id,
+            "wrapped_key": record.wrapped_key,
+            "ciphertext": record.ciphertext,
+            "version": record.version,
+        }
+        stmt = insert(vault_records).values(values)
+        stmt = stmt.on_conflict_do_update(
+            index_elements=[vault_records.c.record_id],
+            set_={k: stmt.excluded[k] for k in values if k != "record_id"},
+        )
+        with self._engine.begin() as conn:
+            conn.execute(stmt)
+
+    def load(self, record_id: str) -> SealedRecord | None:
+        with self._engine.connect() as conn:
+            row = conn.execute(
+                select(vault_records).where(vault_records.c.record_id == record_id)
+            ).one_or_none()
+        if row is None:
+            return None
+        return SealedRecord(
+            record_id=row.record_id,
+            key_id=row.key_id,
+            wrapped_key=bytes(row.wrapped_key),
+            ciphertext=bytes(row.ciphertext),
+            version=row.version,
+        )
+
+    def delete(self, record_id: str) -> bool:
+        with self._engine.begin() as conn:
+            result = conn.execute(delete(vault_records).where(vault_records.c.record_id == record_id))
+        return result.rowcount > 0
+
+    def record_ids(self) -> list[str]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(select(vault_records.c.record_id).order_by(vault_records.c.record_id))
+            return [r[0] for r in rows]

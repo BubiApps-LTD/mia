@@ -1,0 +1,434 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+
+"""The ``connector.yaml`` schema and its validation (blueprint §9.1, T-03, T-08, U-05).
+
+Every stream **declares** its cursor type, maximum window, history depth, restatement window, replacement
+rule, schedule and retention; every connector declares its egress allowlist and rate-limit policy. The
+loader rejects a missing or unknown key, a wrong type and an inconsistent value, and lists every problem
+with its path, so a bad declaration never reaches the scheduler.
+"""
+
+import re
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from datetime import date, time, timedelta
+from enum import StrEnum
+from pathlib import Path
+from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+import yaml
+
+from mia.scheduler.model import INTERNAL_SOURCE, StreamPlan
+
+
+class SpecError(ValueError):
+    """A ``connector.yaml`` failed validation; ``problems`` lists every finding as ``path: message``."""
+
+    def __init__(self, source: str, problems: Sequence[str]) -> None:
+        super().__init__(f"{source}: invalid connector declaration\n" + "\n".join(f"  {p}" for p in problems))
+        self.problems = tuple(problems)
+
+
+class Category(StrEnum):
+    ADS = "ads"
+    AD_REVENUE = "ad_revenue"
+    REVENUE = "revenue"
+    STORE = "store"
+    ANALYTICS = "analytics"
+    MMP = "mmp"
+    REFERENCE = "reference"
+
+
+class AuthType(StrEnum):
+    OAUTH2_USER = "oauth2_user"
+    SERVICE_ACCOUNT = "service_account"
+    API_KEY = "api_key"
+    JWT_ES256 = "jwt_es256"
+    NONE = "none"
+
+
+class ConnectionLevel(StrEnum):
+    ACCOUNT = "account"
+    PROJECT = "project"
+
+
+class Cursor(StrEnum):
+    DATE_WINDOW = "date_window"
+    UPDATED_SINCE = "updated_since"
+    FILE_LISTING = "file_listing"
+    REPORT_INSTANCE = "report_instance"
+    FULL_SNAPSHOT = "full_snapshot"
+
+
+class ReplacementMode(StrEnum):
+    APPEND = "append"
+    KEYED_UPSERT = "keyed_upsert"
+    REPLACE_SCOPE = "replace_scope"
+
+
+@dataclass(frozen=True, slots=True)
+class AuthSpec:
+    type: AuthType
+    credential_schema: Mapping[str, Any]  # JSON schema; the panel form is generated from it
+    guides: tuple[str, ...]  # official setup guide URLs
+
+
+@dataclass(frozen=True, slots=True)
+class RateLimitSpec:
+    requests_per_second: float
+    requests_per_hour: int | None
+    quota_headers: tuple[str, ...]  # watched usage headers (e.g. X-FB-Ads-Insights-Throttle)
+    retry_after_headers: tuple[str, ...]  # headers that carry the wait after a 429
+    max_inline_wait: timedelta  # longer waits end the job with RetryLater instead of sleeping
+
+
+@dataclass(frozen=True, slots=True)
+class ReplacementSpec:
+    mode: ReplacementMode
+    scope: tuple[str, ...]  # replace_scope: e.g. (account, source_date); keyed_upsert: the key
+    source_revision: str | None  # the source field that orders revisions (V-02), if any
+
+
+@dataclass(frozen=True, slots=True)
+class DeepReconcileSpec:
+    every_days: int
+    depth_days: int
+
+
+@dataclass(frozen=True, slots=True)
+class ScheduleSpec:
+    every: timedelta
+    publication_lag_days: int
+    publication_time: time | None  # local publication time at the source (e.g. ASC ~08:00 PT)
+    publication_tz: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class StreamSpec:
+    name: str
+    cursor: Cursor
+    max_window_days: int
+    backfill_depth_days: int
+    restatement_days: int
+    replacement: ReplacementSpec
+    attribution_lookback_days: int | None
+    deep_reconcile: DeepReconcileSpec
+    schedule: ScheduleSpec
+    retention_window_days: int | None  # None: the source keeps data indefinitely
+    caveats: str
+
+    def plan(self, source_id: str, expected_from: date | None = None) -> StreamPlan:
+        """The scheduler's view of this stream (T-03: the scheduler follows the declaration)."""
+        return StreamPlan(
+            source_id=source_id,
+            stream=self.name,
+            every=self.schedule.every,
+            max_window_days=self.max_window_days,
+            expected_from=expected_from,
+            retention_days=self.retention_window_days,
+            publication_lag_days=self.schedule.publication_lag_days,
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class ConnectorSpec:
+    id: str
+    display_name: str
+    category: Category
+    connection_level: ConnectionLevel
+    api_version: str
+    auth: AuthSpec
+    egress_domains: frozenset[str]
+    rate_limit: RateLimitSpec
+    streams: tuple[StreamSpec, ...]
+
+    def stream(self, name: str) -> StreamSpec:
+        for stream in self.streams:
+            if stream.name == name:
+                return stream
+        raise KeyError(f"{self.id} has no stream {name!r}")
+
+
+# --- validation -------------------------------------------------------------------------------------
+
+_ID = re.compile(r"^[a-z][a-z0-9_]{1,40}$")
+_LABEL = re.compile(r"^[a-z][a-z0-9_]*$")
+_DOMAIN = re.compile(r"^(\*\.)?([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
+_HEADER = re.compile(r"^[A-Za-z0-9-]+$")
+_EVERY = re.compile(r"^([1-9][0-9]*)(m|h|d)$")
+_HHMM = re.compile(r"^([01][0-9]|2[0-3]):([0-5][0-9])$")
+_UNITS = {"m": "minutes", "h": "hours", "d": "days"}
+_MAX_DAYS = 36500
+
+
+class _Checker:
+    """Collects problems while reading a mapping with strict keys."""
+
+    def __init__(self) -> None:
+        self.problems: list[str] = []
+
+    def fail(self, path: str, message: str) -> None:
+        self.problems.append(f"{path}: {message}")
+
+    def mapping(
+        self, value: object, path: str, required: set[str], optional: frozenset[str] | set[str] = frozenset()
+    ) -> Mapping[str, Any] | None:
+        if not isinstance(value, Mapping):
+            self.fail(path, "must be a mapping")
+            return None
+        for key in sorted(set(value) - required - optional, key=str):
+            self.fail(f"{path}.{key}", "unknown key")
+        for key in sorted(required - set(value)):
+            self.fail(f"{path}.{key}", "is required")
+        return value
+
+    def text(self, value: object, path: str, pattern: re.Pattern[str] | None = None) -> str:
+        if not isinstance(value, str) or not value.strip():
+            self.fail(path, "must be a non-empty string")
+            return ""
+        if pattern is not None and not pattern.match(value):
+            self.fail(path, f"{value!r} does not match {pattern.pattern}")
+        return value
+
+    def integer(self, value: object, path: str, low: int, high: int = _MAX_DAYS) -> int:
+        if isinstance(value, bool) or not isinstance(value, int):
+            self.fail(path, "must be an integer")
+            return low
+        if not low <= value <= high:
+            self.fail(path, f"must be between {low} and {high}")
+        return value
+
+    def optional_integer(self, value: object, path: str, low: int, high: int = _MAX_DAYS) -> int | None:
+        return None if value is None else self.integer(value, path, low, high)
+
+    def number(self, value: object, path: str) -> float:
+        if isinstance(value, bool) or not isinstance(value, int | float) or value <= 0:
+            self.fail(path, "must be a positive number")
+            return 1.0
+        return float(value)
+
+    def choice[E: StrEnum](self, value: object, path: str, enum: type[E]) -> E:
+        try:
+            if not isinstance(value, str):
+                raise ValueError(value)
+            return enum(value)
+        except ValueError:
+            self.fail(path, f"{value!r} is not one of {', '.join(e.value for e in enum)}")
+            return next(iter(enum))
+
+    def strings(self, value: object, path: str, pattern: re.Pattern[str] | None = None) -> tuple[str, ...]:
+        if value is None:
+            return ()
+        if not isinstance(value, list):
+            self.fail(path, "must be a list")
+            return ()
+        items = tuple(self.text(item, f"{path}[{i}]", pattern) for i, item in enumerate(value))
+        if len(set(items)) != len(items):
+            self.fail(path, "has duplicates")
+        return items
+
+
+def _auth(c: _Checker, raw: object) -> AuthSpec:
+    m = c.mapping(raw, "auth", {"type"}, {"credential_schema", "guides"}) or {}
+    kind = c.choice(m.get("type"), "auth.type", AuthType)
+    schema = m.get("credential_schema", {})
+    if not isinstance(schema, Mapping):
+        c.fail("auth.credential_schema", "must be a JSON schema mapping")
+        schema = {}
+    elif kind is not AuthType.NONE and schema.get("type") != "object":
+        c.fail("auth.credential_schema", "must be a JSON schema with type: object")
+    elif kind is AuthType.NONE and schema:
+        c.fail("auth.credential_schema", "must be empty when auth.type is none")
+    guides = c.strings(m.get("guides"), "auth.guides")
+    for i, guide in enumerate(guides):
+        if not guide.startswith("https://"):
+            c.fail(f"auth.guides[{i}]", "must be an https URL")
+    if kind is not AuthType.NONE and not guides:
+        c.fail("auth.guides", "must link at least one official setup guide")
+    return AuthSpec(type=kind, credential_schema=dict(schema), guides=guides)
+
+
+def _rate_limit(c: _Checker, raw: object) -> RateLimitSpec:
+    m = (
+        c.mapping(
+            raw,
+            "rate_limit",
+            {"requests_per_second"},
+            {"requests_per_hour", "quota_headers", "retry_after_headers", "max_inline_wait_seconds"},
+        )
+        or {}
+    )
+    retry_headers = c.strings(m.get("retry_after_headers", ["Retry-After"]), "rate_limit.retry_after_headers")
+    for i, header in enumerate(retry_headers):
+        if not _HEADER.match(header):
+            c.fail(f"rate_limit.retry_after_headers[{i}]", f"{header!r} is not a header name")
+    return RateLimitSpec(
+        requests_per_second=c.number(m.get("requests_per_second"), "rate_limit.requests_per_second"),
+        requests_per_hour=c.optional_integer(
+            m.get("requests_per_hour"), "rate_limit.requests_per_hour", 1, 10_000_000
+        ),
+        quota_headers=c.strings(m.get("quota_headers"), "rate_limit.quota_headers", _HEADER),
+        retry_after_headers=retry_headers,
+        max_inline_wait=timedelta(
+            seconds=c.integer(
+                m.get("max_inline_wait_seconds", 60), "rate_limit.max_inline_wait_seconds", 0, 900
+            )
+        ),
+    )
+
+
+def _schedule(c: _Checker, raw: object, path: str) -> ScheduleSpec:
+    m = c.mapping(raw, path, {"every"}, {"publication_lag_days", "publication_time", "publication_tz"}) or {}
+    every_text = c.text(m.get("every"), f"{path}.every")
+    match = _EVERY.match(every_text)
+    every = timedelta(hours=6)
+    if every_text and match is None:
+        c.fail(f"{path}.every", f"{every_text!r} must look like 30m, 6h or 1d")
+    elif match is not None:
+        every = timedelta(**{_UNITS[match.group(2)]: int(match.group(1))})
+    published: time | None = None
+    tz: str | None = None
+    if "publication_time" in m or "publication_tz" in m:
+        clock = c.text(m.get("publication_time"), f"{path}.publication_time", _HHMM)
+        tz = c.text(m.get("publication_tz"), f"{path}.publication_tz")
+        if _HHMM.match(clock):
+            published = time(int(clock[:2]), int(clock[3:]))
+        try:
+            ZoneInfo(tz)
+        except (ZoneInfoNotFoundError, ValueError):
+            c.fail(f"{path}.publication_tz", f"{tz!r} is not an IANA time zone")
+    return ScheduleSpec(
+        every=every,
+        publication_lag_days=c.integer(
+            m.get("publication_lag_days", 1), f"{path}.publication_lag_days", 0, 60
+        ),
+        publication_time=published,
+        publication_tz=tz,
+    )
+
+
+def _replacement(c: _Checker, raw: object, path: str) -> ReplacementSpec:
+    m = c.mapping(raw, path, {"mode"}, {"scope", "source_revision"}) or {}
+    mode = c.choice(m.get("mode"), f"{path}.mode", ReplacementMode)
+    scope = c.strings(m.get("scope"), f"{path}.scope", _LABEL)
+    if mode is not ReplacementMode.APPEND and not scope:
+        c.fail(f"{path}.scope", f"{mode.value} needs a scope or key (V-02)")
+    if mode is ReplacementMode.APPEND and scope:
+        c.fail(f"{path}.scope", "append takes no scope")
+    revision = m.get("source_revision")
+    if revision is not None:
+        revision = c.text(revision, f"{path}.source_revision", _LABEL)
+    return ReplacementSpec(mode=mode, scope=scope, source_revision=revision)
+
+
+_STREAM_REQUIRED = {
+    "name",
+    "cursor",
+    "max_window_days",
+    "backfill_depth_days",
+    "restatement_days",
+    "replacement",
+    "schedule",
+    "retention_window_days",
+}
+_STREAM_OPTIONAL = {"attribution_lookback_days", "deep_reconcile", "caveats"}
+
+
+def _stream(c: _Checker, raw: object, path: str) -> StreamSpec:
+    m = c.mapping(raw, path, _STREAM_REQUIRED, _STREAM_OPTIONAL) or {}
+    cursor = c.choice(m.get("cursor"), f"{path}.cursor", Cursor)
+    window = c.integer(m.get("max_window_days"), f"{path}.max_window_days", 1)
+    depth = c.integer(m.get("backfill_depth_days"), f"{path}.backfill_depth_days", 0)
+    restatement = c.integer(m.get("restatement_days"), f"{path}.restatement_days", 0)
+    retention = c.optional_integer(m.get("retention_window_days"), f"{path}.retention_window_days", 1)
+    if retention is not None and depth > retention:
+        c.fail(f"{path}.backfill_depth_days", "is deeper than retention_window_days")
+    if depth and restatement > depth:
+        c.fail(f"{path}.restatement_days", "is longer than backfill_depth_days")
+    deep_raw = m.get("deep_reconcile", {"every_days": 30, "depth_days": 90})
+    deep_map = c.mapping(deep_raw, f"{path}.deep_reconcile", {"every_days", "depth_days"}) or {}
+    deep = DeepReconcileSpec(
+        every_days=c.integer(deep_map.get("every_days", 30), f"{path}.deep_reconcile.every_days", 1),
+        depth_days=c.integer(deep_map.get("depth_days", 90), f"{path}.deep_reconcile.depth_days", 1),
+    )
+    caveats = m.get("caveats", "")
+    if not isinstance(caveats, str):
+        c.fail(f"{path}.caveats", "must be a string")
+        caveats = ""
+    return StreamSpec(
+        name=c.text(m.get("name"), f"{path}.name", _LABEL),
+        cursor=cursor,
+        max_window_days=window,
+        backfill_depth_days=depth,
+        restatement_days=restatement,
+        replacement=_replacement(c, m.get("replacement"), f"{path}.replacement"),
+        attribution_lookback_days=c.optional_integer(
+            m.get("attribution_lookback_days"), f"{path}.attribution_lookback_days", 0
+        ),
+        deep_reconcile=deep,
+        schedule=_schedule(c, m.get("schedule"), f"{path}.schedule"),
+        retention_window_days=retention,
+        caveats=caveats,
+    )
+
+
+_TOP_REQUIRED = {
+    "id",
+    "display_name",
+    "category",
+    "connection_level",
+    "api_version",
+    "auth",
+    "egress_domains",
+    "rate_limit",
+    "streams",
+}
+
+
+def parse_spec(raw: object, source: str = "connector.yaml", api_version: str | None = None) -> ConnectorSpec:
+    """Validate a parsed declaration; ``api_version`` is the connector's T-08 constant to cross-check."""
+    c = _Checker()
+    m = c.mapping(raw, "connector", _TOP_REQUIRED) or {}
+    connector_id = c.text(m.get("id"), "id", _ID)
+    if connector_id in {INTERNAL_SOURCE, "base", "registry"}:
+        c.fail("id", f"{connector_id!r} is reserved")
+    version = c.text(m.get("api_version"), "api_version")
+    if api_version is not None and version != api_version:
+        c.fail("api_version", f"{version!r} differs from the connector's API_VERSION {api_version!r} (T-08)")
+    domains = c.strings(m.get("egress_domains"), "egress_domains", _DOMAIN)
+    auth = _auth(c, m.get("auth"))
+    if not domains and "egress_domains" in m:
+        c.fail("egress_domains", "must list at least one domain (U-05)")
+    streams_raw = m.get("streams")
+    streams: list[StreamSpec] = []
+    if not isinstance(streams_raw, list) or not streams_raw:
+        c.fail("streams", "must be a non-empty list")
+    else:
+        streams = [_stream(c, s, f"streams[{i}]") for i, s in enumerate(streams_raw)]
+        names = [s.name for s in streams]
+        for name in sorted({n for n in names if names.count(n) > 1}):
+            c.fail("streams", f"duplicate stream name {name!r}")
+    spec = ConnectorSpec(
+        id=connector_id,
+        display_name=c.text(m.get("display_name"), "display_name"),
+        category=c.choice(m.get("category"), "category", Category),
+        connection_level=c.choice(m.get("connection_level"), "connection_level", ConnectionLevel),
+        api_version=version,
+        auth=auth,
+        egress_domains=frozenset(domains),
+        rate_limit=_rate_limit(c, m.get("rate_limit")),
+        streams=tuple(streams),
+    )
+    if c.problems:
+        raise SpecError(source, list(dict.fromkeys(c.problems)))
+    return spec
+
+
+def load_spec(path: Path, api_version: str | None = None) -> ConnectorSpec:
+    """Read and validate ``connector.yaml`` (safe YAML only)."""
+    try:
+        raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except yaml.YAMLError as exc:
+        raise SpecError(str(path), [f"not valid YAML: {exc}"]) from exc
+    return parse_spec(raw, str(path), api_version)

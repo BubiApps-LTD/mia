@@ -1,0 +1,329 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+
+"""The ``mia`` command line, run inside the container: ``docker exec mia mia <command>``.
+
+Commands: ``init`` and ``doctor`` (P1.14), ``rotate-key`` (P1.02), ``rebuild-warehouse`` (P1.06: builds
+``mia.duckdb`` from the raw lake from scratch, with the catalog in ``meta.datasets``/``meta.columns`` since
+P1.07 and the project model of ``state.sqlite`` since P1.08) and ``dev record`` (P1.12, a developer tool
+that records a redacted connector fixture). ``demo`` (P1.13) writes the synthetic demo world into the lake and
+the project model, plus the seeded known-truths file; ``backup``, ``restore``,
+``reset-password`` arrive with their tasks. ``compact`` (P1.15) merges the files of closed lake months into
+one file per month; ``--versions`` also drops never-visible versions. Output names key ids and paths only,
+never key
+material or a credential value.
+"""
+
+import argparse
+import asyncio
+import os
+import sys
+from collections.abc import Sequence
+from datetime import date
+from pathlib import Path
+
+from mia.connectors.base import ConnectorError, Transport
+from mia.connectors.base.recorder import RecordingRefused, record
+from mia.connectors.registry import CONNECTORS, ConnectorFactory, connector_by_id
+from mia.datadir import WAREHOUSE_FILE, init_data_dir
+from mia.demo.generator import VERSION_RULES, write_demo
+from mia.demo.identity import DEFAULT_SEED
+from mia.doctor import run_doctor
+from mia.lake import LakeWriteError
+from mia.lake.compaction import Compactor, StreamId, VersionRule, release_replaced, rule_from_spec
+from mia.state import MigrationError, SqliteRecordStore, data_dir, open_state, state_path
+from mia.state.projects import ProjectModelError, ProjectStore
+from mia.vault import MasterKeyError, RecordStore, VaultError, master_key_path
+from mia.vault.rotate import rotate_key
+from mia.warehouse.catalog import CatalogError, catalog_dir, load_catalog
+from mia.warehouse.graph import GraphError, load_models, models_dir
+from mia.warehouse.raw import WarehouseBusyError, lake_files_in_use, rebuild_warehouse
+
+
+def _open_record_store(data_dir: str | None) -> RecordStore:
+    """The vault records in ``<data dir>/state.sqlite`` (upgraded to the head revision first)."""
+    return SqliteRecordStore(open_state(state_path(Path(data_dir) if data_dir else None)))
+
+
+# Commands of the skeleton whose engine is not in this build yet: command -> the task that delivers it.
+NOT_BUILT: dict[str, str] = {}
+EXIT_NOT_BUILT = 3
+
+
+def _folder(args: argparse.Namespace) -> Path:
+    return Path(args.data_dir) if args.data_dir else data_dir()
+
+
+def _key_path(args: argparse.Namespace) -> Path:
+    return Path(args.key_file) if args.key_file else master_key_path()
+
+
+def _init(args: argparse.Namespace) -> int:
+    result = init_data_dir(_folder(args), _key_path(args))
+    print(f"data folder: {result.data_dir}")
+    print(f"folders created: {', '.join(result.created) if result.created else 'none (already present)'}")
+    master = result.master_key
+    where = master.path if master.path is not None else "MIA_MASTER_KEY environment variable"
+    print(f"master key: {master.key.key_id} ({master.source.value}, {where})")
+    if master.generated:
+        print("a new master key was generated: back up the key file now, it is needed to open any backup")
+    print(f"state.sqlite: revision {result.state_revision}")
+    return 0
+
+
+def _doctor(args: argparse.Namespace) -> int:
+    report = run_doctor(_folder(args), _key_path(args))
+    print(report.json() if args.json else report.text())
+    return 1 if report.failed else 0
+
+
+def _not_built(command: str) -> int:
+    print(
+        f"mia {command}: not available in this build yet (arrives with {NOT_BUILT[command]})", file=sys.stderr
+    )
+    return EXIT_NOT_BUILT
+
+
+def _demo(args: argparse.Namespace) -> int:
+    folder = _folder(args)
+    engine = open_state(state_path(folder))
+    try:
+        result = write_demo(folder, ProjectStore(engine), seed=args.seed)
+    finally:
+        engine.dispose()
+    print(f"demo seed: {result.seed}")
+    print(f"projects created: {result.projects_created}")
+    print(f"pulls written: {len(result.written)}, already in the lake: {result.skipped}")
+    print(f"known truths (seeded, never computed by MIA): {result.truths_path}")
+    print("next: mia rebuild-warehouse")
+    return 0
+
+
+def _rebuild_warehouse(args: argparse.Namespace) -> int:
+    folder = _folder(args)
+    try:
+        engine = open_state(state_path(folder))
+        try:
+            projects = ProjectStore(engine).snapshot()
+        finally:
+            engine.dispose()
+        result = rebuild_warehouse(
+            folder / "lake",
+            folder / WAREHOUSE_FILE,
+            load_models(models_dir()),
+            load_catalog(catalog_dir()),
+            projects,
+        )
+    except (WarehouseBusyError, GraphError, CatalogError, MigrationError) as exc:
+        print(f"mia rebuild-warehouse: {exc}", file=sys.stderr)
+        return 1
+    report = result.report
+    print(f"warehouse: {result.path}")
+    print(f"raw views: {len(result.raw_views)}")
+    print(f"models built: {len(report.rebuilt)}")
+    if report.waiting:
+        print(f"models waiting for their first pull: {', '.join(report.waiting)}")
+    _release_replaced(folder)
+    return 0
+
+
+def _release_replaced(folder: Path) -> None:
+    """Delete the lake files compactions replaced once neither the warehouse nor a generation reads them."""
+    in_use = lake_files_in_use(folder)
+    if in_use is None:
+        print("replaced lake files kept: a warehouse or generation is open in another process")
+        return
+    released = release_replaced(folder / "lake", in_use)
+    if released:
+        print(f"replaced lake files deleted: {len(released)}")
+
+
+def version_rules(connectors: Sequence[ConnectorFactory] = CONNECTORS) -> dict[StreamId, VersionRule]:
+    """The declared replacement rule of every known stream: the demo streams and the registered connectors."""
+    rules: dict[StreamId, VersionRule] = dict(VERSION_RULES)
+    for factory in connectors:
+        connector = factory()
+        spec = getattr(connector, "spec", None)
+        for stream in getattr(spec, "streams", ()):
+            rules[(connector.id, stream.name)] = rule_from_spec(stream.replacement)
+    return rules
+
+
+def _compact(args: argparse.Namespace, connectors: Sequence[ConnectorFactory]) -> int:
+    report = Compactor(_folder(args) / "lake").compact(
+        versions=args.versions, rules=version_rules(connectors) if args.versions else None
+    )
+    print(f"months compacted: {len(report.compacted)}, months still open: {report.open_months}")
+    print(f"lake files: {report.files_before} -> {report.files_after}")
+    if args.versions:
+        dropped = sum(c.dropped_rows for c in report.compacted)
+        print(f"never-visible version rows dropped: {dropped}")
+        if report.unruled:
+            names = ", ".join(f"{s}/{t}" for s, t in report.unruled)
+            print(f"streams without a declared replacement rule (versions kept): {names}")
+    _release_replaced(_folder(args))
+    return 0
+
+
+def _rotate_key(args: argparse.Namespace, store: RecordStore) -> int:
+    key_path = Path(args.key_file) if args.key_file else master_key_path()
+    staged = Path(args.new_key_file) if args.new_key_file else None
+    result = rotate_key(key_path, store, keep_old=args.keep_old_key, new_key_path=staged)
+    print(f"master key rotated: {result.old_key_id} -> {result.new_key_id} ({result.new_key_path})")
+    print(f"data keys re-wrapped: {result.rewrapped}, already under the new key: {result.already_current}")
+    if result.retired_key_path is not None:
+        print(f"old key kept for older backups: {result.retired_key_path} (mode 0400)")
+    else:
+        print("old key discarded: backups made before this rotation can no longer be opened")
+    if result.installed:
+        print("back up the new key file now, then restart the service so it loads the new key")
+    else:
+        print(
+            f"the key file {key_path} still holds the old key: install {result.new_key_path} as the master "
+            "key secret (for example `docker compose cp mia:<path> ./mia_master_key`, owner uid 10001, "
+            f"mode 0400), back it up, restart the service, then delete {result.new_key_path}"
+        )
+        print("until the restart the service cannot open or save credentials")
+    return 0
+
+
+def _dev_record(
+    args: argparse.Namespace, connectors: Sequence[ConnectorFactory], transport: Transport | None
+) -> int:
+    try:
+        connector = connector_by_id(args.connector, connectors)
+    except KeyError as exc:
+        print(f"mia dev record: {exc.args[0]}", file=sys.stderr)
+        return 1
+    start, end = date.fromisoformat(args.start), date.fromisoformat(args.end or args.start)
+    if end < start:
+        print("mia dev record: --end is before --start", file=sys.stderr)
+        return 1
+    secret_values = []
+    for name in args.secret_env:
+        value = os.environ.get(name)
+        if not value:
+            print(f"mia dev record: environment variable {name} is not set", file=sys.stderr)
+            return 1
+        secret_values.append(value)
+    out = (
+        Path(args.out)
+        if args.out
+        else Path("tests/fixtures/connectors") / connector.id / f"{start}_{end}.json"
+    )
+    try:
+        path = asyncio.run(
+            record(connector, start, end, out, secret_values=secret_values, transport=transport)
+        )
+    except (RecordingRefused, ConnectorError) as exc:
+        print(f"mia dev record: {type(exc).__name__}: {exc}", file=sys.stderr)
+        return 1
+    print(f"fixture written (redacted): {path}")
+    return 0
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="mia", description="MIA maintenance commands.")
+    commands = parser.add_subparsers(dest="command", required=True)
+    data_help = "data folder (default: $MIA_DATA_DIR or /data)"
+    key_help = "master key file (default: $MIA_MASTER_KEY_PATH or /run/secrets/mia_master_key)"
+    init = commands.add_parser(
+        "init", help="create the data folder layout, the master key and state.sqlite (idempotent)"
+    )
+    init.add_argument("--data-dir", help=data_help)
+    init.add_argument("--key-file", help=key_help)
+    doctor = commands.add_parser(
+        "doctor", help="check the installation and print a shareable report with secrets redacted"
+    )
+    doctor.add_argument("--data-dir", help=data_help)
+    doctor.add_argument("--key-file", help=key_help)
+    doctor.add_argument("--json", action="store_true", help="print the report as JSON")
+    demo = commands.add_parser("demo", help="write the synthetic demo data set into the lake")
+    demo.add_argument("--data-dir", help=data_help)
+    demo.add_argument("--seed", type=int, default=DEFAULT_SEED, help=f"world seed (default: {DEFAULT_SEED})")
+    rebuild = commands.add_parser(
+        "rebuild-warehouse", help="rebuild mia.duckdb from the raw lake (after a restore or corruption)"
+    )
+    rebuild.add_argument("--data-dir", help=data_help)
+    compact = commands.add_parser(
+        "compact", help="merge the lake files of closed months into one file per month (V-08)"
+    )
+    compact.add_argument("--data-dir", help=data_help)
+    compact.add_argument(
+        "--versions",
+        action="store_true",
+        help="also drop versions that were never visible at any as_of instant (stale out-of-order pulls)",
+    )
+    rotate = commands.add_parser(
+        "rotate-key", help="re-wrap every stored data key with a new master key (S-01)"
+    )
+    rotate.add_argument(
+        "--key-file", help="master key file (default: $MIA_MASTER_KEY_PATH or /run/secrets/mia_master_key)"
+    )
+    rotate.add_argument(
+        "--keep-old-key",
+        action="store_true",
+        help="keep the old key next to the new key as <file>.<key_id>.retired so older backups still open",
+    )
+    rotate.add_argument(
+        "--data-dir", help="data folder holding state.sqlite (default: $MIA_DATA_DIR or /data)"
+    )
+    rotate.add_argument(
+        "--new-key-file",
+        help="write the new key to this file instead of replacing the key file (needed when the key is a "
+        "read-only Docker secret); install it as the secret afterwards",
+    )
+    dev = commands.add_parser("dev", help="developer tools (not used in production)")
+    dev_commands = dev.add_subparsers(dest="dev_command", required=True)
+    rec = dev_commands.add_parser(
+        "record", help="record a connector pull as a redacted test fixture (redaction cannot be turned off)"
+    )
+    rec.add_argument("connector", help="connector id")
+    rec.add_argument("--start", required=True, help="first day of the window (YYYY-MM-DD)")
+    rec.add_argument("--end", help="last day of the window (YYYY-MM-DD, default: --start)")
+    rec.add_argument(
+        "--secret-env",
+        action="append",
+        default=[],
+        metavar="VAR",
+        help="environment variable holding a credential value to scrub from the fixture (repeatable)",
+    )
+    rec.add_argument(
+        "--out", help="fixture file (default: tests/fixtures/connectors/<connector>/<start>_<end>.json)"
+    )
+    return parser
+
+
+def main(
+    argv: Sequence[str] | None = None,
+    *,
+    store: RecordStore | None = None,
+    connectors: Sequence[ConnectorFactory] = CONNECTORS,
+    transport: Transport | None = None,
+) -> int:
+    args = _parser().parse_args(argv)
+    try:
+        if args.command == "dev" and args.dev_command == "record":
+            return _dev_record(args, connectors, transport)
+        if args.command == "init":
+            return _init(args)
+        if args.command == "doctor":
+            return _doctor(args)
+        if args.command == "demo":
+            return _demo(args)
+        if args.command == "rebuild-warehouse":
+            return _rebuild_warehouse(args)
+        if args.command == "compact":
+            return _compact(args, connectors)
+        if args.command in NOT_BUILT:
+            return _not_built(args.command)
+        if args.command == "rotate-key":
+            return _rotate_key(args, store if store is not None else _open_record_store(args.data_dir))
+    except (MasterKeyError, VaultError, MigrationError, ProjectModelError, LakeWriteError, OSError) as exc:
+        detail = exc.strerror if isinstance(exc, OSError) and exc.strerror else str(exc)
+        print(f"mia {args.command}: {detail}", file=sys.stderr)
+        return 1
+    return 2  # unreachable: argparse rejects unknown commands
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+table: core.project_bindings
+description: >-
+  Which part of a connection belongs to which project: an ad account, a campaign, a store app, a
+  RevenueCat project and so on. project_id in fact tables is derived from these rows, never from raw data.
+grain: one row per project, connection and selected part
+keys: [project_id, connection_id, selector_type, selector_value]
+sources: [state/project_bindings]
+join_recipes:
+  - "core.project_bindings.connection_id = core.connections.connection_id"
+  - "core.project_bindings.project_id = core.projects.project_id"
+pitfalls:
+  - An account-level part such as a shared ad account may be bound to several projects; a campaign is bound to one.
+columns:
+  - {name: project_id, type: VARCHAR, description: The project the part belongs to.}
+  - {name: connection_id, type: VARCHAR, description: The connection the part is reached through.}
+  - {name: source, type: VARCHAR, description: Connector id of the connection.}
+  - name: selector_type
+    type: VARCHAR
+    description: "Kind of part: store_app, ad_account, campaign, rc_project, ga4_property, bq_dataset, ad_unit, mmp_app or repo."
+  - {name: selector_value, type: VARCHAR, description: "The part's id in the source, e.g. the campaign id."}
+  - {name: method, type: VARCHAR, description: "auto (from discovery) or manual (chosen by the user)."}

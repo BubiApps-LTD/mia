@@ -1,0 +1,299 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+
+"""The job queue, stream schedule and gap records in ``state.sqlite`` (ADR-0004: no external queue)."""
+
+from collections.abc import Collection, Iterable
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta
+
+from sqlalchemy import Engine, Row, and_, delete, func, select, update
+from sqlalchemy.dialects.sqlite import insert
+
+from mia.scheduler.model import (
+    GapStatus,
+    Job,
+    JobKind,
+    JobStatus,
+    Priority,
+    chunks_newest_first,
+    to_text,
+)
+from mia.state.schema import gaps, jobs, stream_schedule
+from mia.vault import REDACTOR
+
+MAX_ERROR_CHARS = 500
+_ACTIVE = (JobStatus.QUEUED.value, JobStatus.RUNNING.value)
+
+
+@dataclass(frozen=True, slots=True)
+class GapRecord:
+    source_id: str
+    stream: str
+    source_date: date
+    status: GapStatus
+    reason: str
+
+
+def _job(row: Row[tuple[object, ...]]) -> Job:
+    m = row._mapping
+    return Job(
+        job_id=int(m["job_id"]),
+        kind=JobKind(m["kind"]),
+        source_id=str(m["source_id"]),
+        stream=str(m["stream"]),
+        window_start=date.fromisoformat(m["window_start"]) if m["window_start"] else None,
+        window_end=date.fromisoformat(m["window_end"]) if m["window_end"] else None,
+        priority=int(m["priority"]),
+        attempts=int(m["attempts"]),
+        status=JobStatus(m["status"]),
+    )
+
+
+def dedupe_key(kind: JobKind, source_id: str, stream: str, start: date | None, end: date | None) -> str:
+    window = f"{start.isoformat() if start else '-'}..{end.isoformat() if end else '-'}"
+    return f"{kind.value}:{source_id}:{stream}:{window}"
+
+
+class JobQueue:
+    def __init__(self, engine: Engine) -> None:
+        self._engine = engine
+
+    # --- enqueue ---------------------------------------------------------------------------------------
+
+    def enqueue(
+        self,
+        kind: JobKind,
+        source_id: str,
+        stream: str,
+        *,
+        priority: int,
+        now: datetime,
+        window: tuple[date, date] | None = None,
+        not_before: datetime | None = None,
+    ) -> int | None:
+        """Queue a job; an identical queued or running job makes this a no-op (returns ``None``)."""
+        start, end = window if window is not None else (None, None)
+        if start is not None and end is not None and start > end:
+            raise ValueError("a job window starts after it ends")
+        stmt = (
+            insert(jobs)
+            .values(
+                kind=kind.value,
+                source_id=source_id,
+                stream=stream,
+                window_start=start.isoformat() if start else None,
+                window_end=end.isoformat() if end else None,
+                priority=int(priority),
+                status=JobStatus.QUEUED.value,
+                attempts=0,
+                not_before=to_text(not_before or now),
+                dedupe_key=dedupe_key(kind, source_id, stream, start, end),
+                created_at=to_text(now),
+            )
+            .on_conflict_do_nothing(
+                index_elements=[jobs.c.dedupe_key],
+                index_where=jobs.c.status.in_(_ACTIVE),
+            )
+        )
+        with self._engine.begin() as conn:
+            result = conn.execute(stmt)
+        if result.rowcount == 0:
+            return None
+        key = result.inserted_primary_key
+        return int(key[0]) if key is not None else None
+
+    def enqueue_backfill(
+        self, source_id: str, stream: str, *, oldest: date, newest: date, max_window_days: int, now: datetime
+    ) -> list[int]:
+        """Queue a backfill in ``max_window_days`` chunks at low priority, newest chunk first."""
+        ids = []
+        for window in chunks_newest_first(oldest, newest, max_window_days):
+            job_id = self.enqueue(
+                JobKind.BACKFILL, source_id, stream, priority=Priority.BACKFILL, now=now, window=window
+            )
+            if job_id is not None:
+                ids.append(job_id)
+        return ids
+
+    # --- dispatch --------------------------------------------------------------------------------------
+
+    def ready(self, now: datetime, limit: int = 200, *, exclude_sources: Collection[str] = ()) -> list[Job]:
+        """Queued jobs whose time has come, in dispatch order, leaving out ``exclude_sources``.
+
+        Priority first; within a priority the newest window first (backfill runs newest → oldest), then
+        the order of arrival. The dispatcher excludes sources whose bucket is closed, so a long queue of a
+        paused source cannot fill the page and hide other sources' jobs.
+        """
+        query = (
+            select(jobs)
+            .where(
+                jobs.c.status == JobStatus.QUEUED.value,
+                jobs.c.not_before <= to_text(now),
+                jobs.c.source_id.not_in(list(exclude_sources)),
+            )
+            .order_by(
+                jobs.c.priority,
+                jobs.c.window_end.is_(None),
+                jobs.c.window_end.desc(),
+                jobs.c.job_id,
+            )
+            .limit(limit)
+        )
+        with self._engine.connect() as conn:
+            return [_job(r) for r in conn.execute(query)]
+
+    def claim(self, job_id: int, now: datetime) -> bool:
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                update(jobs)
+                .where(jobs.c.job_id == job_id, jobs.c.status == JobStatus.QUEUED.value)
+                .values(status=JobStatus.RUNNING.value, started_at=to_text(now), attempts=jobs.c.attempts + 1)
+            )
+        return result.rowcount == 1
+
+    def complete(self, job_id: int, now: datetime) -> None:
+        self._finish(job_id, JobStatus.DONE, now, None)
+
+    def fail(self, job_id: int, now: datetime, error: str) -> None:
+        self._finish(job_id, JobStatus.FAILED, now, error)
+
+    def _finish(self, job_id: int, status: JobStatus, now: datetime, error: str | None) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                update(jobs)
+                .where(jobs.c.job_id == job_id)
+                .values(status=status.value, finished_at=to_text(now), error=_clean(error))
+            )
+
+    def retry(self, job_id: int, not_before: datetime, error: str, *, count_attempt: bool = True) -> None:
+        """Put a running job back in the queue; a rate-limit wait does not use up an attempt."""
+        values: dict[str, object] = {
+            "status": JobStatus.QUEUED.value,
+            "not_before": to_text(not_before),
+            "error": _clean(error),
+            "started_at": None,
+        }
+        if not count_attempt:
+            values["attempts"] = jobs.c.attempts - 1
+        with self._engine.begin() as conn:
+            conn.execute(update(jobs).where(jobs.c.job_id == job_id).values(**values))
+
+    def recover(self) -> int:
+        """After a crash, jobs left ``running`` go back to the queue (they are idempotent, T-02)."""
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                update(jobs)
+                .where(jobs.c.status == JobStatus.RUNNING.value)
+                .values(status=JobStatus.QUEUED.value, started_at=None)
+            )
+        return int(result.rowcount)
+
+    def status_counts(self) -> dict[str, int]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(select(jobs.c.status, func.count()).group_by(jobs.c.status))
+            return {str(s): int(n) for s, n in rows}
+
+    def jobs(self, *, kind: JobKind | None = None, status: JobStatus | None = None) -> list[Job]:
+        query = select(jobs).order_by(jobs.c.job_id)
+        if kind is not None:
+            query = query.where(jobs.c.kind == kind.value)
+        if status is not None:
+            query = query.where(jobs.c.status == status.value)
+        with self._engine.connect() as conn:
+            return [_job(r) for r in conn.execute(query)]
+
+    def error_of(self, job_id: int) -> str | None:
+        with self._engine.connect() as conn:
+            value = conn.execute(select(jobs.c.error).where(jobs.c.job_id == job_id)).scalar_one_or_none()
+        return None if value is None else str(value)
+
+    # --- stream schedule -------------------------------------------------------------------------------
+
+    def next_due(self, source_id: str, stream: str) -> str | None:
+        with self._engine.connect() as conn:
+            value = conn.execute(
+                select(stream_schedule.c.next_due).where(
+                    stream_schedule.c.source_id == source_id, stream_schedule.c.stream == stream
+                )
+            ).scalar_one_or_none()
+        return None if value is None else str(value)
+
+    def set_next_due(self, source_id: str, stream: str, moment: datetime) -> None:
+        stmt = insert(stream_schedule).values(source_id=source_id, stream=stream, next_due=to_text(moment))
+        stmt = stmt.on_conflict_do_update(
+            index_elements=[stream_schedule.c.source_id, stream_schedule.c.stream],
+            set_={"next_due": stmt.excluded.next_due},
+        )
+        with self._engine.begin() as conn:
+            conn.execute(stmt)
+
+    # --- gaps (source of meta.gaps, V-06) --------------------------------------------------------------
+
+    def record_gaps(self, records: Iterable[GapRecord], now: datetime) -> None:
+        """Upsert gaps; a permanent gap never goes back to open."""
+        stamp = to_text(now)
+        with self._engine.begin() as conn:
+            for rec in records:
+                stmt = insert(gaps).values(
+                    source_id=rec.source_id,
+                    stream=rec.stream,
+                    source_date=rec.source_date.isoformat(),
+                    status=rec.status.value,
+                    reason=rec.reason,
+                    detected_at=stamp,
+                    updated_at=stamp,
+                )
+                stmt = stmt.on_conflict_do_update(
+                    index_elements=[gaps.c.source_id, gaps.c.stream, gaps.c.source_date],
+                    set_={
+                        "status": stmt.excluded.status,
+                        "reason": stmt.excluded.reason,
+                        "updated_at": stmt.excluded.updated_at,
+                    },
+                    where=and_(gaps.c.status == GapStatus.OPEN.value, stmt.excluded.status != gaps.c.status),
+                )
+                conn.execute(stmt)
+
+    def close_open_gaps(self, source_id: str, stream: str, covered: Iterable[date]) -> int:
+        days = [d.isoformat() for d in covered]
+        if not days:
+            return 0
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                delete(gaps).where(
+                    gaps.c.source_id == source_id,
+                    gaps.c.stream == stream,
+                    gaps.c.status == GapStatus.OPEN.value,
+                    gaps.c.source_date.in_(days),
+                )
+            )
+        return int(result.rowcount)
+
+    def gaps(self, source_id: str | None = None, stream: str | None = None) -> list[GapRecord]:
+        query = select(gaps).order_by(gaps.c.source_id, gaps.c.stream, gaps.c.source_date)
+        if source_id is not None:
+            query = query.where(gaps.c.source_id == source_id)
+        if stream is not None:
+            query = query.where(gaps.c.stream == stream)
+        with self._engine.connect() as conn:
+            return [
+                GapRecord(
+                    source_id=r.source_id,
+                    stream=r.stream,
+                    source_date=date.fromisoformat(r.source_date),
+                    status=GapStatus(r.status),
+                    reason=r.reason,
+                )
+                for r in conn.execute(query)
+            ]
+
+
+def _clean(error: str | None) -> str | None:
+    """S-01: a stored error is scrubbed of every registered secret and capped."""
+    if error is None:
+        return None
+    return REDACTOR.redact(error)[:MAX_ERROR_CHARS]
+
+
+def day_range(start: date, end: date) -> list[date]:
+    return [start + timedelta(days=i) for i in range((end - start).days + 1)]

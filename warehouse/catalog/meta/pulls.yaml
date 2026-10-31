@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+table: meta.pulls
+description: >-
+  Every pull the lake recorded, one row per pull manifest entry, including pulls that wrote no file:
+  unchanged re-pulls (same content hash as the pull named in same_as), explicitly empty pulls and
+  truncated pulls that are never published. Written from the lake records on every warehouse build.
+grain: one row per pull
+keys: [pull_id]
+sources: [lake/_manifest]
+join_recipes:
+  - "<raw, core or hist table>.pull_id = meta.pulls.pull_id"
+  - "meta.pulls.same_as = meta.pulls.pull_id (the pull holding the rows of an unchanged pull)"
+pitfalls:
+  - "An unchanged pull has no rows of its own in raw; its rows are those of the pull named in same_as."
+  - A pull with complete = false was truncated and never reaches core or hist.
+columns:
+  - {name: pull_id, type: VARCHAR, description: "Id of the pull; the pull_id column of raw rows refers to it."}
+  - {name: source, type: VARCHAR, description: Source the pull came from.}
+  - {name: stream, type: VARCHAR, description: Stream of the source.}
+  - {name: account_id, type: VARCHAR, description: Account of the source the pull read.}
+  - {name: pulled_at, type: TIMESTAMP WITH TIME ZONE, description: When the pull was made (UTC).}
+  - {name: window_start, type: DATE, description: "First day of the requested window; NULL for snapshots."}
+  - {name: window_end, type: DATE, description: "Last day of the requested window; NULL for snapshots."}
+  - {name: source_revision, type: VARCHAR, description: "The source's revision of the pull, when the source reports one."}
+  - {name: complete, type: BOOLEAN, description: False when pagination was truncated; such a pull is never published.}
+  - {name: api_version, type: VARCHAR, description: API version the connector used.}
+  - name: content_hash
+    type: VARCHAR
+    description: "SHA-256 of the Arrow schema and batches as delivered; equal hashes mean identical content."
+  - {name: row_count, type: BIGINT, description: Rows the source delivered in the pull., unit: rows, additivity: not_additive}
+  - {name: status, type: VARCHAR, description: "written, unchanged (no file, see same_as) or empty."}
+  - {name: same_as, type: VARCHAR, description: "For an unchanged pull, the pull that holds the identical rows; else NULL."}
+  - {name: file_count, type: INTEGER, description: Parquet files the pull wrote (one per month partition)., unit: files, additivity: not_additive}

@@ -1,0 +1,396 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+
+"""Acceptance test for P1.07: the catalog loader (blueprint §8.8/§8.10, S-10).
+
+``warehouse/catalog`` loads into ``meta.datasets``/``meta.columns`` with ``additivity``, ``pii_class`` and
+``mcp_exposure`` (closed value sets, S-10 exposure defaults, unknown keys rejected). Publishing refuses a
+warehouse with an undocumented table or column, a documented column the table lacks or a type that differs
+from the declared one, and leaves the previous ``meta`` tables in place. Lake → core → catalog runs end to
+end through ``rebuild_warehouse`` and ``mia rebuild-warehouse``, and the result is deterministic.
+"""
+
+import importlib.util
+import sys
+from pathlib import Path
+
+import duckdb
+import pytest
+
+from mia import cli
+from mia.lake import LakeWriter
+from mia.warehouse import (
+    CatalogError,
+    build_graph,
+    catalog_dir,
+    load_catalog,
+    load_models,
+    parse_model,
+    publish_catalog,
+    rebuild_warehouse,
+    undocumented,
+)
+from mia.warehouse import catalog as catalog_module
+from mia.warehouse.builder import WarehouseBuilder
+from tests.unit.test_warehouse_builder import D1, D2, LAKE_MODEL, Clock, pull
+
+REPO = Path(__file__).resolve().parents[3]
+
+DAYS_CATALOG = """table: core.days
+description: Campaign days, newest source revision.
+grain: one row per campaign day, newest source revision
+keys: [source_date, key]
+sources: [ads/days]
+join_recipes: ["core.days.key = link.keys.key"]
+pitfalls: [Days restate for 28 days.]
+restatement_window: 28 days
+columns:
+  - {name: source_date, description: Source-local day., type: DATE}
+  - name: key
+    description: Campaign id as the source reports it.
+    pii_class: pseudonymous_id
+    source_field: campaign_id
+  - name: value
+    description: Reported value.
+    additivity: "overlaps_with:core.other"
+    example: 10
+"""
+
+
+def write_catalog(root: Path, files: dict[str, str]) -> Path:
+    for rel, text in files.items():
+        path = root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    return root
+
+
+def with_meta(root: Path, files: dict[str, str]) -> Path:
+    """A catalog folder holding the repository's meta catalog plus ``files``."""
+    meta = {
+        f"meta/{p.name}": p.read_text(encoding="utf-8")
+        for p in sorted((catalog_dir() / "meta").glob("*.yaml"))
+    }
+    return write_catalog(root, {**meta, **files})
+
+
+def days_db() -> duckdb.DuckDBPyConnection:
+    conn = duckdb.connect(":memory:")
+    conn.execute("CREATE SCHEMA raw")
+    conn.execute(
+        "CREATE TABLE raw.ads__days (source_date DATE, key VARCHAR, value VARCHAR, source_revision VARCHAR,"
+        " pulled_at TIMESTAMPTZ)"
+    )
+    WarehouseBuilder(build_graph([parse_model("core.days", LAKE_MODEL)])).build(conn)
+    return conn
+
+
+def rows(conn: duckdb.DuckDBPyConnection, sql: str) -> list[tuple[object, ...]]:
+    return conn.execute(sql).fetchall()
+
+
+# --- loading ----------------------------------------------------------------------------------------------
+
+
+def test_repository_catalog_loads_and_documents_the_meta_tables() -> None:
+    assert catalog_dir() == REPO / "warehouse" / "catalog"
+    catalog = load_catalog(catalog_dir())
+    assert {"meta.datasets", "meta.columns"} <= set(catalog.datasets)
+    columns = catalog["meta.columns"]
+    assert {"additivity", "pii_class", "mcp_exposure"} <= {c.name for c in columns.columns}
+    assert columns.keys == ("dataset", "column_name")
+
+
+def test_value_sets_match_catalog_check() -> None:
+    spec = importlib.util.spec_from_file_location("catalog_check", REPO / "infra/scripts/catalog_check.py")
+    assert spec is not None
+    assert spec.loader is not None
+    sys.path.insert(0, str(REPO / "infra/scripts"))
+    try:
+        gate = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(gate)
+    finally:
+        sys.path.remove(str(REPO / "infra/scripts"))
+    assert gate.ADDITIVITY == catalog_module.ADDITIVITY
+    assert gate.OVERLAPS_PREFIX == catalog_module.OVERLAPS_PREFIX
+    assert gate.PII_CLASSES == catalog_module.PII_CLASSES
+    assert gate.MCP_EXPOSURES == catalog_module.MCP_EXPOSURES
+    assert gate.TABLE_KEYS == catalog_module.TABLE_KEYS
+    assert gate.COLUMN_KEYS == catalog_module.COLUMN_KEYS
+
+
+def test_load_reads_attributes_and_s10_exposure_defaults(tmp_path: Path) -> None:
+    ids = """description: Identifiers.
+grain: one row per user
+keys: user_key
+columns:
+  user_key: {description: Provider user id., pii_class: pseudonymous_id}
+  idfa: {description: Advertising id., pii_class: ad_id}
+  email: {description: Email address., pii_class: direct}
+  amm_row: {description: Restricted row-level field., pii_class: none, mcp_exposure: hide}
+  spend: {description: Spend., additivity: sum_safe, vendor_computed: true}
+"""
+    root = write_catalog(tmp_path, {"core/days.yaml": DAYS_CATALOG, "link.users.yaml": ids})
+    catalog = load_catalog(root)
+    assert list(catalog.datasets) == ["core.days", "link.users"]
+    days = catalog["core.days"]
+    assert (days.layer, days.keys, days.sources, days.restatement_window, days.path) == (
+        "core",
+        ("source_date", "key"),
+        ("ads/days",),
+        "28 days",
+        "core/days.yaml",
+    )
+    key = days.column("key")
+    assert key is not None
+    assert (key.pii_class, key.mcp_exposure, key.source_field) == (
+        "pseudonymous_id",
+        "show",
+        "campaign_id",
+    )
+    value = days.column("value")
+    assert value is not None
+    assert (value.additivity, value.example, value.pii_class) == (
+        "overlaps_with:core.other",
+        "10",
+        "none",
+    )
+    users = catalog["link.users"]
+    assert users.keys == ("user_key",)
+    exposure = {c.name: (c.pii_class, c.mcp_exposure) for c in users.columns}
+    assert exposure == {
+        "user_key": ("pseudonymous_id", "show"),
+        "idfa": ("ad_id", "hash"),
+        "email": ("direct", "hash"),
+        "amm_row": ("none", "hide"),
+        "spend": ("none", "show"),
+    }
+    spend = users.column("spend")
+    assert spend is not None
+    assert spend.vendor_computed
+    assert spend.additivity == "sum_safe"
+    assert load_catalog(tmp_path / "missing").datasets == {}
+
+
+@pytest.mark.parametrize(
+    ("change", "needle"),
+    [
+        (('additivity: "overlaps_with:core.other"', "additivity: summable"), "additivity `summable`"),
+        (('additivity: "overlaps_with:core.other"', 'additivity: "overlaps_with:"'), "overlaps_with:`"),
+        (("pii_class: pseudonymous_id", "pii_class: email"), "pii_class `email`"),
+        (("pii_class: pseudonymous_id", "pii-class: direct"), "unknown key `pii-class`"),
+        (("pii_class: pseudonymous_id", "mcp_exposure: mask"), "mcp_exposure `mask`"),
+        (("example: 10", 'vendor_computed: "yes"'), "`vendor_computed` must be"),
+        (("restatement_window: 28 days", "caveat: x"), "unknown key `caveat`"),
+        (("keys: [source_date, key]", "keys: [source_date, ad_id]"), "key `ad_id` is not a documented"),
+        (("description: Campaign days, newest source revision.\n", ""), "has no `description`"),
+        (("description: Reported value.", "unit: x"), "core.days.value has no description"),
+        (("table: core.days", "table: staging.days"), "table `staging.days` is not <layer>.<table>"),
+        (
+            ("  - {name: source_date", "  - {name: key, description: dup}\n  - {name: source_date"),
+            "column key is documented twice",
+        ),
+    ],
+)
+def test_load_rejects_invalid_files(tmp_path: Path, change: tuple[str, str], needle: str) -> None:
+    old, new = change
+    assert old in DAYS_CATALOG
+    root = write_catalog(tmp_path, {"core/days.yaml": DAYS_CATALOG.replace(old, new)})
+    with pytest.raises(CatalogError) as exc:
+        load_catalog(root)
+    assert any(needle in p for p in exc.value.problems), exc.value.problems
+
+
+def test_load_reports_every_problem_and_duplicates(tmp_path: Path) -> None:
+    root = write_catalog(
+        tmp_path,
+        {
+            "core/days.yaml": DAYS_CATALOG,
+            "core.days.yml": DAYS_CATALOG,
+            "core/bad.yaml": "- a list\n",
+            "core/broken.yaml": "table: [unclosed\n",
+        },
+    )
+    with pytest.raises(CatalogError) as exc:
+        load_catalog(root)
+    problems = exc.value.problems
+    assert any("table core.days is already documented in" in p for p in problems), problems
+    assert any("core/bad.yaml: a catalog file must be a mapping" in p for p in problems), problems
+    assert any("core/broken.yaml: invalid YAML" in p for p in problems), problems
+
+
+# --- publishing -------------------------------------------------------------------------------------------
+
+
+def test_publish_writes_meta_datasets_and_columns(tmp_path: Path) -> None:
+    catalog = load_catalog(with_meta(tmp_path, {"core/days.yaml": DAYS_CATALOG}))
+    conn = days_db()
+    publish_catalog(conn, catalog)
+    assert rows(
+        conn,
+        "SELECT dataset, layer, keys, sources, join_recipes, pitfalls, restatement_window,"
+        " catalog_file FROM meta.datasets WHERE dataset NOT IN ('meta.pulls', 'meta.retention_log')"
+        " ORDER BY dataset",
+    ) == [
+        (
+            "core.days",
+            "core",
+            ["source_date", "key"],
+            ["ads/days"],
+            ["core.days.key = link.keys.key"],
+            ["Days restate for 28 days."],
+            "28 days",
+            "core/days.yaml",
+        ),
+        (
+            "meta.columns",
+            "meta",
+            ["dataset", "column_name"],
+            ["warehouse/catalog"],
+            ["meta.columns.dataset = meta.datasets.dataset"],
+            [],
+            None,
+            "meta/columns.yaml",
+        ),
+        ("meta.datasets", "meta", ["dataset"], ["warehouse/catalog"], [], [], None, "meta/datasets.yaml"),
+    ]
+    assert rows(
+        conn,
+        "SELECT column_name, ordinal, data_type, unit, example, vendor_computed, source_field, additivity,"
+        " pii_class, mcp_exposure FROM meta.columns WHERE dataset = 'core.days' ORDER BY ordinal",
+    ) == [
+        ("source_date", 1, "DATE", None, None, False, None, None, "none", "show"),
+        ("key", 2, "VARCHAR", None, None, False, "campaign_id", None, "pseudonymous_id", "show"),
+        ("value", 3, "VARCHAR", None, "10", False, None, "overlaps_with:core.other", "none", "show"),
+    ]
+    # meta.columns documents itself with the types the warehouse actually has
+    assert rows(
+        conn,
+        "SELECT column_name, data_type FROM meta.columns WHERE dataset = 'meta.columns'"
+        " AND column_name IN ('ordinal', 'vendor_computed') ORDER BY ordinal",
+    ) == [("ordinal", "INTEGER"), ("vendor_computed", "BOOLEAN")]
+    total = sum(len(d.columns) for d in catalog.datasets.values())
+    assert rows(conn, "SELECT count(*) FROM meta.columns") == [(total,)]
+    assert undocumented(conn, catalog) == []
+
+
+def test_publish_is_deterministic(tmp_path: Path) -> None:
+    catalog = load_catalog(with_meta(tmp_path, {"core/days.yaml": DAYS_CATALOG}))
+    first, second = days_db(), days_db()
+    publish_catalog(first, catalog)
+    publish_catalog(second, catalog)
+    publish_catalog(second, catalog)  # republishing replaces, never appends
+    for name in ("meta.datasets", "meta.columns"):
+        query = f"SELECT * FROM {name} ORDER BY ALL"  # noqa: S608
+        assert rows(first, query) == rows(second, query)
+
+
+@pytest.mark.parametrize(
+    ("sql", "needle"),
+    [
+        ("CREATE TABLE core.extra (a INT)", "table core.extra is not documented in warehouse/catalog"),
+        ("CREATE SCHEMA link; CREATE VIEW link.v AS SELECT 1 AS a", "table link.v is not documented"),
+        (
+            "ALTER TABLE core.days ADD COLUMN spend INT",
+            "column core.days.spend is not documented in core/days.yaml",
+        ),
+        (
+            "ALTER TABLE core.days DROP COLUMN value",
+            "column core.days.value is documented in core/days.yaml but",
+        ),
+        ("ALTER TABLE core.days ALTER source_date TYPE VARCHAR", "core.days.source_date is VARCHAR but"),
+    ],
+)
+def test_publish_refuses_an_undocumented_table_or_column(tmp_path: Path, sql: str, needle: str) -> None:
+    catalog = load_catalog(with_meta(tmp_path, {"core/days.yaml": DAYS_CATALOG}))
+    conn = days_db()
+    publish_catalog(conn, catalog)
+    before = rows(conn, "SELECT * FROM meta.columns ORDER BY ALL")
+    conn.execute(sql)
+    with pytest.raises(CatalogError) as exc:
+        publish_catalog(conn, catalog)
+    assert any(needle in p for p in exc.value.problems), exc.value.problems
+    assert rows(conn, "SELECT * FROM meta.columns ORDER BY ALL") == before  # rolled back
+
+
+def test_publish_refuses_a_catalog_without_the_meta_tables(tmp_path: Path) -> None:
+    catalog = load_catalog(write_catalog(tmp_path, {"core/days.yaml": DAYS_CATALOG}))
+    with pytest.raises(CatalogError) as exc:
+        publish_catalog(days_db(), catalog)
+    assert "table meta.columns is not documented in warehouse/catalog" in exc.value.problems
+
+
+def test_documented_but_not_yet_built_tables_take_the_declared_type(tmp_path: Path) -> None:
+    waiting = DAYS_CATALOG.replace("table: core.days", "table: core.later")
+    catalog = load_catalog(with_meta(tmp_path, {"core/days.yaml": DAYS_CATALOG, "core/later.yaml": waiting}))
+    conn = days_db()
+    publish_catalog(conn, catalog)
+    assert rows(
+        conn, "SELECT column_name, data_type FROM meta.columns WHERE dataset = 'core.later' ORDER BY ordinal"
+    ) == [("source_date", "DATE"), ("key", None), ("value", None)]
+
+
+# --- lake → core → catalog --------------------------------------------------------------------------------
+
+
+def test_rebuild_flows_lake_to_core_to_catalog(tmp_path: Path) -> None:
+    lake, target, sql = tmp_path / "lake", tmp_path / "mia.duckdb", tmp_path / "sql"
+    (sql / "core").mkdir(parents=True)
+    (sql / "core" / "days.sql").write_text(LAKE_MODEL)
+    catalog = load_catalog(with_meta(tmp_path / "catalog", {"core/days.yaml": DAYS_CATALOG}))
+    writer = LakeWriter(lake, clock=Clock())
+    pull(writer, [(D1, "c1", "10"), (D2, "c1", "20")], "r1")
+
+    rebuild_warehouse(lake, target, load_models(sql), catalog)
+    with duckdb.connect(str(target), read_only=True) as conn:
+        assert rows(conn, "SELECT count(*) FROM core.days") == [(2,)]
+        assert rows(conn, "SELECT dataset FROM meta.datasets ORDER BY dataset") == [
+            ("core.days",),
+            ("meta.columns",),
+            ("meta.datasets",),
+            ("meta.pulls",),
+            ("meta.retention_log",),
+        ]
+        assert rows(conn, "SELECT status, row_count, file_count FROM meta.pulls") == [("written", 2, 1)]
+        first = rows(conn, "SELECT * FROM meta.columns ORDER BY ALL")
+
+    rebuild_warehouse(lake, target, load_models(sql), catalog)  # rebuild from raw: same catalog tables
+    with duckdb.connect(str(target), read_only=True) as conn:
+        assert rows(conn, "SELECT * FROM meta.columns ORDER BY ALL") == first
+
+    # a model column the catalog does not document fails the rebuild and keeps the previous warehouse
+    (sql / "core" / "days.sql").write_text(
+        LAKE_MODEL.replace("SELECT source_date, key, value", "SELECT source_date, key, value, 1 AS extra")
+    )
+    with pytest.raises(CatalogError, match=r"core\.days\.extra is not documented"):
+        rebuild_warehouse(lake, target, load_models(sql), catalog)
+    with duckdb.connect(str(target), read_only=True) as conn:
+        assert rows(conn, "SELECT * FROM meta.columns ORDER BY ALL") == first
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["catalog", "lake", "mia.duckdb", "sql"]
+
+
+def test_cli_rebuild_warehouse_publishes_the_catalog(
+    data_dir: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    writer = LakeWriter(data_dir / "lake", clock=Clock())
+    pull(writer, [(D1, "c1", "10")], "r1")
+    assert cli.main(["rebuild-warehouse", "--data-dir", str(data_dir)]) == 0
+    capsys.readouterr()
+    with duckdb.connect(str(data_dir / "mia.duckdb"), read_only=True) as conn:
+        datasets = {r[0] for r in rows(conn, "SELECT dataset FROM meta.datasets")}
+        assert datasets == set(load_catalog(catalog_dir()).datasets)
+        assert rows(
+            conn, "SELECT count(*) FROM meta.columns WHERE mcp_exposure NOT IN ('show', 'hash', 'hide')"
+        ) == [(0,)]
+
+
+def test_cli_rebuild_warehouse_reports_a_broken_catalog(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    broken = write_catalog(
+        tmp_path / "catalog",
+        {"core/days.yaml": DAYS_CATALOG.replace("pii_class: pseudonymous_id", "pii_class: secret")},
+    )
+    monkeypatch.setattr(cli, "catalog_dir", lambda: broken)
+    assert cli.main(["rebuild-warehouse", "--data-dir", str(data_dir)]) == 1
+    assert "pii_class `secret`" in capsys.readouterr().err
+    assert not (data_dir / "mia.duckdb").exists()

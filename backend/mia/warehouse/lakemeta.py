@@ -1,0 +1,98 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+
+"""``meta.pulls`` and ``meta.retention_log`` from the lake records (P1.15; V-01, V-08).
+
+Both tables are written from Python, from the write-once records of the lake (``mia.lake.manifest``), so a
+rebuild from the lake yields the same rows (U-04, T-04):
+
+- ``meta.pulls``: one row per pull record, every status included: ``written``, ``empty`` and ``unchanged``
+  (no file; ``content_hash`` equals that of ``same_as``), and truncated pulls (``complete = false``, never
+  published). Duration, errors and warnings arrive with the connector runs.
+- ``meta.retention_log``: one row per retention deletion (the V-01 exception): setting, months, counts;
+  never the deleted content. Erasure entries (P7.09) join the same table.
+"""
+
+from pathlib import Path
+from typing import Final
+
+import duckdb
+
+from mia.lake import LakeIndex
+from mia.warehouse.builder import ALL, Partitions
+
+PULLS: Final = "meta.pulls"
+RETENTION_LOG: Final = "meta.retention_log"
+TABLES: Final = (PULLS, RETENTION_LOG)
+
+_DDL: Final = {
+    PULLS: """CREATE OR REPLACE TABLE meta.pulls (
+    pull_id VARCHAR NOT NULL, source VARCHAR NOT NULL, stream VARCHAR NOT NULL, account_id VARCHAR NOT NULL,
+    pulled_at TIMESTAMPTZ NOT NULL, window_start DATE, window_end DATE, source_revision VARCHAR,
+    complete BOOLEAN NOT NULL, api_version VARCHAR, content_hash VARCHAR NOT NULL, row_count BIGINT NOT NULL,
+    status VARCHAR NOT NULL, same_as VARCHAR, file_count INTEGER NOT NULL)""",
+    RETENTION_LOG: """CREATE OR REPLACE TABLE meta.retention_log (
+    retention_id VARCHAR NOT NULL, deleted_at TIMESTAMPTZ NOT NULL, reason VARCHAR NOT NULL,
+    setting VARCHAR NOT NULL, months_kept INTEGER NOT NULL, source VARCHAR NOT NULL, stream VARCHAR NOT NULL,
+    account_id VARCHAR NOT NULL, months VARCHAR[] NOT NULL, file_count INTEGER NOT NULL,
+    row_count BIGINT NOT NULL, byte_count BIGINT NOT NULL)""",
+}
+
+
+def _rows(index: LakeIndex) -> dict[str, list[tuple[object, ...]]]:
+    return {
+        PULLS: [
+            (
+                r.pull_id,
+                r.source,
+                r.stream,
+                r.account_id,
+                r.pulled_at,
+                r.window_start,
+                r.window_end,
+                r.source_revision,
+                r.complete,
+                r.api_version,
+                r.content_hash,
+                r.rows,
+                r.status,
+                r.same_as,
+                len(r.files),
+            )
+            for r in index.pulls
+        ],
+        RETENTION_LOG: [
+            (
+                e.retention_id,
+                e.at,
+                e.reason,
+                e.setting,
+                e.months_kept,
+                e.source,
+                e.stream,
+                e.account_id,
+                list(e.months),
+                len(e.files),
+                e.rows,
+                e.bytes,
+            )
+            for e in index.retentions
+        ],
+    }
+
+
+def publish_lake_meta(conn: duckdb.DuckDBPyConnection, lake: Path) -> dict[str, Partitions]:
+    """(Re)write both tables in one transaction; returns them as changed (``ALL``)."""
+    rows = _rows(LakeIndex.read(lake))
+    conn.execute("BEGIN TRANSACTION")
+    try:
+        conn.execute("CREATE SCHEMA IF NOT EXISTS meta")
+        for table in TABLES:
+            conn.execute(_DDL[table])
+            if rows[table]:
+                marks = ", ".join("?" for _ in rows[table][0])
+                conn.executemany(f"INSERT INTO {table} VALUES ({marks})", rows[table])  # noqa: S608 - fixed names
+    except BaseException:
+        conn.execute("ROLLBACK")
+        raise
+    conn.execute("COMMIT")
+    return dict.fromkeys(TABLES, ALL)

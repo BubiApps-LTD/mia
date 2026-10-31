@@ -1,0 +1,115 @@
+[project]
+name = "mia"
+version = "0.0.0"
+description = "Self-hosted, open source data layer for mobile developers, served to AI agents over MCP."
+license = "AGPL-3.0-only"
+requires-python = ">=3.13,<3.14"
+dependencies = [
+    "alembic>=1.14",
+    "cryptography>=46",
+    "duckdb==2.0.0",
+    "fastapi>=0.115",
+    "httpx>=0.28",
+    "mcp==2.3.0",
+    "pyarrow>=22",
+    "pyyaml>=6.0",
+    "sqlalchemy>=2.0",
+    "uvicorn[standard]>=0.32",
+]
+
+[project.scripts]
+mia = "mia.cli:main"
+
+[dependency-groups]
+dev = [
+    "types-pyyaml>=6.0",
+    "hypothesis>=6.120",
+    "import-linter>=2.1",
+    "mypy>=1.13",
+    "pytest>=8.3",
+    "pytest-asyncio>=0.24",
+    "ruff>=0.8",
+    "pyarrow-stubs>=20.0.0.20260819",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["mia"]
+
+# The state migrations (T-05) ship inside the package so the image can upgrade state.sqlite on startup, and
+# the warehouse catalog (P1.07) so the image can publish meta.datasets/meta.columns, and the warehouse models
+# (first model in P1.08) so the image can build them.
+[tool.hatch.build.targets.wheel.force-include]
+"migrations" = "mia/_migrations"
+"../warehouse/catalog" = "mia/_warehouse_catalog"
+"../warehouse/sql" = "mia/_warehouse_sql"
+
+[tool.ruff]
+line-length = 110
+target-version = "py313"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF", "ASYNC", "S", "N", "PT", "DTZ"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101"]
+# Spike harnesses build SQL from module constants and their own scratch paths, never from input.
+"spikes/**" = ["S101", "S608"]
+"tests/spikes/**" = ["S101", "S608"]
+
+[tool.mypy]
+python_version = "3.13"
+strict = true
+warn_unreachable = true
+files = ["mia", "spikes", "tests"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+addopts = "-ra --strict-markers --strict-config"
+xfail_strict = true
+
+[tool.importlinter]
+root_packages = ["mia"]
+include_external_packages = true
+
+# T-07: only the connector layer opens external HTTP clients, and only through connectors/base: its
+# allowlist wrapper (mia.connectors.base.http) is the single exception (U-05).
+[[tool.importlinter.contracts]]
+name = "T-07 external HTTP clients only in the connector layer"
+type = "forbidden"
+source_modules = ["mia"]
+forbidden_modules = ["httpx", "httpx2", "requests", "urllib3", "aiohttp"]
+ignore_imports = ["mia.connectors.base.http -> httpx"]
+allow_indirect_imports = true
+
+# T-07: connectors reach the network only through the base client, never through the transport module's
+# internals from outside the connector layer.
+[[tool.importlinter.contracts]]
+name = "T-07 only the connector layer imports the base HTTP client"
+type = "protected"
+protected_modules = ["mia.connectors.base.http"]
+allowed_importers = ["mia.connectors"]
+as_packages = true
+
+# U-02/S-05 (writes:guard): the executor is reachable only through ApprovalService.
+[[tool.importlinter.contracts]]
+id = "writes-executor-only-from-approval"
+name = "U-02 only ApprovalService (mia.actions.approval) imports the executor"
+type = "protected"
+protected_modules = ["mia.actions.executor"]
+allowed_importers = ["mia.actions.approval"]
+as_packages = false
+
+# U-02: MCP has no approval or execution path, not even indirectly.
+[[tool.importlinter.contracts]]
+id = "writes-mcp-no-approval"
+name = "U-02 MCP never imports the approval service or the executor"
+type = "forbidden"
+source_modules = ["mia.mcp"]
+forbidden_modules = ["mia.actions.approval", "mia.actions.executor"]
+allow_indirect_imports = false

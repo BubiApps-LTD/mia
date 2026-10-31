@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-only
 """docs:check: the documentation system stays consistent.
 
   links       every relative Markdown link resolves (frozen blueprint and drafts excluded)

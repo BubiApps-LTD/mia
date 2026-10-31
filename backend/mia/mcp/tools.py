@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+
+"""MCP tool registry and the U-02 tool-name check used by writes:guard.
+
+The server (P3) registers every tool here; ``tools/list`` is built from this registry. Approval and
+execution happen only in the panel, so no tool name may contain an approve/execute word
+(docs/mcp/tools.md: ``actions_approve`` / ``actions_execute`` are deliberately absent).
+"""
+
+import re
+
+TOOLS: tuple[str, ...] = ()
+
+FORBIDDEN_WORDS = frozenset(
+    {
+        "approve",
+        "approved",
+        "approval",
+        "approvals",
+        "apply",
+        "execute",
+        "executes",
+        "execution",
+        "executor",
+        "dispatch",
+    }
+)
+
+_WORD = re.compile(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])|\d+")
+
+
+def tool_names() -> list[str]:
+    """Names of the registered MCP tools, in registration order."""
+    return list(TOOLS)
+
+
+def forbidden_tool_names(names: list[str]) -> list[str]:
+    """Return the tool names that contain an approve/execute word token (snake_case or camelCase)."""
+    return [n for n in names if {w.lower() for w in _WORD.findall(n)} & FORBIDDEN_WORDS]

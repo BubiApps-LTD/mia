@@ -1,6 +1,6 @@
 # Connector framework
 
-> Last updated: 2026-10-30 — P0.01 · Source: blueprint §9.1, §9.2, §9.3, §9.4 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P1.15 · Source: blueprint §9.1, §9.2, §9.3, §9.4 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Contract
 
@@ -36,6 +36,16 @@ Each connector lives under `mia/connectors/<id>/` and declares the following (Py
 | `schema` | Arrow schema + raw field mapping |
 | `caveats` | `meta.caveats` text |
 
+## Base implementation
+
+`backend/mia/connectors/base/` (P1.11) is the only module in `mia` that may import an HTTP library (T-07: import-linter forbids `httpx`/`httpx2`/`requests`/`urllib3`/`aiohttp` everywhere else, and only `mia.connectors.*` may import `base.http`).
+
+- **`connector.yaml` schema** (`spec.py`, T-03): top-level keys `id`, `display_name`, `category` (`ads`, `ad_revenue`, `revenue`, `store`, `analytics`, `mmp`, `reference`), `connection_level`, `api_version` (must equal the connector's `API_VERSION` constant, T-08), `auth` (`type`, JSON-schema `credential_schema` with `type: object`, https `guides`), `egress_domains` (host names; `*.example.com` covers subdomains only), `rate_limit` (`requests_per_second`, optional `requests_per_hour`, `quota_headers`, `retry_after_headers`, `max_inline_wait_seconds` ≤ 900) and `streams[]`. Each stream must declare `name`, `cursor`, `max_window_days`, `backfill_depth_days`, `restatement_days`, `replacement` (`mode` + `scope`, optional `source_revision`), `schedule` (`every` as `30m`/`6h`/`1d`, `publication_lag_days`, optional `publication_time` + IANA `publication_tz`) and `retention_window_days` (`null` = kept indefinitely); `attribution_lookback_days`, `deep_reconcile` (default every 30 days, last 90) and `caveats` are optional. Unknown keys, wrong types and inconsistent values (history deeper than retention, restatement longer than history, a replace scope without a scope) are rejected with every problem listed. `StreamSpec.plan()` gives the scheduler's `StreamPlan`.
+- **HTTP client** (`http.py`, U-05): `make_client(egress_domains, transport=None, rate_limit=...)` returns an async client (`await client.get(url)`, `await client.request(...)`; httpx async underneath). Every request and every redirect hop must be https on port 443 to an allowlisted host, else `EgressRefused` before the transport sees it; credential headers are dropped when a redirect leaves the origin; at most 5 redirects. The network transport (`HttpxTransport`) applies the SSRF policy (S-11) to the resolved addresses and connects only to them, TLS-verified for the original host, without environment proxies. A network client must be given the connector's declared `rate_limit`.
+- **Error kinds and retry table** (`errors.py`, `retry.py`): 401 `AuthError`, 403 `PermissionMissing`, other 4xx `RequestRejected`, 429 `RateLimited`, 408/5xx/transport failures `TransientError` after 3 in-request tries (full-jitter backoff from 0.5 s, cap 8 s), unreadable JSON `BadResponse`, connector-raised `NotPublished`. A 429 is retried in-request only when the source names a wait (`Retry-After`, `RateLimit-Reset`: seconds or HTTP date) no longer than `max_inline_wait`, up to 3 tries; otherwise `RateLimited` carries the wait. `job_signal()` maps a kind to the scheduler: `RateLimited`/`NotPublished` → `RetryLater` (default 60 s / 1 h), auth, permission, egress and request errors → `StopJob`, the rest stays transient.
+- **Request buckets** (`ratelimit.py`): per-second token bucket plus an optional rolling hourly budget per connection; a 429 pauses the bucket; a wait longer than `max_inline_wait` raises `RateLimited` instead of sleeping. Last-seen `quota_headers` values are kept on the client.
+- **Windows** (`windows.py`): `pull_window()` = `[last_successful_end − restatement_days, today − publication lag]` clipped to the history depth; `split_window()` cuts it into consecutive `max_window_days` chunks, oldest first.
+
 ## Pull loop
 
 1. When a stream's `next_due` time arrives, the scheduler queues the job.
@@ -45,6 +55,16 @@ Each connector lives under `mia/connectors/<id>/` and declares the following (Py
 5. When all chunks of the stream are done, the warehouse builder runs the related models incrementally.
 6. Backfill proceeds backward from the newest day, at low priority. This way a new user sees current data in the first hour.
 7. **Gap scan:** Daily, `meta.coverage` is compared with the expected days; missing days are re-queued (V-06).
+
+## Scheduler
+
+Implementation: `backend/mia/scheduler/` (P1.10; ADR-0004). The queue is the `jobs` table in `state.sqlite`; the loop runs in the writer process.
+
+- **Priorities** (lower runs first): manual `sync_request` 0 · scheduled pull 10 · gap fill 20 · daily gap scan and lake maintenance 30 · backfill 40. Within a priority the newest window runs first.
+- **Per-source buckets:** each source has a token bucket on job starts plus a concurrency limit (default: 1 start per minute, 1 running job), so one source never starves the others. A `RetryLater` from a handler (rate limit, report not yet published) re-queues the job after the wait without using an attempt and blocks new starts for that source for the same time. Request-level rate limits inside a job belong to `connectors/base`.
+- **Backfill:** split into `max_window` chunks and queued at the lowest priority, newest chunk first.
+- **Retries:** any other error is transient: exponential backoff from 30 s plus jitter, failed after 5 attempts. `StopJob` (credential error, missing permission) fails at once. The stored error text passes the vault redactor (S-01). Jobs left `running` by a crash go back to the queue at startup (T-02 makes the re-run safe).
+- **Daily gap scan (V-06):** compares the covered days of every stream with the expected days (`expected_from` or the oldest covered day, up to today minus the publication lag). A missing day still inside the source's `retention_window` is recorded as an `open` gap and re-queued as a gap-fill job; one older than the window becomes a `permanent` gap, which never reopens. Covered days close their open gaps. The records live in the `gaps` table of `state.sqlite` and are what `meta.gaps` publishes.
 
 ## Errors and retries
 

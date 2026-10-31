@@ -1,6 +1,6 @@
 # Technology stack and repo structure
 
-> Last updated: 2026-10-30 — P0.01 · Source: blueprint §18.1, §18.2 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-30 — P1.14 · Source: blueprint §18.1, §18.2 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Stack (D-05)
 
@@ -18,8 +18,16 @@
 | Panel ↔ API | OpenAPI → generated TypeScript client | Type safety |
 | Test | pytest, pytest-asyncio, hypothesis (normalization models), Playwright (panel E2E), MCP SDK client (end-to-end tool tests) | [§19](verification.md) |
 | Lint and format | ruff, mypy (strict), import-linter (T-07); eslint, prettier, tsc | |
-| Packaging | Multi-stage Dockerfile (panel build → Python wheel → distroless-like runtime image); buildx multi-arch | < 400 MB |
+| Packaging | Multi-stage Dockerfile (panel build → Python wheel → distroless-like runtime image); buildx multi-arch | < 600 MB ([ADR-0028](../architecture/adr/0028-pyarrow-and-600-mb-image-limit.md)) |
 | Documentation site | Astro Starlight (getmia.dev) | Static; `site/` in the repo |
+
+## Backend toolchain
+
+`backend/pyproject.toml` pins Python 3.13 (`.python-version`) and holds every tool's config; `uv.lock` is committed. `cd backend && uv sync` installs the app and the `dev` group. Configured there: ruff (lint + format), mypy `strict` over `mia` and `tests`, pytest with `asyncio_mode = "auto"` and hypothesis, and import-linter contracts (`lint-imports`; T-07 forbids `httpx`/`httpx2`/`requests`/`urllib3`/`aiohttp` in `mia` except `mia.connectors.base.http`, which only `mia.connectors.*` may import). `mia.app.create_app()` is the FastAPI factory; `/healthz` returns `{"status": "ok"}`. `gate verify:task` and `gate verify:batch` run the set ([commands](commands.md)).
+
+## Panel toolchain
+
+`panel/package.json` pins pnpm through `packageManager` (`corepack pnpm` works when `pnpm` is not on PATH) and requires Node >= 22.12; `pnpm-lock.yaml` is committed. Stack: React 19, Vite, TypeScript 6 (`strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`; typescript-eslint does not support TypeScript 7 yet), Tailwind 4 via `@tailwindcss/vite`, shadcn/ui (`components.json`, tokens in `src/index.css`, components in `src/components/ui/`), TanStack Router (code-based route tree in `src/router.tsx`) and TanStack Query (one `QueryClient` in `src/app.tsx`). Scripts: `lint` (eslint `strictTypeChecked` + react-hooks, then `prettier --check`), `typecheck` (`tsc -b`), `test` (vitest + jsdom + Testing Library, `src/**/*.test.tsx`), `build`, `dev` (proxies `/api` and `/healthz` to `127.0.0.1:8790`) and `e2e` (Playwright skeleton in `e2e/`; browsers are installed on demand and the suite is not yet part of a gate). `gate verify:task` (when `panel/` changed) and `gate verify:batch` run lint, typecheck and test, installing from the lockfile first when `node_modules` is missing.
 
 ## Repo structure
 
@@ -32,13 +40,16 @@ mia/
 │   ├── mia/
 │   │   ├── app.py                 # FastAPI setup, lifespan, mounts
 │   │   ├── config.py
-│   │   ├── cli.py                 # mia init|backup|restore|rotate-key|doctor|demo|rebuild-warehouse|compact
+│   │   ├── cli.py                 # mia init|backup|restore|rotate-key|doctor|demo|rebuild-warehouse|compact|dev record
+│   │   ├── datadir.py             # data folder layout, mia init
+│   │   ├── doctor.py              # mia doctor checks and redacted report
 │   │   ├── vault/                 # S-01
 │   │   ├── scheduler/
 │   │   ├── lake/                  # Parquet writer, manifest, retention
 │   │   ├── warehouse/             # Model runner, as-of, catalog loader
 │   │   ├── connectors/
-│   │   │   ├── base/              # Contract, http wrapper, rate limit, window splitting
+│   │   │   ├── base/              # Contract, http wrapper, rate limit, window splitting, fixture recorder
+│   │   │   ├── registry.py        # CONNECTORS: every shipped connector (connector:contract, mia dev record)
 │   │   │   ├── revenuecat/ adapty/ superwall/ appstoreconnect/ googleplay/
 │   │   │   ├── ga4/ bigquery_bridge/ googleads/ meta/ appleads/ tiktok/
 │   │   │   ├── admob/ applovin_max/ appsflyer/ adjust/ tenjin/ ecb_fx/

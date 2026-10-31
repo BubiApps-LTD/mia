@@ -1,0 +1,37 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+table: core.ad_perf_campaign_country_daily
+description: >-
+  Daily campaign delivery per country as each ad network reports it: spend in the account currency,
+  impressions, clicks and the network's own install claim. Each account day comes from its newest source
+  revision.
+grain: one row per ad platform campaign, source day and country, from the winning revision of its account day
+keys: [platform, campaign_id, source_date, country]
+sources: [apple_ads/campaign_country_daily, google_ads/campaign_country_daily, meta_ads/campaign_country_daily, tiktok_ads/campaign_country_daily]
+join_recipes:
+  - "core.ad_perf_campaign_country_daily.platform = core.ad_campaigns.platform AND core.ad_perf_campaign_country_daily.campaign_id = core.ad_campaigns.campaign_id"
+pitfalls:
+  - source_date is the day in the ad account's time zone (source_tz), which differs between accounts and from store days.
+  - Spend is in the account currency; accounts use different currencies and MIA converts nothing.
+  - installs_reported is the network's attribution claim; networks claim overlapping installs, so claims of different networks or campaigns do not add up to store installs.
+  - Apple Ads leaves installs_reported NULL below its privacy threshold.
+  - A restatement replaces the whole account day; rows that disappeared from the source are not here.
+restatement_window: 28 days
+columns:
+  - {name: platform, description: "Connector id of the ad network, e.g. meta_ads."}
+  - {name: account_id, description: Ad account id as the network reports it.}
+  - {name: campaign_id, description: Campaign id as the network reports it.}
+  - {name: source_date, description: "The day the network reports, in source_tz."}
+  - {name: source_tz, description: IANA time zone of the ad account that defines source_date.}
+  - {name: country, description: ISO 3166 alpha-2 country code as the network reports it.}
+  - {name: spend, unit: currency, additivity: sum_safe, description: "Spend in the account currency (currency column), as reported."}
+  - {name: currency, description: ISO 4217 code of spend.}
+  - {name: impressions, additivity: sum_safe, description: Impressions as reported.}
+  - {name: clicks, additivity: sum_safe, description: Clicks or taps as reported.}
+  - name: installs_reported
+    additivity: "overlaps_with:core.store_installs_daily"
+    vendor_computed: true
+    description: "Installs the network attributes to itself; NULL when suppressed below the network's privacy threshold."
+  - {name: project_id, description: "The campaign's project from link.campaign_app; NULL when unassigned."}
+  - {name: source_revision, description: The source revision of the winning pull.}
+  - {name: pulled_at, description: When MIA pulled the row (UTC).}
+  - {name: pull_id, description: The pull the row came from.}

@@ -1,0 +1,253 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Regression tests for the P0.11 static gates: catalog:check, instructions:lint, deprecations:check and
+deps:check. Each gate must pass the clean case and catch every deliberate violation. Run: python3 this file"""
+import datetime as dt
+import json
+import os
+import sys
+import tempfile
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import catalog_check  # noqa: E402
+import deprecations_check  # noqa: E402
+import deps_check  # noqa: E402
+import instructions_lint  # noqa: E402
+
+REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), '../..'))
+
+
+def write(root, rel, text):
+    p = os.path.join(root, rel)
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    with open(p, 'w', encoding='utf-8') as f:
+        f.write(text)
+
+
+MODEL = """-- grain: one row per campaign x source_date
+-- keys: campaign_id, source_date
+WITH daily AS (
+  SELECT campaign_id, source_date, sum(spend_micros) AS spend_micros, count(*) AS n
+  FROM raw.meta_insights GROUP BY ALL
+)
+SELECT DISTINCT d.campaign_id, d.source_date, d.spend_micros / 1000000 AS spend, 'USD' AS "currency"
+FROM daily AS d
+UNION ALL
+SELECT campaign_id, source_date, 0, 'USD' FROM raw.empty_scope
+"""
+CATALOG = """table: core.ad_spend
+description: Daily spend per campaign.
+grain: One row per campaign x source_date
+keys: [campaign_id, source_date]
+columns:
+  - {name: campaign_id, description: Source campaign id}
+  - {name: source_date, description: Source-local date}
+  - {name: spend, description: Spend in currency units, unit: currency}
+  - {name: currency, description: ISO 4217 code}
+"""
+
+
+def test_catalog(root):
+    write(root, 'warehouse/sql/core/ad_spend.sql', MODEL)
+    write(root, 'warehouse/catalog/core/ad_spend.yaml', CATALOG)
+    write(root, 'warehouse/sql/staging/tmp.sql', '-- grain: x\n-- keys: a\nSELECT a FROM raw.t\n')
+    assert catalog_check.check(root) == [], catalog_check.check(root)
+
+    def fails(rel, text, needle):
+        old = open(os.path.join(root, rel), encoding='utf-8').read()
+        write(root, rel, text)
+        hits = catalog_check.check(root)
+        write(root, rel, old)
+        assert any(needle in h for h in hits), (needle, hits)
+
+    sql, cat = 'warehouse/sql/core/ad_spend.sql', 'warehouse/catalog/core/ad_spend.yaml'
+    fails(sql, MODEL.replace("'USD' AS \"currency\"", "'USD' AS \"currency\", installs"),
+          'core.ad_spend.installs is not documented')
+    fails(cat, CATALOG + '  - {name: clicks, description: Clicks}\n', 'clicks is documented but')
+    fails(sql, MODEL.replace('-- grain: one row per campaign x source_date\n', ''), '`-- grain:` is missing')
+    fails(sql, MODEL.replace('-- keys: campaign_id, source_date', '-- keys: campaign_id'), 'keys')
+    fails(sql, MODEL.replace('x source_date\n-- keys', 'x day\n-- keys'), 'grain `one row per campaign x day`')
+    fails(sql, MODEL.replace('SELECT DISTINCT d.campaign_id,', 'SELECT DISTINCT d.*,'), 'SELECT * is not allowed')
+    fails(sql, MODEL.replace("'USD' AS \"currency\"\n", "'USD' AS \"currency\", count(*)\n"), 'needs an `AS name`')
+    fails(cat, CATALOG.replace('  - {name: currency, description: ISO 4217 code}\n', '  - {name: currency}\n'),
+          'core.ad_spend.currency has no description')
+    fails(cat, CATALOG.replace('keys: [campaign_id, source_date]', 'keys: [campaign_id, ad_id]'), '`ad_id`')
+    fails(cat, CATALOG.replace('description: Daily spend per campaign.\n', ''), 'has no `description`')
+    # P1.07: closed value sets of meta.columns and no unknown key (a typo must not fall back to a default)
+    spend = '  - {name: spend, description: Spend in currency units, unit: currency}\n'
+    fails(cat, CATALOG.replace(spend, spend[:-2] + ', additivity: summable}\n'), 'additivity `summable`')
+    fails(cat, CATALOG.replace(spend, spend[:-2] + ', additivity: "overlaps_with:"}\n'), 'additivity `overlaps_with:`')
+    fails(cat, CATALOG.replace(spend, spend[:-2] + ', pii_class: email}\n'), 'pii_class `email`')
+    fails(cat, CATALOG.replace(spend, spend[:-2] + ', mcp_exposure: mask}\n'), 'mcp_exposure `mask`')
+    fails(cat, CATALOG.replace(spend, spend[:-2] + ', pii-class: direct}\n'), 'unknown key `pii-class`')
+    fails(cat, CATALOG.replace(spend, spend[:-2] + ', vendor_computed: "yes"}\n'), '`vendor_computed` must be')
+    fails(cat, CATALOG + 'caveat: typo of pitfalls\n', 'unknown key `caveat`')
+    ok = CATALOG.replace(spend, spend[:-2] + ', additivity: "overlaps_with:core.transactions", pii_class: none,'
+                         ' mcp_exposure: show, vendor_computed: false}\n')
+    write(root, cat, ok + 'sources: [meta_ads/insights]\npitfalls: [Spend restates for 28 days]\n')
+    assert catalog_check.check(root) == [], catalog_check.check(root)
+    write(root, cat, CATALOG)
+    write(root, 'warehouse/sql/link/claims.sql', '-- grain: claim\n-- keys: claim_id\nSELECT claim_id FROM raw.c\n')
+    hits = catalog_check.check(root)
+    assert hits == ['warehouse/sql/link/claims.sql: table link.claims is not documented in warehouse/catalog'], hits
+
+
+INSTRUCTIONS_OK = """# MIA
+
+MIA is a data layer; it does not compute metrics. All computation is done by you.
+
+1. Find the project with `project_resolve`, then `catalog_list` and `sql_query`.
+2. Currencies may be mixed; convert them yourself with `core.fx_rates` (`source_date`/`source_tz`).
+3. Check `meta.capabilities` for the question type (aggregate / per user / none).
+4. Writes: read the current state with `live_entity_get`, then call `actions_propose` with the rationale.
+5. For a funnel question, inspect the code with `repo_search`/`repo_read` and compare day 7 with ga4 data.
+"""
+
+
+def test_instructions(root):
+    write(root, instructions_lint.INSTRUCTIONS, INSTRUCTIONS_OK)
+    write(root, instructions_lint.PROMPTS_DIR + '/growth_review.md',
+          '# growth_review\n\nLook at `core.ad_spend` and `meta.caveats` before you draw a conclusion.\n')
+    write(root, instructions_lint.PROMPTS_DIR + '/notes.py', 'x = 1\n')  # code is not prompt text
+    assert instructions_lint.targets(root) == [instructions_lint.INSTRUCTIONS,
+                                               instructions_lint.PROMPTS_DIR + '/growth_review.md']
+    assert instructions_lint.check(root) == [], instructions_lint.check(root)
+    bad = {
+        'rule table': '| metric | action |',
+        'threshold': ['Pause nothing below 1.2 here.', 'keep it near 30%', 'a 3x return', 'when cpi < 2',
+                      'if spend exceeds $500', 'at least 7 days'],
+        'decision': ['Pause the ad set when results look weak.', 'Turn it off.', 'Scale up the budget.',
+                     'Increase bids for this keyword.'],
+        'formula': ['ROAS = revenue / spend', 'revenue/installs', 'divide spend by installs',
+                    'cost divided by clicks', 'LTV is calculated as revenue per user'],
+    }
+    for rule, lines in bad.items():
+        for line in [lines] if isinstance(lines, str) else lines:
+            write(root, instructions_lint.PROMPTS_DIR + '/adset_triage.md', f'# adset_triage\n{line}\n')
+            hits = instructions_lint.check(root)
+            assert len(hits) == 1 and f': {rule}:' in hits[0] and 'adset_triage.md:2' in hits[0], (line, hits)
+    os.remove(os.path.join(root, instructions_lint.PROMPTS_DIR + '/adset_triage.md'))
+    write(root, instructions_lint.INSTRUCTIONS, INSTRUCTIONS_OK + 'Read the catalog first. ' * 600)
+    hits = instructions_lint.check(root)
+    assert len(hits) == 1 and 'token budget' in hits[0], hits
+
+
+def test_deprecations(root):
+    today = dt.date(2026, 10, 30)
+    write(root, 'docs/deprecations.yaml', 'apis: []\n')
+    write(root, 'backend/mia/connectors/base/client.py', 'API_VERSION = "framework"\n')
+    assert deprecations_check.check(root, today) == ([], [])
+    write(root, 'backend/mia/connectors/meta_ads/connector.py',
+          'class MetaAds:\n    API_VERSION: str = "v24.0"\n')
+    problems, _ = deprecations_check.check(root, today)
+    assert problems == ["backend/mia/connectors/meta_ads: API_VERSION = 'v24.0' has no docs/deprecations.yaml entry"], \
+        problems
+    entry = ('apis:\n  - connector: meta_ads\n    api: Marketing API\n    version: {v}\n    owner: maintainer\n'
+             '    checked: {c}\n    shutdown: {s}\n    source: https://developers.facebook.com/docs/graph-api/changelog\n')
+    write(root, 'docs/deprecations.yaml', entry.format(v='v24.0', c='2026-10-30', s='null'))
+    assert deprecations_check.check(root, today) == ([], [])
+    write(root, 'docs/deprecations.yaml', entry.format(v='v24.0', c='2026-10-30', s='2026-12-01'))
+    problems, warnings = deprecations_check.check(root, today)
+    assert problems == [] and len(warnings) == 1 and '32 days' in warnings[0], (problems, warnings)
+    for v, c, s, needle in (('v24.0', '2026-10-30', '2026-10-30', 'was shut down on 2026-10-30'),
+                            ('v23.0', '2026-10-30', 'null', 'version v23.0 is not held'),
+                            ('v24.0', '2026-11-02', 'null', 'is in the future'),
+                            ('v24.0', 'soon', 'null', 'not a YYYY-MM-DD date')):
+        write(root, 'docs/deprecations.yaml', entry.format(v=v, c=c, s=s))
+        problems, _ = deprecations_check.check(root, today)
+        assert any(needle in p for p in problems), (needle, problems)
+    write(root, 'docs/deprecations.yaml', entry.format(v='v24.0', c='2026-10-30', s='null').replace(
+        '    owner: maintainer\n', ''))
+    problems, _ = deprecations_check.check(root, today)
+    assert any('lacks owner' in p for p in problems), problems
+    write(root, 'docs/deprecations.yaml', entry.format(v='v24.0', c='2026-10-30', s='null').replace(
+        'meta_ads', 'tiktok_ads'))
+    problems, _ = deprecations_check.check(root, today)
+    assert any('tiktok_ads does not exist' in p for p in problems) and any('meta_ads' in p for p in problems), problems
+    os.remove(os.path.join(root, 'docs/deprecations.yaml'))
+    assert deprecations_check.check(root, today)[0] == ['docs/deprecations.yaml is missing (R-01)']
+
+
+def test_deps_licenses(_root):
+    ok = deps_check.license_ok
+    for good in ('MIT', 'Apache-2.0', 'MPL-2.0', 'BSD-3-Clause OR GPL-2.0-only', '(MIT AND Zlib)', 'CC-BY-4.0',
+                 'GPL-3.0-or-later WITH GCC-exception-3.1', 'MIT License', 'Apache 2.0', 'BSD 2-Clause License'):
+        assert ok(good), good
+    for bad in ('GPL-2.0-only', 'SSPL-1.0', 'BUSL-1.1', 'CC-BY-NC-4.0', 'UNLICENSED', 'Proprietary', '',
+                'MIT AND SSPL-1.0', 'Elastic-2.0', 'MIT OR'):
+        assert not ok(bad), bad
+    pl = deps_check.python_license
+    assert pl({'license_expression': 'Apache-2.0 OR BSD-2-Clause'}) == 'Apache-2.0 OR BSD-2-Clause'
+    assert ok(pl({'license': 'Full license text\nline two', 'classifiers': [
+        'License :: OSI Approved :: Mozilla Public License 2.0 (MPL 2.0)']}))
+    assert ok(pl({'license': 'MIT License', 'classifiers': ['License :: OSI Approved :: Apache Software License']}))
+    assert not ok(pl({'classifiers': ['License :: Other/Proprietary License']}))
+    inv = [{'name': 'mia', 'version': '0', 'license_expression': 'AGPL-3.0-only'},
+           {'name': 'good_pkg', 'version': '1', 'license_expression': 'MIT'},
+           {'name': 'bad-pkg', 'version': '2', 'license': 'GPL-2.0-only'}]
+    packages = {'a@1.0.0': {}, 'fsevents@2.3.3': {'os': ['darwin']}, 'b@2.0.0': {}, '@x/c@1.0.0': {}}
+    problems, notes = deps_check.check_licenses(inv, {'good-pkg': '1', 'colorama': '0.4.6'},
+                                                {'a@1.0.0': 'ISC', '@x/c@1.0.0': 'SSPL-1.0'}, ['fsevents@2.3.3',
+                                                                                             'b@2.0.0'], packages)
+    assert sorted(problems) == sorted([
+        "python bad-pkg 2: license 'GPL-2.0-only' is not AGPL-3.0 compatible or not recognised",
+        "npm @x/c@1.0.0: license 'SSPL-1.0' is not AGPL-3.0 compatible or not recognised",
+        'npm b@2.0.0: in pnpm-lock.yaml but not installed (run pnpm install --frozen-lockfile)']), problems
+    assert len(notes) == 2, notes
+
+
+def test_deps_locks(root):
+    write(root, 'backend/pyproject.toml', '[project]\nname = "mia"\n')
+    assert deps_check.check_python_lock(root, run_uv=False) == ['backend/uv.lock is missing (T-06)']
+    write(root, 'backend/uv.lock', 'version = 1\n')
+    write(root, 'backend/poetry.lock', '')
+    assert deps_check.check_python_lock(root, run_uv=False) == [
+        'backend/poetry.lock: foreign lock file (uv.lock is the only Python lock)']
+    pkg = {'packageManager': 'pnpm@10.20.0', 'dependencies': {'react': '^19.3.1'}, 'devDependencies': {}}
+    write(root, 'panel/package.json', json.dumps(pkg))
+    lock = ("lockfileVersion: '9.0'\nimporters:\n  .:\n    dependencies:\n      react:\n"
+            "        specifier: ^19.3.1\n        version: 19.3.1\n")
+    write(root, 'panel/pnpm-lock.yaml', lock)
+    assert deps_check.check_pnpm_lock(root) == []
+    pkg['dependencies']['clsx'] = '^2.1.1'
+    pkg['packageManager'] = 'pnpm@latest'
+    write(root, 'panel/package.json', json.dumps(pkg))
+    write(root, 'panel/package-lock.json', '{}')
+    hits = deps_check.check_pnpm_lock(root)
+    assert len(hits) == 3 and any('dependencies.clsx' in h for h in hits) and any('packageManager' in h for h in hits) \
+        and any('package-lock.json' in h for h in hits), hits
+    write(root, 'Dockerfile', 'RUN pnpm install --frozen-lockfile\nRUN uv sync --frozen --no-dev\n')
+    assert deps_check.check_dockerfile(root) == []
+    write(root, 'Dockerfile', 'RUN pnpm install\nRUN uv sync --no-dev\nRUN pip install duckdb\n')
+    assert len(deps_check.check_dockerfile(root)) == 3
+
+
+def test_deps_versions(root):
+    adr = deps_check.ADR
+    write(root, adr, '# ADR-0003\n\n## Decision\nx\n\n## Approved versions\nText.\n\n- `duckdb`: `2.0.0`\n\n## Alternatives\n')
+    assert deps_check.adr_versions(root) == {'duckdb': {'2.0.0'}}
+    assert deps_check.check_versions(root, {'fastapi': '1'}, ['fastapi>=0.115']) == []
+    assert deps_check.check_versions(root, {'duckdb': '2.0.0', 'mcp': '2.1.0'}, ['duckdb==2.0.0']) == []
+    hits = deps_check.check_versions(root, {'duckdb': '2.0.1'}, ['duckdb>=2.0'])
+    assert len(hits) == 2 and 'not approved' in hits[0] and 'pinned with ==' in hits[1], hits
+    assert 'MCP Python SDK 2.x' in deps_check.check_versions(root, {'mcp': '1.9.0'}, [])[0]
+    write(root, adr, '# ADR-0003\n\n## Decision\nx\n')
+    assert 'no "Approved versions" entry' in deps_check.check_versions(root, {}, [])[0]
+    # the real ADR carries the approved list
+    assert deps_check.adr_versions(REPO).get('duckdb') == {'2.0.0'}
+    assert deps_check.check_llm({'fastapi', 'langchain-core'}, {'react', '@anthropic-ai/sdk', 'ai'}) == [
+        'backend/uv.lock: langchain-core is an LLM SDK (ADR-0007: no model in MIA)',
+        'panel/pnpm-lock.yaml: @anthropic-ai/sdk is an LLM SDK (ADR-0007: no model in MIA)',
+        'panel/pnpm-lock.yaml: ai is an LLM SDK (ADR-0007: no model in MIA)']
+
+
+def main():
+    for test in (test_catalog, test_instructions, test_deprecations, test_deps_licenses, test_deps_locks,
+                 test_deps_versions):
+        with tempfile.TemporaryDirectory() as root:
+            test(root)
+    print('static gate tests passed')
+
+
+if __name__ == '__main__':
+    main()

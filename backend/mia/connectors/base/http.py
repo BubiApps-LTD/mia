@@ -1,0 +1,324 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+
+"""The only HTTP client a connector may use (T-07), with the egress allowlist built in (U-05).
+
+``HttpClient`` is async (connectors use httpx async, blueprint §7). It checks every request and every
+redirect hop against the connector's ``egress_domains`` before the transport sees it, paces requests
+through the connection's ``RequestBucket``, retries by the retry table and maps every failure to a
+shared error kind. ``HttpxTransport`` is the network transport: it applies the SSRF policy (S-11,
+``mia.net.ssrf``) to the resolved addresses and connects only to them, with TLS verified against the
+original host name. Tests pass a fake transport instead.
+"""
+
+import asyncio
+import json
+import socket
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import timedelta
+from typing import Any, Protocol
+from urllib.parse import urlencode, urljoin, urlsplit, urlunsplit
+
+import httpx
+
+from mia.connectors.base.errors import (
+    AuthError,
+    BadResponse,
+    ConnectorError,
+    EgressRefused,
+    PermissionMissing,
+    RateLimited,
+    RequestRejected,
+    TransientError,
+)
+from mia.connectors.base.ratelimit import RequestBucket, Sleep
+from mia.connectors.base.retry import RETRY_TABLE, Outcome, backoff_delay, classify, requested_wait
+from mia.connectors.base.spec import RateLimitSpec
+from mia.net.ssrf import Resolver, SsrfRejectedError, check_url
+
+DEFAULT_RATE_LIMIT = RateLimitSpec(
+    requests_per_second=5.0,
+    requests_per_hour=None,
+    quota_headers=(),
+    retry_after_headers=("Retry-After", "RateLimit-Reset"),
+    max_inline_wait=timedelta(seconds=60),
+)
+# Pacing of a client over a fake transport (fixtures, contract tests): nothing to protect.
+UNPACED = RateLimitSpec(
+    requests_per_second=1_000_000.0,
+    requests_per_hour=None,
+    quota_headers=(),
+    retry_after_headers=("Retry-After", "RateLimit-Reset"),
+    max_inline_wait=timedelta(seconds=60),
+)
+MAX_REDIRECTS = 5
+# Headers that carry a credential; they are dropped when a redirect leaves the origin.
+CREDENTIAL_HEADERS = frozenset({"authorization", "proxy-authorization", "cookie", "x-api-key", "api-key"})
+
+
+@dataclass(frozen=True, slots=True)
+class Request:
+    method: str
+    url: str
+    headers: Mapping[str, str] = field(default_factory=dict)
+    content: bytes | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Response:
+    status: int
+    body: bytes | Mapping[str, object]  # raw bytes, or an already decoded JSON object (fake transports)
+    headers: Mapping[str, str] = field(default_factory=dict)
+
+
+class ResponseLike(Protocol):
+    @property
+    def status(self) -> int: ...
+
+    @property
+    def body(self) -> Any: ...
+
+
+Transport = Callable[[Request], Awaitable[ResponseLike]]
+
+
+class TransportFailure(Exception):  # noqa: N818 - a transport outcome, mapped to TransientError
+    """The transport could not complete the exchange (timeout, refused or reset connection)."""
+
+
+def host_allowed(host: str, egress_domains: frozenset[str]) -> bool:
+    """Exact names match themselves; ``*.example.com`` matches any subdomain, not the apex."""
+    host = host.lower().rstrip(".")
+    for domain in egress_domains:
+        if domain.startswith("*."):
+            if host.endswith(domain[1:]) and host != domain[2:]:
+                return True
+        elif host == domain:
+            return True
+    return False
+
+
+def _origin(url: str) -> tuple[str, str, int]:
+    parts = urlsplit(url)
+    return parts.scheme.lower(), (parts.hostname or "").lower().rstrip("."), parts.port or 443
+
+
+def _with_params(url: str, params: Mapping[str, str] | None) -> str:
+    if not params:
+        return url
+    parts = urlsplit(url)
+    query = "&".join(q for q in (parts.query, urlencode(params)) if q)
+    return urlunsplit((parts.scheme, parts.netloc, parts.path, query, parts.fragment))
+
+
+class HttpClient:
+    """Allowlisted, paced, retrying HTTP client of one connection."""
+
+    def __init__(
+        self,
+        egress_domains: frozenset[str],
+        transport: Transport,
+        *,
+        rate_limit: RateLimitSpec = DEFAULT_RATE_LIMIT,
+        bucket: RequestBucket | None = None,
+        sleep: Sleep = asyncio.sleep,
+    ) -> None:
+        if not egress_domains:
+            raise ValueError("a connector client needs at least one egress domain (U-05)")
+        self.egress_domains = frozenset(d.lower() for d in egress_domains)
+        self._transport = transport
+        self._policy = rate_limit
+        self._sleep = sleep
+        self.bucket = bucket or RequestBucket(rate_limit, sleep=sleep)
+        self.quota: dict[str, str] = {}  # last seen value of each quota header
+
+    def check_egress(self, url: str) -> None:
+        """Raise ``EgressRefused`` unless ``url`` is https on the default port to an allowlisted host."""
+        try:
+            parts = urlsplit(url)
+            port = parts.port
+        except ValueError as exc:
+            raise EgressRefused(f"malformed URL: {exc}") from exc
+        host = (parts.hostname or "").lower()
+        if parts.scheme.lower() != "https":
+            raise EgressRefused(f"scheme {parts.scheme or '(none)'!r} is not https")
+        if parts.username is not None or parts.password is not None:
+            raise EgressRefused("user info in URL")
+        if port not in (None, 443):
+            raise EgressRefused(f"port {port} is not allowed")
+        if not host or not host_allowed(host, self.egress_domains):
+            raise EgressRefused(f"host {host or '(none)'!r} is not in egress_domains")
+
+    async def request(
+        self,
+        method: str,
+        url: str,
+        *,
+        params: Mapping[str, str] | None = None,
+        headers: Mapping[str, str] | None = None,
+        content: bytes | None = None,
+    ) -> Response:
+        current = Request(method.upper(), _with_params(url, params), dict(headers or {}), content)
+        for _hop in range(MAX_REDIRECTS + 1):
+            response = await self._send(current)
+            location = response.headers.get("location") or response.headers.get("Location")
+            if response.status not in (301, 302, 303, 307, 308) or not location:
+                return response
+            current = self._redirect(current, response.status, location)
+        raise EgressRefused(f"more than {MAX_REDIRECTS} redirects")
+
+    async def get(
+        self, url: str, *, params: Mapping[str, str] | None = None, headers: Mapping[str, str] | None = None
+    ) -> dict[str, object]:
+        """GET a JSON object."""
+        response = await self.request("GET", url, params=params, headers=headers)
+        body = response.body
+        if isinstance(body, Mapping):
+            return dict(body)
+        try:
+            decoded = json.loads(body)
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise BadResponse(f"response from {_origin(url)[1]} is not JSON") from exc
+        if not isinstance(decoded, dict):
+            raise BadResponse(f"response from {_origin(url)[1]} is not a JSON object")
+        return decoded
+
+    def _redirect(self, previous: Request, status: int, location: str) -> Request:
+        target = urljoin(previous.url, location)
+        self.check_egress(target)
+        headers = dict(previous.headers)
+        if _origin(target) != _origin(previous.url):
+            headers = {k: v for k, v in headers.items() if k.lower() not in CREDENTIAL_HEADERS}
+        if status == 303 or (status in (301, 302) and previous.method == "POST"):
+            return Request("GET", target, headers, None)
+        return Request(previous.method, target, headers, previous.content)
+
+    async def _send(self, request: Request) -> Response:
+        self.check_egress(request.url)
+        host = _origin(request.url)[1]
+        tries = {outcome: 0 for outcome in Outcome}
+        while True:
+            await self.bucket.acquire()
+            try:
+                raw = await self._transport(request)
+            except SsrfRejectedError as exc:
+                raise EgressRefused(str(exc)) from exc
+            except TransportFailure as exc:
+                tries[Outcome.TRANSIENT] += 1
+                await self._back_off(tries[Outcome.TRANSIENT], f"transport failure ({exc})")
+                continue
+            response = Response(
+                status=raw.status, body=raw.body, headers=dict(getattr(raw, "headers", None) or {})
+            )
+            self._record_quota(response.headers)
+            if 200 <= response.status < 400:
+                return response
+            text = f"HTTP {response.status} from {host}"
+            outcome = classify(response.status)
+            if outcome is None:
+                raise self._permanent(response.status, text)
+            tries[outcome] += 1
+            if outcome is Outcome.TRANSIENT:
+                await self._back_off(tries[outcome], text)
+                continue
+            wait = requested_wait(response.headers, self._policy.retry_after_headers)
+            self.bucket.pause(wait if wait is not None else self._policy.max_inline_wait)
+            if (
+                wait is None
+                or wait > self._policy.max_inline_wait
+                or tries[outcome] >= RETRY_TABLE[outcome].attempts
+            ):
+                raise RateLimited(text, retry_after=wait)
+            # the paused bucket makes the next acquire wait the requested time
+
+    async def _back_off(self, tries: int, text: str) -> None:
+        rule = RETRY_TABLE[Outcome.TRANSIENT]
+        if tries >= rule.attempts:
+            raise TransientError(text)
+        await self._sleep(backoff_delay(rule, tries).total_seconds())
+
+    def _record_quota(self, headers: Mapping[str, str]) -> None:
+        lowered = {k.lower(): v for k, v in headers.items()}
+        for name in self._policy.quota_headers:
+            if name.lower() in lowered:
+                self.quota[name] = lowered[name.lower()]
+
+    @staticmethod
+    def _permanent(status: int, text: str) -> ConnectorError:
+        if status == 401:
+            return AuthError(text)
+        if status == 403:
+            return PermissionMissing(text)
+        return RequestRejected(text, status)
+
+
+# --- network transport ---------------------------------------------------------------------------
+
+
+def system_resolve(host: str) -> Sequence[str]:
+    """Every address ``host`` resolves to, through the system resolver."""
+    infos = socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
+    return list(dict.fromkeys(str(info[4][0]) for info in infos))
+
+
+class HttpxTransport:
+    """Sends one request over httpx to the SSRF-checked addresses of its host (no redirects, no env proxy)."""
+
+    def __init__(
+        self,
+        resolve: Resolver = system_resolve,
+        timeout: float = 60.0,
+        *,
+        client: httpx.AsyncClient | None = None,
+    ) -> None:
+        self._resolve = resolve
+        self._client = client or httpx.AsyncClient(follow_redirects=False, trust_env=False, timeout=timeout)
+
+    async def aclose(self) -> None:
+        await self._client.aclose()
+
+    async def __call__(self, request: Request) -> Response:
+        try:
+            # one lookup, off the event loop; only the returned addresses are connected to (S-11)
+            checked = await asyncio.to_thread(check_url, request.url, self._resolve)
+        except OSError as exc:  # resolution failed
+            raise TransportFailure(f"cannot resolve the host: {exc.__class__.__name__}") from exc
+        parts = urlsplit(request.url)
+        last: Exception | None = None
+        for address in checked.addresses:
+            literal = f"[{address}]" if ":" in address else address
+            pinned = urlunsplit(("https", f"{literal}:{checked.port}", parts.path, parts.query, ""))
+            headers = {**request.headers, "Host": parts.netloc.rsplit("@", 1)[-1]}
+            try:
+                answer = await self._client.request(
+                    request.method,
+                    pinned,
+                    headers=headers,
+                    content=request.content,
+                    extensions={"sni_hostname": checked.host},
+                )
+            except httpx.TransportError as exc:
+                last = exc
+                continue
+            return Response(status=answer.status_code, body=answer.content, headers=dict(answer.headers))
+        raise TransportFailure(type(last).__name__ if last else "no address")
+
+
+def make_client(
+    egress_domains: frozenset[str],
+    transport: Transport | None = None,
+    *,
+    rate_limit: RateLimitSpec | None = None,
+    sleep: Sleep = asyncio.sleep,
+) -> HttpClient:
+    """The client a connector gets for one connection.
+
+    Without ``transport`` it talks to the network and must be given the connector's declared
+    ``rate_limit`` (T-03). A fake transport (fixtures, contract tests) has no source to protect, so it
+    runs unpaced unless a policy is given.
+    """
+    if transport is None:
+        if rate_limit is None:
+            raise ValueError("a network client needs the connector's declared rate_limit (T-03)")
+        return HttpClient(egress_domains, HttpxTransport(), rate_limit=rate_limit, sleep=sleep)
+    return HttpClient(egress_domains, transport, rate_limit=rate_limit or UNPACED, sleep=sleep)

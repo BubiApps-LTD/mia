@@ -1,0 +1,52 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# A complete, valid connector declaration used by the base tests (not a real source).
+id: example_ads
+display_name: Example Ads
+category: ads
+connection_level: account
+api_version: v3.1
+auth:
+  type: api_key
+  credential_schema:
+    type: object
+    required: [token]
+    properties:
+      token: {type: string, title: API token, writeOnly: true}
+  guides:
+    - https://developers.example.com/docs/api-tokens
+egress_domains:
+  - api.example.com
+  - "*.reports.example.com"
+rate_limit:
+  requests_per_second: 2
+  requests_per_hour: 300
+  quota_headers: [X-Example-Usage]
+  retry_after_headers: [Retry-After]
+  max_inline_wait_seconds: 30
+streams:
+  - name: insights_daily_country
+    cursor: date_window
+    max_window_days: 30
+    backfill_depth_days: 1095
+    restatement_days: 28
+    replacement:
+      mode: replace_scope
+      scope: [account, source_date]
+      source_revision: updated_time
+    attribution_lookback_days: 28
+    deep_reconcile: {every_days: 30, depth_days: 90}
+    schedule:
+      every: 6h
+      publication_lag_days: 1
+      publication_time: "08:00"
+      publication_tz: America/Los_Angeles
+    retention_window_days: 1125
+    caveats: Data is in the ad account's time zone.
+  - name: campaigns
+    cursor: full_snapshot
+    max_window_days: 1
+    backfill_depth_days: 0
+    restatement_days: 0
+    replacement: {mode: keyed_upsert, scope: [campaign_id]}
+    schedule: {every: 1d}
+    retention_window_days: null

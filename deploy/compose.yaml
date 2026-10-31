@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# MIA deployment (docs/operations/deployment.md): one service, one data volume, one secret (U-06).
+# S-07 locks the runtime: non-root user, read-only root file system, only /data and /tmp writable,
+# no-new-privileges. The panel and MCP listen on 127.0.0.1 only; remote access goes over HTTPS (S-09).
+# container:check (infra/scripts/container_check.py) fails when any of these settings drift.
+name: mia
+
+services:
+  mia:
+    image: ${MIA_IMAGE:-ghcr.io/bubiapps-ltd/mia:latest}
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    user: "10001:10001"
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    ports:
+      - "127.0.0.1:8790:8790"
+    volumes:
+      - mia-data:/data
+    secrets:
+      - mia_master_key
+
+volumes:
+  mia-data: {}
+
+secrets:
+  mia_master_key:
+    # A 32-byte random value, mode 0400, kept apart from the data volume (S-01, docs/security/secrets.md).
+    file: ${MIA_MASTER_KEY_FILE:-./mia_master_key}
