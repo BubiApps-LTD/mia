@@ -12,6 +12,7 @@ Clock = Callable[[], datetime]
 
 INTERNAL_SOURCE: Final = "mia"
 GAP_SCAN_STREAM: Final = "gap_scan"
+LAKE_MAINTENANCE_STREAM: Final = "lake_maintenance"
 
 
 def utc_now() -> datetime:
@@ -35,7 +36,7 @@ class Priority(IntEnum):
     MANUAL = 0  # sync_request
     PULL = 10  # scheduled incremental pull
     GAP_FILL = 20  # re-pull of a missed day before the source's retention window closes (V-06)
-    MAINTENANCE = 30  # daily gap scan
+    MAINTENANCE = 30  # daily gap scan and lake maintenance (compaction, retention)
     BACKFILL = 40
 
 
@@ -44,6 +45,7 @@ class JobKind(StrEnum):
     BACKFILL = "backfill"
     GAP_FILL = "gap_fill"
     GAP_SCAN = "gap_scan"
+    LAKE_MAINTENANCE = "lake_maintenance"  # daily compaction and retention (P1.15)
 
 
 class JobStatus(StrEnum):

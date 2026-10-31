@@ -29,7 +29,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Final, Protocol
 
-from mia.lake.writer import PullRecord
+from mia.lake.manifest import PullRecord
 
 RULES: Final = ("append", "keyed_upsert", "replace_scope")
 INFINITY: Final = datetime.max.replace(tzinfo=UTC)

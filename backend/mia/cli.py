@@ -7,7 +7,9 @@ Commands: ``init`` and ``doctor`` (P1.14), ``rotate-key`` (P1.02), ``rebuild-war
 P1.07 and the project model of ``state.sqlite`` since P1.08) and ``dev record`` (P1.12, a developer tool
 that records a redacted connector fixture). ``demo`` (P1.13) writes the synthetic demo world into the lake and
 the project model, plus the seeded known-truths file; ``backup``, ``restore``,
-``reset-password`` and ``compact`` arrive with their tasks. Output names key ids and paths only, never key
+``reset-password`` arrive with their tasks. ``compact`` (P1.15) merges the files of closed lake months into
+one file per month; ``--versions`` also drops never-visible versions. Output names key ids and paths only,
+never key
 material or a credential value.
 """
 
@@ -23,10 +25,11 @@ from mia.connectors.base import ConnectorError, Transport
 from mia.connectors.base.recorder import RecordingRefused, record
 from mia.connectors.registry import CONNECTORS, ConnectorFactory, connector_by_id
 from mia.datadir import WAREHOUSE_FILE, init_data_dir
-from mia.demo.generator import write_demo
+from mia.demo.generator import VERSION_RULES, write_demo
 from mia.demo.identity import DEFAULT_SEED
 from mia.doctor import run_doctor
 from mia.lake import LakeWriteError
+from mia.lake.compaction import Compactor, StreamId, VersionRule, rule_from_spec
 from mia.state import MigrationError, SqliteRecordStore, data_dir, open_state, state_path
 from mia.state.projects import ProjectModelError, ProjectStore
 from mia.vault import MasterKeyError, RecordStore, VaultError, master_key_path
@@ -122,6 +125,32 @@ def _rebuild_warehouse(args: argparse.Namespace) -> int:
     return 0
 
 
+def version_rules(connectors: Sequence[ConnectorFactory] = CONNECTORS) -> dict[StreamId, VersionRule]:
+    """The declared replacement rule of every known stream: the demo streams and the registered connectors."""
+    rules: dict[StreamId, VersionRule] = dict(VERSION_RULES)
+    for factory in connectors:
+        connector = factory()
+        spec = getattr(connector, "spec", None)
+        for stream in getattr(spec, "streams", ()):
+            rules[(connector.id, stream.name)] = rule_from_spec(stream.replacement)
+    return rules
+
+
+def _compact(args: argparse.Namespace, connectors: Sequence[ConnectorFactory]) -> int:
+    report = Compactor(_folder(args) / "lake").compact(
+        versions=args.versions, rules=version_rules(connectors) if args.versions else None
+    )
+    print(f"months compacted: {len(report.compacted)}, months still open: {report.open_months}")
+    print(f"lake files: {report.files_before} -> {report.files_after}")
+    if args.versions:
+        dropped = sum(c.dropped_rows for c in report.compacted)
+        print(f"never-visible version rows dropped: {dropped}")
+        if report.unruled:
+            names = ", ".join(f"{s}/{t}" for s, t in report.unruled)
+            print(f"streams without a declared replacement rule (versions kept): {names}")
+    return 0
+
+
 def _rotate_key(args: argparse.Namespace, store: RecordStore) -> int:
     key_path = Path(args.key_file) if args.key_file else master_key_path()
     staged = Path(args.new_key_file) if args.new_key_file else None
@@ -202,6 +231,15 @@ def _parser() -> argparse.ArgumentParser:
         "rebuild-warehouse", help="rebuild mia.duckdb from the raw lake (after a restore or corruption)"
     )
     rebuild.add_argument("--data-dir", help=data_help)
+    compact = commands.add_parser(
+        "compact", help="merge the lake files of closed months into one file per month (V-08)"
+    )
+    compact.add_argument("--data-dir", help=data_help)
+    compact.add_argument(
+        "--versions",
+        action="store_true",
+        help="also drop versions that were never visible at any as_of instant (stale out-of-order pulls)",
+    )
     rotate = commands.add_parser(
         "rotate-key", help="re-wrap every stored data key with a new master key (S-01)"
     )
@@ -261,6 +299,8 @@ def main(
             return _demo(args)
         if args.command == "rebuild-warehouse":
             return _rebuild_warehouse(args)
+        if args.command == "compact":
+            return _compact(args, connectors)
         if args.command in NOT_BUILT:
             return _not_built(args.command)
         if args.command == "rotate-key":

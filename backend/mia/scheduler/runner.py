@@ -2,7 +2,8 @@
 
 """The in-process asyncio scheduler (ADR-0004, U-06).
 
-Each tick queues due streams and the daily gap scan, then starts ready jobs in queue order while each
+Each tick queues due streams, the daily gap scan and, when a handler for it is registered, the daily lake
+maintenance (compaction and retention, P1.15), then starts ready jobs in queue order while each
 source's bucket allows it. Handlers are the connectors' pull entry points (P1.11); they must be
 idempotent (T-02) because a crash puts running jobs back in the queue.
 """
@@ -19,6 +20,7 @@ from mia.scheduler.gaps import Coverage, scan_all
 from mia.scheduler.model import (
     GAP_SCAN_STREAM,
     INTERNAL_SOURCE,
+    LAKE_MAINTENANCE_STREAM,
     Clock,
     Job,
     JobKind,
@@ -85,7 +87,7 @@ class Scheduler:
     # --- planning --------------------------------------------------------------------------------------
 
     def enqueue_due(self) -> int:
-        """Queue a pull for every stream whose ``next_due`` arrived, and the daily gap scan."""
+        """Queue a pull for every stream whose ``next_due`` arrived, the gap scan and lake maintenance."""
         now = self._clock()
         queued = 0
         for plan in self._plans:
@@ -106,6 +108,21 @@ class Scheduler:
             )
             tomorrow = datetime.combine(now.date() + GAP_SCAN_EVERY, datetime.min.time(), tzinfo=now.tzinfo)
             self.queue.set_next_due(INTERNAL_SOURCE, GAP_SCAN_STREAM, tomorrow)
+        if JobKind.LAKE_MAINTENANCE in self._handlers and self._due(
+            INTERNAL_SOURCE, LAKE_MAINTENANCE_STREAM, now
+        ):
+            queued += (
+                self.queue.enqueue(
+                    JobKind.LAKE_MAINTENANCE,
+                    INTERNAL_SOURCE,
+                    LAKE_MAINTENANCE_STREAM,
+                    priority=Priority.MAINTENANCE,
+                    now=now,
+                )
+                is not None
+            )
+            tomorrow = datetime.combine(now.date() + GAP_SCAN_EVERY, datetime.min.time(), tzinfo=now.tzinfo)
+            self.queue.set_next_due(INTERNAL_SOURCE, LAKE_MAINTENANCE_STREAM, tomorrow)
         return queued
 
     def _due(self, source_id: str, stream: str, now: datetime) -> bool:

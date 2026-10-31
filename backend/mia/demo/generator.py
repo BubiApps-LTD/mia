@@ -44,7 +44,7 @@ from typing import Any, Final
 
 import pyarrow as pa
 
-from mia.demo.identity import DEFAULT_SEED, DemoApp, DemoCampaign, DemoIdentity, build_identity
+from mia.demo.identity import AD_NETWORKS, DEFAULT_SEED, DemoApp, DemoCampaign, DemoIdentity, build_identity
 from mia.demo.truths import (
     CohortRevenueTruth,
     InstallsTruth,
@@ -53,6 +53,7 @@ from mia.demo.truths import (
     dumps_known_truths,
 )
 from mia.lake import LakeWriter, PullMeta, PullRecord
+from mia.lake.compaction import VersionRule
 from mia.state.projects import ProjectStore
 
 DEFAULT_START: Final = date(2025, 10, 1)
@@ -76,6 +77,20 @@ SUPPRESSED_COUNTRY: Final = "ZZ"
 PHANTOM_COUNTRY: Final = "CA"
 _CENT: Final = Decimal("0.01")
 _NAMESPACE: Final = uuid.UUID("5d0c1a52-55f4-4c55-9a5e-3a8e0d7d1e13")
+
+
+_DAY_SCOPE: Final = VersionRule("replace_scope", scope=("account_id", "source_date"))
+VERSION_RULES: Final[dict[tuple[str, str], VersionRule]] = {
+    **{(n, "campaign_country_daily"): _DAY_SCOPE for n in AD_NETWORKS},
+    **{
+        (n, "campaigns"): VersionRule("keyed_upsert", key=("campaign_id",), revision=False)
+        for n in AD_NETWORKS
+    },
+    **{(n, "conversions_daily"): _DAY_SCOPE for n in ("google_ads", "meta_ads")},
+    **{(s, "installs_daily"): _DAY_SCOPE for s in ("app_store_connect", "google_play")},
+    ("revenuecat", "events"): VersionRule("append"),
+}
+"""The replacement rule of every demo stream as its ``core`` model applies it (``mia compact --versions``)."""
 
 _DECIMAL = pa.decimal128(38, 9)
 

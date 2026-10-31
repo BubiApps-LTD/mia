@@ -228,7 +228,8 @@ def test_publish_writes_meta_datasets_and_columns(tmp_path: Path) -> None:
     assert rows(
         conn,
         "SELECT dataset, layer, keys, sources, join_recipes, pitfalls, restatement_window,"
-        " catalog_file FROM meta.datasets ORDER BY dataset",
+        " catalog_file FROM meta.datasets WHERE dataset NOT IN ('meta.pulls', 'meta.retention_log')"
+        " ORDER BY dataset",
     ) == [
         (
             "core.days",
@@ -346,7 +347,10 @@ def test_rebuild_flows_lake_to_core_to_catalog(tmp_path: Path) -> None:
             ("core.days",),
             ("meta.columns",),
             ("meta.datasets",),
+            ("meta.pulls",),
+            ("meta.retention_log",),
         ]
+        assert rows(conn, "SELECT status, row_count, file_count FROM meta.pulls") == [("written", 2, 1)]
         first = rows(conn, "SELECT * FROM meta.columns ORDER BY ALL")
 
     rebuild_warehouse(lake, target, load_models(sql), catalog)  # rebuild from raw: same catalog tables

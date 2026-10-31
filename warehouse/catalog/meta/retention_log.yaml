@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+table: meta.retention_log
+description: >-
+  Deletions of raw lake data under the user's retention policy, the exception to write-once raw data
+  (V-01): one row per deletion with the setting, months and counts, never the deleted content.
+  Written from the lake's retention records on every warehouse build.
+grain: one row per retention deletion
+keys: [retention_id]
+sources: [lake/_retention]
+pitfalls:
+  - Data of the listed months is gone from raw, core and hist; a question about those months has no answer.
+columns:
+  - {name: retention_id, type: VARCHAR, description: Id of the deletion.}
+  - {name: deleted_at, type: TIMESTAMP WITH TIME ZONE, description: When the data was deleted (UTC).}
+  - {name: reason, type: VARCHAR, description: "Why: retention (the user's retention setting)."}
+  - {name: setting, type: VARCHAR, description: "The setting that applied, e.g. retention.deep_mode_months."}
+  - {name: months_kept, type: INTEGER, description: The number of months the setting kept., unit: months}
+  - {name: source, type: VARCHAR, description: Source whose data was deleted.}
+  - {name: stream, type: VARCHAR, description: Stream whose data was deleted.}
+  - {name: account_id, type: VARCHAR, description: Account whose data was deleted.}
+  - {name: months, type: "VARCHAR[]", description: "The deleted month partitions, YYYY-MM."}
+  - {name: file_count, type: INTEGER, description: Parquet files deleted., unit: files, additivity: not_additive}
+  - {name: row_count, type: BIGINT, description: Rows the deleted files held., unit: rows, additivity: not_additive}
+  - {name: byte_count, type: BIGINT, description: Bytes the deleted files held., unit: bytes, additivity: not_additive}

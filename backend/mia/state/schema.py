@@ -46,7 +46,7 @@ jobs = Table(
     "jobs",
     metadata,
     Column("job_id", Integer, primary_key=True, autoincrement=True),
-    Column("kind", Text, nullable=False),  # pull / backfill / gap_fill / gap_scan
+    Column("kind", Text, nullable=False),  # pull / backfill / gap_fill / gap_scan / lake_maintenance
     Column("source_id", Text, nullable=False),
     Column("stream", Text, nullable=False),
     Column("window_start", Text),  # ISO date, inclusive; NULL = the connector's cursor decides

@@ -21,7 +21,11 @@ Layout (docs/architecture/overview.md, docs/data/storage.md)::
   ``unchanged`` with ``same_as`` pointing to the pull that holds the data. The content hash is SHA-256 over
   the Arrow schema and the IPC serialization of the batches as delivered. An empty complete pull is an
   explicit ``empty`` record (V-02). An incomplete pull (truncated pagination) is written and flagged
-  ``complete = false``; it is never an ``unchanged`` baseline and never published (P1.05).
+  ``complete = false``; it is never an ``unchanged`` baseline and never published (P1.05). A pull whose rows
+  retention or ``compact --versions`` removed is no baseline either (P1.15).
+
+Compaction and retention (P1.15, ``mia.lake.compaction``) add their own records; the live files are those
+of ``LakeIndex`` (``mia.lake.manifest``), which ``visible_files`` and ``sweep`` follow.
 
 Only the writer process calls this (T-01); writes of one stream are not concurrent.
 """
@@ -32,17 +36,18 @@ import os
 import re
 import uuid
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
-from typing import Any, Final, Literal
+from typing import Any, Final
 from urllib.parse import quote
 
 import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
-MANIFEST_DIR: Final = "_manifest"
+from mia.lake.manifest import MANIFEST_DIR, LakeFile, LakeIndex, PullRecord, Status
+
 PROVENANCE: Final = ("source", "stream", "account_id", "pulled_at", "pull_id")
 REVISION_COLUMN: Final = "source_revision"
 DATE_COLUMN: Final = "source_date"
@@ -52,8 +57,6 @@ FILE_MODE: Final = 0o440
 FOLDER_MODE: Final = 0o700
 _NAME = re.compile(r"[a-z][a-z0-9_]*")
 _STAMP: Final = "%Y%m%dT%H%M%S%fZ"
-
-Status = Literal["written", "unchanged", "empty"]
 
 
 class LakeWriteError(Exception):
@@ -73,80 +76,6 @@ class PullMeta:
     api_version: str | None = None
 
 
-@dataclass(frozen=True)
-class LakeFile:
-    path: str
-    """Posix path relative to the lake folder."""
-    month: str
-    rows: int
-    bytes: int
-    sha256: str
-
-    def absolute(self, lake: Path) -> Path:
-        return lake / self.path
-
-
-@dataclass(frozen=True)
-class PullRecord:
-    pull_id: str
-    source: str
-    stream: str
-    account_id: str
-    pulled_at: datetime
-    window_start: date | None
-    window_end: date | None
-    source_revision: str | None
-    complete: bool
-    api_version: str | None
-    content_hash: str
-    rows: int
-    status: Status
-    same_as: str | None
-    files: tuple[LakeFile, ...] = field(default=())
-
-    def to_json(self) -> dict[str, Any]:
-        return {
-            "pull_id": self.pull_id,
-            "source": self.source,
-            "stream": self.stream,
-            "account_id": self.account_id,
-            "pulled_at": self.pulled_at.isoformat(),
-            "window_start": self.window_start.isoformat() if self.window_start else None,
-            "window_end": self.window_end.isoformat() if self.window_end else None,
-            "source_revision": self.source_revision,
-            "complete": self.complete,
-            "api_version": self.api_version,
-            "content_hash": self.content_hash,
-            "rows": self.rows,
-            "status": self.status,
-            "same_as": self.same_as,
-            "files": [f.__dict__ for f in self.files],
-        }
-
-    @classmethod
-    def from_json(cls, data: dict[str, Any]) -> "PullRecord":
-        def day(value: str | None) -> date | None:
-            return date.fromisoformat(value) if value else None
-
-        return cls(
-            pull_id=data["pull_id"],
-            source=data["source"],
-            stream=data["stream"],
-            account_id=data["account_id"],
-            pulled_at=datetime.fromisoformat(data["pulled_at"]),
-            window_start=day(data["window_start"]),
-            window_end=day(data["window_end"]),
-            source_revision=data["source_revision"],
-            complete=data["complete"],
-            api_version=data["api_version"],
-            content_hash=data["content_hash"],
-            rows=data["rows"],
-            status=data["status"],
-            same_as=data["same_as"],
-            files=tuple(LakeFile(**f) for f in data["files"]),
-        )
-
-
 def _segment(value: str) -> str:
     """Hive path segment for a free-form id: percent-encoded, never empty or a dot name."""
     if value in {"", ".", ".."}:
@@ -159,7 +88,7 @@ def _check_name(kind: str, value: str) -> None:
         raise LakeWriteError(f"{kind} must match [a-z][a-z0-9_]*, got {value!r}")
 
 
-def _fsync_dir(path: Path) -> None:
+def fsync_dir(path: Path) -> None:
     fd = os.open(path, os.O_RDONLY)
     try:
         os.fsync(fd)
@@ -167,7 +96,7 @@ def _fsync_dir(path: Path) -> None:
         os.close(fd)
 
 
-def _commit_file(tmp: Path, final: Path) -> None:
+def commit_file(tmp: Path, final: Path) -> None:
     """fsync, make read-only and rename ``tmp`` to ``final``; ``final`` must not exist (write-once)."""
     with tmp.open("rb") as fh:
         os.fsync(fh.fileno())
@@ -175,10 +104,10 @@ def _commit_file(tmp: Path, final: Path) -> None:
     if final.exists():
         raise LakeWriteError(f"{final.name} already exists; lake files are written once")
     os.rename(tmp, final)
-    _fsync_dir(final.parent)
+    fsync_dir(final.parent)
 
 
-def _sha256(path: Path) -> str:
+def sha256_file(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as fh:
         for chunk in iter(lambda: fh.read(1 << 20), b""):
@@ -209,6 +138,10 @@ class LakeWriter:
 
     # -- reading the manifest -------------------------------------------------------------------------------
 
+    def index(self) -> LakeIndex:
+        """Every committed pull, compaction and retention record of the lake."""
+        return LakeIndex.read(self.lake)
+
     def pulls(
         self, source: str | None = None, stream: str | None = None, account_id: str | None = None
     ) -> list[PullRecord]:
@@ -231,21 +164,26 @@ class LakeWriter:
         return sorted(records, key=lambda r: (r.pulled_at, r.pull_id))
 
     def visible_files(self) -> list[Path]:
-        """Every Parquet file a committed manifest entry lists."""
-        return sorted(f.absolute(self.lake) for r in self.pulls() for f in r.files)
+        """Every live Parquet file: listed by a pull or compaction record, not replaced or removed since."""
+        return [f.absolute(self.lake) for f in self.index().live_files()]
 
     def sweep(self) -> list[Path]:
-        """Remove what a crash left behind: temporary files and Parquet files no manifest entry lists."""
+        """Remove what a crash left behind.
+
+        Temporary files, Parquet files no record lists, and listed files that a committed compaction
+        replaced or a committed retention record removed (the record is committed before the deletion).
+        """
         if not self.lake.is_dir():
             return []
-        committed = set(self.visible_files())
+        index = self.index()
+        live = {f.absolute(self.lake) for f in index.live_files()}
         removed = []
         for path in sorted(self.lake.rglob("*")):
             if not path.is_file():
                 continue
             leftover = path.name.startswith(".") and path.name.endswith(".tmp")
-            unlisted = path.suffix == ".parquet" and path not in committed
-            if leftover or unlisted:
+            dead = path.suffix == ".parquet" and path not in live
+            if leftover or dead:
                 path.unlink()
                 removed.append(path)
         return removed
@@ -299,7 +237,7 @@ class LakeWriter:
                 files_list = []
                 for month in sorted(parts):
                     part = parts[month]
-                    _commit_file(part.tmp, part.final)
+                    commit_file(part.tmp, part.final)
                     committed.append(part.final)
                     files_list.append(
                         LakeFile(
@@ -307,7 +245,7 @@ class LakeWriter:
                             month=month,
                             rows=part.rows,
                             bytes=part.final.stat().st_size,
-                            sha256=_sha256(part.final),
+                            sha256=sha256_file(part.final),
                         )
                     )
                 files = tuple(files_list)
@@ -405,14 +343,22 @@ class LakeWriter:
             part.tmp.unlink(missing_ok=True)
 
     def _baseline(self, meta: PullMeta, content_hash: str) -> PullRecord | None:
-        """The newest earlier complete pull of the same window, if its content is identical."""
+        """The newest earlier complete pull of the same window, if its content is identical.
+
+        A pull whose rows are no longer all in the lake (deleted by retention, or thinned by ``compact
+        --versions``) is never a baseline: the new pull then writes its own file.
+        """
+        lost = self.index().lost_rows()
         same_window = [
             r
             for r in self.pulls(meta.source, meta.stream, meta.account_id)
             if r.complete and (r.window_start, r.window_end) == (meta.window_start, meta.window_end)
         ]
         if same_window and same_window[-1].content_hash == content_hash:
-            return same_window[-1]
+            newest = same_window[-1]
+            if newest.pull_id in lost or (newest.same_as is not None and newest.same_as in lost):
+                return None
+            return newest
         return None
 
     def _commit_manifest(self, partition: Path, name: str, record: PullRecord) -> None:
@@ -422,7 +368,7 @@ class LakeWriter:
         tmp = folder / f".{final.name}.tmp"
         tmp.write_text(json.dumps(record.to_json(), sort_keys=True), encoding="utf-8")
         try:
-            _commit_file(tmp, final)
+            commit_file(tmp, final)
         except BaseException:
             tmp.unlink(missing_ok=True)
             raise

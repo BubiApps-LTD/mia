@@ -4,30 +4,32 @@
 
 ``attach_lake`` creates one view ``raw.<source>__<stream>`` per stream over the Parquet files of its
 publishable pulls: complete pulls only (truncated pagination is never published, V-02); an ``unchanged``
-pull wrote no file and its rows are those of the ``same_as`` pull (V-08), so every file is read once. A
+pull wrote no file and its rows are those of the ``same_as`` pull (V-08), so every file is read once. The
+files are the live ones of ``LakeIndex``: a compacted month is read from its one compaction file (P1.15). A
 stream whose pulls are all empty has no view yet, and the models that read it wait.
 
 ``rebuild_warehouse`` builds ``mia.duckdb`` from the lake from scratch into a temporary file and renames
 it over the old one, so a failed rebuild leaves the previous warehouse in place. Given the project model, it
 first publishes ``core.projects``/``core.connections``/``core.project_bindings`` (P1.08), from which models
-derive ``project_id``. It refuses while another
-process (the writer) holds the warehouse open (T-01). Given a catalog, it publishes ``meta.datasets`` and
-``meta.columns`` after the models and fails (keeping the old file) on an undocumented table or column.
+derive ``project_id``, and ``meta.pulls``/``meta.retention_log`` from the lake records (P1.15). It refuses
+while another process (the writer) holds the warehouse open (T-01). Given a catalog, it publishes
+``meta.datasets`` and ``meta.columns`` after the models and fails (keeping the old file) on an undocumented
+table or column.
 """
 
 import os
-from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
 
 import duckdb
 
-from mia.lake import LakeWriter
+from mia.lake import LakeIndex
 from mia.lake.replacement import data_pull_id, publishable
 from mia.state.projects import ProjectSnapshot
 from mia.warehouse.builder import RunReport, WarehouseBuilder, quote_identifier
 from mia.warehouse.catalog import Catalog, publish_catalog
 from mia.warehouse.graph import ModelGraph
+from mia.warehouse.lakemeta import publish_lake_meta
 from mia.warehouse.projects import publish_projects
 
 
@@ -41,13 +43,11 @@ def _literal(text: str) -> str:
 
 def attach_lake(conn: duckdb.DuckDBPyConnection, lake: Path) -> tuple[str, ...]:
     """(Re)create the ``raw`` views over the lake; returns their qualified names."""
-    records = LakeWriter(lake).pulls()
-    by_id = {r.pull_id: r for r in records}
-    files: dict[str, set[Path]] = defaultdict(set)
-    for record in publishable(records):
-        holder = by_id.get(data_pull_id(record))
-        if holder is not None:
-            files[f"{record.source}__{record.stream}"].update(f.absolute(lake) for f in holder.files)
+    index = LakeIndex.read(lake)
+    holders = {data_pull_id(r) for r in publishable(index.pulls)}
+    files: dict[str, set[Path]] = {
+        f"{source}__{stream}": paths for (source, stream), paths in index.stream_files(holders).items()
+    }
     conn.execute("CREATE SCHEMA IF NOT EXISTS raw")
     names = []
     for view in sorted(files):
@@ -97,6 +97,7 @@ def rebuild_warehouse(
     try:
         with duckdb.connect(str(tmp)) as conn:
             views = attach_lake(conn, lake)
+            publish_lake_meta(conn, lake)
             if projects is not None:
                 publish_projects(conn, projects)
             report = WarehouseBuilder(graph).build(conn)

@@ -32,8 +32,9 @@ FORBIDDEN = {
     'roas', 'roi', 'ltv', 'arpu', 'arppu', 'arpdau', 'cpi', 'cpa', 'ctr', 'cvr', 'retention', 'churn',
     'score', 'signal', 'forecast', 'predicted', 'prediction', 'projected', 'projection', 'anomaly',
 }
-# Operational names that contain a forbidden word but are not business metrics (data retention policy).
-ALLOWED_IDENTIFIERS = {'retention_days', 'retention_policy', 'retention_until'}
+# Operational names that contain a forbidden word but are not business metrics (data retention policy;
+# `meta.retention_log` is the V-01 deletion log, P1.15).
+ALLOWED_IDENTIFIERS = {'retention_days', 'retention_policy', 'retention_until', 'retention_log', 'retention_id'}
 EXPRESSION_KEYS = {'expression', 'formula', 'sql', 'derivation'}
 DIVIDE_FUNCS = {'divide', 'fdiv', 'fdivide'}
 

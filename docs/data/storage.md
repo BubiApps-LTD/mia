@@ -1,6 +1,6 @@
 # Storage, layers and retention
 
-> Last updated: 2026-10-31 — P1.09 · Source: blueprint §8.1, §8.2, §8.9 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P1.15 · Source: blueprint §8.1, §8.2, §8.9 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Why DuckDB + Parquet + SQLite (D-03)
 
@@ -73,8 +73,17 @@ Implementation: `backend/mia/warehouse/` (P1.06): `graph.py` (model graph), `bui
 ## Retention and size
 
 - **Default:** The raw and normalized layers are retained indefinitely.
-- **Deep mode Firebase events:** Default 25 months, configurable in the panel. Deletion is recorded according to V-01.
-- **Compaction (V-08, on by default):** For months whose windows have closed, pull files are merged in the background into one file per month (new object + manifest record; content and version information are preserved). No new file is written for a pull whose content is identical to the previous pull; "unchanged" (content hash) is recorded in `meta.pulls`. Reducing the intermediate versions in `hist.*_versions` to "first and last" is optional (`mia compact --versions`).
+- **Deep mode Firebase events:** Default 25 months, configurable in the panel (setting `retention.deep_mode_months`, whole number >= 1, in `state.sqlite` `settings`; panel P2.09). Deletion is recorded according to V-01.
+- **Compaction (V-08, on by default):** For months whose windows have closed, pull files are merged in the background into one file per month (new object + manifest record; content and version information are preserved). No new file is written for a pull whose content is identical to the previous pull; "unchanged" (content hash) is recorded in `meta.pulls`. Reducing the intermediate versions in `hist.*_versions` is optional (`mia compact --versions`); per ADR-0026 it drops only never-visible versions, so the intervals of kept versions do not change.
+
+Implementation (P1.15): `backend/mia/lake/manifest.py` (records and `LakeIndex`), `compaction.py`, `maintenance.py`; `backend/mia/state/settings.py`; `backend/mia/warehouse/lakemeta.py`.
+
+- **Records:** next to the pull manifest, a compaction record (`_manifest/source=…/stream=…/account=…/compact=<at>-<uuid>.json`: month, the new file with size and SHA-256, the replaced paths, the pull ids, `versions`, `dropped_rows`, `thinned`) and a retention record (`_retention/retention=<at>-<uuid>.json`: setting, months kept, deleted months and paths, row and byte counts, never content). All are write-once (tmp → rename). `LakeIndex` derives the live files: the files of every pull and compaction record minus the ones a later compaction replaced or a retention record removed. `raw` views, `visible_files` and `sweep` follow it; pull records are never rewritten.
+- **Compaction** (`Compactor.compact`, `mia compact`): per source, stream, account and month whose last day plus the stream's restatement window (default 31 days) lies before today, the live files of the complete pulls and the month's earlier compaction file are merged into `month=<YYYY-MM>/compact=<at>-<uuid>.parquet` with every row and provenance column. The record is committed before the replaced files are deleted; a crash in between leaves dead files that `sweep` removes. Truncated pulls are never merged. A later pull for a closed month writes its own file and is merged by the next run. `raw`, `core`, `link` and `meta.pulls` are the same before and after.
+- **`--versions`:** under the stream's declared rule (`replace_scope` scope or `keyed_upsert` key, revision order as in the `core` model; demo rules in `mia.demo.generator.VERSION_RULES`, connectors from their stream declarations) the rows of versions that never won their unit are dropped, such as a stale out-of-order download. A pull is judged only against the pulls of the same month (a subset can only make a version look visible), `append` streams and holders of an `unchanged` re-pull keep every row, and streams without a declared rule are left alone. Pulls that lost rows are listed as `thinned` and are never an `unchanged` baseline again.
+- **Retention** (`apply_retention`): for the deep mode event streams (`DEEP_MODE_STREAMS`, the C-07 BigQuery bridge `events` stream), whole months whose last day is before today minus the setting are deleted after the retention record is committed. A pull whose files were removed is no `unchanged` baseline either.
+- **Background run:** the scheduler queues a `lake_maintenance` job once a day (priority 30) when the writer registers `maintenance_handler`; `run_maintenance` compacts unless `lake.compaction` is false, then applies retention.
+- **`meta.pulls` / `meta.retention_log`:** published from these records by every warehouse rebuild ([meta layer](meta-layer.md)).
 - **Size estimate** (to be validated with SP-12):
   - Ad, revenue and store data: hundreds of MB per app per year.
   - Deep mode: ~60-150 bytes per event in ZSTD Parquet. 1M events per day (the daily export limit of a standard GA4 property) ≈ ~2-4 GB per month; larger volumes only on properties without that limit (GA4 360).
