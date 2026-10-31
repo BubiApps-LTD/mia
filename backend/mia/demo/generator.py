@@ -44,7 +44,15 @@ from typing import Any, Final
 
 import pyarrow as pa
 
-from mia.demo.identity import AD_NETWORKS, DEFAULT_SEED, DemoApp, DemoCampaign, DemoIdentity, build_identity
+from mia.demo.identity import (
+    AD_NETWORKS,
+    DEFAULT_PROJECTS,
+    DEFAULT_SEED,
+    DemoApp,
+    DemoCampaign,
+    DemoIdentity,
+    build_identity,
+)
 from mia.demo.truths import (
     CohortRevenueTruth,
     InstallsTruth,
@@ -672,10 +680,18 @@ class _World:
 
 
 def build_world(
-    seed: int = DEFAULT_SEED, *, start: date = DEFAULT_START, months: int = DEFAULT_MONTHS
+    seed: int = DEFAULT_SEED,
+    *,
+    start: date = DEFAULT_START,
+    months: int = DEFAULT_MONTHS,
+    projects_count: int = DEFAULT_PROJECTS,
 ) -> DemoWorld:
-    """The whole demo world in memory: pulls in pull order and the known truths. Pure and deterministic."""
-    return _World(build_identity(seed), start, months).build()
+    """The whole demo world in memory: pulls in pull order and the known truths. Pure and deterministic.
+
+    ``projects_count`` scales the world (two apps per project) for ``perf:bench``; the default is the
+    demo set.
+    """
+    return _World(build_identity(seed, projects_count=projects_count), start, months).build()
 
 
 def _writer_for(lake: Path, pull: DemoPull) -> LakeWriter:
@@ -781,10 +797,11 @@ def write_demo(
     seed: int = DEFAULT_SEED,
     start: date = DEFAULT_START,
     months: int = DEFAULT_MONTHS,
+    projects_count: int = DEFAULT_PROJECTS,
 ) -> DemoResult:
     """``mia demo``: the demo pulls into ``<data>/lake``, the project model into ``state.sqlite`` and the
     known truths into ``<data>/exports/demo-known-truths.json``."""
-    world = build_world(seed, start=start, months=months)
+    world = build_world(seed, start=start, months=months, projects_count=projects_count)
     created = register_projects(store, world)
     written, skipped = write_pulls(data_dir / "lake", world.pulls)
     truths_path = data_dir / TRUTHS_FILE

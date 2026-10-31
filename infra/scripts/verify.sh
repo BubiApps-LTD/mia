@@ -81,6 +81,8 @@ case "$mode" in
         && run "mcp:conformance" $G mcp:conformance
       echo "$changed" | grep -qE "^backend/(mia/(mcp|actions)/|$R|tests/gates/test_isolation)" \
         && run "isolation:test" $G isolation:test
+      echo "$changed" | grep -qE "^backend/(mia/(mcp|warehouse|lake|demo)/|mia/app|tests/perf/)" \
+        && run "perf:bench" $G perf:bench
       echo "$changed" | grep -qE "^backend/(mia/connectors/|$R|tests/gates/test_connector_contract)" \
         && run "connector:contract" $G connector:contract
       echo "$changed" | grep -qE "^(warehouse/|backend/(mia/warehouse/|$R|tests/gates/test_warehouse_rebuild))" \
