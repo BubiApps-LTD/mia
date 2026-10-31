@@ -1,6 +1,6 @@
 # Commands
 
-> Last updated: 2026-10-31 — P3.03
+> Last updated: 2026-10-31 — P3.04
 
 Every workflow command and gate runs through one entry point: `infra/scripts/gate <command> [args]`. The names are fixed; `AGENTS.md`, `/faz` and CI call exactly these. `docs:check` fails when this table and `infra/scripts/gate` disagree.
 
@@ -21,7 +21,7 @@ Every workflow command and gate runs through one entry point: `infra/scripts/gat
 | `deprecations:check` | K1/K2 | R-01/T-08: `docs/deprecations.yaml` and the connectors' `API_VERSION` constants agree; a version past its shutdown date fails, one within 60 days warns ([gates](gates.md)) |
 | `deps:check` | K1/K2 | T-06/ADR-0003/0007/0017: lock files present and current, frozen installs in the `Dockerfile`, DuckDB from the ADR-0003 approved list, MCP SDK 2.x, no LLM SDK, every installed package AGPL-3.0 compatible ([gates](gates.md)) |
 | `writes:guard` | K1/K2 | U-02/S-05: import-linter contracts `writes-executor-only-from-approval` and `writes-mcp-no-approval`, then `backend/tests/gates/test_writes_guard.py` (no approve/execute tool in the MCP tool list; both contracts fail on a planted import) ([gates](gates.md)) |
-| `sandbox:test` | K1/K2 | S-02/T-01: only the writer and `mia.mcp.sandbox` import `duckdb`; 58 hostile queries must be rejected by the sandbox pre-check (proven against weak pre-checks until P3.04) ([gates](gates.md)) |
+| `sandbox:test` | K1/K2 | S-02/T-01: only the writer and `mia.mcp.sandbox` import `duckdb`; 58 hostile queries must be rejected by `mia.mcp.sandbox.precheck` (real since P3.04) and are proven to catch weak pre-checks ([gates](gates.md)) |
 | `secrets:test` | K1/K2 | S-01/U-08: gitleaks over history and working tree (`infra/scripts/gitleaks_scan.py`, binary or pinned image; NOT RUN fails), then canary scan of API responses, logs, output and the MCP surface ([gates](gates.md)) |
 | `egress:test` | K1/K2 | U-05/S-11: network path inventory (no network or subprocess import outside `NETWORK_PATHS`) and no outbound connect or DNS lookup in demo mode ([gates](gates.md)) |
 | `ssrf:test` | K1/K2 | S-11: hostile URL and redirect corpus against `mia/net/ssrf.py` ([gates](gates.md)) |

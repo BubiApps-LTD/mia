@@ -1,6 +1,6 @@
 # System architecture
 
-> Last updated: 2026-10-31 — P3.02 · Source: blueprint §7.1, §7.2, §7.3, §7.4, §7.5, §7.6 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P3.04 · Source: blueprint §7.1, §7.2, §7.3, §7.4, §7.5, §7.6 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Overview
 
@@ -47,7 +47,7 @@
   - The **query worker process** (under a supervisor, in the same container) opens the current generation `READ_ONLY`; it runs with its own `memory_limit`, `threads`, `max_execution_time` values and locked security settings. Access to raw Parquet is possible only through `allowed_directories = lake root`.
   - Old generations are deleted once no query is using them (by default, the last 2 generations are kept).
   - If the worker crashes (OOM), the writer and ingestion are not affected; the supervisor restarts it.
-  - Code (P1.09): `mia.warehouse.generations` (publish, retention), `mia.state.generations` (pointer), `mia.warehouse.worker` (the worker process: JSON lines on stdin/stdout, settings in the ADR-0025 order) and `mia.supervisor.QueryWorkerSupervisor` (one query at a time, reopen when the pointer moves, restart after a crash or a missed deadline, scrubbed environment without `MIA_*` variables). The sandbox pre-check and project scope (P3.04) sit in front of the worker; the admission limit of 2 arrives with the MCP server.
+  - Code (P1.09): `mia.warehouse.generations` (publish, retention), `mia.state.generations` (pointer), `mia.warehouse.worker` (the worker process: JSON lines on stdin/stdout, settings in the ADR-0025 order) and `mia.supervisor.QueryWorkerSupervisor` (one query at a time, reopen when the pointer moves, restart after a crash or a missed deadline, scrubbed environment without `MIA_*` variables). The sandbox pre-check and timeout (`mia.mcp.sandbox`, P3.04) and the project scope of the compiler (P3.05) sit in front of the worker; the admission limit of 2 arrives with the MCP server.
 - **Resource budget:** Within the container limits (cgroup), the writer and the worker each get their own `memory_limit`/`threads` (default for the worker: 40% of RAM and half of the cores). The worker has a concurrent query admission limit in front of it (default 2) ([§17](../operations/performance.md)).
 - **Asynchronous I/O:** Connectors use `httpx` (async). CPU-heavy transformations run inside DuckDB.
 - **Scale escape hatch:** DuckDB 2.0's "Quack" client/server protocol and a ClickHouse adapter are deferred decisions ([§23.2](../../ARCHITECTURE.md)).

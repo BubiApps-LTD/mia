@@ -1,6 +1,6 @@
 # Query sandbox
 
-> Last updated: 2026-10-30 — P0.16 · Source: blueprint §11.4 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P3.04 · Source: blueprint §11.4 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 - **Where it runs:** The query worker process, on the published generation ([§7.3](../architecture/overview.md)). Only the `raw`, `core`, `hist`, `link` and `meta` schemas exist. `state.sqlite` is never ATTACHed.
 - **DuckDB settings** (applied once when the worker instance is opened, then `lock_configuration = true`):
@@ -16,8 +16,13 @@
   - `scope: "portfolio"` is possible only with a token that has portfolio permission.
 - **`as_of`:** With `as_of`, the compiler rewrites each `core.<table>` reference into `core_as_of.<table>(TIMESTAMPTZ '<as_of>')`, a table macro persisted in the generation that filters the `hist` versions on their validity interval ([hist layer](../data/hist-layer.md), [ADR-0026](../architecture/adr/0026-sp07-as-of-validity-intervals-and-table-macros.md)). The macros are allowlisted only through this rewrite; agents do not call them by name. No session variable is used (a forgotten variable returns an empty result silently).
 - **SQL pre-check:** Single-statement check with the parser. Only `SELECT`/`WITH`/`DESCRIBE`/`SUMMARIZE`/`EXPLAIN` are allowed. `COPY`, `ATTACH`, `INSTALL`, `LOAD`, `PRAGMA`, `SET`, `CREATE`, `INSERT`, `UPDATE`, `DELETE`, `EXPORT`, `CALL` are forbidden. File reading functions (`read_*`, `glob`) are rejected.
+  - Code (P3.04): `mia.mcp.sandbox.precheck` (sqlglot, DuckDB dialect, pinned version). `EXPLAIN [ANALYZE]`, `DESCRIBE` and `SUMMARIZE` take a checked query (`DESCRIBE`/`SUMMARIZE` also a table name); DuckDB's `FROM`-first form counts as `SELECT`. One trailing `;` is allowed. No write, DDL, configuration, extension, attach, pragma, transaction or `CALL` node may appear anywhere in the tree.
+  - Rejected functions in any position and letter case: `read_*`, `glob`, `*_scan`, `parquet_*`, `sqlite_*`, `duckdb_*`, `pragma_*`, `query`, `query_table`, `getenv`, `current_setting`, `json_execute_serialized_sql` and similar. Table functions: only `unnest`, `range` and `generate_series`.
+  - Relations: `<schema>.<table>` with a generation schema, or a CTE name of the same query. Catalog-qualified names, other schemas (`information_schema`, `pg_catalog`, `main`, `system`) and quoted paths (replacement scans) are rejected.
+  - Resource shapes the parser can see: recursive CTEs are rejected (termination cannot be checked in advance); `range`/`generate_series` need literal bounds and together produce at most 10,000,000 rows; the size argument of `repeat`, `lpad`, `rpad`, `list_resize` and `array_resize` is a literal of at most 1,000,000. Other blowups end at the locked `memory_limit` and the timeout.
+  - The worker runs the **regenerated** text of the parsed tree without comments, never the agent's raw text, so the two parsers cannot read the query differently.
 - **Limits:**
-  - Timeout: default 30 s, maximum 120 s. The locked `max_execution_time` is the instance-wide ceiling (120 s); a shorter per-query timeout uses `interrupt()` from the worker (the setting cannot change after the lock).
+  - Timeout: default 30 s, maximum 120 s. The locked `max_execution_time` is the instance-wide ceiling (120 s); a shorter per-query timeout uses `interrupt()` from the worker (the setting cannot change after the lock). Code (P3.04): `mia.mcp.sandbox.resolve_timeout` refuses values not above 0 or above 120 s; `QuerySandbox.run` sends `timeout_ms` to the worker, which interrupts the query and keeps serving; a worker that does not answer 10 s after that is killed and restarted by the supervisor.
   - **Token budget** (clients truncate large output; the Claude Code default is 25,000 tokens): the row count is adjusted so that the response fits in ~8,000 tokens by default and in ~20,000 tokens at most; the remainder is paginated by tokens with `query_id`, and a "filter/aggregate in SQL" warning is returned.
   - A short form of the provenance information is **at the start of the response**; truncation does not drop it.
   - The result is returned as text, as a compact table (CSV-like); a full text copy of the JSON is not repeated. For clients that support `structuredContent`, a structured result is also provided.
