@@ -19,7 +19,9 @@ Scans `backend/mia/mcp/instructions.md` and every text file (.md, .txt, .yaml, .
 
 Numbers inside identifiers (`ga4`, `d7_installs`, `v2`) are not thresholds. The instruction text must
 also stay within its token budget (≤ 2,500 tokens, one token per three UTF-8 bytes as in mcp:budget).
-A missing file is not an error (the server instructions arrive in P3).
+
+Since P3.03 the instruction file is required: a missing file fails, and its `## ` headings must be exactly
+the ten headings of docs/mcp/instructions.md, in order (HEADINGS).
 
 Usage: instructions_lint.py [--root .] [files...]   Exit: 0 clean · 1 violation
 """
@@ -33,6 +35,9 @@ PROMPTS_DIR = 'backend/mia/mcp/prompts'
 TEXT_EXTS = ('.md', '.txt', '.yaml', '.yml', '.j2', '.jinja')
 TOKEN_BUDGET = 2500
 BYTES_PER_TOKEN = 3
+HEADINGS = ('What MIA is and is not', 'How to start', 'Provenance discipline', 'Time and money',
+            'Restatement and maturity', 'Attribution and capabilities', 'Matching problems', 'Writes', 'Code',
+            'Limits')
 
 NUM = r'(?<![\w.])[$€£]?\d+(?:[.,]\d+)*'
 QUANTITY = (r'revenue|revenues|spend|spends|cost|costs|installs|clicks|impressions|conversions|users|'
@@ -62,9 +67,7 @@ AD_OBJECT = re.compile(r'\b(?:campaigns?|ad\s*sets?|adsets?|ad\s*groups?|ads?|bu
 
 
 def targets(root):
-    out = []
-    if os.path.isfile(os.path.join(root, INSTRUCTIONS)):
-        out.append(INSTRUCTIONS)
+    out = [INSTRUCTIONS]
     for d, _dirs, files in os.walk(os.path.join(root, PROMPTS_DIR)):
         for f in sorted(files):
             if f.endswith(TEXT_EXTS):
@@ -95,11 +98,18 @@ def lint_text(text):
     return hits
 
 
+def headings(text):
+    """The `## ` headings of the instruction text, in order."""
+    return [line[3:].strip() for line in text.splitlines() if line.startswith('## ')]
+
+
 def check(root, files=None):
     problems = []
     for rel in files if files is not None else targets(root):
         path = os.path.join(root, rel)
         if not os.path.isfile(path):
+            if rel == INSTRUCTIONS:
+                problems.append(f'{rel}: missing (the MCP server instructions are required since P3.03)')
             continue
         with open(path, encoding='utf-8') as f:
             text = f.read()
@@ -109,6 +119,9 @@ def check(root, files=None):
             tokens = -(-len(text.encode('utf-8')) // BYTES_PER_TOKEN)
             if tokens > TOKEN_BUDGET:
                 problems.append(f'{rel}: about {tokens} tokens, over the {TOKEN_BUDGET}-token budget')
+            found = headings(text)
+            if tuple(found) != HEADINGS:
+                problems.append(f'{rel}: headings {found} are not the ten headings {list(HEADINGS)} in order')
     return problems
 
 

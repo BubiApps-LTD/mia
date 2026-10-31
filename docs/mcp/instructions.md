@@ -1,6 +1,6 @@
 # MCP server instructions, prompts and resources
 
-> Last updated: 2026-10-30 — P0.01 · Source: blueprint §11.3, §11.6 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P3.03 · Source: blueprint §11.3, §11.6 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Server instructions (`instructions`)
 
@@ -16,6 +16,8 @@ The instruction text in the `server/discover` response lives in the `mia/mcp/ins
 8. **Writes:** First read the current state with `live_entity_get`. Respect the `actions_capabilities` limits. Attach the rationale and evidence queries with `actions_propose`. Approval is given only by a human, in the panel; do not ask for approval, do not simulate approval.
 9. **Code:** For a funnel or paywall question, inspect the code of the relevant screen with `repo_search`/`repo_read`; give file and line references.
 10. **Limits:** Query timeout, row limit, GA4 quota; for large results, do the aggregation or filtering in SQL.
+
+**As built (P3.03):** the file uses these ten titles, in this order, as its `## ` headings; `mia.mcp.server.load_instructions` reads it from the package and `build_server` passes it to `MCPServer`, so the text arrives in the 2025-11-25 `initialize` result and in the 2026-07-28 `server/discover` result. Acceptance: `backend/tests/unit/test_mcp_instructions.py`.
 
 The instruction text contains no rule tables, no threshold values and no fixed decision sentences of the "turn it off in this case" type ([§3.3](../product/philosophy.md)). `instructions:lint` checks this with a list of forbidden patterns.
 

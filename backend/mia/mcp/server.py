@@ -12,9 +12,15 @@
   verifier admits nothing: the endpoint answers 401 to every request.
 - ``tools/list`` is ordered by tool name whatever the registration order, and the list methods carry a
   ``ttlMs`` cache hint with a private scope (a token may see a different list).
+- The server instructions (P3.03, docs/mcp/instructions.md) are the packaged ``instructions.md``; the SDK
+  returns them in the ``initialize`` result and in ``server/discover``. ``instructions:lint`` keeps them
+  method-only, within 2,500 tokens and under the ten fixed headings.
 - Host/Origin validation (DNS rebinding) is always on: loopback hosts plus the configured public URL
   (``server.public_url``, https only, S-09).
 """
+
+from functools import cache
+from importlib.resources import files
 
 from mcp.server.auth.provider import AccessToken, TokenVerifier
 from mcp.server.auth.settings import AuthSettings
@@ -42,6 +48,15 @@ LIST_CACHE_HINTS: dict[CacheableMethod, CacheHint] = {
 }
 
 
+INSTRUCTIONS_FILE = "instructions.md"
+
+
+@cache
+def load_instructions() -> str:
+    """The server instructions shipped inside the package (``mia/mcp/instructions.md``)."""
+    return files("mia.mcp").joinpath(INSTRUCTIONS_FILE).read_text(encoding="utf-8")
+
+
 class NoTokens:
     """``TokenVerifier`` that admits no token: the fail-closed default of ``build_server``."""
 
@@ -57,10 +72,11 @@ class MiaMCPServer(MCPServer):
 
 
 def build_server(token_verifier: TokenVerifier | None = None) -> MiaMCPServer:
-    """The MIA MCP server with the bearer hook on (no verifier = no token admitted); tools arrive in P3.07."""
+    """The MIA MCP server with its instructions and the bearer hook on (no verifier = no token admitted)."""
     return MiaMCPServer(
         SERVER_NAME,
         version=__version__,
+        instructions=load_instructions(),
         token_verifier=token_verifier if token_verifier is not None else NoTokens(),
         # issuer_url is required by the model; resource_server_url=None keeps the SDK from publishing
         # protected resource metadata for an authorization server MIA does not have until P10 (ADR-0018).
