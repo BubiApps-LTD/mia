@@ -29,6 +29,12 @@ A filtered view alone is not a security boundary, so every agent query is compil
 
    ``DESCRIBE``/``SUMMARIZE`` of a table become ``DESCRIBE``/``SUMMARIZE SELECT * FROM <filtered>`` so
    statistics never cover another project's rows. In portfolio scope nothing is filtered.
+6. The exposure policy (P3.09, S-10, ``mia.mcp.sandbox.exposure``) applies in every scope: a relation outside
+   the token's table allowlist, or a user-level relation for a token with user-level tables disabled, is
+   refused; a relation with ``hash`` or ``hide`` columns becomes ``(SELECT <columns> FROM ...) AS <name>``
+   where a ``hash`` column is ``sha256(<installation key> || CAST(<column> AS VARCHAR)) AS <column>`` (NULL
+   stays NULL) and a ``hide`` column is left out. ``EXPLAIN`` of a query that hashes is refused so the
+   plan never shows the key.
 
 The result is the regenerated text of the rewritten tree (``Compiled.sql``); the worker never sees the
 agent's own text. ``Compiled.relations`` lists the logical relations the query touches (provenance, P3.06).
@@ -36,13 +42,14 @@ agent's own text. ``Compiled.relations`` lists the logical relations the query t
 
 import re
 from collections.abc import Collection, Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Final
 
 import sqlglot
 from sqlglot import exp
 
+from mia.mcp.sandbox.exposure import HASH, HIDE, SHOW, Exposure, Policy
 from mia.mcp.sandbox.precheck import DIALECT, SCHEMAS, Checked, SandboxRejected, precheck
 
 PROJECT_COLUMN: Final = "project_id"
@@ -161,21 +168,27 @@ def rule_for(relation: str, columns: Iterable[str]) -> Rule:
 
 @dataclass(frozen=True)
 class Relations:
-    """The logical relations of a published generation with their project-scope rules."""
+    """The logical relations of a published generation: project-scope rules, columns and exposure."""
 
     rules: Mapping[str, Rule]
+    columns: Mapping[str, tuple[str, ...]] = field(default_factory=dict)  # relation -> columns in order
+    exposure: Exposure = field(default_factory=Exposure)
 
     @classmethod
-    def from_columns(cls, tables: Mapping[str, Iterable[str]]) -> "Relations":
+    def from_columns(
+        cls, tables: Mapping[str, Iterable[str]], exposure: Exposure | None = None
+    ) -> "Relations":
         """Build the rules from ``{"<schema>.<table>": [column, ...]}`` of the generation."""
         rules: dict[str, Rule] = {}
+        ordered: dict[str, tuple[str, ...]] = {}
         for relation, columns in tables.items():
             name = relation.lower()
             schema, _, table = name.partition(".")
             if schema not in SCHEMAS or not _IDENT.match(table):
                 raise ValueError(f"not a generation relation: {relation}")
-            rules[name] = rule_for(name, columns)
-        return cls(rules)
+            ordered[name] = tuple(columns)
+            rules[name] = rule_for(name, ordered[name])
+        return cls(rules, ordered, exposure or Exposure())
 
     def get(self, relation: str) -> Rule | None:
         return self.rules.get(relation.lower())
@@ -227,19 +240,27 @@ class Compiled:
     sql: str  # the text the worker runs
     scope: Scope
     relations: tuple[str, ...]  # logical relations touched, sorted
+    hashed: bool = False  # a hash projection is in ``sql`` (the text holds the installation key)
 
 
-def compile_query(sql: str, scope: Scope, relations: Relations) -> Compiled:
-    """Pre-check ``sql``, resolve its relations and functions, and rewrite it for ``scope``."""
+def compile_query(sql: str, scope: Scope, relations: Relations, policy: Policy | None = None) -> Compiled:
+    """Pre-check ``sql``, resolve its relations and functions, and rewrite it for ``scope`` and ``policy``.
+
+    ``policy=None`` is a token with every table and no hash key: a relation with a ``hash`` column then
+    cannot be read.
+    """
     checked = precheck(sql)
     tree = checked.tree.copy()
     head = _head(checked)
     if isinstance(tree, exp.Table):  # DESCRIBE/SUMMARIZE <table>: statistics of the filtered rows only
         tree = exp.select("*").from_(tree)
     _check_functions(tree)
-    touched = _rewrite_relations(tree, scope, relations)
+    touched, hashed = _rewrite_relations(tree, scope, relations, policy or Policy())
+    if hashed and checked.kind == "EXPLAIN":
+        raise SandboxRejected("exposure", "EXPLAIN is not available for queries over hashed columns (S-10)")
     body = tree.sql(dialect=DIALECT, comments=False)
-    return Compiled(checked.kind, f"{head} {body}" if head else body, scope, tuple(sorted(touched)))
+    sql_text = f"{head} {body}" if head else body
+    return Compiled(checked.kind, sql_text, scope, tuple(sorted(touched)), hashed)
 
 
 # --- statement head --------------------------------------------------------------------------------------
@@ -354,8 +375,38 @@ def _filter(relation: str, rule: Rule, scope: Scope) -> exp.Expr | None:
     return _PARSED[rule.filter].copy().transform(fill)
 
 
-def _rewrite_relations(tree: exp.Expr, scope: Scope, relations: Relations) -> set[str]:
+def _projection(relation: str, relations: Relations, policy: Policy) -> list[exp.Expr] | None:
+    """The select list of ``relation`` under the exposure policy; ``None`` when every column is shown."""
+    columns = relations.columns.get(relation, ())
+    marks = [relations.exposure.of(relation, c) for c in columns]
+    if all(m == SHOW for m in marks):
+        return None
+    out: list[exp.Expr] = []
+    for column, mark in zip(columns, marks, strict=True):
+        ident = exp.to_identifier(column, quoted=not _IDENT.match(column))
+        if mark == HIDE:
+            continue
+        if mark == HASH:
+            if not policy.hash_key:
+                raise SandboxRejected("exposure", f"{relation} has hashed columns and no hash key is set")
+            text = exp.Cast(this=exp.column(ident.copy()), to=exp.DataType.build("VARCHAR"))
+            hashed = exp.Anonymous(
+                this="sha256",
+                expressions=[exp.DPipe(this=exp.Literal.string(policy.hash_key), expression=text)],
+            )
+            out.append(exp.alias_(hashed, ident.copy()))
+        else:
+            out.append(exp.column(ident.copy()))
+    if not out:
+        raise SandboxRejected("exposure", f"every column of {relation} is hidden (S-10)")
+    return out
+
+
+def _rewrite_relations(
+    tree: exp.Expr, scope: Scope, relations: Relations, policy: Policy
+) -> tuple[set[str], bool]:
     touched: set[str] = set()
+    hashed = False
     replacements: list[tuple[exp.Table, exp.Expr]] = []
     renamed: set[tuple[str, str]] = set()
     for table in list(tree.find_all(exp.Table)):
@@ -379,11 +430,21 @@ def _rewrite_relations(tree: exp.Expr, scope: Scope, relations: Relations) -> se
         )
         if extra:
             raise SandboxRejected("relation", f"table clause {extra[0]} is not allowed")
+        refusal = policy.refusal(relation, relations.exposure)
+        if refusal is not None:
+            raise SandboxRejected("exposure", refusal)
         touched.add(relation)
         condition = _filter(relation, rule, scope)
-        if condition is None:
+        projection = _projection(relation, relations, policy)
+        if condition is None and projection is None:
             continue
-        inner = exp.select("*").from_(exp.table_(name, db=schema)).where(condition)
+        if projection is not None:
+            hashed = hashed or any(isinstance(p, exp.Alias) for p in projection)
+            inner = exp.select(*projection).from_(exp.table_(name, db=schema))
+        else:
+            inner = exp.select("*").from_(exp.table_(name, db=schema))
+        if condition is not None:
+            inner = inner.where(condition)
         alias = table.args.get("alias")
         if alias is None:
             alias = exp.TableAlias(this=exp.to_identifier(name))
@@ -401,4 +462,4 @@ def _rewrite_relations(tree: exp.Expr, scope: Scope, relations: Relations) -> se
             if db is not None and (str(db.name).lower(), str(column.table).lower()) in renamed:
                 column.set("db", None)
                 column.set("catalog", None)
-    return touched
+    return touched, hashed

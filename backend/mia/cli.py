@@ -195,11 +195,19 @@ def _mcp_token(args: argparse.Namespace) -> int:
     try:
         store = TokenStore(engine)
         if args.subcommand == "create":
-            issued = store.create(args.name, scopes=args.scope or ["read"], projects=args.project or None)
+            issued = store.create(
+                args.name,
+                scopes=args.scope or ["read"],
+                projects=args.project or None,
+                tables=args.table or None,
+                user_level_tables=not args.no_user_level_tables,
+            )
             info = issued.info
             print(f"token id: {info.token_id} ({info.name})")
             print(f"scopes: {', '.join(info.scopes)}")
             print(f"projects: {', '.join(info.projects) if info.projects else 'all (portfolio included)'}")
+            print(f"tables: {', '.join(info.tables) if info.tables else 'all'}")
+            print(f"user-level tables: {'allowed' if info.user_level_tables else 'disabled'}")
             print("token (shown once, only its hash is stored):")
             print(issued.token)
             for client, snippet in client_snippets(endpoint_url(public_url(engine)), issued.token).items():
@@ -209,8 +217,11 @@ def _mcp_token(args: argparse.Namespace) -> int:
             for info in store.list():
                 state = "active" if info.active else f"revoked {info.revoked_at}"
                 where = ",".join(info.projects) if info.projects else "all"
+                tables = ",".join(info.tables) if info.tables else "all"
+                user_level = "user-level" if info.user_level_tables else "no-user-level"
                 print(
-                    f"{info.token_id}\t{info.name}\t{','.join(info.scopes)}\t{where}\t{info.created_at}\t{state}"
+                    f"{info.token_id}\t{info.name}\t{','.join(info.scopes)}\t{where}\t{tables}\t{user_level}"
+                    f"\t{info.created_at}\t{state}"
                 )
             return 0
         revoked = store.revoke(args.token_id)
@@ -320,6 +331,17 @@ def _parser() -> argparse.ArgumentParser:
         action="append",
         metavar="PROJECT_ID",
         help="restrict the token to this project (repeatable; default: all projects incl. portfolio)",
+    )
+    create.add_argument(
+        "--table",
+        action="append",
+        metavar="SCHEMA.TABLE",
+        help="allow only this table (repeatable; default: every table) (S-10)",
+    )
+    create.add_argument(
+        "--no-user-level-tables",
+        action="store_true",
+        help="refuse the user-level tables (tables with personal-data columns, and raw pulls) (S-10)",
     )
     create.add_argument("--data-dir", help=data_help)
     listing = token_commands.add_parser("list", help="list tokens (never the token or its hash)")

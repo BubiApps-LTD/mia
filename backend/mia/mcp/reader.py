@@ -13,6 +13,9 @@ Where each answer comes from:
   compiled for the requested scope by the permission-aware compiler (U-09, S-02) and rendered within the
   token budget with its provenance first (U-03, ``mia.mcp.budget``); the fixed metadata queries of this
   module (``duckdb_columns()``, ``meta.datasets``, ``meta.columns``, ``meta.pulls``) carry no agent text;
+- the exposure policy (P3.09, S-10) comes with every compile: the generation's ``mcp_exposure`` per column
+  (consistent hash, hide) and the token's table allowlist and user-level switch. The catalog tools list only
+  the tables the token may read, and a ``query_id`` is bound to the policy as well;
 - freshness is the last complete pull of each ``<source>/<stream>`` a table is built from; in project scope
   only the sources bound to the project count. Tables built from MIA's own state carry the generation's
   publish time. Caveats are the table's documented pitfalls from the catalog.
@@ -40,12 +43,14 @@ from mia import __version__
 from mia.mcp.budget import Binding, Page, QueryIdDenied, QueryResult, ResultCache, binding_for
 from mia.mcp.provenance import Caveat, Freshness, build_provenance
 from mia.mcp.sandbox.compiler import Relations, Scope, compile_query, resolve_scope
+from mia.mcp.sandbox.exposure import HIDE, Exposure, Policy
 from mia.mcp.sandbox.precheck import DIALECT, SCHEMAS, SandboxRejected, precheck
 from mia.mcp.sandbox.runner import QuerySandbox, Worker
 from mia.mcp.tokens import MiaAccessToken
 from mia.state.generations import Generation, GenerationStore
 from mia.state.projects import ProjectSnapshot, ProjectStore
 from mia.state.schema import gaps, jobs, stream_schedule
+from mia.state.settings import mcp_hash_key
 from mia.supervisor import QueryError
 
 READ_SCOPE: Final = "read"
@@ -103,6 +108,8 @@ class Caller:
     token_id: str
     scopes: tuple[str, ...]
     projects: tuple[str, ...] | None
+    tables: tuple[str, ...] | None = None  # None = every table (S-10 allowlist)
+    user_level_tables: bool = True
 
     @classmethod
     def of(cls, token: AccessToken | None) -> "Caller":
@@ -110,7 +117,8 @@ class Caller:
             raise ReadError("not authenticated")
         if isinstance(token, MiaAccessToken):
             projects = None if token.projects is None else tuple(token.projects)
-            return cls(token.token_id, tuple(token.scopes), projects)
+            tables = None if token.tables is None else tuple(token.tables)
+            return cls(token.token_id, tuple(token.scopes), projects, tables, token.user_level_tables)
         return cls(token.client_id or "", tuple(token.scopes), None)
 
     def require_read(self) -> None:
@@ -127,6 +135,8 @@ class Caller:
             token_id=self.token_id,
             scopes=list(self.scopes),
             projects=None if self.projects is None else list(self.projects),
+            tables=None if self.tables is None else list(self.tables),
+            user_level_tables=self.user_level_tables,
         )
 
 
@@ -302,6 +312,7 @@ class ReadService:
         self._clock = clock or (lambda: datetime.now(UTC))
         self._version = version
         self._meta = _MetaCache()
+        self._hash_key: str | None = None
 
     # --- plumbing ----------------------------------------------------------------------------------------
 
@@ -348,7 +359,6 @@ class ReadService:
         columns: dict[str, list[tuple[str, str]]] = {}
         for schema, table, column, dtype in rows:
             columns.setdefault(f"{schema}.{table}".lower(), []).append((str(column), str(dtype)))
-        relations = Relations.from_columns({k: [c for c, _ in v] for k, v in columns.items()})
         datasets: dict[str, Dataset] = {}
         if "meta.datasets" in columns:
             for r in self._run(_DATASETS_SQL, max_rows=MAX_ROWS)[1]:
@@ -363,6 +373,12 @@ class ReadService:
             for r in crow:
                 entry = dict(zip(names[1:], r[1:], strict=True))
                 catalog_columns.setdefault(str(r[0]), []).append(entry)
+        exposure = Exposure.from_catalog(
+            (dataset, str(c["column_name"]), c.get("pii_class"), c.get("mcp_exposure"))
+            for dataset, entries in catalog_columns.items()
+            for c in entries
+        )
+        relations = Relations.from_columns({k: [c for c, _ in v] for k, v in columns.items()}, exposure)
         pulls: list[StreamPulls] = []
         if "meta.pulls" in columns:
             for r in self._run(_PULLS_SQL, max_rows=MAX_ROWS)[1]:
@@ -383,6 +399,13 @@ class ReadService:
         )
 
     # --- scope -------------------------------------------------------------------------------------------
+
+    def _policy(self, caller: Caller) -> Policy:
+        """The exposure policy of a caller: the installation hash key and the token's table access."""
+        key = self._hash_key
+        if key is None:
+            key = self._hash_key = mcp_hash_key(self._engine())
+        return Policy.of(key, caller.tables, caller.user_level_tables)
 
     def _scope(self, caller: Caller, project: str, snapshot: ProjectSnapshot | None = None) -> Scope:
         caller.require_read()
@@ -594,8 +617,11 @@ class ReadService:
         meta = self._require_meta()
         snapshot = self._snapshot()
         lookup = FreshnessLookup(meta, self._scope_sources(caller, snapshot, None))
+        policy = self._policy(caller)
         tables = []
         for name in sorted(set(meta.datasets) | {r for r in meta.columns if r.startswith("raw.")}):
+            if not policy.readable(name, meta.relations.exposure):
+                continue
             schema = name.partition(".")[0]
             if layer is not None and schema != layer.lower():
                 continue
@@ -625,6 +651,9 @@ class ReadService:
         name = (table or "").strip().lower()
         if name not in meta.datasets and name not in meta.columns:
             raise ReadError("unknown table; see catalog_list")
+        refusal = self._policy(caller).refusal(name, meta.relations.exposure)
+        if refusal is not None:
+            raise ReadError(refusal)
         snapshot = self._snapshot()
         scope = self._scope(caller, project, snapshot) if project is not None else None
         lookup = FreshnessLookup(meta, self._scope_sources(caller, snapshot, scope))
@@ -651,7 +680,8 @@ class ReadService:
         fresh = lookup.freshness(name)
         samples: dict[str, Any] | None = None
         if scope is not None and name in meta.columns:
-            shown = [c for c, doc in documented.items() if doc.get("mcp_exposure") == "show" and c in built]
+            # hashed columns are hashed by the compiler; hidden ones are not in the relation (S-10)
+            shown = [c for c in built if meta.relations.exposure.of(name, c) != HIDE]
             if shown:
                 select_list = ", ".join(exp.to_identifier(c).sql(dialect=DIALECT) for c in shown)
                 result = self._query(
@@ -685,10 +715,11 @@ class ReadService:
         """Every documented caveat of the generation's catalog, per table (``mia://caveats``)."""
         caller.require_read()
         meta = self._require_meta()
+        policy = self._policy(caller)
         tables = [
             {"table": name, "sources": list(d.sources), "caveats": list(d.pitfalls)}
             for name, d in sorted(meta.datasets.items())
-            if d.pitfalls
+            if d.pitfalls and policy.readable(name, meta.relations.exposure)
         ]
         return {"provenance": self._generation_provenance(meta), "tables": tables}
 
@@ -701,21 +732,26 @@ class ReadService:
         worker = self._worker()
         if worker is None:
             raise ReadError("no warehouse generation has been published yet")
+        policy = self._policy(caller)
         try:
-            compiled = compile_query(sql, scope, meta.relations)
+            compiled = compile_query(sql, scope, meta.relations, policy)
             ran = QuerySandbox(worker).run(compiled.sql, timeout=timeout, max_rows=max_rows)
         except SandboxRejected as exc:
-            raise ReadError(f"query rejected: {exc}") from exc
+            raise ReadError(policy.redact(f"query rejected: {exc}")) from exc
         except QueryError as exc:
-            raise ReadError(_query_error(exc)) from exc
+            raise ReadError(policy.redact(_query_error(exc))) from exc
         except ValueError as exc:
-            raise ReadError(str(exc)) from exc
+            raise ReadError(policy.redact(str(exc))) from exc
         lookup = FreshnessLookup(meta, self._scope_sources(caller, snapshot, scope))
         provenance = build_provenance(compiled.relations, lookup)
         return QueryResult.of(ran.columns, ran.rows, provenance, source_truncated=ran.truncated)
 
     def _binding(self, caller: Caller, scope: Scope) -> Binding:
-        return binding_for(caller.access_token(), scope)
+        """Token + scope + permission version, which covers the token's table access and the generation's
+        exposure policy: a ``query_id`` read under one policy does not open under another (S-10)."""
+        meta = self.generation_meta()
+        exposure = "" if meta is None else meta.relations.exposure.digest()
+        return binding_for(caller.access_token(), scope, self._policy(caller).digest(), exposure)
 
     def sql_query(
         self,

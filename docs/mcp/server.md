@@ -1,6 +1,6 @@
 # MCP server: protocol, authentication, audit
 
-> Last updated: 2026-10-31 — P3.08 · Source: blueprint §11.1, §11.2, §11.7 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P3.09 · Source: blueprint §11.1, §11.2, §11.7 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Protocol and connection
 
@@ -19,10 +19,11 @@
 | **Bearer token** (default, v1 P3) | Claude Code, Cursor, Codex CLI, Gemini CLI | Tokens are created and revoked in the panel. Scopes: `read` (read tools) and `propose` (proposals and sync requests). Project restriction: "all projects" (default; includes portfolio scope) or selected projects. Only the token's hash is stored. Validation goes through the SDK `TokenVerifier` hook with `AuthSettings(resource_server_url=None)`, so no OAuth metadata is published before P10 ([ADR-0027](../architecture/adr/0027-sp08-mcp-sdk-2-fastapi-mount-and-bearer-hook.md)). The panel generates a ready-to-use configuration line for each client (e.g. `claude mcp add --transport http mia https://…/mcp --header "Authorization: Bearer …"`). |
 | **OAuth 2.1** (P10) | claude.ai / Claude Desktop custom connectors, ChatGPT developer mode | MIA ships its own small authorization server: RFC 9728 protected resource metadata, `401 + WWW-Authenticate`, PKCE, RFC 8707 resource indicator, RFC 9207 `iss`. Client registration: Client ID Metadata Documents (CIMD) + pre-registration. DCR is deprecated in the spec; it can optionally be enabled for compatibility. Consent screen = panel login (single user). Requires a public HTTPS URL ([§7.5](../architecture/overview.md)). |
 
-**Bearer tokens as built (P3.02):** `mia.mcp.tokens.TokenStore` is the service behind the panel MCP tab (the tab's UI arrives with the panel, P2.12) and the `mia mcp-token create|list|revoke` command (`docker exec mia mia mcp-token create --name laptop [--scope read] [--scope propose] [--project <id>]…`).
+**Bearer tokens as built (P3.02):** `mia.mcp.tokens.TokenStore` is the service behind the panel MCP tab (the tab's UI arrives with the panel, P2.12) and the `mia mcp-token create|list|revoke` command (`docker exec mia mia mcp-token create --name laptop [--scope read] [--scope propose] [--project <id>]… [--table <schema.table>]… [--no-user-level-tables]`).
 
 - Token: `mia_` + 43 URL-safe characters (256 random bits), shown once at creation together with the client snippets; `state.sqlite` keeps only its SHA-256 in `mcp_tokens` (revision `0005`), the list shows token ID, name, scopes, projects, created and revoked times, never the token or its hash (U-08).
 - Scopes: any non-empty subset of `read`/`propose`. Projects: all (default, portfolio included) or a non-empty set of existing projects (`mcp_token_projects`).
+- Table access (P3.09, S-10, revision `0006`): every table (default) or a non-empty allowlist of `<schema>.<table>` names (`mcp_tokens.tables`), and the "disable user-level tables" switch (`mcp_tokens.user_level_tables`, on = readable by default). The compiler enforces both ([exposure policy](sandbox.md)); `MiaAccessToken` carries `tables` and `user_level_tables`.
 - `StateTokenVerifier` (the default in `create_app`) checks the token shape, hashes it and compares it with every active hash with `hmac.compare_digest`; revocation sets `revoked_at` and takes effect on the next request. The tools read `MiaAccessToken` (`get_access_token()`): token ID, scopes and `projects` (`None` = all); the token itself never reaches a tool.
 - Client snippets (`client_snippets`): Claude Code `claude mcp add --transport http mia <url> --header 'Authorization: Bearer …'`, Cursor `.cursor/mcp.json` (`url` + `headers`), Codex CLI `~/.codex/config.toml` (`url` + `bearer_token_env_var = "MIA_MCP_TOKEN"`), Gemini CLI `.gemini/settings.json` (`httpUrl` + `headers`). The URL is `<public URL>/mcp` when `server.public_url` is set, else `http://127.0.0.1:8790/mcp`.
 - Acceptance: `backend/tests/unit/test_mcp_tokens.py` (401 for missing, malformed, non-bearer, unknown, hashed and revoked credentials on POST/GET/DELETE, with and without tokens, with the public Host and a foreign Host).

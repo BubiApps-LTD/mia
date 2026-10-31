@@ -14,6 +14,8 @@ Values are JSON text; an absent key means the default.
 """
 
 import json
+import re
+import secrets
 from datetime import UTC, datetime
 from typing import Any, Final
 from urllib.parse import urlsplit
@@ -115,3 +117,23 @@ def set_public_url(engine: Engine, value: str | None) -> None:
             conn.execute(delete(settings).where(settings.c.key == PUBLIC_URL_KEY))
         return
     set_setting(engine, PUBLIC_URL_KEY, normalize_public_url(value))
+
+
+# The consistent-hash key of the MCP exposure policy (P3.09, S-10, docs/mcp/sandbox.md). Created once, on
+# first use, by whichever caller gets there first (insert-or-ignore, then read back).
+MCP_HASH_KEY: Final = "mcp.hash_key"
+_HASH_KEY_SHAPE: Final = re.compile(r"[0-9a-f]{64}")
+
+
+def mcp_hash_key(engine: Engine) -> str:
+    """The installation's MCP hash key; created the first time it is asked for."""
+    value = get_setting(engine, MCP_HASH_KEY)
+    if isinstance(value, str) and _HASH_KEY_SHAPE.fullmatch(value):
+        return value
+    if value is not None:
+        raise SettingError(f"{MCP_HASH_KEY} is malformed")
+    now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    stmt = insert(settings).values(key=MCP_HASH_KEY, value=json.dumps(secrets.token_hex(32)), updated_at=now)
+    with engine.begin() as conn:
+        conn.execute(stmt.on_conflict_do_nothing(index_elements=[settings.c.key]))
+    return mcp_hash_key(engine)

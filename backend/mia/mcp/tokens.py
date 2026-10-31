@@ -8,6 +8,9 @@
 - Scopes: ``read`` (read tools) and ``propose`` (proposals and sync requests), any non-empty subset.
 - Project restriction: all projects (the default; includes portfolio scope) or a non-empty list of existing
   projects (``mcp_token_projects``).
+- Table access (P3.09, S-10): every table (the default) or a non-empty allowlist of logical relations
+  (``core.ad_campaigns``), and a switch that refuses the user-level tables. The query compiler enforces both
+  (``mia.mcp.sandbox.exposure``).
 - ``StateTokenVerifier`` is the SDK ``TokenVerifier``: it hashes the presented token and compares it with
   every active stored hash with ``hmac.compare_digest``. Unknown, malformed and revoked tokens get ``None``,
   which the SDK turns into ``401``. The returned ``MiaAccessToken`` carries the token ID (never the token),
@@ -33,6 +36,7 @@ from mcp.server.auth.provider import AccessToken
 from sqlalchemy import Engine, insert, select, update
 from sqlalchemy.exc import IntegrityError
 
+from mia.mcp.sandbox.precheck import SCHEMAS
 from mia.state.schema import mcp_token_projects, mcp_tokens
 from mia.state.schema import projects as projects_table
 
@@ -43,6 +47,7 @@ LOCAL_ENDPOINT: Final = f"http://127.0.0.1:{DEFAULT_PORT}/mcp"
 CODEX_TOKEN_ENV: Final = "MIA_MCP_TOKEN"  # noqa: S105 - an env variable name
 _TOKEN_SHAPE = re.compile(r"mia_[A-Za-z0-9_-]{43}")
 _NAME_MAX = 80
+_RELATION = re.compile(r"[a-z_][a-z0-9_]*\.[a-z_][a-z0-9_]*")
 
 
 class TokenError(ValueError):
@@ -54,6 +59,8 @@ class MiaAccessToken(AccessToken):
 
     token_id: str
     projects: list[str] | None = None  # None = all projects (portfolio scope included)
+    tables: list[str] | None = None  # None = every table; else the allowlist of logical relations
+    user_level_tables: bool = True  # False = the user-level tables are refused (S-10)
 
 
 @dataclass(frozen=True)
@@ -66,6 +73,8 @@ class TokenInfo:
     projects: tuple[str, ...] | None  # None = all projects
     created_at: str
     revoked_at: str | None
+    tables: tuple[str, ...] | None = None  # None = every table
+    user_level_tables: bool = True
 
     @property
     def active(self) -> bool:
@@ -101,6 +110,20 @@ def _scopes(values: Iterable[str]) -> tuple[str, ...]:
     return tuple(s for s in SCOPES if s in chosen)
 
 
+def _tables(values: Iterable[str] | None) -> tuple[str, ...] | None:
+    if values is None:
+        return None
+    chosen = sorted({str(v).strip().lower() for v in values})
+    if not chosen:
+        raise TokenError("a table allowlist needs at least one table")
+    for relation in chosen:
+        if _RELATION.fullmatch(relation) is None or relation.partition(".")[0] not in SCHEMAS:
+            raise TokenError(
+                f"not a table name: {relation}; use <schema>.<table> with one of {', '.join(sorted(SCHEMAS))}"
+            )
+    return tuple(chosen)
+
+
 def _name(value: str) -> str:
     name = value.strip() if isinstance(value, str) else ""
     if not name or len(name) > _NAME_MAX or any(ord(c) < 32 for c in name):
@@ -116,11 +139,24 @@ class TokenStore:
         self._clock = clock or (lambda: datetime.now(UTC))
 
     def create(
-        self, name: str, *, scopes: Iterable[str] = ("read",), projects: Iterable[str] | None = None
+        self,
+        name: str,
+        *,
+        scopes: Iterable[str] = ("read",),
+        projects: Iterable[str] | None = None,
+        tables: Iterable[str] | None = None,
+        user_level_tables: bool = True,
     ) -> IssuedToken:
-        """Issue a token; ``projects=None`` means all projects, otherwise a non-empty list of project IDs."""
+        """Issue a token; ``projects=None`` means all projects, otherwise a non-empty list of project IDs.
+
+        ``tables=None`` means every table, otherwise a non-empty allowlist of ``<schema>.<table>`` names;
+        ``user_level_tables=False`` refuses the user-level tables to this token (S-10).
+        """
         clean_name = _name(name)
         clean_scopes = _scopes(scopes)
+        clean_tables = _tables(tables)
+        if not isinstance(user_level_tables, bool):
+            raise TokenError("user_level_tables must be true or false")
         restricted = None if projects is None else tuple(sorted(set(projects)))
         if restricted is not None and not restricted:
             raise TokenError("a project-restricted token needs at least one project")
@@ -147,6 +183,8 @@ class TokenStore:
                         all_projects=1 if restricted is None else 0,
                         created_at=created_at,
                         revoked_at=None,
+                        tables=None if clean_tables is None else json.dumps(list(clean_tables)),
+                        user_level_tables=1 if user_level_tables else 0,
                     )
                 )
                 if restricted is not None:
@@ -156,7 +194,9 @@ class TokenStore:
                     )
             except IntegrityError as exc:  # pragma: no cover - 256 random bits do not collide
                 raise TokenError("token could not be stored") from exc
-        info = TokenInfo(token_id, clean_name, clean_scopes, restricted, created_at, None)
+        info = TokenInfo(
+            token_id, clean_name, clean_scopes, restricted, created_at, None, clean_tables, user_level_tables
+        )
         return IssuedToken(info=info, token=token)
 
     def list(self) -> list[TokenInfo]:
@@ -170,6 +210,8 @@ class TokenStore:
                     mcp_tokens.c.all_projects,
                     mcp_tokens.c.created_at,
                     mcp_tokens.c.revoked_at,
+                    mcp_tokens.c.tables,
+                    mcp_tokens.c.user_level_tables,
                 ).order_by(mcp_tokens.c.created_at, mcp_tokens.c.token_id)
             ).all()
             bound = _projects_by_token(conn.execute(select(mcp_token_projects)).all())
@@ -181,6 +223,8 @@ class TokenStore:
                 None if r.all_projects else tuple(bound.get(r.token_id, ())),
                 r.created_at,
                 r.revoked_at,
+                None if r.tables is None else tuple(json.loads(r.tables)),
+                bool(r.user_level_tables),
             )
             for r in rows
         ]
@@ -214,6 +258,8 @@ class TokenStore:
                     mcp_tokens.c.token_hash,
                     mcp_tokens.c.scopes,
                     mcp_tokens.c.all_projects,
+                    mcp_tokens.c.tables,
+                    mcp_tokens.c.user_level_tables,
                 ).where(mcp_tokens.c.revoked_at.is_(None))
             ).all()
             match = None
@@ -237,6 +283,8 @@ class TokenStore:
             token_id=match.token_id,
             scopes=list(json.loads(match.scopes)),
             projects=restricted,
+            tables=None if match.tables is None else list(json.loads(match.tables)),
+            user_level_tables=bool(match.user_level_tables),
         )
 
 

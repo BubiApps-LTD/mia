@@ -14,6 +14,8 @@
   pre-check: it resolves every relation and function against the allowlists and rewrites logical names
   into project-filtered physical ones (U-09); ``resolve_scope`` gives the portfolio only to a token for
   all projects. The ``as_of`` rewrite arrives with P7.06.
+- ``Exposure``/``Policy`` (``mia.mcp.sandbox.exposure``, P3.09, S-10): ``mcp_exposure`` per column (consistent
+  hash, hide), the per-token table allowlist and the "user-level tables" switch, applied by the compiler.
 """
 
 from mia.mcp.sandbox.compiler import (
@@ -27,6 +29,7 @@ from mia.mcp.sandbox.compiler import (
     compile_query,
     resolve_scope,
 )
+from mia.mcp.sandbox.exposure import Exposure, Policy
 from mia.mcp.sandbox.precheck import (
     ALLOWED_STATEMENTS,
     FORBIDDEN_STATEMENTS,
@@ -50,7 +53,9 @@ __all__ = [
     "MAX_TIMEOUT_S",
     "Checked",
     "Compiled",
+    "Exposure",
     "Filter",
+    "Policy",
     "QuerySandbox",
     "Relations",
     "Rule",
