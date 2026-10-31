@@ -24,6 +24,11 @@ export function ProjectsList() {
   const projects = useProjects();
   return (
     <section className="space-y-6">
+      <nav aria-label="Panel sections" className="text-sm">
+        <Link to="/connections" className="underline">
+          Connections
+        </Link>
+      </nav>
       <h1 className="text-2xl font-semibold">Projects</h1>
       {projects.isError ? <ErrorText>{projects.error.message}</ErrorText> : null}
       {projects.data === undefined ? null : projects.data.length === 0 ? (

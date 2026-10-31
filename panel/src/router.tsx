@@ -7,6 +7,7 @@ import {
   createRouter,
 } from "@tanstack/react-router";
 
+import { ConnectionRoute, ConnectionsRoute } from "@/routes/connections";
 import { HomePage } from "@/routes/home";
 import { LoginPage } from "@/routes/login";
 import { NotFoundPage } from "@/routes/not-found";
@@ -46,7 +47,29 @@ const projectRoute = createRoute({
   },
 });
 
-const routeTree = rootRoute.addChildren([homeRoute, setupRoute, loginRoute, projectRoute]);
+const connectionsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/connections",
+  component: ConnectionsRoute,
+});
+
+const connectionRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/connections/$connectionId",
+  component: function ConnectionRouteComponent() {
+    const { connectionId } = connectionRoute.useParams();
+    return <ConnectionRoute connectionId={connectionId} />;
+  },
+});
+
+const routeTree = rootRoute.addChildren([
+  homeRoute,
+  setupRoute,
+  loginRoute,
+  projectRoute,
+  connectionsRoute,
+  connectionRoute,
+]);
 
 interface CreateAppRouterOptions {
   /** Start at this path with in-memory history (tests); browser history otherwise. */

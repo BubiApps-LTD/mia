@@ -1,6 +1,6 @@
 # Panel
 
-> Last updated: 2026-10-31 — P2.04 · Source: blueprint §14.1, §14.2, §14.3 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P2.05 · Source: blueprint §14.1, §14.2, §14.3 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Principles
 
@@ -10,7 +10,7 @@
 
 ## Panel API and client
 
-- **Endpoints** live in `backend/mia/panel_api/` under `/api` (P2.01: `GET /api/system` → product name and version; P2.02: `/api/auth/*`, see [Authentication](#authentication); P2.03: `/api/setup/*`; P2.04: `/api/projects/*`, see [Projects](#projects)). Unknown `/api/*` paths are JSON 404s, never the SPA.
+- **Endpoints** live in `backend/mia/panel_api/` under `/api` (P2.01: `GET /api/system` → product name and version; P2.02: `/api/auth/*`, see [Authentication](#authentication); P2.03: `/api/setup/*`; P2.04: `/api/projects/*`, see [Projects](#projects); P2.05: `/api/connections/*`, see [Connections](#connections)). A rejected request body is a 422 that names the field and the problem but never echoes the input (U-08). Unknown `/api/*` paths are JSON 404s, never the SPA.
 - **No runtime API docs:** the app serves no `/openapi.json`, `/docs` or `/redoc`. The OpenAPI 3.1 document of the panel routes is written into the repo as `panel/openapi.json` (`cd backend && uv run python -m mia.panel_api.openapi ../panel/openapi.json`; `--check` fails on drift).
 - **Generated client:** `openapi-typescript` turns `openapi.json` into `panel/src/api/schema.d.ts` (`pnpm api:generate`); `src/api/client.ts` wraps it with `openapi-fetch` (same origin, `credentials: "same-origin"`). Two tests keep the chain in step: the backend test compares `openapi.json` with the code, the panel test compares `schema.d.ts` with `openapi.json`.
 - **SPA serving:** with `MIA_PANEL_DIR` (the image sets `/app/panel`) or `create_app(panel_dir=...)`, a GET of an existing build file returns it (`assets/*` cached as immutable, everything else `no-cache`), a client route (last segment without a dot) returns `index.html`, and a missing file is 404. `/api*`, `/mcp/*` and `/healthz` are never shadowed, `/mcp` stays exact (ADR-0027) and paths cannot leave the build folder. A configured folder without `index.html` stops startup.
@@ -71,7 +71,23 @@ P2.04, J-03; code in `backend/mia/panel_api/projects.py` and `panel/src/projects
 - **Errors:** 404 unknown project, app, connection or binding; 409 conflict; 422 invalid input (bundle ID `com.example.app` form, package name Java-identifier segments, App Store ID digits).
 - **Warehouse:** the rows live in `state.sqlite` (`apps`, revision `0009`); the next warehouse run copies them into `core.apps` and `core.project_bindings` ([core tables](../data/core-tables.md)). The demo world registers its apps the same way.
 - **Project page tabs (P2.04):** **Apps** (list, remove, add form: platform, optional store connection, name, bundle ID/package name, App Store ID), **Sources** (bindings table with unbind; bind form: connection, part type, part ID), **Repos** (placeholder until the GitHub integration, P8.01). Campaigns, Actions and Data tabs arrive with P2.07/P7.01, P9 and P2.08. Tabs follow the WAI-ARIA tabs pattern (arrow keys, Home/End). Name, aliases and description are edited above the tabs.
-- Account connections are created on the Connections page and source cards (P2.05, P2.06); campaign assignment is P7.01/P7.10.
+- Account connections are created on the source cards (P2.06) and managed on the [Connections](#connections) page (P2.05); campaign assignment is P7.01/P7.10.
+
+## Connections
+
+P2.05; code in `backend/mia/panel_api/connections.py`, `backend/mia/state/connections.py` and `panel/src/connections/`; every route behind `require_session`. The Projects page links to `/connections`; `/connections/{id}` is one connection.
+
+| Endpoint | Behaviour |
+|---|---|
+| `GET /api/connections` | Every connection (account-level first): source, level, owner project, status, token expiry (`expires_at`), `credential_set`, the projects bound to it (with their part count), streams on of total |
+| `GET /api/connections/{id}` | Plus its bindings, the credential form's fields (from the connector's `credential_schema`), its streams and the 10 most recent failed jobs |
+| `PUT /api/connections/{id}/credential` | Replace the saved credential: the fields are sealed in the vault as record `connection.<id>` (JSON); 422 for an unknown or an empty required field, 409 while the source's connector has not shipped |
+| `PATCH /api/connections/{id}/streams/{stream}` | `enabled` on/off; `every` (`30m`, `12h`, `1d`, at most `30d`) overrides the declared `schedule.every`, `null` restores it; 404 for a stream the connector does not declare |
+
+- **Credentials (U-08):** replace-only. No response carries a credential or any part of it; the page says only whether one is saved and offers "Change the credential" (password inputs, cleared after saving). `secrets:test` saves a canary through this route and scans every response and log.
+- **Streams:** listed from the connector's `connector.yaml` ([framework](../connectors/framework.md)): on/off, effective and declared schedule, restatement window, history depth and source retention. A setting lives in `state.sqlite` → `connection_streams`; `ConnectionStreamStore.plans` drops a switched-off stream from the scheduler's plans and applies the override. An override is never shorter than the declared interval (the connector's quota plan stays the ceiling). A source whose connector has not shipped shows no streams and no credential form.
+- **Backfill progress, last success, errors:** read from the scheduler's `jobs` table, whose `source_id` is the connection ID (an account-level connection is pulled once): backfill windows done/failed/pending of total per stream, the newest finished pull, and failed jobs with their redacted error (S-01).
+- **Token expiry:** `connections.expires_at`, shown as a UTC date or "Expired on …".
 
 ## Information architecture
 

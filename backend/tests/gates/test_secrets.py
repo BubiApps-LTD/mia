@@ -10,7 +10,8 @@ the gate (history plus working tree) runs in ``infra/scripts/gitleaks_scan.py``;
 is here too. P1.01 vault cases: a stored canary round-trips but never appears in a sealed record, a
 repr or an error; once the vault has seen a value, no log record (message, arguments, traceback, any
 encoding) carries it; a master key from the environment is redacted even when malformed. P1.02:
-``mia rotate-key`` prints and logs neither a value nor key material. P3 adds MCP responses.
+``mia rotate-key`` prints and logs neither a value nor key material. P3 adds MCP responses. P2.05: a
+credential saved on the Connections page never comes back in any panel response, a 422 or a log.
 """
 
 import base64
@@ -192,6 +193,49 @@ def test_gitleaks_passes_a_clean_directory(tmp_path: Path) -> None:
         [sys.executable, str(GITLEAKS), "--dir", str(tmp_path)], capture_output=True, text=True, check=False
     )
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+# --- Connections page (P2.05) -------------------------------------------------------------------------
+
+
+def test_a_saved_connection_credential_is_never_shown_again(
+    canaries: list[str], caplog: pytest.LogCaptureFixture, capfd: pytest.CaptureFixture[str]
+) -> None:
+    from mia.connectors.base.spec import load_spec
+    from mia.panel_api.security import CSRF_HEADER, SESSION_COOKIE, csrf_token
+    from mia.state.projects import ProjectStore
+
+    spec = load_spec(REPO / "backend" / "tests" / "fixtures" / "connectors" / "example" / "connector.yaml")
+    app = create_app()
+    app.state.connector_specs = {spec.id: spec}
+    caplog.set_level(logging.DEBUG)
+    texts: list[str] = []
+    with TestClient(app) as client:
+        assert (
+            client.post("/api/auth/setup", json={"password": "a panel password for the gate"}).status_code
+            == 201
+        )
+        store = ProjectStore(app.state.state_engine)
+        store.create_project("Gate", project_id="p-gate")
+        store.add_connection("conn-gate", source=spec.id, level="account", display_name="Gate")
+        store.bind("p-gate", "conn-gate", "ad_account", "act_1")
+        token = client.cookies.get(SESSION_COOKIE)
+        assert token is not None
+        headers = {CSRF_HEADER: csrf_token(token)}
+        path = "/api/connections/conn-gate/credential"
+        for body in ({"values": {"token": canaries[1]}}, {"values": {"token": [canaries[2]]}}):
+            texts.append(client.put(path, json=body, headers=headers).text)
+        for get in (
+            "/api/connections",
+            "/api/connections/conn-gate",
+            "/api/projects",
+            "/api/projects/p-gate",
+        ):
+            texts.append(client.get(get).text)
+    texts += [r.getMessage() for r in caplog.records]
+    texts += list(capfd.readouterr())
+    assert '"credential_set":true' in texts[2].replace(" ", "")
+    assert leaks(texts, canaries) == []
 
 
 # --- vault (P1.01) -----------------------------------------------------------------------------------

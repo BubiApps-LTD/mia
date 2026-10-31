@@ -4,6 +4,8 @@ import { useQuery } from "@tanstack/react-query";
 
 import {
   type AuthStatus,
+  type ConnectionDetail,
+  type ConnectionSummary,
   type ProjectDetail,
   type ProjectInfo,
   type SetupState,
@@ -14,6 +16,11 @@ import { errorMessage, useApi } from "@/api/context";
 export const AUTH_QUERY_KEY = ["auth-status"] as const;
 export const SETUP_QUERY_KEY = ["setup"] as const;
 export const PROJECTS_QUERY_KEY = ["projects"] as const;
+export const CONNECTIONS_QUERY_KEY = ["connections"] as const;
+
+export function connectionQueryKey(connectionId: string) {
+  return ["connections", connectionId] as const;
+}
 
 export function projectQueryKey(projectId: string) {
   return ["projects", projectId] as const;
@@ -74,6 +81,37 @@ export function useProject(projectId: string) {
         params: { path: { project_id: projectId } },
       });
       if (data === undefined) throw new Error(errorMessage(error, "The project is not available."));
+      return data;
+    },
+  });
+}
+
+/** Every connection with its projects, credential state, expiry and stream count (the Connections page). */
+export function useConnections() {
+  const client = useApi();
+  return useQuery({
+    queryKey: CONNECTIONS_QUERY_KEY,
+    queryFn: async (): Promise<ConnectionSummary[]> => {
+      const { data, error } = await client.GET("/api/connections");
+      if (data === undefined)
+        throw new Error(errorMessage(error, "The connections are not available."));
+      return data;
+    },
+  });
+}
+
+/** One connection with its bindings, credential form, streams and recent errors. */
+export function useConnection(connectionId: string) {
+  const client = useApi();
+  return useQuery({
+    queryKey: connectionQueryKey(connectionId),
+    retry: false,
+    queryFn: async (): Promise<ConnectionDetail> => {
+      const { data, error } = await client.GET("/api/connections/{connection_id}", {
+        params: { path: { connection_id: connectionId } },
+      });
+      if (data === undefined)
+        throw new Error(errorMessage(error, "The connection is not available."));
       return data;
     },
   });

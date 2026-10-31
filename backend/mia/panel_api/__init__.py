@@ -6,13 +6,16 @@ client generated from this API's OpenAPI document (``panel/openapi.json`` -> ``s
 Only ``auth.PUBLIC_ROUTES`` answer without a session; every other route depends on ``auth.require_session``
 (P2.02, S-06)."""
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict
 
 from mia import __version__
-from mia.panel_api import auth, projects, setup
+from mia.panel_api import auth, connections, projects, setup
 
-__all__ = ["API_PREFIX", "SystemInfo", "router"]
+__all__ = ["API_PREFIX", "SystemInfo", "router", "validation_error"]
 
 API_PREFIX = "/api"
 
@@ -41,3 +44,16 @@ router.include_router(auth.session_router)
 router.include_router(setup.router)
 # P2.04: the Projects page (projects, apps, source bindings).
 router.include_router(projects.router)
+# P2.05: the Connections page (credentials replace-only, streams, backfill progress, errors).
+router.include_router(connections.router)
+
+
+async def validation_error(request: Request, exc: Exception) -> JSONResponse:
+    """A 422 that names the location and the problem but never echoes the input (U-08, S-01).
+
+    FastAPI's default answer repeats the rejected value; a password or a credential sent in a wrong shape
+    would come straight back. Registered on the app for every route.
+    """
+    errors = exc.errors() if isinstance(exc, RequestValidationError) else []
+    detail = [{k: v for k, v in e.items() if k in ("type", "loc", "msg")} for e in errors]
+    return JSONResponse({"detail": jsonable_encoder(detail)}, status_code=422)

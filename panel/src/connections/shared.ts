@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import { useQueryClient } from "@tanstack/react-query";
+
+import type { ConnectionDetail } from "@/api/client";
+import { CONNECTIONS_QUERY_KEY, connectionQueryKey } from "@/api/queries";
+
+/** "2026-12-01T00:00:00Z" -> "2026-12-01 00:00 UTC". */
+export function formatUtc(value: string): string {
+  return `${value.slice(0, 10)} ${value.slice(11, 16)} UTC`;
+}
+
+/** The token expiry line: none, a date, or that it has passed. */
+export function expiryText(expiresAt: string | null, now: Date = new Date()): string {
+  if (expiresAt === null) return "No expiry";
+  const when = new Date(expiresAt);
+  return when.getTime() <= now.getTime()
+    ? `Expired on ${formatUtc(expiresAt)}`
+    : `Expires on ${formatUtc(expiresAt)}`;
+}
+
+/** Keeps the connection's cached detail and the connection list in step after a change. */
+export function useConnectionUpdate() {
+  const queryClient = useQueryClient();
+  return (detail: ConnectionDetail) => {
+    queryClient.setQueryData(connectionQueryKey(detail.connection.connection_id), detail);
+    void queryClient.invalidateQueries({ queryKey: CONNECTIONS_QUERY_KEY, exact: true });
+  };
+}

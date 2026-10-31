@@ -251,6 +251,35 @@
         "title": "AuthStatus",
         "type": "object"
       },
+      "BackfillInfo": {
+        "additionalProperties": false,
+        "properties": {
+          "done": {
+            "title": "Done",
+            "type": "integer"
+          },
+          "failed": {
+            "title": "Failed",
+            "type": "integer"
+          },
+          "pending": {
+            "title": "Pending",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "done",
+          "failed",
+          "pending"
+        ],
+        "title": "BackfillInfo",
+        "type": "object"
+      },
       "BindingCreate": {
         "additionalProperties": false,
         "properties": {
@@ -328,6 +357,94 @@
         "title": "BindingInfo",
         "type": "object"
       },
+      "ConnectionBindingInfo": {
+        "additionalProperties": false,
+        "properties": {
+          "method": {
+            "enum": [
+              "auto",
+              "manual"
+            ],
+            "title": "Method",
+            "type": "string"
+          },
+          "project_id": {
+            "title": "Project Id",
+            "type": "string"
+          },
+          "project_name": {
+            "title": "Project Name",
+            "type": "string"
+          },
+          "selector_type": {
+            "title": "Selector Type",
+            "type": "string"
+          },
+          "selector_value": {
+            "title": "Selector Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project_id",
+          "project_name",
+          "selector_type",
+          "selector_value",
+          "method"
+        ],
+        "title": "ConnectionBindingInfo",
+        "type": "object"
+      },
+      "ConnectionDetail": {
+        "additionalProperties": false,
+        "properties": {
+          "bindings": {
+            "items": {
+              "$ref": "#/components/schemas/ConnectionBindingInfo"
+            },
+            "title": "Bindings",
+            "type": "array"
+          },
+          "connection": {
+            "$ref": "#/components/schemas/ConnectionSummary"
+          },
+          "connector_available": {
+            "title": "Connector Available",
+            "type": "boolean"
+          },
+          "credential_fields": {
+            "items": {
+              "$ref": "#/components/schemas/CredentialField"
+            },
+            "title": "Credential Fields",
+            "type": "array"
+          },
+          "errors": {
+            "items": {
+              "$ref": "#/components/schemas/ErrorInfo"
+            },
+            "title": "Errors",
+            "type": "array"
+          },
+          "streams": {
+            "items": {
+              "$ref": "#/components/schemas/StreamInfo"
+            },
+            "title": "Streams",
+            "type": "array"
+          }
+        },
+        "required": [
+          "connection",
+          "connector_available",
+          "credential_fields",
+          "bindings",
+          "streams",
+          "errors"
+        ],
+        "title": "ConnectionDetail",
+        "type": "object"
+      },
       "ConnectionInfo": {
         "additionalProperties": false,
         "description": "A connection without any credential (U-08).",
@@ -367,6 +484,177 @@
         "title": "ConnectionInfo",
         "type": "object"
       },
+      "ConnectionProject": {
+        "additionalProperties": false,
+        "description": "A project that has at least one part of the connection bound to it.",
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "parts": {
+            "title": "Parts",
+            "type": "integer"
+          },
+          "project_id": {
+            "title": "Project Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project_id",
+          "name",
+          "parts"
+        ],
+        "title": "ConnectionProject",
+        "type": "object"
+      },
+      "ConnectionSummary": {
+        "additionalProperties": false,
+        "description": "A connection without any credential (U-08): only whether one is saved.",
+        "properties": {
+          "connection_id": {
+            "title": "Connection Id",
+            "type": "string"
+          },
+          "credential_set": {
+            "title": "Credential Set",
+            "type": "boolean"
+          },
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "level": {
+            "enum": [
+              "account",
+              "project"
+            ],
+            "title": "Level",
+            "type": "string"
+          },
+          "owner_project_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Project Id"
+          },
+          "projects": {
+            "items": {
+              "$ref": "#/components/schemas/ConnectionProject"
+            },
+            "title": "Projects",
+            "type": "array"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "streams_on": {
+            "title": "Streams On",
+            "type": "integer"
+          },
+          "streams_total": {
+            "title": "Streams Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "connection_id",
+          "source",
+          "display_name",
+          "level",
+          "owner_project_id",
+          "status",
+          "expires_at",
+          "credential_set",
+          "projects",
+          "streams_on",
+          "streams_total"
+        ],
+        "title": "ConnectionSummary",
+        "type": "object"
+      },
+      "CredentialField": {
+        "additionalProperties": false,
+        "description": "One field of the credential form, from the connector's ``credential_schema``.",
+        "properties": {
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "multiline": {
+            "title": "Multiline",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "required": {
+            "title": "Required",
+            "type": "boolean"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "title",
+          "description",
+          "required",
+          "multiline"
+        ],
+        "title": "CredentialField",
+        "type": "object"
+      },
+      "CredentialReplace": {
+        "additionalProperties": false,
+        "properties": {
+          "values": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "maxProperties": 50,
+            "title": "Values",
+            "type": "object"
+          }
+        },
+        "required": [
+          "values"
+        ],
+        "title": "CredentialReplace",
+        "type": "object"
+      },
       "DemoState": {
         "additionalProperties": false,
         "properties": {
@@ -397,6 +685,66 @@
           "error"
         ],
         "title": "DemoState",
+        "type": "object"
+      },
+      "ErrorInfo": {
+        "additionalProperties": false,
+        "properties": {
+          "error": {
+            "title": "Error",
+            "type": "string"
+          },
+          "failed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failed At"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "stream": {
+            "title": "Stream",
+            "type": "string"
+          },
+          "window_end": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Window End"
+          },
+          "window_start": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Window Start"
+          }
+        },
+        "required": [
+          "stream",
+          "kind",
+          "window_start",
+          "window_end",
+          "failed_at",
+          "error"
+        ],
+        "title": "ErrorInfo",
         "type": "object"
       },
       "FirstProject": {
@@ -877,6 +1225,109 @@
         "title": "SetupState",
         "type": "object"
       },
+      "StreamInfo": {
+        "additionalProperties": false,
+        "properties": {
+          "backfill": {
+            "$ref": "#/components/schemas/BackfillInfo"
+          },
+          "backfill_depth_days": {
+            "title": "Backfill Depth Days",
+            "type": "integer"
+          },
+          "declared_every": {
+            "title": "Declared Every",
+            "type": "string"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "every": {
+            "title": "Every",
+            "type": "string"
+          },
+          "last_success_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Success At"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "overridden": {
+            "title": "Overridden",
+            "type": "boolean"
+          },
+          "restatement_days": {
+            "title": "Restatement Days",
+            "type": "integer"
+          },
+          "retention_window_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retention Window Days"
+          }
+        },
+        "required": [
+          "name",
+          "enabled",
+          "every",
+          "declared_every",
+          "overridden",
+          "restatement_days",
+          "backfill_depth_days",
+          "retention_window_days",
+          "last_success_at",
+          "backfill"
+        ],
+        "title": "StreamInfo",
+        "type": "object"
+      },
+      "StreamUpdate": {
+        "additionalProperties": false,
+        "description": "Only the fields sent change; ``every: null`` restores the connector's declared interval.",
+        "properties": {
+          "enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enabled"
+          },
+          "every": {
+            "anyOf": [
+              {
+                "maxLength": 8,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Every"
+          }
+        },
+        "title": "StreamUpdate",
+        "type": "object"
+      },
       "SystemInfo": {
         "additionalProperties": false,
         "description": "What the panel shows before anything is configured: the product and its version.",
@@ -1345,6 +1796,202 @@
         "tags": [
           "panel",
           "auth"
+        ]
+      }
+    },
+    "/api/connections": {
+      "get": {
+        "description": "Every connection, account-level ones first, then by name; never a credential (U-08).",
+        "operationId": "listConnections",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ConnectionSummary"
+                  },
+                  "title": "Response Listconnections",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Connections",
+        "tags": [
+          "panel",
+          "connections"
+        ]
+      }
+    },
+    "/api/connections/{connection_id}": {
+      "get": {
+        "description": "The connection's bindings, credential form, streams and recent errors.",
+        "operationId": "getConnection",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connection_id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "minLength": 1,
+              "title": "Connection Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Connection",
+        "tags": [
+          "panel",
+          "connections"
+        ]
+      }
+    },
+    "/api/connections/{connection_id}/credential": {
+      "put": {
+        "description": "Replace the saved credential; the new value is sealed in the vault and never shown again (U-08).",
+        "operationId": "replaceConnectionCredential",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connection_id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "minLength": 1,
+              "title": "Connection Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CredentialReplace"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Replace Credential",
+        "tags": [
+          "panel",
+          "connections"
+        ]
+      }
+    },
+    "/api/connections/{connection_id}/streams/{stream}": {
+      "patch": {
+        "description": "Switch a stream on or off, or change its schedule (never shorter than the declared interval).",
+        "operationId": "updateConnectionStream",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connection_id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "minLength": 1,
+              "title": "Connection Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "stream",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "minLength": 1,
+              "title": "Stream",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StreamUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Stream",
+        "tags": [
+          "panel",
+          "connections"
         ]
       }
     },

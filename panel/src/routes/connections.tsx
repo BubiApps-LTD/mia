@@ -1,0 +1,32 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import { Navigate } from "@tanstack/react-router";
+import type { ReactNode } from "react";
+
+import { useAuthStatus } from "@/api/queries";
+import { ConnectionPage } from "@/connections/connection-page";
+import { ConnectionsList } from "@/connections/connections-list";
+
+function SignedIn({ children }: { children: ReactNode }) {
+  const auth = useAuthStatus();
+  if (auth.data?.setup_required) return <Navigate to="/setup" />;
+  if (auth.data !== undefined && !auth.data.authenticated) return <Navigate to="/login" />;
+  if (auth.data === undefined) return null;
+  return children;
+}
+
+export function ConnectionsRoute() {
+  return (
+    <SignedIn>
+      <ConnectionsList />
+    </SignedIn>
+  );
+}
+
+export function ConnectionRoute({ connectionId }: { connectionId: string }) {
+  return (
+    <SignedIn>
+      <ConnectionPage connectionId={connectionId} />
+    </SignedIn>
+  );
+}

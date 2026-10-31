@@ -50,6 +50,10 @@ export type AppCreate = components["schemas"]["AppCreate"];
 export type BindingInfo = components["schemas"]["BindingInfo"];
 export type BindingCreate = components["schemas"]["BindingCreate"];
 export type ConnectionInfo = components["schemas"]["ConnectionInfo"];
+export type ConnectionSummary = components["schemas"]["ConnectionSummary"];
+export type ConnectionDetail = components["schemas"]["ConnectionDetail"];
+export type StreamInfo = components["schemas"]["StreamInfo"];
+export type CredentialField = components["schemas"]["CredentialField"];
 
 let currentCsrfToken: string | null = null;
 

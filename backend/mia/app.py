@@ -9,6 +9,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI
+from fastapi.exceptions import RequestValidationError
 from mcp.server.auth.provider import TokenVerifier
 from sqlalchemy import Engine
 from starlette.routing import Route
@@ -19,6 +20,7 @@ from mia.mcp.reader import ReadService, generation_path
 from mia.mcp.server import MCP_PATH, apply_public_url, build_server, mount_app
 from mia.mcp.tokens import StateTokenVerifier
 from mia.panel_api import router as panel_router
+from mia.panel_api import validation_error
 from mia.panel_api.security import LoginRateLimiter, PanelAuth
 from mia.panel_api.setup import DemoLoader
 from mia.panel_api.spa import mount_spa
@@ -119,6 +121,8 @@ def create_app(
         title="MIA", version=__version__, lifespan=lifespan, openapi_url=None, docs_url=None, redoc_url=None
     )
     app.state.mcp_server = mcp_server
+    # U-08: a rejected request body is described, never echoed (a credential sent in a wrong shape).
+    app.add_exception_handler(RequestValidationError, validation_error)
 
     @app.get("/healthz", include_in_schema=False)
     async def healthz() -> dict[str, str]:

@@ -205,6 +205,86 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/connections": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Connections
+         * @description Every connection, account-level ones first, then by name; never a credential (U-08).
+         */
+        get: operations["listConnections"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/connections/{connection_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Connection
+         * @description The connection's bindings, credential form, streams and recent errors.
+         */
+        get: operations["getConnection"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/connections/{connection_id}/credential": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Replace Credential
+         * @description Replace the saved credential; the new value is sealed in the vault and never shown again (U-08).
+         */
+        put: operations["replaceConnectionCredential"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/connections/{connection_id}/streams/{stream}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Update Stream
+         * @description Switch a stream on or off, or change its schedule (never shorter than the declared interval).
+         */
+        patch: operations["updateConnectionStream"];
+        trace?: never;
+    };
     "/api/projects": {
         parameters: {
             query?: never;
@@ -541,6 +621,17 @@ export interface components {
             /** Totp Enabled */
             totp_enabled: boolean;
         };
+        /** BackfillInfo */
+        BackfillInfo: {
+            /** Done */
+            done: number;
+            /** Failed */
+            failed: number;
+            /** Pending */
+            pending: number;
+            /** Total */
+            total: number;
+        };
         /** BindingCreate */
         BindingCreate: {
             /** Connection Id */
@@ -569,6 +660,36 @@ export interface components {
             /** Source */
             source: string;
         };
+        /** ConnectionBindingInfo */
+        ConnectionBindingInfo: {
+            /**
+             * Method
+             * @enum {string}
+             */
+            method: "auto" | "manual";
+            /** Project Id */
+            project_id: string;
+            /** Project Name */
+            project_name: string;
+            /** Selector Type */
+            selector_type: string;
+            /** Selector Value */
+            selector_value: string;
+        };
+        /** ConnectionDetail */
+        ConnectionDetail: {
+            /** Bindings */
+            bindings: components["schemas"]["ConnectionBindingInfo"][];
+            connection: components["schemas"]["ConnectionSummary"];
+            /** Connector Available */
+            connector_available: boolean;
+            /** Credential Fields */
+            credential_fields: components["schemas"]["CredentialField"][];
+            /** Errors */
+            errors: components["schemas"]["ErrorInfo"][];
+            /** Streams */
+            streams: components["schemas"]["StreamInfo"][];
+        };
         /**
          * ConnectionInfo
          * @description A connection without any credential (U-08).
@@ -588,6 +709,72 @@ export interface components {
             /** Status */
             status: string;
         };
+        /**
+         * ConnectionProject
+         * @description A project that has at least one part of the connection bound to it.
+         */
+        ConnectionProject: {
+            /** Name */
+            name: string;
+            /** Parts */
+            parts: number;
+            /** Project Id */
+            project_id: string;
+        };
+        /**
+         * ConnectionSummary
+         * @description A connection without any credential (U-08): only whether one is saved.
+         */
+        ConnectionSummary: {
+            /** Connection Id */
+            connection_id: string;
+            /** Credential Set */
+            credential_set: boolean;
+            /** Display Name */
+            display_name: string;
+            /** Expires At */
+            expires_at: string | null;
+            /**
+             * Level
+             * @enum {string}
+             */
+            level: "account" | "project";
+            /** Owner Project Id */
+            owner_project_id: string | null;
+            /** Projects */
+            projects: components["schemas"]["ConnectionProject"][];
+            /** Source */
+            source: string;
+            /** Status */
+            status: string;
+            /** Streams On */
+            streams_on: number;
+            /** Streams Total */
+            streams_total: number;
+        };
+        /**
+         * CredentialField
+         * @description One field of the credential form, from the connector's ``credential_schema``.
+         */
+        CredentialField: {
+            /** Description */
+            description: string | null;
+            /** Multiline */
+            multiline: boolean;
+            /** Name */
+            name: string;
+            /** Required */
+            required: boolean;
+            /** Title */
+            title: string;
+        };
+        /** CredentialReplace */
+        CredentialReplace: {
+            /** Values */
+            values: {
+                [key: string]: string;
+            };
+        };
         /** DemoState */
         DemoState: {
             /** Error */
@@ -597,6 +784,21 @@ export interface components {
              * @enum {string}
              */
             status: "idle" | "running" | "done" | "failed";
+        };
+        /** ErrorInfo */
+        ErrorInfo: {
+            /** Error */
+            error: string;
+            /** Failed At */
+            failed_at: string | null;
+            /** Kind */
+            kind: string;
+            /** Stream */
+            stream: string;
+            /** Window End */
+            window_end: string | null;
+            /** Window Start */
+            window_start: string | null;
         };
         /** FirstProject */
         FirstProject: {
@@ -730,6 +932,38 @@ export interface components {
             mode: ("demo" | "connect") | null;
             /** Project Id */
             project_id: string | null;
+        };
+        /** StreamInfo */
+        StreamInfo: {
+            backfill: components["schemas"]["BackfillInfo"];
+            /** Backfill Depth Days */
+            backfill_depth_days: number;
+            /** Declared Every */
+            declared_every: string;
+            /** Enabled */
+            enabled: boolean;
+            /** Every */
+            every: string;
+            /** Last Success At */
+            last_success_at: string | null;
+            /** Name */
+            name: string;
+            /** Overridden */
+            overridden: boolean;
+            /** Restatement Days */
+            restatement_days: number;
+            /** Retention Window Days */
+            retention_window_days: number | null;
+        };
+        /**
+         * StreamUpdate
+         * @description Only the fields sent change; ``every: null`` restores the connector's declared interval.
+         */
+        StreamUpdate: {
+            /** Enabled */
+            enabled?: boolean | null;
+            /** Every */
+            every?: string | null;
         };
         /**
          * SystemInfo
@@ -1053,6 +1287,128 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TotpEnrollmentInfo"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    listConnections: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectionSummary"][];
+                };
+            };
+        };
+    };
+    getConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                connection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectionDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    replaceConnectionCredential: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                connection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CredentialReplace"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectionDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    updateConnectionStream: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                connection_id: string;
+                stream: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StreamUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectionDetail"];
                 };
             };
             /** @description Validation Error */

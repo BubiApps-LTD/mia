@@ -172,6 +172,26 @@ apps = Table(
     ),
 )
 
+# --- connection streams (revision 0010, P2.05) ----------------------------------------------------------
+# What the owner changed on the Connections page for one stream of one connection: switched off, or pulled
+# less often than the connector declares. No row = the declaration applies (on, declared schedule).
+
+connection_streams = Table(
+    "connection_streams",
+    metadata,
+    Column(
+        "connection_id", Text, ForeignKey("connections.connection_id", ondelete="RESTRICT"), primary_key=True
+    ),
+    Column("stream", Text, primary_key=True),
+    Column("enabled", Integer, nullable=False),  # 1 = pulled, 0 = switched off
+    Column("every_seconds", Integer),  # schedule override; NULL = the declared ``schedule.every``
+    Column("updated_at", Text, nullable=False),  # ISO 8601 UTC
+    CheckConstraint("enabled IN (0, 1)", name="ck_connection_streams_enabled_bool"),
+    CheckConstraint(
+        "every_seconds IS NULL OR every_seconds > 0", name="ck_connection_streams_every_positive"
+    ),
+)
+
 # --- published generations (revision 0004, P1.09, T-01) ------------------------------------------------
 # The writer publishes a read-only copy of mia.duckdb as published/gen-<n>.duckdb and switches the pointer
 # in one transaction; the query worker opens only the generation the pointer names (ADR-0022, ADR-0025).
