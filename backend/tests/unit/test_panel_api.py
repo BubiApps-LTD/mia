@@ -127,6 +127,11 @@ async def test_paths_never_leave_the_build_folder(spa: httpx.AsyncClient, path: 
     assert response.status_code == 404
 
 
+@pytest.mark.parametrize("path", ["/%00", "/a/%00b", "/assets/x%00.js"])
+async def test_a_path_with_a_nul_byte_is_404_not_500(spa: httpx.AsyncClient, path: str) -> None:
+    assert (await spa.get(path)).status_code == 404
+
+
 async def test_api_and_health_are_not_shadowed(spa: httpx.AsyncClient) -> None:
     assert (await spa.get("/api/system")).json()["name"] == "MIA"
     assert (await spa.get("/healthz")).json() == {"status": "ok"}
