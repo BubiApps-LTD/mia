@@ -13,7 +13,7 @@ NOT_STARTED · IN_PROGRESS (at least one task done) · BLOCKED (only manual task
 |---|---|---|---|
 | P0 | BLOCKED | Foundation, gates and desk spikes | P0.13 (⏸M03) |
 | P1 | DONE | Core platform | — |
-| P2 | IN_PROGRESS | Panel shell and setup wizard | P2.13–P2.16 (review follow-ups) |
+| P2 | IN_PROGRESS | Panel shell and setup wizard | P2.17 (review follow-ups P2.17, P2.18) |
 | P3 | IN_PROGRESS | MCP core | P3.17 (review follow-ups P3.17, P3.18; MV-03 open) |
 | P4 | IN_PROGRESS | Connector wave 1 | P4.16 (review follow-up; P4.01, P4.14, P4.15 ⏸M04) |
 | P5 | NOT_STARTED | Connector wave 2 | P5.01 |
@@ -91,6 +91,8 @@ infra/scripts/gate next --check-budget
 - [x] **P2.14 — SPA catch-all returns 404 for a path with a NUL byte.** `_inside()` (`backend/mia/panel_api/spa.py:55`) calls `Path.resolve()` on a path containing `\x00`, which raises `ValueError: embedded null byte`; `GET /%00` and `GET /a/%00b` return 500 and log a traceback on the unauthenticated shell. Treat an invalid path as outside the root (404); test both URLs give 404, not 500. Kaynak: P2 faz review.
 - [x] **P2.15 — Login rate limit works behind the TLS reverse proxy (S-06, S-09).** The limiter (`backend/mia/panel_api/auth.py:109`) keys on `request.client.host`; behind the reverse proxy S-09 requires, every visitor shares the proxy or Docker gateway IP, so five wrong passwords from anyone lock the owner out for 15 minutes. Add an explicit trusted-proxy setting (uvicorn `--forwarded-allow-ips` or equivalent, off by default) and document it in [panel](docs/panel/panel.md) and deployment; test that with a trusted proxy two clients get separate buckets and an untrusted `X-Forwarded-For` is ignored. Kaynak: P2 faz review.
 - [x] **P2.16 — Sign out of the current browser from the panel.** `panel/src/settings/settings-page.tsx:546` hides Sign out for the current session and nothing in `panel/src` calls `POST /api/auth/logout`, so the owner cannot end their own session on a shared machine (valid up to 12 h idle / 7 d). Add a Sign out control in the panel header that calls logout, clears the cache and goes to `/login`; test it with vitest and axe. Kaynak: P2 faz review.
+- [ ] ⛓P2.15 **P2.17 — Trusted proxy CIDRs with host bits are normalized (S-06, S-09).** `mia.panel_api.proxy` (`backend/mia/panel_api/proxy.py:30`) validates `MIA_TRUSTED_PROXIES` with `strict=False` but passes the original string on; uvicorn parses networks strictly and treats `172.17.0.1/16` as a literal host, so forwarded addresses and the HTTPS scheme from proxy `172.17.0.1` are silently ignored and five wrong passwords from one forwarded visitor lock out every other visitor. Pass the normalized network (or refuse a host-bit CIDR at startup); test that `172.17.0.1/16` gives separate rate-limit buckets for two forwarded clients. Kaynak: P2 faz review.
+- [ ] ⛓P2.16 **P2.18 — Sign out recovers from a network failure.** `SignOutButton` (`panel/src/components/sign-out-button.tsx:29`) does not catch a transport error: openapi-fetch rejects with `TypeError` on a connection failure, so `busy` stays true, no error is shown and Sign out stays disabled after connectivity returns. Catch transport errors, show the alert and reset `busy` in `finally`; vitest with a rejecting fetch checks the button is enabled again and the error is shown. Kaynak: P2 faz review.
 
 ### Kabul kriterleri
 - Playwright: the wizard completes end to end in demo mode.
