@@ -24,7 +24,12 @@ Layout (docs/architecture/overview.md, docs/data/storage.md)::
   ``complete = false``; it is never an ``unchanged`` baseline and never published (P1.05). A pull whose rows
   retention or ``compact --versions`` removed is no baseline either (P1.15).
 
-Compaction and retention (P1.15, ``mia.lake.compaction``) add their own records; the live files are those
+Erased people (P7.09): a delivered row that carries an id of the erasure suppression list
+(``<data dir>/erasure/suppression.json``, ``mia.lake.suppression``) is dropped before it is written, so a
+re-pull never ingests an erased record again; the content hash is still that of the batches as delivered.
+
+Compaction and retention (P1.15, ``mia.lake.compaction``) and erasure (P7.09, ``mia.lake.erasure``) add
+their own records; the live files are those
 of ``LakeIndex`` (``mia.lake.manifest``), which ``visible_files`` and ``sweep`` follow.
 
 Only the writer process calls this (T-01); writes of one stream are not concurrent.
@@ -47,6 +52,7 @@ import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
 from mia.lake.manifest import MANIFEST_DIR, LakeFile, LakeIndex, PullRecord, Status
+from mia.lake.suppression import drop_suppressed, load_suppression
 
 PROVENANCE: Final = ("source", "stream", "account_id", "pulled_at", "pull_id")
 REVISION_COLUMN: Final = "source_revision"
@@ -210,6 +216,7 @@ class LakeWriter:
         out_schema = self._output_schema(schema)
 
         digest = hashlib.sha256(schema.serialize().to_pybytes())
+        suppressed = load_suppression(self.lake.parent)  # the data folder holds the lake and the list
         parts: dict[str, _Part] = {}
         committed: list[Path] = []
         rows = 0
@@ -218,6 +225,7 @@ class LakeWriter:
                 if not b.schema.equals(schema):
                     raise LakeWriteError("a batch does not match the declared pull schema")
                 digest.update(b.serialize().to_pybytes())
+                b = drop_suppressed(b, suppressed)
                 rows += b.num_rows
                 for month, sub in self._by_month(b, pulled_at):
                     part = parts.get(month) or self._open_part(parts, partition, month, name, out_schema)

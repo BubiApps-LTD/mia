@@ -9,7 +9,7 @@
 | `meta.sources` | Connected sources, accounts, status (including token expiry) |
 | `meta.streams` | Stream: cursor, last success, restatement window, history depth, backfill progress, schedule |
 | `meta.pulls` | Each pull: window, row count, duration, error, warnings, API version. Since P1.15 written from the lake's pull records on every build: status `written` / `unchanged` (no file; `content_hash` equals that of `same_as`) / `empty`, `complete`, revision, file count; duration, errors and warnings arrive with the connector runs |
-| `meta.retention_log` | Every deletion under the retention policy (and, from P7.09, erasure; V-01): setting, months, file, row and byte counts, never the deleted content; written from the lake's retention records ([storage](storage.md#retention-and-size)) |
+| `meta.retention_log` | Every deletion under the retention policy and every personal data erasure (`mia purge`, P7.09, `reason = erasure`, no source/stream/account/months kept; V-01): setting, months, file, row and byte counts, never the deleted content or the erased ids; written from the lake's retention and erasure records ([storage](storage.md#retention-and-size)) |
 | `meta.gaps` | Permanent or temporary gaps (source, stream, date, reason); written by the scheduler's daily gap scan into `state.sqlite` `gaps` ([scheduler](../connectors/framework.md#scheduler)) |
 | `meta.caveats` | Known limits per source (in natural language, in English): thresholding, latency, restatement |
 | `meta.coverage` | Source × app × date range: which data exists for which day (plain counts; not a business metric) |

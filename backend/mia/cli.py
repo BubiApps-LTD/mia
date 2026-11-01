@@ -13,7 +13,10 @@ one file per month; ``--versions`` also drops never-visible versions. ``mcp-toke
 snippets once, only the hash is stored. ``mcp-calls`` (P3.12) prints the recent MCP calls of the audit
 (``mcp_calls``) like the panel MCP tab, newest first. ``mcp-stdio`` (P3.13) is the stdio bridge to the MCP
 endpoint for stdio-only clients (token from ``MIA_MCP_TOKEN``, ``docker exec -i``), and ``mcp-bundle`` writes
-the ``.mcpb`` package for Claude Desktop. Output names key ids and paths only,
+the ``.mcpb`` package for Claude Desktop. ``purge --user-key`` (P7.09) erases one person's records from the
+lake, the warehouse, the generations, caches, logs and the MCP audit, following the identity links, and keeps
+the ids on the suppression list (``mia.lake.erasure``); ``--user-key -`` reads the key from stdin so it stays
+out of the shell history; the output holds counts only. Output names key ids and paths only,
 never key
 material or a credential value.
 """
@@ -35,6 +38,7 @@ from mia.demo.identity import DEFAULT_SEED
 from mia.doctor import run_doctor
 from mia.lake import LakeWriteError
 from mia.lake.compaction import Compactor, StreamId, VersionRule, release_replaced, rule_from_spec
+from mia.lake.erasure import purge_user
 from mia.mcp import bridge
 from mia.mcp.audit import RECENT_DEFAULT, RECENT_MAX, AuditLog
 from mia.mcp.mcpb import build_mcpb
@@ -176,6 +180,24 @@ def _compact(args: argparse.Namespace, connectors: Sequence[ConnectorFactory]) -
             names = ", ".join(f"{s}/{t}" for s, t in report.unruled)
             print(f"streams without a declared replacement rule (versions kept): {names}")
     _release_replaced(_folder(args))
+    return 0
+
+
+def _purge(args: argparse.Namespace) -> int:
+    key = sys.stdin.readline().strip() if args.user_key == "-" else args.user_key
+    if not key:
+        print("mia purge: the user key is empty", file=sys.stderr)
+        return 1
+    try:
+        report = purge_user(_folder(args), key)
+    except (WarehouseBusyError, GraphError, CatalogError) as exc:
+        print(f"mia purge: {exc}", file=sys.stderr)
+        return 1
+    print(f"erasure: {report.erasure_id} (logged in meta.retention_log, without the erased ids)")
+    print(f"ids erased (the user key and its linked ids): {report.ids}")
+    print(f"lake rows erased: {report.rows}, lake files rewritten or deleted: {report.files}")
+    print(f"logs, exports and MCP audit entries scrubbed: {report.texts_scrubbed}")
+    print("the ids are on the suppression list: a re-pull or a restored backup does not bring them back")
     return 0
 
 
@@ -325,6 +347,13 @@ def _parser() -> argparse.ArgumentParser:
         action="store_true",
         help="also drop versions that were never visible at any as_of instant (stale out-of-order pulls)",
     )
+    purge = commands.add_parser(
+        "purge", help="erase every record of one person, following the identity links (V-01 exception)"
+    )
+    purge.add_argument("--data-dir", help=data_help)
+    purge.add_argument(
+        "--user-key", required=True, help="the person's user key (a RevenueCat app user id...); - reads stdin"
+    )
     rotate = commands.add_parser(
         "rotate-key", help="re-wrap every stored data key with a new master key (S-01)"
     )
@@ -439,6 +468,8 @@ def main(
             return _rebuild_warehouse(args)
         if args.command == "compact":
             return _compact(args, connectors)
+        if args.command == "purge":
+            return _purge(args)
         if args.command == "mcp-token":
             return _mcp_token(args)
         if args.command == "mcp-calls":
