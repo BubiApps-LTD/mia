@@ -1,0 +1,133 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+
+"""scn_propose_approve_execute (J-05), per platform with its fake API; Google Ads since P9.06.
+
+Meta and Apple Ads join with their write tasks (P9.07, P9.08) and P9.11 completes the journey. For each
+platform with write specs, through the real proposal and approval services:
+
+- every (action type, entity kind) the catalog allows on the platform goes propose → approve → execute →
+  read-back ``applied``, and its inverse (undo, a new proposal) brings the live state back;
+- a change on the platform after the proposal is ``stale`` and nothing is sent;
+- a guardrail violation is refused at proposal time, and a guardrail tightened after the approval (master
+  switch off) refuses the execution with nothing sent;
+- partial success: a read-back where only some touched fields hold is ``partially_applied``, and a plan
+  whose second action the platform refuses ends with one action applied and one failed;
+- a lost response is ``unknown``, never sent again and settled by reconciliation.
+"""
+
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from mia.actions.catalog import ACTION_TYPES, entity_kinds
+from mia.actions.platforms import WRITE_SPECS
+from mia.actions.proposals import ActionInput, ProposalError
+from mia.actions.store import ProposalStore
+from tests.unit.test_google_ads_writes import PROJECT, PROPOSER, SOURCE, Site, campaign, google_ads_site
+
+EVERY_ACTION: list[ActionInput] = [
+    ActionInput(SOURCE, "campaign/111", "set_status", {"status": "paused"}),
+    ActionInput(SOURCE, "ad_group/5001", "set_status", {"status": "paused"}),
+    ActionInput(SOURCE, "ad/7001", "set_status", {"status": "paused"}),
+    ActionInput(SOURCE, "campaign/111", "set_daily_budget", {"amount": "60", "currency": "USD"}),
+    ActionInput(SOURCE, "campaign/111", "set_bid_target", {"field": "target_cpa", "value": "2.75"}),
+    ActionInput(SOURCE, "campaign/222", "set_bid_target", {"field": "target_roas", "value": "2.8"}),
+    ActionInput(SOURCE, "campaign/222", "targeting_countries", {"add": ["GB"], "remove": ["US"]}),
+]
+
+
+@pytest.fixture
+def site(tmp_path: Path) -> Iterator[Site]:
+    with google_ads_site(tmp_path) as built:
+        yield built
+
+
+def status(site: Site, action_id: str) -> str:
+    record = ProposalStore(site.engine).action(action_id)
+    assert record is not None
+    return record.status
+
+
+def test_the_journey_covers_every_action_type_the_platform_writes() -> None:
+    allowed = {(a, kind) for a in ACTION_TYPES for kind in entity_kinds(a, SOURCE)}
+    covered = {(a.action_type, a.entity.split("/")[0]) for a in EVERY_ACTION}
+    assert covered == allowed
+    assert {a for a, _ in allowed} == {a for s, a in WRITE_SPECS if s == SOURCE}
+
+
+@pytest.mark.parametrize("action", EVERY_ACTION, ids=lambda a: f"{a.action_type}-{a.entity}")
+async def test_each_action_is_applied_read_back_and_undone(site: Site, action: ActionInput) -> None:
+    before = (await site.connector().live_get(action.entity)).fields
+    planned, outcome, detail = await site.run(action)
+    assert outcome == "applied", detail
+    assert status(site, planned["action_id"]) == "applied"
+    assert len(site.api.mutations) == 1
+    changed = (await site.connector().live_get(action.entity)).fields
+    assert changed != before
+    undo, outcome, detail = await site.run(site.undo(planned))
+    assert outcome == "applied", detail
+    assert status(site, undo["action_id"]) == "applied"
+    after_undo = (await site.connector().live_get(action.entity)).fields
+    touched = {d["field"] for d in planned["diff"]}
+    assert {k: after_undo.get(k) for k in touched} == {k: before.get(k) for k in touched}
+
+
+async def test_a_platform_change_after_the_proposal_is_stale_and_nothing_is_sent(site: Site) -> None:
+    planned = await site.propose(EVERY_ACTION[0])
+    approval = site.approvals.approve(planned["action_id"], session_id="sess", reauthenticated=True)
+    campaign(site.api, "111")["campaign.status"] = "PAUSED"  # paused in the Google Ads UI meanwhile
+    outcome = await site.approvals.execute(approval)
+    assert outcome.status == "stale"
+    assert site.api.mutations == []
+
+
+async def test_guardrail_violations_send_nothing(site: Site) -> None:
+    over = ActionInput(SOURCE, "campaign/111", "set_daily_budget", {"amount": "70", "currency": "USD"})
+    with pytest.raises(ProposalError, match="30%"):
+        await site.propose(over)
+    planned = await site.propose(EVERY_ACTION[3])
+    approval = site.approvals.approve(planned["action_id"], session_id="sess", reauthenticated=True)
+    site.proposals.guardrails().set_master_switch(False, actor="test")  # switched off after the approval
+    outcome = await site.approvals.execute(approval)
+    assert outcome.status == "failed"
+    assert "master switch" in (outcome.detail or "")
+    assert site.api.mutations == []
+
+
+async def test_a_read_back_with_only_some_touched_fields_is_partially_applied(site: Site) -> None:
+    def strategy_changed_on_the_platform() -> None:
+        campaign(site.api, "111")["campaign.bidding_strategy_type"] = "TARGET_ROAS"
+
+    site.after_send.append(strategy_changed_on_the_platform)
+    planned, outcome, detail = await site.run(EVERY_ACTION[4])
+    assert outcome == "partially_applied", detail
+    assert "not applied bidding_strategy_type" in (detail or "")
+    assert status(site, planned["action_id"]) == "partially_applied"
+    assert len(site.api.mutations) == 1
+
+
+async def test_a_plan_with_a_refused_action_ends_partly_applied(site: Site) -> None:
+    proposal = await site.proposals.propose(
+        PROPOSER, PROJECT, [EVERY_ACTION[1], EVERY_ACTION[5]], "Pause the ad group and lift the tROAS."
+    )
+    first, second = (a["action_id"] for a in proposal["actions"])
+    results: dict[str, Any] = {}
+    for action_id in (first, second):
+        approval = site.approvals.approve(action_id, session_id="sess", reauthenticated=True)
+        if action_id == second:
+            site.api.mutate_failure = (400, "INVALID_FIELD_VALUE")
+        results[action_id] = (await site.approvals.execute(approval)).status
+    assert results == {first: "applied", second: "failed"}
+    assert (status(site, first), status(site, second)) == ("applied", "failed")
+    assert campaign(site.api, "222")["campaign.target_roas.target_roas"] == 2.5
+
+
+async def test_a_lost_response_is_unknown_never_resent_and_reconciled(site: Site) -> None:
+    site.api.answer_after_apply = 503
+    planned, outcome, _ = await site.run(EVERY_ACTION[0])
+    assert outcome == "unknown"
+    [settled] = await site.approvals.reconcile()
+    assert (settled.action_id, settled.status) == (planned["action_id"], "reconciled_applied")
+    assert len(site.api.mutations) == 1

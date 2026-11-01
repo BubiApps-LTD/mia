@@ -77,6 +77,8 @@ case "$mode" in
       echo "$changed" | grep -qE "^backend/(mia/lake/|$R|tests/gates/test_erasure)" && run "erasure:test" $G erasure:test
       echo "$changed" | grep -qE "^backend/(mia/actions/|mia/connectors/[^/]+/writes\.py|$R|tests/gates/test_writes_recovery)" \
         && run "writes:recovery" $G writes:recovery
+      echo "$changed" | grep -qE "^backend/(mia/actions/|mia/connectors/[^/]+/(writes|live|fake)\.py|tests/scenarios/test_scn_propose_approve_execute)" \
+        && run "scn_propose_approve_execute" bash -c "cd backend && uv run pytest -q tests/scenarios/test_scn_propose_approve_execute.py"
       echo "$changed" | grep -qE "^backend/(mia/mcp/|$R|tests/gates/test_mcp_budget)" && run "mcp:budget" $G mcp:budget
       echo "$changed" | grep -qE "^backend/(mia/(mcp|app|state/projects)|tests/gates/test_mcp_conformance)" \
         && run "mcp:conformance" $G mcp:conformance

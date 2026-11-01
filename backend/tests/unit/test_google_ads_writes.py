@@ -14,8 +14,9 @@
 - ``HttpClient.send_once`` never retries, never follows a redirect and calls a lost connection ``unknown``.
 """
 
-from collections.abc import Iterator, Mapping
-from dataclasses import dataclass
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -61,6 +62,8 @@ class Site:
     api: FakeGoogleAdsApi
     proposals: ProposalService
     approvals: ApprovalService
+    after_send: list[Callable[[], None]] = field(default_factory=list)
+    """Hooks run right after a mutate request was sent (a platform-side change before the read-back)."""
 
     def connector(self) -> GoogleAdsConnector:
         return GoogleAdsConnector(docs_credential(), transport=self.api)
@@ -96,8 +99,9 @@ def campaign(api: FakeGoogleAdsApi, campaign_id: str) -> dict[str, Any]:
     return next(r for r in docs_rows(api, CAMPAIGNS.name) if r["campaign.id"] == campaign_id)
 
 
-@pytest.fixture
-def site(tmp_path: Path) -> Iterator[Site]:
+@contextmanager
+def google_ads_site(tmp_path: Path) -> Iterator[Site]:
+    """Project ``p1`` bound to campaigns 111/222/444/555 of the fake account, writes enabled and allowed."""
     sample = docs_sample()
     # campaign 222 bids with tROAS; 444 is a legacy App campaign (no goal type); 555 shares its budget
     for row in sample.rows[CAMPAIGNS.name]:
@@ -136,8 +140,12 @@ def site(tmp_path: Path) -> Iterator[Site]:
             return LiveEntity(result.entity, fields, result.read_at)
         return result
 
+    after_send: list[Callable[[], None]] = []
+
     async def dispatch(request: DispatchRequest) -> None:
         await GoogleAdsConnector(docs_credential(), transport=api).apply_write(request)
+        for hook in after_send:
+            hook()
 
     proposals = ProposalService(lambda: engine, live_read, lambda s, c: None)
     approvals = ApprovalService(lambda: engine, live_read, lambda s, c: None, dispatch, lambda: KEY)
@@ -147,8 +155,16 @@ def site(tmp_path: Path) -> Iterator[Site]:
         rules.set_enabled(SOURCE, action_type, True, actor="test")
     rules.set_budget_ceiling(CONN, "campaign/111", "100", "USD", actor="test")
     rules.set_account_limit(CONN, "500", "USD", actor="test")
-    yield Site(engine, api, proposals, approvals)
-    engine.dispose()
+    try:
+        yield Site(engine, api, proposals, approvals, after_send)
+    finally:
+        engine.dispose()
+
+
+@pytest.fixture
+def site(tmp_path: Path) -> Iterator[Site]:
+    with google_ads_site(tmp_path) as built:
+        yield built
 
 
 def mutates(api: FakeGoogleAdsApi) -> list[str]:
