@@ -15,7 +15,8 @@ export function OAuthCallbackPage() {
   const navigate = useNavigate();
   const search = useRouterState({ select: (s) => s.location.searchStr });
   const params = new URLSearchParams(search);
-  const code = params.get("code");
+  // TikTok names the code auth_code (P6.04); Google names it code.
+  const code = params.get("code") || params.get("auth_code");
   const state = params.get("state");
   const denied = params.get("error");
   const invalid =

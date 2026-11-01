@@ -53,7 +53,10 @@ UNPACED = RateLimitSpec(
 )
 MAX_REDIRECTS = 5
 # Headers that carry a credential; they are dropped when a redirect leaves the origin.
-CREDENTIAL_HEADERS = frozenset({"authorization", "proxy-authorization", "cookie", "x-api-key", "api-key"})
+CREDENTIAL_HEADERS = frozenset(
+    {"authorization", "proxy-authorization", "cookie", "x-api-key", "api-key", "access-token"}
+)
+"""Dropped when a redirect leaves the origin (``Access-Token``: TikTok API for Business, P6.04)."""
 
 
 @dataclass(frozen=True, slots=True)

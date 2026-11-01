@@ -395,6 +395,20 @@ def test_leak_scan_catches_sensitive_arrays() -> None:
     assert "access_token" in leaks
 
 
+def test_an_integer_status_code_is_kept_and_a_string_code_redacted() -> None:
+    """TikTok's envelope ``"code": 0`` is a status (P6.04); an OAuth ``code`` (a string) stays a secret."""
+    request = Request("GET", "https://api.fake.example/v1/data")
+    out = _exchange(request, {"code": 40100, "data": {"code": "review-oauth-code"}})["response"]["json"]
+    assert out == {"code": 40100, "data": {"code": REDACTED}}
+    exchange = {
+        "request": {"method": "GET", "url": "https://api.fake.example/v1/data", "headers": {}},
+        "response": {"status": 200, "headers": {}, "json": {"code": 0, "data": {"code": "review-oauth"}}},
+    }
+    leaks = fixture_leaks(fixture_document("fake_ads", [exchange]))
+    assert len(leaks) == 1
+    assert ".data.code" in leaks[0]
+
+
 def test_personal_query_parameters_are_pseudonymised(tmp_path: Path) -> None:
     redactor = FixtureRedactor()
     url = redactor.url("https://api.fake.example/users?user_id=review-person-456&fields=name")

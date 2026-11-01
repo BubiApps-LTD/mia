@@ -160,7 +160,7 @@ function CredentialSection({ detail }: { detail: ConnectionDetail }) {
         </p>
       )}
       {detail.user_oauth && c.credential_set ? (
-        <SignInSection connectionId={c.connection_id} />
+        <SignInSection connectionId={c.connection_id} source={c.source} />
       ) : null}
       {!detail.connector_available ? (
         <p className="text-sm text-muted-foreground">
@@ -225,8 +225,12 @@ function CredentialSection({ detail }: { detail: ConnectionDetail }) {
   );
 }
 
-/** User-OAuth sources (Google Ads): the refresh token comes from a browser sign-in, never from a form. */
-function SignInSection({ connectionId }: { connectionId: string }) {
+/** Who a user-OAuth source signs in with; Google unless named here (TikTok Ads since P6.04). */
+const SIGN_IN_PROVIDERS: Record<string, string> = { tiktok_ads: "TikTok" };
+
+/** User-OAuth sources (Google Ads, TikTok Ads): the token comes from a browser sign-in, never from a form. */
+function SignInSection({ connectionId, source }: { connectionId: string; source: string }) {
+  const provider = SIGN_IN_PROVIDERS[source] ?? "Google";
   const client = useApi();
   const [error, setError] = useState<string | null>(null);
 
@@ -249,10 +253,10 @@ function SignInSection({ connectionId }: { connectionId: string }) {
   return (
     <div className="space-y-2 rounded-md border border-border p-4">
       <p className="text-sm">
-        This source reads with your own OAuth client. Sign in with a Google user that can read the
-        account; MIA keeps the refresh token sealed and never shows it.
+        This source reads with your own OAuth client. Sign in with a {provider} user that can read
+        the account; MIA keeps the token sealed and never shows it.
       </p>
-      <Button onClick={() => void start()}>Sign in with Google</Button>
+      <Button onClick={() => void start()}>Sign in with {provider}</Button>
       {error === null ? null : <ErrorText>{error}</ErrorText>}
     </div>
   );

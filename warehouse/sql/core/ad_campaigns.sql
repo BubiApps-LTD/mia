@@ -7,7 +7,9 @@
 -- bid strategy, campaign budget and the Advantage+ facts. budget_level says where the network keeps the
 -- budget: Google always on the campaign; Meta on the campaign when it has one (Advantage campaign budget),
 -- else on its ad sets. Apple Ads (P4.12) adds the campaign's daily and total budget (always on the campaign)
--- and its countries or regions; promoted_app_ref is the Adam ID Apple reports.
+-- and its countries or regions; promoted_app_ref is the Adam ID Apple reports. TikTok Ads (P6.04) adds its
+-- objective and the campaign budget by budget_mode (on the campaign when it has one, else on its ad
+-- groups); promoted_app_ref is the app_id TikTok reports.
 WITH snapshots AS (
     SELECT
         source, account_id, campaign_id, campaign_name, status, promoted_app_ref, daily_budget,
@@ -31,7 +33,14 @@ WITH snapshots AS (
         smart_promotion_type, advantage_state, pulled_at, pull_id
     FROM raw.meta_ads__campaigns
     UNION ALL BY NAME
-    SELECT source, account_id, campaign_id, campaign_name, status, promoted_app_ref, pulled_at, pull_id
+    SELECT
+        source, account_id, campaign_id, campaign_name, status, promoted_app_ref, objective, daily_budget,
+        lifetime_budget, currency,
+        CASE
+            WHEN daily_budget IS NOT NULL OR lifetime_budget IS NOT NULL THEN 'campaign'
+            WHEN config_json IS NOT NULL THEN 'adset'
+        END AS budget_level,
+        pulled_at, pull_id
     FROM raw.tiktok_ads__campaigns
 ),
 newest AS (

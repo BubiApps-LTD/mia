@@ -1,0 +1,148 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# C-11 TikTok Ads (docs/connectors/tiktok-ads.md): the integrated report and the campaign and ad group lists of
+# one advertiser with the permanent access token of the user's own TikTok for Business developer app.
+id: tiktok_ads
+display_name: TikTok Ads
+category: ads
+connection_level: account
+api_version: v1.3
+auth:
+  type: oauth2_user
+  credential_schema:
+    type: object
+    required: [app_id, secret, advertiser_id]
+    properties:
+      app_id:
+        type: string
+        title: Developer app ID
+        description: >-
+          The App ID of the developer app you created in TikTok API for Business (My Apps → your app). Its
+          advertiser redirect URL must be <panel address>/oauth/callback.
+        pattern: "^[0-9]{6,25}$"
+      secret:
+        type: string
+        title: Developer app secret
+        description: The Secret of the same developer app.
+        writeOnly: true
+      advertiser_id:
+        type: string
+        title: Advertiser ID
+        description: The ad account to read, e.g. 7012345678901234567 (TikTok Ads Manager → account menu).
+        pattern: "^[0-9]{6,25}$"
+      access_token:
+        type: string
+        title: Access token (optional)
+        description: >-
+          Filled by "Sign in with TikTok" after you save the connection. Paste one only when TikTok cannot
+          redirect to MIA's address (the long-term token of the same app for this advertiser).
+        pattern: "^[A-Za-z0-9._-]{20,}$"
+        writeOnly: true
+  guides:
+    - https://business-api.tiktok.com/portal/docs/marketing-api/v1.3
+    - https://business-api.tiktok.com/portal/docs/rate-limits/v1.3
+  notice: >-
+    TikTok API for Business accepts companies only: the developer account needs a verified company-domain
+    e-mail address and a company website, and TikTok reviews the developer app in 2-3 business days.
+    Individual developers cannot connect TikTok Ads; the source is optional.
+  steps:
+    - text: Register as a developer in TikTok API for Business with your company e-mail and website.
+      url: https://business-api.tiktok.com/portal
+    - text: Create a developer app with the Ads Management read scopes (Ad Account, Campaign, Ad Group, Ad, Reporting) and set its advertiser redirect URL to <panel address>/oauth/callback; wait for the review.
+      url: https://business-api.tiktok.com/portal/apps
+    - text: Enter the app ID, the secret and the advertiser ID here and save, then use "Sign in with TikTok" with a TikTok for Business user who can read the ad account.
+egress_domains:
+  - business-api.tiktok.com
+rate_limit:
+  # Basic tier per developer app: 10 QPS, 600 QPM, 864,000 QPD; error 40100 when exceeded
+  requests_per_second: 10
+  requests_per_hour: 36000
+  retry_after_headers: [Retry-After]
+  max_inline_wait_seconds: 60
+streams:
+  - name: campaign_country_daily
+    cursor: date_window
+    max_window_days: 30
+    backfill_depth_days: 365
+    restatement_days: 2
+    attribution_lookback_days: 28
+    replacement:
+      mode: replace_scope
+      scope: [account, source_date]
+    schedule:
+      every: 6h
+      publication_lag_days: 0
+    retention_window_days: 365
+    caveats: >-
+      Spend, impressions, clicks, TikTok's install claim (app_install) and its optimization-event conversions
+      (conversion) per campaign, day and country (the integrated report's country_code; a value that is not
+      an ISO country is a NULL country, the reported value stays in country_reported). Spend is in the
+      advertiser currency; days are the advertiser's time zone days (source_tz). TikTok restates real-time
+      data the next day: the last 2 days are read again on every pull and the newest pull of an advertiser
+      day replaces it in full; conversions keep arriving for the attribution window (28 days) and the monthly
+      deep re-read. History depth (365 days) is assumed until SP-11.
+  - name: adgroup_country_daily
+    cursor: date_window
+    max_window_days: 30
+    backfill_depth_days: 365
+    restatement_days: 2
+    attribution_lookback_days: 28
+    replacement:
+      mode: replace_scope
+      scope: [account, source_date]
+    schedule:
+      every: 6h
+      publication_lag_days: 0
+    retention_window_days: 365
+    caveats: >-
+      The same report per ad group, day and country with the ad group's campaign. Raw only. Days are the
+      advertiser's time zone days (source_tz).
+  - name: ad_country_daily
+    cursor: date_window
+    max_window_days: 30
+    backfill_depth_days: 365
+    restatement_days: 2
+    attribution_lookback_days: 28
+    replacement:
+      mode: replace_scope
+      scope: [account, source_date]
+    schedule:
+      every: 6h
+      publication_lag_days: 0
+    retention_window_days: 365
+    caveats: >-
+      The same report per ad, day and country with the ad's ad group and campaign. Raw only. Days are the
+      advertiser's time zone days (source_tz).
+  - name: campaigns
+    cursor: full_snapshot
+    max_window_days: 1
+    backfill_depth_days: 0
+    restatement_days: 0
+    replacement:
+      mode: keyed_upsert
+      scope: [campaign_id]
+    schedule:
+      every: 1d
+      publication_lag_days: 0
+    retention_window_days: null
+    caveats: >-
+      Every campaign of the advertiser with objective, operation status, budget mode and budget (an amount in
+      the advertiser currency: daily or lifetime by budget_mode), the campaign budget optimization flag and
+      promoted_app_ref (TikTok's app_id: the campaign's own, else the one app_id of its ad groups; NULL when
+      they differ). config_json keeps every field as TikTok returned it. The newest snapshot wins.
+  - name: adgroups
+    cursor: full_snapshot
+    max_window_days: 1
+    backfill_depth_days: 0
+    restatement_days: 0
+    replacement:
+      mode: keyed_upsert
+      scope: [adgroup_id]
+    schedule:
+      every: 1d
+      publication_lag_days: 0
+    retention_window_days: null
+    caveats: >-
+      Every ad group with budget, bid type and bids (bid_price, conversion_bid_price, deep_cpa_bid, roas_bid;
+      amounts in the advertiser currency, roas_bid TikTok's target value as reported), optimization goal and
+      event, the promoted app_id and the targeted location ids (TikTok's location ids, not ISO codes). Names
+      are free text the account owner typed (untrusted). The newest snapshot wins.

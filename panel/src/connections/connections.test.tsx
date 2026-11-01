@@ -302,6 +302,13 @@ describe("sign in with the user's own OAuth client (P4.08)", () => {
     expect(server.completed).toEqual({ state: "st-1", code: "good" });
   });
 
+  it("takes TikTok's auth_code as the sign-in code (P6.04)", async () => {
+    const server = new FakeConnections();
+    renderPanel(server, "/oauth/callback?auth_code=good&code=&state=st-1");
+    await screen.findByRole("heading", { level: 1, name: "Example Ads (Studio)" });
+    expect(server.completed).toEqual({ state: "st-1", code: "good" });
+  });
+
   it("shows why a sign-in failed and links back to the connection", async () => {
     renderPanel(new FakeConnections(), "/oauth/callback?state=st-1&code=bad");
     expect(await screen.findByRole("alert")).toHaveTextContent("Google refused the sign-in code.");

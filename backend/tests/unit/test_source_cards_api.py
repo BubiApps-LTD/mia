@@ -175,6 +175,7 @@ def test_routes_need_a_session_and_csrf(data_dir: Path) -> None:
             "apple_ads",
             "google_ads",
             "meta_ads",
+            "tiktok_ads",
             "bigquery_bridge",
             "ga4",
             "admob",

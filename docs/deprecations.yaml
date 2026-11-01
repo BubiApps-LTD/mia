@@ -103,6 +103,13 @@ apis:
     checked: 2026-10-31
     shutdown: null
     source: https://developers.facebook.com/docs/graph-api/changelog/versions
+  - connector: tiktok_ads
+    api: TikTok API for Business (Marketing API)
+    version: v1.3
+    owner: maintainer
+    checked: 2026-10-31
+    shutdown: null
+    source: https://business-api.tiktok.com/portal/docs/marketing-api/v1.3
   - connector: apple_ads
     api: Apple Ads Platform API 1.0 (reports, insights, campaigns, audit history; replaces Campaign Management API v5, which shuts down 2027-01-26 and is not used)
     version: v1

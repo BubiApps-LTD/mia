@@ -86,6 +86,15 @@ SECRET_FIELDS: Final = frozenset(
         "cookie",
     }
 )
+NUMERIC_STATUS_FIELDS: Final = frozenset({"code"})
+"""Secret keys whose JSON *integer* value is a status, not a credential: an OAuth authorization ``code`` is
+always a string, while TikTok's answer envelope carries ``"code": 0`` (P6.04). Strings stay redacted."""
+
+
+def _status_number(key: str, value: Any) -> bool:
+    return key in NUMERIC_STATUS_FIELDS and isinstance(value, int) and not isinstance(value, bool)
+
+
 PERSONAL_FIELDS: Final = frozenset(
     {
         "email",
@@ -226,7 +235,9 @@ class FixtureRedactor:
             out: dict[str, Any] = {}
             for k, v in value.items():
                 key = str(k)
-                if _norm(key) in self._secret and not isinstance(v, Mapping):
+                if _status_number(_norm(key), v):
+                    out[key] = v
+                elif _norm(key) in self._secret and not isinstance(v, Mapping):
                     out[key] = self._leaves(v, lambda x: REDACTED if x not in (None, "") else x)
                 elif _norm(key) in self._personal and not isinstance(v, Mapping):
                     out[key] = self._leaves(v, self.pseudonym)
@@ -370,7 +381,9 @@ def _walk_json(
         for k, v in value.items():
             here = f"{path}.{k}"
             name = _norm(str(k))
-            if name in secret and any(x not in (None, "", REDACTED) for x in _scalars(v)):
+            if _status_number(name, v):
+                pass
+            elif name in secret and any(x not in (None, "", REDACTED) for x in _scalars(v)):
                 found.append(f"{here}: secret field not redacted")
             elif name in personal and any(x is not None and not PSEUDONYM.match(str(x)) for x in _scalars(v)):
                 found.append(f"{here}: personal field not pseudonymised")
