@@ -39,16 +39,18 @@ import re
 import shutil
 import uuid
 from collections.abc import Callable, Collection, Iterable
+from contextlib import ExitStack
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
-from typing import Any, Final
+from typing import TYPE_CHECKING, Any, Final
 
 import duckdb
 import pyarrow as pa
 import pyarrow.parquet as pq
 from sqlalchemy import Engine, select, update
 
+from mia.lake.barrier import publishing
 from mia.lake.manifest import RETENTION_DIR, ErasureRecord, LakeFile, LakeIndex, Rewrite
 from mia.lake.suppression import (
     add_suppression,
@@ -59,6 +61,9 @@ from mia.lake.suppression import (
     row_values,
 )
 from mia.lake.writer import COMPRESSION, LakeWriter, commit_file, fsync_dir, sha256_file
+
+if TYPE_CHECKING:
+    from mia.state.generations import GenerationStore
 
 PURGE_SETTING: Final = "mia purge --user-key"
 RESTORE_SETTING: Final = "erasure suppression list"
@@ -189,6 +194,7 @@ def erase_lake(
     written: list[Path] = []
     months: set[str] = set()
     rows = size = 0
+    guard = ExitStack()  # P10.05: the record and its deletions land on one side of a backup snapshot
     try:
         for f, source, stream, account, pull_ids in sorted(items, key=lambda i: i[0].path):
             path = f.absolute(lake)
@@ -247,15 +253,18 @@ def erase_lake(
                 rows=rows,
                 bytes=size,
             )
+            guard.enter_context(publishing(lake.parent))
             _commit_json(lake / RETENTION_DIR, f"erasure={stamp}-{erasure_id}", record.to_json())
     except BaseException:
+        guard.close()
         for path in written:  # never listed: not part of the lake
             path.unlink(missing_ok=True)
         raise
-    for path in doomed:
-        path.unlink(missing_ok=True)
-    for folder in sorted({p.parent for p in doomed}):
-        fsync_dir(folder)
+    with guard:
+        for path in doomed:
+            path.unlink(missing_ok=True)
+        for folder in sorted({p.parent for p in doomed}):
+            fsync_dir(folder)
     derived = {v for v in erased_values - kept_values if len(v) >= MIN_DERIVED}
     return LakeErasure(record, frozenset({*ids, *derived}))
 
@@ -423,14 +432,21 @@ def _rebuild(data_dir: Path, engine: Engine) -> Path:
 
 def _republish(data_dir: Path, engine: Engine, warehouse: Path) -> None:
     """Publish the rebuilt warehouse and delete every other generation: they hold the erased rows."""
-    from mia.state.generations import PUBLISHED_DIR, GenerationStore
+    from mia.state.generations import GenerationStore
     from mia.warehouse.generations import publish_warehouse
 
     store = GenerationStore(engine)
     current = publish_warehouse(warehouse, data_dir, store)
     keep = current.path(data_dir).resolve()
+    with publishing(data_dir):
+        _drop_generations(data_dir, store, current.n, keep)
+
+
+def _drop_generations(data_dir: Path, store: "GenerationStore", current: int, keep: Path) -> None:
+    from mia.state.generations import PUBLISHED_DIR
+
     for generation in store.live():
-        if generation.n != current.n:
+        if generation.n != current:
             path = generation.path(data_dir)
             path.unlink(missing_ok=True)
             path.with_name(path.name + ".wal").unlink(missing_ok=True)
@@ -538,8 +554,6 @@ _AF_APP: Final = "id1500000001"
 _RC_PROJECT: Final = "proj-erasure"
 _DAY: Final = date(2026, 1, 5)
 _T0: Final = datetime(2026, 1, 5, 10, 0, tzinfo=UTC)
-_COPIED: Final = ("lake", "published", "tmp", "logs", "exports", "state.sqlite", "mia.duckdb")
-"""What the binding's backup holds: the data folder except ``backups/`` and ``erasure/`` (P10.05 decides)."""
 
 
 class _Clock:
@@ -559,7 +573,7 @@ class DataFolderStore:
     ``link.user_identity`` through the real models. Cache entries are files under ``tmp/``, log lines go to
     ``logs/mia.log`` and evidence is both an MCP audit row (``mcp_calls``) and a saved write proposal
     (``action_proposals``: the rationale and an evidence snapshot row, P9.01). A backup
-    is a copy of the data folder without ``backups/`` and ``erasure/``, as P10.05 will take it.
+    is a full ``mia backup`` archive and a restore is ``mia restore`` (P10.05).
     """
 
     def __init__(self, data_dir: Path) -> None:
@@ -674,34 +688,19 @@ class DataFolderStore:
         purge_user(self.data_dir, user_key)
 
     def backup(self) -> object:
+        """A full ``mia backup --out FILE`` archive (P10.05)."""
+        from mia.backup import create_backup
+
         self._backups += 1
-        target = self.data_dir / "backups" / f"backup-{self._backups}"
-        for name in _COPIED:
-            src = self.data_dir / name
-            if src.is_dir():
-                shutil.copytree(src, target / name)
-            elif src.exists():
-                target.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(src, target / name)
-        return target
+        return create_backup(self.data_dir, self.data_dir / "backups" / f"backup-{self._backups}.tar").path
 
     def restore(self, backup: object) -> None:
+        """``mia restore``: the suppression list becomes the union, then ``reapply_suppression`` runs."""
+        from mia.backup import restore_backup
+
         if not isinstance(backup, Path):
-            raise TypeError("a backup of this store is a folder")
-        for name in _COPIED:
-            dst = self.data_dir / name
-            if dst.is_dir():
-                shutil.rmtree(dst)
-            else:
-                dst.unlink(missing_ok=True)
-            for extra in (dst.with_name(dst.name + "-wal"), dst.with_name(dst.name + "-shm")):
-                extra.unlink(missing_ok=True)
-            src = backup / name
-            if src.is_dir():
-                shutil.copytree(src, dst)
-            elif src.exists():
-                shutil.copy2(src, dst)
-        reapply_suppression(self.data_dir)
+            raise TypeError("a backup of this store is an archive file")
+        restore_backup(self.data_dir, backup)
 
     # -- what the gate inspects ------------------------------------------------------------------------------
 

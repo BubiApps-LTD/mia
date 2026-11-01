@@ -51,6 +51,7 @@ import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
+from mia.lake.barrier import publishing
 from mia.lake.manifest import MANIFEST_DIR, LakeFile, LakeIndex, PullRecord, Status
 from mia.lake.suppression import drop_suppressed, load_suppression
 
@@ -182,6 +183,10 @@ class LakeWriter:
         """
         if not self.lake.is_dir():
             return []
+        with publishing(self.lake.parent):
+            return self._sweep()
+
+    def _sweep(self) -> list[Path]:
         index = self.index()
         live = {f.absolute(self.lake) for f in index.live_files()}
         live |= {self.lake / p for p in index.superseded()}
@@ -383,7 +388,8 @@ class LakeWriter:
         tmp = folder / f".{final.name}.tmp"
         tmp.write_text(json.dumps(record.to_json(), sort_keys=True), encoding="utf-8")
         try:
-            commit_file(tmp, final)
+            with publishing(self.lake.parent):  # P10.05: a backup snapshot never sees half a pull
+                commit_file(tmp, final)
         except BaseException:
             tmp.unlink(missing_ok=True)
             raise

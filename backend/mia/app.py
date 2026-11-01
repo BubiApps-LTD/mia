@@ -28,6 +28,7 @@ from mia.actions.approval import ApprovalService
 from mia.actions.dispatch import DispatchRejectedError, DispatchRequest
 from mia.actions.proposals import ProposalService
 from mia.actions.recovery import recover
+from mia.backup import daily_backup
 from mia.connectors.base.live import LiveEntity
 from mia.connectors.registry import connector_by_id
 from mia.mcp.action_tools import ActionToolService
@@ -72,6 +73,8 @@ RUN_SCHEDULER = True
 test reaches github.com, and a test of the wiring passes ``scheduler=True``."""
 SCHEDULER_POLL: Final = timedelta(seconds=30)
 RECONCILE_EVERY: Final = timedelta(minutes=5)
+BACKUP_CHECK_EVERY: Final = timedelta(hours=1)
+"""How often the scheduler checks whether the daily local backup is due (P10.05)."""
 """How often actions of unknown outcome are reconciled with a live read (P9.03); also once on startup."""
 APPROVAL_KEY_RECORD: Final = "writes.approval_key"
 SCHEDULER_STOP_WAIT: Final = 30.0  # seconds a stopping app waits for running jobs (T-02: the rest re-run)
@@ -257,6 +260,16 @@ def create_app(
         ui_link=ui_link,
     )
 
+    async def backup_loop(stop: asyncio.Event) -> None:
+        # P10.05: a local backup when the newest in <data dir>/backups is a day old; keeps backup.keep.
+        while not stop.is_set():
+            try:
+                await anyio.to_thread.run_sync(daily_backup, folder)
+            except Exception:
+                log.exception("the daily backup failed; it is tried again within the hour")
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(stop.wait(), BACKUP_CHECK_EVERY.total_seconds())
+
     async def reconcile_loop(stop: asyncio.Event) -> None:
         # S-05: on startup and then periodically, actions whose outcome is unknown are settled by a live
         # read; nothing is sent again.
@@ -300,6 +313,7 @@ def create_app(
         log_buffer.install()
         stop = asyncio.Event()
         loop_task: asyncio.Task[None] | None = None
+        backup_task: asyncio.Task[None] | None = None
         if run_scheduler:
             # ADR-0004: the scheduler runs in this process. It runs only the kinds it has a handler for: the
             # repo syncs (P8.02: first clone, hourly fetch, removal of clones no project binds any more).
@@ -311,6 +325,7 @@ def create_app(
                 only_handled=True,
             )
             loop_task = asyncio.create_task(run_scheduler_loop(repo_scheduler, stop))
+            backup_task = asyncio.create_task(backup_loop(stop))
         reconcile_task = asyncio.create_task(reconcile_loop(stop))
         try:
             # Host/Origin validation admits the configured public URL next to the loopback hosts.
@@ -326,6 +341,9 @@ def create_app(
                 # Jobs still running after the wait go back to the queue on the next start (T-02).
                 with contextlib.suppress(TimeoutError, asyncio.CancelledError):
                     await asyncio.wait_for(loop_task, SCHEDULER_STOP_WAIT)
+            if backup_task is not None:
+                with contextlib.suppress(TimeoutError, asyncio.CancelledError):
+                    await asyncio.wait_for(backup_task, SCHEDULER_STOP_WAIT)
             log_buffer.uninstall()
             demo_loader.join()  # a demo load started by the wizard finishes before the state closes
             app_state.pop("engine", None)

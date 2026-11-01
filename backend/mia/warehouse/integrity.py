@@ -37,3 +37,20 @@ def inspect_warehouse(path: Path) -> Inspection:
             return Inspection(WarehouseState.LOCKED)
         return Inspection(WarehouseState.UNREADABLE, error=type(exc).__name__)
     return Inspection(WarehouseState.OK, tables=int(row[0]) if row else 0)
+
+
+def missing_lake_files(path: Path, lake: Path) -> int | None:
+    """How many files the ``raw`` views of ``path`` read that are not in ``lake``; None when unreadable.
+
+    A generation restored into a data folder at another path, or onto a lake without some of its files,
+    names files that are not there: such a generation must be rebuilt from the lake (P10.05).
+    """
+    from mia.warehouse.raw import referenced_lake_files
+
+    try:
+        with duckdb.connect(str(path), read_only=True) as conn:
+            files = referenced_lake_files(conn)
+    except duckdb.Error:
+        return None
+    root = lake.resolve()
+    return sum(1 for f in files if not f.is_file() or not f.resolve().is_relative_to(root))

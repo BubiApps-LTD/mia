@@ -47,6 +47,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 from mia.connectors.base.spec import ReplacementSpec
+from mia.lake.barrier import publishing
 from mia.lake.manifest import (
     MANIFEST_DIR,
     RETENTION_DIR,
@@ -284,7 +285,8 @@ class Compactor:
             thinned=thinned,
         )
         try:
-            _commit_json(self.lake / MANIFEST_DIR / partition, name, record.to_json())
+            with publishing(self.lake.parent):  # P10.05: never half-committed in a backup snapshot
+                _commit_json(self.lake / MANIFEST_DIR / partition, name, record.to_json())
         except BaseException:
             final.unlink(missing_ok=True)  # never listed: not part of the lake
             raise
@@ -298,17 +300,18 @@ def release_replaced(lake: Path, in_use: Collection[Path]) -> list[Path]:
     ``in_use`` holds the lake files the warehouse and the published generations read
     (``mia.warehouse.raw.lake_files_in_use``); a caller that cannot tell must not call this.
     """
-    index = LakeIndex.read(lake)
-    live = {f.path for f in index.live_files()}
-    keep = {p.resolve() for p in in_use}
-    released = []
-    for rel in sorted(index.superseded() - live):
-        path = lake / rel
-        if path.exists() and path.resolve() not in keep:
-            path.unlink()
-            released.append(path)
-    for folder in sorted({p.parent for p in released}):
-        fsync_dir(folder)
+    with publishing(lake.parent):  # P10.05: no file disappears while a backup snapshot pins the lake
+        index = LakeIndex.read(lake)
+        live = {f.path for f in index.live_files()}
+        keep = {p.resolve() for p in in_use}
+        released = []
+        for rel in sorted(index.superseded() - live):
+            path = lake / rel
+            if path.exists() and path.resolve() not in keep:
+                path.unlink()
+                released.append(path)
+        for folder in sorted({p.parent for p in released}):
+            fsync_dir(folder)
     return released
 
 
@@ -385,10 +388,10 @@ def apply_retention(
             rows=sum(f.rows for f in files),
             bytes=sum(f.bytes for f in files),
         )
-        _commit_json(
-            lake / RETENTION_DIR, f"retention={now.strftime(_STAMP)}-{record.retention_id}", record.to_json()
-        )
-        for f in files:
-            f.absolute(lake).unlink(missing_ok=True)
+        name = f"retention={now.strftime(_STAMP)}-{record.retention_id}"
+        with publishing(lake.parent):  # P10.05: the record and its deletions land on one side of a backup
+            _commit_json(lake / RETENTION_DIR, name, record.to_json())
+            for f in files:
+                f.absolute(lake).unlink(missing_ok=True)
         records.append(record)
     return records

@@ -5,20 +5,22 @@
 Commands: ``init`` and ``doctor`` (P1.14), ``rotate-key`` (P1.02), ``rebuild-warehouse`` (P1.06: builds
 ``mia.duckdb`` from the raw lake from scratch, with the catalog in ``meta.datasets``/``meta.columns`` since
 P1.07 and the project model of ``state.sqlite`` since P1.08) and ``dev record`` (P1.12, a developer tool
-that records a redacted connector fixture). ``demo`` (P1.13) writes the synthetic demo world into the lake and
-the project model, plus the seeded known-truths file; ``backup``, ``restore``,
-``reset-password`` arrive with their tasks. ``compact`` (P1.15) merges the files of closed lake months into
-one file per month; ``--versions`` also drops never-visible versions. ``mcp-token create|list|revoke``
-(P3.02) manages MCP bearer tokens like the panel MCP tab: ``create`` prints the token and the client
-snippets once, only the hash is stored. ``mcp-calls`` (P3.12) prints the recent MCP calls of the audit
-(``mcp_calls``) like the panel MCP tab, newest first. ``mcp-stdio`` (P3.13) is the stdio bridge to the MCP
-endpoint for stdio-only clients (token from ``MIA_MCP_TOKEN``, ``docker exec -i``), and ``mcp-bundle`` writes
-the ``.mcpb`` package for Claude Desktop. ``purge --user-key`` (P7.09) erases one person's records from the
-lake, the warehouse, the generations, caches, logs and the MCP audit, following the identity links, and keeps
-the ids on the suppression list (``mia.lake.erasure``); ``--user-key -`` reads the key from stdin so it stays
-out of the shell history; the output holds counts only. Output names key ids and paths only,
-never key
-material or a credential value.
+that records a redacted connector fixture). ``demo`` (P1.13) writes the synthetic demo world into the lake
+and the project model, plus the seeded known-truths file; ``reset-password`` arrives with its task.
+``backup`` (P10.05) takes a generation-boundary backup: without ``--out`` a local one in ``<data
+dir>/backups`` (the newest ``backup.keep`` are kept), ``--out FILE`` a full archive with the lake, ``--out
+DIR`` an incremental lake copy plus an archive in that folder; ``restore`` checks a backup and restores it,
+rebuilding the warehouse when the generation is unusable (``mia.backup``). ``compact`` (P1.15) merges the
+files of closed lake months into one file per month; ``--versions`` also drops never-visible versions.
+``mcp-token create|list|revoke`` (P3.02) manages MCP bearer tokens like the panel MCP tab: ``create`` prints
+the token and the client snippets once, only the hash is stored. ``mcp-calls`` (P3.12) prints the recent MCP
+calls of the audit (``mcp_calls``) like the panel MCP tab, newest first. ``mcp-stdio`` (P3.13) is the stdio
+bridge to the MCP endpoint for stdio-only clients (token from ``MIA_MCP_TOKEN``, ``docker exec -i``), and
+``mcp-bundle`` writes the ``.mcpb`` package for Claude Desktop. ``purge --user-key`` (P7.09) erases one
+person's records from the lake, the warehouse, the generations, caches, logs and the MCP audit, following
+the identity links, and keeps the ids on the suppression list (``mia.lake.erasure``); ``--user-key -`` reads
+the key from stdin so it stays out of the shell history; the output holds counts only. Output names key ids
+and paths only, never key material or a credential value.
 """
 
 import argparse
@@ -29,6 +31,7 @@ from collections.abc import Sequence
 from datetime import date
 from pathlib import Path
 
+from mia.backup import BackupError, create_backup, prune_local, restore_backup
 from mia.connectors.base import ConnectorError, Transport
 from mia.connectors.base.recorder import RecordingRefused, record
 from mia.connectors.registry import CONNECTORS, ConnectorFactory, connector_by_id
@@ -37,6 +40,7 @@ from mia.demo.generator import VERSION_RULES, write_demo
 from mia.demo.identity import DEFAULT_SEED
 from mia.doctor import run_doctor
 from mia.lake import LakeWriteError
+from mia.lake.barrier import BarrierTimeoutError
 from mia.lake.compaction import Compactor, StreamId, VersionRule, release_replaced, rule_from_spec
 from mia.lake.erasure import purge_user
 from mia.mcp import bridge
@@ -46,7 +50,7 @@ from mia.mcp.tokens import TokenError, TokenStore, client_snippets, endpoint_url
 from mia.state import MigrationError, SqliteRecordStore, data_dir, open_state, state_path
 from mia.state.generations import GenerationStore
 from mia.state.projects import ProjectModelError, ProjectStore
-from mia.state.settings import public_url
+from mia.state.settings import backup_keep, public_url
 from mia.vault import MasterKeyError, RecordStore, VaultError, master_key_path
 from mia.vault.rotate import rotate_key
 from mia.warehouse.catalog import CatalogError, catalog_dir, load_catalog
@@ -198,6 +202,55 @@ def _purge(args: argparse.Namespace) -> int:
     print(f"lake rows erased: {report.rows}, lake files rewritten or deleted: {report.files}")
     print(f"logs, exports and MCP audit entries scrubbed: {report.texts_scrubbed}")
     print("the ids are on the suppression list: a re-pull or a restored backup does not bring them back")
+    return 0
+
+
+def _backup(args: argparse.Namespace) -> int:
+    folder = _folder(args)
+    try:
+        result = create_backup(folder, Path(args.out) if args.out else None)
+    except (BackupError, BarrierTimeoutError) as exc:
+        print(f"mia backup: {exc}", file=sys.stderr)
+        return 1
+    print(f"backup: {result.path} ({result.kind}, {result.size_bytes} bytes)")
+    print(f"generation: {result.generation if result.generation is not None else 'none published yet'}")
+    print(f"live lake files listed: {result.lake_files}")
+    if result.kind == "local" and args.out is None:
+        engine = open_state(state_path(folder))
+        try:
+            keep = backup_keep(engine)
+        finally:
+            engine.dispose()
+        pruned = prune_local(folder, keep)
+        print(f"local backups kept: {keep} (deleted now: {len(pruned)})")
+        print("a local backup does not hold the lake: use --out on another disk for a full recovery")
+    elif result.kind == "local":
+        mirror = Path(args.out) / "lake"
+        print(f"lake files copied to {mirror}: {result.copied_lake_files} (the rest were there)")
+    if result.master_key_ids:
+        print(f"the credentials need the master key {', '.join(result.master_key_ids)} (not in the backup)")
+    return 0
+
+
+def _restore(args: argparse.Namespace) -> int:
+    try:
+        result = restore_backup(
+            _folder(args), Path(args.source), lake_from=Path(args.lake) if args.lake else None
+        )
+    except (BackupError, BarrierTimeoutError, WarehouseBusyError, GraphError, CatalogError) as exc:
+        print(f"mia restore: {exc}", file=sys.stderr)
+        return 1
+    print(f"restored: {result.archive} (integrity check passed)")
+    print(f"lake files added: {result.lake_files_added}")
+    if result.rebuilt:
+        print("warehouse rebuilt from the lake and published")
+    else:
+        print(f"generation restored: {result.generation} (the MCP server answers from it)")
+    print(f"rows erased again from the suppression list: {result.suppressed_again}")
+    for note in result.notes:
+        print(f"note: {note}")
+    if result.master_key_ids:
+        print(f"the credentials need the master key {', '.join(result.master_key_ids)}")
     return 0
 
 
@@ -354,6 +407,21 @@ def _parser() -> argparse.ArgumentParser:
     purge.add_argument(
         "--user-key", required=True, help="the person's user key (a RevenueCat app user id...); - reads stdin"
     )
+    backup = commands.add_parser(
+        "backup", help="back up state.sqlite, the published generation and the lake at a generation boundary"
+    )
+    backup.add_argument("--data-dir", help=data_help)
+    backup.add_argument(
+        "--out",
+        help="a new archive file (full, with the lake) or an existing folder on another disk or a mounted "
+        "remote (incremental lake copy); default: a local backup in <data dir>/backups without the lake",
+    )
+    restore = commands.add_parser(
+        "restore", help="check a backup and restore it (stop the service first); rebuilds when needed"
+    )
+    restore.add_argument("source", help="a backup archive, or a folder written by mia backup --out DIR")
+    restore.add_argument("--data-dir", help=data_help)
+    restore.add_argument("--lake", help="the folder holding the backup's lake files (incremental backups)")
     rotate = commands.add_parser(
         "rotate-key", help="re-wrap every stored data key with a new master key (S-01)"
     )
@@ -470,6 +538,10 @@ def main(
             return _compact(args, connectors)
         if args.command == "purge":
             return _purge(args)
+        if args.command == "backup":
+            return _backup(args)
+        if args.command == "restore":
+            return _restore(args)
         if args.command == "mcp-token":
             return _mcp_token(args)
         if args.command == "mcp-calls":
