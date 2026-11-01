@@ -7,6 +7,11 @@ deploy/compose.yaml, service `mia`:
   bound to 127.0.0.1 (remote access only through the HTTPS profile, S-09) · secret `mia_master_key`
   declared and mounted · the only writable mount is /data.
 Dockerfile: multi-stage, the last stage runs as USER 10001, EXPOSE 8790.
+Remote access (P10.04, S-09, U-06): `mia` belongs to no profile and every other service declares one, so a
+plain `docker compose up` starts one container. Service `caddy` runs only under the `public` profile, with a
+read-only root, no-new-privileges, cap_drop ALL, not privileged, without the master key or the `mia-data`
+volume. deploy/Caddyfile serves `{$MIA_DOMAIN}` with automatic HTTPS (no `auto_https off`, no `http://` site)
+and proxies only to mia:8790.
 
 Usage: container_check.py [--root .]   Exit: 0 clean · 1 violation
 """
@@ -16,6 +21,10 @@ import re
 import sys
 
 COMPOSE = 'deploy/compose.yaml'
+CADDYFILE = 'deploy/Caddyfile'
+PROXY = 'caddy'
+PROXY_PROFILE = 'public'
+DATA_VOLUME = 'mia-data'
 DOCKERFILE = 'Dockerfile'
 SERVICE = 'mia'
 UID = '10001'
@@ -69,6 +78,61 @@ def check_compose(root):
         target, ro = _mount_target(entry)
         if target not in WRITABLE and not ro:
             p.append(f'{COMPOSE}: writable mount {target!r} not allowed (only /data and /tmp are writable)')
+    if svc.get('profiles'):
+        p.append(f'{COMPOSE}: `{SERVICE}` must not declare profiles: the default `up` starts it alone (U-06)')
+    services = data.get('services') or {}
+    for name, other in services.items():
+        if name not in (SERVICE, PROXY) and not (isinstance(other, dict) and other.get('profiles')):
+            p.append(f'{COMPOSE}: {name}: needs a profile; the default `up` starts only `{SERVICE}` (U-06)')
+    return p + check_proxy(services.get(PROXY))
+
+
+def _source(entry):
+    return entry.get('source') if isinstance(entry, dict) else str(entry).split(':')[0]
+
+
+def check_proxy(proxy):
+    """The `public` profile's HTTPS reverse proxy (S-09): locked down and kept away from MIA's key and data."""
+    if not isinstance(proxy, dict):
+        return [f'{COMPOSE}: service `{PROXY}` (HTTPS reverse proxy of the profile `public`, S-09) missing']
+    p = []
+    profiles = proxy.get('profiles')
+    if not profiles:
+        p.append(f'{COMPOSE}: {PROXY}: must belong to the profile `{PROXY_PROFILE}` (U-06)')
+    elif list(profiles) != [PROXY_PROFILE]:
+        p.append(f'{COMPOSE}: {PROXY}: must run only under the profile `{PROXY_PROFILE}` (got {profiles!r})')
+    if proxy.get('read_only') is not True:
+        p.append(f'{COMPOSE}: {PROXY}: read_only must be true')
+    if not any(str(o).replace('=', ':') in ('no-new-privileges', 'no-new-privileges:true')
+               for o in proxy.get('security_opt') or []):
+        p.append(f'{COMPOSE}: {PROXY}: security_opt must include no-new-privileges:true')
+    if [str(c).upper() for c in proxy.get('cap_drop') or []] != ['ALL']:
+        p.append(f'{COMPOSE}: {PROXY}: cap_drop must be [ALL]')
+    if proxy.get('privileged'):
+        p.append(f'{COMPOSE}: {PROXY}: privileged is not allowed')
+    if proxy.get('secrets'):
+        p.append(f'{COMPOSE}: {PROXY}: must not mount the secret {SECRET} or any other secret (S-01)')
+    if any(_source(v) == DATA_VOLUME for v in proxy.get('volumes') or []):
+        p.append(f'{COMPOSE}: {PROXY}: must not mount {DATA_VOLUME} (one data folder, MIA only)')
+    return p
+
+
+def check_caddyfile(root):
+    path = os.path.join(root, CADDYFILE)
+    if not os.path.isfile(path):
+        return [f'{CADDYFILE}: missing (the profile `public` serves it)']
+    lines = [ln.split('#', 1)[0].strip() for ln in open(path, encoding='utf-8')]
+    lines = [ln for ln in lines if ln]
+    p = []
+    upstreams = [ln.split()[1:] for ln in lines if ln.split()[0] == 'reverse_proxy']
+    if not upstreams or any(u[:1] != ['mia:8790'] or len([w for w in u if w != '{']) != 1 for u in upstreams):
+        p.append(f'{CADDYFILE}: every site must use `reverse_proxy mia:8790` and nothing else (got {upstreams!r})')
+    if not any('{$MIA_DOMAIN}' in ln and ln.endswith('{') for ln in lines):
+        p.append(f'{CADDYFILE}: the site address must be {{$MIA_DOMAIN}} (domain from the environment)')
+    if any(re.match(r'auto_https\s+(off|disable_certs)', ln) for ln in lines):
+        p.append(f'{CADDYFILE}: auto_https off/disable_certs is not allowed (S-09: HTTPS only)')
+    if any(re.match(r'(https?://)?\S*:80\b', ln) or ln.startswith('http://') for ln in lines if ln.endswith('{')):
+        p.append(f'{CADDYFILE}: an http:// site is not allowed (S-09: HTTPS only; Caddy redirects port 80 itself)')
     return p
 
 
@@ -92,7 +156,7 @@ def check_dockerfile(root):
 
 
 def check(root):
-    return check_compose(root) + check_dockerfile(root)
+    return check_compose(root) + check_caddyfile(root) + check_dockerfile(root)
 
 
 def main():

@@ -1,6 +1,6 @@
 # Invariants
 
-> Last updated: 2026-10-31 — P7.03 · Source: blueprint §22, §6.3, §7.7, §8.3, §15.2 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P10.04 · Source: blueprint §22, §6.3, §7.7, §8.3, §15.2 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Invariants index
 
@@ -75,4 +75,4 @@
 | S-08 | Free text from source data (reviews, campaign names, event parameters) **and repo content** (code comments, README, file contents) is marked as "untrusted data" in tool output. The instructions warn the agent not to follow commands in these texts. In the panel, the proposal rationale appears as plain text, below the before/after diff read from the platform, and separately from it. | `mcp:conformance` (including the injection set with repo content) |
 | S-10 | Personal and restricted data: each column has a `pii_class` and an `mcp_exposure` (`show` / consistent `hash` / `hide`) value. Defaults: advertising IDs (IDFA/GAID) and direct identifiers are `hash`; fields whose contract restricts onward sharing (e.g. Meta AMM row-level data) are `hide` until M-12 is resolved. There is a per-token table allowlist and a "turn off user-level tables" switch. The hash is consistent; the agent can do joins. | `isolation:test` + `secrets:test` extension |
 | S-11 | All network paths are inventoried: connector HTTP, gRPC (BigQuery Storage), git subprocesses, OAuth/CIMD metadata fetches, signed report download URLs. Every redirect and every resolved address is validated; private and link-local addresses are blocked; credentials are not forwarded on a redirect to a different host. A separate, restricted fetcher is used for CIMD (SSRF). | `egress:test` + `ssrf:test` |
-| S-09 | HTTPS is mandatory for remote access. The panel does not accept a public URL over HTTP. | Configuration validation |
+| S-09 | HTTPS is mandatory for remote access. The panel does not accept a public URL over HTTP. | Configuration validation (`test_settings_api.py`); `container:check` keeps the `public` profile's Caddy HTTPS-only ([remote access](../operations/remote-access.md)) |

@@ -159,36 +159,104 @@ services:
       - mia-data:/data
     secrets:
       - mia_master_key
+  caddy:
+    image: caddy:2-alpine
+    profiles: [public]
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
 volumes:
   mia-data: {}
+  caddy-data: {}
 secrets:
   mia_master_key:
     file: ./mia_master_key
 """
+GOOD_CADDYFILE = """\
+{$MIA_DOMAIN} {
+\treverse_proxy mia:8790
+}
+"""
 GOOD_DOCKERFILE = 'FROM python:3.13-slim AS build\nRUN true\nFROM python:3.13-slim\nUSER 10001:10001\nEXPOSE 8790\n'
+
+
+def _mia(old, new):
+    """GOOD_COMPOSE with one change inside the `mia` service only."""
+    at = GOOD_COMPOSE.index('  caddy:')
+    return GOOD_COMPOSE[:at].replace(old, new) + GOOD_COMPOSE[at:]
 
 
 def test_container(root):
     # S-07: the clean compose file and Dockerfile pass; each single deviation is reported.
     write(root, 'deploy/compose.yaml', GOOD_COMPOSE)
+    write(root, 'deploy/Caddyfile', GOOD_CADDYFILE)
     write(root, 'Dockerfile', GOOD_DOCKERFILE)
     assert container_check.check(root) == [], container_check.check(root)
     bad = {
-        'user': GOOD_COMPOSE.replace('"10001:10001"', '"0"'),
-        'read_only': GOOD_COMPOSE.replace('read_only: true', 'read_only: false'),
-        '/tmp': GOOD_COMPOSE.replace('      - /tmp\n', '      - /run\n'),
-        'no-new-privileges': GOOD_COMPOSE.replace('no-new-privileges:true', 'seccomp:unconfined'),
-        '127.0.0.1': GOOD_COMPOSE.replace('"127.0.0.1:8790:8790"', '"8790:8790"'),
-        'mia_master_key': GOOD_COMPOSE.replace('    secrets:\n      - mia_master_key\n', ''),
-        'writable mount': GOOD_COMPOSE.replace('      - mia-data:/data\n',
+        'user': _mia('"10001:10001"', '"0"'),
+        'read_only': _mia('read_only: true', 'read_only: false'),
+        '/tmp': _mia('      - /tmp\n', '      - /run\n'),
+        'no-new-privileges': _mia('no-new-privileges:true', 'seccomp:unconfined'),
+        '127.0.0.1': _mia('"127.0.0.1:8790:8790"', '"8790:8790"'),
+        'mia_master_key': _mia('    secrets:\n      - mia_master_key\n', ''),
+        'writable mount': _mia('      - mia-data:/data\n',
                                                '      - mia-data:/data\n      - ./x:/app\n'),
-        'privileged': GOOD_COMPOSE.replace('read_only: true', 'read_only: true\n    privileged: true'),
+        'privileged': _mia('read_only: true', 'read_only: true\n    privileged: true'),
     }
     for needle, text in bad.items():
         write(root, 'deploy/compose.yaml', text)
         problems = container_check.check(root)
         assert len(problems) == 1 and needle in problems[0], (needle, problems)
+    # S-09 / U-06: the HTTPS proxy runs only under the `public` profile, locked down, away from the key and the
+    # data volume; its Caddyfile serves the configured domain over HTTPS and proxies to mia:8790 only.
     write(root, 'deploy/compose.yaml', GOOD_COMPOSE)
+    write(root, 'deploy/Caddyfile', GOOD_CADDYFILE)
+    assert container_check.check(root) == [], container_check.check(root)
+    caddy_at = GOOD_COMPOSE.index('  caddy:')
+    head, tail = GOOD_COMPOSE[:caddy_at], GOOD_COMPOSE[caddy_at:]
+    bad = {
+        'profile `public`': head + tail.replace('    profiles: [public]\n', ''),
+        'only under': head + tail.replace('profiles: [public]', 'profiles: [public, default]'),
+        'caddy: read_only': head + tail.replace('read_only: true', 'read_only: false'),
+        'caddy: security_opt': head + tail.replace('no-new-privileges:true', 'label:disable'),
+        'caddy: cap_drop': head + tail.replace('cap_drop: [ALL]', 'cap_drop: [NET_RAW]'),
+        'caddy: privileged': head + tail.replace('read_only: true', 'read_only: true\n    privileged: true'),
+        'caddy: must not mount the secret': head + tail.replace('      - caddy-data:/data\n',
+                                                          '      - caddy-data:/data\n    secrets:\n      - mia_master_key\n'),
+        'caddy: must not mount mia-data': head + tail.replace('caddy-data:/data', 'mia-data:/data'),
+        'profiles: the default': GOOD_COMPOSE.replace('    image: mia:dev\n', '    image: mia:dev\n    profiles: [x]\n'),
+    }
+    bad['extra: needs a profile'] = GOOD_COMPOSE.replace('volumes:\n  mia-data', '  extra:\n    image: redis\nvolumes:\n  mia-data', 1)
+    for needle, text in bad.items():
+        write(root, 'deploy/compose.yaml', text)
+        problems = container_check.check(root)
+        assert len(problems) == 1 and needle in problems[0], (needle, problems)
+    write(root, 'deploy/compose.yaml', GOOD_COMPOSE)
+    for needle, text in {
+        'Caddyfile: missing': None,
+        'reverse_proxy mia:8790': GOOD_CADDYFILE.replace('mia:8790', 'mia:8790 other:80'),
+        '{$MIA_DOMAIN}': GOOD_CADDYFILE.replace('{$MIA_DOMAIN}', 'example.com'),
+        'auto_https off': '{\n\tauto_https off\n}\n' + GOOD_CADDYFILE,
+        'http:// site': GOOD_CADDYFILE.replace('{$MIA_DOMAIN}', 'http://{$MIA_DOMAIN}'),
+    }.items():
+        path = os.path.join(root, 'deploy', 'Caddyfile')
+        if text is None:
+            os.remove(path)
+        else:
+            write(root, 'deploy/Caddyfile', text)
+        problems = container_check.check(root)
+        assert len(problems) == 1 and needle in problems[0], (needle, problems)
+    write(root, 'deploy/Caddyfile', GOOD_CADDYFILE)
     for needle, text in {'USER': GOOD_DOCKERFILE.replace('USER 10001:10001', 'USER root'),
                          'multi-stage': 'FROM python:3.13-slim\nUSER 10001\nEXPOSE 8790\n',
                          'EXPOSE': GOOD_DOCKERFILE.replace('EXPOSE 8790', 'EXPOSE 80')}.items():

@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Compose profile `public` (P10.04, S-09, docs/operations/remote-access.md): automatic HTTPS for MIA_DOMAIN,
+# a DNS name that points at this server with ports 80 and 443 open. Port 80 only redirects to HTTPS and
+# answers the ACME challenge. Everything goes to the one MIA port; the panel's public URL must be
+# https://<MIA_DOMAIN>. container:check fails when this file drops HTTPS or proxies anywhere else.
+{$MIA_DOMAIN} {
+	encode zstd gzip
+	header Strict-Transport-Security "max-age=31536000"
+	reverse_proxy mia:8790 {
+		# Streamable HTTP (MCP) answers may be server-sent events: pass them through without buffering.
+		flush_interval -1
+	}
+}

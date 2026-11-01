@@ -1,6 +1,6 @@
 # Documentation map
 
-> Last updated: 2026-10-31 — P5.03
+> Last updated: 2026-10-31 — P10.04
 
 If you are asking …, read … . Every file traces back to a section of the frozen blueprint ([blueprint map](reference/blueprint-map.md)).
 
@@ -55,6 +55,7 @@ If you are asking …, read … . Every file traces back to a section of the fro
 | Threats and mitigations | [security/threat-model.md](security/threat-model.md) |
 | Master key, rotation, encryption | [security/secrets.md](security/secrets.md) |
 | Image, compose, install, hardware | [operations/deployment.md](operations/deployment.md) |
+| Remote access over HTTPS: Caddy, Cloudflare Tunnel, Tailscale Funnel | [operations/remote-access.md](operations/remote-access.md) |
 | Backup and restore; upgrade and diagnostics | [operations/backup-restore.md](operations/backup-restore.md), [operations/upgrade-diagnostics.md](operations/upgrade-diagnostics.md) |
 | Performance targets | [operations/performance.md](operations/performance.md) |
 

@@ -1,6 +1,6 @@
 # System architecture
 
-> Last updated: 2026-10-31 — P3.12 · Source: blueprint §7.1, §7.2, §7.3, §7.4, §7.5, §7.6 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P10.04 · Source: blueprint §7.1, §7.2, §7.3, §7.4, §7.5, §7.6 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Overview
 
@@ -64,7 +64,7 @@
 
 - The container exposes a single port: `8790` (panel, panel API and `/mcp`).
 - **Default bind:** `127.0.0.1:8790`. Local clients (Claude Code, Cursor, Codex, Gemini CLI) connect directly.
-- **Remote access** (claude.ai, ChatGPT, another machine) is the user's choice. Documented options:
+- **Remote access** (claude.ai, ChatGPT, another machine) is the user's choice. Documented options ([remote access](../operations/remote-access.md)):
   - Automatic HTTPS with Caddy (compose profile `public`)
   - Cloudflare Tunnel
   - Tailscale Funnel

@@ -1,6 +1,6 @@
 # Scenario registry and gates
 
-> Last updated: 2026-10-31 — P10.01 · Source: blueprint §19.2, §19.3 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P10.04 · Source: blueprint §19.2, §19.3 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Scenario registry
 
@@ -49,7 +49,7 @@ When each gate is created, it is proven **once** that it turns red on a delibera
 | `lang:check` | U-07; panel UI files reject every accented Latin letter (P0.04) |
 | `spdx:check` | ADR-0017: AGPL-3.0-only SPDX identifier in every source file (P0.04) |
 | `image:size` | < 600 MB unpacked ([ADR-0028](../architecture/adr/0028-pyarrow-and-600-mb-image-limit.md)): builds `Dockerfile` as `mia:dev` and takes the larger of the inspected and the listed size (P0.05) |
-| `container:check` | S-07: `deploy/compose.yaml` service `mia` runs as user 10001, `read_only`, tmpfs `/tmp`, `no-new-privileges`, not privileged, ports bound to 127.0.0.1, `mia_master_key` secret mounted, no writable mount but `/data`; `Dockerfile` is multi-stage, ends with `USER 10001`, exposes 8790 (P0.05) |
+| `container:check` | S-07: `deploy/compose.yaml` service `mia` runs as user 10001, `read_only`, tmpfs `/tmp`, `no-new-privileges`, not privileged, ports bound to 127.0.0.1, `mia_master_key` secret mounted, no writable mount but `/data`; `Dockerfile` is multi-stage, ends with `USER 10001`, exposes 8790 (P0.05). S-09/U-06 (P10.04): `mia` has no profile and every other service has one; `caddy` runs only under `public`, read-only, `no-new-privileges`, `cap_drop: [ALL]`, not privileged, without secrets or `mia-data`; `deploy/Caddyfile` serves `{$MIA_DOMAIN}` with automatic HTTPS (no `auto_https off`, no `http://` site) and proxies only to `mia:8790` |
 | `deps:check` | Lock files, the DuckDB version in the ADR, license compatibility (no dependency incompatible with AGPL). Implementation (`infra/scripts/deps_check.py`, P0.11): `uv lock --check --offline`; `pnpm-lock.yaml` root importer specifiers equal `package.json`, exact `packageManager`, no foreign lock file; the `Dockerfile` installs with `--frozen-lockfile`/`--frozen`; `duckdb` in `uv.lock` must be in the "Approved versions" list of [ADR-0003](../architecture/adr/0003-duckdb-parquet-sqlite-storage.md) and pinned with `==`; `mcp` must be 2.x; no LLM SDK in either lock (ADR-0007); every installed Python and npm package has an AGPL-3.0-compatible license (SPDX expressions evaluated, free text and classifiers mapped; unknown fails), platform-specific packages not installed here are listed as NOTE. |
 | `deprecations:check` | R-01/T-08: [`docs/deprecations.yaml`](../deprecations.yaml) and the API version constants agree. Implementation (`infra/scripts/deprecations_check.py`, P0.11): every `API_VERSION`/`<NAME>_API_VERSION` string constant in `backend/mia/connectors/<id>/` (`base` and `registry` excluded) needs an entry with that connector and version; every entry has `connector`, `api`, `version`, `owner`, `checked` (not in the future), `shutdown` (date or null) and an https `source`, and names an existing connector and a version a constant holds; a shutdown date today or earlier fails, one within 60 days prints WARN. |
 | `docs:check`, `blueprint:check`, `invariants:check` | blueprint-system standard gates |
