@@ -40,6 +40,7 @@ from sqlalchemy import Engine, select
 from sqlglot import exp
 
 from mia import __version__
+from mia.actions.store import pending_counts
 from mia.mcp.budget import Binding, Page, QueryIdDenied, QueryResult, ResultCache, binding_for
 from mia.mcp.provenance import Caveat, Freshness, build_provenance
 from mia.mcp.sandbox.compiler import Relations, Scope, compile_query, resolve_scope
@@ -489,7 +490,9 @@ class ReadService:
             "warnings": warnings,
             "failed_jobs": state["failed"],
             "open_gaps": state["open_gaps"],
-            "pending_proposals": 0,
+            "pending_proposals": sum(
+                pending_counts(self._engine(), None if caller.projects is None else ids, now).values()
+            ),
             "generation": None
             if generation is None
             else {"n": generation.n, "published_at": _iso(generation.published_at)},
@@ -602,7 +605,7 @@ class ReadService:
             "connections": connections,
             "campaigns": _count(b.source for b in bindings if b.selector_type == "campaign"),
             "repos": [b.selector_value for b in bindings if b.selector_type == "repo"],
-            "pending_proposals": 0,
+            "pending_proposals": pending_counts(self._engine(), [pid], now).get(pid, 0),
             "warnings": self._warnings(connections, state),
         }
 
@@ -784,6 +787,22 @@ class ReadService:
             return self._cache.first_page(self._binding(caller, scope), result, budget)
         except ValueError as exc:
             raise ReadError(str(exc)) from exc
+
+    def campaign_assignment(self, platform: str, campaign_id: str) -> str | None:
+        """The project the published ``link.campaign_app`` assigns a campaign to (status ``assigned``);
+        ``None`` when it assigns none or no generation has the link yet. MIA's own lookup, not agent SQL
+        (the write proposals' binding check, U-09)."""
+        sql = (
+            "SELECT project_id FROM link.campaign_app WHERE platform = "  # noqa: S608 - parser-built literals
+            f"{_quote(platform)} AND campaign_id = {_quote(campaign_id)} "
+            "AND status = 'assigned' AND project_id IS NOT NULL"
+        )
+        try:
+            _, rows = self._run(sql, max_rows=2)
+        except ReadError:
+            return None
+        projects = {str(r[0]) for r in rows}
+        return projects.pop() if len(projects) == 1 else None
 
     def project_scope(self, caller: Caller, project: str) -> str:
         """The one project a tool that reaches a source API runs for; ``portfolio`` is refused (U-09)."""

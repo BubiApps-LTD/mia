@@ -1,0 +1,566 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+
+"""P9.01 acceptance: write proposals and the action state machine (docs/writes/approval-engine.md).
+
+Against a real ``state.sqlite`` and a fake ad platform (no real account, U-02):
+
+- ``propose`` records a plan of several actions in ``pending_approval`` with the live before state, the
+  expected after state, the diff, the inverse, a payload digest, evidence snapshots and one audit event each;
+- the binding check (U-09) refuses a campaign of another project before any live read, a sub-entity of a
+  foreign campaign after the live read gives its campaign, and a campaign the published link does not
+  assign; a refusal names nothing of the other project and records nothing (all or nothing);
+- the catalog refuses action types, platforms and entity kinds outside v1 and a spec's platform constraint;
+- an entity with an action of unknown outcome takes no new proposal;
+- the idempotency key returns the same proposal; ``cancel`` cancels pending actions only and is repeatable;
+- pending actions expire 24 hours after the proposal; the state machine refuses illegal moves;
+- proposals, actions and audit events are immutable records (triggers);
+- ``capabilities`` lists the catalog with support, constraints, guardrail defaults and writes off;
+- the isolation site's real ``ProposalService`` accepts the project's own campaign; through the tool layer
+  the evidence queries run in the project scope of the query sandbox and every result matches its schema.
+"""
+
+import sqlite3
+from collections.abc import Iterator, Mapping
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+import pytest
+from sqlalchemy import Engine, delete, update
+
+from mia.actions import state_machine
+from mia.actions.proposals import (
+    LIFETIME,
+    ActionInput,
+    EvidenceInput,
+    ProposalError,
+    ProposalService,
+    Proposer,
+)
+from mia.actions.spec import ActionRejectedError, Change, WriteSpec
+from mia.actions.store import ProposalStore, pending_counts
+from mia.connectors.base.live import EntityNotFoundError, LiveEntity
+from mia.mcp.action_tools import (
+    ActionArg,
+    ActionToolService,
+    CancelResult,
+    Capabilities,
+    EvidenceArg,
+    GetResult,
+    ListResult,
+    ProposeResult,
+)
+from mia.mcp.reader import Caller, ReadError
+from mia.mcp.scope import make_service
+from mia.state import open_state, state_path
+from mia.state.projects import ProjectStore
+from mia.state.schema import action_events, action_proposals, proposal_actions
+from tests.gates.test_isolation import FIXTURE
+
+T0 = datetime(2026, 10, 31, 9, 0, tzinfo=UTC)
+CONN = "conn-meta"
+ALL = Proposer("tok-all", None)
+P2_ONLY = Proposer("tok-p2", ("p2",))
+FOREIGN_MARKS = ("p2", "Bravo", "c2")
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.now = T0
+
+    def __call__(self) -> datetime:
+        return self.now
+
+
+@dataclass
+class FakePlatform:
+    """A fake Meta account: entity -> live fields; counts the live reads."""
+
+    entities: dict[str, dict[str, Any]] = field(
+        default_factory=lambda: {
+            "campaign/c1": {
+                "campaign_id": "c1",
+                "name": "Alpha",
+                "status": "ACTIVE",
+                "daily_budget": "100.00",
+            },
+            "adset/s1": {
+                "campaign_id": "c1",
+                "name": "Alpha set",
+                "status": "ACTIVE",
+                "daily_budget": "40.00",
+            },
+            "campaign/c2": {
+                "campaign_id": "c2",
+                "name": "Bravo",
+                "status": "ACTIVE",
+                "daily_budget": "70.00",
+            },
+            "adset/s2": {
+                "campaign_id": "c2",
+                "name": "Bravo set",
+                "status": "PAUSED",
+                "daily_budget": "9.00",
+            },
+            "campaign/c3": {
+                "campaign_id": "c3",
+                "name": "Linked",
+                "status": "PAUSED",
+                "daily_budget": "5.00",
+            },
+            "campaign/c4": {
+                "campaign_id": "c4",
+                "name": "Nobody",
+                "status": "ACTIVE",
+                "daily_budget": "5.00",
+            },
+        }
+    )
+    reads: list[str] = field(default_factory=list)
+
+    async def live_read(self, connection_id: str, source: str, entity: str) -> LiveEntity:
+        self.reads.append(entity)
+        if connection_id != CONN or source != "meta_ads" or entity not in self.entities:
+            raise EntityNotFoundError(entity)
+        return LiveEntity(entity, dict(self.entities[entity]), T0)
+
+
+class SetStatus:
+    source = "meta_ads"
+    action_type = "set_status"
+
+    def plan(self, kind: str, params: Mapping[str, Any], live: LiveEntity) -> Change:
+        wanted = {"paused": "PAUSED", "active": "ACTIVE"}.get(str(params.get("status")))
+        if wanted is None:
+            raise ActionRejectedError("status must be paused or active")
+        back = "paused" if live.fields["status"] == "PAUSED" else "active"
+        return Change(("status",), {"status": wanted}, "set_status", {"status": back})
+
+
+class SetBudget:
+    source = "meta_ads"
+    action_type = "set_daily_budget"
+
+    def plan(self, kind: str, params: Mapping[str, Any], live: LiveEntity) -> Change:
+        amount = str(params.get("amount"))
+        if not amount.replace(".", "", 1).isdigit():
+            raise ActionRejectedError("amount must be a positive number")
+        return Change(
+            ("daily_budget",),
+            {"daily_budget": amount},
+            "set_daily_budget",
+            {"amount": live.fields["daily_budget"], "currency": params.get("currency")},
+            ("Meta allows at most 4 budget changes per ad set per hour.",),
+        )
+
+
+SPECS: dict[tuple[str, str], WriteSpec] = {
+    ("meta_ads", "set_status"): SetStatus(),
+    ("meta_ads", "set_daily_budget"): SetBudget(),
+}
+LINK = {("meta_ads", "c3"): "p1"}
+
+
+@dataclass
+class Site:
+    engine: Engine
+    service: ProposalService
+    platform: FakePlatform
+    clock: Clock
+
+    def store(self) -> ProposalStore:
+        return ProposalStore(self.engine)
+
+
+@pytest.fixture
+def site(tmp_path: Path) -> Iterator[Site]:
+    engine = open_state(state_path(tmp_path))
+    projects = ProjectStore(engine)
+    projects.create_project("Alpha", project_id="p1")
+    projects.create_project("Bravo", project_id="p2")
+    projects.add_connection(CONN, source="meta_ads", level="account", display_name="Shared Meta")
+    projects.bind("p1", CONN, "campaign", "c1")
+    projects.bind("p2", CONN, "campaign", "c2")
+    clock = Clock()
+    platform = FakePlatform()
+    service = ProposalService(
+        lambda: engine,
+        platform.live_read,
+        lambda source, campaign: LINK.get((source, campaign)),
+        specs=SPECS,
+        clock=clock,
+        panel_base=lambda: "https://mia.example.com",
+    )
+    yield Site(engine, service, platform, clock)
+    engine.dispose()
+
+
+def evidence_run(sql: str) -> dict[str, Any]:
+    return {"columns": ["campaign", "spend"], "rows": [["c1", "12.50"]], "truncated": False, "query": sql}
+
+
+PAUSE_C1 = ActionInput("meta_ads", "campaign/c1", "set_status", {"status": "paused"})
+BUDGET_S1 = ActionInput("meta_ads", "adset/s1", "set_daily_budget", {"amount": "50.00", "currency": "USD"})
+
+
+async def propose(site: Site, *actions: ActionInput, **kw: Any) -> dict[str, Any]:
+    return await site.service.propose(ALL, "p1", list(actions), "Spend rose without installs.", **kw)
+
+
+async def refused(site: Site, *actions: ActionInput, who: Proposer = ALL, project: str = "p1") -> str:
+    with pytest.raises(ProposalError) as info:
+        await site.service.propose(who, project, list(actions), "why")
+    return str(info.value)
+
+
+def rows(engine: Engine, table: str) -> int:
+    with engine.connect() as conn:
+        return int(conn.exec_driver_sql(f"SELECT count(*) FROM {table}").scalar_one())  # noqa: S608
+
+
+# --- propose -----------------------------------------------------------------------------------------------
+
+
+async def test_a_plan_is_recorded_pending_with_diff_inverse_digest_evidence_and_audit(site: Site) -> None:
+    result = await propose(
+        site,
+        PAUSE_C1,
+        BUDGET_S1,
+        evidence=[EvidenceInput("SELECT campaign, spend FROM core.ad_daily", "spend by campaign")],
+        evidence_run=evidence_run,
+        idempotency_key="k-1",
+    )
+    assert result["replayed"] is False
+    assert result["project_id"] == "p1"
+    assert result["statuses"] == {"pending_approval": 2}
+    assert result["panel_url"] == f"https://mia.example.com/actions/{result['proposal_id']}"
+    assert result["expires_at"] == "2026-11-01T09:00:00Z"
+    assert result["rationale"] == "Spend rose without installs."
+    pause, budget = result["actions"]
+    assert pause["entity"] == "campaign/c1"
+    assert pause["campaign_id"] == "c1"
+    assert pause["seq"] == 1
+    assert pause["diff"] == [{"field": "status", "before": "ACTIVE", "after": "PAUSED"}]
+    assert pause["inverse"] == {"action_type": "set_status", "params": {"status": "active"}}
+    assert budget["campaign_id"] == "c1"  # the ad set's campaign from the live read
+    assert budget["before"] == {"daily_budget": "40.00", "status": "ACTIVE"}  # touched + status, no name
+    assert budget["diff"] == [{"field": "daily_budget", "before": "40.00", "after": "50.00"}]
+    assert budget["inverse"]["params"] == {"amount": "40.00", "currency": "USD"}
+    assert budget["warnings"] == ["Meta allows at most 4 budget changes per ad set per hour."]
+    assert len(pause["payload_digest"]) == 64
+    assert pause["payload_digest"] != budget["payload_digest"]
+    assert result["evidence"] == [
+        {
+            "label": "spend by campaign",
+            "sql": "SELECT campaign, spend FROM core.ad_daily",
+            "columns": ["campaign", "spend"],
+            "rows": [["c1", "12.50"]],
+            "truncated": False,
+            "query": "SELECT campaign, spend FROM core.ad_daily",
+        }
+    ]
+    detail = site.service.get(ALL, "p1", result["proposal_id"])
+    assert [(e["to_status"], e["from_status"], e["actor"]) for e in detail["events"]] == [
+        ("pending_approval", None, "token:tok-all")
+    ] * 2
+    assert pending_counts(site.engine, None, site.clock()) == {"p1": 2}
+
+
+async def test_the_same_idempotency_key_returns_the_same_proposal(site: Site) -> None:
+    first = await propose(site, PAUSE_C1, idempotency_key="k-1")
+    again = await propose(site, PAUSE_C1, idempotency_key="k-1")
+    assert again["replayed"] is True
+    assert again["proposal_id"] == first["proposal_id"]
+    assert rows(site.engine, "action_proposals") == 1
+    other = await propose(site, PAUSE_C1, idempotency_key="k-2")
+    assert other["proposal_id"] != first["proposal_id"]
+
+
+async def test_a_campaign_of_another_project_is_refused_before_any_live_read(site: Site) -> None:
+    message = await refused(site, ActionInput("meta_ads", "campaign/c2", "set_status", {"status": "paused"}))
+    assert "not assigned to this project" in message
+    assert site.platform.reads == []
+    assert not any(mark in message for mark in FOREIGN_MARKS)
+
+
+async def test_a_sub_entity_of_a_foreign_campaign_is_refused_after_the_live_read(site: Site) -> None:
+    message = await refused(
+        site, PAUSE_C1, ActionInput("meta_ads", "adset/s2", "set_status", {"status": "paused"})
+    )
+    assert message.startswith("proposal refused, nothing recorded: action 2:")
+    assert "not assigned to this project" in message
+    assert not any(mark in message for mark in FOREIGN_MARKS)
+    assert rows(site.engine, "action_proposals") == rows(site.engine, "proposal_actions") == 0
+
+
+async def test_the_published_link_assignment_decides_without_a_state_binding(site: Site) -> None:
+    ok = await propose(site, ActionInput("meta_ads", "campaign/c3", "set_status", {"status": "active"}))
+    assert ok["actions"][0]["diff"] == [{"field": "status", "before": "PAUSED", "after": "ACTIVE"}]
+    message = await refused(site, ActionInput("meta_ads", "campaign/c4", "set_status", {"status": "paused"}))
+    assert "not assigned to this project" in message
+    assert "not assigned" in await refused(
+        site, ActionInput("meta_ads", "campaign/c999", "set_status", {"status": "paused"})
+    )
+
+
+async def test_a_restricted_token_cannot_propose_for_another_project(site: Site) -> None:
+    assert "may not use that project" in await refused(site, PAUSE_C1, who=P2_ONLY)
+    assert "unknown project" in await refused(site, PAUSE_C1, project="p9")
+
+
+@pytest.mark.parametrize(
+    ("action", "expected"),
+    [
+        (ActionInput("meta_ads", "campaign/c1", "create_campaign", {}), "is not a v1 action"),
+        (ActionInput("meta_ads", "campaign/c1", "set_bid_strategy", {}), "strategy type changes"),
+        (ActionInput("snapchat_ads", "campaign/c1", "set_status", {}), "platform must be one of"),
+        (ActionInput("meta_ads", "keyword/k1", "set_status", {"status": "paused"}), "applies to: campaign"),
+        (ActionInput("meta_ads", "c1", "set_status", {"status": "paused"}), "entity must be <kind>/<id>"),
+        (ActionInput("meta_ads", "adset/s1", "targeting_countries", {"add": ["DE"]}), "not supported"),
+        (ActionInput("meta_ads", "campaign/c1", "set_status", {"status": "archived"}), "paused or active"),
+        (ActionInput("meta_ads", "adset/s1", "set_daily_budget", {"amount": "-5"}), "positive number"),
+        (ActionInput("google_ads", "campaign/g1", "set_status", {"status": "paused"}), "not supported"),
+    ],
+)
+async def test_actions_outside_the_catalog_or_breaking_a_constraint_are_refused(
+    site: Site, action: ActionInput, expected: str
+) -> None:
+    assert expected in await refused(site, action)
+    assert rows(site.engine, "proposal_actions") == 0
+
+
+async def test_request_limits(site: Site) -> None:
+    with pytest.raises(ProposalError, match="rationale is required"):
+        await site.service.propose(ALL, "p1", [PAUSE_C1], "  ")
+    with pytest.raises(ProposalError, match="1 to 20 actions"):
+        await site.service.propose(ALL, "p1", [], "why")
+    with pytest.raises(ProposalError, match="evidence queries need the read scope"):
+        await site.service.propose(ALL, "p1", [PAUSE_C1], "why", evidence=[EvidenceInput("SELECT 1")])
+
+
+async def test_an_inactive_connection_takes_no_proposal(site: Site) -> None:
+    ProjectStore(site.engine).set_connection_status(CONN, "auth_error")
+    assert "renew it" in await refused(site, PAUSE_C1)
+
+
+async def test_an_entity_with_an_unknown_outcome_takes_no_new_action(site: Site) -> None:
+    first = await propose(site, PAUSE_C1)
+    action_id = first["actions"][0]["action_id"]
+    for status in ("approved", "dispatching", "unknown"):
+        site.store().transition(action_id, status, actor="system", now=T0)
+    assert "unknown outcome" in await refused(site, PAUSE_C1)
+    site.store().transition(action_id, "reconciled_applied", actor="system", now=T0)
+    assert (await propose(site, PAUSE_C1))["statuses"] == {"pending_approval": 1}
+
+
+# --- cancel, expiry, list ------------------------------------------------------------------------------
+
+
+async def test_cancel_moves_pending_actions_only_and_is_repeatable(site: Site) -> None:
+    result = await propose(site, PAUSE_C1, BUDGET_S1)
+    pid = result["proposal_id"]
+    first_id, second_id = (a["action_id"] for a in result["actions"])
+    one = site.service.cancel(ALL, "p1", pid, [first_id])
+    assert one["cancelled"] == [first_id]
+    assert one["statuses"] == {"cancelled": 1, "pending_approval": 1}
+    rest = site.service.cancel(ALL, "p1", pid)
+    assert rest["cancelled"] == [second_id]
+    assert site.service.cancel(ALL, "p1", pid)["cancelled"] == []
+    with pytest.raises(ProposalError, match="unknown proposal"):
+        site.service.cancel(ALL, "p2", pid)
+    with pytest.raises(ProposalError, match="may not use"):
+        site.service.cancel(P2_ONLY, "p1", pid)
+    events = site.service.get(ALL, "p1", pid)["events"]
+    assert [(e["action_id"], e["to_status"]) for e in events if e["to_status"] == "cancelled"] == [
+        (first_id, "cancelled"),
+        (second_id, "cancelled"),
+    ]
+
+
+async def test_pending_actions_expire_after_24_hours(site: Site) -> None:
+    result = await propose(site, PAUSE_C1)
+    site.clock.now = T0 + LIFETIME - timedelta(seconds=1)
+    assert site.service.get(ALL, "p1", result["proposal_id"])["statuses"] == {"pending_approval": 1}
+    site.clock.now = T0 + LIFETIME
+    detail = site.service.get(ALL, "p1", result["proposal_id"])
+    assert detail["statuses"] == {"expired": 1}
+    assert detail["events"][-1]["actor"] == "system"
+    assert detail["events"][-1]["detail"] == "proposal lifetime ended"
+    assert site.service.cancel(ALL, "p1", result["proposal_id"])["cancelled"] == []
+    assert pending_counts(site.engine, None, site.clock()) == {}
+
+
+async def test_list_filters_by_project_status_and_token(site: Site) -> None:
+    a = await propose(site, PAUSE_C1)
+    site.clock.now = T0 + timedelta(minutes=1)
+    b = await propose(site, BUDGET_S1)
+    site.service.cancel(ALL, "p1", a["proposal_id"])
+    listed = site.service.list_proposals(ALL, "p1")
+    assert [p["proposal_id"] for p in listed["proposals"]] == [b["proposal_id"], a["proposal_id"]]
+    assert listed["pending_approval"] == 1
+    pending = site.service.list_proposals(ALL, "p1", ["pending_approval"])
+    assert [p["proposal_id"] for p in pending["proposals"]] == [b["proposal_id"]]
+    assert site.service.list_proposals(ALL, "p2")["proposals"] == []
+    assert site.service.list_proposals(P2_ONLY, None)["proposals"] == []
+    assert len(site.service.list_proposals(ALL, None)["proposals"]) == 2
+    with pytest.raises(ProposalError, match="unknown status"):
+        site.service.list_proposals(ALL, "p1", ["done"])
+    with pytest.raises(ProposalError, match="unknown proposal"):
+        site.service.get(P2_ONLY, "p2", a["proposal_id"])
+
+
+# --- state machine and immutable records ----------------------------------------------------------------
+
+
+def test_the_state_machine_allows_only_the_documented_moves() -> None:
+    state_machine.check("pending_approval", "approved")
+    state_machine.check("dispatching", "unknown")
+    state_machine.check("unknown", "reconciled_failed")
+    for current, new in [
+        ("pending_approval", "dispatching"),  # never without an approval
+        ("pending_approval", "applied"),
+        ("unknown", "dispatching"),  # never retried before the outcome is known
+        ("expired", "approved"),
+        ("cancelled", "pending_approval"),
+        ("applied", "failed"),
+        ("approved", "nonsense"),
+    ]:
+        with pytest.raises(state_machine.TransitionError):
+            state_machine.check(current, new)
+    assert "applied" in state_machine.FINAL
+    assert "pending_approval" in state_machine.OPEN
+
+
+async def test_store_transitions_follow_the_state_machine(site: Site) -> None:
+    action_id = (await propose(site, PAUSE_C1))["actions"][0]["action_id"]
+    site.store().transition(action_id, "rejected", actor="panel:s1", now=T0)
+    with pytest.raises(state_machine.TransitionError):
+        site.store().transition(action_id, "approved", actor="panel:s1", now=T0)
+    with pytest.raises(LookupError):
+        site.store().transition("act_missing", "approved", actor="panel:s1", now=T0)
+
+
+async def test_proposals_actions_and_events_are_immutable_records(site: Site) -> None:
+    await propose(site, PAUSE_C1)
+    for statement in (
+        update(proposal_actions).values(params='{"status":"active"}'),
+        update(proposal_actions).values(before_state="{}"),
+        update(proposal_actions).values(payload_digest="0" * 64),
+        delete(proposal_actions),
+        delete(action_proposals),
+        update(action_events).values(actor="someone else"),
+        delete(action_events),
+    ):
+        with (
+            pytest.raises(Exception, match=r"immutable|never changes|append-only"),
+            site.engine.begin() as conn,
+        ):
+            conn.execute(statement)
+    assert rows(site.engine, "proposal_actions") == 1
+    assert rows(site.engine, "action_events") == 1
+
+
+def test_the_triggers_exist_in_a_migrated_database(tmp_path: Path) -> None:
+    open_state(state_path(tmp_path)).dispose()
+    names = {
+        r[0]
+        for r in sqlite3.connect(state_path(tmp_path)).execute(
+            "SELECT name FROM sqlite_master WHERE type = 'trigger'"
+        )
+    }
+    assert {
+        "tr_action_proposals_no_delete",
+        "tr_proposal_actions_no_delete",
+        "tr_proposal_actions_payload_fixed",
+        "tr_action_events_no_update",
+        "tr_action_events_no_delete",
+    } <= names
+
+
+# --- capabilities and the isolation site ----------------------------------------------------------------
+
+
+def test_capabilities_list_the_catalog_with_support_constraints_and_writes_off(site: Site) -> None:
+    caps = site.service.capabilities(ALL, "p1")
+    assert caps["master_switch"] == "off"
+    assert caps["proposal_lifetime_hours"] == 24
+    meta = next(p for p in caps["platforms"] if p["platform"] == "meta_ads")
+    assert meta["connections"] == [CONN]
+    assert any("4 budget changes" in c for c in meta["constraints"])
+    by_type = {a["action_type"]: a for a in meta["actions"]}
+    assert by_type["set_status"]["supported"] is True
+    assert by_type["set_status"]["entity_kinds"] == ["campaign", "adset", "ad"]
+    assert by_type["targeting_countries"]["supported"] is False
+    assert all(a["enabled"] is False for p in caps["platforms"] for a in p["actions"])
+    assert "keywords_add" not in by_type
+    apple = next(p for p in caps["platforms"] if p["platform"] == "apple_ads")
+    assert apple["connections"] == []
+    assert "keywords_add" in {a["action_type"] for a in apple["actions"]}
+    assert ("budget_increase_per_action", "at most 30%") in {
+        (g["rule"], g["default"]) for g in caps["guardrails"]
+    }
+    with pytest.raises(ProposalError, match="may not use"):
+        site.service.capabilities(P2_ONLY, "p1")
+
+
+def test_the_isolation_site_accepts_the_projects_own_campaign() -> None:
+    service = make_service(FIXTURE)
+    try:
+        proposal_id = service.propose("tok-p1", "p1", "c-alpha")
+        assert proposal_id.startswith("prop_")
+        with pytest.raises(ProposalError, match="not assigned to this project"):
+            service.propose("tok-all", "p1", "c-bravo")
+        with pytest.raises(ProposalError, match="may not use"):
+            service.propose("tok-p1", "p2", "c-bravo")
+    finally:
+        service.close()
+
+
+async def test_the_tool_layer_runs_evidence_in_the_sandbox_and_matches_its_schemas() -> None:
+    site = make_service(FIXTURE)
+    try:
+        tools = ActionToolService(site.proposals, site.reader)
+        caller = Caller("tok-x", ("read", "propose"), ("p1",))
+        pause = ActionArg(
+            source="meta_ads",
+            entity="campaign/c-alpha",
+            action_type="set_status",
+            params={"status": "paused"},
+        )
+        evidence = [
+            EvidenceArg(sql="SELECT campaign, day FROM core.campaign_days ORDER BY day", label="days"),
+            EvidenceArg(sql="SELECT campaign FROM core.campaign_days WHERE campaign = 'c-bravo'"),
+        ]
+        data = await tools.propose(caller, "p1", [pause], "Paused for the test.", evidence, "key-1")
+        ProposeResult.model_validate(data)
+        assert list(data)[:2] == ["provenance", "untrusted"]
+        assert "evidence[].rows" in data["untrusted"]["fields"]
+        days, foreign = data["evidence"]
+        assert days["rows"] == [["c-alpha", "2026-10-01"], ["c-alpha", "2026-10-02"]]  # project scope only
+        assert days["query_provenance"].startswith("provenance: ")
+        assert foreign["rows"] == []
+        assert data["validation"] == "valid"
+        pid = data["proposal_id"]
+        assert (
+            GetResult.model_validate(tools.get(caller, "p1", pid)).events[0].to_status == "pending_approval"
+        )
+        listed = ListResult.model_validate(tools.list_actions(caller, "p1", None, None))
+        assert [p.proposal_id for p in listed.proposals] == [pid]
+        assert listed.pending_approval == 1
+        Capabilities.model_validate(tools.capabilities(caller, "p1"))
+        cancelled = CancelResult.model_validate(tools.cancel(caller, "p1", pid, None))
+        assert cancelled.statuses == {"cancelled": 1}
+        with pytest.raises(ReadError, match="token for all projects"):
+            tools.list_actions(caller, "portfolio", None, None)
+        with pytest.raises(ReadError, match="one project"):
+            await tools.propose(caller, "portfolio", [pause], "why", [], None)
+        with pytest.raises(ReadError, match="no propose scope"):
+            await tools.propose(Caller("tok-r", ("read",), None), "p1", [pause], "why", [], None)
+        with pytest.raises(ProposalError, match="read scope"):
+            await tools.propose(Caller("tok-p", ("propose",), None), "p1", [pause], "why", evidence, None)
+        bad = [EvidenceArg(sql="SELECT * FROM information_schema.tables")]
+        with pytest.raises(ProposalError, match="evidence 1: query rejected"):
+            await tools.propose(caller, "p1", [pause], "why", bad, None)
+    finally:
+        site.close()

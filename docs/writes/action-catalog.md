@@ -1,6 +1,6 @@
 # v1 action catalog
 
-> Last updated: 2026-10-30 — P0.01 · Source: blueprint §12.2 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P9.01 · Source: blueprint §12.2 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 | Action | Google Ads | Meta | Apple Ads | TikTok |
 |---|---|---|---|---|
@@ -11,3 +11,5 @@
 | `targeting_countries` (add/remove) | Campaign location criterion | Ad set `geo_locations.countries` | Campaign `countryOrRegion` | Ad set `location_ids` |
 
 Every action outside this table is rejected: campaign creation, creatives, strategy type changes, audiences.
+
+Entities are named `<kind>/<id>` as the connector's `live_get` takes them: Google Ads `campaign`, `ad_group`, `ad`; Meta `campaign`, `adset`, `ad`; Apple Ads `campaign`, `adgroup`, `keyword`; TikTok `campaign`, `adgroup`, `ad`. The table lives in code as `backend/mia/actions/catalog.py` and is what `actions_capabilities` lists (P9.01); an action type is `supported` once its platform's write spec lands (P9.06-P9.09).

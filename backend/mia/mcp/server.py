@@ -25,6 +25,8 @@
   ``mia.app.create_app`` always gives one.
 - The five repo tools (P8.03, ``mia.mcp.repo_tools``) are registered when a ``RepoToolService`` is given;
   ``mia.app.create_app`` always gives one.
+- The five proposal tools (P9.01, ``mia.mcp.action_tools``) are registered when an ``ActionToolService`` is
+  given; ``mia.app.create_app`` always gives one. None of them approves or executes (U-02).
 - Host/Origin validation (DNS rebinding) is always on: loopback hosts plus the configured public URL
   (``server.public_url``, https only, S-09).
 - Audit (P3.12, ``mia.mcp.audit``): every ``tools/call``, refused or failed calls included, is written to
@@ -59,6 +61,7 @@ from pydantic import AnyHttpUrl
 from starlette.applications import Starlette
 
 from mia import __version__
+from mia.mcp.action_tools import ActionToolService, register_action_tools
 from mia.mcp.audit import AuditLog
 from mia.mcp.ga4_tool import Ga4QueryService, register_ga4_tool
 from mia.mcp.read_tools import register_read_tools
@@ -189,6 +192,7 @@ def build_server(
     ga4: Ga4QueryService | None = None,
     sync: SyncRequestService | None = None,
     repos: RepoToolService | None = None,
+    actions: ActionToolService | None = None,
 ) -> MiaMCPServer:
     """The MIA MCP server with its instructions and the bearer hook on (no verifier = no token admitted).
 
@@ -215,6 +219,8 @@ def build_server(
         register_sync_tool(server, sync)
     if repos is not None:
         register_repo_tools(server, repos)
+    if actions is not None:
+        register_action_tools(server, actions)
     return server
 
 

@@ -16,6 +16,7 @@ from sqlalchemy import (
     MetaData,
     Table,
     Text,
+    UniqueConstraint,
     text,
 )
 
@@ -361,4 +362,98 @@ panel_sessions = Table(
     Column("revoked_at", Text),  # ISO 8601 UTC; set once, a revoked session never authenticates again
     Column("user_agent", Text),  # shown in the session list (truncated)
     Index("ux_panel_sessions_token_hash", "token_hash", unique=True),
+)
+
+# --- write proposals (revision 0014, P9.01, U-02, S-05) --------------------------------------------------
+# A proposal is one agent plan: one or more actions on ad entities of one project, each approved or rejected
+# separately in the panel. Every action keeps its payload (params, the live state read at proposal time, the
+# expected state after it and its inverse) unchanged for life; only ``status`` moves along the state machine
+# (mia.actions.state_machine), and every move is one row of the append-only ``action_events`` log. Triggers
+# refuse deleting a proposal or an action, changing an action's payload and changing or deleting an event.
+
+ACTION_STATUSES = (
+    "pending_approval",
+    "approved",
+    "dispatching",
+    "applied",
+    "failed",
+    "partially_applied",
+    "unknown",
+    "reconciled_applied",
+    "reconciled_failed",
+    "reconciled_partially_applied",
+    "stale",
+    "expired",
+    "rejected",
+    "cancelled",
+    "manual_required",
+)
+
+action_proposals = Table(
+    "action_proposals",
+    metadata,
+    Column("proposal_id", Text, primary_key=True),
+    Column("project_id", Text, ForeignKey("projects.project_id", ondelete="RESTRICT"), nullable=False),
+    Column("token_id", Text, nullable=False),  # the MCP token that proposed it
+    Column("idempotency_key", Text),  # the agent's key: the same key returns the same proposal
+    Column("rationale", Text, nullable=False),  # agent text, shown as plain text below the diff (S-08)
+    Column("evidence", Text, nullable=False),  # JSON: evidence queries and their result snapshots
+    Column("created_at", Text, nullable=False),  # ISO 8601 UTC
+    Column("expires_at", Text, nullable=False),  # ISO 8601 UTC; pending actions expire then
+    Index("ix_action_proposals_project_id", "project_id", "created_at"),
+    Index(
+        "ux_action_proposals_idempotency",
+        "token_id",
+        "project_id",
+        "idempotency_key",
+        unique=True,
+        sqlite_where=text("idempotency_key IS NOT NULL"),
+    ),
+)
+
+proposal_actions = Table(
+    "proposal_actions",
+    metadata,
+    Column("action_id", Text, primary_key=True),
+    Column(
+        "proposal_id", Text, ForeignKey("action_proposals.proposal_id", ondelete="RESTRICT"), nullable=False
+    ),
+    Column("seq", Integer, nullable=False),  # position in the plan, from 1
+    Column("project_id", Text, ForeignKey("projects.project_id", ondelete="RESTRICT"), nullable=False),
+    Column(
+        "connection_id", Text, ForeignKey("connections.connection_id", ondelete="RESTRICT"), nullable=False
+    ),
+    Column("source", Text, nullable=False),  # connector id: google_ads / meta_ads / apple_ads / tiktok_ads
+    Column("entity", Text, nullable=False),  # <kind>/<id> as the connector's live_get takes it
+    Column("entity_kind", Text, nullable=False),
+    Column("campaign_id", Text, nullable=False),  # the campaign whose project binding was checked (U-09)
+    Column("action_type", Text, nullable=False),  # set_status / set_daily_budget / ... (action catalog)
+    Column("params", Text, nullable=False),  # JSON
+    Column("before_state", Text, nullable=False),  # JSON: the touched live fields at proposal time
+    Column("after_state", Text, nullable=False),  # JSON: the expected values after the action
+    Column("inverse", Text, nullable=False),  # JSON: {action_type, params} restoring before_state
+    Column("warnings", Text, nullable=False),  # JSON list of platform warnings
+    Column("live_read_at", Text, nullable=False),  # ISO 8601 UTC of the live read
+    Column("payload_digest", Text, nullable=False),  # hex SHA-256 the approval is bound to (P9.03)
+    Column("status", Text, nullable=False),
+    Column("updated_at", Text, nullable=False),  # ISO 8601 UTC of the last status change
+    CheckConstraint(
+        "status IN (" + ", ".join(f"'{s}'" for s in ACTION_STATUSES) + ")", name="ck_proposal_actions_status"
+    ),
+    UniqueConstraint("proposal_id", "seq", name="uq_proposal_actions_seq"),
+    Index("ix_proposal_actions_entity", "source", "connection_id", "entity", "status"),
+    Index("ix_proposal_actions_status", "project_id", "status"),
+)
+
+action_events = Table(
+    "action_events",
+    metadata,
+    Column("event_id", Integer, primary_key=True, autoincrement=True),
+    Column("action_id", Text, ForeignKey("proposal_actions.action_id", ondelete="RESTRICT"), nullable=False),
+    Column("at", Text, nullable=False),  # ISO 8601 UTC
+    Column("from_status", Text),  # NULL for the proposal itself
+    Column("to_status", Text, nullable=False),
+    Column("actor", Text, nullable=False),  # token:<id> / panel:<session> / system
+    Column("detail", Text),
+    Index("ix_action_events_action_id", "action_id", "event_id"),
 )

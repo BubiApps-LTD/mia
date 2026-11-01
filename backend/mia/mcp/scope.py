@@ -18,8 +18,11 @@
 
 The fixture is far smaller than one result page, so ``query`` reads the relation once for its rows and
 once more repeated past one page (``CROSS JOIN range(n)``) to get a real ``query_id`` for that scope.
-Write proposals arrive with the approval engine (P9): until then ``propose`` checks that the entity is
-visible in the project and refuses every proposal.
+``propose`` (P9.01) runs the real ``ProposalService`` against the site's ``state.sqlite``: the shared
+connection's live state comes from a fake ad API that knows every fixture campaign (one account, so a
+foreign campaign is readable there), the binding check reads the state bindings and the published
+``link.campaign_app``, and a fixture pause spec plans the change. A foreign campaign must be refused by the
+binding check before anything is recorded.
 """
 
 import shutil
@@ -29,11 +32,15 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from pathlib import Path
-from typing import Final, Protocol
+from typing import Any, Final, Protocol
 
+import anyio
 import pyarrow as pa
 from sqlalchemy import Engine
 
+from mia.actions.proposals import ActionInput, ProposalService, Proposer
+from mia.actions.spec import ActionRejectedError, Change
+from mia.connectors.base.live import EntityNotFoundError, LiveEntity
 from mia.lake import LakeWriter, PullMeta
 from mia.mcp.budget import MIN_BUDGET, Page
 from mia.mcp.reader import PORTFOLIO, Caller, ReadError, ReadService, generation_path
@@ -160,6 +167,20 @@ def publish(engine: Engine, folder: Path) -> int:
     return n
 
 
+class FixturePause:
+    """The isolation site's write spec: ``set_status`` (paused | active) on a campaign of the fake API."""
+
+    source = SOURCE
+    action_type = "set_status"
+
+    def plan(self, kind: str, params: Mapping[str, Any], live: LiveEntity) -> Change:
+        wanted = {"paused": "PAUSED", "active": "ACTIVE"}.get(str(params.get("status")))
+        if wanted is None:
+            raise ActionRejectedError("status must be paused or active")
+        back = "paused" if live.fields.get("status") == "PAUSED" else "active"
+        return Change(("status",), {"status": wanted}, "set_status", {"status": back})
+
+
 def _close(worker: QueryWorkerSupervisor, engine: Engine, folder: Path) -> None:
     worker.stop()
     engine.dispose()
@@ -177,6 +198,17 @@ class ScopedService:
             folder / "lake", folder / "tmp" / "query", generation_path(lambda: self._engine, folder)
         )
         self.reader = ReadService(lambda: self._engine, lambda: self._worker)
+        self._campaigns = {
+            b.selector_value
+            for b in ProjectStore(self._engine).snapshot().bindings
+            if b.selector_type == "campaign"
+        }
+        self.proposals = ProposalService(
+            lambda: self._engine,
+            self._live_read,
+            self.reader.campaign_assignment,
+            specs={(SOURCE, "set_status"): FixturePause()},
+        )
         self._finalizer = weakref.finalize(self, _close, self._worker, self._engine, folder)
 
     def close(self) -> None:
@@ -231,9 +263,25 @@ class ScopedService:
             raise LookupError("no such entity in this project")
         return found[0]
 
+    async def _live_read(self, connection_id: str, source: str, entity: str) -> LiveEntity:
+        kind, _, campaign = entity.partition("/")
+        if (
+            connection_id != CONNECTION
+            or source != SOURCE
+            or kind != "campaign"
+            or campaign not in self._campaigns
+        ):
+            raise EntityNotFoundError("not a campaign of the shared account")
+        return LiveEntity(entity, {"campaign_id": campaign, "status": "ACTIVE"}, datetime.now(UTC))
+
     def propose(self, token: str, project: str, campaign: str) -> str:
-        self.entity(token, project, campaign)
-        raise ReadError("write proposals are not available in this version")
+        caller = self._caller(token)
+        proposer = Proposer(caller.token_id, caller.projects)
+        action = ActionInput(SOURCE, f"campaign/{campaign}", "set_status", {"status": "paused"})
+        result = anyio.run(
+            lambda: self.proposals.propose(proposer, project, [action], "isolation fixture pause")
+        )
+        return str(result["proposal_id"])
 
     def portfolio(self, token: str, relation: str) -> Result:
         caller = self._caller(token)

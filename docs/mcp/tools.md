@@ -1,6 +1,6 @@
 # MCP tools
 
-> Last updated: 2026-10-31 — P8.03 · Source: blueprint §11.5 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P9.01 · Source: blueprint §11.5 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 All data tools (except `catalog_*`) take a mandatory `project` field; its value is a project ID or (if permitted) `"portfolio"`. All tools have an `inputSchema` and an `outputSchema`. Structured content (`structuredContent`) and the text form of the same JSON are returned together. Annotations reflect actual behavior. ChatGPT treats a tool without `readOnlyHint` as a write; this hint is mandatory on read tools. Every result carries `provenance` first and `untrusted` second: the columns or fields that hold source or repo text (S-08, [untrusted data](server.md#untrusted-data)).
 
@@ -43,8 +43,21 @@ All data tools (except `catalog_*`) take a mandatory `project` field; its value 
 - **`catalog_describe` samples:** three rows of the project through the compiler, so `hash` columns come back hashed and `hide` columns are left out ([exposure policy](sandbox.md), S-10). A table outside the token's table access is not listed by `catalog_list` and refused by `catalog_describe`.
 - **`entity_history`:** reads `hist.ad_entity_changes` in the project scope; while the warehouse has no such table it returns an empty page with a warning.
 - **Warnings (J-09):** `mia_overview` and `project_overview` warn for a connection that is not `active`; for `auth_error` the warning says the source rejected the credential, so its streams are stopped and their data ends at the last successful pull until the credential is renewed. "last job failed" is warned only while a stream's most recent finished job (by `finished_at`, then job ID; not enqueue order) failed (a later finishing successful job clears it). Both tools report only the current failure state: `failed_jobs` counts the failed jobs of streams whose most recent finished job failed (since their last `done` job), and `sync_status` shows a stream's `last_error` text (untrusted data) only while it is failing (`null` once a later job is `done`); its job counts (`jobs`, full history), gaps and overdue `next_due` stay.
-- **Pending proposals** are reported as 0 until proposals exist (P9).
+- **Pending proposals** (`mia_overview`, `project_overview`) count the actions in `pending_approval` whose proposal has not expired (P9.01).
 - Acceptance: `backend/tests/unit/test_mcp_read_tools.py` (demo data in a published generation, real socket, issued tokens).
+
+## Proposal tools as built (P9.01)
+
+`mia.mcp.action_tools` registers the five tools in `mia.app.create_app` over `mia.actions.proposals.ProposalService` ([approval engine](../writes/approval-engine.md#as-built-p901)). No tool approves or executes (U-02); the module imports neither `ApprovalService` nor the executor (`writes:guard`).
+
+- **Contract:** `actions_capabilities`, `actions_list`, `actions_get`: `read` scope, read-only annotations. `actions_propose`: `propose` scope; `readOnlyHint: false`, `destructiveHint: false` (nothing changes without a panel approval), `idempotentHint: false`, `openWorldHint: true` (it reads the live entity from the platform). `actions_cancel`: `propose` scope; not read-only, not destructive, idempotent, closed world. Every tool takes one `project`; only `actions_list` accepts `portfolio` (a token for all projects).
+- **`actions_propose`:** `actions` (1 to 20: `source`, `entity` as `<kind>/<id>`, `action_type`, `params`, optional `connection_id` when the project has several connections of the platform), `rationale` (plain text, up to 4,000 characters), `evidence` (up to 5 `{sql, label}`: each runs like `sql_query` in the project scope with the token's permissions, so it needs the `read` scope; the first 20 rows, cells cut at 200 characters, are kept with the query's provenance; at most 12,000 bytes in all) and `idempotency_key` (the same token, project and key return the earlier proposal with `replayed: true`). All or nothing: one refused action refuses the plan as a tool error naming each action's reason, and nothing is recorded. Result: the proposal (`proposal_id`, `expires_at`, `statuses`, `panel_url` = `<server.public_url>/actions/<proposal_id>` or the path alone), each action's `diff`, `before`, `params`, `inverse`, `warnings`, `live_read_at`, `payload_digest`, the `rationale`, `evidence`, `validation: valid` and `guardrails` (empty until P9.02).
+- **`actions_cancel`:** `proposal_id`, optional `action_ids`; moves the pending ones to `cancelled` (`cancelled` lists them; a repeated call cancels nothing).
+- **`actions_list`:** newest first, `statuses` filter (any action in one of them), `limit` 1-100 (default 20); per proposal the action summaries and `panel_url`; `pending_approval` counts the scope's waiting actions.
+- **`actions_get`:** one proposal of the project with every action and the audit log (`events`: `from_status` → `to_status`, `actor` `token:<id>` / `panel:<session>` / `system`, `detail`). A proposal of another project is unknown. Over the default token budget the evidence rows, then the oldest events are left out (`notes` says so).
+- **`actions_capabilities`:** per platform the project's connections, the fixed constraints and each catalog action type with entity kinds, `supported` (a write spec exists in this version) and `enabled` (false until the master switch and per-action enablement of P9.02); the guardrail defaults; `master_switch: off`.
+- **Result:** `provenance` first, `untrusted` second (`evidence[].rows`, `actions[].before`, `actions[].diff[].before`, `actions[].warnings`); the text form is the JSON with every non-ASCII and control character escaped.
+- Acceptance: `backend/tests/unit/test_action_proposals.py`; `mcp:conformance` checks the annotations, schemas and refusals.
 
 ## source_query_ga4 as built (P5.02)
 

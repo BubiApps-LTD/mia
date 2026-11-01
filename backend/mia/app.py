@@ -14,6 +14,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Final
 
+import anyio.to_thread
 from fastapi import FastAPI
 from fastapi.exceptions import RequestValidationError
 from mcp.server.auth.provider import TokenVerifier
@@ -21,6 +22,10 @@ from sqlalchemy import Engine
 from starlette.routing import Route
 
 from mia import __version__
+from mia.actions.proposals import ProposalService
+from mia.connectors.base.live import LiveEntity
+from mia.connectors.registry import connector_by_id
+from mia.mcp.action_tools import ActionToolService
 from mia.mcp.audit import AuditLog
 from mia.mcp.ga4_tool import Ga4QueryService, refresh_warehouse
 from mia.mcp.reader import ReadService, generation_path
@@ -171,8 +176,30 @@ def create_app(
                     await asyncio.wait_for(stop.wait(), SCHEDULER_POLL.total_seconds())
 
     repo_reader = RepoReader(repo_sync, deny=deny_extra)
+
+    # P9.01: write proposals read the entity's live state through its connection's connector (the
+    # credential stays in the vault, U-08) and check the campaign's project in the published link.
+    async def live_read(connection_id: str, source: str, entity: str) -> LiveEntity:
+        values = await anyio.to_thread.run_sync(credential, connection_id)
+        connector = type(connector_by_id(source))(values)  # type: ignore[call-arg]
+        result: LiveEntity = await connector.live_get(entity)  # type: ignore[attr-defined]
+        return result
+
+    def panel_base() -> str | None:
+        engine = app_state.get("engine")
+        return public_url(engine) if engine is not None else None
+
+    proposals = ProposalService(
+        lambda: app_state.get("engine"), live_read, reader.campaign_assignment, panel_base=panel_base
+    )
     mcp_server = build_server(
-        verifier, reader, audit, ga4, SyncRequestService(repo_sync), RepoToolService(repo_reader)
+        verifier,
+        reader,
+        audit,
+        ga4,
+        SyncRequestService(repo_sync),
+        RepoToolService(repo_reader),
+        ActionToolService(proposals, reader),
     )
     mcp_app = mount_app(mcp_server)
 

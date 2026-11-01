@@ -1,6 +1,6 @@
 # Write actions and approval engine
 
-> Last updated: 2026-10-30 — P0.01 · Source: blueprint §12.1, §12.4 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P9.01 · Source: blueprint §12.1, §12.4 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Flow
 
@@ -41,3 +41,14 @@ Panel: the user reviews → approval or rejection per action
 - **Staleness protection:** After approval, if the fields the action touches or the status differ from those at proposal time, the action is not executed. Unrelated fields changed by platform automation do not count as staleness.
 - **Recovery tests:** Crash scenarios before dispatch, and after remote application but before local acknowledgement, are proven in the `writes:recovery` test; the same action cannot be applied twice.
 - **Audit:** Every proposal and outcome is kept as an immutable record. It cannot be deleted; it is only archived according to the retention period.
+
+## As built (P9.01)
+
+- **Code:** `backend/mia/actions/`: `catalog.py` (v1 action types × platform × entity kinds, fixed platform constraints, guardrail defaults for display), `state_machine.py`, `spec.py` (`WriteSpec`: per platform and action type, a pure `plan(kind, params, live) -> Change` with touched fields, expected values, inverse and warnings, or `ActionRejectedError`; `WRITE_SPECS` is filled by P9.06-P9.09, so until then every platform answers "not supported by this version yet"), `store.py` (`state.sqlite` revision `0014`, [storage](../data/storage.md#state-database-statesqlite)) and `proposals.py` (`ProposalService`). MCP side: [proposal tools](../mcp/tools.md#proposal-tools-as-built-p901).
+- **Propose (all or nothing):** catalog check (action type, platform, entity kind `<kind>/<id>`; campaign creation, creatives, strategy changes and audiences are never in the catalog) → a write spec exists → the connection is one of the project's active connections of that platform (bound to it or owned by it; `connection_id` picks one of several) → **binding (U-09):** a campaign is checked before any API call; a sub-entity's campaign comes from its live read and is checked before the read is used; the state campaign binding of that connection decides, else the published `link.campaign_app` must assign the campaign to the project (status `assigned`); a refusal says only "not assigned to this project or does not exist" → no action of the entity is `dispatching`/`unknown` (checked again in the write transaction) → `live_get` through the connector with the connection's vault credential → `spec.plan` → evidence queries through the query sandbox. Then the proposal, every action in `pending_approval` and one `action_events` row each are written in one transaction.
+- **Recorded per action:** `params`, `before_state` (the touched live fields plus `status`, nothing else), `after_state`, the diff, `inverse` (`{action_type, params}`; undo is a new proposal), platform `warnings`, `live_read_at` and `payload_digest` (SHA-256 of the canonical JSON of project, connection, source, entity, action type, params, before and after; the P9.03 approval is bound to it).
+- **State machine:** `pending_approval → approved | rejected | expired | cancelled`; `approved → dispatching | stale | failed | manual_required`; `dispatching → applied | failed | partially_applied | unknown | manual_required`; `unknown → reconciled_applied | reconciled_failed | reconciled_partially_applied`; `manual_required → applied | failed | cancelled | expired`; every other status is final. `cancelled` is the agent's `actions_cancel` of a pending action. `ProposalStore.transition` checks the move, applies it only from the status it read and appends the event in the same transaction.
+- **Expiry:** pending actions become `expired` (actor `system`) once 24 hours have passed since the proposal; every proposal call expires the due ones first, and pending counts ignore expired proposals.
+- **Immutable records:** SQLite triggers refuse deleting a proposal or an action, changing an action's payload columns and changing or deleting an audit event.
+- **Not yet:** guardrails, master switch and enablement (P9.02), approval and execution (P9.03), the panel review page at `/actions/<proposal_id>` (P9.04), the platform write specs (P9.06-P9.09).
+- Acceptance: `backend/tests/unit/test_action_proposals.py` (fake platform, real `state.sqlite`; the isolation site's real service through the tool layer with sandboxed evidence).
