@@ -78,7 +78,11 @@ class Scheduler:
         clock: Clock = utc_now,
         held: Held | None = None,
         planners: Sequence[Planner] = (),
+        only_handled: bool = False,
     ) -> None:
+        """``only_handled`` dispatches and recovers only the kinds in ``handlers`` (the app's scheduler, which
+        runs the repo syncs, P8.02): other queued jobs wait for the process that handles them instead of
+        failing with "no handler"."""
         if JobKind.GAP_SCAN in handlers:
             raise ValueError("the gap scan is built in")
         self.queue = queue
@@ -97,6 +101,7 @@ class Scheduler:
         self._held = held
         self._holding: set[str] = set()  # plan sources held at the last tick
         self._planners = list(planners)
+        self._kinds: frozenset[JobKind] | None = frozenset(self._handlers) if only_handled else None
 
     # --- planning --------------------------------------------------------------------------------------
 
@@ -174,7 +179,7 @@ class Scheduler:
     def dispatch(self) -> int:
         """Start every ready job the concurrency limit and the source buckets allow."""
         if not self._recovered:
-            self.queue.recover()
+            self.queue.recover(self._kinds)
             self._recovered = True
         now = self._clock()
         started = 0
@@ -182,7 +187,7 @@ class Scheduler:
         held: dict[str, bool] = {}  # asked once per dispatch
         while len(self._tasks) < self._max_concurrency:
             progressed = False
-            batch = self.queue.ready(now, exclude_sources=closed)
+            batch = self.queue.ready(now, exclude_sources=closed, kinds=self._kinds)
             for job in batch:
                 if len(self._tasks) >= self._max_concurrency:
                     break

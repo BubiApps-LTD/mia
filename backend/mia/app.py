@@ -3,11 +3,16 @@
 """FastAPI application factory: the panel API under ``/api`` (P2.01), the MCP endpoint at ``/mcp`` (P3.01,
 ADR-0027) and the built panel SPA for every other GET (P2.01, ADR-0005)."""
 
+import asyncio
+import contextlib
 import json
+import logging
 import threading
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import datetime, timedelta
 from pathlib import Path
+from typing import Final
 
 from fastapi import FastAPI
 from fastapi.exceptions import RequestValidationError
@@ -32,8 +37,9 @@ from mia.panel_api.security import LoginRateLimiter, PanelAuth
 from mia.panel_api.setup import DemoLoader
 from mia.panel_api.spa import mount_spa
 from mia.panel_api.spa import panel_dir as configured_panel_dir
-from mia.repos import RepoSync
+from mia.repos import REPO_BUCKET, RepoSync
 from mia.repos.read import RepoReader
+from mia.scheduler import JobKind, JobQueue, Scheduler
 from mia.state import data_dir as configured_data_dir
 from mia.state import open_state, state_path
 from mia.state.connections import credential_record_id
@@ -44,7 +50,15 @@ from mia.supervisor import QueryWorkerSupervisor
 from mia.vault import MASTER_KEY_PATH_ENV, REDACTOR, Vault, install_log_redaction, load_master_key
 from mia.vault import master_key_path as configured_master_key_path
 
-__all__ = ["MASTER_KEY_PATH_ENV", "create_app"]
+__all__ = ["MASTER_KEY_PATH_ENV", "RUN_SCHEDULER", "create_app"]
+
+log = logging.getLogger(__name__)
+
+RUN_SCHEDULER = True
+"""Whether ``create_app()`` runs the in-process scheduler by default; the test suite switches it off so no
+test reaches github.com, and a test of the wiring passes ``scheduler=True``."""
+SCHEDULER_POLL: Final = timedelta(seconds=30)
+SCHEDULER_STOP_WAIT: Final = 30.0  # seconds a stopping app waits for running jobs (T-02: the rest re-run)
 
 
 def create_app(
@@ -54,6 +68,7 @@ def create_app(
     token_verifier: TokenVerifier | None = None,
     panel_dir: Path | None = None,
     trusted_proxies: str | None = None,
+    scheduler: bool | None = None,
 ) -> FastAPI:
     """Build the MIA ASGI application; ``data_dir`` defaults to ``$MIA_DATA_DIR`` or ``/data``.
 
@@ -61,7 +76,8 @@ def create_app(
     ``state.sqlite`` (P3.02) and admits nothing before the state is open. ``panel_dir`` is the built SPA
     (default ``$MIA_PANEL_DIR``); without one only the API, ``/healthz`` and ``/mcp`` are served.
     ``trusted_proxies`` (default ``$MIA_TRUSTED_PROXIES``, empty) lists the reverse proxies whose forwarded
-    client address and scheme are honoured (P2.15); a malformed entry stops startup.
+    client address and scheme are honoured (P2.15); a malformed entry stops startup. ``scheduler`` (default
+    ``RUN_SCHEDULER``) runs the in-process scheduler (ADR-0004) with the hourly repo syncs (P8.02).
     """
     install_log_redaction()  # S-01: every log record of the process is scrubbed of known secrets
     proxies = (
@@ -135,6 +151,25 @@ def create_app(
         engine = app_state.get("engine")
         return read_deny(engine) if engine is not None else []
 
+    run_scheduler = RUN_SCHEDULER if scheduler is None else scheduler
+
+    def plan_repo_syncs(queue: JobQueue, now: datetime) -> int:
+        # A failing tick (state busy, unreadable clone folder) is logged; the next tick plans again.
+        try:
+            return repo_sync.plan(queue, now)
+        except Exception:
+            log.exception("planning the repo syncs failed")
+            return 0
+
+    async def run_scheduler_loop(running: Scheduler, stop: asyncio.Event) -> None:
+        while not stop.is_set():
+            try:
+                await running.run(stop, poll=SCHEDULER_POLL)
+            except Exception:
+                log.exception("the scheduler stopped on an error; restarting")
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(stop.wait(), SCHEDULER_POLL.total_seconds())
+
     repo_reader = RepoReader(repo_sync, deny=deny_extra)
     mcp_server = build_server(
         verifier, reader, audit, ga4, SyncRequestService(repo_sync), RepoToolService(repo_reader)
@@ -160,6 +195,19 @@ def create_app(
         app.state.demo_loader = demo_loader
         # P2.09: the Settings page shows the newest records of this process (already redacted, S-01).
         log_buffer.install()
+        stop = asyncio.Event()
+        loop_task: asyncio.Task[None] | None = None
+        if run_scheduler:
+            # ADR-0004: the scheduler runs in this process. It runs only the kinds it has a handler for: the
+            # repo syncs (P8.02: first clone, hourly fetch, removal of clones no project binds any more).
+            repo_scheduler = Scheduler(
+                JobQueue(app.state.state_engine),
+                {JobKind.REPO_SYNC: repo_sync.handle},
+                planners=[plan_repo_syncs],
+                default_bucket=REPO_BUCKET,
+                only_handled=True,
+            )
+            loop_task = asyncio.create_task(run_scheduler_loop(repo_scheduler, stop))
         try:
             # Host/Origin validation admits the configured public URL next to the loopback hosts.
             apply_public_url(mcp_server, public_url(app.state.state_engine))
@@ -167,6 +215,11 @@ def create_app(
             async with mcp_server.session_manager.run():
                 yield
         finally:
+            stop.set()
+            if loop_task is not None:
+                # Jobs still running after the wait go back to the queue on the next start (T-02).
+                with contextlib.suppress(TimeoutError, asyncio.CancelledError):
+                    await asyncio.wait_for(loop_task, SCHEDULER_STOP_WAIT)
             log_buffer.uninstall()
             demo_loader.join()  # a demo load started by the wizard finishes before the state closes
             app_state.pop("engine", None)

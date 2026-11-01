@@ -284,6 +284,47 @@ def test_an_unbound_repository_loses_its_clone_and_record(site: Site) -> None:
     assert RepoSyncStore(site.engine).get(MONO) is None
 
 
+def test_the_app_runs_the_repo_sync_planner_and_handler(data_dir: Path) -> None:
+    """P8 review r1: the running app plans and handles ``repo_sync`` jobs on its own, prunes unbound clones
+    and leaves the queued jobs of kinds it does not handle alone. No token is saved, so the first sync stops
+    before git runs (no network in the test)."""
+    import time
+
+    from fastapi.testclient import TestClient
+
+    from mia.app import create_app
+
+    engine = open_state(state_path(data_dir))
+    store = ProjectStore(engine, clock=lambda: T0)
+    store.create_project("Notes", project_id=NOTES_PRJ)
+    store.add_connection(CONN, source="github", level="account", display_name="Acme")
+    store.bind_repo(NOTES_PRJ, CONN, NOTES, default_branch="main", role="app")
+    RepoSyncStore(engine).record_success(
+        MONO, connection_id=CONN, branch="main", head_commit="0" * 40, commits=1, now=T0
+    )
+    stale = data_dir / "repos" / "acme" / "mono"
+    (stale / ".git").mkdir(parents=True)
+    other = JobQueue(engine).enqueue(JobKind.PULL, "conn-x", "stream", priority=Priority.PULL, now=T0)
+    engine.dispose()
+
+    with TestClient(create_app(scheduler=True)) as client:
+        queue = JobQueue(client.app.state.state_engine)  # type: ignore[attr-defined]
+        deadline = time.monotonic() + 20
+        failed: list[Any] = []
+        while time.monotonic() < deadline and not failed:
+            failed = queue.jobs(kind=JobKind.REPO_SYNC, status=JobStatus.FAILED)
+            time.sleep(0.05)
+        assert [(j.source_id, j.stream) for j in failed] == [(CONN, stream_of(NOTES))]
+        assert queue.next_due(CONN, stream_of(NOTES)) is not None  # the hourly clock runs
+        record = RepoSyncStore(client.app.state.state_engine).get(NOTES)  # type: ignore[attr-defined]
+        assert record is not None
+        assert "no token" in (record.error or "")
+        assert RepoSyncStore(client.app.state.state_engine).get(MONO) is None  # type: ignore[attr-defined]
+        assert not stale.exists()
+        [pull] = queue.jobs(kind=JobKind.PULL)
+        assert (pull.job_id, pull.status) == (other, JobStatus.QUEUED)
+
+
 # --- sync_request -----------------------------------------------------------------------------------------
 
 

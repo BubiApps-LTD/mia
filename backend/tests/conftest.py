@@ -33,6 +33,13 @@ def data_dir(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.Monke
     return path
 
 
+@pytest.fixture(autouse=True)
+def no_app_scheduler(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``create_app()`` runs no scheduler in tests (a bound repository would be fetched from github.com);
+    the wiring test passes ``scheduler=True``."""
+    monkeypatch.setattr("mia.app.RUN_SCHEDULER", False)
+
+
 _UVICORN_LOGGERS = ("uvicorn", "uvicorn.error", "uvicorn.access", "uvicorn.asgi")
 
 
