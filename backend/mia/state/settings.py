@@ -13,6 +13,8 @@
   the panel's Settings page (P2.09), read by the backup job (P10.05).
 - ``updates.check`` (bool, default ``false``): the opt-in update check (P2.09); off by default, and with it
   off MIA makes no request for it (U-05).
+- ``updates.latest``, ``system.version``, ``system.last_upgrade``, ``warehouse.models``: written by MIA
+  itself (P10.06 upgrade path), never by the panel.
 - ``oauth.dcr`` (bool, default ``false``): OAuth Dynamic Client Registration (RFC 7591, P10.02) at
   ``/oauth/register``; off by default (CIMD and pre-registration are the registration paths, ADR-0018).
 - ``repos.read_deny`` (list of glob patterns, default empty): the owner's additions to the repo read deny list
@@ -95,6 +97,15 @@ def set_backup_keep(engine: Engine, keep: int) -> None:
 
 
 UPDATE_CHECK_KEY: Final = "updates.check"
+UPDATE_LATEST_KEY: Final = "updates.latest"
+"""The last answer of the update check (P10.06): ``{"version", "url", "newer", "checked_at"}`` or
+``{"error", "checked_at"}``."""
+VERSION_KEY: Final = "system.version"
+"""The MIA version that last finished a startup on this data folder (P10.06 upgrade path)."""
+LAST_UPGRADE_KEY: Final = "system.last_upgrade"
+"""The last version change at startup: from, to, revisions, the pre-upgrade backup (P10.06)."""
+MODELS_DIGEST_KEY: Final = "warehouse.models"
+"""SHA-256 of the warehouse models that built the newest published generation (P10.06)."""
 
 
 def update_check_enabled(engine: Engine) -> bool:

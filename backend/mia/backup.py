@@ -38,7 +38,6 @@ the lake and published (``mia rebuild-warehouse``), and the erasure suppression 
 the current and the backup's list before ``reapply_suppression`` erases the suppressed people again.
 """
 
-import hashlib
 import json
 import os
 import re
@@ -60,6 +59,8 @@ from mia.lake.suppression import ERASURE_DIR, SUPPRESSION_FILE, add_suppression
 from mia.lake.writer import FILE_MODE, FOLDER_MODE, fsync_dir, sha256_file
 from mia.state.db import STATE_FILE
 from mia.state.generations import PUBLISHED_DIR, generation_file
+from mia.upgrade import LAKE_FORMAT_FILE, LAKE_FORMAT_VERSION, lake_format
+from mia.warehouse.graph import models_digest
 
 BACKUPS_DIR: Final = "backups"
 FORMAT: Final = "mia-backup"
@@ -142,6 +143,9 @@ def _records(lake: Path) -> list[Path]:
         root = lake / name
         if root.is_dir():
             found += [p for p in root.rglob("*.json") if p.is_file() and not p.name.startswith(".")]
+    fmt = lake / LAKE_FORMAT_FILE  # P10.06: the lake's lake_format_version travels with its records
+    if fmt.is_file():
+        found.append(fmt)
     return sorted(found)
 
 
@@ -161,18 +165,6 @@ def _merged_index(*lakes: Path) -> LakeIndex:
         tuple(sorted(seen_retentions.values(), key=lambda r: (r.at, r.retention_id))),
         tuple(sorted(seen_erasures.values(), key=lambda e: (e.at, e.erasure_id))),
     )
-
-
-def models_digest() -> str:
-    """SHA-256 over the warehouse model files: which model version built the generation."""
-    from mia.warehouse.graph import models_dir
-
-    digest = hashlib.sha256()
-    root = models_dir()
-    for path in sorted(p for p in root.rglob("*.sql") if p.is_file()):
-        digest.update(path.relative_to(root).as_posix().encode() + b"\x00")
-        digest.update(path.read_bytes())
-    return digest.hexdigest()
 
 
 def _state_facts(path: Path) -> tuple[int | None, str | None, tuple[str, ...]]:
@@ -323,6 +315,7 @@ def create_backup(
             "mia_version": __version__,
             "state_revision": revision,
             "models": models_digest(),
+            "lake_format_version": lake_format(lake) or 1,
             "generation": generation,
             "master_key_ids": list(keys),
             "files": files,
@@ -417,6 +410,12 @@ def _extract(archive: Path, staging: Path) -> dict[str, Any]:
     manifest: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
     if manifest.get("format") != FORMAT or manifest.get("format_version") != FORMAT_VERSION:
         raise BackupError(f"{archive.name}: unsupported backup format {manifest.get('format_version')!r}")
+    lake_version = manifest.get("lake_format_version", 1)
+    if not isinstance(lake_version, int) or lake_version > LAKE_FORMAT_VERSION:
+        raise BackupError(
+            f"{archive.name}: its lake has lake_format_version {lake_version!r}, newer than this version's "
+            f"{LAKE_FORMAT_VERSION}; restore it with a MIA version at least as new as the one that wrote it"
+        )
     return manifest
 
 

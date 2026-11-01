@@ -37,11 +37,14 @@ from mia.state import SqliteRecordStore
 from mia.state.generations import GenerationStore
 from mia.state.migrations import current_revision
 from mia.state.settings import (
+    LAST_UPGRADE_KEY,
     MAX_BACKUP_KEEP,
+    UPDATE_LATEST_KEY,
     SettingError,
     backup_keep,
     compaction_enabled,
     deep_mode_retention_months,
+    get_setting,
     public_url,
     set_backup_keep,
     set_compaction_enabled,
@@ -50,6 +53,7 @@ from mia.state.settings import (
     set_update_check_enabled,
     update_check_enabled,
 )
+from mia.upgrade import LAKE_FORMAT_VERSION, lake_format
 from mia.vault.master import LoadedMasterKey, MasterKeySource
 
 __all__ = ["router"]
@@ -127,6 +131,14 @@ class SecuritySettings(_Body):
 
 class UpdateCheckSettings(_Body):
     enabled: bool
+    latest_version: str | None = None
+    """The newest release the last check saw (P10.06); ``None`` before the first answer."""
+    newer: bool | None = None
+    """Whether that release is newer than this version."""
+    release_url: str | None = None
+    checked_at: str | None = None
+    error: str | None = None
+    """Why the last check got no answer."""
 
 
 class AboutInfo(_Body):
@@ -137,6 +149,9 @@ class AboutInfo(_Body):
     state_revision: str | None
     generation: int | None
     published_at: str | None
+    lake_format_version: int
+    last_upgrade: str | None = None
+    """The last version change at startup (P10.06): ``<from> -> <to>`` and the pre-upgrade backup's name."""
 
 
 class SettingsState(_Body):
@@ -253,6 +268,33 @@ def _public_url_settings(engine: Engine) -> PublicUrlSettings:
     return PublicUrlSettings(public_url=configured, mcp_endpoint=endpoint_url(configured))
 
 
+def _update_check(engine: Engine) -> UpdateCheckSettings:
+    latest = get_setting(engine, UPDATE_LATEST_KEY)
+    info = latest if isinstance(latest, dict) else {}
+
+    def text(key: str) -> str | None:
+        value = info.get(key)
+        return value if isinstance(value, str) and value else None
+
+    newer = info.get("newer")
+    return UpdateCheckSettings(
+        enabled=update_check_enabled(engine),
+        latest_version=text("version"),
+        newer=newer if isinstance(newer, bool) else None,
+        release_url=text("url"),
+        checked_at=text("checked_at"),
+        error=text("error"),
+    )
+
+
+def _last_upgrade(engine: Engine) -> str | None:
+    last = get_setting(engine, LAST_UPGRADE_KEY)
+    if not isinstance(last, dict):
+        return None
+    text = f"{last.get('from') or 'unknown'} -> {last.get('to')} at {last.get('at')}"
+    return f"{text}, pre-upgrade backup {last['backup']}" if last.get("backup") else text
+
+
 def _state(request: Request) -> SettingsState:
     engine = _engine(request)
     folder = _data_dir(request)
@@ -277,7 +319,7 @@ def _state(request: Request) -> SettingsState:
         security=SecuritySettings(
             totp_enabled=auth.totp_enabled(), master_key=_master_key(engine, loaded, folder)
         ),
-        update_check=UpdateCheckSettings(enabled=update_check_enabled(engine)),
+        update_check=_update_check(engine),
         about=AboutInfo(
             name="MIA",
             version=__version__,
@@ -286,6 +328,8 @@ def _state(request: Request) -> SettingsState:
             state_revision=current_revision(engine),
             generation=None if generation is None else generation.n,
             published_at=None if generation is None else _iso(generation.published_at),
+            lake_format_version=lake_format(folder / "lake") or LAKE_FORMAT_VERSION,
+            last_upgrade=_last_upgrade(engine),
         ),
     )
 
@@ -349,7 +393,7 @@ async def put_update_check(body: UpdateCheckUpdate, request: Request) -> UpdateC
     """Turn the opt-in update check on or off (off by default)."""
     engine = _engine(request)
     set_update_check_enabled(engine, body.enabled)
-    return UpdateCheckSettings(enabled=update_check_enabled(engine))
+    return _update_check(engine)
 
 
 @router.get("/logs", operation_id="getLogs")

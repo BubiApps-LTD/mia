@@ -1,6 +1,6 @@
 # Panel
 
-> Last updated: 2026-10-31 — P9.10 · Source: blueprint §14.1, §14.2, §14.3 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P10.06 · Source: blueprint §14.1, §14.2, §14.3 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Principles
 
@@ -164,11 +164,11 @@ P2.09; code in `backend/mia/panel_api/settings.py`, `logs.py` and `panel/src/set
 
 | Endpoint | Behaviour |
 |---|---|
-| `GET /api/settings` | The public URL and the MCP endpoint it gives, backups (count kept, the `<data dir>/backups` folder and its files, newest first), retention, security (TOTP on/off, the master key's id, source, path and rotation state with the rotate command), the update check and "about" (version, license, data folder, state schema revision, published generation) |
+| `GET /api/settings` | The public URL and the MCP endpoint it gives, backups (count kept, the `<data dir>/backups` folder and its files, newest first), retention, security (TOTP on/off, the master key's id, source, path and rotation state with the rotate command), the update check with its last answer (newest version, newer or not, release page, checked at, or the error; P10.06) and "about" (version, license, data folder, state schema revision, published generation, lake format, last upgrade) |
 | `PUT /api/settings/public-url` | `https://host[:port]` only (S-09; http, user info, path, query and fragment are a 422), or `null` to clear; stored as `server.public_url` and the MCP Host/Origin allowlist follows at once (`apply_public_url`) |
 | `PUT /api/settings/backups` | `keep` 1-90 (default 7): `backup.keep`, read by the daily backup of P10.05 ([backup](../operations/backup-restore.md)) |
 | `PUT /api/settings/retention` | `deep_mode_months` 1-120 (default 25) and `compaction` (default on): `retention.deep_mode_months`, `lake.compaction` ([storage](../data/storage.md)) |
-| `PUT /api/settings/update-check` | `enabled` (default off): `updates.check`. With it off MIA makes no request for it (U-05); the check itself ships with the upgrade path (P10.06) |
+| `PUT /api/settings/update-check` | `enabled` (default off): `updates.check`. With it off MIA makes no request for it (U-05); when on, the service asks api.github.com once a day ([upgrade](../operations/upgrade-diagnostics.md)) |
 | `GET /api/settings/logs` | `level` (default `INFO`) and `limit` (1-1,000, default 200): the newest records of the process, newest first |
 | `GET`/`PUT /api/github/read-deny` | The repo read deny list (P8.03, S-04): `built_in` (fixed) and `extra`, the owner's patterns (at most 100, 200 characters each; a name glob, or a path glob with `/`; no `..`, control character or backslash): `repos.read_deny`. The Settings page's "Repo read deny list" section edits `extra` one pattern per line; code in `backend/mia/panel_api/github.py` |
 

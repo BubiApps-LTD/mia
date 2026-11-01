@@ -61,6 +61,7 @@ from mia.state.records import SqliteRecordStore
 from mia.state.settings import public_url, read_deny
 from mia.state.setup import mark_master_key_generated
 from mia.supervisor import QueryWorkerSupervisor
+from mia.upgrade import check_for_update, models_changed, prepare_startup
 from mia.vault import MASTER_KEY_PATH_ENV, REDACTOR, Vault, install_log_redaction, load_master_key
 from mia.vault import master_key_path as configured_master_key_path
 
@@ -75,6 +76,9 @@ SCHEDULER_POLL: Final = timedelta(seconds=30)
 RECONCILE_EVERY: Final = timedelta(minutes=5)
 BACKUP_CHECK_EVERY: Final = timedelta(hours=1)
 """How often the scheduler checks whether the daily local backup is due (P10.05)."""
+UPDATE_CHECK_EVERY: Final = timedelta(hours=24)
+"""How often the opt-in update check asks for the newest release while it is on (P10.06, U-05); the
+service looks every ``BACKUP_CHECK_EVERY`` whether the last answer is that old."""
 """How often actions of unknown outcome are reconciled with a live read (P9.03); also once on startup."""
 APPROVAL_KEY_RECORD: Final = "writes.approval_key"
 SCHEDULER_STOP_WAIT: Final = 30.0  # seconds a stopping app waits for running jobs (T-02: the rest re-run)
@@ -270,6 +274,25 @@ def create_app(
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(stop.wait(), BACKUP_CHECK_EVERY.total_seconds())
 
+    async def update_check_loop(engine: Engine, stop: asyncio.Event) -> None:
+        # P10.06: off by default; with updates.check off no request is made (U-05). One request a day.
+        while not stop.is_set():
+            try:
+                await check_for_update(engine, every=UPDATE_CHECK_EVERY)
+            except Exception:
+                log.exception("the update check failed; it is tried again within the hour")
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(stop.wait(), BACKUP_CHECK_EVERY.total_seconds())
+
+    async def model_rebuild(engine: Engine) -> None:
+        # P10.06: the models changed with the upgrade; the old generation keeps serving until the rebuilt
+        # one is published (the pointer switch is atomic, ADR-0022).
+        try:
+            n = await anyio.to_thread.run_sync(refresh_warehouse, folder, engine)
+            log.info("the warehouse was rebuilt with this version's models: generation %s", n)
+        except Exception:
+            log.exception("the background rebuild after the upgrade failed; the old generation keeps serving")
+
     async def reconcile_loop(stop: asyncio.Event) -> None:
         # S-05: on startup and then periodically, actions whose outcome is unknown are settled by a live
         # read; nothing is sent again.
@@ -295,6 +318,9 @@ def create_app(
         # S-01: load the master key on startup; the key file is generated on first start. A missing,
         # unreadable or malformed key stops startup instead of running without a vault.
         app.state.master_key = load_master_key(key_path)
+        # P10.06: version check, pre-upgrade backup, lake format and migrations before the state opens; a
+        # failed migration puts state.sqlite back and stops startup with the rollback instructions.
+        app.state.upgrade = await anyio.to_thread.run_sync(prepare_startup, folder)
         # T-05: state.sqlite is created or upgraded to the head revision before serving; a database
         # written by a newer version stops startup (no downgrade).
         app.state.state_engine = open_state(state_path(data_dir))
@@ -314,6 +340,8 @@ def create_app(
         stop = asyncio.Event()
         loop_task: asyncio.Task[None] | None = None
         backup_task: asyncio.Task[None] | None = None
+        update_task: asyncio.Task[None] | None = None
+        rebuild_task: asyncio.Task[None] | None = None
         if run_scheduler:
             # ADR-0004: the scheduler runs in this process. It runs only the kinds it has a handler for: the
             # repo syncs (P8.02: first clone, hourly fetch, removal of clones no project binds any more).
@@ -326,6 +354,9 @@ def create_app(
             )
             loop_task = asyncio.create_task(run_scheduler_loop(repo_scheduler, stop))
             backup_task = asyncio.create_task(backup_loop(stop))
+            update_task = asyncio.create_task(update_check_loop(app.state.state_engine, stop))
+            if models_changed(app.state.state_engine):
+                rebuild_task = asyncio.create_task(model_rebuild(app.state.state_engine))
         reconcile_task = asyncio.create_task(reconcile_loop(stop))
         try:
             # Host/Origin validation admits the configured public URL next to the loopback hosts.
@@ -341,9 +372,10 @@ def create_app(
                 # Jobs still running after the wait go back to the queue on the next start (T-02).
                 with contextlib.suppress(TimeoutError, asyncio.CancelledError):
                     await asyncio.wait_for(loop_task, SCHEDULER_STOP_WAIT)
-            if backup_task is not None:
-                with contextlib.suppress(TimeoutError, asyncio.CancelledError):
-                    await asyncio.wait_for(backup_task, SCHEDULER_STOP_WAIT)
+            for task in (backup_task, update_task, rebuild_task):
+                if task is not None:
+                    with contextlib.suppress(TimeoutError, asyncio.CancelledError):
+                        await asyncio.wait_for(task, SCHEDULER_STOP_WAIT)
             log_buffer.uninstall()
             demo_loader.join()  # a demo load started by the wizard finishes before the state closes
             app_state.pop("engine", None)

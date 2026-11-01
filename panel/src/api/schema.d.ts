@@ -1547,6 +1547,10 @@ export interface components {
             data_dir: string;
             /** Generation */
             generation: number | null;
+            /** Lake Format Version */
+            lake_format_version: number;
+            /** Last Upgrade */
+            last_upgrade?: string | null;
             /** License */
             license: string;
             /** Name */
@@ -3093,8 +3097,18 @@ export interface components {
         };
         /** UpdateCheckSettings */
         UpdateCheckSettings: {
+            /** Checked At */
+            checked_at?: string | null;
             /** Enabled */
             enabled: boolean;
+            /** Error */
+            error?: string | null;
+            /** Latest Version */
+            latest_version?: string | null;
+            /** Newer */
+            newer?: boolean | null;
+            /** Release Url */
+            release_url?: string | null;
         };
         /** UpdateCheckUpdate */
         UpdateCheckUpdate: {

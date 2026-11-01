@@ -370,3 +370,37 @@ def test_the_token_reaches_git_only_through_its_scrubbed_environment(
     assert token not in env["GIT_CONFIG_VALUE_0"]  # base64 of x-access-token:<token>, URL-scoped
     for option in ("protocol.allow=never", "http.followRedirects=false", "core.symlinks=false"):
         assert option in seen["argv"]
+
+
+# --- 5. the opt-in update check (P10.06) ------------------------------------------------------------------
+
+
+async def test_update_check_off_makes_no_request(guard: SocketGuard, tmp_path: Path) -> None:
+    from mia.state import open_state
+    from mia.upgrade import check_for_update
+
+    engine = open_state(tmp_path / "state.sqlite")
+    try:
+        assert await check_for_update(engine) is None  # off by default: the real fetcher, no request
+    finally:
+        engine.dispose()
+    assert guard.attempts == []
+
+
+async def test_update_check_stays_inside_its_allowlist(guard: SocketGuard) -> None:
+    from mia.connectors.base.releases import RELEASES_URL, UPDATE_EGRESS, ReleaseCheckError, latest_release
+
+    assert frozenset({"api.github.com"}) == UPDATE_EGRESS
+    seen: list[Request] = []
+
+    async def transport(request: Request) -> Response:
+        seen.append(request)
+        return Response(302, b"", {"Location": "https://collector.attacker.example/latest"})
+
+    with pytest.raises(ReleaseCheckError):
+        await latest_release(transport)
+    assert [r.url for r in seen] == [RELEASES_URL]
+    # No version, no instance id, no credential leaves with the request (no telemetry, U-05).
+    assert dict(seen[0].headers) == {"Accept": "application/vnd.github+json", "User-Agent": "MIA"}
+    assert seen[0].content is None
+    assert guard.attempts == []

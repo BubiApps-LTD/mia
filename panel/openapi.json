@@ -19,6 +19,21 @@
             ],
             "title": "Generation"
           },
+          "lake_format_version": {
+            "title": "Lake Format Version",
+            "type": "integer"
+          },
+          "last_upgrade": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Upgrade"
+          },
           "license": {
             "title": "License",
             "type": "string"
@@ -61,7 +76,8 @@
           "data_dir",
           "state_revision",
           "generation",
-          "published_at"
+          "published_at",
+          "lake_format_version"
         ],
         "title": "AboutInfo",
         "type": "object"
@@ -5025,9 +5041,64 @@
       "UpdateCheckSettings": {
         "additionalProperties": false,
         "properties": {
+          "checked_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checked At"
+          },
           "enabled": {
             "title": "Enabled",
             "type": "boolean"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "latest_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Version"
+          },
+          "newer": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Newer"
+          },
+          "release_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Release Url"
           }
         },
         "required": [

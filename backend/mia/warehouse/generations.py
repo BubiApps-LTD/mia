@@ -28,6 +28,8 @@ import duckdb
 
 from mia.lake.barrier import publishing
 from mia.state.generations import PUBLISHED_DIR, Generation, GenerationStore, generation_file
+from mia.state.settings import MODELS_DIGEST_KEY, set_setting
+from mia.warehouse.graph import models_digest
 
 KEEP: Final = 2
 
@@ -171,4 +173,7 @@ def publish_warehouse(warehouse: Path, data_dir: Path, store: GenerationStore) -
         generation = GenerationPublisher(conn, data_dir, store).publish()
     if generation is None:  # pragma: no cover - a fresh publisher never coalesces
         raise RuntimeError("the publish was coalesced into another publish")
+    # P10.06: the model version this generation was built with; a startup after an upgrade that changed
+    # the models rebuilds in the background (mia.upgrade.models_changed).
+    set_setting(store.engine, MODELS_DIGEST_KEY, models_digest())
     return generation

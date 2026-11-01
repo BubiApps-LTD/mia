@@ -4,7 +4,8 @@
 
 ``init_data_dir`` is idempotent: it creates the missing folders of the layout in
 docs/architecture/overview.md (mode ``0700``), loads the master key or generates it on first start (S-01)
-and creates or upgrades ``state.sqlite`` to the head revision (T-05). Existing files are never touched.
+and creates or upgrades ``state.sqlite`` to the head revision (T-05) through the upgrade path
+(``mia.upgrade``: version check, pre-upgrade backup, migrations, P10.06). Existing files are never touched.
 """
 
 from dataclasses import dataclass
@@ -38,6 +39,10 @@ def init_data_dir(folder: Path, key_path: Path) -> InitResult:
             path.mkdir(mode=FOLDER_MODE)
             created.append(name)
     master = load_master_key(key_path)
+    # P10.06: the version check, the pre-upgrade backup and the migrations run here as at service startup.
+    from mia.upgrade import prepare_startup
+
+    prepare_startup(folder)
     engine = open_state(state_path(folder))
     try:
         if master.generated:

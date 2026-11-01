@@ -57,6 +57,10 @@ class GenerationStore:
         self._engine = engine
         self._clock = clock or (lambda: datetime.now(UTC))
 
+    @property
+    def engine(self) -> Engine:
+        return self._engine
+
     def next_number(self) -> int:
         """One above the highest generation ever recorded (numbers are never reused)."""
         with self._engine.connect() as conn:

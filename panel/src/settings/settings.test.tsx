@@ -52,6 +52,8 @@ class FakeSettings {
       state_revision: "0012",
       generation: 4,
       published_at: "2026-10-31T09:00:00Z",
+      lake_format_version: 1,
+      last_upgrade: null,
     },
   };
   sessions: SessionInfo[] = [
@@ -294,6 +296,28 @@ describe("settings page", () => {
       path: "/api/settings/update-check",
       body: { enabled: true },
     });
+  });
+
+  it("shows the last answer of the update check and the last upgrade", async () => {
+    const server = new FakeSettings();
+    server.state.update_check = {
+      enabled: true,
+      latest_version: "1.5.0",
+      newer: true,
+      release_url: "https://github.com/BubiApps-LTD/mia/releases/tag/v1.5.0",
+      checked_at: "2026-10-31T10:00:00Z",
+      error: null,
+    };
+    server.state.about.last_upgrade = "1.4.2 -> 1.5.0 at 2026-10-31T09:00:00Z";
+    renderPanel(server);
+    const updates = await section("Update check");
+    expect(within(updates).getByText(/MIA 1\.5\.0 is available/)).toBeInTheDocument();
+    expect(within(updates).getByRole("link", { name: "Release notes" })).toHaveAttribute(
+      "href",
+      "https://github.com/BubiApps-LTD/mia/releases/tag/v1.5.0",
+    );
+    const about = await section("About");
+    expect(within(about).getByText("1.4.2 -> 1.5.0 at 2026-10-31T09:00:00Z")).toBeInTheDocument();
   });
 
   it("changes the password, enrolls TOTP, signs out another session and shows key rotation", async () => {

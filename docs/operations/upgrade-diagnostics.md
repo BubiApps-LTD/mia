@@ -1,6 +1,6 @@
 # Upgrade and diagnostics
 
-> Last updated: 2026-10-30 — P1.14 · Source: blueprint §16.3, §16.4 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P10.06 · Source: blueprint §16.3, §16.4 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Upgrade
 
@@ -8,6 +8,16 @@
 - If a migration fails, the pre-upgrade backup is restored and instructions for returning to the previous image version are logged.
 - Built so far (P1.03): `state.sqlite` is upgraded to the head revision on startup before serving; each revision is one transaction, so a failure leaves the previous revision intact; a database from a newer image is refused. The pre-upgrade backup and restore arrive with P10.05 ([storage](../data/storage.md#state-database-statesqlite)).
 - **Version policy:** SemVer. The raw lake format is versioned (`lake_format_version`); a converter is provided for major versions.
+- **Built (P10.06, `backend/mia/upgrade.py`):** `prepare_startup` runs at service startup (before `state.sqlite` opens) and in `mia init`:
+  1. **Lake format:** `lake/_format.json` holds `lake_format_version` (now 1; a lake without the file is format 1 and gets it). A newer format stops startup; an older one is converted step by step by the converters of `CONVERTERS` after the pre-upgrade backup. Backups carry the file and record the format; `mia restore` refuses a backup whose lake format is newer than the running version's.
+  2. **Version check:** the version that last finished a startup (`system.version` in `state.sqlite`), the schema revision and the lake format against this image. A fresh folder, or one at the head revision with no recorded version, is no upgrade.
+  3. **Pre-upgrade backup:** when the revision is behind, the recorded version differs or the lake format is older, a local backup (`state.sqlite`, the published generation, the lake records; [backup](backup-restore.md)) goes to `<data dir>/backups` first. Migrations never change the lake (U-04).
+  4. **Migrations** to the head revision. On a failure `state.sqlite` is put back from the pre-upgrade backup, startup stops, and the error (also logged) names the image to return to (`ghcr.io/bubiapps-ltd/mia:<previous version>`) and the backup for `mia restore`.
+  5. `system.version` and `system.last_upgrade` (from, to, revisions, backup name) are recorded; the panel's About shows the last upgrade and the lake format.
+- **Background model rebuild:** every publish records the SHA-256 of the warehouse models that built it (`warehouse.models`). When a started service finds another digest, it rebuilds from the lake in the background (`refresh_warehouse`); the old generation serves until the new one's pointer switch.
+- **Rollback:** stop the container, set the image back to the previous version and start it on the same data folder. If the new version migrated `state.sqlite`, the previous image refuses the newer revision: run `mia restore <the pre-upgrade backup>` with the previous image first (the lake is never changed by an upgrade, so the local backup is enough).
+- **Update check (opt-in, U-05):** off by default (`updates.check`). When on, the service asks once a day (checked hourly) for the newest release: one `GET https://api.github.com/repos/BubiApps-LTD/mia/releases/latest` through the allowlisted base client (`mia.connectors.base.releases`, allowlist `api.github.com`, every redirect hop checked, SSRF policy, body cap), with no version, instance id or credential in the request. The answer (`updates.latest`: newest version, newer or not, release page, or the error) shows on the panel's Settings page. MIA never updates itself.
+- Tests: `tests/scenarios/test_scn_backup_restore_upgrade.py` (J-10), `tests/unit/test_upgrade.py`, `tests/gates/test_egress.py` (update check section).
 
 ## Diagnostics
 

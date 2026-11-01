@@ -24,10 +24,14 @@ from mia.panel_api.security import CSRF_HEADER, SESSION_COOKIE, csrf_token
 from mia.state import SqliteRecordStore
 from mia.state.migrations import head_revision
 from mia.state.settings import (
+    LAST_UPGRADE_KEY,
+    UPDATE_LATEST_KEY,
     backup_keep,
     compaction_enabled,
     deep_mode_retention_months,
     public_url,
+    set_setting,
+    set_update_check_enabled,
     update_check_enabled,
 )
 from mia.vault.envelope import KeyFence
@@ -78,7 +82,7 @@ def test_defaults(client: TestClient, data_dir: Path, master_key_file: Path) -> 
         "files": [],
     }
     assert body["retention"] == {"deep_mode_months": 25, "max_deep_mode_months": 120, "compaction": True}
-    assert body["update_check"] == {"enabled": False}  # off by default (U-05)
+    assert body["update_check"] == _no_answer(False)  # off by default (U-05)
     assert body["security"]["totp_enabled"] is False
     key = body["security"]["master_key"]
     assert key["source"] == "file"
@@ -94,6 +98,8 @@ def test_defaults(client: TestClient, data_dir: Path, master_key_file: Path) -> 
         "state_revision": head_revision(),
         "generation": None,
         "published_at": None,
+        "lake_format_version": 1,
+        "last_upgrade": None,
     }
 
 
@@ -163,12 +169,52 @@ def test_retention_and_compaction(client: TestClient) -> None:
     assert deep_mode_retention_months(_engine(client)) == 13
 
 
+def _no_answer(enabled: bool) -> dict[str, object]:
+    return {
+        "enabled": enabled,
+        "latest_version": None,
+        "newer": None,
+        "release_url": None,
+        "checked_at": None,
+        "error": None,
+    }
+
+
 def test_update_check_is_opt_in(client: TestClient) -> None:
-    assert _put(client, "update-check", {"enabled": True}).json() == {"enabled": True}
+    assert _put(client, "update-check", {"enabled": True}).json() == _no_answer(True)
     assert update_check_enabled(_engine(client)) is True
-    assert client.get("/api/settings").json()["update_check"] == {"enabled": True}
-    assert _put(client, "update-check", {"enabled": False}).json() == {"enabled": False}
+    assert client.get("/api/settings").json()["update_check"] == _no_answer(True)
+    assert _put(client, "update-check", {"enabled": False}).json() == _no_answer(False)
     assert update_check_enabled(_engine(client)) is False
+
+
+def test_the_last_update_answer_and_upgrade_are_shown(client: TestClient) -> None:
+    engine = _engine(client)
+    set_update_check_enabled(engine, True)
+    answer = {
+        "checked_at": "2026-10-31T12:00:00Z",
+        "version": "1.1.0",
+        "url": "https://github.com/x",
+        "newer": True,
+    }
+    set_setting(engine, UPDATE_LATEST_KEY, answer)
+    set_setting(
+        engine,
+        LAST_UPGRADE_KEY,
+        {"from": "1.0.0", "to": "1.1.0", "at": "2026-10-31T09:00:00Z", "backup": "mia-backup-x.tar"},
+    )
+    body = client.get("/api/settings").json()
+    assert body["update_check"] == {
+        "enabled": True,
+        "latest_version": "1.1.0",
+        "newer": True,
+        "release_url": "https://github.com/x",
+        "checked_at": "2026-10-31T12:00:00Z",
+        "error": None,
+    }
+    assert body["about"]["last_upgrade"] == (
+        "1.0.0 -> 1.1.0 at 2026-10-31T09:00:00Z, pre-upgrade backup mia-backup-x.tar"
+    )
 
 
 def test_totp_state_follows_the_auth_routes(client: TestClient) -> None:
