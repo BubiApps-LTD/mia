@@ -284,6 +284,33 @@ def test_an_unbound_repository_loses_its_clone_and_record(site: Site) -> None:
     assert RepoSyncStore(site.engine).get(MONO) is None
 
 
+def test_planning_never_waits_for_a_running_sync_of_an_unbound_repository(site: Site) -> None:
+    """P8 review r2: the planner runs on the app's event loop. A repository unbound while its clone or fetch
+    holds the repo lock is skipped by this tick's prune instead of blocking the loop until git finishes; the
+    next tick removes it."""
+    import threading
+
+    sync = site.sync()
+    sync.sync(MONO)
+    ProjectStore(site.engine).unbind_repo(OTHER_PRJ, MONO)
+    clone = site.data / "repos" / "acme" / "mono"
+    queue = JobQueue(site.engine)
+    lock = sync._lock(MONO)  # held the way sync() holds it during git clone or fetch
+    lock.acquire()
+    try:
+        planner = threading.Thread(target=sync.plan, args=(queue, T0), daemon=True)
+        planner.start()
+        planner.join(timeout=5)
+        assert not planner.is_alive(), "plan() blocked on the lock of a running sync"
+        assert (clone / ".git").is_dir()
+        assert RepoSyncStore(site.engine).get(MONO) is not None
+    finally:
+        lock.release()
+    sync.plan(queue, T0 + timedelta(minutes=1))
+    assert not clone.exists()
+    assert RepoSyncStore(site.engine).get(MONO) is None
+
+
 def test_the_app_runs_the_repo_sync_planner_and_handler(data_dir: Path) -> None:
     """P8 review r1: the running app plans and handles ``repo_sync`` jobs on its own, prunes unbound clones
     and leaves the queued jobs of kinds it does not handle alone. No token is saved, so the first sync stops

@@ -246,19 +246,28 @@ class RepoSync:
             raise StopJob(str(exc)) from exc
 
     def prune(self, bound: set[str]) -> list[str]:
-        """Remove the clones and records of repositories no project binds any more."""
+        """Remove the clones and records of repositories no project binds any more.
+
+        The planner runs on the app's event loop, so a repository whose sync holds its lock (a git clone or
+        fetch can take minutes) is skipped instead of waited for; the next tick removes it.
+        """
         store = RepoSyncStore(self.engine())
         removed = []
         for record in store.all():
             if record.repo in bound:
                 continue
-            with self._lock(record.repo):
+            lock = self._lock(record.repo)
+            if not lock.acquire(blocking=False):
+                continue
+            try:
                 path = self.clone_path(record.repo)
                 if path.exists():
                     shutil.rmtree(path)
                 if path.parent.is_dir() and not any(path.parent.iterdir()):
                     path.parent.rmdir()
                 store.forget(record.repo)
+            finally:
+                lock.release()
             removed.append(record.repo)
         return removed
 
