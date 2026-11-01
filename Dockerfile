@@ -36,6 +36,10 @@ RUN cd /app/.venv/lib/python3.13/site-packages/pyarrow \
 pq.write_table(pa.table({'a': [1]}), '/tmp/check.parquet', compression='zstd')" \
  && rm /tmp/check.parquet
 
+# --- git (P8.02) -----------------------------------------------------------------------------------------
+FROM python:3.13-slim AS git
+RUN apt-get update && apt-get install -y --no-install-recommends git && rm -rf /var/lib/apt/lists/*
+
 # --- runtime -------------------------------------------------------------------------------------------
 FROM python:3.13-slim AS runtime
 LABEL org.opencontainers.image.title="MIA" \
@@ -46,6 +50,18 @@ ENV PATH=/app/.venv/bin:$PATH \
     PYTHONUNBUFFERED=1 \
     MIA_DATA_DIR=/data \
     MIA_PANEL_DIR=/app/panel
+# git (P8.02): repo sync clones bound repositories into /data/repos over https (ADR-0019, S-11). Only the
+# git binary and its https helper are copied from the git stage; their C libraries come from apt below. The
+# Debian package would also pull perl and the manual (about 100 MB), which MIA's git commands never use.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates libcurl3t64-gnutls libexpat1 libpcre2-8-0 \
+      zlib1g \
+ && rm -rf /var/lib/apt/lists/*
+COPY --from=git /usr/bin/git /usr/bin/git
+COPY --from=git /usr/lib/git-core/git-remote-http /usr/lib/git-core/git-remote-http
+RUN ln -s /usr/bin/git /usr/lib/git-core/git \
+ && ln -s git-remote-http /usr/lib/git-core/git-remote-https \
+ && git --version
 RUN groupadd --system --gid 10001 mia \
  && useradd --system --uid 10001 --gid 10001 --home-dir /data --no-create-home --shell /usr/sbin/nologin mia \
  && mkdir -p /data && chown 10001:10001 /data && chmod 0700 /data

@@ -202,6 +202,14 @@ class JobQueue:
         with self._engine.connect() as conn:
             return [_job(r) for r in conn.execute(query)]
 
+    def active(self, kind: JobKind, source_id: str, stream: str) -> Job | None:
+        """The queued or running job of ``kind`` for the stream without a window, if there is one."""
+        key = dedupe_key(kind, source_id, stream, None, None)
+        query = select(jobs).where(jobs.c.dedupe_key == key, jobs.c.status.in_(_ACTIVE))
+        with self._engine.connect() as conn:
+            row = conn.execute(query).first()
+        return None if row is None else _job(row)
+
     def error_of(self, job_id: int) -> str | None:
         with self._engine.connect() as conn:
             value = conn.execute(select(jobs.c.error).where(jobs.c.job_id == job_id)).scalar_one_or_none()

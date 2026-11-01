@@ -20,6 +20,7 @@ from mia.mcp.audit import AuditLog
 from mia.mcp.ga4_tool import Ga4QueryService, refresh_warehouse
 from mia.mcp.reader import ReadService, generation_path
 from mia.mcp.server import MCP_PATH, apply_public_url, build_server, mount_app
+from mia.mcp.sync_tool import SyncRequestService
 from mia.mcp.tokens import StateTokenVerifier
 from mia.panel_api import router as panel_router
 from mia.panel_api import validation_error
@@ -30,6 +31,7 @@ from mia.panel_api.security import LoginRateLimiter, PanelAuth
 from mia.panel_api.setup import DemoLoader
 from mia.panel_api.spa import mount_spa
 from mia.panel_api.spa import panel_dir as configured_panel_dir
+from mia.repos import RepoSync
 from mia.state import data_dir as configured_data_dir
 from mia.state import open_state, state_path
 from mia.state.connections import credential_record_id
@@ -98,7 +100,8 @@ def create_app(
         return AuditLog(engine) if engine is not None else None
 
     def credential(connection_id: str) -> dict[str, str]:
-        # P5.02: the GA4 connection's credential, for source_query_ga4 only; never returned (U-08, S-01).
+        # A connection's credential for source_query_ga4 (P5.02) and repo sync (P8.02); never returned
+        # (U-08, S-01).
         engine, loaded = app_state.get("engine"), getattr(app_ref.get("app"), "state", None)
         key = getattr(loaded, "master_key", None)
         if engine is None or key is None:
@@ -121,7 +124,10 @@ def create_app(
         credential,
         lambda engine: refresh_warehouse(folder, engine),
     )
-    mcp_server = build_server(verifier, reader, audit, ga4)
+    # P8.02: repo sync into <data>/repos; sync_request runs one repository's sync now. The token comes from
+    # the GitHub connection's vault record (U-08) and reaches git only through its scrubbed environment.
+    repo_sync = RepoSync(lambda: app_state.get("engine"), folder / "repos", credential)
+    mcp_server = build_server(verifier, reader, audit, ga4, SyncRequestService(repo_sync))
     mcp_app = mount_app(mcp_server)
 
     @asynccontextmanager
@@ -169,6 +175,7 @@ def create_app(
     app.state.query_worker = worker
     # P2.08: the Data page reads through the MCP read service: the same compiler and sandbox (S-02, U-09).
     app.state.read_service = reader
+    app.state.repo_sync = repo_sync
     # P2.09: the Settings page (backups folder, about, logs).
     app.state.data_dir = folder
     app.state.log_buffer = log_buffer

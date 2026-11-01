@@ -46,6 +46,7 @@ class JobKind(StrEnum):
     GAP_FILL = "gap_fill"
     GAP_SCAN = "gap_scan"
     LAKE_MAINTENANCE = "lake_maintenance"  # daily compaction and retention (P1.15)
+    REPO_SYNC = "repo_sync"  # hourly git fetch of a bound repository; source = its GitHub connection (P8.02)
 
 
 class JobStatus(StrEnum):

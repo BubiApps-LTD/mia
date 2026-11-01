@@ -193,6 +193,28 @@ project_repos = Table(
     Index("ix_project_repos_connection_id", "connection_id"),
 )
 
+# --- repo sync (revision 0013, P8.02) ------------------------------------------------------------------
+# One row per local shallow clone under <data>/repos/<owner>/<name> (keyed by the canonical owner/name, so
+# projects that bind the same repository share one clone): its history depth for repo_log and the outcome
+# of the last sync. Error text comes from git and is untrusted (S-08).
+
+repo_syncs = Table(
+    "repo_syncs",
+    metadata,
+    Column("repo", Text, primary_key=True),  # owner/name as GitHub reports it
+    Column("log_depth", Integer, nullable=False, server_default=text("500")),  # commits kept for repo_log
+    Column("status", Text, nullable=False, server_default=text("'never'")),  # never / ok / failed
+    Column("connection_id", Text),  # the GitHub connection whose token the last sync used
+    Column("branch", Text),  # the default branch checked out
+    Column("head_commit", Text),  # the commit checked out by the last successful sync
+    Column("commits", Integer),  # commits of history the clone holds after the last successful sync
+    Column("synced_at", Text),  # ISO 8601 UTC of the last successful sync
+    Column("attempted_at", Text),  # ISO 8601 UTC of the last attempt
+    Column("error", Text),  # the last failure (git output, redacted); NULL after a success
+    CheckConstraint("status IN ('never', 'ok', 'failed')", name="ck_repo_syncs_status"),
+    CheckConstraint("log_depth BETWEEN 1 AND 10000", name="ck_repo_syncs_log_depth"),
+)
+
 # --- connection streams (revision 0010, P2.05) ----------------------------------------------------------
 # What the owner changed on the Connections page for one stream of one connection: switched off, or pulled
 # less often than the connector declares. No row = the declaration applies (on, declared schedule).

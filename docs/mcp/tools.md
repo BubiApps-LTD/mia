@@ -1,6 +1,6 @@
 # MCP tools
 
-> Last updated: 2026-10-31 — P5.02 · Source: blueprint §11.5 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P8.02 · Source: blueprint §11.5 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 All data tools (except `catalog_*`) take a mandatory `project` field; its value is a project ID or (if permitted) `"portfolio"`. All tools have an `inputSchema` and an `outputSchema`. Structured content (`structuredContent`) and the text form of the same JSON are returned together. Annotations reflect actual behavior. ChatGPT treats a tool without `readOnlyHint` as a write; this hint is mandatory on read tools. Every result carries `provenance` first and `untrusted` second: the columns or fields that hold source or repo text (S-08, [untrusted data](server.md#untrusted-data)).
 
@@ -25,7 +25,7 @@ All data tools (except `catalog_*`) take a mandatory `project` field; its value 
 | `repo_log` | read | readOnly | Commit history (path-filtered). Example: "when did the paywall change" |
 | `actions_capabilities` | read | readOnly | Platform × action type: whether it is enabled, guardrails, platform constraints (Meta 4 budget changes per hour, App campaign strategy lock…) |
 | `actions_list` / `actions_get` | read | readOnly | Proposals and their statuses, execution results, audit log |
-| `sync_request` | propose | idempotent | Priority re-pull for a stream or window (internal to MIA; does not write to the ad account) |
+| `sync_request` | propose | idempotent | Priority re-pull for a stream or window (internal to MIA; does not write to the ad account). Built for repositories in P8.02 ([below](#sync_request-as-built-p802)) |
 | `actions_propose` | propose | destructive: false (no effect without approval), openWorld | Records one or more write actions as a proposal. Returns: `proposal_id`, validation result, before/after diff, guardrail checks, panel link |
 | `actions_cancel` | propose | idempotent | Cancels a pending proposal |
 
@@ -55,3 +55,10 @@ All data tools (except `catalog_*`) take a mandatory `project` field; its value 
 - **Result:** the answer is written as one lake pull, the warehouse is rebuilt and published, and the page is read back from `core.ga4_report_rows` through the query worker and compiler: provenance first, the token budget (8k default, 20k max) and a `query_id` for `sql_page` (U-03). `report` names the `report_def_id`, range, pull, saved/scheduled state and the GA4 quota tokens the tool spent on the property today and this hour.
 - **Quota protection:** see [GA4](../connectors/ga4.md#source_query_ga4-p502); a refusal is a tool error naming the wait, and no request is sent.
 - Acceptance: `backend/tests/unit/test_ga4_source_query.py`; `mcp:conformance` checks the annotations and the refusal without a bound property.
+
+## sync_request as built (P8.02)
+
+- **Contract:** `backend/mia/mcp/sync_tool.py`; annotations `readOnlyHint: false` (it changes MIA's own copy), `destructiveHint: false`, `idempotentHint: true`, `openWorldHint: true` (it reaches GitHub). Needs the `propose` scope and one `project` the token may use; `portfolio` is refused (U-09).
+- **Input:** `project`, `repo` (a repository bound to the project, `owner/name`, case-insensitive) and optional `log_depth` (commits kept for `repo_log`, 1..10,000; default 500). A repository bound only to another project is refused as not bound.
+- **Effect:** the repository is fetched from GitHub now as a manual-priority `repo_sync` job (an hourly job already queued for it is taken over); the job is recorded like the scheduler's, so `sync_status` shows it, and the hourly clock restarts. See [GitHub](../integrations/github.md#implementation).
+- **Result:** `provenance` first, `untrusted` (`repo.error`), `repo`: `status`, `branch`, `head_commit`, `commits`, `log_depth`, `synced_at`, `attempted_at`, `error` (git output, redacted and escaped onto one line). Stream and window re-pulls are not built yet.

@@ -21,6 +21,8 @@
   are ordered by name, like ``tools/list``.
 - ``source_query_ga4`` (P5.02, ``mia.mcp.ga4_tool``) is registered when a ``Ga4QueryService`` is given;
   ``mia.app.create_app`` always gives one.
+- ``sync_request`` (P8.02, ``mia.mcp.sync_tool``) is registered when a ``SyncRequestService`` is given;
+  ``mia.app.create_app`` always gives one.
 - Host/Origin validation (DNS rebinding) is always on: loopback hosts plus the configured public URL
   (``server.public_url``, https only, S-09).
 - Audit (P3.12, ``mia.mcp.audit``): every ``tools/call``, refused or failed calls included, is written to
@@ -60,6 +62,7 @@ from mia.mcp.ga4_tool import Ga4QueryService, register_ga4_tool
 from mia.mcp.read_tools import register_read_tools
 from mia.mcp.reader import ReadService
 from mia.mcp.resources import register_prompts, register_resources
+from mia.mcp.sync_tool import SyncRequestService, register_sync_tool
 
 MCP_PATH = "/mcp"
 SERVER_NAME = "mia"
@@ -181,6 +184,7 @@ def build_server(
     reader: ReadService | None = None,
     audit: AuditSource | None = None,
     ga4: Ga4QueryService | None = None,
+    sync: SyncRequestService | None = None,
 ) -> MiaMCPServer:
     """The MIA MCP server with its instructions and the bearer hook on (no verifier = no token admitted).
 
@@ -203,6 +207,8 @@ def build_server(
         register_resources(server, reader)
     if ga4 is not None:
         register_ga4_tool(server, ga4)
+    if sync is not None:
+        register_sync_tool(server, sync)
     return server
 
 

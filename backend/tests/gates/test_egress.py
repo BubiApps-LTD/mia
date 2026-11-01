@@ -12,6 +12,12 @@
    network transport refuses an allowlisted host that resolves to a private address. The host matcher is
    proven against a naive suffix matcher.
 
+4. Git (P8.02, ``mia.repos.git``): the only remote is ``https://github.com/<owner>/<name>.git``; every
+   other remote (protocol, host, port, user info, path, repository name) is refused before git starts or a
+   name is looked up, github.com resolving to a private address is refused, and an accepted remote pins git
+   to the checked addresses. git itself refuses a non-https transport under MIA's config, and the token
+   reaches git only through its scrubbed environment (never argv, never proxy variables).
+
 Each check is proven to turn red on a planted violation.
 """
 
@@ -29,6 +35,7 @@ from fastapi.testclient import TestClient
 import mia
 from mia.app import create_app
 from mia.connectors.base import EgressRefused, HttpxTransport, Request, Response, host_allowed, make_client
+from mia.repos.git import GitError, GitRemoteRejectedError, GitRunner, github_remote
 from tests.gates._imports import banned_imports, plant
 
 MIA_ROOT = Path(mia.__file__).resolve().parent
@@ -61,6 +68,9 @@ NETWORK_PATHS: dict[str, str] = {
     # P3.13: the stdio bridge talks only to MIA's own MCP endpoint (http on loopback or https, no proxy, no
     # redirect); it is a client-side command, never started by the server.
     "mia.mcp.bridge": "mia mcp-stdio: relays stdio to the configured MIA MCP endpoint only (S-09)",
+    # P8.02: git subprocesses for repo sync: https://github.com/<owner>/<name>.git only, SSRF-checked and
+    # pinned to the checked addresses, no other protocol, no redirect, scrubbed environment.
+    "mia.repos.git": "git clone/fetch of bound repositories from github.com (S-11)",
 }
 
 
@@ -257,3 +267,104 @@ def test_host_matcher_corpus(matcher: Callable[[str, frozenset[str]], bool]) -> 
     else:
         assert leaks == []
         assert allowed
+
+
+# --- 4. git (P8.02) ---------------------------------------------------------------------------------------
+
+PUBLIC_GITHUB = "140.82.121.4"  # a public address (documentation of GitHub's ranges); never connected to
+HOSTILE_REMOTES = [
+    "http://github.com/acme/app.git",
+    "ssh://git@github.com/acme/app.git",
+    "git://github.com/acme/app.git",
+    "file:///etc/acme/app.git",
+    "ext::sh -c touch% /tmp/pwned",
+    "https://github.com.attacker.example/acme/app.git",
+    "https://gist.github.com/acme/app.git",
+    "https://api.github.com/acme/app.git",
+    "https://github.com:8443/acme/app.git",
+    "https://user:pw@github.com/acme/app.git",
+    "https://x-access-token@github.com/acme/app.git",
+    "https://github.com/acme/app",
+    "https://github.com/acme/app.git?x=1",
+    "https://github.com/acme/../../etc.git",
+    "https://github.com/acme/app/extra.git",
+    "https://140.82.121.4/acme/app.git",
+    "https://localhost/acme/app.git",
+]
+
+
+@pytest.mark.parametrize("url", HOSTILE_REMOTES)
+def test_git_remote_outside_the_policy_is_refused_before_git_runs(
+    guard: SocketGuard, tmp_path: Path, url: str
+) -> None:
+    looked_up: list[str] = []
+
+    def resolve(host: str) -> list[str]:
+        looked_up.append(host)
+        return [PUBLIC_GITHUB]
+
+    runner = GitRunner(tmp_path, git=str(tmp_path / "no-git"), resolve=resolve)
+    with pytest.raises(GitRemoteRejectedError):
+        runner.run(["ls-remote", url], cwd=tmp_path, remote=url)
+    assert looked_up == []
+    assert guard.attempts == []
+
+
+@pytest.mark.parametrize("repo", ["acme", "acme/..", "acme/app.git", "../acme/app", "acme/app/x", "-x/app"])
+def test_only_a_valid_repository_name_becomes_a_remote(repo: str) -> None:
+    with pytest.raises(GitRemoteRejectedError):
+        github_remote(repo)
+
+
+@pytest.mark.parametrize("address", ["127.0.0.1", "10.0.0.5", "169.254.169.254", "::1", "::ffff:10.0.0.1"])
+def test_github_resolving_to_a_private_address_is_refused(tmp_path: Path, address: str) -> None:
+    runner = GitRunner(tmp_path, git=str(tmp_path / "no-git"), resolve=lambda host: [PUBLIC_GITHUB, address])
+    url = github_remote("acme/app")
+    with pytest.raises(GitRemoteRejectedError, match="blocked address"):
+        runner.run(["ls-remote", url], cwd=tmp_path, remote=url)
+
+
+def test_an_accepted_remote_pins_git_to_the_checked_addresses(tmp_path: Path) -> None:
+    runner = GitRunner(tmp_path, resolve=lambda host: [PUBLIC_GITHUB, "2606:50c0:8000::153"])
+    assert runner.remote_options(github_remote("acme/app")) == [
+        "-c",
+        f"http.curloptResolve=github.com:443:{PUBLIC_GITHUB},[2606:50c0:8000::153]",
+    ]
+
+
+def test_git_itself_refuses_a_non_https_transport(guard: SocketGuard, tmp_path: Path) -> None:
+    bare = tmp_path / "local.git"
+    bare.mkdir()
+    GitRunner(tmp_path / "home", protocols=("file",)).run(["init", "-q", "--bare"], cwd=bare)
+    with pytest.raises(GitError, match="transport 'file' not allowed"):
+        GitRunner(tmp_path / "home").run(["ls-remote", bare.as_uri()], cwd=tmp_path)  # no remote check
+    assert guard.attempts == []
+
+
+def test_the_token_reaches_git_only_through_its_scrubbed_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    token = "github_pat_11EGRESS000000000000000_egressegressegressegress"  # noqa: S105 - synthetic
+    for name in ("HTTPS_PROXY", "https_proxy", "ALL_PROXY", "GIT_SSH_COMMAND", "GIT_CONFIG_PARAMETERS"):
+        monkeypatch.setenv(name, "http://proxy.attacker.example:3128")
+    seen: dict[str, Any] = {}
+
+    def fake_run(argv: list[str], **kwargs: Any) -> Any:
+        seen["argv"], seen["env"] = argv, kwargs["env"]
+        return type("Done", (), {"returncode": 0, "stdout": "", "stderr": ""})()
+
+    monkeypatch.setattr("mia.repos.git.subprocess.run", fake_run)
+    runner = GitRunner(tmp_path, resolve=lambda host: [PUBLIC_GITHUB])
+    url = github_remote("acme/app")
+    runner.run(["ls-remote", url], cwd=tmp_path, remote=url, token=token)
+    assert not [a for a in seen["argv"] if token in a or "Authorization" in a]
+    env = seen["env"]
+    assert not [k for k in env if "proxy" in k.lower() or k in ("GIT_SSH_COMMAND", "GIT_CONFIG_PARAMETERS")]
+    assert env["GIT_CONFIG_NOSYSTEM"] == "1"
+    assert env["GIT_TERMINAL_PROMPT"] == "0"
+    assert env["GIT_ALLOW_PROTOCOL"] == "https"
+    assert env["GIT_CONFIG_KEY_0"] == "http.https://github.com/.extraHeader"
+    assert env["GIT_CONFIG_VALUE_0"].startswith("Authorization: Basic ")
+    assert token not in env["GIT_CONFIG_VALUE_0"]  # base64 of x-access-token:<token>, URL-scoped
+    for option in ("protocol.allow=never", "http.followRedirects=false", "core.symlinks=false"):
+        assert option in seen["argv"]

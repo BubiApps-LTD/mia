@@ -21,9 +21,10 @@ TOOLS: tuple[str, ...] = (
     "sync_status",
     "entity_history",
     "source_query_ga4",
+    "sync_request",
 )
-"""Registered tool names: the read tools (P3.07, ``mia.mcp.read_tools.READ_TOOLS``) and
-``source_query_ga4`` (P5.02, ``mia.mcp.ga4_tool``)."""
+"""Registered tool names: the read tools (P3.07, ``mia.mcp.read_tools.READ_TOOLS``),
+``source_query_ga4`` (P5.02, ``mia.mcp.ga4_tool``) and ``sync_request`` (P8.02, ``mia.mcp.sync_tool``)."""
 
 FORBIDDEN_WORDS = frozenset(
     {
