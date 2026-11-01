@@ -48,6 +48,7 @@ from mia.lake.writer import LakeWriter
 from mia.state.generations import PUBLISHED_DIR
 from mia.state.projects import ProjectSnapshot
 from mia.warehouse.builder import RunReport, WarehouseBuilder, quote_identifier
+from mia.warehouse.capabilities import publish_capabilities
 from mia.warehouse.catalog import Catalog, publish_catalog
 from mia.warehouse.graph import ModelGraph
 from mia.warehouse.lakemeta import publish_lake_meta
@@ -245,7 +246,8 @@ def rebuild_warehouse(
     """Build ``target`` from the lake from scratch; the old file is replaced only on success.
 
     ``projects`` (the project model of ``state.sqlite``) is published before the models run, so every
-    ``project_id`` is derived from the current bindings (U-09). ``declared`` streams without a pull get
+    ``project_id`` is derived from the current bindings (U-09); ``meta.capabilities`` is written from it
+    (an empty table without projects). ``declared`` streams without a pull get
     empty stand-in views (default: ``declared_raw_schemas()``).
     """
     if target.exists():
@@ -267,6 +269,7 @@ def rebuild_warehouse(
             publish_report_defs(conn)
             if projects is not None:
                 publish_projects(conn, projects)
+            publish_capabilities(conn, projects)
             report = WarehouseBuilder(graph).build(conn)
             if catalog is not None:
                 publish_catalog(conn, catalog)

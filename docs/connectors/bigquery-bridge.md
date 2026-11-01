@@ -1,6 +1,6 @@
 # C-07 Firebase / BigQuery bridge (deep mode)
 
-> Last updated: 2026-10-31 — P5.03 · Source: blueprint §10.9 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P5.06 · Source: blueprint §10.9 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 - **Prerequisite:** BigQuery export is enabled in the user's Firebase project. Daily export is recommended; streaming export is paid and lacks attribution fields.
 - **Read path:** With the BigQuery **Storage Read API** (Arrow), `events_YYYYMMDD` is written directly to Parquet. Reads of up to 300 TiB per month are free. Column selection and simple row filters are supported.
@@ -23,3 +23,4 @@
 - **Fallback:** a 403 from the Storage Read API with an `extract_bucket` set starts an extract job (Parquet, ZSTD) to `gs://<bucket>/mia-bigquery-bridge/<project>/<dataset>/<table>/<job id>/`, polls it with growing pauses (still running after 30 minutes: `NotPublished`) and downloads the files. MIA never deletes them; without a bucket the 403 names the missing role.
 - **Raw layer:** one pull per daily table (`max_window_days` 1), `replace_scope` by dataset × day, restatement 3 days (D-1…D-3), schedule every 12 hours. The rows keep the export's own columns, names and nesting (`event_params`, `user_properties`, `device`, `geo`, `app_info`, `traffic_source`, `collected_traffic_source`, `publisher`, …) plus `source_date` (the table's day) and `source_tz` (the property's time zone). The kept columns are pinned (`events.EVENTS_SCHEMA`): a field an older table lacks is NULL, a field Google adds later is not stored until it is pinned, so every file has the same schema. `retention.deep_mode_months` (default 25) deletes old months of this stream.
 - **Model:** `core.firebase_events` (one row per event; `event_ts` UTC from `event_timestamp`; `params` and `user_props` as `MAP(name → typed value struct)`, the first entry winning on a repeated key; project from the `bq_dataset` binding). Untouched export columns stay in `raw.bigquery_bridge__events`.
+- **Capability entries** (`CAPABILITIES`, P5.06): `user_level_join` available, `campaign_cohort_ad_revenue` observed (only when the app logs `ad_impression` events with a value); see [meta layer](../data/meta-layer.md#metacapabilities-as-built-p506).

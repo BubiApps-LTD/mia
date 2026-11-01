@@ -127,12 +127,37 @@ def _json_object(body: object, where: str) -> Mapping[str, Any]:
     return decoded
 
 
+CAPABILITIES: Final[Sequence[Mapping[str, str]]] = (
+    {
+        "question_type": "aggregate_only",
+        "status": "available",
+        "reason": (
+            "Standard mode: Data API reports answer aggregate questions by day, dimension and cohort, with "
+            "GA4's thresholding, sampling and (other) flags on every row."
+        ),
+        "evidence": "https://developers.google.com/analytics/devguides/reporting/data/v1",
+    },
+    {
+        "question_type": "user_level_join",
+        "status": "unavailable",
+        "reason": (
+            "Standard mode: Data API reports are aggregated and carry no user ID, so GA4 rows cannot be "
+            "joined to other sources per user. The BigQuery bridge (deep mode) carries user_pseudo_id and "
+            "user_id."
+        ),
+        "evidence": "https://developers.google.com/analytics/devguides/reporting/data/v1/api-schema",
+    },
+)
+"""The capability entries of C-06 for ``meta.capabilities`` (standard mode, ADR-0008)."""
+
+
 class Ga4Connector:
     """The C-06 connector: the default GA4 reports of the properties a service account sees."""
 
     id: str = SOURCE
     API_VERSION: str = API_VERSION
     RAW_SCHEMAS: Mapping[str, pa.Schema] = RAW_SCHEMAS
+    CAPABILITIES: Sequence[Mapping[str, str]] = CAPABILITIES
 
     def __init__(
         self,

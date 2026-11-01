@@ -88,12 +88,37 @@ RAW_SCHEMAS: Final[Mapping[str, pa.Schema]] = {REVENUE_STREAM: REVENUE_SCHEMA, U
 """Every declared stream's raw schema; the warehouse stands in an empty view for a stream without pulls."""
 
 
+CAPABILITIES: Final[Sequence[Mapping[str, str]]] = (
+    {
+        "question_type": "user_level_join",
+        "status": "available",
+        "reason": (
+            "User-Level Ad Revenue rows carry the device advertising ID, IDFV and the app's own user ID, so "
+            "ad revenue can be joined to other sources per user within the 45 days AppLovin serves."
+        ),
+        "evidence": "https://developers.applovin.com/en/max/reporting-apis/user-level-ad-revenue-api",
+    },
+    {
+        "question_type": "campaign_cohort_ad_revenue",
+        "status": "available",
+        "reason": (
+            "Ad revenue per user and day (core.user_ad_revenue); by campaign or install cohort only joined "
+            "with an attribution source on the same user or device keys. Revenue Reporting itself is "
+            "aggregate by app, ad unit, network and country."
+        ),
+        "evidence": "https://developers.applovin.com/en/max/reporting-apis/user-level-ad-revenue-api",
+    },
+)
+"""The capability entries of C-13 for ``meta.capabilities``."""
+
+
 class AppLovinMaxConnector:
     """The C-13 connector: MAX Revenue Reporting and User-Level Ad Revenue of one AppLovin account."""
 
     id: str = SOURCE
     API_VERSION: str = API_VERSION
     RAW_SCHEMAS: Mapping[str, pa.Schema] = RAW_SCHEMAS
+    CAPABILITIES: Sequence[Mapping[str, str]] = CAPABILITIES
     secret_fields: frozenset[str] = frozenset({"report_key"})
 
     def __init__(

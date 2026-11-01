@@ -1,6 +1,6 @@
 # C-13 AppLovin MAX
 
-> Last updated: 2026-10-31 — P5.05 · Source: blueprint §10.15 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P5.06 · Source: blueprint §10.15 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 - **Revenue Reporting API:** `GET https://r.applovin.com/maxReport?api_key=…`
   - Columns: `day`, `hour`, `application`, `package_name`, `platform`, `country`, `ad_format`, `network`, `max_ad_unit_id`, `impressions`, `estimated_revenue`, `ecpm`…
@@ -19,3 +19,4 @@
 - **`user_revenue_daily`:** one `maxReport` request (`day, package_name, platform`) names the apps with revenue on each day of the window; per app and day `userAdRevenueReport` (`aggregated=true`) answers `ad_revenue_report_url`, whose CSV (Ad Unit ID, Placement, IDFA, IDFV, User Id, Impressions, Revenue; columns matched by name) is read in full. One pull per UTC day holding every app's rows; a day without an app is an explicit empty pull. A day whose report fails is not written and does not stop the other days; the job then fails and the gap scan re-queues the day.
 - **Retention (V-06):** both streams declare `retention_window_days: 45` and `backfill_depth_days: 45`, scheduled every 6 h (publication 09:00 / 08:00 UTC, lag 1 day). The daily gap scan re-queues a missing day while AppLovin still serves it and records an older one as a permanent gap in `meta.gaps`; the connector refuses a window older than 45 days before any request. The missed-day recovery test (`backend/tests/unit/test_applovin_max.py::test_missed_day_recovery`) drives the real scheduler, lake coverage and fake API through a source incident and a 60-day MIA outage.
 - **Model:** `core.ad_revenue_daily` (report `max`; country upper case; clicks, requests and warnings NULL) and `core.user_ad_revenue` (`advertising_id` and `idfv` are `ad_id`, hashed for agents; `user_id` `pseudonymous_id`). `project_id` comes from the `applovin_max` `ad_unit` bindings (manual over automatic; a conflict has none); discovery offers every MAX ad unit with revenue in the last 7 days, labelled with its app. A MAX network row (e.g. `ADMOB_BIDDING`) can be the same revenue an AdMob report holds: sources are never added.
+- **Capability entries** (`CAPABILITIES`, P5.06): `user_level_join` and `campaign_cohort_ad_revenue` available (per-user ad revenue; by campaign or cohort only joined with an attribution source); see [meta layer](../data/meta-layer.md#metacapabilities-as-built-p506).

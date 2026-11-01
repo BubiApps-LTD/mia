@@ -219,12 +219,37 @@ def _int(value: object, where: str) -> int:
         raise BadResponse(f"{where}: not a number") from None
 
 
+CAPABILITIES: Final[Sequence[Mapping[str, str]]] = (
+    {
+        "question_type": "user_level_join",
+        "status": "available",
+        "reason": (
+            "Deep mode: the GA4 BigQuery export holds every event with user_pseudo_id and, when the app sets "
+            "it, user_id, so events can be joined to other sources per user."
+        ),
+        "evidence": "https://support.google.com/analytics/answer/7029846",
+    },
+    {
+        "question_type": "campaign_cohort_ad_revenue",
+        "status": "observed",
+        "reason": (
+            "Deep mode: ad revenue per user exists only when the app logs ad_impression events with a value "
+            "(AdMob logs them automatically, other networks need the app to log them); joined with the "
+            "export's first-touch traffic source it gives ad revenue by campaign or install cohort."
+        ),
+        "evidence": "https://support.google.com/analytics/answer/7029846",
+    },
+)
+"""The capability entries of C-07 for ``meta.capabilities`` (deep mode, ADR-0008)."""
+
+
 class BigQueryBridgeConnector:
     """The C-07 connector: the GA4 export's daily event tables of the datasets a service account sees."""
 
     id: str = SOURCE
     API_VERSION: str = API_VERSION
     RAW_SCHEMAS: Mapping[str, pa.Schema] = RAW_SCHEMAS
+    CAPABILITIES: Sequence[Mapping[str, str]] = CAPABILITIES
 
     def __init__(
         self,

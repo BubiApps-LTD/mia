@@ -26,7 +26,7 @@ Sources revise recent days after the fact; `meta.streams.restatement_days` tells
 
 ## Attribution and capabilities
 
-`link.attribution_claims` can hold several claims for one user from different sources; MIA does not pick a winner. Show the competing claims rather than choosing one silently. Before you answer, check `meta.capabilities`: it tells you which question type (aggregate, per user or none) each source can answer. If the data cannot support a question, say so plainly. Present an observation as an observation, never as causation.
+`link.attribution_claims` can hold several claims for one user from different sources; MIA does not pick a winner. Show the competing claims rather than choosing one silently. Before you answer, check `meta.capabilities` with `sql_query`: for each connected source, platform and `question_type` (such as `user_level_join` or `campaign_cohort_ad_revenue`) it says whether the question can be answered (`available`, `observed`, `vendor_modeled`, `restricted` or `unavailable`), with the reason and an `evidence` link. A question type with no row is not covered by any connected source. If the data cannot support a question, say so plainly. Present an observation as an observation, never as causation.
 
 ## Matching problems
 
