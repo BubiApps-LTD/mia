@@ -32,6 +32,8 @@ case "$name" in
                     exec uv run pytest -q tests/gates/test_secrets.py "$@" ;;
   egress:test)      cd backend || exit 1
                     exec uv run pytest -q tests/gates/test_egress.py "$@" ;;
+  oauth:test)       cd backend || exit 1
+                    exec uv run pytest -q tests/gates/test_oauth.py "$@" ;;
   ssrf:test)        cd backend || exit 1
                     exec uv run pytest -q tests/gates/test_ssrf.py "$@" ;;
   replacement:test) cd backend || exit 1

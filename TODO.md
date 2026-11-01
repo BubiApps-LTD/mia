@@ -21,7 +21,7 @@ NOT_STARTED · IN_PROGRESS (at least one task done) · BLOCKED (only manual task
 | P7 | IN_PROGRESS | Link layer and automatic assignment | P7.04 (decision KR3; P7.05 decision KR4; P7.06–P7.08 wait on P7.04/P7.05; P7 phase review r0 result pending) |
 | P8 | IN_PROGRESS | GitHub integration | P8.05 (review follow-ups P8.05–P8.08) |
 | P9 | IN_PROGRESS | Approved write engine | P9.13 (review follow-ups P9.13–P9.15; P9.12 ⏸M04) |
-| P10 | NOT_STARTED | Remote access, OAuth, backup | P10.01 |
+| P10 | IN_PROGRESS | Remote access, OAuth, backup | P10.02 |
 | P11 | NOT_STARTED | Pilot | P11.01 |
 | P12 | NOT_STARTED | Open source launch preparation | P12.01 |
 
@@ -319,12 +319,12 @@ infra/scripts/gate verify:smoke
 
 ## P10 — Remote access, OAuth, backup and upgrade
 
-- **Durum:** NOT_STARTED
+- **Durum:** IN_PROGRESS
 - **Bağımlılık:** P9
 - **Amaç:** claude.ai and ChatGPT can connect over HTTPS with OAuth 2.1, and installs can be backed up, restored and upgraded before the pilot.
 
 ### Tasks
-- [ ] **P10.01 — OAuth 2.1 authorization server.** RFC 9728 metadata, 401 + `WWW-Authenticate`, PKCE, RFC 8707, RFC 9207 `iss`, consent = panel login; `oauth:test`. Kritik yol.
+- [x] **P10.01 — OAuth 2.1 authorization server.** RFC 9728 metadata, 401 + `WWW-Authenticate`, PKCE, RFC 8707, RFC 9207 `iss`, consent = panel login; `oauth:test`. Kritik yol.
 - [ ] ⛓P10.01 **P10.02 — Client registration.** CIMD through a restricted fetcher (S-11), pre-registration, optional DCR; `ssrf:test` covers CIMD and download URLs. Kritik yol.
 - [ ] ⛓P10.02 **P10.03 — scn_oauth_remote_client.** A read-only token cannot reach write tools; full remote client flow on fixtures. Kritik yol.
 - [ ] **P10.04 — Public access paths (S-09).** Compose `public` profile with Caddy, Cloudflare Tunnel and Tailscale Funnel guides; the panel refuses an HTTP public URL.

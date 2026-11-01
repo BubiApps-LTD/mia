@@ -38,6 +38,9 @@ from mia.mcp.repo_tools import RepoToolService
 from mia.mcp.server import MCP_PATH, apply_public_url, build_server, mount_app
 from mia.mcp.sync_tool import SyncRequestService
 from mia.mcp.tokens import StateTokenVerifier
+from mia.oauth.clients import no_clients
+from mia.oauth.server import OAuthTokenVerifier, protect_mcp
+from mia.oauth.server import router as oauth_router
 from mia.panel_api import router as panel_router
 from mia.panel_api import validation_error
 from mia.panel_api.logs import LogBuffer
@@ -100,8 +103,10 @@ def create_app(
     )
     key_path = master_key_path if master_key_path is not None else configured_master_key_path()
     app_state: dict[str, Engine] = {}
-    verifier = (
-        token_verifier if token_verifier is not None else StateTokenVerifier(lambda: app_state.get("engine"))
+    # P10.01: OAuth access tokens (bound to the public URL's /mcp resource) next to the panel bearer tokens.
+    verifier = OAuthTokenVerifier(
+        token_verifier if token_verifier is not None else StateTokenVerifier(lambda: app_state.get("engine")),
+        lambda: app_state.get("engine"),
     )
     folder = data_dir if data_dir is not None else configured_data_dir()
     workers: dict[str, QueryWorkerSupervisor] = {}
@@ -269,7 +274,8 @@ def create_app(
         RepoToolService(repo_reader),
         ActionToolService(proposals, reader),
     )
-    mcp_app = mount_app(mcp_server)
+    # P10.01: a 401 from /mcp names the RFC 9728 metadata once the public HTTPS URL is set.
+    mcp_app = protect_mcp(mount_app(mcp_server), lambda: app_state.get("engine"))
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -356,6 +362,10 @@ def create_app(
     # The MCP app is routed for the exact path /mcp only (no /mcp/mcp, no /mcp/ redirect; ADR-0027 amendment):
     # its bearer middleware wraps only the MCP route, and routes added later and unknown paths stay FastAPI's.
     app.include_router(panel_router)
+    # P10.01: the OAuth 2.1 authorization server (metadata, /oauth/authorize, /oauth/token); clients come
+    # from the lookup in app.state.oauth_clients (registration is P10.02; none is known before it).
+    app.state.oauth_clients = no_clients
+    app.include_router(oauth_router)
     app.router.routes.append(Route(MCP_PATH, endpoint=mcp_app))
     spa = panel_dir if panel_dir is not None else configured_panel_dir()
     if spa is not None:

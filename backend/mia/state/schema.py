@@ -549,3 +549,46 @@ action_dispatches = Table(
         sqlite_where=text("released_at IS NULL"),
     ),
 )
+
+# --- OAuth 2.1 authorization server (revision 0017, P10.01, S-03) ---------------------------------------
+# Only SHA-256 hashes of codes and tokens are stored (U-08). A code is single-use; a grant is what the owner
+# allowed one client; a replayed code or rotated refresh token revokes the grant.
+
+oauth_grants = Table(
+    "oauth_grants",
+    metadata,
+    Column("grant_id", Text, primary_key=True),
+    Column("client_id", Text, nullable=False),
+    Column("scopes", Text, nullable=False),  # JSON list, subset of read/propose
+    Column("resource", Text, nullable=False),  # RFC 8707 resource the tokens are bound to
+    Column("created_at", Text, nullable=False),  # ISO 8601 UTC
+    Column("revoked_at", Text),  # ISO 8601 UTC; a revoked grant's tokens never authenticate again
+)
+
+oauth_codes = Table(
+    "oauth_codes",
+    metadata,
+    Column("code_hash", Text, primary_key=True),  # hex SHA-256 of the authorization code
+    Column("client_id", Text, nullable=False),
+    Column("redirect_uri", Text, nullable=False),
+    Column("code_challenge", Text, nullable=False),  # PKCE S256 challenge
+    Column("scopes", Text, nullable=False),  # JSON list
+    Column("resource", Text, nullable=False),
+    Column("created_at", Text, nullable=False),
+    Column("expires_at", Text, nullable=False),
+    Column("used_at", Text),  # set once, on the exchange
+    Column("grant_id", Text, ForeignKey("oauth_grants.grant_id", ondelete="RESTRICT")),
+)
+
+oauth_tokens = Table(
+    "oauth_tokens",
+    metadata,
+    Column("token_hash", Text, primary_key=True),  # hex SHA-256 of the access or refresh token
+    Column("grant_id", Text, ForeignKey("oauth_grants.grant_id", ondelete="RESTRICT"), nullable=False),
+    Column("kind", Text, nullable=False),  # access / refresh
+    Column("created_at", Text, nullable=False),
+    Column("expires_at", Text, nullable=False),
+    Column("used_at", Text),  # a refresh token's rotation time; reuse after it revokes the grant
+    CheckConstraint("kind IN ('access', 'refresh')", name="ck_oauth_tokens_kind"),
+    Index("ix_oauth_tokens_grant_id", "grant_id"),
+)

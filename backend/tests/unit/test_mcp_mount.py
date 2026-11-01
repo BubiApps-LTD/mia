@@ -5,7 +5,8 @@
 Over a real socket (uvicorn, so the FastAPI lifespan runs the MCP session manager):
 
 - ``/healthz`` and ``/mcp`` live in one app; ``/mcp`` answers itself (no ``/mcp/`` redirect);
-- without a panel-issued token (P3.02) every MCP request gets 401 (S-03); no OAuth metadata is published;
+- without a panel-issued token (P3.02) every MCP request gets 401 (S-03); OAuth metadata only with the
+  public URL (P10.01);
 - a 2025-11-25 handshake client and a 2026-07-28 ``server/discover`` client both reach the endpoint;
 - ``tools/list`` is ordered by name whatever the registration order and carries ``ttlMs``;
 - Host/Origin validation admits loopback and the public URL from ``state.sqlite``, and nothing else.
@@ -138,12 +139,16 @@ def test_other_paths_stay_with_fastapi(base_url: str) -> None:
     assert r.status_code != 200
 
 
-def test_wrong_token_is_401_and_no_oauth_metadata(base_url: str) -> None:
+def test_wrong_token_is_401_naming_the_oauth_metadata_of_the_public_url(base_url: str) -> None:
+    # Since P10.01 the public HTTPS URL turns the OAuth 2.1 server on (oauth:test covers it in full; without a
+    # public URL nothing is published).
     r = _post(base_url, INIT, Authorization="Bearer wrong")
     assert r.status_code == 401
-    assert "resource_metadata" not in r.headers["www-authenticate"]
-    for path in ("/.well-known/oauth-protected-resource", "/.well-known/oauth-authorization-server"):
-        assert httpx.get(f"{base_url}{path}", timeout=10).status_code == 404, path
+    metadata = f"https://{PUBLIC_HOST}/.well-known/oauth-protected-resource/mcp"
+    assert f'resource_metadata="{metadata}"' in r.headers["www-authenticate"]
+    assert httpx.get(f"{base_url}/.well-known/oauth-protected-resource", timeout=10).status_code == 404
+    for path in ("/.well-known/oauth-protected-resource/mcp", "/.well-known/oauth-authorization-server"):
+        assert httpx.get(f"{base_url}{path}", timeout=10).status_code == 200, path
 
 
 @pytest.mark.parametrize("mode", ["legacy", "2026-07-28"])

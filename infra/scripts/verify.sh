@@ -70,6 +70,8 @@ case "$mode" in
         && run "secrets:test" $G secrets:test
       echo "$changed" | grep -qE '^backend/(mia/(net|oauth|connectors/base)/|tests/gates/test_ssrf)' \
         && run "ssrf:test" $G ssrf:test
+      echo "$changed" | grep -qE '^backend/(mia/(oauth/|app|state/schema)|migrations/|tests/gates/test_oauth)' \
+        && run "oauth:test" $G oauth:test
       # P0.10 data and write suites: each on its own area, its suite or the shared _real.py hook.
       R='tests/gates/_real'
       echo "$changed" | grep -qE "^backend/(mia/lake/|$R|tests/gates/test_replacement)" \
@@ -133,6 +135,7 @@ case "$mode" in
       run "secrets:test" $G secrets:test
       run "egress:test" $G egress:test
       run "ssrf:test" $G ssrf:test
+      run "oauth:test" $G oauth:test
       for g in replacement:test erasure:test writes:recovery mcp:budget mcp:conformance isolation:test connector:contract \
         warehouse:rebuild migrations:test panel:security repo:test; do run "$g" $G "$g"; done
       run "pytest" bash -c "cd backend && uv run pytest -q"

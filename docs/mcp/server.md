@@ -1,6 +1,6 @@
 # MCP server: protocol, authentication, audit
 
-> Last updated: 2026-10-31 — P8.03 · Source: blueprint §11.1, §11.2, §11.7 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P10.01 · Source: blueprint §11.1, §11.2, §11.7 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Protocol and connection
 
@@ -34,6 +34,16 @@
 - `StateTokenVerifier` (the default in `create_app`) checks the token shape, hashes it and compares it with every active hash with `hmac.compare_digest`; revocation sets `revoked_at` and takes effect on the next request. The tools read `MiaAccessToken` (`get_access_token()`): token ID, scopes and `projects` (`None` = all); the token itself never reaches a tool. Any other token type (a custom `token_verifier` returning a plain SDK `AccessToken`) fails closed (P3.18, U-09): no project, no portfolio and no table.
 - Client snippets (`client_snippets`): Claude Code `claude mcp add --transport http mia <url> --header 'Authorization: Bearer …'`, Cursor `.cursor/mcp.json` (`url` + `headers`), Codex CLI `~/.codex/config.toml` (`url` + `bearer_token_env_var = "MIA_MCP_TOKEN"`), Gemini CLI `.gemini/settings.json` (`httpUrl` + `headers`). The URL is `<public URL>/mcp` when `server.public_url` is set, else `http://127.0.0.1:8790/mcp`.
 - Acceptance: `backend/tests/unit/test_mcp_tokens.py` (401 for missing, malformed, non-bearer, unknown, hashed and revoked credentials on POST/GET/DELETE, with and without tokens, with the public Host and a foreign Host).
+
+**OAuth 2.1 as built (P10.01):** `mia.oauth` (`server`, `store`, `clients`) + revision `0017` (`oauth_grants`, `oauth_codes`, `oauth_tokens`). Everything hangs on `server.public_url` (S-09): the issuer is the public URL and the protected resource is `<public URL>/mcp`. Without a public URL every OAuth route answers 404 and only panel bearer tokens reach `/mcp`.
+
+- Metadata: `GET /.well-known/oauth-protected-resource/mcp` (RFC 9728: resource, authorization server, scopes `read`/`propose`, header bearer method; the path-specific URL only) and `GET /.well-known/oauth-authorization-server` (RFC 8414: `/oauth/authorize`, `/oauth/token`, `response_type` `code`, grants `authorization_code` + `refresh_token`, PKCE `S256` only, auth methods `none`/`client_secret_basic`/`client_secret_post`, `authorization_response_iss_parameter_supported`). Both allow CORS.
+- `401` from `/mcp` carries `WWW-Authenticate: Bearer resource_metadata="<public URL>/.well-known/oauth-protected-resource/mcp"`, plus `error="invalid_token"` when a token was sent (`protect_mcp` wraps the MCP route).
+- `/oauth/authorize`: a known client (`app.state.oauth_clients`; registration is P10.02, before it no client is known) and an exactly registered redirect URI (https, or http on loopback) are checked first; failing that, an error page is shown and nothing is redirected. Then `response_type=code`, PKCE `S256` (43-128 characters), scopes (absent = `read`) and the RFC 8707 `resource` (absent = the MCP resource; any other refused with `invalid_target`); these errors go back to the client with `state` and `iss` (RFC 9207). Repeated parameters are refused.
+- Consent = panel login: the page (no-store, `X-Frame-Options: DENY`, `frame-ancestors 'none'`) names the client, its scopes and the redirect host; Allow needs the admin password and, when on, a TOTP code; failures count toward the panel login rate limit (429 + `Retry-After`); a cross-origin POST is refused; no panel session is created or needed. Allow redirects with `code`, `state` and `iss`; Deny with `access_denied`.
+- `/oauth/token` (form body only): public clients send `client_id` only; a client with a secret must use `client_secret_basic` or `client_secret_post` (`invalid_client`, 401). `authorization_code` checks the code (single-use, 5 minutes), client, redirect URI, PKCE verifier and resource; `refresh_token` rotates the refresh token, may narrow but never widen scopes. Replaying a used code or a rotated refresh token revokes the whole grant. Responses are `no-store`.
+- Tokens: access `mia_at_…` (1 hour), refresh `mia_rt_…` (30 days), code `mia_ac_…`, each 256 random bits; only SHA-256 hashes are stored (U-08). A rotation ends the grant's previous access token. `OAuthTokenVerifier` admits an access token only while its grant is live, unexpired and bound to the current resource URL (audience check, so a changed public URL invalidates it); any other token goes to the bearer verifier. The tools see a `MiaAccessToken` with the grant ID as token ID (audited like a bearer token ID), the granted scopes and all projects and tables.
+- Acceptance: `backend/tests/gates/test_oauth.py` (`oauth:test`, [gates](../development/gates.md)).
 
 **Rule (S-03):** The MCP endpoint is never exposed without authentication, in any configuration. This includes local installations.
 
