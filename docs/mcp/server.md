@@ -48,7 +48,7 @@
   - **Pre-registration:** the owner adds a client in the panel's MCP tab (name, redirect URIs, public or confidential). MIA generates `mia_client_…` and, for a confidential client, a `mia_cs_…` secret shown once; only its SHA-256 is stored (U-08).
   - **DCR (opt-in):** `POST /oauth/register` (RFC 7591) answers 404 unless the `oauth.dcr` setting is on (off by default); only then is `registration_endpoint` published. It takes a JSON body (at most 16 KB) with 1-10 allowed `redirect_uris`, an optional `client_name`, `token_endpoint_auth_method` `none`, `client_secret_basic` (the RFC default) or `client_secret_post`, `grant_types` within `authorization_code`/`refresh_token`, `response_types` `code` and known scopes. A confidential client gets a secret that never expires. At most 100 live dynamic clients. A dynamic client keeps working after DCR is turned off, until it is revoked.
   - Revoking a stored client revokes its grants. The panel also lists every live grant (CIMD clients included) and revokes any one of them.
-- Acceptance: `backend/tests/gates/test_oauth.py` (`oauth:test`, [gates](../development/gates.md)); the restricted fetcher and download URLs under `ssrf:test`.
+- Acceptance: `backend/tests/gates/test_oauth.py` (`oauth:test`, [gates](../development/gates.md)); the restricted fetcher and download URLs under `ssrf:test`. The end-to-end remote client flow (MCP SDK OAuth client with CIMD; read-only tokens never reach a write tool: every tool without `readOnlyHint` needs the `propose` scope) is `scn_oauth_remote_client` (P10.03).
 
 **Rule (S-03):** The MCP endpoint is never exposed without authentication, in any configuration. This includes local installations.
 
