@@ -155,11 +155,11 @@ def test_streams_follow_restatement_and_replacement() -> None:
 
 def test_app_tokens_and_bucket_are_validated() -> None:
     adj = AdjustConnector()
-    assert adj.app_tokens({"api_token": "t", "app_tokens": "ABC123def456, abc123def456 xyz987uvw654"}) == (
-        "abc123def456",
+    assert adj.app_tokens({"api_token": "t", "app_tokens": "DOCSAPP00001, docsapp00001 xyz987uvw654"}) == (
+        "docsapp00001",
         "xyz987uvw654",
     )
-    for bad in ("", "abc", "abc123def456/../x", "abc-123-def"):
+    for bad in ("", "abc", "docsapp00001/../x", "abc-123-def"):
         with pytest.raises(AuthError):
             adj.app_tokens({"api_token": "t", "app_tokens": bad})
     with pytest.raises(AuthError):

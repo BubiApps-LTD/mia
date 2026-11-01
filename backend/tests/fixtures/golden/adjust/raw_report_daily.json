@@ -1,7 +1,7 @@
 [
  {
   "all_revenue": "4.990000000",
-  "app_token": "abc123def456",
+  "app_token": "docsapp00001",
   "attribution_source": "dynamic",
   "attribution_types": "click,impression,engaged_ad",
   "campaign": "Meta Broad",
@@ -20,7 +20,7 @@
  },
  {
   "all_revenue": "18.500000000",
-  "app_token": "abc123def456",
+  "app_token": "docsapp00001",
   "attribution_source": "dynamic",
   "attribution_types": "click,impression,engaged_ad",
   "campaign": "Spring Launch",
@@ -39,7 +39,7 @@
  },
  {
   "all_revenue": "9.990000000",
-  "app_token": "abc123def456",
+  "app_token": "docsapp00001",
   "attribution_source": "dynamic",
   "attribution_types": "click,impression,engaged_ad",
   "campaign": "Spring Launch",
@@ -58,7 +58,7 @@
  },
  {
   "all_revenue": "21.000000000",
-  "app_token": "abc123def456",
+  "app_token": "docsapp00001",
   "attribution_source": "dynamic",
   "attribution_types": "click,impression,engaged_ad",
   "campaign": null,
@@ -77,7 +77,7 @@
  },
  {
   "all_revenue": "12.000000000",
-  "app_token": "abc123def456",
+  "app_token": "docsapp00001",
   "attribution_source": "dynamic",
   "attribution_types": "click,impression,engaged_ad",
   "campaign": "Spring Launch",
@@ -96,7 +96,7 @@
  },
  {
   "all_revenue": "19.500000000",
-  "app_token": "abc123def456",
+  "app_token": "docsapp00001",
   "attribution_source": "dynamic",
   "attribution_types": "click,impression,engaged_ad",
   "campaign": null,
@@ -115,7 +115,7 @@
  },
  {
   "all_revenue": "0E-9",
-  "app_token": "abc123def456",
+  "app_token": "docsapp00001",
   "attribution_source": "dynamic",
   "attribution_types": "click,impression,engaged_ad",
   "campaign": "Spring Launch",

@@ -85,7 +85,7 @@ ENV_TOKEN: Final = "MIA_ADJUST_API_TOKEN"  # noqa: S105 - an environment variabl
 ENV_APPS: Final = "MIA_ADJUST_APP_TOKENS"
 DOCS_TOKEN: Final = "adj-docs-token-not-a-real-token-0000"  # noqa: S105 - a fake's own token
 """A placeholder token only a fake API accepts (the contract suite and the docs fixture)."""
-DOCS_APP: Final = "abc123def456"
+DOCS_APP: Final = "docsapp00001"
 DOCS_OTHER_APP: Final = "xyz987uvw654"
 
 RAW_SCHEMAS: Final[Mapping[str, pa.Schema]] = {
@@ -166,7 +166,7 @@ def _split_apps(text: str) -> tuple[str, ...]:
     apps = tuple(dict.fromkeys(a for a in re.split(r"[\s,]+", text.strip().lower()) if a))
     bad = [a for a in apps if not APP_TOKEN.fullmatch(a)]
     if bad:
-        raise AuthError(f"not an Adjust app token: {', '.join(bad)} (letters and digits, e.g. abc123def456)")
+        raise AuthError(f"not an Adjust app token: {', '.join(bad)} (letters and digits, e.g. docsapp00001)")
     return apps
 
 

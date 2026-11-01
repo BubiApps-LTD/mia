@@ -27,7 +27,7 @@ auth:
         title: App tokens
         description: >-
           The Adjust app tokens of this project's apps, separated by commas (AppView → app settings, e.g.
-          abc123def456).
+          docsapp00001).
         pattern: "^[A-Za-z0-9]{6,32}([ ,]+[A-Za-z0-9]{6,32})*$"
       export_provider:
         type: string

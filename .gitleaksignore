@@ -8,3 +8,20 @@ f762d2cf6a104f33ede15c9f812fb1cc603c85b2:backend/tests/unit/test_scheduler.py:ge
 d7ccd996974585620e9d163bf01a4664c9ac0fa6:backend/mia/connectors/revenuecat/fake.py:stripe-access-token:654
 ddf907388a535ad75759a1414ad80e1398cbee72:backend/tests/scenarios/test_scn_connect_source_fixture.py:stripe-access-token:145
 ddf907388a535ad75759a1414ad80e1398cbee72:backend/tests/unit/test_revenuecat.py:stripe-access-token:46
+# P6 review r1: placeholder Adjust app token in P6.06 fixtures and a Tenjin error message read as generic API keys;
+# replaced in the working tree by values the rules do not match.
+581cf15ec591202705656947e5dcdfed786df959:backend/tests/fixtures/connectors/adjust/2026-01-05_2026-01-07.json:generic-api-key:20
+581cf15ec591202705656947e5dcdfed786df959:backend/tests/fixtures/connectors/adjust/2026-01-05_2026-01-07.json:generic-api-key:33
+581cf15ec591202705656947e5dcdfed786df959:backend/tests/fixtures/connectors/adjust/2026-01-05_2026-01-07.json:generic-api-key:46
+581cf15ec591202705656947e5dcdfed786df959:backend/tests/fixtures/connectors/adjust/2026-01-05_2026-01-07.json:generic-api-key:59
+581cf15ec591202705656947e5dcdfed786df959:backend/tests/fixtures/connectors/adjust/2026-01-05_2026-01-07.json:generic-api-key:72
+581cf15ec591202705656947e5dcdfed786df959:backend/tests/fixtures/connectors/adjust/2026-01-05_2026-01-07.json:generic-api-key:85
+581cf15ec591202705656947e5dcdfed786df959:backend/tests/fixtures/connectors/adjust/2026-01-05_2026-01-07.json:generic-api-key:98
+581cf15ec591202705656947e5dcdfed786df959:backend/tests/fixtures/golden/adjust/raw_report_daily.json:generic-api-key:4
+581cf15ec591202705656947e5dcdfed786df959:backend/tests/fixtures/golden/adjust/raw_report_daily.json:generic-api-key:23
+581cf15ec591202705656947e5dcdfed786df959:backend/tests/fixtures/golden/adjust/raw_report_daily.json:generic-api-key:42
+581cf15ec591202705656947e5dcdfed786df959:backend/tests/fixtures/golden/adjust/raw_report_daily.json:generic-api-key:61
+581cf15ec591202705656947e5dcdfed786df959:backend/tests/fixtures/golden/adjust/raw_report_daily.json:generic-api-key:80
+581cf15ec591202705656947e5dcdfed786df959:backend/tests/fixtures/golden/adjust/raw_report_daily.json:generic-api-key:99
+581cf15ec591202705656947e5dcdfed786df959:backend/tests/fixtures/golden/adjust/raw_report_daily.json:generic-api-key:118
+ad4e18d07fd4052a2cbff113241d6bde813b5dd4:backend/mia/connectors/tenjin/connector.py:generic-api-key:456

@@ -452,7 +452,6 @@ class TenjinConnector:
                     "tested again every day."
                 )
         if not readable_any:
-            raise PermissionMissing(
-                "Tenjin refused the Reporting Metrics API for every app", permission=PERMISSION
-            )
+            refused_all = "Tenjin refused the Reporting Metrics API for every app"
+            raise PermissionMissing(refused_all, permission=PERMISSION)
         return ConnectionCheck(message=" ".join(notes))

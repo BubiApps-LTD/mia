@@ -195,6 +195,22 @@ def test_gitleaks_passes_a_clean_directory(tmp_path: Path) -> None:
     assert result.returncode == 0, result.stdout + result.stderr
 
 
+@pytest.mark.parametrize(
+    "rel",
+    [
+        "backend/tests/fixtures/connectors/adjust",
+        "backend/tests/fixtures/golden/adjust",
+        "backend/mia/connectors/tenjin",
+    ],
+)
+def test_gitleaks_passes_synthetic_connector_values(rel: str) -> None:
+    # P6 review r1: placeholder app tokens and an error message read as generic API keys.
+    result = subprocess.run(  # noqa: S603 - fixed local script
+        [sys.executable, str(GITLEAKS), "--dir", str(REPO / rel)], capture_output=True, text=True, check=False
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
 # --- Connections page (P2.05) -------------------------------------------------------------------------
 
 
