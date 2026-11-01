@@ -570,7 +570,12 @@ class ProjectStore:
         return result.rowcount > 0
 
     def unbind(self, project_id: str, connection_id: str, selector_type: str, selector_value: str) -> bool:
-        c = project_bindings.c
+        """Remove one binding; a GitHub ``repo`` part takes the project's repository registration with it.
+
+        ``project_repos`` is what repo sync and the repo read tools authorize from (P8.02, P8.03), so
+        unbinding the mirrored ``repo`` part in the Sources tab revokes the repository like ``unbind_repo``.
+        """
+        c, r = project_bindings.c, project_repos.c
         with self._engine.begin() as conn:
             result = conn.execute(
                 delete(project_bindings).where(
@@ -580,6 +585,14 @@ class ProjectStore:
                     c.selector_value == selector_value,
                 )
             )
+            if selector_type == "repo" and result.rowcount > 0:
+                conn.execute(
+                    delete(project_repos).where(
+                        r.project_id == project_id,
+                        r.connection_id == connection_id,
+                        func.lower(r.repo) == selector_value.lower(),
+                    )
+                )
         return result.rowcount > 0
 
     # --- reading ------------------------------------------------------------------------------------------

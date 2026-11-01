@@ -243,6 +243,29 @@ def test_a_project_binds_repositories_with_role_and_monorepo_paths(
     assert _send(client, "PATCH", f"{base}/acme/mono", {"role": "app"}).status_code == 404
 
 
+def test_unbinding_the_repo_part_in_sources_revokes_the_repository(
+    client: TestClient, store: ProjectStore
+) -> None:
+    conn = _connect(client, ACME)["connection_id"]
+    pid, other = _project(client, "Snap Notes"), _project(client, "Habit Hero")
+    for project in (pid, other):
+        body = {"connection_id": conn, "repo": "acme/mono", "role": "app"}
+        assert _send(client, "POST", f"/api/projects/{project}/repos", body).status_code == 201
+    # the Sources tab's Unbind of the mirrored repo part (P8 review r1): the repository goes with it
+    query = {"connection_id": conn, "selector_type": "repo", "selector_value": "acme/mono"}
+    removed = client.request(
+        "DELETE", f"/api/projects/{pid}/bindings", params=query, headers=_headers(client)
+    )
+    assert removed.status_code == 200, removed.text
+    assert removed.json()["bindings"] == []
+    assert client.get(f"/api/projects/{pid}/repos").json() == []
+    assert [(r.project_id, r.repo) for r in store.snapshot().repos] == [(other, "acme/mono")]
+    # the other project keeps its own binding and repository (U-09)
+    assert [r["repo"] for r in client.get(f"/api/projects/{other}/repos").json()] == ["acme/mono"]
+    sync = client.app.state.repo_sync  # type: ignore[attr-defined]
+    assert sync.target("acme/mono").projects == (other,)
+
+
 @pytest.mark.parametrize(
     "paths", [["../secrets"], ["apps/../../etc"], ["/etc/passwd"], ["apps\\ios"], ["apps/\x00ios"]]
 )
