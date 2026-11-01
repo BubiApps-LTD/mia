@@ -433,3 +433,23 @@ async def test_replay_matches_requests_with_personal_query_parameters(tmp_path: 
     assert "u-7" not in text_of(out)
     client = make_client(FakeConnector.egress_domains, ReplayTransport(load_fixture(out)))
     assert await ByUser().pull(client, start, start) == [("2026-01-01", "c-1")]
+
+
+async def test_replay_tells_posts_to_one_url_apart_by_their_body() -> None:
+    """P6.02: a POST API that takes its query in the body (Adapty Analytics Export) replays per body."""
+    url = "https://api.fake.example/v1/metrics/"
+    exchanges = [
+        {
+            "request": {"method": "POST", "url": url, "headers": {}, "body": {"json": {"chart_id": chart}}},
+            "response": {"status": 200, "headers": {}, "json": {"chart": chart}},
+        }
+        for chart in ("a", "b")
+    ]
+    replay = ReplayTransport({"exchanges": exchanges})
+    for _ in range(2):  # a second pull asks the same bodies again
+        for chart in ("b", "a"):
+            answer = await replay(Request("POST", url, {}, json.dumps({"chart_id": chart}).encode()))
+            assert answer.body == {"chart": chart}
+    # a body that was never recorded falls back to the URL's answers in recording order
+    other = await replay(Request("POST", url, {}, b'{"chart_id": "c"}'))
+    assert other.body == {"chart": "a"}

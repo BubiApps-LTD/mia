@@ -167,6 +167,7 @@ def test_routes_need_a_session_and_csrf(data_dir: Path) -> None:
         # GA4 since P5.01, the BigQuery bridge since P5.03, AdMob since P5.04, AppLovin MAX since P5.05 (one
         # category sorts by name; ECB FX needs no credential, so it has no card)
         assert [card["source"] for card in c.get("/api/sources").json()] == [
+            "adapty",
             "revenuecat",
             "app_store_connect",
             "google_play",

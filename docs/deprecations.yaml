@@ -47,6 +47,13 @@ apis:
     checked: 2026-10-31
     shutdown: null
     source: https://www.revenuecat.com/docs/integrations/webhooks
+  - connector: adapty
+    api: Adapty Analytics Export API (client-api metrics)
+    version: v1
+    owner: maintainer
+    checked: 2026-10-31
+    shutdown: null
+    source: https://adapty.io/docs/api-export-analytics/operations/retrieveAnalyticsData
   - connector: app_store_connect
     api: App Store Connect API (Sales and Trends, Finance, customer reviews, apps)
     version: v1

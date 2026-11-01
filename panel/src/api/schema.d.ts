@@ -1108,7 +1108,7 @@ export interface components {
              * Selector Type
              * @enum {string}
              */
-            selector_type: "store_app" | "ad_account" | "campaign" | "rc_project" | "ga4_property" | "bq_dataset" | "ad_unit" | "mmp_app" | "repo";
+            selector_type: "store_app" | "ad_account" | "campaign" | "rc_project" | "adapty_app" | "ga4_property" | "bq_dataset" | "ad_unit" | "mmp_app" | "repo";
             /** Selector Value */
             selector_value: string;
         };
@@ -3073,7 +3073,7 @@ export interface operations {
         parameters: {
             query: {
                 connection_id: string;
-                selector_type: "store_app" | "ad_account" | "campaign" | "rc_project" | "ga4_property" | "bq_dataset" | "ad_unit" | "mmp_app" | "repo";
+                selector_type: "store_app" | "ad_account" | "campaign" | "rc_project" | "adapty_app" | "ga4_property" | "bq_dataset" | "ad_unit" | "mmp_app" | "repo";
                 selector_value: string;
             };
             header?: never;

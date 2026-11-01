@@ -210,7 +210,7 @@ infra/scripts/gate verify:smoke
 
 ### Tasks
 - [x] **P6.01 — Desk spikes.** SP-14 (Superwall retention and schema stability), SP-15 (Adjust/Tenjin/Adapty plan access), SP-17 (MMP SKAN/AAK reports, Meta AMM) from official docs; open a manual task if a trial account is needed.
-- [ ] **P6.02 — C-02 Adapty.** Bucket CSV export (04:00 UTC) incl. paywall visits, dedupe by `profile_event_id`, manual range exports ingested, analytics export → `core.vendor_charts`. Kritik yol.
+- [x] **P6.02 — C-02 Adapty.** Bucket CSV export (04:00 UTC) incl. paywall visits, dedupe by `profile_event_id`, manual range exports ingested, analytics export → `core.vendor_charts`. Kritik yol.
 - [ ] **P6.03 — C-03 Superwall.** Query API (read-only ClickHouse SQL), hourly incremental with 48 h overlap, `FINAL` where needed, backfill chunks under 20 GB, hourly summaries as vendor_computed. Kritik yol.
 - [ ] **P6.04 — C-11 TikTok Ads.** Advertiser OAuth → permanent token, integrated report (30-day windows, async tasks), 40100 handling, panel warning on company requirement (R-03). Kritik yol.
 - [ ] **P6.05 — C-14 AppsFlyer.** v2 token, plan detection that disables inaccessible streams, aggregate and raw pulls with 1M-row hour splitting (V-06). Kritik yol.
@@ -218,7 +218,7 @@ infra/scripts/gate verify:smoke
 - [ ] **P6.07 — C-16 Tenjin.** Reporting Metrics API tables; cohort tables vendor_computed. Kritik yol.
 - [ ] ⛓P6.01 **P6.08 — Apple attribution tables.** `core.ad_apple_attribution_daily` and `hist.conversion_value_schemas` from ad networks and MMPs per SP-17. Kritik yol.
 - [ ] ⏸M05 **P6.09 — SP-11 TikTok onboarding and live-check.** BubiApps developer app approval, history depth and restatement window measured; fixtures re-recorded.
-- [ ] ⏸M17 ⛓P6.01 **P6.10 — SP-14/15/17 account checks.** On real or trial accounts: Superwall earliest available row per table, Adjust and Tenjin history depth and 403 answers per plan, AppsFlyer SKAN CSV columns; results into the connector docs' "Spike outcome" sections and [ADR-0030](docs/architecture/adr/0030-p6-desk-spikes-superwall-mmp-plan-access-skan.md).
+- [ ] ⏸M17 ⛓P6.01 **P6.10 — SP-14/15/17 account checks.** On real or trial accounts: Superwall earliest available row per table, Adjust and Tenjin history depth and 403 answers per plan, AppsFlyer SKAN CSV columns, Adapty Analytics Export point shape and `profile_event_id` presence in the export; results into the connector docs' "Spike outcome" sections and [ADR-0030](docs/architecture/adr/0030-p6-desk-spikes-superwall-mmp-plan-access-skan.md).
 
 ### Kabul kriterleri
 - Contract and golden tests pass for every wave-3 connector.

@@ -39,6 +39,7 @@ SELECTOR_TYPES: Final = (
     "ad_account",
     "campaign",
     "rc_project",
+    "adapty_app",
     "ga4_property",
     "bq_dataset",
     "ad_unit",

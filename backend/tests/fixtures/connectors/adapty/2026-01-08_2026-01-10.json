@@ -1,0 +1,1070 @@
+{
+ "connector": "adapty",
+ "exchanges": [
+  {
+   "request": {
+    "body": {
+     "json": {
+      "chart_id": "revenue",
+      "date_type": "purchase_date",
+      "filters": {
+       "date": [
+        "2026-01-08",
+        "2026-01-10"
+       ]
+      },
+      "format": "json",
+      "period_unit": "day"
+     }
+    },
+    "headers": {
+     "Accept": "application/json",
+     "Adapty-Tz": "UTC",
+     "Authorization": "[REDACTED]",
+     "Content-Type": "application/json"
+    },
+    "method": "POST",
+    "url": "https://api-admin.adapty.io/api/v1/client-api/metrics/analytics/"
+   },
+   "response": {
+    "headers": {
+     "Content-Type": "application/json"
+    },
+    "json": {
+     "data": {
+      "proceeds": {
+       "compare_value_from": null,
+       "compare_value_to": null,
+       "data": [
+        {
+         "date": "2026-01-08",
+         "value": "16.5"
+        },
+        {
+         "date": "2026-01-09",
+         "value": "17.5"
+        },
+        {
+         "date": "2026-01-10",
+         "value": "18.5"
+        }
+       ],
+       "default_aggregation": "sum",
+       "description": "<div>Proceeds</div>",
+       "is_json": true,
+       "metric_name": "Proceeds",
+       "recommended_period": null,
+       "title": "proceeds",
+       "type": "multi",
+       "unit": "USD",
+       "value": 0,
+       "value_from": null,
+       "value_to": null
+      },
+      "revenue": {
+       "compare_value_from": null,
+       "compare_value_to": null,
+       "data": [
+        {
+         "date": "2026-01-08",
+         "value": 18
+        },
+        {
+         "date": "2026-01-09",
+         "value": 19
+        },
+        {
+         "date": "2026-01-10",
+         "value": 20
+        }
+       ],
+       "default_aggregation": "sum",
+       "description": "<div>Revenue</div>",
+       "is_json": true,
+       "metric_name": "Revenue",
+       "recommended_period": null,
+       "title": "revenue",
+       "type": "multi",
+       "unit": "USD",
+       "value": 0,
+       "value_from": null,
+       "value_to": null
+      }
+     }
+    },
+    "status": 200
+   }
+  },
+  {
+   "request": {
+    "body": {
+     "json": {
+      "chart_id": "mrr",
+      "date_type": "purchase_date",
+      "filters": {
+       "date": [
+        "2026-01-08",
+        "2026-01-10"
+       ]
+      },
+      "format": "json",
+      "period_unit": "day"
+     }
+    },
+    "headers": {
+     "Accept": "application/json",
+     "Adapty-Tz": "UTC",
+     "Authorization": "[REDACTED]",
+     "Content-Type": "application/json"
+    },
+    "method": "POST",
+    "url": "https://api-admin.adapty.io/api/v1/client-api/metrics/analytics/"
+   },
+   "response": {
+    "headers": {
+     "Content-Type": "application/json"
+    },
+    "json": {
+     "data": {
+      "mrr": {
+       "compare_value_from": null,
+       "compare_value_to": null,
+       "data": [],
+       "default_aggregation": "sum",
+       "description": "<div>mrr</div>",
+       "is_json": true,
+       "metric_name": "mrr",
+       "recommended_period": null,
+       "title": "mrr",
+       "type": "multi",
+       "unit": "",
+       "value": 0,
+       "value_from": null,
+       "value_to": null
+      }
+     }
+    },
+    "status": 200
+   }
+  },
+  {
+   "request": {
+    "body": {
+     "json": {
+      "chart_id": "arr",
+      "date_type": "purchase_date",
+      "filters": {
+       "date": [
+        "2026-01-08",
+        "2026-01-10"
+       ]
+      },
+      "format": "json",
+      "period_unit": "day"
+     }
+    },
+    "headers": {
+     "Accept": "application/json",
+     "Adapty-Tz": "UTC",
+     "Authorization": "[REDACTED]",
+     "Content-Type": "application/json"
+    },
+    "method": "POST",
+    "url": "https://api-admin.adapty.io/api/v1/client-api/metrics/analytics/"
+   },
+   "response": {
+    "headers": {
+     "Content-Type": "application/json"
+    },
+    "json": {
+     "data": {
+      "arr": {
+       "compare_value_from": null,
+       "compare_value_to": null,
+       "data": [],
+       "default_aggregation": "sum",
+       "description": "<div>arr</div>",
+       "is_json": true,
+       "metric_name": "arr",
+       "recommended_period": null,
+       "title": "arr",
+       "type": "multi",
+       "unit": "",
+       "value": 0,
+       "value_from": null,
+       "value_to": null
+      }
+     }
+    },
+    "status": 200
+   }
+  },
+  {
+   "request": {
+    "body": {
+     "json": {
+      "chart_id": "arppu",
+      "date_type": "purchase_date",
+      "filters": {
+       "date": [
+        "2026-01-08",
+        "2026-01-10"
+       ]
+      },
+      "format": "json",
+      "period_unit": "day"
+     }
+    },
+    "headers": {
+     "Accept": "application/json",
+     "Adapty-Tz": "UTC",
+     "Authorization": "[REDACTED]",
+     "Content-Type": "application/json"
+    },
+    "method": "POST",
+    "url": "https://api-admin.adapty.io/api/v1/client-api/metrics/analytics/"
+   },
+   "response": {
+    "headers": {
+     "Content-Type": "application/json"
+    },
+    "json": {
+     "data": {
+      "arppu": {
+       "compare_value_from": null,
+       "compare_value_to": null,
+       "data": [],
+       "default_aggregation": "sum",
+       "description": "<div>arppu</div>",
+       "is_json": true,
+       "metric_name": "arppu",
+       "recommended_period": null,
+       "title": "arppu",
+       "type": "multi",
+       "unit": "",
+       "value": 0,
+       "value_from": null,
+       "value_to": null
+      }
+     }
+    },
+    "status": 200
+   }
+  },
+  {
+   "request": {
+    "body": {
+     "json": {
+      "chart_id": "arpu",
+      "date_type": "purchase_date",
+      "filters": {
+       "date": [
+        "2026-01-08",
+        "2026-01-10"
+       ]
+      },
+      "format": "json",
+      "period_unit": "day"
+     }
+    },
+    "headers": {
+     "Accept": "application/json",
+     "Adapty-Tz": "UTC",
+     "Authorization": "[REDACTED]",
+     "Content-Type": "application/json"
+    },
+    "method": "POST",
+    "url": "https://api-admin.adapty.io/api/v1/client-api/metrics/analytics/"
+   },
+   "response": {
+    "headers": {
+     "Content-Type": "application/json"
+    },
+    "json": {
+     "data": {
+      "arpu": {
+       "compare_value_from": null,
+       "compare_value_to": null,
+       "data": [],
+       "default_aggregation": "sum",
+       "description": "<div>arpu</div>",
+       "is_json": true,
+       "metric_name": "arpu",
+       "recommended_period": null,
+       "title": "arpu",
+       "type": "multi",
+       "unit": "",
+       "value": 0,
+       "value_from": null,
+       "value_to": null
+      }
+     }
+    },
+    "status": 200
+   }
+  },
+  {
+   "request": {
+    "body": {
+     "json": {
+      "chart_id": "subscriptions_active",
+      "date_type": "purchase_date",
+      "filters": {
+       "date": [
+        "2026-01-08",
+        "2026-01-10"
+       ]
+      },
+      "format": "json",
+      "period_unit": "day"
+     }
+    },
+    "headers": {
+     "Accept": "application/json",
+     "Adapty-Tz": "UTC",
+     "Authorization": "[REDACTED]",
+     "Content-Type": "application/json"
+    },
+    "method": "POST",
+    "url": "https://api-admin.adapty.io/api/v1/client-api/metrics/analytics/"
+   },
+   "response": {
+    "headers": {
+     "Content-Type": "application/json"
+    },
+    "json": {
+     "data": {
+      "subscriptions_active": {
+       "compare_value_from": null,
+       "compare_value_to": null,
+       "data": [],
+       "default_aggregation": "sum",
+       "description": "<div>subscriptions_active</div>",
+       "is_json": true,
+       "metric_name": "subscriptions_active",
+       "recommended_period": null,
+       "title": "subscriptions_active",
+       "type": "multi",
+       "unit": "",
+       "value": 0,
+       "value_from": null,
+       "value_to": null
+      }
+     }
+    },
+    "status": 200
+   }
+  },
+  {
+   "request": {
+    "body": {
+     "json": {
+      "chart_id": "subscriptions_new",
+      "date_type": "purchase_date",
+      "filters": {
+       "date": [
+        "2026-01-08",
+        "2026-01-10"
+       ]
+      },
+      "format": "json",
+      "period_unit": "day"
+     }
+    },
+    "headers": {
+     "Accept": "application/json",
+     "Adapty-Tz": "UTC",
+     "Authorization": "[REDACTED]",
+     "Content-Type": "application/json"
+    },
+    "method": "POST",
+    "url": "https://api-admin.adapty.io/api/v1/client-api/metrics/analytics/"
+   },
+   "response": {
+    "headers": {
+     "Content-Type": "application/json"
+    },
+    "json": {
+     "data": {
+      "subscriptions_new": {
+       "compare_value_from": null,
+       "compare_value_to": null,
+       "data": [],
+       "default_aggregation": "sum",
+       "description": "<div>subscriptions_new</div>",
+       "is_json": true,
+       "metric_name": "subscriptions_new",
+       "recommended_period": null,
+       "title": "subscriptions_new",
+       "type": "multi",
+       "unit": "",
+       "value": 0,
+       "value_from": null,
+       "value_to": null
+      }
+     }
+    },
+    "status": 200
+   }
+  },
+  {
+   "request": {
+    "body": {
+     "json": {
+      "chart_id": "subscriptions_renewal_cancelled",
+      "date_type": "purchase_date",
+      "filters": {
+       "date": [
+        "2026-01-08",
+        "2026-01-10"
+       ]
+      },
+      "format": "json",
+      "period_unit": "day"
+     }
+    },
+    "headers": {
+     "Accept": "application/json",
+     "Adapty-Tz": "UTC",
+     "Authorization": "[REDACTED]",
+     "Content-Type": "application/json"
+    },
+    "method": "POST",
+    "url": "https://api-admin.adapty.io/api/v1/client-api/metrics/analytics/"
+   },
+   "response": {
+    "headers": {
+     "Content-Type": "application/json"
+    },
+    "json": {
+     "data": {
+      "subscriptions_renewal_cancelled": {
+       "compare_value_from": null,
+       "compare_value_to": null,
+       "data": [],
+       "default_aggregation": "sum",
+       "description": "<div>subscriptions_renewal_cancelled</div>",
+       "is_json": true,
+       "metric_name": "subscriptions_renewal_cancelled",
+       "recommended_period": null,
+       "title": "subscriptions_renewal_cancelled",
+       "type": "multi",
+       "unit": "",
+       "value": 0,
+       "value_from": null,
+       "value_to": null
+      }
+     }
+    },
+    "status": 200
+   }
+  },
+  {
+   "request": {
+    "body": {
+     "json": {
+      "chart_id": "subscriptions_expired",
+      "date_type": "purchase_date",
+      "filters": {
+       "date": [
+        "2026-01-08",
+        "2026-01-10"
+       ]
+      },
+      "format": "json",
+      "period_unit": "day"
+     }
+    },
+    "headers": {
+     "Accept": "application/json",
+     "Adapty-Tz": "UTC",
+     "Authorization": "[REDACTED]",
+     "Content-Type": "application/json"
+    },
+    "method": "POST",
+    "url": "https://api-admin.adapty.io/api/v1/client-api/metrics/analytics/"
+   },
+   "response": {
+    "headers": {
+     "Content-Type": "application/json"
+    },
+    "json": {
+     "data": {
+      "subscriptions_expired": {
+       "compare_value_from": null,
+       "compare_value_to": null,
+       "data": [],
+       "default_aggregation": "sum",
+       "description": "<div>subscriptions_expired</div>",
+       "is_json": true,
+       "metric_name": "subscriptions_expired",
+       "recommended_period": null,
+       "title": "subscriptions_expired",
+       "type": "multi",
+       "unit": "",
+       "value": 0,
+       "value_from": null,
+       "value_to": null
+      }
+     }
+    },
+    "status": 200
+   }
+  },
+  {
+   "request": {
+    "body": {
+     "json": {
+      "chart_id": "trials_active",
+      "date_type": "purchase_date",
+      "filters": {
+       "date": [
+        "2026-01-08",
+        "2026-01-10"
+       ]
+      },
+      "format": "json",
+      "period_unit": "day"
+     }
+    },
+    "headers": {
+     "Accept": "application/json",
+     "Adapty-Tz": "UTC",
+     "Authorization": "[REDACTED]",
+     "Content-Type": "application/json"
+    },
+    "method": "POST",
+    "url": "https://api-admin.adapty.io/api/v1/client-api/metrics/analytics/"
+   },
+   "response": {
+    "headers": {
+     "Content-Type": "application/json"
+    },
+    "json": {
+     "data": {
+      "trials_active": {
+       "compare_value_from": null,
+       "compare_value_to": null,
+       "data": [],
+       "default_aggregation": "sum",
+       "description": "<div>trials_active</div>",
+       "is_json": true,
+       "metric_name": "trials_active",
+       "recommended_period": null,
+       "title": "trials_active",
+       "type": "multi",
+       "unit": "",
+       "value": 0,
+       "value_from": null,
+       "value_to": null
+      }
+     }
+    },
+    "status": 200
+   }
+  },
+  {
+   "request": {
+    "body": {
+     "json": {
+      "chart_id": "trials_new",
+      "date_type": "purchase_date",
+      "filters": {
+       "date": [
+        "2026-01-08",
+        "2026-01-10"
+       ]
+      },
+      "format": "json",
+      "period_unit": "day"
+     }
+    },
+    "headers": {
+     "Accept": "application/json",
+     "Adapty-Tz": "UTC",
+     "Authorization": "[REDACTED]",
+     "Content-Type": "application/json"
+    },
+    "method": "POST",
+    "url": "https://api-admin.adapty.io/api/v1/client-api/metrics/analytics/"
+   },
+   "response": {
+    "headers": {
+     "Content-Type": "application/json"
+    },
+    "json": {
+     "data": {
+      "trials_new": {
+       "compare_value_from": null,
+       "compare_value_to": null,
+       "data": [],
+       "default_aggregation": "sum",
+       "description": "<div>trials_new</div>",
+       "is_json": true,
+       "metric_name": "trials_new",
+       "recommended_period": null,
+       "title": "trials_new",
+       "type": "multi",
+       "unit": "",
+       "value": 0,
+       "value_from": null,
+       "value_to": null
+      }
+     }
+    },
+    "status": 200
+   }
+  },
+  {
+   "request": {
+    "body": {
+     "json": {
+      "chart_id": "trials_renewal_cancelled",
+      "date_type": "purchase_date",
+      "filters": {
+       "date": [
+        "2026-01-08",
+        "2026-01-10"
+       ]
+      },
+      "format": "json",
+      "period_unit": "day"
+     }
+    },
+    "headers": {
+     "Accept": "application/json",
+     "Adapty-Tz": "UTC",
+     "Authorization": "[REDACTED]",
+     "Content-Type": "application/json"
+    },
+    "method": "POST",
+    "url": "https://api-admin.adapty.io/api/v1/client-api/metrics/analytics/"
+   },
+   "response": {
+    "headers": {
+     "Content-Type": "application/json"
+    },
+    "json": {
+     "data": {
+      "trials_renewal_cancelled": {
+       "compare_value_from": null,
+       "compare_value_to": null,
+       "data": [],
+       "default_aggregation": "sum",
+       "description": "<div>trials_renewal_cancelled</div>",
+       "is_json": true,
+       "metric_name": "trials_renewal_cancelled",
+       "recommended_period": null,
+       "title": "trials_renewal_cancelled",
+       "type": "multi",
+       "unit": "",
+       "value": 0,
+       "value_from": null,
+       "value_to": null
+      }
+     }
+    },
+    "status": 200
+   }
+  },
+  {
+   "request": {
+    "body": {
+     "json": {
+      "chart_id": "trials_expired",
+      "date_type": "purchase_date",
+      "filters": {
+       "date": [
+        "2026-01-08",
+        "2026-01-10"
+       ]
+      },
+      "format": "json",
+      "period_unit": "day"
+     }
+    },
+    "headers": {
+     "Accept": "application/json",
+     "Adapty-Tz": "UTC",
+     "Authorization": "[REDACTED]",
+     "Content-Type": "application/json"
+    },
+    "method": "POST",
+    "url": "https://api-admin.adapty.io/api/v1/client-api/metrics/analytics/"
+   },
+   "response": {
+    "headers": {
+     "Content-Type": "application/json"
+    },
+    "json": {
+     "data": {
+      "trials_expired": {
+       "compare_value_from": null,
+       "compare_value_to": null,
+       "data": [],
+       "default_aggregation": "sum",
+       "description": "<div>trials_expired</div>",
+       "is_json": true,
+       "metric_name": "trials_expired",
+       "recommended_period": null,
+       "title": "trials_expired",
+       "type": "multi",
+       "unit": "",
+       "value": 0,
+       "value_from": null,
+       "value_to": null
+      }
+     }
+    },
+    "status": 200
+   }
+  },
+  {
+   "request": {
+    "body": {
+     "json": {
+      "chart_id": "grace_period",
+      "date_type": "purchase_date",
+      "filters": {
+       "date": [
+        "2026-01-08",
+        "2026-01-10"
+       ]
+      },
+      "format": "json",
+      "period_unit": "day"
+     }
+    },
+    "headers": {
+     "Accept": "application/json",
+     "Adapty-Tz": "UTC",
+     "Authorization": "[REDACTED]",
+     "Content-Type": "application/json"
+    },
+    "method": "POST",
+    "url": "https://api-admin.adapty.io/api/v1/client-api/metrics/analytics/"
+   },
+   "response": {
+    "headers": {
+     "Content-Type": "application/json"
+    },
+    "json": {
+     "data": {
+      "grace_period": {
+       "compare_value_from": null,
+       "compare_value_to": null,
+       "data": [],
+       "default_aggregation": "sum",
+       "description": "<div>grace_period</div>",
+       "is_json": true,
+       "metric_name": "grace_period",
+       "recommended_period": null,
+       "title": "grace_period",
+       "type": "multi",
+       "unit": "",
+       "value": 0,
+       "value_from": null,
+       "value_to": null
+      }
+     }
+    },
+    "status": 200
+   }
+  },
+  {
+   "request": {
+    "body": {
+     "json": {
+      "chart_id": "billing_issue",
+      "date_type": "purchase_date",
+      "filters": {
+       "date": [
+        "2026-01-08",
+        "2026-01-10"
+       ]
+      },
+      "format": "json",
+      "period_unit": "day"
+     }
+    },
+    "headers": {
+     "Accept": "application/json",
+     "Adapty-Tz": "UTC",
+     "Authorization": "[REDACTED]",
+     "Content-Type": "application/json"
+    },
+    "method": "POST",
+    "url": "https://api-admin.adapty.io/api/v1/client-api/metrics/analytics/"
+   },
+   "response": {
+    "headers": {
+     "Content-Type": "application/json"
+    },
+    "json": {
+     "data": {
+      "billing_issue": {
+       "compare_value_from": null,
+       "compare_value_to": null,
+       "data": [],
+       "default_aggregation": "sum",
+       "description": "<div>billing_issue</div>",
+       "is_json": true,
+       "metric_name": "billing_issue",
+       "recommended_period": null,
+       "title": "billing_issue",
+       "type": "multi",
+       "unit": "",
+       "value": 0,
+       "value_from": null,
+       "value_to": null
+      }
+     }
+    },
+    "status": 200
+   }
+  },
+  {
+   "request": {
+    "body": {
+     "json": {
+      "chart_id": "refund_events",
+      "date_type": "purchase_date",
+      "filters": {
+       "date": [
+        "2026-01-08",
+        "2026-01-10"
+       ]
+      },
+      "format": "json",
+      "period_unit": "day"
+     }
+    },
+    "headers": {
+     "Accept": "application/json",
+     "Adapty-Tz": "UTC",
+     "Authorization": "[REDACTED]",
+     "Content-Type": "application/json"
+    },
+    "method": "POST",
+    "url": "https://api-admin.adapty.io/api/v1/client-api/metrics/analytics/"
+   },
+   "response": {
+    "headers": {
+     "Content-Type": "application/json"
+    },
+    "json": {
+     "data": {
+      "refund_events": {
+       "compare_value_from": null,
+       "compare_value_to": null,
+       "data": [],
+       "default_aggregation": "sum",
+       "description": "<div>refund_events</div>",
+       "is_json": true,
+       "metric_name": "refund_events",
+       "recommended_period": null,
+       "title": "refund_events",
+       "type": "multi",
+       "unit": "",
+       "value": 0,
+       "value_from": null,
+       "value_to": null
+      }
+     }
+    },
+    "status": 200
+   }
+  },
+  {
+   "request": {
+    "body": {
+     "json": {
+      "chart_id": "refund_money",
+      "date_type": "purchase_date",
+      "filters": {
+       "date": [
+        "2026-01-08",
+        "2026-01-10"
+       ]
+      },
+      "format": "json",
+      "period_unit": "day"
+     }
+    },
+    "headers": {
+     "Accept": "application/json",
+     "Adapty-Tz": "UTC",
+     "Authorization": "[REDACTED]",
+     "Content-Type": "application/json"
+    },
+    "method": "POST",
+    "url": "https://api-admin.adapty.io/api/v1/client-api/metrics/analytics/"
+   },
+   "response": {
+    "headers": {
+     "Content-Type": "application/json"
+    },
+    "json": {
+     "data": {
+      "refund_money": {
+       "compare_value_from": null,
+       "compare_value_to": null,
+       "data": [],
+       "default_aggregation": "sum",
+       "description": "<div>refund_money</div>",
+       "is_json": true,
+       "metric_name": "refund_money",
+       "recommended_period": null,
+       "title": "refund_money",
+       "type": "multi",
+       "unit": "",
+       "value": 0,
+       "value_from": null,
+       "value_to": null
+      }
+     }
+    },
+    "status": 200
+   }
+  },
+  {
+   "request": {
+    "body": {
+     "json": {
+      "chart_id": "non_subscriptions",
+      "date_type": "purchase_date",
+      "filters": {
+       "date": [
+        "2026-01-08",
+        "2026-01-10"
+       ]
+      },
+      "format": "json",
+      "period_unit": "day"
+     }
+    },
+    "headers": {
+     "Accept": "application/json",
+     "Adapty-Tz": "UTC",
+     "Authorization": "[REDACTED]",
+     "Content-Type": "application/json"
+    },
+    "method": "POST",
+    "url": "https://api-admin.adapty.io/api/v1/client-api/metrics/analytics/"
+   },
+   "response": {
+    "headers": {
+     "Content-Type": "application/json"
+    },
+    "json": {
+     "data": {
+      "non_subscriptions": {
+       "compare_value_from": null,
+       "compare_value_to": null,
+       "data": [],
+       "default_aggregation": "sum",
+       "description": "<div>non_subscriptions</div>",
+       "is_json": true,
+       "metric_name": "non_subscriptions",
+       "recommended_period": null,
+       "title": "non_subscriptions",
+       "type": "multi",
+       "unit": "",
+       "value": 0,
+       "value_from": null,
+       "value_to": null
+      }
+     }
+    },
+    "status": 200
+   }
+  },
+  {
+   "request": {
+    "body": {
+     "json": {
+      "chart_id": "installs",
+      "date_type": "purchase_date",
+      "filters": {
+       "date": [
+        "2026-01-08",
+        "2026-01-10"
+       ]
+      },
+      "format": "json",
+      "period_unit": "day"
+     }
+    },
+    "headers": {
+     "Accept": "application/json",
+     "Adapty-Tz": "UTC",
+     "Authorization": "[REDACTED]",
+     "Content-Type": "application/json"
+    },
+    "method": "POST",
+    "url": "https://api-admin.adapty.io/api/v1/client-api/metrics/analytics/"
+   },
+   "response": {
+    "headers": {
+     "Content-Type": "application/json"
+    },
+    "json": {
+     "data": {
+      "installs": {
+       "compare_value_from": null,
+       "compare_value_to": null,
+       "data": [
+        {
+         "date": "2026-01-08",
+         "segment": "ios",
+         "value": 3
+        },
+        {
+         "date": "2026-01-08",
+         "segment": "android",
+         "value": 2
+        },
+        {
+         "date": "2026-01-09",
+         "segment": "ios",
+         "value": 3
+        },
+        {
+         "date": "2026-01-09",
+         "segment": "android",
+         "value": 2
+        },
+        {
+         "date": "2026-01-10",
+         "segment": "ios",
+         "value": 3
+        },
+        {
+         "date": "2026-01-10",
+         "segment": "android",
+         "value": 2
+        }
+       ],
+       "default_aggregation": "sum",
+       "description": "<div>Installs</div>",
+       "is_json": true,
+       "metric_name": "Installs",
+       "recommended_period": null,
+       "title": "installs",
+       "type": "multi",
+       "unit": "",
+       "value": 0,
+       "value_from": null,
+       "value_to": null
+      }
+     }
+    },
+    "status": 200
+   }
+  }
+ ],
+ "fixture_origin": "docs",
+ "format": "mia-connector-fixture",
+ "redacted": true,
+ "version": 1
+}
