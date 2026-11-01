@@ -9,8 +9,11 @@ Two checks, each proven to turn red on a planted violation:
    The real tree is checked by ``lint-imports``; here the same contracts run against a throwaway package
    tree that contains a forbidden import, and must fail.
 2. The MCP tool list contains no approve/execute tool.
+3. Inside ``mia.actions.approval`` the executor is used only by ``ApprovalService.execute`` (P9.03), which
+   runs after the signed, single-use approval was verified and consumed.
 """
 
+import ast
 import json
 import subprocess
 import sys
@@ -120,3 +123,49 @@ def test_tool_check_fails_on_a_planted_tool(name: str) -> None:
 @pytest.mark.parametrize("name", ["actions_propose", "actions_cancel", "actions_capabilities", "actions_get"])
 def test_tool_check_allows_proposal_tools(name: str) -> None:
     assert forbidden_tool_names([name]) == []
+
+
+# --- 3. the executor is called only from ApprovalService.execute (P9.03) -----------------------------------
+
+APPROVAL_MODULE = BACKEND / "mia" / "actions" / "approval.py"
+
+
+def executor_uses_outside_execute(source: str) -> list[str]:
+    """Places in the approval module that use ``executor`` outside ``ApprovalService.execute``."""
+    tree = ast.parse(source)
+    allowed: set[int] = set()
+    for top in tree.body:
+        if isinstance(top, ast.ClassDef) and top.name == "ApprovalService":
+            for item in top.body:
+                if isinstance(item, ast.AsyncFunctionDef | ast.FunctionDef) and item.name == "execute":
+                    allowed |= {id(n) for n in ast.walk(item)}
+    found: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name) and node.id == "executor" and id(node) not in allowed:
+            found.append(f"line {node.lineno}")
+        if isinstance(node, ast.Attribute) and node.attr == "executor" and id(node) not in allowed:
+            found.append(f"line {node.lineno}")
+        if isinstance(node, ast.ImportFrom) and node.module == "mia.actions.executor":
+            found.append(f"line {node.lineno}: imports names from the executor")
+    return found
+
+
+def test_the_executor_is_used_only_by_approval_service_execute() -> None:
+    source = APPROVAL_MODULE.read_text(encoding="utf-8")
+    assert "executor.execute(" in source
+    assert executor_uses_outside_execute(source) == []
+
+
+@pytest.mark.parametrize(
+    "planted",
+    [
+        "def shortcut(d, r):\n    return executor.execute(d, r)\n",
+        "class ApprovalService:\n    async def run_now(self, d, r):\n"
+        "        return await executor.execute(d, r)\n",
+        "from mia.actions.executor import execute\n",
+        "RUN = executor\n",
+    ],
+)
+def test_executor_check_fails_on_a_planted_caller(planted: str) -> None:
+    source = APPROVAL_MODULE.read_text(encoding="utf-8") + "\n\n" + planted
+    assert executor_uses_outside_execute(source) != []

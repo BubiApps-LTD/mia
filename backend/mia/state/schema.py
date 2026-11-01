@@ -498,3 +498,54 @@ write_setting_events = Table(
     Column("setting", Text, nullable=False),  # e.g. writes.master_switch, budget_ceiling:<conn>:<entity>
     Column("value", Text, nullable=False),  # JSON of the new value (null = cleared)
 )
+
+# --- approvals and dispatch intents (revision 0016, P9.03, U-02, S-05) -----------------------------------
+# One HMAC-signed, single-use approval per action, bound to its payload digest; only ``consumed_at`` is set,
+# once. The dispatch intent is written before the platform API is called; while ``released_at`` is NULL it
+# is the entity's lock (one unreleased dispatch per entity). Triggers refuse deleting either and any other
+# change.
+
+action_approvals = Table(
+    "action_approvals",
+    metadata,
+    Column("approval_id", Text, primary_key=True),
+    Column(
+        "action_id",
+        Text,
+        ForeignKey("proposal_actions.action_id", ondelete="RESTRICT"),
+        nullable=False,
+        unique=True,
+    ),
+    Column("payload_digest", Text, nullable=False),  # the action's digest the approval is bound to
+    Column("session_id", Text, nullable=False),  # the panel session that approved it
+    Column("approved_at", Text, nullable=False),  # ISO 8601 UTC
+    Column("reauthenticated", Integer, nullable=False),  # 1 = password or TOTP confirmed for this approval
+    Column("signature", Text, nullable=False),  # hex HMAC-SHA256 over the fields above
+    Column("consumed_at", Text),  # ISO 8601 UTC of the one execution it allowed
+)
+
+action_dispatches = Table(
+    "action_dispatches",
+    metadata,
+    Column(
+        "action_id", Text, ForeignKey("proposal_actions.action_id", ondelete="RESTRICT"), primary_key=True
+    ),
+    Column(
+        "approval_id", Text, ForeignKey("action_approvals.approval_id", ondelete="RESTRICT"), nullable=False
+    ),
+    Column("source", Text, nullable=False),
+    Column("connection_id", Text, nullable=False),
+    Column("entity", Text, nullable=False),
+    Column("idempotency_key", Text, nullable=False),  # sent to platforms that support one
+    Column("intent_at", Text, nullable=False),  # ISO 8601 UTC, written before the API call
+    Column("released_at", Text),  # ISO 8601 UTC once the outcome is known; NULL = the entity is locked
+    Column("outcome", Text),  # the action's status when released
+    Index(
+        "ux_action_dispatches_entity_lock",
+        "source",
+        "connection_id",
+        "entity",
+        unique=True,
+        sqlite_where=text("released_at IS NULL"),
+    ),
+)

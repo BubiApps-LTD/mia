@@ -30,7 +30,6 @@ The proposal is then written with every action in ``pending_approval``, a payloa
 approval is bound to it, P9.03) and one audit event each. Pending actions expire 24 hours after the proposal.
 """
 
-import hashlib
 import secrets
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -59,6 +58,7 @@ from mia.actions.store import (
     NewProposal,
     ProposalRecord,
     ProposalStore,
+    digest_of,
     dumps,
     iso,
     pending_counts,
@@ -125,17 +125,35 @@ def _new_id(prefix: str) -> str:
 
 def payload_digest(project_id: str, action: NewAction) -> str:
     """Hex SHA-256 of the canonical payload: what an approval is bound to (P9.03)."""
-    payload = {
-        "project_id": project_id,
-        "connection_id": action.connection_id,
-        "source": action.source,
-        "entity": action.entity,
-        "action_type": action.action_type,
-        "params": action.params,
-        "before": action.before,
-        "after": action.after,
-    }
-    return hashlib.sha256(dumps(payload).encode()).hexdigest()
+    return digest_of(
+        project_id,
+        action.connection_id,
+        action.source,
+        action.entity,
+        action.action_type,
+        action.params,
+        action.before,
+        action.after,
+    )
+
+
+def assigned(
+    snapshot: ProjectSnapshot,
+    assignment: Assignment,
+    project: str,
+    connection: str,
+    source: str,
+    campaign: str,
+) -> bool:
+    """U-09: the state binding of the campaign decides; without one the published link assignment."""
+    bound = [
+        b.project_id
+        for b in snapshot.bindings
+        if b.connection_id == connection and b.selector_type == "campaign" and b.selector_value == campaign
+    ]
+    if bound:
+        return bound == [project]
+    return assignment(source, campaign) == project
 
 
 def _kind(entity: str) -> tuple[str, str]:
@@ -351,17 +369,7 @@ class ProposalService:
     def _assigned(
         self, snapshot: ProjectSnapshot, project: str, connection: str, source: str, campaign: str
     ) -> bool:
-        """U-09: the state binding of the campaign decides; without one the published link assignment."""
-        bound = [
-            b.project_id
-            for b in snapshot.bindings
-            if b.connection_id == connection
-            and b.selector_type == "campaign"
-            and b.selector_value == campaign
-        ]
-        if bound:
-            return bound == [project]
-        return self._assignment(source, campaign) == project
+        return assigned(snapshot, self._assignment, project, connection, source, campaign)
 
     async def _plan(
         self, snapshot: ProjectSnapshot, project: str, action: ActionInput, rules: GuardrailSettings

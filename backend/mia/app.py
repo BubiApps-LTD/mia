@@ -7,6 +7,7 @@ import asyncio
 import contextlib
 import json
 import logging
+import secrets
 import threading
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -22,7 +23,11 @@ from sqlalchemy import Engine
 from starlette.routing import Route
 
 from mia import __version__
+from mia.actions.approval import KEY_BYTES as APPROVAL_KEY_BYTES
+from mia.actions.approval import ApprovalService
+from mia.actions.dispatch import DispatchRejectedError, DispatchRequest
 from mia.actions.proposals import ProposalService
+from mia.actions.recovery import recover
 from mia.connectors.base.live import LiveEntity
 from mia.connectors.registry import connector_by_id
 from mia.mcp.action_tools import ActionToolService
@@ -63,6 +68,9 @@ RUN_SCHEDULER = True
 """Whether ``create_app()`` runs the in-process scheduler by default; the test suite switches it off so no
 test reaches github.com, and a test of the wiring passes ``scheduler=True``."""
 SCHEDULER_POLL: Final = timedelta(seconds=30)
+RECONCILE_EVERY: Final = timedelta(minutes=5)
+"""How often actions of unknown outcome are reconciled with a live read (P9.03); also once on startup."""
+APPROVAL_KEY_RECORD: Final = "writes.approval_key"
 SCHEDULER_STOP_WAIT: Final = 30.0  # seconds a stopping app waits for running jobs (T-02: the rest re-run)
 
 
@@ -192,6 +200,42 @@ def create_app(
     proposals = ProposalService(
         lambda: app_state.get("engine"), live_read, reader.campaign_assignment, panel_base=panel_base
     )
+
+    # P9.03: approved actions are sent through the connector's ``apply_write`` (the platform write tasks
+    # P9.06-P9.09 add it); the approval HMAC key is a vault record created on first use (S-01).
+    async def dispatch(request: DispatchRequest) -> None:
+        values = await anyio.to_thread.run_sync(credential, request.connection_id)
+        connector = type(connector_by_id(request.source))(values)  # type: ignore[call-arg]
+        apply_write = getattr(connector, "apply_write", None)
+        if apply_write is None:
+            raise DispatchRejectedError(f"{request.source} has no write support in this version")
+        await apply_write(request)
+
+    approval_key_lock = threading.Lock()
+
+    def approval_key() -> bytes:
+        engine, loaded = app_state.get("engine"), getattr(app_ref.get("app"), "state", None)
+        key = getattr(loaded, "master_key", None)
+        if engine is None or key is None:
+            raise LookupError("MIA is starting")
+        vault = Vault(key.key, SqliteRecordStore(engine))
+        with approval_key_lock:
+            if not vault.exists(APPROVAL_KEY_RECORD):
+                vault.put(APPROVAL_KEY_RECORD, secrets.token_hex(APPROVAL_KEY_BYTES))
+            return bytes.fromhex(vault.get(APPROVAL_KEY_RECORD).reveal())
+
+    approvals = ApprovalService(
+        lambda: app_state.get("engine"), live_read, reader.campaign_assignment, dispatch, approval_key
+    )
+
+    async def reconcile_loop(stop: asyncio.Event) -> None:
+        # S-05: on startup and then periodically, actions whose outcome is unknown are settled by a live
+        # read; nothing is sent again.
+        while not stop.is_set():
+            await recover(approvals)
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(stop.wait(), RECONCILE_EVERY.total_seconds())
+
     mcp_server = build_server(
         verifier,
         reader,
@@ -220,6 +264,7 @@ def create_app(
             app.state.state_engine, app.state.master_key.key, limiter=login_limiter
         )
         app.state.demo_loader = demo_loader
+        app.state.approvals = approvals  # the panel's Actions page (P9.04) approves and executes through it
         # P2.09: the Settings page shows the newest records of this process (already redacted, S-01).
         log_buffer.install()
         stop = asyncio.Event()
@@ -235,6 +280,7 @@ def create_app(
                 only_handled=True,
             )
             loop_task = asyncio.create_task(run_scheduler_loop(repo_scheduler, stop))
+        reconcile_task = asyncio.create_task(reconcile_loop(stop))
         try:
             # Host/Origin validation admits the configured public URL next to the loopback hosts.
             apply_public_url(mcp_server, public_url(app.state.state_engine))
@@ -243,6 +289,8 @@ def create_app(
                 yield
         finally:
             stop.set()
+            with contextlib.suppress(TimeoutError, asyncio.CancelledError):
+                await asyncio.wait_for(reconcile_task, SCHEDULER_STOP_WAIT)
             if loop_task is not None:
                 # Jobs still running after the wait go back to the queue on the next start (T-02).
                 with contextlib.suppress(TimeoutError, asyncio.CancelledError):

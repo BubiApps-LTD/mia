@@ -8,6 +8,7 @@ the move against the state machine, applies it only if the status is still the o
 move loses) and appends the matching ``action_events`` row in the same transaction.
 """
 
+import hashlib
 import json
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -44,6 +45,30 @@ def dumps(value: object) -> str:
 def plain(value: object) -> Any:
     """``value`` as JSON-ready data (decimals and times as strings)."""
     return json.loads(dumps(value))
+
+
+def digest_of(
+    project_id: str,
+    connection_id: str,
+    source: str,
+    entity: str,
+    action_type: str,
+    params: Mapping[str, Any],
+    before: Mapping[str, Any],
+    after: Mapping[str, Any],
+) -> str:
+    """Hex SHA-256 of an action's canonical payload: what its approval is bound to (P9.03)."""
+    payload = {
+        "project_id": project_id,
+        "connection_id": connection_id,
+        "source": source,
+        "entity": entity,
+        "action_type": action_type,
+        "params": params,
+        "before": before,
+        "after": after,
+    }
+    return hashlib.sha256(dumps(payload).encode()).hexdigest()
 
 
 @dataclass(frozen=True)
@@ -108,6 +133,19 @@ class ActionRecord:
     budget_increase: str | None
     budget_currency: str | None
     reauth_required: bool
+
+    def digest(self) -> str:
+        """The payload digest recomputed from the stored payload."""
+        return digest_of(
+            self.project_id,
+            self.connection_id,
+            self.source,
+            self.entity,
+            self.action_type,
+            self.params,
+            self.before,
+            self.after,
+        )
 
 
 @dataclass(frozen=True)
@@ -234,6 +272,12 @@ class ProposalStore:
             )
         )
 
+    def move(
+        self, conn: SAConnection, action_id: str, new: str, *, actor: str, now: datetime, detail: str | None
+    ) -> str:
+        """:meth:`transition` inside the caller's transaction ``conn``."""
+        return self._transition(conn, action_id, new, actor=actor, at=iso(now), detail=detail)
+
     def transition(
         self, action_id: str, new: str, *, actor: str, now: datetime, detail: str | None = None
     ) -> str:
@@ -294,6 +338,13 @@ class ProposalStore:
                     action_proposals.c.idempotency_key == key,
                 )
             ).scalar_one_or_none()
+
+    def action(self, action_id: str, conn: SAConnection | None = None) -> ActionRecord | None:
+        if conn is None:
+            with self._engine.connect() as own:
+                return self.action(action_id, own)
+        row = conn.execute(select(proposal_actions).where(proposal_actions.c.action_id == action_id)).first()
+        return None if row is None else _action(row)
 
     def get(self, proposal_id: str) -> ProposalRecord | None:
         with self._engine.connect() as conn:
