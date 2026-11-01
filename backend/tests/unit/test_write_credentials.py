@@ -29,8 +29,8 @@ from fastapi.testclient import TestClient
 from sqlalchemy import Engine
 
 from mia.actions.dispatch import DispatchRequest
+from mia.actions.platforms import WRITE_SPECS
 from mia.actions.proposals import ActionInput, ProposalError, Proposer
-from mia.actions.spec import WRITE_SPECS
 from mia.app import create_app
 from mia.connectors.base.card import ConnectionCheck, DiscoveredPart
 from mia.connectors.base.errors import AuthError

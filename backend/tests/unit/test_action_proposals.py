@@ -334,7 +334,7 @@ async def test_a_restricted_token_cannot_propose_for_another_project(site: Site)
         (ActionInput("meta_ads", "adset/s1", "targeting_countries", {"add": ["DE"]}), "not supported"),
         (ActionInput("meta_ads", "campaign/c1", "set_status", {"status": "archived"}), "paused or active"),
         (ActionInput("meta_ads", "adset/s1", "set_daily_budget", {"amount": "-5"}), "positive number"),
-        (ActionInput("google_ads", "campaign/g1", "set_status", {"status": "paused"}), "not supported"),
+        (ActionInput("tiktok_ads", "campaign/t1", "set_status", {"status": "paused"}), "not supported"),
     ],
 )
 async def test_actions_outside_the_catalog_or_breaking_a_constraint_are_refused(

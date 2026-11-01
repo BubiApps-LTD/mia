@@ -6,14 +6,14 @@ A spec is pure: from the action's params and the live entity it returns the plan
 live fields the action touches, their expected values after it, its inverse and platform warnings) or raises
 :class:`ActionRejectedError` with the platform constraint it breaks. It never calls an API; the approval
 engine reads the live state and dispatches. The connectors register their specs as their write tasks land
-(Google Ads P9.06, Meta P9.07, Apple Ads P9.08, TikTok P9.09); until then ``WRITE_SPECS`` is empty and a
-proposal for that platform is refused as not supported yet.
+(Google Ads P9.06, Meta P9.07, Apple Ads P9.08, TikTok P9.09); ``mia.actions.platforms`` collects them, and
+a proposal for an action type without a spec is refused as not supported yet.
 """
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from decimal import Decimal
-from typing import Any, Final, Protocol
+from typing import Any, Protocol
 
 from mia.connectors.base.live import LiveEntity
 
@@ -71,6 +71,3 @@ class WriteSpec(Protocol):
 
 WriteSpecs = Mapping[tuple[str, str], WriteSpec]
 """(source, action type) -> spec."""
-
-WRITE_SPECS: Final[dict[tuple[str, str], WriteSpec]] = {}
-"""The specs MIA ships; filled by the connector write tasks (P9.06-P9.09)."""

@@ -65,6 +65,9 @@ class Request:
     url: str
     headers: Mapping[str, str] = field(default_factory=dict)
     content: bytes | None = None
+    once: bool = False
+    """A write (``HttpClient.send_once``): the transport may move to the next address only when the
+    connection was never made; once the request may have reached the source it is not sent again."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -186,6 +189,30 @@ class HttpClient:
             raise BadResponse(f"response from {_origin(url)[1]} is not a JSON object")
         return decoded
 
+    async def send_once(
+        self, method: str, url: str, *, headers: Mapping[str, str] | None = None, content: bytes | None = None
+    ) -> Response:
+        """Send one request exactly once, for a write (docs/writes/approval-engine.md): egress checked and
+        paced like every request, but never retried, never redirected and never mapped to an error kind.
+
+        Every answer is returned as is (the caller decides what a status means for the write); a transport
+        failure after the connection may have been made is :class:`TransientError`, an outcome that is not
+        known."""
+        request = Request(method.upper(), url, dict(headers or {}), content, once=True)
+        self.check_egress(request.url)
+        await self.bucket.acquire()
+        try:
+            raw = await self._transport(request)
+        except SsrfRejectedError as exc:
+            raise EgressRefused(str(exc)) from exc
+        except TransportFailure as exc:
+            raise TransientError(f"transport failure ({exc}); the request may have been sent") from exc
+        response = Response(
+            status=raw.status, body=raw.body, headers=dict(getattr(raw, "headers", None) or {})
+        )
+        self._record_quota(response.headers)
+        return response
+
     def _redirect(self, previous: Request, status: int, location: str) -> Request:
         target = urljoin(previous.url, location)
         self.check_egress(target)
@@ -303,6 +330,8 @@ class HttpxTransport:
                     extensions={"sni_hostname": checked.host},
                 )
             except httpx.TransportError as exc:
+                if request.once and not isinstance(exc, httpx.ConnectError | httpx.ConnectTimeout):
+                    raise TransportFailure(type(exc).__name__) from exc
                 last = exc
                 continue
             return Response(status=answer.status_code, body=answer.content, headers=dict(answer.headers))

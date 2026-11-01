@@ -1,6 +1,6 @@
 # v1 action catalog
 
-> Last updated: 2026-10-31 — P9.01 · Source: blueprint §12.2 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P9.06 · Source: blueprint §12.2 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 | Action | Google Ads | Meta | Apple Ads | TikTok |
 |---|---|---|---|---|
@@ -12,4 +12,4 @@
 
 Every action outside this table is rejected: campaign creation, creatives, strategy type changes, audiences.
 
-Entities are named `<kind>/<id>` as the connector's `live_get` takes them: Google Ads `campaign`, `ad_group`, `ad`; Meta `campaign`, `adset`, `ad`; Apple Ads `campaign`, `adgroup`, `keyword`; TikTok `campaign`, `adgroup`, `ad`. The table lives in code as `backend/mia/actions/catalog.py` and is what `actions_capabilities` lists (P9.01); an action type is `supported` once its platform's write spec lands (P9.06-P9.09).
+Entities are named `<kind>/<id>` as the connector's `live_get` takes them: Google Ads `campaign`, `ad_group`, `ad`; Meta `campaign`, `adset`, `ad`; Apple Ads `campaign`, `adgroup`, `keyword`; TikTok `campaign`, `adgroup`, `ad`. The table lives in code as `backend/mia/actions/catalog.py` and is what `actions_capabilities` lists (P9.01); an action type is `supported` once its platform's write spec lands (Google Ads: P9.06, [rules](../connectors/google-ads.md#implementation-p906-writes); Meta, Apple Ads, TikTok: P9.07-P9.09). Google Ads `targeting_countries` params are `add`/`remove` ISO codes; `set_bid_target` params are `field` (`target_cpa` or `target_roas`, the campaign's own) and `value`.

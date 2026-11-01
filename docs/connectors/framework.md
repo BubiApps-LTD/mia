@@ -1,6 +1,6 @@
 # Connector framework
 
-> Last updated: 2026-10-31 — P9.05 · Source: blueprint §9.1, §9.2, §9.3, §9.4 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P9.06 · Source: blueprint §9.1, §9.2, §9.3, §9.4 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Contract
 
@@ -16,7 +16,7 @@ Each connector lives under `mia/connectors/<id>/` and declares the following (Py
 | `test_connection()` | Verifies the credential and permissions with a minimal call; reports a missing permission by name |
 | `streams[]` | List of streams (below) |
 | `live_get(entity)` | Live entity read (ad networks only): `async live_get(entity) -> LiveEntity(entity, fields, read_at)` with the fields the write actions touch; an entity outside the connection is `EntityNotFoundError` (a `LookupError`); both types live in `connectors/base/live.py` (Google Ads since P4.09, Meta Ads since P4.11, Apple Ads since P4.12, TikTok Ads since P6.04) |
-| `writes[]` | Supported write actions; each has `validate()`, `build_payload()`, `apply()`, `read_back()`, `inverse()` ([§12](../writes/approval-engine.md)). As built: a `WriteSpec` per action type plans the change (`mia.actions.spec`), the connector's `async apply_write(DispatchRequest)` sends it (`mia.actions.dispatch`, called only by the executor), and read-back is `live_get` |
+| `writes[]` | Supported write actions; each has `validate()`, `build_payload()`, `apply()`, `read_back()`, `inverse()` ([§12](../writes/approval-engine.md)). As built: a `WriteSpec` per action type plans the change (`mia.actions.spec`), the connector's `async apply_write(DispatchRequest)` sends it (`mia.actions.dispatch`, called only by the executor), and read-back is `live_get`; a write request goes out through `HttpClient.send_once` (one try, no retry or redirect; P9.06) |
 | `rate_limit` | Bucket policy: requests/second, requests/hour, quota headers, backoff |
 
 **Stream declaration:**

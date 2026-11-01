@@ -18,6 +18,8 @@
   restatement window (``pull_attribution_to_lake``); a deep reconciliation re-reads every day stream of the
   last 90 days once every 30 days (``pull_deep_reconcile_to_lake``); ``live_get`` reads an App campaign or
   ad group live for the approval engine.
+- **Writes** (P9.06, ``writes.py``): the write specs of the action catalog and ``apply_write``, one atomic
+  ``<resource>:mutate`` request sent once with the connection's write credential (D-13).
 - **Models:** ``core.ad_campaigns``, ``core.ad_perf_campaign_country_daily``, ``core.ad_conversions_daily``,
   ``core.conversion_actions``, ``core.google_asset_perf_daily``, ``core.ad_change_events``; the other streams
   stay in ``raw``.
@@ -36,6 +38,7 @@ from typing import Any, Final
 
 import pyarrow as pa
 
+from mia.actions.dispatch import DispatchRejectedError, DispatchRequest
 from mia.connectors.base import (
     AuthError,
     BadResponse,
@@ -50,7 +53,9 @@ from mia.connectors.base import (
     split_window,
 )
 from mia.connectors.base.card import ConnectionCheck, DiscoveredPart
+from mia.connectors.base.errors import ConnectorError
 from mia.connectors.base.spec import RateLimitSpec
+from mia.connectors.google_ads import writes
 from mia.connectors.google_ads.gaql import (
     CAMPAIGN_COUNTRY_DAILY,
     CAMPAIGNS,
@@ -79,8 +84,10 @@ from mia.connectors.google_ads.history import (
 from mia.connectors.google_ads.live import (
     EntityNotFoundError,
     LiveEntity,
+    ad_fields,
     ad_group_fields,
     ad_group_query,
+    ad_query,
     campaign_fields,
     campaign_query,
     locations_query,
@@ -482,11 +489,17 @@ class GoogleAdsConnector:
         return records
 
     async def live_get(self, entity: str, client: HttpClient | None = None) -> LiveEntity:
-        """The live state of ``campaign/<id>`` or ``ad_group/<id>`` (an App campaign of the account or one
-        of its ad groups) with the fields the write actions touch; ``EntityNotFoundError`` otherwise."""
+        """The live state of ``campaign/<id>``, ``ad_group/<id>`` or ``ad/<id>`` (an App campaign of the
+        account, one of its ad groups or ads) with the fields the write actions touch;
+        ``EntityNotFoundError`` otherwise."""
         kind, entity_id = parse_entity(entity)
         client = client or self.client()
         tokens, customer, login = self._session()
+        if kind == "ad":
+            results = await self.search(client, tokens, customer, ad_query(entity_id), login)
+            if not results:
+                raise EntityNotFoundError(f"{entity} is not an ad of an App campaign of {customer}")
+            return LiveEntity(f"{kind}/{entity_id}", ad_fields(results[0]), self._now())
         if kind == "ad_group":
             results = await self.search(client, tokens, customer, ad_group_query(entity_id), login)
             if not results:
@@ -500,6 +513,26 @@ class GoogleAdsConnector:
         return LiveEntity(
             f"{kind}/{entity_id}", campaign_fields(results[0], locations, countries), self._now()
         )
+
+    async def apply_write(self, request: DispatchRequest, client: HttpClient | None = None) -> None:
+        """Send one approved action (P9.06): one atomic mutate request, sent once (``writes.py``).
+
+        Only ``mia.actions.executor`` reaches it, through the app's dispatcher, with the connection's write
+        credential (D-13). Anything that fails before the request is sent is ``DispatchRejectedError``."""
+        client = client or self.client()
+        try:
+            tokens, customer, login = self._session()
+            geo = None
+            if request.action_type == "targeting_countries":
+                geo = writes.countries_by_code(await self.countries(client, tokens, customer, login))
+            mutate = writes.mutate_of(customer, request, geo)
+            headers = {**await self._headers(client, tokens, login), "Content-Type": "application/json"}
+        except ConnectorError as exc:
+            raise DispatchRejectedError(f"nothing was sent: {exc}") from None
+        body = json.dumps({"operations": mutate.operations}).encode("utf-8")
+        url = f"{API_URL}/customers/{customer}/{mutate.service}:mutate"
+        response = await client.send_once("POST", url, headers=headers, content=body)
+        writes.check_answer(response, len(mutate.operations))
 
     # --- source card --------------------------------------------------------------------------------
 

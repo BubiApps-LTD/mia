@@ -1,12 +1,14 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""C-08 ``live_get`` (connector framework): the live state of one App campaign or ad group.
+"""C-08 ``live_get`` (connector framework): the live state of one App campaign, ad group or ad.
 
 The approval engine reads it when an action is proposed and again right before it is executed (staleness
 check, docs/writes/approval-engine.md); ``read_back`` compares with it after a write. It returns the fields
 the v1 Google Ads actions touch (docs/writes/action-catalog.md): status; for a campaign also its budget
 (amount and whether the budget is shared), the bidding strategy with the tCPA/tROAS value and the location
-targeting (``campaign_criterion`` of type LOCATION, not removed). Only App campaigns and their ad groups
+targeting (``campaign_criterion`` of type LOCATION, not removed) with the targeted countries. Every entity
+carries its campaign's App subtype and bidding strategy goal type (the legacy App campaign check of the
+write specs, P9.06); an ad (``ad_group_ad``) its ad group. Only App campaigns, their ad groups and their ads
 are read; anything else is ``EntityNotFoundError``.
 """
 
@@ -19,8 +21,12 @@ from mia.connectors.google_ads.gaql import APP_FILTER, decimal, micros, required
 
 __all__ = ["ENTITY_TYPES", "EntityNotFoundError", "LiveEntity", "parse_entity"]
 
-ENTITY_TYPES: Final = ("campaign", "ad_group")
-_ENTITY: Final = re.compile(r"\A(campaign|ad_group)/(\d{1,19})\Z")
+ENTITY_TYPES: Final = ("campaign", "ad_group", "ad")
+_ENTITY: Final = re.compile(r"\A(campaign|ad_group|ad)/(\d{1,19})\Z")
+_CAMPAIGN_KIND: Final = (
+    "campaign.advertising_channel_sub_type",
+    "campaign.app_campaign_setting.bidding_strategy_goal_type",
+)
 
 LIVE_CAMPAIGN_FIELDS: Final = (
     "customer.currency_code",
@@ -28,6 +34,7 @@ LIVE_CAMPAIGN_FIELDS: Final = (
     "campaign.name",
     "campaign.status",
     "campaign.app_campaign_setting.app_id",
+    *_CAMPAIGN_KIND,
     "campaign.bidding_strategy_type",
     "campaign.target_cpa.target_cpa_micros",
     "campaign.target_roas.target_roas",
@@ -37,7 +44,20 @@ LIVE_CAMPAIGN_FIELDS: Final = (
     "campaign_budget.amount_micros",
     "campaign_budget.explicitly_shared",
 )
-LIVE_AD_GROUP_FIELDS: Final = ("campaign.id", "ad_group.id", "ad_group.name", "ad_group.status")
+LIVE_AD_GROUP_FIELDS: Final = (
+    "campaign.id",
+    *_CAMPAIGN_KIND,
+    "ad_group.id",
+    "ad_group.name",
+    "ad_group.status",
+)
+LIVE_AD_FIELDS: Final = (
+    "campaign.id",
+    *_CAMPAIGN_KIND,
+    "ad_group.id",
+    "ad_group_ad.ad.id",
+    "ad_group_ad.status",
+)
 LIVE_LOCATION_FIELDS: Final = (
     "campaign.id",
     "campaign_criterion.criterion_id",
@@ -47,10 +67,10 @@ LIVE_LOCATION_FIELDS: Final = (
 
 
 def parse_entity(entity: str) -> tuple[str, str]:
-    """``campaign/111`` or ``ad_group/5002`` → (type, id); ``ValueError`` otherwise."""
+    """``campaign/111``, ``ad_group/5002`` or ``ad/7001`` → (type, id); ``ValueError`` otherwise."""
     match = _ENTITY.match(entity.strip())
     if match is None:
-        raise ValueError(f"entity {entity!r} is not campaign/<id> or ad_group/<id>")
+        raise ValueError(f"entity {entity!r} is not campaign/<id>, ad_group/<id> or ad/<id>")
     return match.group(1), match.group(2)
 
 
@@ -68,6 +88,13 @@ def ad_group_query(ad_group_id: str) -> str:
     )
 
 
+def ad_query(ad_id: str) -> str:
+    return (
+        f"SELECT {', '.join(LIVE_AD_FIELDS)} FROM ad_group_ad "  # noqa: S608 - GAQL of fixed fields
+        f"WHERE {APP_FILTER} AND ad_group_ad.ad.id = {int(ad_id)} AND ad_group_ad.status != 'REMOVED'"
+    )
+
+
 def locations_query(campaign_id: str) -> str:
     return (
         f"SELECT {', '.join(LIVE_LOCATION_FIELDS)} FROM campaign_criterion "  # noqa: S608 - fixed fields
@@ -78,6 +105,15 @@ def locations_query(campaign_id: str) -> str:
 
 def _first(*values: Any) -> Any:
     return next((v for v in values if v is not None), None)
+
+
+def _kind_fields(result: Mapping[str, Any]) -> dict[str, Any]:
+    return {
+        "advertising_channel_sub_type": text(result, "campaign.advertising_channel_sub_type"),
+        "bidding_strategy_goal_type": text(
+            result, "campaign.app_campaign_setting.bidding_strategy_goal_type"
+        ),
+    }
 
 
 def campaign_fields(
@@ -99,6 +135,7 @@ def campaign_fields(
         "name": text(result, "campaign.name"),
         "status": text(result, "campaign.status"),
         "app_id": text(result, "campaign.app_campaign_setting.app_id"),
+        **_kind_fields(result),
         "bidding_strategy_type": text(result, "campaign.bidding_strategy_type"),
         "target_cpa": _first(
             micros(result, "campaign.target_cpa.target_cpa_micros"),
@@ -113,6 +150,7 @@ def campaign_fields(
         "budget_explicitly_shared": bool((result.get("campaignBudget") or {}).get("explicitlyShared")),
         "currency": text(result, "customer.currency_code"),
         "locations": targets,
+        "countries": sorted({t["country"] for t in targets if t["country"] and not t["negative"]}),
     }
 
 
@@ -122,4 +160,15 @@ def ad_group_fields(result: Mapping[str, Any]) -> dict[str, Any]:
         "campaign_id": required(result, "campaign.id"),
         "name": text(result, "ad_group.name"),
         "status": text(result, "ad_group.status"),
+        **_kind_fields(result),
+    }
+
+
+def ad_fields(result: Mapping[str, Any]) -> dict[str, Any]:
+    return {
+        "ad_id": required(result, "ad_group_ad.ad.id"),
+        "ad_group_id": required(result, "ad_group.id"),
+        "campaign_id": required(result, "campaign.id"),
+        "status": text(result, "ad_group_ad.status"),
+        **_kind_fields(result),
     }

@@ -302,6 +302,8 @@ async def test_live_get_reads_an_app_campaign_with_budget_bidding_and_locations(
         {"geo_target_constant": "geoTargetConstants/2840", "country": "US", "negative": False},
         {"geo_target_constant": "geoTargetConstants/2792", "country": "TR", "negative": True},
     ]
+    assert fields["countries"] == ["US"]  # targeted countries only, not the excluded TR
+    assert fields["advertising_channel_sub_type"] == "APP_CAMPAIGN"
     [campaign_query] = [q for q in api.queries if " FROM campaign WHERE " in q and "campaign.id = 111" in q]
     assert APP_FILTER in campaign_query
     [locations] = queries_for(api, "campaign_criterion")
@@ -316,11 +318,24 @@ async def test_live_get_reads_an_ad_group_and_refuses_anything_else() -> None:
         "campaign_id": "222",
         "name": "Android group",
         "status": "ENABLED",
+        "advertising_channel_sub_type": "APP_CAMPAIGN",
+        "bidding_strategy_goal_type": "OPTIMIZE_IN_APP_CONVERSIONS_TARGET_CONVERSION_COST",
     }
+    ad = await connector.live_get("ad/7001", client)
+    assert dict(ad.fields) == {
+        "ad_id": "7001",
+        "ad_group_id": "5001",
+        "campaign_id": "111",
+        "status": "ENABLED",
+        "advertising_channel_sub_type": "APP_CAMPAIGN",
+        "bidding_strategy_goal_type": "OPTIMIZE_INSTALLS_TARGET_INSTALL_COST",
+    }
+    with pytest.raises(EntityNotFoundError):
+        await connector.live_get("ad/1", client)
     with pytest.raises(EntityNotFoundError):
         await connector.live_get("campaign/999", client)
     with pytest.raises(EntityNotFoundError):
         await connector.live_get("ad_group/1", client)
-    for bad in ("campaign/abc", "keyword/1", "campaign/1 OR 1=1"):
+    for bad in ("campaign/abc", "keyword/1", "campaign/1 OR 1=1", "ad/x"):
         with pytest.raises(ValueError, match="not campaign"):
             await connector.live_get(bad, client)

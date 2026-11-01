@@ -43,8 +43,9 @@ from sqlalchemy.exc import IntegrityError
 from mia.actions import executor, state_machine
 from mia.actions.dispatch import Dispatcher, DispatchRequest
 from mia.actions.guardrails import GuardrailStore, GuardrailViolation, Planned, evaluate, reservation
+from mia.actions.platforms import WRITE_SPECS
 from mia.actions.proposals import STATUS_FIELD, Assignment, LiveRead, assigned
-from mia.actions.spec import WRITE_SPECS, ActionRejectedError, Impact, WriteSpecs
+from mia.actions.spec import ActionRejectedError, Impact, WriteSpecs
 from mia.actions.store import ActionRecord, ProposalStore, dumps, iso, plain
 from mia.connectors.base.live import EntityNotFoundError, LiveEntity
 from mia.state.connections import writes_enabled
