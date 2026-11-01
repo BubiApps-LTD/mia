@@ -3365,10 +3365,24 @@
             ],
             "title": "Name"
           },
+          "promoted_app_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Promoted App Ref"
+          },
           "reason": {
             "enum": [
               "unbound",
-              "conflict"
+              "conflict",
+              "no_app",
+              "unmatched",
+              "unsupported"
             ],
             "title": "Reason",
             "type": "string"

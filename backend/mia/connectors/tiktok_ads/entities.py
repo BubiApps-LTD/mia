@@ -1,10 +1,14 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""Entities of C-11 TikTok Ads (docs/connectors/tiktok-ads.md): campaign and ad group snapshots, live state.
+"""Entities of C-11 TikTok Ads (docs/connectors/tiktok-ads.md): campaign, ad group and app snapshots, live
+state.
 
 - **Snapshots** (``campaigns``, ``adgroups``): every page of ``campaign/get/`` and ``adgroup/get/`` of the
-  advertiser, one full snapshot a day (``keyed_upsert``). ``config_json`` keeps every field TikTok returned,
-  as returned; ``core.ad_campaigns`` and ``core.ad_sets`` keep the newest snapshot.
+  advertiser, one full snapshot a day (``keyed_upsert``). ``apps`` (P7.01): every page of ``app/list/``, the
+  advertiser's apps with TikTok's ``app_id`` and the store keys TikTok reports for it (package name,
+  download URL), so ``link.campaign_app`` can resolve a campaign's ``app_id`` to a registered app (V-07).
+  ``config_json`` keeps every field TikTok returned, as returned; ``core.ad_campaigns`` and ``core.ad_sets``
+  keep the newest snapshot.
 - **Money:** TikTok gives budgets and bids as amounts in the advertiser currency (not in minor units):
   stored as ``DECIMAL(38,9)`` with the advertiser currency (V-04). ``budget_mode`` says what the budget is:
   ``BUDGET_MODE_DAY`` (and the dynamic daily mode) a daily budget, ``BUDGET_MODE_TOTAL`` a lifetime budget,
@@ -50,6 +54,7 @@ ADGROUP_FIELDS: Final = (
     "optimization_goal", "optimization_event", "billing_event", "app_id", "location_ids",
     "placement_type", "create_time", "modify_time",
 )  # fmt: skip
+APP_FIELDS: Final = ("app_id", "app_name", "platform", "package_name", "download_url")
 AD_FIELDS: Final = (
     "ad_id", "ad_name", "adgroup_id", "campaign_id", "advertiser_id", "operation_status",
     "secondary_status", "create_time", "modify_time",
@@ -150,6 +155,31 @@ ADGROUPS_SCHEMA: Final = schema_of(
 )
 
 
+APPS_SCHEMA: Final = schema_of(
+    [
+        ("tiktok_app_id", pa.string(), False),
+        ("app_name", pa.string(), True),
+        ("platform", pa.string(), True),
+        ("package_name", pa.string(), True),
+        ("download_url", pa.string(), True),
+        ("config_json", pa.string(), False),
+    ]
+)
+
+
+def app_row(row: Mapping[str, Any], advertiser: Advertiser) -> Row:
+    """One app of the advertiser as TikTok reports it; the store keys stay as reported (V-07)."""
+    del advertiser  # an app has no money and no time zone
+    return {
+        "tiktok_app_id": required(row, "app_id"),
+        "app_name": text(row, "app_name"),
+        "platform": text(row, "platform"),
+        "package_name": text(row, "package_name"),
+        "download_url": text(row, "download_url"),
+        "config_json": as_json(dict(row)),
+    }
+
+
 def _times(row: Mapping[str, Any]) -> Row:
     return {
         "created_at": tiktok_time(row.get("create_time"), "create_time"),
@@ -233,7 +263,8 @@ CAMPAIGNS: Final = EntityStream(
     "campaigns", "campaign/get/", CAMPAIGN_FIELDS, "campaign_id", CAMPAIGNS_SCHEMA
 )
 ADGROUPS: Final = EntityStream("adgroups", "adgroup/get/", ADGROUP_FIELDS, "adgroup_id", ADGROUPS_SCHEMA)
-ENTITY_STREAMS: Final = (CAMPAIGNS, ADGROUPS)
+APPS: Final = EntityStream("apps", "app/list/", APP_FIELDS, "tiktok_app_id", APPS_SCHEMA)
+ENTITY_STREAMS: Final = (CAMPAIGNS, ADGROUPS, APPS)
 
 # --- live state ---------------------------------------------------------------------------------------------
 

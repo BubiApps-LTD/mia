@@ -192,6 +192,33 @@ describe("unassigned", () => {
     expect(await within(row).findByRole("alert")).toHaveTextContent("belongs to another project");
   });
 
+  it("says why the automatic assignment left a campaign out (P7.01)", async () => {
+    const server = new FakeUnassigned();
+    server.campaigns = [
+      item({ value: "1", name: "Site", reason: "no_app" }),
+      item({
+        value: "2",
+        name: "Other app",
+        reason: "unmatched",
+        promoted_app_ref: "com.example.other",
+      }),
+      item({
+        value: "3",
+        name: "Maps brand",
+        reason: "unsupported",
+        promoted_app_ref: "8800000001",
+      }),
+    ];
+    renderPanel(server);
+    const campaigns = await screen.findByRole("list", { name: "Campaigns" });
+    const rows = within(campaigns).getAllByRole("listitem");
+    expect(rows[0]).toHaveTextContent("It promotes no app");
+    expect(rows[0]).not.toHaveTextContent("Promoted app as reported");
+    expect(rows[1]).toHaveTextContent("not registered in any project");
+    expect(rows[1]).toHaveTextContent("Promoted app as reported: com.example.other");
+    expect(rows[2]).toHaveTextContent("cannot assign this promotion type automatically");
+  });
+
   it("says when nothing has reached the warehouse yet", async () => {
     const server = new FakeUnassigned();
     server.generation = null;

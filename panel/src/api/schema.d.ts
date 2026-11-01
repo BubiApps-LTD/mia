@@ -1987,11 +1987,13 @@ export interface components {
             kind: "campaign" | "store_app" | "ad_unit";
             /** Name */
             name: string | null;
+            /** Promoted App Ref */
+            promoted_app_ref?: string | null;
             /**
              * Reason
              * @enum {string}
              */
-            reason: "unbound" | "conflict";
+            reason: "unbound" | "conflict" | "no_app" | "unmatched" | "unsupported";
             /** Source */
             source: string;
             /** Status */

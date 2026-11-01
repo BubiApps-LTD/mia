@@ -5,7 +5,9 @@
 - ``GET /api/unassigned``: the campaigns, store apps and ad units of the current published generation that
   belong to no project (``project_id`` NULL in ``core``: never bound, or bound to several projects), each
   with the connections it can be assigned through and, when ``state.sqlite`` already gives it one project,
-  that project (the assignment applies with the next warehouse run).
+  that project (the assignment applies with the next warehouse run). A campaign carries the reason
+  ``link.campaign_app`` (P7.01) gives for it (no app, an app key no registered app has, an unsupported
+  promotion type, a conflict) and the app key the network reported.
 - ``POST /api/unassigned/assign``: one click gives the part to a project (a manual binding that replaces
   every other binding of the same part on the same source, ``ProjectStore.assign_part``).
 
@@ -79,6 +81,10 @@ class ProjectChoice(_Body):
     name: str
 
 
+Reason = Literal["unbound", "conflict", "no_app", "unmatched", "unsupported"]
+_LINK_REASONS: Final = frozenset({"conflict", "no_app", "unmatched", "unsupported"})
+
+
 class UnassignedItem(_Body):
     kind: Kind
     source: str
@@ -88,8 +94,14 @@ class UnassignedItem(_Body):
     name: str | None
     """The campaign name as the source reports it (untrusted text, S-08); ``None`` for apps and ad units."""
     status: str | None
-    reason: Literal["unbound", "conflict"]
-    """``unbound``: no project has it; ``conflict``: several projects do, so it mixes into none."""
+    reason: Reason
+    """``unbound``: no project has it; ``conflict``: several projects do, so it mixes into none. A campaign
+    has the automatic assignment's reason instead (P7.01): ``no_app`` (it reports no app, e.g. web traffic),
+    ``unmatched`` (the app it reports is not registered in any project) or ``unsupported`` (a promotion type
+    MIA cannot map, e.g. an Apple Maps brand)."""
+    promoted_app_ref: str | None = None
+    """The network's own key for the promoted app (store ID, store URL, TikTok app id) as reported (S-08);
+    ``None`` when it reports none and for store apps and ad units."""
     connections: list[ConnectionChoice]
     """The connections of its source it can be assigned through (narrowed to the ad account's)."""
     assigned_project_id: str | None
@@ -155,8 +167,15 @@ def _campaign_sql(tables: dict[str, set[str]]) -> str | None:
     need = {"platform", "account_id", "campaign_id", "name", "status", "project_id"}
     if not need <= tables.get("core.ad_campaigns", set()):
         return None
+    if {"platform", "campaign_id", "status", "promoted_app_ref"} <= tables.get("link.campaign_app", set()):
+        return (
+            "SELECT c.platform, c.account_id, c.campaign_id, c.name, c.status, l.status, l.promoted_app_ref "
+            "FROM core.ad_campaigns AS c LEFT JOIN link.campaign_app AS l "
+            "ON l.platform = c.platform AND l.campaign_id = c.campaign_id "
+            "WHERE c.project_id IS NULL ORDER BY c.platform, c.account_id, c.campaign_id"
+        )
     return (
-        "SELECT platform, account_id, campaign_id, name, status FROM core.ad_campaigns "
+        "SELECT platform, account_id, campaign_id, name, status, NULL, NULL FROM core.ad_campaigns "
         "WHERE project_id IS NULL ORDER BY platform, account_id, campaign_id"
     )
 
@@ -183,6 +202,8 @@ class _Resolver:
         value: str,
         name: str | None = None,
         state: str | None = None,
+        link_status: str | None = None,
+        promoted_app_ref: str | None = None,
     ) -> UnassignedItem:
         candidates = self._by_source.get(source, [])
         narrowed = [c for c in candidates if (source, account_id, c.connection_id) in self._accounts]
@@ -193,6 +214,9 @@ class _Resolver:
         ]
         manual = [b for b in bound if b.method == "manual"]
         projects = {b.project_id for b in (manual or bound)}
+        reason: Reason = "conflict" if len(projects) > 1 else "unbound"
+        if reason == "unbound" and link_status in _LINK_REASONS:
+            reason = link_status  # type: ignore[assignment]  # one of Reason
         return UnassignedItem(
             kind=kind,  # type: ignore[arg-type]  # one of Kind
             source=source,
@@ -200,7 +224,8 @@ class _Resolver:
             value=value,
             name=name,
             status=state,
-            reason="conflict" if len(projects) > 1 else "unbound",
+            reason=reason,
+            promoted_app_ref=promoted_app_ref,
             connections=[
                 ConnectionChoice(connection_id=c.connection_id, display_name=c.display_name)
                 for c in (narrowed or candidates)
@@ -259,7 +284,16 @@ def list_unassigned(request: Request) -> UnassignedList:
             result = run(sql)
             truncated |= result.truncated
             campaigns = [
-                resolve.item("campaign", str(r[0]), _text(r[1]), str(r[2]), _text(r[3]), _text(r[4]))
+                resolve.item(
+                    "campaign",
+                    str(r[0]),
+                    _text(r[1]),
+                    str(r[2]),
+                    _text(r[3]),
+                    _text(r[4]),
+                    _text(r[5]),
+                    _text(r[6]),
+                )
                 for r in result.rows
             ]
         for kind, key in _KEY_COLUMNS.items():

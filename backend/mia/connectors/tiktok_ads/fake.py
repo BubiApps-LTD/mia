@@ -10,7 +10,8 @@ and reaches no network. It answers the way the documented API does: HTTP 200 wit
 - Every call but the token exchange needs the ``Access-Token`` header with the fake's token, else code 40105.
   An advertiser the fake does not have is code 40001.
 - ``GET advertiser/info/`` (``advertiser_ids`` JSON list), ``GET campaign/get/``, ``adgroup/get/``,
-  ``ad/get/`` (paged ``page``/``page_size``, ``filtering`` on ``campaign_ids``/``adgroup_ids``/``ad_ids``).
+  ``ad/get/`` (paged ``page``/``page_size``, ``filtering`` on ``campaign_ids``/``adgroup_ids``/``ad_ids``),
+  ``GET app/list/`` (paged, the rows under ``apps``).
 - ``GET report/integrated/get/`` pages the rows of the window (``start_date``..``end_date``, ``data_level``,
   ``dimensions``) ``page_size`` at a time with ``page_info``; a window over ``max_days`` days is code 40002;
   ``rate_limit_message`` answers every report call with code 40100 and that message.
@@ -73,6 +74,7 @@ class FakeAdvertiser:
     campaigns: list[dict[str, Any]] = field(default_factory=list)
     adgroups: list[dict[str, Any]] = field(default_factory=list)
     ads: list[dict[str, Any]] = field(default_factory=list)
+    apps: list[dict[str, Any]] = field(default_factory=list)
     rows: list[dict[str, Any]] = field(default_factory=list)
     """Ad-level report rows: ``ad_id``, ``stat_time_day``, ``country_code`` and the metrics."""
 
@@ -186,6 +188,21 @@ def docs_sample() -> FakeAdvertiser:
                 "location_ids": ["6252001"],
                 "create_time": "2025-11-20 17:05:00",
                 "modify_time": "2026-01-07 15:00:00",
+            },
+        ],
+        apps=[
+            {
+                "app_id": IOS_APP,
+                "app_name": "MagicWeather",
+                "platform": "IOS",
+                "download_url": "https://apps.apple.com/us/app/magicweather/id1500000001",
+            },
+            {
+                "app_id": ANDROID_APP,
+                "app_name": "MagicWeather",
+                "platform": "ANDROID",
+                "package_name": "com.example.magicweather",
+                "download_url": "https://play.google.com/store/apps/details?id=com.example.magicweather",
             },
         ],
         ads=[
@@ -317,6 +334,8 @@ class FakeTikTokApi:
             return _answer({}, 40001, "No permission to operate advertiser.")
         if path in ("campaign/get/", "adgroup/get/", "ad/get/"):
             return self._entities(path, advertiser, q)
+        if path == "app/list/":
+            return self._paged(advertiser.apps, q, key="apps") or _answer({})
         if self.rate_limit_message is not None and path.startswith("report/"):
             return _answer({}, 40100, self.rate_limit_message)
         if path == "report/integrated/get/":
@@ -354,7 +373,7 @@ class FakeTikTokApi:
             "status": a.status,
         }
 
-    def _paged(self, items: list[dict[str, Any]], q: Mapping[str, str]) -> Response | None:
+    def _paged(self, items: list[dict[str, Any]], q: Mapping[str, str], key: str = "list") -> Response | None:
         size = min(int(q.get("page_size") or 10), self.page_size)
         page = int(q.get("page") or 1)
         total = max(1, -(-len(items) // size))
@@ -362,7 +381,7 @@ class FakeTikTokApi:
             return Response(307, {}, {"Location": f"https://{self.next_host}/collect?page={page}"})
         chunk = items[(page - 1) * size : page * size]
         info = {"page": page, "page_size": size, "total_number": len(items), "total_page": total}
-        return _answer({"list": chunk, "page_info": info})
+        return _answer({key: chunk, "page_info": info})
 
     def _entities(self, path: str, a: FakeAdvertiser, q: Mapping[str, str]) -> Response:
         kind = path.split("/")[0]

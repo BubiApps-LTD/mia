@@ -46,7 +46,7 @@ from mia.connectors.tiktok_ads.connector import (
     classify,
     rate_limit_wait,
 )
-from mia.connectors.tiktok_ads.entities import ADGROUPS, CAMPAIGNS
+from mia.connectors.tiktok_ads.entities import ADGROUPS, APPS, CAMPAIGNS
 from mia.connectors.tiktok_ads.fake import (
     AD_IOS,
     ADGROUP_ANDROID,
@@ -162,16 +162,16 @@ def test_declaration_is_an_account_level_advertiser_oauth_ads_source_with_the_co
     assert "company-domain" in notice
     assert "website" in notice
     assert (spec.rate_limit.requests_per_second, spec.rate_limit.requests_per_hour) == (10, 36000)
-    assert [s.name for s in spec.streams] == [*(s.name for s in STREAMS), "campaigns", "adgroups"]
+    assert [s.name for s in spec.streams] == [*(s.name for s in STREAMS), "campaigns", "adgroups", "apps"]
     for stream in STREAMS:
         declared = spec.stream(stream.name)
         assert declared.cursor is Cursor.DATE_WINDOW
         assert (declared.max_window_days, declared.restatement_days) == (30, 2)
         assert declared.attribution_lookback_days == 28
         assert declared.replacement.mode is ReplacementMode.REPLACE_SCOPE
-    for name in ("campaigns", "adgroups"):
+    for name in ("campaigns", "adgroups", "apps"):
         assert spec.stream(name).replacement.mode is ReplacementMode.KEYED_UPSERT
-    assert {f"tiktok_ads__{s}" for s in ("campaign_country_daily", "adgroups", "campaigns")} <= set(
+    assert {f"tiktok_ads__{s}" for s in ("campaign_country_daily", "adgroups", "campaigns", "apps")} <= set(
         declared_raw_schemas()
     )
 
@@ -415,6 +415,19 @@ async def test_campaigns_carry_budget_by_mode_and_the_app_id_of_their_ad_groups(
     groups = {r["adgroup_id"]: r for r in await connector.read_entities(client, ADGROUPS)}
     assert groups[ADGROUP_ANDROID]["roas_bid"] == Decimal("1.2")
     assert groups[ADGROUP_IOS]["location_ids_json"] == '["298795","6252001"]'
+
+
+async def test_apps_carry_tiktoks_app_id_and_the_store_keys_tiktok_reports() -> None:
+    """P7.01: the app list resolves a campaign's app_id to a store key in link.campaign_app (V-07)."""
+    connector, api, client, _ = setup()
+    apps = await connector.read_entities(client, APPS)
+    assert [(r["tiktok_app_id"], r["platform"], r["package_name"], r["download_url"]) for r in apps] == [
+        (IOS_APP, "IOS", None, "https://apps.apple.com/us/app/magicweather/id1500000001"),
+        (ANDROID_APP, "ANDROID", "com.example.magicweather",
+         "https://play.google.com/store/apps/details?id=com.example.magicweather"),
+    ]  # fmt: skip
+    assert json.loads(apps[0]["config_json"])["app_name"] == "MagicWeather"
+    assert any("/app/list/" in str(url) and "fields" not in str(url) for url in api.seen)
 
 
 async def test_live_get_reads_a_campaign_an_ad_group_and_an_ad_of_the_advertiser() -> None:

@@ -1,6 +1,6 @@
 # Panel
 
-> Last updated: 2026-10-31 — P6.04 · Source: blueprint §14.1, §14.2, §14.3 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P7.01 · Source: blueprint §14.1, §14.2, §14.3 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Principles
 
@@ -75,7 +75,7 @@ P2.04, J-03; code in `backend/mia/panel_api/projects.py` and `panel/src/projects
 - **Errors:** 404 unknown project, app, connection or binding; 409 conflict; 422 invalid input (bundle ID `com.example.app` form, package name Java-identifier segments, App Store ID digits).
 - **Warehouse:** the rows live in `state.sqlite` (`apps`, revision `0009`); the next warehouse run copies them into `core.apps` and `core.project_bindings` ([core tables](../data/core-tables.md)). The demo world registers its apps the same way.
 - **Project page tabs (P2.04):** **Apps** (list, remove, add form: platform, optional store connection, name, bundle ID/package name, App Store ID), **Sources** (bindings table with unbind; bind form: connection, part type, part ID), **Repos** (placeholder until the GitHub integration, P8.01). Campaigns, Actions and Data tabs arrive with P2.07/P7.01, P9 and P2.08. Tabs follow the WAI-ARIA tabs pattern (arrow keys, Home/End). Name, aliases and description are edited above the tabs.
-- Account connections are created on the source cards (P2.06; the Sources tab shows them below the bindings) and managed on the [Connections](#connections) page (P2.05); campaign assignment is P7.01/P7.10.
+- Account connections are created on the source cards (P2.06; the Sources tab shows them below the bindings) and managed on the [Connections](#connections) page (P2.05); campaigns are assigned automatically through the app registry (P7.01) and by hand on Unassigned; the full J-03 path is P7.10.
 
 ## Connections
 
@@ -115,12 +115,12 @@ P2.07, J-03; code in `backend/mia/panel_api/unassigned.py`, `ProjectStore.assign
 
 | Endpoint | Behaviour |
 |---|---|
-| `GET /api/unassigned` | The campaigns, store apps and ad units of the current published generation with `project_id` NULL in `core`, each with `reason` (`unbound`: no project has it; `conflict`: several projects do, so it mixes into none), the connections of its source it can be assigned through (narrowed to those whose `ad_account` binding is the item's account), and `assigned_project_id` when `state.sqlite` already gives it one project. Before the first warehouse run `generation` is `null` and the lists are empty |
+| `GET /api/unassigned` | The campaigns, store apps and ad units of the current published generation with `project_id` NULL in `core`, each with `reason` (`unbound`: no project has it; `conflict`: several projects do, so it mixes into none; for campaigns the automatic assignment's reason from `link.campaign_app`, P7.01: `no_app`, `unmatched`, `unsupported`) and, for campaigns, `promoted_app_ref` (the app key the network reported, shown as plain text), the connections of its source it can be assigned through (narrowed to those whose `ad_account` binding is the item's account), and `assigned_project_id` when `state.sqlite` already gives it one project. Before the first warehouse run `generation` is `null` and the lists are empty |
 | `POST /api/unassigned/assign` | `kind` (`campaign` / `store_app` / `ad_unit`), `connection_id`, `value`, `project_id`: one manual binding replaces every binding of the same part on the connections of the same source (resolves a conflict). 404 unknown project or connection; 409 a store app registered as another project's app (remove the app first, U-09); 422 another project's project-level connection or another kind |
 
 - **Reading the warehouse:** fixed SQL through the query worker on the published generation (T-01); no user text reaches it. Campaigns come from `core.ad_campaigns`; store apps and ad units from every `core` table with `source`, `account_id`, `project_id` and `store_app_ref` / `ad_unit_id` (today `core.store_installs_daily`; ad units appear with the ad revenue models), at most 5,000 rows per list (`truncated`).
 - **When it applies:** the binding is stored at once; the next warehouse run moves the part and its whole history to the project (`project_id` is derived in `core`, never written to raw data). Until then the row says "Assigned to …". Campaign names are source text and shown as plain text (S-08).
-- Automatic campaign → app assignment and unsupported promotion types arrive with `link.campaign_app` (P7.01); they land here when no project matches.
+- Automatic campaign → app assignment (P7.01, [link layer](../data/link-layer.md)): a campaign whose reported app key matches a registered app goes to that app's project without a click; one that promotes no app, an unregistered app or an unsupported promotion type lands here with that reason. A manual assignment here overrides the automatic one and persists across runs.
 
 ## Data
 

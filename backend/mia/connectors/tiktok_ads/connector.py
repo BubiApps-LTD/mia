@@ -60,11 +60,13 @@ from mia.connectors.base.live import EntityNotFoundError, LiveEntity
 from mia.connectors.base.spec import RateLimitSpec
 from mia.connectors.tiktok_ads.entities import (
     ADGROUPS,
+    APPS,
     CAMPAIGNS,
     ENTITY_STREAMS,
     LIVE_READ,
     EntityStream,
     adgroup_row,
+    app_row,
     campaign_apps,
     campaign_row,
     entity_fields,
@@ -115,7 +117,8 @@ RATE_LIMITED: Final = 40100
 NO_PERMISSION: Final = 40001
 PERMISSION_READ: Final = (
     "read access to this advertiser: sign in with a TikTok for Business user who can read the ad account "
-    "and grant the developer app's Ad Account, Campaign, Ad Group, Ad and Reporting read scopes"
+    "and grant the developer app's Ad Account, Campaign, Ad Group, Ad, App Management and Reporting read "
+    "scopes"
 )
 
 RAW_SCHEMAS: Final[Mapping[str, pa.Schema]] = {
@@ -394,6 +397,8 @@ class TikTokAdsConnector:
     def _page(data: Mapping[str, Any], path: str) -> tuple[list[Mapping[str, Any]], int]:
         items = data.get("list")
         if items is None:
+            items = data.get("apps")  # app/list/ names its rows apps
+        if items is None:
             items = []
         if not isinstance(items, list) or not all(isinstance(r, Mapping) for r in items):
             raise BadResponse(f"{path}: list is not a list of objects")
@@ -581,16 +586,17 @@ class TikTokAdsConnector:
     # --- entities ----------------------------------------------------------------------------------------
 
     async def _list(self, client: HttpClient, stream: EntityStream) -> list[Mapping[str, Any]]:
-        return await self.listing(
-            client,
-            stream.path,
-            {"advertiser_id": self.advertiser_id(), "fields": as_json(list(stream.fields))},
-        )
+        params = {"advertiser_id": self.advertiser_id()}
+        if stream is not APPS:  # app/list/ answers its fixed fields
+            params["fields"] = as_json(list(stream.fields))
+        return await self.listing(client, stream.path, params)
 
     async def read_entities(self, client: HttpClient, stream: EntityStream) -> list[Row]:
         """The raw rows of one entity snapshot (campaigns carry the app_id of their ad groups)."""
         advertiser = await self.advertiser_info(client)
-        if stream is ADGROUPS:
+        if stream is APPS:
+            rows = [app_row(r, advertiser) for r in await self._list(client, APPS)]
+        elif stream is ADGROUPS:
             rows = [adgroup_row(r, advertiser) for r in await self._list(client, ADGROUPS)]
         elif stream is CAMPAIGNS:
             apps = campaign_apps(await self._list(client, ADGROUPS))

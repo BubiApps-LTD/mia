@@ -233,12 +233,12 @@ infra/scripts/gate verify:smoke
 
 ## P7 — Link layer and automatic assignment
 
-- **Durum:** NOT_STARTED
+- **Durum:** IN_PROGRESS
 - **Bağımlılık:** P4
 - **Amaç:** Cross-source links, automatic campaign → app → project assignment, entity history and as-of queries ([link layer](docs/data/link-layer.md), [hist layer](docs/data/hist-layer.md)).
 
 ### Tasks
-- [ ] **P7.01 — link.campaign_app.** Automatic assignment (Google `app_id`, Meta promoted object/store URL, Apple `promotedObjectId` for `APPSTORE_APP` only, TikTok `app_id`), manual override, unsupported types stored as such; panel Unassigned flow. Kritik yol.
+- [x] **P7.01 — link.campaign_app.** Automatic assignment (Google `app_id`, Meta promoted object/store URL, Apple `promotedObjectId` for `APPSTORE_APP` only, TikTok `app_id`), manual override, unsupported types stored as such; panel Unassigned flow. Kritik yol.
 - [ ] **P7.02 — link.store_app.** Discovery candidates plus manual confirmation in the panel. Kritik yol.
 - [ ] **P7.03 — Identity links (V-07).** `link.user_alias` and `link.user_identity` from source-reported keys only; test that no probabilistic matching exists. Kritik yol.
 - [ ] ⛓P7.03 **P7.04 — Attribution claims.** `link.acquisition_episodes` and `link.attribution_claims` (many claims per user, claim sources of [link layer](docs/data/link-layer.md)); no arbitration. Kritik yol.

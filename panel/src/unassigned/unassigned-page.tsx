@@ -44,10 +44,18 @@ function stateText(item: UnassignedItem, projects: Project[]): string {
       item.assigned_project_id;
     return `Assigned to ${name}; it moves there with the next warehouse run.`;
   }
-  if (item.reason === "conflict") {
-    return "Bound to several projects, so its data goes to none of them.";
+  switch (item.reason) {
+    case "conflict":
+      return "Bound to several projects, so its data goes to none of them.";
+    case "no_app":
+      return "It promotes no app (e.g. web traffic), so it was not assigned automatically.";
+    case "unmatched":
+      return "The app it promotes is not registered in any project; add the app or assign it here.";
+    case "unsupported":
+      return "MIA cannot assign this promotion type automatically; assign it here.";
+    default:
+      return "Not bound to any project; its data goes to none of them.";
   }
-  return "Not bound to any project; its data goes to none of them.";
 }
 
 /**
@@ -94,6 +102,11 @@ function UnassignedRow({ item, projects }: { item: UnassignedItem; projects: Pro
           {item.kind === "campaign" ? ` · ID ${item.value}` : null}
           {item.status === null ? null : ` · ${item.status}`}
         </p>
+        {item.promoted_app_ref === null || item.promoted_app_ref === undefined ? null : (
+          <p className="text-sm break-all text-muted-foreground">
+            Promoted app as reported: {item.promoted_app_ref}
+          </p>
+        )}
         <p className="text-sm">{stateText(item, projects)}</p>
       </div>
       {item.connections.length === 0 ? (

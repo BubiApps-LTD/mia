@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# C-11 TikTok Ads (docs/connectors/tiktok-ads.md): the integrated report and the campaign and ad group lists of
-# one advertiser with the permanent access token of the user's own TikTok for Business developer app.
+# C-11 TikTok Ads (docs/connectors/tiktok-ads.md): the integrated report and the campaign, ad group and app lists
+# of one advertiser with the permanent access token of the user's own TikTok for Business developer app.
 id: tiktok_ads
 display_name: TikTok Ads
 category: ads
@@ -47,7 +47,7 @@ auth:
   steps:
     - text: Register as a developer in TikTok API for Business with your company e-mail and website.
       url: https://business-api.tiktok.com/portal
-    - text: Create a developer app with the Ads Management read scopes (Ad Account, Campaign, Ad Group, Ad, Reporting) and set its advertiser redirect URL to <panel address>/oauth/callback; wait for the review.
+    - text: Create a developer app with the Ads Management read scopes (Ad Account, Campaign, Ad Group, Ad, App Management, Reporting) and set its advertiser redirect URL to <panel address>/oauth/callback; wait for the review.
       url: https://business-api.tiktok.com/portal/apps
     - text: Enter the app ID, the secret and the advertiser ID here and save, then use "Sign in with TikTok" with a TikTok for Business user who can read the ad account.
 egress_domains:
@@ -146,3 +146,19 @@ streams:
       amounts in the advertiser currency, roas_bid TikTok's target value as reported), optimization goal and
       event, the promoted app_id and the targeted location ids (TikTok's location ids, not ISO codes). Names
       are free text the account owner typed (untrusted). The newest snapshot wins.
+  - name: apps
+    cursor: full_snapshot
+    max_window_days: 1
+    backfill_depth_days: 0
+    restatement_days: 0
+    replacement:
+      mode: keyed_upsert
+      scope: [tiktok_app_id]
+    schedule:
+      every: 1d
+      publication_lag_days: 0
+    retention_window_days: null
+    caveats: >-
+      The advertiser's apps (app/list/) with TikTok's app_id and the store keys TikTok reports for it: the
+      platform, the package name and the store download URL, as reported. link.campaign_app resolves a
+      campaign's app_id to a registered app through them (V-07). The newest snapshot wins.
