@@ -17,7 +17,7 @@ NOT_STARTED · IN_PROGRESS (at least one task done) · BLOCKED (only manual task
 | P3 | DONE | MCP core | — (MV-03 open; P3 phase review r0 result pending) |
 | P4 | BLOCKED | Connector wave 1 | P4.01 (⏸M04; P4.14, P4.15 ⏸M04) |
 | P5 | BLOCKED | Connector wave 2 | P5.07 (⏸M04; P5 phase review r0 result pending) |
-| P6 | NOT_STARTED | Connector wave 3 | P6.01 |
+| P6 | IN_PROGRESS | Connector wave 3 | P6.11 (P6.09 ⏸M05, P6.10 ⏸M17) |
 | P7 | NOT_STARTED | Link layer and automatic assignment | P7.01 |
 | P8 | NOT_STARTED | GitHub integration | P8.01 |
 | P9 | NOT_STARTED | Approved write engine | P9.01 |
@@ -204,7 +204,7 @@ infra/scripts/gate verify:smoke
 
 ## P6 — Connector wave 3: revenue alternatives, TikTok and MMPs
 
-- **Durum:** NOT_STARTED
+- **Durum:** IN_PROGRESS
 - **Bağımlılık:** P4
 - **Amaç:** Adapty, Superwall, TikTok Ads, AppsFlyer, Adjust and Tenjin, with plan detection.
 
