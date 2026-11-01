@@ -24,6 +24,7 @@ from mia.connectors.google_ads import GoogleAdsConnector
 from mia.connectors.google_play import GooglePlayConnector
 from mia.connectors.meta_ads import MetaAdsConnector
 from mia.connectors.revenuecat import RevenueCatConnector
+from mia.connectors.superwall import SuperwallConnector
 
 ConnectorFactory = Callable[[], RecordableConnector]
 
@@ -40,6 +41,7 @@ CONNECTORS: Sequence[ConnectorFactory] = (
     AdMobConnector,
     AppLovinMaxConnector,
     AdaptyConnector,
+    SuperwallConnector,
 )
 
 

@@ -1,13 +1,30 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
 -- grain: one row per provider chart, day, measure and segment
 -- keys: provider, account_id, chart_name, source_date, measure_index, segment_index
--- RevenueCat Charts (C-01) and the Adapty Analytics Export (C-02) as the provider computed them (D-10):
+-- RevenueCat Charts (C-01), the Adapty Analytics Export (C-02) and the Superwall hourly summaries (C-03)
+-- as the provider computed them (D-10):
 -- always vendor_computed, never merged, corrected or recomputed by MIA (U-01). Each charts/analytics pull
 -- replaces the account days of its window (replace_scope by account day), so a day the provider recomputed
 -- follows the newest pull. Adapty: a chart's metrics are its measures (answer order) and the points of one
--- metric and day are its segments (answer order); a point without a readable day stays in raw. project_id
--- comes from the rc_project or adapty_app binding (U-09).
-WITH adapty_reported AS (
+-- metric and day are its segments (answer order); a point without a readable day stays in raw. Superwall:
+-- sw.events_hr_agg read with FINAL and finalized by ClickHouse; chart events_hr_agg at resolution hour, each
+-- value column a measure (table order), each hour and dimension set of a day a segment (by hour, then
+-- dimensions); a value that is not a number stays in raw. project_id comes from the rc_project, adapty_app
+-- or superwall_app binding (U-09).
+WITH superwall_reported AS (
+    SELECT
+        account_id, pull_id, 'events_hr_agg' AS chart_name, CAST(NULL AS VARCHAR) AS chart_display_name,
+        'hour' AS resolution, source_date, source_tz, hour_at AS cohort_at, measure_index,
+        measure_name, CAST(NULL AS VARCHAR) AS measure_unit,
+        row_number() OVER (
+            PARTITION BY account_id, pull_id, measure_index, source_date ORDER BY hour_at, dimensions
+        ) - 1 AS segment_index,
+        dimensions AS segment_name, value, CAST(NULL AS BOOLEAN) AS incomplete,
+        CAST(NULL AS VARCHAR) AS currency, CAST(NULL AS TIMESTAMPTZ) AS last_computed_at
+    FROM raw.superwall__hourly_summary
+    WHERE value IS NOT NULL
+),
+adapty_reported AS (
     SELECT
         account_id, pull_id, chart_id AS chart_name, CAST(NULL AS VARCHAR) AS chart_display_name,
         'day' AS resolution, source_date, source_tz, CAST(NULL AS TIMESTAMPTZ) AS cohort_at,
@@ -30,12 +47,15 @@ reported AS (
     FROM raw.revenuecat__charts
     UNION ALL BY NAME
     SELECT 'adapty' AS provider, * FROM adapty_reported
+    UNION ALL BY NAME
+    SELECT 'superwall' AS provider, * FROM superwall_reported
 ),
 pulls AS (
     -- every published pull of the streams; an unchanged pull reads its rows from data_pull_id (V-08)
     SELECT source AS provider, account_id, pull_id, data_pull_id, pulled_at, window_start, window_end
     FROM raw.published_pulls
     WHERE (source = 'revenuecat' AND stream = 'charts') OR (source = 'adapty' AND stream = 'analytics')
+        OR (source = 'superwall' AND stream = 'hourly_summary')
 ),
 covered AS (
     -- the account days a pull replaces: every day of its window, rows or not, and every day it holds rows for
@@ -65,6 +85,7 @@ bound AS (
     FROM core.project_bindings
     WHERE (source = 'revenuecat' AND selector_type = 'rc_project')
         OR (source = 'adapty' AND selector_type = 'adapty_app')
+        OR (source = 'superwall' AND selector_type = 'superwall_app')
     GROUP BY source, selector_value
 )
 SELECT

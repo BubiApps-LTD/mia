@@ -169,6 +169,7 @@ def test_routes_need_a_session_and_csrf(data_dir: Path) -> None:
         assert [card["source"] for card in c.get("/api/sources").json()] == [
             "adapty",
             "revenuecat",
+            "superwall",
             "app_store_connect",
             "google_play",
             "apple_ads",

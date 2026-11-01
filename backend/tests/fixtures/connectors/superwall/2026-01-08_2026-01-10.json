@@ -1,0 +1,290 @@
+{
+ "connector": "superwall",
+ "exchanges": [
+  {
+   "request": {
+    "body": {
+     "text": "DESCRIBE TABLE sw.events_rep FORMAT JSON"
+    },
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "[REDACTED]",
+     "Content-Type": "text/plain; charset=utf-8"
+    },
+    "method": "POST",
+    "url": "https://api.superwall.com/v2/organizations/docs-org/query"
+   },
+   "response": {
+    "headers": {
+     "Content-Type": "application/json; charset=UTF-8"
+    },
+    "json": {
+     "data": [
+      {
+       "name": "applicationId",
+       "type": "UInt64"
+      },
+      {
+       "name": "name",
+       "type": "LowCardinality(String)"
+      },
+      {
+       "name": "ts",
+       "type": "DateTime64(3, 'UTC')"
+      },
+      {
+       "name": "appUserId",
+       "type": "String"
+      },
+      {
+       "name": "isSandbox",
+       "type": "Bool"
+      },
+      {
+       "name": "props",
+       "type": "String"
+      },
+      {
+       "name": "sdkVersion",
+       "type": "String"
+      }
+     ],
+     "meta": [
+      {
+       "name": "name",
+       "type": "String"
+      },
+      {
+       "name": "type",
+       "type": "String"
+      }
+     ],
+     "rows": 7,
+     "statistics": {
+      "bytes_read": 0,
+      "elapsed": 0.001,
+      "rows_read": 7
+     }
+    },
+    "status": 200
+   }
+  },
+  {
+   "request": {
+    "body": {
+     "text": "SELECT `applicationId`, `name`, toString(toDateTime64(`ts`, 6), 'UTC') AS `utc__ts`, `appUserId`, `isSandbox`, `props`, `sdkVersion` FROM sw.events_rep WHERE `applicationId` = 4021 AND `ts` >= toDateTime('2026-01-08 00:00:00', 'UTC') AND `ts` < toDateTime('2026-01-09 00:00:00', 'UTC') ORDER BY `ts`, `name`, `appUserId` LIMIT 50000 OFFSET 0 FORMAT JSON"
+    },
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "[REDACTED]",
+     "Content-Type": "text/plain; charset=utf-8"
+    },
+    "method": "POST",
+    "url": "https://api.superwall.com/v2/organizations/docs-org/query"
+   },
+   "response": {
+    "headers": {
+     "Content-Type": "application/json; charset=UTF-8"
+    },
+    "json": {
+     "data": [],
+     "meta": [],
+     "rows": 0,
+     "statistics": {
+      "bytes_read": 0,
+      "elapsed": 0.001,
+      "rows_read": 0
+     }
+    },
+    "status": 200
+   }
+  },
+  {
+   "request": {
+    "body": {
+     "text": "SELECT `applicationId`, `name`, toString(toDateTime64(`ts`, 6), 'UTC') AS `utc__ts`, `appUserId`, `isSandbox`, `props`, `sdkVersion` FROM sw.events_rep WHERE `applicationId` = 4021 AND `ts` >= toDateTime('2026-01-09 00:00:00', 'UTC') AND `ts` < toDateTime('2026-01-10 00:00:00', 'UTC') ORDER BY `ts`, `name`, `appUserId` LIMIT 50000 OFFSET 0 FORMAT JSON"
+    },
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "[REDACTED]",
+     "Content-Type": "text/plain; charset=utf-8"
+    },
+    "method": "POST",
+    "url": "https://api.superwall.com/v2/organizations/docs-org/query"
+   },
+   "response": {
+    "headers": {
+     "Content-Type": "application/json; charset=UTF-8"
+    },
+    "json": {
+     "data": [
+      {
+       "appUserId": "pii:80e3d950c54d",
+       "applicationId": "4021",
+       "isSandbox": false,
+       "name": "paywall_open",
+       "props": "{\"$presented_by_event_name\": \"onboarding_done\"}",
+       "sdkVersion": "4.0.0",
+       "utc__ts": "2026-01-09 10:00:00.000"
+      },
+      {
+       "appUserId": "pii:80e3d950c54d",
+       "applicationId": "4021",
+       "isSandbox": false,
+       "name": "paywall_close",
+       "props": "{\"$presented_by_event_name\": \"onboarding_done\"}",
+       "sdkVersion": "4.0.0",
+       "utc__ts": "2026-01-09 10:01:00.000"
+      },
+      {
+       "appUserId": "pii:80e3d950c54d",
+       "applicationId": "4021",
+       "isSandbox": false,
+       "name": "transaction_complete",
+       "props": "{\"product_id\": \"weekly_pro\"}",
+       "sdkVersion": "4.0.0",
+       "utc__ts": "2026-01-09 10:01:30.000"
+      },
+      {
+       "appUserId": "pii:2c6587566369",
+       "applicationId": "4021",
+       "isSandbox": false,
+       "name": "user_attributes",
+       "props": "{\"plan\": \"free\"}",
+       "sdkVersion": "4.0.0",
+       "utc__ts": "2026-01-09 12:00:00.000"
+      }
+     ],
+     "meta": [
+      {
+       "name": "applicationId",
+       "type": "String"
+      },
+      {
+       "name": "name",
+       "type": "String"
+      },
+      {
+       "name": "utc__ts",
+       "type": "String"
+      },
+      {
+       "name": "appUserId",
+       "type": "String"
+      },
+      {
+       "name": "isSandbox",
+       "type": "String"
+      },
+      {
+       "name": "props",
+       "type": "String"
+      },
+      {
+       "name": "sdkVersion",
+       "type": "String"
+      }
+     ],
+     "rows": 4,
+     "statistics": {
+      "bytes_read": 0,
+      "elapsed": 0.001,
+      "rows_read": 4
+     }
+    },
+    "status": 200
+   }
+  },
+  {
+   "request": {
+    "body": {
+     "text": "SELECT `applicationId`, `name`, toString(toDateTime64(`ts`, 6), 'UTC') AS `utc__ts`, `appUserId`, `isSandbox`, `props`, `sdkVersion` FROM sw.events_rep WHERE `applicationId` = 4021 AND `ts` >= toDateTime('2026-01-10 00:00:00', 'UTC') AND `ts` < toDateTime('2026-01-11 00:00:00', 'UTC') ORDER BY `ts`, `name`, `appUserId` LIMIT 50000 OFFSET 0 FORMAT JSON"
+    },
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "[REDACTED]",
+     "Content-Type": "text/plain; charset=utf-8"
+    },
+    "method": "POST",
+    "url": "https://api.superwall.com/v2/organizations/docs-org/query"
+   },
+   "response": {
+    "headers": {
+     "Content-Type": "application/json; charset=UTF-8"
+    },
+    "json": {
+     "data": [
+      {
+       "appUserId": "pii:c269dbd87acd",
+       "applicationId": "4021",
+       "isSandbox": true,
+       "name": "paywall_open",
+       "props": "{\"$presented_by_event_name\": \"onboarding_done\"}",
+       "sdkVersion": "4.0.0",
+       "utc__ts": "2026-01-10 08:00:00.000"
+      },
+      {
+       "appUserId": "pii:2c6587566369",
+       "applicationId": "4021",
+       "isSandbox": false,
+       "name": "paywall_decline",
+       "props": "{\"$presented_by_event_name\": \"settings_opened\"}",
+       "sdkVersion": "4.0.0",
+       "utc__ts": "2026-01-10 09:30:00.000"
+      },
+      {
+       "appUserId": "pii:2c6587566369",
+       "applicationId": "4021",
+       "isSandbox": false,
+       "name": "paywall_decline",
+       "props": "{\"$presented_by_event_name\": \"settings_opened\"}",
+       "sdkVersion": "4.0.0",
+       "utc__ts": "2026-01-10 09:30:00.000"
+      }
+     ],
+     "meta": [
+      {
+       "name": "applicationId",
+       "type": "String"
+      },
+      {
+       "name": "name",
+       "type": "String"
+      },
+      {
+       "name": "utc__ts",
+       "type": "String"
+      },
+      {
+       "name": "appUserId",
+       "type": "String"
+      },
+      {
+       "name": "isSandbox",
+       "type": "String"
+      },
+      {
+       "name": "props",
+       "type": "String"
+      },
+      {
+       "name": "sdkVersion",
+       "type": "String"
+      }
+     ],
+     "rows": 3,
+     "statistics": {
+      "bytes_read": 0,
+      "elapsed": 0.001,
+      "rows_read": 3
+     }
+    },
+    "status": 200
+   }
+  }
+ ],
+ "fixture_origin": "docs",
+ "format": "mia-connector-fixture",
+ "redacted": true,
+ "version": 1
+}

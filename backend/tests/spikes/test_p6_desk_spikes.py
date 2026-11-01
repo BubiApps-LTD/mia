@@ -65,7 +65,8 @@ def test_adr_is_indexed_and_covers_each_spike() -> None:
 @pytest.mark.parametrize(("connector", "spike"), sorted(CONNECTORS.items()))
 def test_connector_doc_records_spike_outcome(connector: str, spike: str) -> None:
     text = (ROOT / "docs" / "connectors" / f"{connector}.md").read_text(encoding="utf-8")
-    assert re.search(r"^> Last updated: \d{4}-\d\d-\d\d — P6\.01", text, re.M), "stamp is not P6.01"
+    # stamped by P6.01 or a later P6 task that builds on the outcome (P6.02 Adapty, P6.03 Superwall, ...)
+    assert re.search(r"^> Last updated: \d{4}-\d\d-\d\d — P6\.\d\d", text, re.M), "stamp before P6.01"
     section = text.partition("## Spike outcome")[2]
     assert section, f"{connector}.md has no 'Spike outcome' section"
     assert spike in section
