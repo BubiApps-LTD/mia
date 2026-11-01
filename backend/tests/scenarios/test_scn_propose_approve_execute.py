@@ -3,8 +3,8 @@
 """scn_propose_approve_execute (J-05), per platform with its fake API: Google Ads (P9.06), Meta (P9.07),
 Apple Ads (P9.08), TikTok (P9.09).
 
-P9.11 completes the journey. For each platform with write
-specs, through the real proposal and approval services:
+P9.11 completes the journey: every platform with write specs has one here (checked below), and for each,
+through the real proposal and approval services:
 
 - every (action type, entity kind) the catalog allows on the platform goes propose → approve → execute →
   read-back ``applied``, and its inverse (undo, a new proposal) brings the live state back;
@@ -576,3 +576,21 @@ async def test_a_tiktok_lost_response_is_unknown_never_resent_and_reconciled(
     [settled] = await site.approvals.reconcile()
     assert (settled.action_id, settled.status) == (planned["action_id"], "reconciled_applied")
     assert len(site.api.updates) == 1
+
+
+# --- every platform (P9.11) ---------------------------------------------------------------------------------
+
+JOURNEYS: dict[str, list[ActionInput]] = {
+    SOURCE: EVERY_ACTION,
+    META: EVERY_META_ACTION,
+    APPLE: EVERY_APPLE_ACTION,
+    TIKTOK: EVERY_TIKTOK_ACTION,
+}
+
+
+def test_every_platform_that_writes_has_a_complete_journey() -> None:
+    assert set(JOURNEYS) == {s for s, _ in WRITE_SPECS}
+    for source, actions in JOURNEYS.items():
+        assert {a.source for a in actions} == {source}
+        covered = {(a.action_type, a.entity.split("/")[0]) for a in actions}
+        assert covered == {(a, kind) for a in ACTION_TYPES for kind in entity_kinds(a, source)}, source
