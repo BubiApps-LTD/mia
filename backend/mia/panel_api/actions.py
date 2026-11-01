@@ -46,7 +46,7 @@ from mia.actions.guardrails import (
     GuardrailError,
     GuardrailStore,
 )
-from mia.actions.proposals import ActionInput, ProposalError, ProposalService, Proposer
+from mia.actions.proposals import EVIDENCE_ACCESS, ActionInput, ProposalError, ProposalService, Proposer
 from mia.actions.store import ActionRecord, ProposalStore
 from mia.panel_api.auth import reauthenticate, require_session
 from mia.panel_api.security import PASSWORD_MAX, PanelSession
@@ -414,7 +414,7 @@ async def get_proposal(proposal_id: str, request: Request) -> ProposalReview:
         expires_at=view["expires_at"],
         statuses=view["statuses"],
         rationale=view["rationale"],
-        evidence=view["evidence"],
+        evidence=[{k: v for k, v in e.items() if k != EVIDENCE_ACCESS} for e in view["evidence"]],
         actions=[
             ActionReview(
                 action_id=a["action_id"],

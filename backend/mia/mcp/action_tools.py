@@ -24,6 +24,7 @@ from mcp.types import CallToolResult, TextContent, ToolAnnotations
 from pydantic import BaseModel, Field
 
 from mia.actions.proposals import (
+    EVIDENCE_ACCESS,
     LIST_DEFAULT,
     LIST_MAX,
     MAX_ACTIONS,
@@ -42,6 +43,10 @@ from mia.mcp.untrusted import field_mark
 PROPOSE_SCOPE: Final = "propose"
 READ_SCOPE: Final = "read"
 EVIDENCE_ROWS: Final = 20
+WITHHELD: Final = (
+    "evidence result withheld: it was read under other table access than this token's; rerun the evidence "
+    "sql with sql_query"
+)
 READ_TOOLS: Final = ("actions_capabilities", "actions_list", "actions_get")
 PROPOSE_HINTS: Final = ToolAnnotations(
     read_only_hint=False, destructive_hint=False, idempotent_hint=False, open_world_hint=True
@@ -214,7 +219,7 @@ def _fit(data: dict[str, Any]) -> dict[str, Any]:
     if len(_text(data)) <= limit:
         return data
     notes = list(data.get("notes", []))
-    data["evidence"] = [{**e, "rows": []} for e in data["evidence"]]
+    data["evidence"] = [{**e, "rows": []} if "rows" in e else e for e in data["evidence"]]
     notes.append("evidence rows left out to fit the budget; rerun the evidence sql with sql_query")
     data["notes"] = notes
     events = data.get("events")
@@ -252,8 +257,30 @@ class ActionToolService:
             raise ReadError("this tool runs for one project: give a project ID, not 'portfolio'")
         return project
 
-    def _head(self, data: dict[str, Any]) -> dict[str, Any]:
-        return {"provenance": PROVENANCE, "untrusted": field_mark(list(UNTRUSTED_FIELDS)), **data}
+    def _head(self, caller: Caller, data: dict[str, Any]) -> dict[str, Any]:
+        evidence = self._authorized(caller, data.get("evidence", []))
+        return {
+            "provenance": PROVENANCE,
+            "untrusted": field_mark(list(UNTRUSTED_FIELDS)),
+            **data,
+            "evidence": evidence,
+        }
+
+    def _authorized(self, caller: Caller, evidence: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Saved evidence authorized against the current caller (S-10): a snapshot keeps its result only for
+        a caller with the read scope and the same access digest it was read under; otherwise only its label
+        and sql remain. A snapshot without a digest is withheld (fail closed)."""
+        if not evidence:
+            return []
+        current = self._reader.access_digest(caller) if READ_SCOPE in caller.scopes else None
+        out = []
+        for item in evidence:
+            saved = item.get(EVIDENCE_ACCESS)
+            if current is not None and saved == current:
+                out.append({k: v for k, v in item.items() if k != EVIDENCE_ACCESS})
+            else:
+                out.append({"label": item.get("label"), "sql": item.get("sql"), "withheld": WITHHELD})
+        return out
 
     def _evidence_run(self, caller: Caller, project: str) -> Callable[[str], dict[str, Any]] | None:
         if READ_SCOPE not in caller.scopes:
@@ -266,6 +293,7 @@ class ActionToolService:
                 raise ProposalError(str(exc)) from exc
             rows = [[_cell(v) for v in r] for r in result.rows[:EVIDENCE_ROWS]]
             return {
+                EVIDENCE_ACCESS: self._reader.access_digest(caller),
                 "columns": list(result.columns),
                 "rows": rows,
                 "truncated": len(result.rows) > EVIDENCE_ROWS,
@@ -303,18 +331,18 @@ class ActionToolService:
             for a in data["actions"]
         ]
         data = {**data, "validation": "valid", "guardrails": guardrails}
-        return _fit(self._head(data))
+        return _fit(self._head(caller, data))
 
     def cancel(
         self, caller: Caller, project: str, proposal_id: str, action_ids: list[str] | None
     ) -> dict[str, Any]:
         proposer = self._proposer(caller, PROPOSE_SCOPE)
         data = self._proposals.cancel(proposer, self._one(project), proposal_id, action_ids)
-        return _fit(self._head(data))
+        return _fit(self._head(caller, data))
 
     def get(self, caller: Caller, project: str, proposal_id: str) -> dict[str, Any]:
         proposer = self._proposer(caller, READ_SCOPE)
-        return _fit(self._head(self._proposals.get(proposer, self._one(project), proposal_id)))
+        return _fit(self._head(caller, self._proposals.get(proposer, self._one(project), proposal_id)))
 
     def list_actions(
         self, caller: Caller, project: str, statuses: list[str] | None, limit: int | None

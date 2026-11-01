@@ -761,6 +761,13 @@ class ReadService:
         exposure = "" if meta is None else meta.relations.exposure.digest()
         return binding_for(caller.access_token(), scope, self._policy(caller).digest(), exposure)
 
+    def access_digest(self, caller: Caller) -> str:
+        """The caller's table access and the generation's exposure policy as one digest: a snapshot read
+        under one digest (a saved evidence result) is shown only to a caller with the same digest (S-10)."""
+        meta = self.generation_meta()
+        exposure = "" if meta is None else meta.relations.exposure.digest()
+        return f"{self._policy(caller).digest()}:{exposure}"
+
     def sql_query(
         self,
         caller: Caller,

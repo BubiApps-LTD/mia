@@ -77,6 +77,9 @@ MAX_RATIONALE: Final = 4_000
 MAX_KEY: Final = 200
 MAX_PARAMS_BYTES: Final = 20_000
 MAX_EVIDENCE_BYTES: Final = 12_000
+EVIDENCE_ACCESS: Final = "access"
+"""The key of an evidence snapshot's access digest: the reading token's table access and the exposure
+policy it was read under. Only a caller with the same digest gets the snapshot's result back (S-10)."""
 LIST_DEFAULT: Final = 20
 LIST_MAX: Final = 100
 STATUS_FIELD: Final = "status"

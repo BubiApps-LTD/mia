@@ -589,3 +589,42 @@ async def test_the_tool_layer_runs_evidence_in_the_sandbox_and_matches_its_schem
             await tools.propose(caller, "p1", [pause], "why", bad, None)
     finally:
         site.close()
+
+
+async def test_saved_evidence_is_authorized_against_the_reading_token() -> None:
+    """P9 review r1 (S-10): a token with narrower table access reads a proposal of its project without the
+    evidence results another token saved, in ``actions_get`` and ``actions_cancel`` alike. A token with the
+    same access gets them back."""
+    site = make_service(FIXTURE)
+    try:
+        tools = ActionToolService(site.proposals, site.reader)
+        author = Caller("tok-a", ("read", "propose"), ("p1",))
+        same = Caller("tok-same", ("read", "propose"), ("p1",))
+        narrow = Caller("tok-b", ("read", "propose"), ("p1",), ("core.ad_campaigns",), False)
+        pause = ActionArg(
+            source="meta_ads",
+            entity="campaign/c-alpha",
+            action_type="set_status",
+            params={"status": "paused"},
+        )
+        evidence = [
+            EvidenceArg(sql="SELECT campaign, day FROM core.campaign_days ORDER BY day", label="days")
+        ]
+        data = await tools.propose(author, "p1", [pause], "Paused for the test.", evidence, "key-ev")
+        pid = data["proposal_id"]
+        assert data["evidence"][0]["rows"] == [["c-alpha", "2026-10-01"], ["c-alpha", "2026-10-02"]]
+        assert "access" not in data["evidence"][0]
+
+        assert tools.get(same, "p1", pid)["evidence"] == data["evidence"]
+        for shown in (
+            tools.get(narrow, "p1", pid),
+            tools.cancel(narrow, "p1", pid, None),
+        ):
+            (item,) = shown["evidence"]
+            assert set(item) == {"label", "sql", "withheld"}, item
+            assert "c-alpha" not in str(shown["evidence"])
+            assert "rerun the evidence sql" in item["withheld"]
+        GetResult.model_validate(tools.get(narrow, "p1", pid))
+        assert tools.get(author, "p1", pid)["evidence"] == data["evidence"]
+    finally:
+        site.close()
