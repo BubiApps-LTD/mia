@@ -22,7 +22,7 @@ NOT_STARTED · IN_PROGRESS (at least one task done) · BLOCKED (only manual task
 | P8 | IN_PROGRESS | GitHub integration | P8.05 (review follow-ups P8.05–P8.08) |
 | P9 | IN_PROGRESS | Approved write engine | P9.13 (review follow-ups P9.13–P9.15; P9.12 ⏸M04) |
 | P10 | BLOCKED | Remote access, OAuth, backup | P10.07 (⏸M10; P10 phase review r0 result pending) |
-| P11 | NOT_STARTED | Pilot | P11.01 |
+| P11 | BLOCKED | Pilot | P11.03 (⏸M04,M06,M10; P11.04–P11.09 wait on P11.03; P11 phase review r0 result pending) |
 | P12 | NOT_STARTED | Open source launch preparation | P12.01 |
 
 ## Next task
