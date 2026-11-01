@@ -1,6 +1,6 @@
 # Source catalog
 
-> Last updated: 2026-10-31 — P5.04 · Source: blueprint §10, §10.1, §10.2 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P5.05 · Source: blueprint §10, §10.1, §10.2 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 The information in this section was verified against official documentation on 2026-10-30 (references [§29](../reference/bibliography.md)). The "(SP-xx)" mark indicates a point that could not be verified and will be closed by a spike. Each connector's `connector.yaml` file is generated from this section; changes require an ADR.
 
@@ -20,7 +20,7 @@ The information in this section was verified against official documentation on 2
 | C-10 | [Apple Ads](apple-ads.md) | Ads | OAuth client credentials (ES256 JWT) | Campaign, ad group, ad, keyword and search term reports; impression share; campaign-country and search term reports, impression share, search term popularity, entities, audit history and `live_get` since P4.12 | Daily chunks 90 days/request; hourly 365 days | 7 days | ✓ | P4 |
 | C-11 | TikTok Ads | Ads | Advertiser OAuth → permanent token | Integrated report (campaign, set, ad × country) | SP-11 | 2 days | ✓ | P6 |
 | C-12 | [AdMob](admob.md) | Ad revenue | OAuth (the user's Cloud project) | Network and mediation reports; both → `core.ad_revenue_daily` since P5.04 | SP-13 | 30 days | — | P5 |
-| C-13 | AppLovin MAX | Ad revenue | Report key | Revenue Reporting, User-Level Ad Revenue | **45 days** (V-06) | 7 days | — | P5 |
+| C-13 | [AppLovin MAX](applovin-max.md) | Ad revenue | Report key | Revenue Reporting → `core.ad_revenue_daily`, User-Level Ad Revenue → `core.user_ad_revenue` since P5.05 | **45 days** (V-06) | 7 days | — | P5 |
 | C-14 | AppsFlyer | MMP | v2 bearer token | Aggregate (geo-by-date, partners-by-date), raw installs and events (if the plan allows) | Aggregate 25 months; raw 31-60/90 days | 14 days | — | P6 |
 | C-15 | Adjust | MMP | API token (+ bucket) | Report Service (Parquet); raw data from the user's bucket | SP-15 | 14 days | — | P6 |
 | C-16 | Tenjin | MMP | API token | Reporting Metrics API tables | SP-15 | 7 days (cohort 37) | — | P6 |

@@ -1,6 +1,6 @@
 # `core` tables and common columns
 
-> Last updated: 2026-10-31 — P5.04 · Source: blueprint §8.4, §8.5 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P5.05 · Source: blueprint §8.4, §8.5 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Common columns (in every fact table)
 
@@ -95,8 +95,8 @@ The grain and natural key of each table are defined in the catalog. The list bel
 
 | Table | Grain | Source |
 |---|---|---|
-| `core.ad_revenue_daily` | app × day × country × format × network × ad unit | AdMob (network/mediation), MAX Revenue Reporting; AdMob since P5.04: `report` (`network`/`mediation`, overlapping, never added), `revenue` (estimated earnings) + `currency`, `impressions`, `clicks`, `ad_requests`, `matched_requests`, `warnings`; project from the `ad_unit` binding |
-| `core.user_ad_revenue` | user × day × ad unit | MAX User-Level (IDFA/GAID, IDFV, `user_id`, impressions, revenue) |
+| `core.ad_revenue_daily` | app × day × country × format × network × ad unit | AdMob (network/mediation), MAX Revenue Reporting; AdMob since P5.04: `report` (`network`/`mediation`, overlapping, never added), `revenue` (estimated earnings) + `currency`, `impressions`, `clicks`, `ad_requests`, `matched_requests`, `warnings`; project from the `ad_unit` binding; MAX since P5.05: `report` `max`, UTC days, USD, AppLovin's `ecpm` (`vendor_computed`) |
+| `core.user_ad_revenue` | user × day × ad unit | MAX User-Level (IDFA/GAID, IDFV, `user_id`, impressions, revenue); since P5.05: `advertising_id` and `idfv` hashed for agents, `placement`, project from the `applovin_max` `ad_unit` binding |
 
 **MMP**
 

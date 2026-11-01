@@ -14,6 +14,7 @@ import pyarrow as pa
 from mia.connectors.admob import AdMobConnector
 from mia.connectors.app_store_connect import AppStoreConnectConnector
 from mia.connectors.apple_ads import AppleAdsConnector
+from mia.connectors.applovin_max import AppLovinMaxConnector
 from mia.connectors.base.recorder import RecordableConnector
 from mia.connectors.bigquery_bridge import BigQueryBridgeConnector
 from mia.connectors.ecb_fx import EcbFxConnector
@@ -36,6 +37,7 @@ CONNECTORS: Sequence[ConnectorFactory] = (
     Ga4Connector,
     BigQueryBridgeConnector,
     AdMobConnector,
+    AppLovinMaxConnector,
 )
 
 

@@ -152,3 +152,10 @@ apis:
     checked: 2026-10-31
     shutdown: null
     source: https://developers.google.com/admob/api/release-notes
+  - connector: applovin_max
+    api: AppLovin MAX Revenue Reporting and User-Level Ad Revenue APIs (no version number; the max endpoint family)
+    version: max
+    owner: maintainer
+    checked: 2026-10-31
+    shutdown: null
+    source: https://support.applovin.com/en/max/reporting-apis/revenue-reporting-api/

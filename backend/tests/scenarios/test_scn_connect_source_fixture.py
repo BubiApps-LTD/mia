@@ -84,6 +84,12 @@ account, its apps, ad units and one report, and discovery offers the ad units; t
 reports are pulled and the build publishes ``core.ad_revenue_daily`` (two overlapping reports, earnings in the
 reporting currency, AdMob's warnings) with the project of each bound ad unit, invisible from another project.
 An unchanged re-pull writes no file and a restatement inside the 30 days replaces the account day in full.
+
+C-13 AppLovin MAX (P5.05): the card test reads the last 7 days with the Report Key and discovery offers the
+MAX ad units; Revenue Reporting and the User-Level Ad Revenue CSVs are pulled and the build publishes
+``core.ad_revenue_daily`` (report ``max``, USD, AppLovin's own eCPM) and ``core.user_ad_revenue`` (device
+IDs hashed for agents) with the project of each bound ad unit, invisible from another project. An unchanged
+re-pull writes no file and a restatement inside the 7 days replaces the account day in full.
 """
 
 import json
@@ -2199,7 +2205,7 @@ async def test_scn_connect_source_fixture_admob(data_dir: Path) -> None:
         ).fetchall() == [("DECIMAL(38,9)", "DATA_DELAYED")]
         assert conn.execute(
             "SELECT count(*) FROM meta.columns WHERE dataset = 'core.ad_revenue_daily'"
-        ).fetchall() == [(24,)]
+        ).fetchall() == [(25,)]
 
         # project scope (U-09): the other project sees none of the account's ad revenue
         catalog_rows = conn.execute(
@@ -2234,3 +2240,173 @@ async def test_scn_connect_source_fixture_admob(data_dir: Path) -> None:
             ("mediation", WEATHER_BANNER, "1.150000000"),
             ("network", WEATHER_BANNER, "1.150000000"),
         ]
+
+
+# --- C-13 AppLovin MAX (P5.05) ------------------------------------------------------------------------------
+
+MAX_NOW = datetime(2026, 1, 8, 10, 0, tzinfo=UTC)
+MAX_SQL = (
+    "SELECT CAST(source_date AS VARCHAR), source_tz, app_id, platform, ad_unit_id, network, country, "
+    "ad_format, CAST(revenue AS VARCHAR), currency, impressions, CAST(ecpm AS VARCHAR), project_id "
+    "FROM core.ad_revenue_daily WHERE source = 'applovin_max' ORDER BY source_date, ad_unit_id, network"
+)
+MAX_USER_SQL = (
+    "SELECT CAST(source_date AS VARCHAR), app_id, platform, ad_unit_id, placement, advertising_id, idfv, "
+    "user_id, impressions, CAST(revenue AS VARCHAR), currency, project_id FROM core.user_ad_revenue "
+    "ORDER BY source_date, app_id, ad_unit_id, user_id"
+)
+
+
+async def test_scn_connect_source_fixture_applovin_max(data_dir: Path) -> None:
+    """C-13 AppLovin MAX (P5.05): card test and ad unit discovery with the Report Key, Revenue Reporting and
+    User-Level Ad Revenue → core.ad_revenue_daily (report max) and core.user_ad_revenue with the bound ad
+    units' project, device IDs hashed for agents, invisible from another project; a restatement inside the
+    7 days replaces the account day in full and an unchanged re-pull writes no file."""
+    from mia.connectors.applovin_max import AppLovinMaxConnector
+    from mia.connectors.applovin_max.fake import (
+        GAID_1,
+        IDFA_ZERO,
+        IDFV_1,
+        SKY_BANNER,
+        WEATHER_BANNER,
+        WEATHER_IOS_INTER,
+        WEATHER_REWARDED,
+        FakeMaxApi,
+        docs_sample,
+        restate,
+    )
+
+    account = docs_sample()
+    api = FakeMaxApi(account=account, today=MAX_NOW.date())
+    credential = {"report_key": account.report_key, "account_name": "studio"}
+    connector = AppLovinMaxConnector(transport=api, now=lambda: MAX_NOW)
+    check = await connector.test_connection(credential)
+    assert check.message.startswith("AppLovin MAX account studio is readable: 3 app(s) and 4 ad unit(s)")
+    parts = await connector.discover(credential)
+    assert {p.selector_value for p in parts} == {
+        WEATHER_BANNER,
+        WEATHER_REWARDED,
+        WEATHER_IOS_INTER,
+        SKY_BANNER,
+    }
+
+    connector = AppLovinMaxConnector(credential, transport=api, now=lambda: MAX_NOW)
+    client = make_client(connector.egress_domains, api)
+    writer = LakeWriter(data_dir / "lake", clock=Clock())
+    window = (date(2026, 1, 5), date(2026, 1, 7))
+    revenue = await connector.pull_revenue_to_lake(client, writer, *window)
+    users = await connector.pull_user_revenue_to_lake(client, writer, *window)
+    assert [(r.stream, r.status) for r in revenue + users] == [("revenue_daily", "written")] + [
+        ("user_revenue_daily", "written")
+    ] * 3
+
+    # the MagicWeather units bound to its project (the rewarded one manually, overriding an automatic binding
+    # to the other project); PocketSky's banner stays unbound
+    snapshot = ProjectSnapshot(
+        projects=RC_SNAPSHOT.projects,
+        connections=(
+            Connection("conn-max", "applovin_max", "account", None, "AppLovin MAX", "active", None),
+        ),
+        bindings=(
+            Binding("prj-weather", "conn-max", "applovin_max", "ad_unit", WEATHER_BANNER, "auto"),
+            Binding("prj-weather", "conn-max", "applovin_max", "ad_unit", WEATHER_REWARDED, "manual"),
+            Binding("prj-other", "conn-max", "applovin_max", "ad_unit", WEATHER_REWARDED, "auto"),
+            Binding("prj-weather", "conn-max", "applovin_max", "ad_unit", WEATHER_IOS_INTER, "auto"),
+        ),
+    )
+    target = data_dir / "mia.duckdb"
+    models, catalog = load_models(models_dir()), load_catalog(catalog_dir())
+    rebuild_warehouse(data_dir / "lake", target, models, catalog, snapshot)
+    wa, wi, sa = "com.example.magicweather", "com.example.magicweather.ios", "com.example.pocketsky"
+    w, usd = "prj-weather", "USD"
+    with duckdb.connect(str(target), read_only=True) as conn:
+        assert conn.execute(MAX_SQL).fetchall() == [
+            ("2026-01-05", "UTC", wa, "android", WEATHER_BANNER, "APPLOVIN_EXCHANGE", "TR", "BANNER",
+             "1.250000000", usd, 900, "1.388889000", w),
+            ("2026-01-05", "UTC", wa, "android", WEATHER_REWARDED, "APPLOVIN_EXCHANGE", "TR", "REWARD",
+             "3.400000000", usd, 120, "28.333333000", w),
+            ("2026-01-05", "UTC", wa, "android", WEATHER_REWARDED, "FACEBOOK_NETWORK", "TR", "REWARD",
+             "2.050000000", usd, 80, "25.625000000", w),
+            ("2026-01-05", "UTC", wi, "ios", WEATHER_IOS_INTER, "ADMOB_BIDDING", "US", "INTER",
+             "5.120000000", usd, 210, "24.380952000", w),
+            ("2026-01-05", "UTC", sa, "android", SKY_BANNER, "APPLOVIN_EXCHANGE", "DE", "BANNER",
+             "0.410000000", usd, 300, "1.366667000", None),
+            ("2026-01-06", "UTC", wa, "android", WEATHER_BANNER, "APPLOVIN_EXCHANGE", "TR", "BANNER",
+             "1.100000000", usd, 850, "1.294118000", w),
+            ("2026-01-06", "UTC", wi, "ios", WEATHER_IOS_INTER, "ADMOB_BIDDING", "US", "INTER",
+             "4.800000000", usd, 190, "25.263158000", w),
+            ("2026-01-07", "UTC", wa, "android", WEATHER_BANNER, "APPLOVIN_EXCHANGE", "TR", "BANNER",
+             "0.980000000", usd, 800, "1.225000000", w),
+        ]  # fmt: skip
+        assert conn.execute(
+            "SELECT DISTINCT report, clicks, ad_requests, warnings FROM core.ad_revenue_daily"
+        ).fetchall() == [("max", None, None, None)]
+        assert conn.execute(MAX_USER_SQL).fetchall() == [
+            ("2026-01-05", wa, "android", WEATHER_BANNER, "home", GAID_1, None, "u-1001", 600, "0.840000000",
+             usd, w),
+            ("2026-01-05", wa, "android", WEATHER_BANNER, "home", None, None, "u-1002", 300, "0.410000000",
+             usd, w),
+            ("2026-01-05", wa, "android", WEATHER_REWARDED, "forecast", GAID_1, None, "u-1001", 200,
+             "5.450000000", usd, w),
+            ("2026-01-05", wi, "ios", WEATHER_IOS_INTER, None, IDFA_ZERO, IDFV_1, "u-2001", 210,
+             "5.120000000", usd, w),
+            ("2026-01-05", sa, "android", SKY_BANNER, None, None, None, None, 300, "0.410000000", usd, None),
+            ("2026-01-06", wa, "android", WEATHER_BANNER, "home", GAID_1, None, "u-1001", 850, "1.100000000",
+             usd, w),
+            ("2026-01-06", wi, "ios", WEATHER_IOS_INTER, None, IDFA_ZERO, IDFV_1, "u-2001", 190,
+             "4.800000000", usd, w),
+            ("2026-01-07", wa, "android", WEATHER_BANNER, "home", GAID_1, None, "u-1001", 800, "0.980000000",
+             usd, w),
+        ]  # fmt: skip
+        assert conn.execute(
+            "SELECT dataset, column_name, vendor_computed FROM meta.columns "
+            "WHERE column_name = 'ecpm' AND dataset = 'core.ad_revenue_daily'"
+        ).fetchall() == [("core.ad_revenue_daily", "ecpm", True)]
+
+        # agents see the device IDs hashed and only their project's rows (S-10, U-09)
+        catalog_rows = conn.execute(
+            "SELECT dataset, column_name, pii_class, mcp_exposure FROM meta.columns"
+        ).fetchall()
+        exposure = Exposure.from_catalog(catalog_rows)
+        assert exposure.of("core.user_ad_revenue", "advertising_id") == "hash"
+        assert exposure.of("core.user_ad_revenue", "idfv") == "hash"
+        columns = conn.execute(
+            "SELECT table_schema || '.' || table_name, list(column_name ORDER BY ordinal_position) "
+            "FROM information_schema.columns WHERE table_schema IN ('core', 'link', 'raw', 'meta') "
+            "GROUP BY ALL"
+        ).fetchall()
+        relations = Relations.from_columns(dict(columns), exposure)
+        policy = Policy(hash_key="k" * 32)
+        ids = compile_query(
+            "SELECT DISTINCT advertising_id FROM core.user_ad_revenue WHERE advertising_id IS NOT NULL",
+            Scope("prj-weather"),
+            relations,
+            policy,
+        )
+        hashed = {r[0] for r in conn.execute(ids.sql).fetchall()}
+        assert len(hashed) == 2
+        assert not hashed & {GAID_1, IDFA_ZERO}
+        for count in (
+            "SELECT count(*) FROM core.ad_revenue_daily",
+            "SELECT count(*) FROM core.user_ad_revenue",
+        ):
+            expected = 7
+            mine = compile_query(count, Scope("prj-weather"), relations, policy)
+            other = compile_query(count, Scope("prj-other"), relations, policy)
+            assert conn.execute(mine.sql).fetchall() == [(expected,)]
+            assert conn.execute(other.sql).fetchall() == [(0,)]
+
+    # an unchanged re-pull writes no file (V-08); AppLovin settles 01-06 (the banner's revenue corrected, the
+    # interstitial withdrawn) and the newer pull replaces the account day in full (V-02)
+    lake_files = sorted((data_dir / "lake").rglob("*.parquet"))
+    same = await connector.pull_revenue_to_lake(client, writer, *window)
+    same += await connector.pull_user_revenue_to_lake(client, writer, *window)
+    assert {r.status for r in same} == {"unchanged"}
+    assert sorted((data_dir / "lake").rglob("*.parquet")) == lake_files
+    restate(account, "2026-01-06", WEATHER_BANNER, "1.150000")
+    restate(account, "2026-01-06", WEATHER_IOS_INTER, None)
+    await connector.pull_revenue_to_lake(client, writer, date(2026, 1, 6), date(2026, 1, 6))
+    rebuild_warehouse(data_dir / "lake", target, models, catalog, snapshot)
+    with duckdb.connect(str(target), read_only=True) as conn:
+        day6 = [(r[4], r[8]) for r in conn.execute(MAX_SQL).fetchall() if r[0] == "2026-01-06"]
+        assert day6 == [(WEATHER_BANNER, "1.150000000")]
