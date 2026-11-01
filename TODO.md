@@ -213,7 +213,7 @@ infra/scripts/gate verify:smoke
 - [x] **P6.02 — C-02 Adapty.** Bucket CSV export (04:00 UTC) incl. paywall visits, dedupe by `profile_event_id`, manual range exports ingested, analytics export → `core.vendor_charts`. Kritik yol.
 - [x] **P6.03 — C-03 Superwall.** Query API (read-only ClickHouse SQL), hourly incremental with 48 h overlap, `FINAL` where needed, backfill chunks under 20 GB, hourly summaries as vendor_computed. Kritik yol.
 - [x] **P6.04 — C-11 TikTok Ads.** Advertiser OAuth → permanent token, integrated report (30-day windows, async tasks), 40100 handling, panel warning on company requirement (R-03). Kritik yol.
-- [ ] **P6.05 — C-14 AppsFlyer.** v2 token, plan detection that disables inaccessible streams, aggregate and raw pulls with 1M-row hour splitting (V-06). Kritik yol.
+- [x] **P6.05 — C-14 AppsFlyer.** v2 token, plan detection that disables inaccessible streams, aggregate and raw pulls with 1M-row hour splitting (V-06). Kritik yol.
 - [ ] **P6.06 — C-15 Adjust.** Report Service (Parquet), `cohort_maturity` and `attribution_source`, raw CSVs from the user's bucket. Kritik yol.
 - [ ] **P6.07 — C-16 Tenjin.** Reporting Metrics API tables; cohort tables vendor_computed. Kritik yol.
 - [ ] ⛓P6.01 **P6.08 — Apple attribution tables.** `core.ad_apple_attribution_daily` and `hist.conversion_value_schemas` from ad networks and MMPs per SP-17. Kritik yol.

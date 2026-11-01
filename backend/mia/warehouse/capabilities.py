@@ -14,6 +14,10 @@ declared entry (``CAPABILITIES`` on the connector class) placed on the projects 
 - **Plan detection:** an entry with a ``plan`` key applies only when that plan was detected for the
   connection (``plans``: connection id → detected plan labels); its row has ``basis`` ``plan_detection``,
   every other row ``connection``. Entries of a source whose plan decides access (MMP plans, P6) use it.
+  ``detected_plans`` reads them from the lake: a source that tests its plan writes a ``plan_access`` stream
+  (``account_id``, ``checked_stream``, ``access``, ``checked_at``; AppsFlyer since P6.05, ADR-0030). The
+  newest row of each account and stream gives the label ``<stream>`` (``access`` ``available``) or
+  ``<stream>:denied``; the account reaches its connections through the bindings whose value it is.
 - **Project scope:** every row carries ``project_id``, so the sandbox filters it by project (U-09).
 
 Written from Python on every warehouse build, also with no project, so a rebuild yields the same rows (T-04).
@@ -35,6 +39,8 @@ STATUSES: Final = ("available", "restricted", "observed", "vendor_modeled", "una
 """The answer of an entry, as the blueprint names them (§8.8)."""
 BASIS_CONNECTION: Final = "connection"
 BASIS_PLAN: Final = "plan_detection"
+PLAN_ACCESS_STREAM: Final = "plan_access"
+ACCESS_AVAILABLE: Final = "available"
 
 _QUESTION: Final = re.compile(r"[a-z][a-z0-9_]{0,63}")
 _KEYS: Final = frozenset(
@@ -178,16 +184,45 @@ def capability_rows(
     return sorted(rows, key=lambda r: tuple("" if v is None else str(v) for v in r))
 
 
+def detected_plans(conn: duckdb.DuckDBPyConnection, snapshot: ProjectSnapshot) -> dict[str, set[str]]:
+    """Connection id → the plan labels its sources' ``plan_access`` streams detected (newest row wins)."""
+    suffix = f"__{PLAN_ACCESS_STREAM}"
+    views = [
+        name
+        for (name,) in conn.execute(
+            "SELECT table_name FROM information_schema.tables WHERE table_schema = 'raw' ORDER BY table_name"
+        ).fetchall()
+        if str(name).endswith(suffix)
+    ]
+    plans: dict[str, set[str]] = {}
+    for view in views:
+        source = str(view).removesuffix(suffix)
+        rows = conn.execute(
+            f"SELECT account_id, checked_stream, access FROM raw.{view} "  # noqa: S608 - a raw view name
+            "QUALIFY row_number() OVER (PARTITION BY account_id, checked_stream "
+            "ORDER BY checked_at DESC, pulled_at DESC, pull_id DESC) = 1"
+        ).fetchall()
+        for account, stream, access in rows:
+            label = str(stream) if access == ACCESS_AVAILABLE else f"{stream}:denied"
+            for b in snapshot.bindings:
+                if b.source == source and b.selector_value == account:
+                    plans.setdefault(b.connection_id, set()).add(label)
+    return plans
+
+
 def publish_capabilities(
     conn: duckdb.DuckDBPyConnection,
     snapshot: ProjectSnapshot | None = None,
     plans: Mapping[str, Iterable[str]] | None = None,
     declared: Mapping[str, Sequence[Capability]] | None = None,
 ) -> dict[str, Partitions]:
-    """(Re)write ``meta.capabilities`` in one transaction; returns it as changed (``ALL``)."""
-    rows = capability_rows(
-        snapshot or ProjectSnapshot(), declared_capabilities() if declared is None else declared, plans
-    )
+    """(Re)write ``meta.capabilities`` in one transaction; returns it as changed (``ALL``).
+
+    Without ``plans`` the labels come from the lake's ``plan_access`` streams (``detected_plans``)."""
+    snapshot = snapshot or ProjectSnapshot()
+    if plans is None:
+        plans = detected_plans(conn, snapshot)
+    rows = capability_rows(snapshot, declared_capabilities() if declared is None else declared, plans)
     conn.execute("BEGIN TRANSACTION")
     try:
         conn.execute("CREATE SCHEMA IF NOT EXISTS meta")

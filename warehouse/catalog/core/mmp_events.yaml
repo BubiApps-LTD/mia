@@ -1,0 +1,58 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+table: core.mmp_events
+description: >-
+  In-app events, uninstalls and ad revenue events as the MMP's raw data reports them, one row per event with
+  the install's attribution. AppsFlyer (C-14) since P6.05: the Raw Data Pull API in_app_events_report,
+  organic_in_app_events_report, uninstall_events_report and ad_revenue_raw.
+grain: one row per event line of an MMP raw events report
+keys: [mmp, app_id, report, source_date, appsflyer_id, event_at, event_name, event_value]
+sources: [appsflyer/in_app_events, appsflyer/organic_in_app_events, appsflyer/uninstalls, appsflyer/ad_revenue]
+restatement_window: >-
+  A raw day is read on the day after and once more the day after that; the newest pull of an app day replaces
+  it in full. AppsFlyer serves events for 31 days only: a day never read in that time is in meta.gaps.
+join_recipes:
+  - "core.mmp_events.project_id = core.projects.project_id"
+  - "core.mmp_events.appsflyer_id = core.mmp_installs.appsflyer_id AND core.mmp_events.app_id = core.mmp_installs.app_id"
+pitfalls:
+  - "event_revenue is the amount the app's SDK sent with the event in event_revenue_currency; a store or revenue provider reports the same purchase in its own tables (never add them)."
+  - "report tells the kinds apart: uninstall rows come from uninstall_events_report, ad revenue rows from ad_revenue_raw."
+  - "Only apps whose AppsFlyer package includes the report have rows; check meta.capabilities (basis plan_detection)."
+  - "event_name and event_value are set by the app (untrusted text, S-08)."
+  - "Meta-attributed rows have no campaign columns (meta_amm_fields, hidden)."
+columns:
+  - {name: mmp, description: "The MMP connector: appsflyer."}
+  - {name: app_id, source_field: app_id, description: "The AppsFlyer app ID."}
+  - {name: report, description: "The AppsFlyer report: in_app_events_report, organic_in_app_events_report, uninstall_events_report or ad_revenue_raw."}
+  - {name: source_date, description: "The UTC day of event_at."}
+  - {name: source_tz, description: "The IANA time zone of source_date: UTC."}
+  - {name: event_at, source_field: Event Time, description: "When the event happened (UTC)."}
+  - {name: event_name, source_field: Event Name, description: "The event name the app sent, e.g. af_purchase (untrusted text)."}
+  - {name: event_value, source_field: Event Value, description: "The event value JSON the app sent (untrusted text)."}
+  - {name: event_revenue, source_field: Event Revenue, description: "The revenue the app sent with the event, in event_revenue_currency.", type: "DECIMAL(38,9)", unit: currency}
+  - {name: event_revenue_currency, source_field: Event Revenue Currency, description: "The ISO 4217 currency of event_revenue."}
+  - {name: installed_at, source_field: Install Time, description: "When the user's install happened (UTC)."}
+  - {name: touch_at, source_field: Attributed Touch Time, description: "When the attributed touch of the install happened (UTC)."}
+  - {name: media_source, source_field: Media Source, description: "AppsFlyer's media source, e.g. googleadwords_int, Facebook Ads or organic."}
+  - {name: agency, source_field: Partner, description: "The agency or PMD of the attribution, when any."}
+  - {name: channel, source_field: Channel, description: "The media source's channel, when it reports one."}
+  - {name: campaign, source_field: Campaign, description: "The campaign name (untrusted text); NULL for Meta-attributed rows (meta_amm_fields)."}
+  - {name: campaign_id, source_field: Campaign ID, description: "The campaign ID; NULL for Meta-attributed rows."}
+  - {name: adset, source_field: Adset, description: "The ad set name (untrusted text); NULL for Meta-attributed rows."}
+  - {name: adset_id, source_field: Adset ID, description: "The ad set ID; NULL for Meta-attributed rows."}
+  - {name: ad, source_field: Ad, description: "The ad name (untrusted text); NULL for Meta-attributed rows."}
+  - {name: ad_id, source_field: Ad ID, description: "The ad ID; NULL for Meta-attributed rows."}
+  - {name: meta_amm_fields, description: "JSON of campaign, campaign_id, adset, adset_id, ad and ad_id of a Meta-attributed row (media source Facebook Ads); Meta's AMM terms restrict them, hidden from agents until M-12.", mcp_exposure: hide}
+  - {name: is_retargeting, source_field: Is Retargeting, description: "True for a retargeting (re-engagement) conversion."}
+  - {name: is_primary_attribution, source_field: Is Primary Attribution, description: "AppsFlyer's primary attribution flag: false when a re-engagement window of another touch is open."}
+  - {name: country, source_field: Country Code, description: "The ISO 3166 country code AppsFlyer derived from the device."}
+  - {name: platform, source_field: Platform, description: "The app platform, lower case: ios or android."}
+  - {name: app_version, source_field: App Version, description: "The app version the SDK reported."}
+  - {name: appsflyer_id, source_field: AppsFlyer ID, description: "AppsFlyer's own device install ID.", pii_class: pseudonymous_id}
+  - {name: customer_user_id, source_field: Customer User ID, description: "The app's own user ID set in the AppsFlyer SDK; NULL when the app sets none.", pii_class: pseudonymous_id}
+  - {name: advertising_id, source_field: Advertising ID, description: "The Android advertising ID (GAID) the SDK sent.", pii_class: ad_id}
+  - {name: idfa, source_field: IDFA, description: "The iOS IDFA the SDK sent (only with tracking consent).", pii_class: ad_id}
+  - {name: idfv, source_field: IDFV, description: "The iOS identifier for vendor.", pii_class: ad_id}
+  - {name: android_id, source_field: Android ID, description: "The Android ID, when the app collects it.", pii_class: ad_id}
+  - {name: project_id, description: "The app's project from its appsflyer mmp_app binding; NULL when unbound or bound to several projects."}
+  - {name: pulled_at, description: "When MIA pulled the row (UTC)."}
+  - {name: pull_id, description: "The pull the row comes from."}

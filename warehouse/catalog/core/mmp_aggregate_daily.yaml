@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+table: core.mmp_aggregate_daily
+description: >-
+  Impressions, clicks, installs, sessions, loyal users, revenue and cost as the MMP's aggregate reports
+  count them per UTC day, media source, campaign and country. AppsFlyer (C-14) since P6.05: the Aggregate
+  Pull API geo_by_date_report and partners_by_date_report.
+grain: one row per MMP aggregate report line, app, report, UTC day, agency, media source, campaign and country
+keys: [mmp, app_id, report, source_date, agency, media_source, campaign, country]
+sources: [appsflyer/agg_geo_by_date, appsflyer/agg_partners_by_date]
+restatement_window: >-
+  AppsFlyer keeps attributing installs to recent days: the last 14 days are read again on every pull and the
+  newest pull of an app day replaces it in full. History reaches back 25 months.
+join_recipes:
+  - "core.mmp_aggregate_daily.project_id = core.projects.project_id"
+  - "core.mmp_aggregate_daily.app_id = core.project_bindings.selector_value AND core.project_bindings.selector_type = 'mmp_app'"
+pitfalls:
+  - "report geo_by_date_report and partners_by_date_report hold the same installs, the second summed over countries: filter one report, never add them."
+  - "The installs are AppsFlyer's attribution; an ad network's own install count for the same campaign differs and overlaps (no arbitration, V-07)."
+  - "total_cost is present only for user acquisition campaigns of partners that send cost to AppsFlyer; NULL or 0 is not free traffic."
+  - "AppsFlyer's ratios (CTR, conversion rate, ROI, ARPU, average eCPI) and the per-event columns are in raw.appsflyer__agg_*.extra_columns as AppsFlyer reported them; MIA does not compute them."
+  - "Campaign names are free text from the ad networks (untrusted, S-08); media_source organic rows carry the campaign None."
+  - "A stream the AppsFlyer package does not include has no rows: check meta.capabilities (basis plan_detection) before reading an empty answer as zero."
+columns:
+  - {name: mmp, description: "The MMP connector: appsflyer."}
+  - {name: app_id, source_field: app_id, description: "The AppsFlyer app ID: id + App Store ID on iOS, the package name on Android."}
+  - {name: report, description: "The AppsFlyer report: geo_by_date_report or partners_by_date_report."}
+  - {name: source_date, source_field: Date, description: "The UTC report day."}
+  - {name: source_tz, description: "The day's IANA time zone: UTC."}
+  - {name: agency, source_field: Agency/PMD (af_prt), description: "The agency or PMD that ran the campaign, when any."}
+  - {name: media_source, source_field: Media Source (pid), description: "AppsFlyer's media source (pid), e.g. googleadwords_int, Facebook Ads or organic."}
+  - {name: campaign, source_field: Campaign (c), description: "The campaign name the media source reported (untrusted text)."}
+  - {name: country, source_field: Country, description: "The ISO 3166 country code; NULL in partners_by_date_report."}
+  - {name: impressions, source_field: Impressions, additivity: "overlaps_with:report", description: "Impressions as AppsFlyer counts them.", unit: impressions}
+  - {name: clicks, source_field: Clicks, additivity: "overlaps_with:report", description: "Clicks as AppsFlyer counts them.", unit: clicks}
+  - {name: installs, source_field: Installs, additivity: "overlaps_with:report", description: "Installs AppsFlyer attributed to the media source and campaign.", unit: installs}
+  - {name: sessions, source_field: Sessions, additivity: "overlaps_with:report", description: "App sessions of the day's users as AppsFlyer counts them.", unit: sessions}
+  - {name: loyal_users, source_field: Loyal Users, additivity: "overlaps_with:report", description: "Users AppsFlyer counts as loyal (its own definition).", unit: users}
+  - {name: total_revenue, type: "DECIMAL(38,9)", source_field: Total Revenue, additivity: "overlaps_with:report", description: "Revenue AppsFlyer attributed to the line, in currency.", unit: currency}
+  - {name: total_cost, type: "DECIMAL(38,9)", source_field: Total Cost, additivity: "overlaps_with:report", description: "Cost AppsFlyer received for the line, in currency.", unit: currency}
+  - {name: currency, description: "The ISO 4217 currency: USD (the Pull API default)."}
+  - {name: project_id, description: "The app's project from its appsflyer mmp_app binding; NULL when unbound or bound to several projects."}
+  - {name: pulled_at, description: "When MIA pulled the row (UTC)."}
+  - {name: pull_id, description: "The pull the row comes from."}

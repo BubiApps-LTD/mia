@@ -1,0 +1,26 @@
+{
+ "connector": "appsflyer",
+ "exchanges": [
+  {
+   "request": {
+    "headers": {
+     "Accept": "text/csv",
+     "Authorization": "[REDACTED]"
+    },
+    "method": "GET",
+    "url": "https://hq1.appsflyer.com/api/agg-data/export/app/id1234567890/geo_by_date_report/v5?from=2026-01-05&to=2026-01-07"
+   },
+   "response": {
+    "headers": {
+     "Content-Type": "text/csv; charset=utf-8"
+    },
+    "status": 200,
+    "text": "Date,Country,Agency/PMD (af_prt),Media Source (pid),Campaign (c),Impressions,Clicks,CTR,Installs,Conversion Rate,Sessions,Loyal Users,Loyal Users/Installs,Total Revenue,Total Cost,ROI,ARPU,Average eCPI,af_purchase (Unique users),af_purchase (Event counter),af_purchase (Sales in USD)\n2026-01-05,TR,,googleadwords_int,Spring Launch,1200,120,0.1,12,0.1,36,6,0.5,18.50,15.00,N/A,N/A,N/A,1,1,18.50\n2026-01-05,US,,googleadwords_int,Spring Launch,400,40,0.1,4,0.1,12,2,0.5,9.99,8.40,N/A,N/A,N/A,1,1,9.99\n2026-01-05,TR,pmd_agency,Facebook Ads,Meta Broad,700,70,0.1,7,0.1,21,3,0.5,4.99,6.30,N/A,N/A,N/A,1,1,4.99\n2026-01-05,TR,,organic,None,3000,300,0.1,30,0.1,90,15,0.5,21.00,0,N/A,N/A,N/A,1,1,21.00\n2026-01-06,TR,,googleadwords_int,Spring Launch,1000,100,0.1,10,0.1,30,5,0.5,12.00,13.10,N/A,N/A,N/A,1,1,12.00\n2026-01-06,TR,,organic,None,2800,280,0.1,28,0.1,84,14,0.5,19.50,0,N/A,N/A,N/A,1,1,19.50\n2026-01-07,TR,,googleadwords_int,Spring Launch,900,90,0.1,9,0.1,27,4,0.5,0,11.70,N/A,N/A,N/A,1,1,0\n"
+   }
+  }
+ ],
+ "fixture_origin": "docs",
+ "format": "mia-connector-fixture",
+ "redacted": true,
+ "version": 1
+}

@@ -103,6 +103,13 @@ apis:
     checked: 2026-10-31
     shutdown: null
     source: https://developers.facebook.com/docs/graph-api/changelog/versions
+  - connector: appsflyer
+    api: AppsFlyer Pull API (Aggregate and Raw Data reports)
+    version: v5
+    owner: maintainer
+    checked: 2026-10-31
+    shutdown: null
+    source: https://dev.appsflyer.com/hc/reference/get_app-id-installs-report-v5
   - connector: tiktok_ads
     api: TikTok API for Business (Marketing API)
     version: v1.3

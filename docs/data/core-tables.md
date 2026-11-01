@@ -1,6 +1,6 @@
 # `core` tables and common columns
 
-> Last updated: 2026-10-31 — P6.04 · Source: blueprint §8.4, §8.5 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P6.05 · Source: blueprint §8.4, §8.5 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Common columns (in every fact table)
 
@@ -102,9 +102,9 @@ The grain and natural key of each table are defined in the catalog. The list bel
 
 | Table | Grain | Source |
 |---|---|---|
-| `core.mmp_aggregate_daily` | MMP × app × day × media source × campaign × country | AppsFlyer aggregate, Adjust Report Service, Tenjin |
-| `core.mmp_installs` | attributed install (raw) | AppsFlyer raw, Adjust bucket |
-| `core.mmp_events` | in-app event (raw) | Same |
+| `core.mmp_aggregate_daily` | MMP × app × day × media source × campaign × country | AppsFlyer aggregate, Adjust Report Service, Tenjin; AppsFlyer since P6.05: `geo_by_date_report` and `partners_by_date_report` (`report`, overlapping, never added), counts, `total_revenue`/`total_cost` in USD, ratios left in raw; project from the `mmp_app` binding |
+| `core.mmp_installs` | attributed install (raw) | AppsFlyer raw, Adjust bucket; AppsFlyer since P6.05: `installs_report` and `organic_installs_report` with touch, `conversion_type`, `is_primary_attribution`, cost, device IDs (hashed for agents) and Meta-attributed campaign fields only in hidden `meta_amm_fields` |
+| `core.mmp_events` | in-app event (raw) | Same; AppsFlyer since P6.05: in-app events (organic too), uninstalls and `ad_revenue_raw`, revenue as the SDK sent it with its currency |
 
 **Other**
 
