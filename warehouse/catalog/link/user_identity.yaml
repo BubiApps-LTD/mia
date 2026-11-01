@@ -1,0 +1,47 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+table: link.user_identity
+description: >-
+  Pairs of user or device ids that one source reports on the same record: RevenueCat id attributes of a
+  customer, the AppLovin MAX user-level ad revenue row, AppsFlyer and Adjust raw rows, GA4 BigQuery export
+  events with a user_id, Adapty export events. Only source-reported pairs; no fuzzy, similarity, IP, device
+  or time matching and no chaining across records or sources (V-07).
+grain: one row per source namespace, account, reported app and pair of ids the source reports together
+keys: [namespace, account_id, app_ref, id_type_a, value_a, ad_value_a, id_type_b, value_b, ad_value_b]
+sources:
+  - core.customer_attributes
+  - core.user_ad_revenue
+  - core.mmp_installs
+  - core.mmp_events
+  - core.firebase_events
+  - adapty/events
+  - core.project_bindings
+  - core.apps
+join_recipes:
+  - "link.user_identity.value_a = core.customers.user_key AND link.user_identity.id_type_a = 'revenuecat_app_user_id' AND link.user_identity.account_id = core.customers.account_id"
+  - "link.user_identity.value_a = core.mmp_installs.appsflyer_id AND link.user_identity.id_type_a = 'appsflyer_id' AND link.user_identity.app_ref = core.mmp_installs.app_id"
+  - "link.user_identity.value_a = core.firebase_events.user_pseudo_id AND link.user_identity.namespace = 'ga4' AND link.user_identity.account_id = core.firebase_events.dataset"
+  - "link.user_identity.value_a = core.user_ad_revenue.user_id AND link.user_identity.id_type_a = 'max_user_id' AND link.user_identity.account_id = core.user_ad_revenue.account_id"
+  - "link.user_identity.value_a = core.revenue_events.user_key AND link.user_identity.id_type_a = 'adapty_profile_id' AND link.user_identity.account_id = core.revenue_events.account_id"
+pitfalls:
+  - A link holds only inside the source that reported it; joining two sources goes through one id type both report (for example idfv or firebase_app_instance_id), and that join is the agent's choice, not MIA's.
+  - One id can pair with many others (a user on several devices, a shared device); MIA does not pick one.
+  - Device and advertising ids (idfa, idfv, gaid, android_id, amazon_advertising_id) are in ad_value_a and ad_value_b, hashed for agents by default; join them only with other hashed ad id columns.
+  - The all-zero advertising id of a device without tracking consent links nothing.
+  - Values are untrusted source text.
+columns:
+  - {name: namespace, description: "The source that reported the pair: revenuecat, applovin_max, appsflyer, adjust, ga4 or adapty."}
+  - {name: account_id, description: "The source account of the record: RevenueCat project id, MAX account, AppsFlyer app ID or Adjust app token, GA4 export dataset, Adapty app id."}
+  - {name: app_ref, description: "The app key the record reports (MAX package or bundle ID, MMP app ID, GA4 app_info.id); NULL when the source reports none on the record."}
+  - {name: app_id, description: "MIA's app whose bundle ID, package name or Apple ID (also as AppsFlyer's id<Apple ID>) equals app_ref exactly, within the row's project; NULL otherwise."}
+  - {name: id_type_a, description: "What value_a or ad_value_a is: the record's own first id, e.g. revenuecat_app_user_id, max_user_id, appsflyer_id, adjust_adid, firebase_app_instance_id, ga4_client_id, adapty_profile_id, or a device id when the record has no user id."}
+  - {name: value_a, pii_class: pseudonymous_id, description: "Side A when it is a user or SDK id; NULL when it is a device or advertising id."}
+  - {name: ad_value_a, pii_class: ad_id, description: "Side A when it is a device or advertising id (idfa, idfv, gaid, android_id, amazon_advertising_id); NULL otherwise."}
+  - {name: id_type_b, description: "What value_b or ad_value_b is, e.g. idfv, gaid, appsflyer_id, appsflyer_customer_user_id, ga4_user_id, adapty_customer_user_id, firebase_app_instance_id, tenjin_id."}
+  - {name: value_b, pii_class: pseudonymous_id, description: "Side B when it is a user or SDK id; NULL when it is a device or advertising id."}
+  - {name: ad_value_b, pii_class: ad_id, description: "Side B when it is a device or advertising id; NULL otherwise."}
+  - {name: first_observed_at, description: "The earliest record time reporting the pair (attribute update, install or event time; UTC); NULL for daily reports (MAX)."}
+  - {name: last_observed_at, description: "The latest such record time (UTC)."}
+  - {name: first_source_date, description: "The earliest source day of a record reporting the pair."}
+  - {name: last_source_date, description: "The latest source day of a record reporting the pair."}
+  - {name: set_at, description: "When the source says the value was set (RevenueCat attribute updated_at); NULL when the source reports no set time. The pair holds from then until the source reports another value."}
+  - {name: project_id, description: "The project of the source rows (their rc_project, ad_unit, mmp_app, bq_dataset or adapty_app binding); NULL when they disagree or are unbound."}

@@ -1,6 +1,6 @@
 # Invariants
 
-> Last updated: 2026-10-30 — P0.05 · Source: blueprint §22, §6.3, §7.7, §8.3, §15.2 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P7.03 · Source: blueprint §22, §6.3, §7.7, §8.3, §15.2 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Invariants index
 
@@ -58,7 +58,7 @@
 | V-04 | Money: amounts are stored as `DECIMAL(38,9)` + `currency` (ISO 4217), in the currency the source provides. If the source also provides the USD equivalent, it is kept in a separate column (`*_usd`) and marked `vendor_reported`. MIA does not convert currencies; it provides `core.fx_rates`. | `metrics:guard` + schema test |
 | V-05 | The source's privacy and thresholding warnings (GA4 `subjectToThresholding`/`samplingMetadatas`, Apple's <5 user threshold, AppsFlyer row limit warning) are stored at the row or pull level and are visible in the catalog. | `connector:contract` |
 | V-06 | Sources with short retention (MAX 45 days, AppsFlyer raw 31-60 days, ASC Analytics ~35 days, BigQuery sandbox 60 days, Google Ads `change_event` 30 days, Apple Ads change history 6 months, Meta `activities`) are pulled at least daily. A missed day is retried automatically before the window closes; if the window closes, the day is written to `meta.gaps` as a permanent gap. | Scheduler test + `meta.gaps` |
-| V-07 | Identity matching (link) is done only from keys that the sources report themselves. No probabilistic (fingerprint) matching is done. | Review + test |
+| V-07 | Identity matching (link) is done only from keys that the sources report themselves. No probabilistic (fingerprint) matching is done. | Review + test (`backend/tests/unit/test_identity_links.py`, P7.03) |
 | V-08 | The number of lake files is bounded: one file per pull, month partitions, compaction on by default, no file for an unchanged pull. | `perf:bench` (file count and open time) |
 
 ## Security invariants

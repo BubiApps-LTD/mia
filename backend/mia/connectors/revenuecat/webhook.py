@@ -43,6 +43,9 @@ _WEBHOOK_SCHEMA_FIELDS: list["pa.Field[Any]"] = [
     pa.field("occurred_at", TS, nullable=False),
     pa.field("app_user_id", pa.string()),
     pa.field("original_app_user_id", pa.string()),
+    pa.field("aliases", pa.list_(pa.string())),
+    pa.field("transferred_from", pa.list_(pa.string())),
+    pa.field("transferred_to", pa.list_(pa.string())),
     pa.field("rc_app_id", pa.string()),
     pa.field("product_id", pa.string()),
     pa.field("new_product_id", pa.string()),
@@ -78,6 +81,16 @@ def _text(event: Mapping[str, Any], key: str) -> str | None:
     if not isinstance(value, str | int | float):
         raise BadResponse(f"webhook event: {key} is not text")
     return str(value)
+
+
+def _ids(event: Mapping[str, Any], key: str) -> list[str] | None:
+    """A list of app user ids (``aliases``, ``transferred_from``, ``transferred_to``) as reported."""
+    value = event.get(key)
+    if value is None:
+        return None
+    if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+        raise BadResponse(f"webhook event: {key} is not a list of app user ids")
+    return [v for v in value if v]
 
 
 def _ms(event: Mapping[str, Any], key: str) -> datetime | None:
@@ -133,6 +146,9 @@ def parse_event(body: bytes) -> Row:
         "occurred_at": occurred,
         "app_user_id": _text(event, "app_user_id"),
         "original_app_user_id": _text(event, "original_app_user_id"),
+        "aliases": _ids(event, "aliases"),
+        "transferred_from": _ids(event, "transferred_from"),
+        "transferred_to": _ids(event, "transferred_to"),
         "rc_app_id": _text(event, "app_id"),
         "product_id": _text(event, "product_id"),
         "new_product_id": _text(event, "new_product_id"),
