@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 """scn_propose_approve_execute (J-05), per platform with its fake API: Google Ads (P9.06), Meta (P9.07),
-Apple Ads (P9.08).
+Apple Ads (P9.08), TikTok (P9.09).
 
 P9.11 completes the journey. For each platform with write
 specs, through the real proposal and approval services:
@@ -18,7 +18,8 @@ specs, through the real proposal and approval services:
 Meta adds its fixed platform rules: the fifth budget change of an ad set within an hour is refused, and a
 legacy Advantage+ campaign is ``manual_required`` with nothing sent. Apple Ads adds keywords: an added keyword
 or negative keyword is paused by its undo (the catalog has no keyword delete), and a bulk add Apple refuses in
-part is ``partially_applied``.
+part is ``partially_applied``. TikTok adds its CBO rule (the budget on the campaign under CBO, else on the ad
+group; the other level is refused with nothing sent), every bid field and ``roas_bid`` within 0.01-10.
 """
 
 from collections.abc import Iterator
@@ -34,8 +35,15 @@ from mia.actions.store import ProposalStore
 from mia.connectors.apple_ads.fake import ADGROUP_IOS, ADGROUP_SKY, KEYWORD_WEATHER
 from mia.connectors.apple_ads.fake import CAMPAIGN_IOS as APPLE_CAMPAIGN
 from mia.connectors.meta_ads.fake import ADSET_ANDROID, ADSET_SKY, CAMPAIGN_ANDROID, CAMPAIGN_IOS
+from mia.connectors.tiktok_ads.fake import AD_IOS as TIKTOK_AD
+from mia.connectors.tiktok_ads.fake import ADGROUP_ANDROID as TIKTOK_CBO_ADGROUP
+from mia.connectors.tiktok_ads.fake import ADGROUP_IOS as TIKTOK_ADGROUP
+from mia.connectors.tiktok_ads.fake import ADGROUP_WEB as TIKTOK_WEB_ADGROUP
+from mia.connectors.tiktok_ads.fake import CAMPAIGN_ANDROID as TIKTOK_ANDROID
+from mia.connectors.tiktok_ads.fake import CAMPAIGN_IOS as TIKTOK_IOS
 from tests.unit import test_apple_ads_writes as apple
 from tests.unit import test_meta_ads_writes as meta
+from tests.unit import test_tiktok_ads_writes as tiktok
 from tests.unit.test_google_ads_writes import PROJECT, PROPOSER, SOURCE, Site, campaign, google_ads_site
 
 EVERY_ACTION: list[ActionInput] = [
@@ -404,3 +412,152 @@ async def test_an_apple_lost_response_is_unknown_never_resent_and_reconciled(app
     assert (settled.action_id, settled.status) == (planned["action_id"], "reconciled_applied")
     assert len(site.api.writes) == 1
     assert site.obj("adgroups", ADGROUP_SKY)["status"] == "PAUSED"
+
+
+# --- TikTok (P9.09) -----------------------------------------------------------------------------------------
+
+TIKTOK = tiktok.SOURCE
+EVERY_TIKTOK_ACTION: list[ActionInput] = [
+    tiktok.act(f"campaign/{TIKTOK_ANDROID}", "set_status", status="paused"),
+    tiktok.act(f"adgroup/{TIKTOK_ADGROUP}", "set_status", status="paused"),
+    tiktok.act(f"ad/{TIKTOK_AD}", "set_status", status="paused"),
+    tiktok.act(f"campaign/{TIKTOK_ANDROID}", "set_daily_budget", amount="90", currency="USD"),
+    tiktok.act(f"adgroup/{TIKTOK_ADGROUP}", "set_daily_budget", amount="50", currency="USD"),
+    tiktok.act(f"adgroup/{TIKTOK_ADGROUP}", "set_bid_target", field="conversion_bid_price", value="2.6"),
+    tiktok.act(f"adgroup/{tiktok.ADGROUP_DEEP}", "set_bid_target", field="deep_cpa_bid", value="10.5"),
+    tiktok.act(f"adgroup/{TIKTOK_WEB_ADGROUP}", "set_bid_target", field="bid_price", value="0.9"),
+    tiktok.act(f"adgroup/{TIKTOK_CBO_ADGROUP}", "set_bid_target", field="roas_bid", value="1.4"),
+    tiktok.act(f"adgroup/{TIKTOK_ADGROUP}", "targeting_countries", add=["GB"], remove=["TR"]),
+]
+
+
+@pytest.fixture
+def tiktok_site(tmp_path: Path) -> Iterator[tiktok.Site]:
+    with tiktok.tiktok_ads_site(tmp_path) as built:
+        yield built
+
+
+def tiktok_status(site: tiktok.Site, action_id: str) -> str:
+    record = ProposalStore(site.engine).action(action_id)
+    assert record is not None
+    return record.status
+
+
+def test_the_tiktok_journey_covers_every_action_type_tiktok_writes() -> None:
+    allowed = {(a, kind) for a in ACTION_TYPES for kind in entity_kinds(a, TIKTOK)}
+    covered = {(a.action_type, a.entity.split("/")[0]) for a in EVERY_TIKTOK_ACTION}
+    assert covered == allowed
+    assert {a for a, _ in allowed} == {a for s, a in WRITE_SPECS if s == TIKTOK}
+    fields = {a.params["field"] for a in EVERY_TIKTOK_ACTION if a.action_type == "set_bid_target"}
+    assert fields == {"bid_price", "conversion_bid_price", "deep_cpa_bid", "roas_bid"}
+
+
+@pytest.mark.parametrize("action", EVERY_TIKTOK_ACTION, ids=lambda a: f"{a.action_type}-{a.entity}")
+async def test_each_tiktok_action_is_applied_read_back_and_undone(
+    tiktok_site: tiktok.Site, action: ActionInput
+) -> None:
+    site = tiktok_site
+    before = (await site.connector().live_get(action.entity)).fields
+    planned, outcome, detail = await site.run(action)
+    assert outcome == "applied", detail
+    assert tiktok_status(site, planned["action_id"]) == "applied"
+    assert len(site.api.updates) == 1
+    assert (await site.connector().live_get(action.entity)).fields != before
+    undo, outcome, detail = await site.run(site.undo(planned))
+    assert outcome == "applied", detail
+    assert tiktok_status(site, undo["action_id"]) == "applied"
+    after_undo = (await site.connector().live_get(action.entity)).fields
+    touched = {d["field"] for d in planned["diff"]}
+    assert {k: after_undo.get(k) for k in touched} == {k: before.get(k) for k in touched}
+
+
+async def test_a_tiktok_change_after_the_proposal_is_stale_and_nothing_is_sent(
+    tiktok_site: tiktok.Site,
+) -> None:
+    site = tiktok_site
+    planned = await site.propose(EVERY_TIKTOK_ACTION[0])
+    approval = site.approvals.approve(planned["action_id"], session_id="sess", reauthenticated=True)
+    site.obj("campaign", TIKTOK_ANDROID)["operation_status"] = "DISABLE"  # paused in Ads Manager meanwhile
+    outcome = await site.approvals.execute(approval)
+    assert outcome.status == "stale"
+    assert site.api.updates == []
+
+
+async def test_tiktok_guardrail_violations_send_nothing(tiktok_site: tiktok.Site) -> None:
+    site = tiktok_site
+    over = tiktok.act(f"adgroup/{TIKTOK_ADGROUP}", "set_daily_budget", amount="60", currency="USD")
+    with pytest.raises(ProposalError, match="30%"):
+        await site.propose(over)
+    planned = await site.propose(EVERY_TIKTOK_ACTION[4])
+    approval = site.approvals.approve(planned["action_id"], session_id="sess", reauthenticated=True)
+    site.proposals.guardrails().set_master_switch(False, actor="test")  # switched off after the approval
+    outcome = await site.approvals.execute(approval)
+    assert outcome.status == "failed"
+    assert "master switch" in (outcome.detail or "")
+    assert site.api.updates == []
+
+
+async def test_the_tiktok_cbo_rule_refuses_the_other_level_with_nothing_sent(
+    tiktok_site: tiktok.Site,
+) -> None:
+    site = tiktok_site
+    with pytest.raises(ProposalError, match="CBO"):
+        await site.propose(
+            tiktok.act(f"adgroup/{TIKTOK_CBO_ADGROUP}", "set_daily_budget", amount="30", currency="USD")
+        )
+    with pytest.raises(ProposalError, match="CBO"):
+        await site.propose(
+            tiktok.act(f"campaign/{TIKTOK_IOS}", "set_daily_budget", amount="30", currency="USD")
+        )
+    with pytest.raises(ProposalError, match=r"0\.01 and 10"):
+        await site.propose(
+            tiktok.act(f"adgroup/{TIKTOK_CBO_ADGROUP}", "set_bid_target", field="roas_bid", value="12")
+        )
+    assert site.api.updates == []
+
+
+async def test_a_tiktok_read_back_with_only_some_fields_is_partially_applied(
+    tiktok_site: tiktok.Site,
+) -> None:
+    site = tiktok_site
+
+    def region_withdrawn_on_the_platform() -> None:  # the location id holds, the country no longer maps
+        site.api.regions = [r for r in site.api.regions if r["region_code"] != "GB"]
+
+    site.after_send.append(region_withdrawn_on_the_platform)
+    _, outcome, detail = await site.run(EVERY_TIKTOK_ACTION[9])
+    assert outcome == "partially_applied", detail
+    assert "not applied countries" in (detail or "")
+    assert len(site.api.updates) == 1
+
+
+async def test_a_tiktok_plan_with_a_refused_action_ends_partly_applied(tiktok_site: tiktok.Site) -> None:
+    site = tiktok_site
+    proposal = await site.proposals.propose(
+        PROPOSER,
+        PROJECT,
+        [EVERY_TIKTOK_ACTION[2], EVERY_TIKTOK_ACTION[8]],
+        "Pause the ad, raise the ROAS bid.",
+    )
+    first, second = (a["action_id"] for a in proposal["actions"])
+    results: dict[str, Any] = {}
+    for action_id in (first, second):
+        approval = site.approvals.approve(action_id, session_id="sess", reauthenticated=True)
+        if action_id == second:
+            site.api.write_failure = (40002, "roas_bid is invalid.")
+        results[action_id] = (await site.approvals.execute(approval)).status
+    assert results == {first: "applied", second: "failed"}
+    assert site.obj("ad", TIKTOK_AD)["operation_status"] == "DISABLE"
+    assert site.obj("adgroup", TIKTOK_CBO_ADGROUP)["roas_bid"] == 1.2
+
+
+async def test_a_tiktok_lost_response_is_unknown_never_resent_and_reconciled(
+    tiktok_site: tiktok.Site,
+) -> None:
+    site = tiktok_site
+    site.api.answer_after_apply = 503
+    planned, outcome, _ = await site.run(EVERY_TIKTOK_ACTION[0])
+    assert outcome == "unknown"
+    [settled] = await site.approvals.reconcile()
+    assert (settled.action_id, settled.status) == (planned["action_id"], "reconciled_applied")
+    assert len(site.api.updates) == 1

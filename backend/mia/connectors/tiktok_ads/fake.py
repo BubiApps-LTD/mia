@@ -18,6 +18,14 @@ and reaches no network. It answers the way the documented API does: HTTP 200 wit
 - ``POST report/task/create/`` (JSON body) answers a ``task_id``; ``GET report/task/check/`` answers
   ``PROCESSING`` ``task_polls`` times, then ``SUCCESS``; ``GET report/task/download/`` answers the CSV file.
 - ``POST oauth2/access_token/`` trades ``GOOD_AUTH_CODE`` (once) for the fake's token and its advertiser ids.
+- ``GET tool/region/`` answers ``regions`` (country-level rows with ``location_id`` and ``region_code``).
+- Writes (P9.09): ``POST campaign|adgroup|ad/status/update/`` (``<kind>_ids``, ``operation_status``),
+  ``campaign/update/`` (``budget``; code 40002 when the campaign's CBO is off and it has no daily budget),
+  ``adgroup/budget/update/`` (``budget`` list; code 40002 under a CBO campaign) and ``adgroup/update/``
+  (``bid_price``, ``conversion_bid_price``, ``deep_cpa_bid``, ``roas_bid`` (0.01-10), ``location_ids``;
+  another field is 40002) update the entity and answer code 0. ``write_failure`` answers (code, message)
+  without applying, ``answer_after_apply`` applies and then answers that HTTP status (a lost response). Every
+  update is kept in ``updates``.
 
 ``docs_sample()`` is the committed fixture's advertiser (``fixture_origin: docs``). Without an advertiser the
 fake serves two campaign-country rows a day for any advertiser (``connector:contract``); ``next_host`` answers
@@ -61,6 +69,25 @@ PARENTS: Final = {
     AD_IOS: ADGROUP_IOS, AD_ANDROID: ADGROUP_ANDROID, AD_WEB: ADGROUP_WEB,
 }  # fmt: skip
 LEVELS: Final = {"AUCTION_CAMPAIGN": "campaign_id", "AUCTION_ADGROUP": "adgroup_id", "AUCTION_AD": "ad_id"}
+COUNTRY_LOCATIONS: Final = {
+    "US": "6252001", "TR": "298795", "GB": "2635167", "DE": "2921044", "FR": "3017382", "JP": "1861060",
+    "CA": "6251999",
+}  # fmt: skip
+"""GeoNames ids TikTok uses as country ``location_id`` (the fake's ``tool/region/`` answer)."""
+BID_UPDATES: Final = frozenset({"bid_price", "conversion_bid_price", "deep_cpa_bid", "roas_bid"})
+STATUS_PATHS: Final = {"campaign/status/update/": "campaign", "adgroup/status/update/": "adgroup",
+                       "ad/status/update/": "ad"}  # fmt: skip
+WRITE_PATHS: Final = frozenset(
+    {*STATUS_PATHS, "campaign/update/", "adgroup/budget/update/", "adgroup/update/"}
+)
+
+
+def default_regions() -> list[dict[str, Any]]:
+    return [
+        {"location_id": location, "name": code, "region_code": code, "level": "COUNTRY", "parent_id": "0"}
+        for code, location in COUNTRY_LOCATIONS.items()
+    ] + [{"location_id": "5332921", "name": "California", "region_code": "US-CA", "level": "PROVINCE",
+          "parent_id": "6252001"}]  # fmt: skip
 
 
 @dataclass
@@ -294,6 +321,13 @@ class FakeTikTokApi:
     bodies_seen: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
     codes_used: set[str] = field(default_factory=set)
     tasks: dict[str, tuple[dict[str, Any], int]] = field(default_factory=dict)
+    regions: list[dict[str, Any]] = field(default_factory=default_regions)
+    write_failure: tuple[int, str] | None = None
+    """(code, message) answered to every update, nothing applied."""
+    answer_after_apply: int | None = None
+    """Apply the update, then answer this HTTP status (the response is lost to the caller)."""
+    updates: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
+    """Every update request: (path, JSON body)."""
 
     @staticmethod
     def window_of(url: str) -> tuple[str, str] | None:
@@ -336,6 +370,10 @@ class FakeTikTokApi:
             return self._entities(path, advertiser, q)
         if path == "app/list/":
             return self._paged(advertiser.apps, q, key="apps") or _answer({})
+        if path == "tool/region/":
+            return _answer({"region_info": [dict(r) for r in self.regions]})
+        if path in WRITE_PATHS and request.method == "POST":
+            return self._update(advertiser, path, body)
         if self.rate_limit_message is not None and path.startswith("report/"):
             return _answer({}, 40100, self.rate_limit_message)
         if path == "report/integrated/get/":
@@ -351,6 +389,89 @@ class FakeTikTokApi:
         if path == "report/task/download/":
             return self._download(advertiser, self.tasks[q["task_id"]][0])
         return Response(404, {"message": "not found"}, JSON)
+
+    def find(self, kind: str, entity_id: str) -> dict[str, Any] | None:
+        """The campaign, ad group or ad ``entity_id`` of any fake advertiser."""
+        for a in self.advertisers:
+            items = {"campaign": a.campaigns, "adgroup": a.adgroups, "ad": a.ads}[kind]
+            found = next((i for i in items if i[f"{kind}_id"] == entity_id), None)
+            if found is not None:
+                return found
+        return None
+
+    def _update(self, a: FakeAdvertiser, path: str, body: Mapping[str, Any]) -> Response:
+        self.updates.append((path, json.loads(json.dumps(body))))
+        if self.write_failure is not None:
+            return _answer({}, *self.write_failure)
+        applied = self._apply(a, path, body)
+        if isinstance(applied, Response):
+            return applied
+        if self.answer_after_apply is not None:
+            return Response(
+                self.answer_after_apply, b"upstream connect error", {"Content-Type": "text/plain"}
+            )
+        return _answer(applied)
+
+    def _apply(self, a: FakeAdvertiser, path: str, body: Mapping[str, Any]) -> dict[str, Any] | Response:
+        def missing(kind: str, entity_id: object) -> Response:
+            return _answer({}, 40002, f"{kind} {entity_id} does not exist.")
+
+        def mine(kind: str, entity_id: object) -> dict[str, Any] | None:
+            items = {"campaign": a.campaigns, "adgroup": a.adgroups, "ad": a.ads}[kind]
+            return next((i for i in items if i[f"{kind}_id"] == str(entity_id)), None)
+
+        if path in STATUS_PATHS:
+            kind = STATUS_PATHS[path]
+            status = body.get("operation_status")
+            if status not in ("ENABLE", "DISABLE", "DELETE"):
+                return _answer({}, 40002, "operation_status is invalid.")
+            ids = [str(i) for i in body.get(f"{kind}_ids") or []]
+            found = [mine(kind, i) for i in ids]
+            if not ids or any(f is None for f in found):
+                return missing(kind, ids)
+            for item in found:
+                if item is None:  # pragma: no cover - checked above
+                    continue
+                item["operation_status"] = status
+                item["secondary_status"] = f"{kind.upper()}_STATUS_{status}"
+            return {f"{kind}_ids": ids}
+        if path == "campaign/update/":
+            campaign = mine("campaign", body.get("campaign_id"))
+            if campaign is None:
+                return missing("campaign", body.get("campaign_id"))
+            if "budget" in body:
+                if (
+                    not campaign.get("budget_optimize_on")
+                    and campaign.get("budget_mode") == "BUDGET_MODE_INFINITE"
+                ):
+                    return _answer({}, 40002, "The campaign has no budget to modify.")
+                campaign["budget"] = body["budget"]
+            return {"campaign_id": campaign["campaign_id"]}
+        if path == "adgroup/budget/update/":
+            for item in body.get("budget") or []:
+                group = mine("adgroup", item.get("adgroup_id"))
+                if group is None:
+                    return missing("adgroup", item.get("adgroup_id"))
+                campaign = mine("campaign", group["campaign_id"]) or {}
+                if campaign.get("budget_optimize_on"):
+                    return _answer({}, 40002, "Ad group budget cannot be modified when CBO is enabled.")
+            for item in body.get("budget") or []:
+                group = mine("adgroup", item.get("adgroup_id"))
+                if group is not None:
+                    group["budget"] = item.get("budget")
+            return {}
+        group = mine("adgroup", body.get("adgroup_id"))
+        if group is None:
+            return missing("adgroup", body.get("adgroup_id"))
+        changes = {k: v for k, v in body.items() if k not in ("advertiser_id", "adgroup_id")}
+        unknown = sorted(set(changes) - BID_UPDATES - {"location_ids"})
+        if not changes or unknown:
+            return _answer({}, 40002, f"Invalid parameters: {', '.join(unknown) or '(none)'}.")
+        roas = changes.get("roas_bid")
+        if roas is not None and not Decimal("0.01") <= Decimal(str(roas)) <= Decimal("10"):
+            return _answer({}, 40002, "roas_bid must be between 0.01 and 10.")
+        group.update(changes)
+        return {"adgroup_id": group["adgroup_id"]}
 
     def _exchange(self, body: Mapping[str, Any]) -> Response:
         code = str(body.get("auth_code") or "")

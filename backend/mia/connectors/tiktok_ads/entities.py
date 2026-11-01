@@ -286,8 +286,38 @@ def parse_entity(entity: str) -> tuple[str, str]:
     return match.group(1), match.group(2)
 
 
-def entity_fields(kind: str, row: Mapping[str, Any], currency: str | None) -> dict[str, Any]:
-    """The live fields the TikTok write actions touch (status, budgets, bids, locations; P9.09)."""
+COUNTRY_LEVEL: Final = "COUNTRY"
+_ISO: Final = re.compile(r"\A[A-Z]{2}\Z")
+CAMPAIGN_FACTS: Final = ("campaign_id", "budget_optimize_on", "objective_type")
+"""What an ad group's live state carries of its campaign: the CBO flag (where the budget is) and the
+objective (which countries ``tool/region/`` offers)."""
+
+
+def country_locations(regions: Sequence[Mapping[str, Any]]) -> dict[str, str]:
+    """ISO country code → TikTok ``location_id`` of the country-level rows of ``tool/region/``."""
+    out: dict[str, str] = {}
+    for region in regions:
+        code = str(region.get("region_code") or "").strip().upper()
+        location = region.get("location_id")
+        if region.get("level") != COUNTRY_LEVEL or not _ISO.match(code) or location in (None, ""):
+            continue
+        if isinstance(location, bool) or not isinstance(location, str | int):
+            raise BadResponse("tool/region/: location_id is not an id")
+        out[code] = str(location)
+    return dict(sorted(out.items()))
+
+
+def entity_fields(
+    kind: str,
+    row: Mapping[str, Any],
+    currency: str | None,
+    campaign: Mapping[str, Any] | None = None,
+    countries: Mapping[str, str] | None = None,
+) -> dict[str, Any]:
+    """The live fields the TikTok write actions touch (status, budgets, bids, locations; P9.09). An ad group
+    also carries its ``campaign``'s CBO flag (``campaign_budget_optimize_on``) and, from ``countries`` (ISO →
+    location id, ``country_locations``), the ISO ``countries`` among its ``location_ids`` and the countries
+    TikTok offers it (``country_locations``)."""
     base = {
         "status": text(row, "operation_status"),
         "secondary_status": text(row, "secondary_status"),
@@ -312,6 +342,8 @@ def entity_fields(kind: str, row: Mapping[str, Any], currency: str | None) -> di
             **money,
             "budget_optimize_on": _flag(row, "budget_optimize_on"),
         }
+    locations = location_ids(row)
+    offered = dict(countries or {})
     return {
         "adgroup_id": required(row, "adgroup_id"),
         "campaign_id": required(row, "campaign_id"),
@@ -323,5 +355,8 @@ def entity_fields(kind: str, row: Mapping[str, Any], currency: str | None) -> di
         "conversion_bid_price": optional_number(row, "conversion_bid_price"),
         "deep_cpa_bid": optional_number(row, "deep_cpa_bid"),
         "roas_bid": optional_number(row, "roas_bid"),
-        "location_ids": location_ids(row),
+        "location_ids": locations,
+        "countries": sorted(code for code, location in offered.items() if location in set(locations)),
+        "country_locations": offered,
+        "campaign_budget_optimize_on": _flag(campaign or {}, "budget_optimize_on"),
     }

@@ -20,7 +20,11 @@
   daily limit; 40001 is ``PermissionMissing``; 401xx (token missing, expired, invalid or revoked) is
   ``AuthError``; 5xxxx is ``TransientError``; anything else ``RequestRejected``.
 - **Entities** (``entities.py``): daily snapshots of the campaigns and ad groups (``keyed_upsert``) and
-  ``live_get`` of one campaign, ad group or ad for the approval engine (writes: P9.09).
+  ``live_get`` of one campaign, ad group or ad for the approval engine; an ad group also carries its
+  campaign's CBO flag and its countries as ISO codes (``tool/region/`` maps them to ``location_ids``).
+- **Writes** (P9.09, ``writes.py``): the write specs of the action catalog and ``apply_write``, one
+  ``POST`` to TikTok's status, budget or ad group update endpoint sent once with the connection's write
+  credential; the budget follows the CBO rule.
 - **T-08:** ``API_VERSION`` pins the API for Business version in every URL (docs/deprecations.yaml).
 - **Fake API** (``fake.py``): the contract suite and the fixture scenario drive the connector through it.
 """
@@ -39,9 +43,11 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import pyarrow as pa
 
+from mia.actions.dispatch import DispatchRejectedError, DispatchRequest
 from mia.connectors.base import (
     AuthError,
     BadResponse,
+    ConnectorError,
     ConnectorSpec,
     HttpClient,
     NotPublished,
@@ -58,9 +64,11 @@ from mia.connectors.base import (
 from mia.connectors.base.card import ConnectionCheck, DiscoveredPart
 from mia.connectors.base.live import EntityNotFoundError, LiveEntity
 from mia.connectors.base.spec import RateLimitSpec
+from mia.connectors.tiktok_ads import writes
 from mia.connectors.tiktok_ads.entities import (
     ADGROUPS,
     APPS,
+    CAMPAIGN_FACTS,
     CAMPAIGNS,
     ENTITY_STREAMS,
     LIVE_READ,
@@ -69,6 +77,7 @@ from mia.connectors.tiktok_ads.entities import (
     app_row,
     campaign_apps,
     campaign_row,
+    country_locations,
     entity_fields,
     parse_entity,
 )
@@ -81,6 +90,7 @@ from mia.connectors.tiktok_ads.reports import (
     csv_rows,
     flatten,
     required,
+    text,
 )
 from mia.lake.manifest import PullRecord
 from mia.lake.writer import LakeWriter, PullMeta
@@ -111,6 +121,8 @@ TASK_RUNNING: Final = frozenset({"QUEUING", "PROCESSING"})
 TASK_FAILED: Final = frozenset({"FAILED", "CANCELED"})
 MINUTE_LIMIT_WAIT: Final = timedelta(minutes=5)
 ENTITY_PAGE_SIZE: Final = 1000
+REGION_PATH: Final = "tool/region/"
+REGION_PLACEMENTS: Final = ("PLACEMENT_TIKTOK",)
 
 OK: Final = 0
 RATE_LIMITED: Final = 40100
@@ -640,9 +652,81 @@ class TikTokAdsConnector:
         found = [r for r in items if str(r.get(f"{kind}_id") or "") == entity_id]
         if not found:
             raise EntityNotFoundError(f"{entity} is not a {kind} of advertiser {advertiser.advertiser_id}")
-        return LiveEntity(
-            f"{kind}/{entity_id}", entity_fields(kind, found[0], advertiser.currency), self._now()
+        campaign: Mapping[str, Any] | None = None
+        countries: Mapping[str, str] | None = None
+        if kind == "adgroup":  # the campaign's CBO flag and the countries TikTok offers the ad group
+            campaign = await self._campaign_facts(
+                client, advertiser.advertiser_id, required(found[0], "campaign_id")
+            )
+            countries = await self.countries(
+                client, advertiser.advertiser_id, text(campaign, "objective_type")
+            )
+        live = entity_fields(kind, found[0], advertiser.currency, campaign, countries)
+        return LiveEntity(f"{kind}/{entity_id}", live, self._now())
+
+    async def _campaign_facts(
+        self, client: HttpClient, advertiser_id: str, campaign_id: str
+    ) -> Mapping[str, Any]:
+        data = await self.call(
+            client,
+            "GET",
+            CAMPAIGNS.path,
+            params={
+                "advertiser_id": advertiser_id,
+                "fields": as_json(list(CAMPAIGN_FACTS)),
+                "filtering": as_json({"campaign_ids": [campaign_id]}),
+            },
         )
+        items, _total = self._page(data, CAMPAIGNS.path)
+        found = [r for r in items if str(r.get("campaign_id") or "") == campaign_id]
+        if not found:
+            raise BadResponse(f"the campaign {campaign_id} of an ad group is not readable")
+        return found[0]
+
+    async def countries(
+        self, client: HttpClient, advertiser_id: str, objective: str | None
+    ) -> dict[str, str]:
+        """ISO country → ``location_id`` of the countries ``tool/region/`` offers for TikTok placements and
+        the campaign ``objective`` (what a ``targeting_countries`` action may add)."""
+        params = {
+            "advertiser_id": advertiser_id,
+            "placements": as_json(list(REGION_PLACEMENTS)),
+            "level_range": "TO_COUNTRY",
+        }
+        if objective:
+            params["objective_type"] = objective
+        data = await self.call(client, "GET", REGION_PATH, params=params)
+        regions = data.get("region_info")
+        if not isinstance(regions, list) or not all(isinstance(r, Mapping) for r in regions):
+            raise BadResponse(f"{REGION_PATH}: region_info is not a list of objects")
+        return country_locations(regions)
+
+    # --- writes (P9.09) ----------------------------------------------------------------------------------
+
+    async def apply_write(self, request: DispatchRequest, client: HttpClient | None = None) -> None:
+        """Send one approved action (P9.09): one ``POST`` to TikTok's update endpoint, sent once
+        (``writes.py``).
+
+        Only ``mia.actions.executor`` reaches it, through the app's dispatcher, with the connection's write
+        credential (D-13). The entity is read first with that credential (it must belong to the advertiser);
+        anything failing before the request is ``DispatchRejectedError``: nothing is sent."""
+        client = client or self.client()
+        try:
+            kind, entity_id = parse_entity(request.entity)
+            if kind != request.entity_kind:
+                raise ValueError(f"{request.entity} is not a {request.entity_kind}")
+            await self.live_get(request.entity, client)
+            path, body = writes.update_of(request, self.advertiser_id(), entity_id)
+            headers = {
+                "Access-Token": self.token(),
+                "Accept": "application/json",
+                "Content-Type": "application/json",
+            }
+        except (ConnectorError, EntityNotFoundError, ValueError) as exc:
+            raise DispatchRejectedError(f"nothing was sent: {exc}") from None
+        content = json.dumps(body, sort_keys=True, separators=(",", ":")).encode()
+        response = await client.send_once("POST", f"{API_URL}/{path}", headers=headers, content=content)
+        writes.check_answer(response)
 
     # --- source card --------------------------------------------------------------------------------
 

@@ -447,7 +447,8 @@ async def test_proposal_tools_answer_with_provenance_and_refuse_what_they_cannot
     proposer = await _calls(site, "proposer", [("actions_propose", propose)])
     assert proposer[0].is_error
     assert "nothing recorded" in _text(proposer[0])
-    assert "not supported by this version yet" in _text(proposer[0])
+    # every catalog platform has write specs since P9.09: a fresh installation refuses on the master switch
+    assert "master switch is off" in _text(proposer[0])
     assert _ok((await _calls(site, "all", [("actions_list", {"project": PUZZLE})]))[0])["proposals"] == []
 
 

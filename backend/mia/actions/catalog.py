@@ -84,7 +84,11 @@ PLATFORM_CONSTRAINTS: Final[dict[str, tuple[str, ...]]] = {
     ),
     "tiktok_ads": (
         "Budget is set on the campaign when campaign budget optimization (CBO) is on, else on the ad group.",
+        "Bids (bid_price, conversion_bid_price, deep_cpa_bid, roas_bid) change on the ad group, only a "
+        "field its bid strategy already uses.",
         "roas_bid must be between 0.01 and 10.",
+        "A country change writes the ad group's entire location_ids list back with only the countries "
+        "changed (at most 3,000 locations).",
     ),
 }
 
