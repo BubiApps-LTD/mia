@@ -18,7 +18,7 @@ NOT_STARTED · IN_PROGRESS (at least one task done) · BLOCKED (only manual task
 | P4 | BLOCKED | Connector wave 1 | P4.01 (⏸M04; P4.14, P4.15 ⏸M04) |
 | P5 | BLOCKED | Connector wave 2 | P5.07 (⏸M04; P5 phase review r0 result pending) |
 | P6 | IN_PROGRESS | Connector wave 3 | P6.11 (P6.09 ⏸M05, P6.10 ⏸M17) |
-| P7 | NOT_STARTED | Link layer and automatic assignment | P7.01 |
+| P7 | IN_PROGRESS | Link layer and automatic assignment | P7.04 (decision KR3; P7.05 decision KR4; P7.06–P7.08 wait on P7.04/P7.05; P7 phase review r0 result pending) |
 | P8 | NOT_STARTED | GitHub integration | P8.01 |
 | P9 | NOT_STARTED | Approved write engine | P9.01 |
 | P10 | NOT_STARTED | Remote access, OAuth, backup | P10.01 |
