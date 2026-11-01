@@ -1,6 +1,6 @@
 # Connector framework
 
-> Last updated: 2026-11-01 — P9.03 · Source: blueprint §9.1, §9.2, §9.3, §9.4 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P9.05 · Source: blueprint §9.1, §9.2, §9.3, §9.4 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Contract
 
@@ -104,4 +104,4 @@ A `PermissionMissing` marked `optional` (a 403 on a stream the connection can ru
 
 **Connection level ([§3.4](../product/project-isolation.md)):** Each connector declares `connection_level` (`account` or `project`). An account-level connection is set up once and can be bound to many projects; the pull runs once per connection, and rows get a `project_id` according to the bindings. A project-level connection writes only to the project that owns it.
 
-**Write credentials are separate (D-13).** Different tokens or scopes can be kept for reading and writing. The write scope is requested only when the user completes the "enable writing" step. Examples: Meta `ads_management`, the Apple Ads "API Read & Write" role, Google Ads OAuth (same scope; writing can be disabled per action).
+**Write credentials are separate (D-13).** Different tokens or scopes can be kept for reading and writing. The write scope is requested only when the user completes the "enable writing" step. Examples: Meta `ads_management`, the Apple Ads "API Read & Write" role, Google Ads OAuth (same scope; writing can be disabled per action). As built (P9.05): the write credential is the vault record `connection_write.<id>`, saved by the panel's "Enable writes" step (tested pasted credential, or a second OAuth sign-in with `purpose: "write"`), and only the write dispatcher uses it ([approval engine](../writes/approval-engine.md#as-built-p905)).

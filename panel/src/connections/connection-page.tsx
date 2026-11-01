@@ -48,6 +48,9 @@ function ConnectionView({ detail }: { detail: ConnectionDetail }) {
       </header>
       <ProjectsSection detail={detail} />
       <CredentialSection detail={detail} key={`cred-${c.connection_id}`} />
+      {c.writes_available && detail.connector_available ? (
+        <WritesSection detail={detail} key={`writes-${c.connection_id}`} />
+      ) : null}
       <StreamsSection detail={detail} />
       <ErrorsSection detail={detail} />
     </section>
@@ -240,7 +243,7 @@ function SignInSection({ connectionId, source }: { connectionId: string; source:
       "/api/connections/{connection_id}/oauth/start",
       {
         params: { path: { connection_id: connectionId } },
-        body: { redirect_uri: `${window.location.origin}/oauth/callback` },
+        body: { redirect_uri: `${window.location.origin}/oauth/callback`, purpose: "read" },
       },
     );
     if (data === undefined) {
@@ -259,6 +262,174 @@ function SignInSection({ connectionId, source }: { connectionId: string; source:
       <Button onClick={() => void start()}>Sign in with {provider}</Button>
       {error === null ? null : <ErrorText>{error}</ErrorText>}
     </div>
+  );
+}
+
+/**
+ * "Enable writes" (D-13): reading and writing use separate credentials. The write credential is asked for
+ * only here, tested by MIA before it is saved, and never shown again (U-08). An OAuth source signs in a
+ * second time for writing instead of a form.
+ */
+function WritesSection({ detail }: { detail: ConnectionDetail }) {
+  const client = useApi();
+  const update = useConnectionUpdate();
+  const c = detail.connection;
+  const provider = SIGN_IN_PROVIDERS[c.source] ?? "Google";
+  const [open, setOpen] = useState(false);
+  const [values, setValues] = useState<Record<string, string>>({});
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const path = { params: { path: { connection_id: c.connection_id } } };
+
+  async function enable(event: SyntheticEvent) {
+    event.preventDefault();
+    setError(null);
+    setNotice(null);
+    const missing = detail.credential_fields.filter(
+      (f) => f.required && (values[f.name] ?? "").trim() === "",
+    );
+    if (missing.length > 0) {
+      setError(`Fill in: ${missing.map((f) => f.title).join(", ")}.`);
+      return;
+    }
+    const { data, error: failure } = await client.PUT("/api/connections/{connection_id}/writes", {
+      ...path,
+      body: { values },
+    });
+    if (data === undefined) {
+      setError(errorMessage(failure, "Writes could not be enabled."));
+      return;
+    }
+    setValues({});
+    setOpen(false);
+    setNotice("Writes are enabled. The write credential will not be shown again.");
+    update(data);
+  }
+
+  async function disable() {
+    setError(null);
+    setNotice(null);
+    const { data, error: failure } = await client.DELETE(
+      "/api/connections/{connection_id}/writes",
+      path,
+    );
+    if (data === undefined) {
+      setError(errorMessage(failure, "Writes could not be disabled."));
+      return;
+    }
+    setNotice("Writes are disabled. The write credential was deleted.");
+    update(data);
+  }
+
+  async function signIn() {
+    setError(null);
+    const { data, error: failure } = await client.POST(
+      "/api/connections/{connection_id}/oauth/start",
+      {
+        ...path,
+        body: { redirect_uri: `${window.location.origin}/oauth/callback`, purpose: "write" },
+      },
+    );
+    if (data === undefined) {
+      setError(errorMessage(failure, "The sign-in could not start."));
+      return;
+    }
+    window.location.assign(data.authorization_url);
+  }
+
+  return (
+    <section className="space-y-2" aria-labelledby="connection-writes">
+      <h2 id="connection-writes" className="text-lg font-semibold">
+        Writes
+      </h2>
+      <p>
+        {c.writes_enabled
+          ? "Writes are enabled: a separate write credential is saved. Every change still needs your approval on the Actions page."
+          : "This connection is read-only. MIA asks for a credential that can change the ad account only when you enable writes here; reading keeps its own credential."}
+      </p>
+      {notice === null ? null : (
+        <p role="status" className="text-sm">
+          {notice}
+        </p>
+      )}
+      {c.writes_enabled ? (
+        <Button variant="outline" onClick={() => void disable()}>
+          Disable writes
+        </Button>
+      ) : detail.user_oauth ? (
+        c.credential_set ? (
+          <div className="space-y-2 rounded-md border border-border p-4">
+            <p className="text-sm">
+              Sign in with a {provider} user that may change this account. The token is kept apart
+              from the read token, sealed and never shown.
+            </p>
+            <Button onClick={() => void signIn()}>Sign in with {provider} for writing</Button>
+          </div>
+        ) : (
+          <p className="text-sm text-muted-foreground">
+            Save the OAuth client of this connection first.
+          </p>
+        )
+      ) : open ? (
+        <form
+          className="space-y-3 rounded-md border border-border p-4"
+          onSubmit={(event) => void enable(event)}
+          noValidate
+          aria-label="Enable writes"
+        >
+          <p className="text-sm">
+            Enter a token or key with the write role (for example Meta ads_management or the Apple
+            Ads API Read &amp; Write role). MIA tests it before saving it.
+          </p>
+          {detail.credential_fields.map((f) => (
+            <Field
+              key={f.name}
+              label={`Write: ${f.required ? f.title : `${f.title} (optional)`}`}
+              {...(f.description === null ? {} : { hint: f.description })}
+            >
+              {(id, hintId) => (
+                <Input
+                  id={id}
+                  type="password"
+                  aria-describedby={hintId}
+                  autoComplete="off"
+                  spellCheck={false}
+                  value={values[f.name] ?? ""}
+                  onChange={(event) => {
+                    setValues({ ...values, [f.name]: event.target.value });
+                  }}
+                />
+              )}
+            </Field>
+          ))}
+          <div className="flex gap-2">
+            <Button type="submit">Test and enable writes</Button>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => {
+                setOpen(false);
+                setValues({});
+                setError(null);
+              }}
+            >
+              Cancel
+            </Button>
+          </div>
+        </form>
+      ) : (
+        <Button
+          variant="outline"
+          onClick={() => {
+            setOpen(true);
+            setNotice(null);
+          }}
+        >
+          Enable writes
+        </Button>
+      )}
+      {error === null ? null : <ErrorText>{error}</ErrorText>}
+    </section>
   );
 }
 

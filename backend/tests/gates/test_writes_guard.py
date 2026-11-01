@@ -11,6 +11,9 @@ Two checks, each proven to turn red on a planted violation:
 2. The MCP tool list contains no approve/execute tool.
 3. Inside ``mia.actions.approval`` the executor is used only by ``ApprovalService.execute`` (P9.03), which
    runs after the signed, single-use approval was verified and consumed.
+4. D-13 (P9.05): the write credential record is named only where it belongs: stored by the panel's
+   "Enable writes" step (``write_credentials``, the OAuth write sign-in), read only by the app's dispatcher,
+   checked by the state helper; the gate harnesses that stand in for the step are listed by name.
 """
 
 import ast
@@ -169,3 +172,65 @@ def test_the_executor_is_used_only_by_approval_service_execute() -> None:
 def test_executor_check_fails_on_a_planted_caller(planted: str) -> None:
     source = APPROVAL_MODULE.read_text(encoding="utf-8") + "\n\n" + planted
     assert executor_uses_outside_execute(source) != []
+
+
+# --- 4. the write credential: stored only by "Enable writes", read only by the dispatcher (D-13) -----------
+
+MIA_PACKAGE = BACKEND / "mia"
+WRITE_RECORD_NAME = "write_credential_record_id"
+WRITE_RECORD_USERS = {
+    "mia.state.connections": "defines the record and the writes_enabled check",
+    "mia.panel_api.write_credentials": "the Enable/Disable writes step stores and deletes it",
+    "mia.panel_api.user_oauth": "the OAuth write sign-in stores its token there",
+    "mia.panel_api.connections": "shows whether writes are enabled, never the value",
+    "mia.app": "the dispatcher reads it to send an approved write",
+    "mia.actions.recovery": "the writes:recovery harness enables writes for its fake connection",
+    "mia.mcp.scope": "the isolation fixture site enables writes for its fake shared account",
+}
+
+
+def write_record_users(modules: dict[str, str]) -> set[str]:
+    """Modules (dotted name -> source) that name the write credential record."""
+    found: set[str] = set()
+    for dotted, source in modules.items():
+        for node in ast.walk(ast.parse(source)):
+            if (isinstance(node, ast.Name) and node.id == WRITE_RECORD_NAME) or (
+                isinstance(node, ast.Attribute) and node.attr == WRITE_RECORD_NAME
+            ):
+                found.add(dotted)
+            if isinstance(node, ast.alias) and node.name == WRITE_RECORD_NAME:
+                found.add(dotted)
+            if (
+                isinstance(node, ast.Constant)
+                and isinstance(node.value, str)
+                and "connection_write." in node.value
+            ):
+                found.add(dotted)
+    return found
+
+
+def _mia_modules() -> dict[str, str]:
+    out = {}
+    for path in sorted(MIA_PACKAGE.rglob("*.py")):
+        dotted = ".".join(path.relative_to(BACKEND).with_suffix("").parts)
+        out[dotted.removesuffix(".__init__")] = path.read_text(encoding="utf-8")
+    return out
+
+
+def test_the_write_credential_is_named_only_by_its_owners() -> None:
+    users = write_record_users(_mia_modules())
+    assert {"mia.panel_api.write_credentials", "mia.app"} <= users
+    assert users <= set(WRITE_RECORD_USERS), sorted(users - set(WRITE_RECORD_USERS))
+
+
+@pytest.mark.parametrize(
+    ("module", "planted"),
+    [
+        ("mia.mcp.action_tools", "from mia.state.connections import write_credential_record_id\n"),
+        ("mia.actions.proposals", "import mia.state.connections as c\nX = c.write_credential_record_id\n"),
+        ("mia.connectors.meta_ads.connector", "RECORD = 'connection_write.conn-1'\n"),
+    ],
+)
+def test_write_credential_check_fails_on_a_planted_user(module: str, planted: str) -> None:
+    modules = {**_mia_modules(), module: planted}
+    assert module in write_record_users(modules) - set(WRITE_RECORD_USERS)

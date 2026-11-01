@@ -1,6 +1,6 @@
 # Panel
 
-> Last updated: 2026-10-31 — P9.04 · Source: blueprint §14.1, §14.2, §14.3 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P9.05 · Source: blueprint §14.1, §14.2, §14.3 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Principles
 
@@ -103,8 +103,11 @@ P2.05; code in `backend/mia/panel_api/connections.py`, `backend/mia/state/connec
 | `GET /api/connections` | Every connection (account-level first): source, level, owner project, status, token expiry (`expires_at`), `credential_set`, the projects bound to it (with their part count), streams on of total |
 | `GET /api/connections/{id}` | Plus its bindings, the credential form's fields (from the connector's `credential_schema`), its streams and the 10 most recent failed jobs |
 | `PUT /api/connections/{id}/credential` | Replace the saved credential: the fields are sealed in the vault as record `connection.<id>` (JSON); 422 for an unknown or an empty required field, 409 while the source's connector has not shipped; the status becomes `untested`, which ends the hold of a connection whose credential was rejected (`auth_error`, J-09) |
+| `PUT /api/connections/{id}/writes` | **Enable writes** (P9.05, D-13): an ad network of the action catalog only (409 otherwise, and for an OAuth source, which signs in instead). The fields of the credential form, filled with a token or key that has the write role, are validated, tested with the connector's `test_connection` (a refusal is 422 with a redacted reason and nothing is saved) and sealed as the separate vault record `connection_write.<id>`; the read credential and the status stay as they were |
+| `DELETE /api/connections/{id}/writes` | **Disable writes:** delete the write credential; approved actions not sent yet fail at execution with nothing sent |
 | `PATCH /api/connections/{id}/streams/{stream}` | `enabled` on/off; `every` (`30m`, `12h`, `1d`, at most `30d`) overrides the declared `schedule.every`, `null` restores it; 404 for a stream the connector does not declare |
 
+- **Writes (P9.05, D-13):** `GET` answers `writes_available` (the source has write actions) and `writes_enabled` (a write credential is saved), never the credential. The connection page's **Writes** section says the connection is read-only until writes are enabled; "Enable writes" opens the write form ("Test and enable writes"), or for an OAuth source (Google Ads, TikTok Ads) "Sign in with <provider> for writing", which posts `oauth/start` with `purpose: "write"`: the sign-in's token becomes the write record (the OAuth client fields copied from the read credential) and the read credential is untouched. "Disable writes" deletes it.
 - **Credentials (U-08):** replace-only. No response carries a credential or any part of it; the page says only whether one is saved and offers "Change the credential" (password inputs, cleared after saving). `secrets:test` saves a canary through this route and scans every response and log.
 - **Streams:** listed from the connector's `connector.yaml` ([framework](../connectors/framework.md)): on/off, effective and declared schedule, restatement window, history depth and source retention. A setting lives in `state.sqlite` → `connection_streams`; `ConnectionStreamStore.plans` drops a switched-off stream from the scheduler's plans and applies the override. An override is never shorter than the declared interval (the connector's quota plan stays the ceiling). A source whose connector has not shipped shows no streams and no credential form.
 - **Backfill progress, last success, errors:** read from the scheduler's `jobs` table, whose `source_id` is the connection ID (an account-level connection is pulled once): backfill windows done/failed/pending of total per stream, the newest finished pull, and failed jobs with their redacted error (S-01).

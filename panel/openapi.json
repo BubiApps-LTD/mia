@@ -1546,6 +1546,14 @@
           "streams_total": {
             "title": "Streams Total",
             "type": "integer"
+          },
+          "writes_available": {
+            "title": "Writes Available",
+            "type": "boolean"
+          },
+          "writes_enabled": {
+            "title": "Writes Enabled",
+            "type": "boolean"
           }
         },
         "required": [
@@ -1557,6 +1565,8 @@
           "status",
           "expires_at",
           "credential_set",
+          "writes_available",
+          "writes_enabled",
           "projects",
           "streams_on",
           "streams_total"
@@ -2963,6 +2973,15 @@
       "OAuthStart": {
         "additionalProperties": false,
         "properties": {
+          "purpose": {
+            "default": "read",
+            "enum": [
+              "read",
+              "write"
+            ],
+            "title": "Purpose",
+            "type": "string"
+          },
           "redirect_uri": {
             "maxLength": 500,
             "minLength": 1,
@@ -4897,6 +4916,24 @@
         ],
         "title": "WriteSettings",
         "type": "object"
+      },
+      "WritesEnable": {
+        "additionalProperties": false,
+        "properties": {
+          "values": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "maxProperties": 50,
+            "title": "Values",
+            "type": "object"
+          }
+        },
+        "required": [
+          "values"
+        ],
+        "title": "WritesEnable",
+        "type": "object"
       }
     }
   },
@@ -6204,6 +6241,106 @@
         "tags": [
           "panel",
           "sources"
+        ]
+      }
+    },
+    "/api/connections/{connection_id}/writes": {
+      "delete": {
+        "description": "Delete the write credential: the connection is read-only again and no approved action is sent.",
+        "operationId": "disableConnectionWrites",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connection_id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "minLength": 1,
+              "title": "Connection Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Disable Writes",
+        "tags": [
+          "panel",
+          "connections"
+        ]
+      },
+      "put": {
+        "description": "Save a separate, tested write credential; until then the connection is read-only (D-13).",
+        "operationId": "enableConnectionWrites",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connection_id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "minLength": 1,
+              "title": "Connection Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WritesEnable"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Enable Writes",
+        "tags": [
+          "panel",
+          "connections"
         ]
       }
     },

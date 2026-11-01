@@ -52,7 +52,7 @@ from mia.repos.read import RepoReader
 from mia.scheduler import JobKind, JobQueue, Scheduler
 from mia.state import data_dir as configured_data_dir
 from mia.state import open_state, state_path
-from mia.state.connections import credential_record_id
+from mia.state.connections import credential_record_id, write_credential_record_id
 from mia.state.records import SqliteRecordStore
 from mia.state.settings import public_url, read_deny
 from mia.state.setup import mark_master_key_generated
@@ -130,15 +130,12 @@ def create_app(
         engine = app_state.get("engine")
         return AuditLog(engine) if engine is not None else None
 
-    def credential(connection_id: str) -> dict[str, str]:
-        # A connection's credential for source_query_ga4 (P5.02) and repo sync (P8.02); never returned
-        # (U-08, S-01).
+    def sealed_values(record: str) -> dict[str, str]:
         engine, loaded = app_state.get("engine"), getattr(app_ref.get("app"), "state", None)
         key = getattr(loaded, "master_key", None)
         if engine is None or key is None:
             raise LookupError("MIA is starting")
         vault = Vault(key.key, SqliteRecordStore(engine))
-        record = credential_record_id(connection_id)
         if not vault.exists(record):
             raise LookupError(record)
         values = json.loads(vault.get(record).reveal())
@@ -146,6 +143,16 @@ def create_app(
         for value in out.values():
             REDACTOR.register(value)
         return out
+
+    def credential(connection_id: str) -> dict[str, str]:
+        # A connection's read credential for source_query_ga4 (P5.02), repo sync (P8.02) and the live reads
+        # of the write engine; never returned (U-08, S-01).
+        return sealed_values(credential_record_id(connection_id))
+
+    def write_credential(connection_id: str) -> dict[str, str]:
+        # D-13 (P9.05): only the dispatcher sends a write, and only with the connection's separate write
+        # credential, saved by the panel's "Enable writes" step; without it nothing is sent.
+        return sealed_values(write_credential_record_id(connection_id))
 
     app_ref: dict[str, FastAPI] = {}
     ga4 = Ga4QueryService(
@@ -204,7 +211,10 @@ def create_app(
     # P9.03: approved actions are sent through the connector's ``apply_write`` (the platform write tasks
     # P9.06-P9.09 add it); the approval HMAC key is a vault record created on first use (S-01).
     async def dispatch(request: DispatchRequest) -> None:
-        values = await anyio.to_thread.run_sync(credential, request.connection_id)
+        try:
+            values = await anyio.to_thread.run_sync(write_credential, request.connection_id)
+        except LookupError:
+            raise DispatchRejectedError("writes are not enabled for this connection") from None
         connector = type(connector_by_id(request.source))(values)  # type: ignore[call-arg]
         apply_write = getattr(connector, "apply_write", None)
         if apply_write is None:

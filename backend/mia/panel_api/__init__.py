@@ -26,6 +26,7 @@ from mia.panel_api import (
     sources,
     unassigned,
     user_oauth,
+    write_credentials,
 )
 
 __all__ = ["API_PREFIX", "SystemInfo", "router", "validation_error"]
@@ -75,6 +76,8 @@ router.include_router(agents.router)
 router.include_router(github.router)
 # P9.04: the Actions page (review, approve with re-authentication, approve all, undo, guardrail settings).
 router.include_router(actions.router)
+# P9.05 (D-13): "Enable writes" per ad network connection (a separate write credential).
+router.include_router(write_credentials.router)
 
 
 async def validation_error(request: Request, exc: Exception) -> JSONResponse:

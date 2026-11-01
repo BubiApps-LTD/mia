@@ -21,6 +21,9 @@ const SECRET = "panel-test-credential-value";
 /** An in-memory stand-in for the P2.05 connections API: one account connection with two streams. */
 class FakeConnections {
   credential: Record<string, string> | null = null;
+  writeCredential: Record<string, string> | null = null;
+  writesAvailable = true;
+  startBodies: unknown[] = [];
   userOAuth = false;
   completed: unknown = null;
   requests: string[] = [];
@@ -39,6 +42,8 @@ class FakeConnections {
       status: "active",
       expires_at: "2026-12-01T00:00:00Z",
       credential_set: this.credential !== null,
+      writes_available: this.writesAvailable,
+      writes_enabled: this.writeCredential !== null,
       projects: [
         { project_id: "p-run", name: "Run Club", parts: 1 },
         { project_id: "p-snap", name: "Snap Notes", parts: 2 },
@@ -114,7 +119,20 @@ class FakeConnections {
       this.credential = (body as { values: Record<string, string> }).values;
       return json(this.detail());
     }
+    if (url.pathname === "/api/connections/conn-ex/writes" && request.method === "PUT") {
+      const { values } = body as { values: Record<string, string> };
+      if (values.token === "rejected") {
+        return json({ detail: "the write credential was not saved: the token was rejected" }, 422);
+      }
+      this.writeCredential = values;
+      return json(this.detail());
+    }
+    if (url.pathname === "/api/connections/conn-ex/writes" && request.method === "DELETE") {
+      this.writeCredential = null;
+      return json(this.detail());
+    }
     if (url.pathname === "/api/connections/conn-ex/oauth/start" && request.method === "POST") {
+      this.startBodies.push(body);
       const redirect = (body as { redirect_uri: string }).redirect_uri;
       return json({
         authorization_url: `https://accounts.google.com/o/oauth2/v2/auth?redirect_uri=${redirect}`,
@@ -320,6 +338,67 @@ describe("sign in with the user's own OAuth client (P4.08)", () => {
     renderPanel(server, "/oauth/callback?error=access_denied&state=st-1");
     expect(await screen.findByRole("alert")).toHaveTextContent("The sign-in was cancelled.");
     expect(server.completed).toBeNull();
+  });
+});
+
+describe("enable writes (P9.05, D-13)", () => {
+  it("asks for a separate write credential only on Enable writes and never shows it", async () => {
+    const server = new FakeConnections();
+    server.credential = { token: "read" };
+    const view = renderPanel(server, "/connections/conn-ex");
+    await screen.findByRole("heading", { level: 2, name: "Writes" });
+    expect(screen.getByText(/This connection is read-only/)).toBeInTheDocument();
+    expect(screen.queryByLabelText("Write: API token")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Enable writes" }));
+    const field = screen.getByLabelText("Write: API token");
+    expect(field).toHaveAttribute("type", "password");
+    fireEvent.change(field, { target: { value: "rejected" } });
+    fireEvent.click(screen.getByRole("button", { name: "Test and enable writes" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("the token was rejected");
+    expect(server.writeCredential).toBeNull();
+
+    fireEvent.change(field, { target: { value: SECRET } });
+    fireEvent.click(screen.getByRole("button", { name: "Test and enable writes" }));
+    expect(await screen.findByRole("status")).toHaveTextContent("Writes are enabled");
+    expect(server.writeCredential).toEqual({ token: SECRET });
+    expect(server.credential).toEqual({ token: "read" });
+    expect(view.container.innerHTML).not.toContain(SECRET);
+
+    fireEvent.click(screen.getByRole("button", { name: "Disable writes" }));
+    expect(await screen.findByRole("status")).toHaveTextContent("Writes are disabled");
+    expect(server.writeCredential).toBeNull();
+    expect(server.requests).toContain("DELETE /api/connections/conn-ex/writes");
+  });
+
+  it("signs in a second time for writing on an OAuth source", async () => {
+    const server = new FakeConnections();
+    server.userOAuth = true;
+    server.credential = { client_id: "x" };
+    const assign = vi.fn();
+    vi.stubGlobal("location", { origin: "http://127.0.0.1:8484", assign });
+    try {
+      renderPanel(server, "/connections/conn-ex");
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Sign in with Google for writing" }),
+      );
+      await waitFor(() => {
+        expect(assign).toHaveBeenCalled();
+      });
+      expect(server.startBodies).toEqual([
+        { redirect_uri: "http://127.0.0.1:8484/oauth/callback", purpose: "write" },
+      ]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("has no Writes section for a source without write actions", async () => {
+    const server = new FakeConnections();
+    server.writesAvailable = false;
+    renderPanel(server, "/connections/conn-ex");
+    await screen.findByRole("heading", { level: 1, name: "Example Ads (Studio)" });
+    expect(screen.queryByRole("heading", { level: 2, name: "Writes" })).toBeNull();
   });
 });
 

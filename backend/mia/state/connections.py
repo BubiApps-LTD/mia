@@ -12,6 +12,10 @@
   successful pull and the most recent failures. Job errors are already redacted when written (S-01).
 - **Credential record**: the vault record ID of a connection's credential. The value is only ever
   replaced, never read back for display (U-08).
+- **Write credential record** (D-13, P9.05): an ad network connection's write-scoped credential is a
+  separate vault record, created only by the panel's "Enable writes" step and removed by "Disable writes".
+  Its existence is what "writes are enabled for the connection" means; proposals and the approval engine
+  check it, and only the dispatcher reads its value.
 """
 
 from collections.abc import Callable, Iterable, Mapping
@@ -24,6 +28,7 @@ from sqlalchemy.dialects.sqlite import insert
 
 from mia.scheduler.model import JobKind, JobStatus, StreamPlan, from_text
 from mia.state.projects import ProjectModelError, ProjectNotFoundError
+from mia.state.records import SqliteRecordStore
 from mia.state.schema import connection_streams, connections, jobs
 
 __all__ = [
@@ -34,6 +39,8 @@ __all__ = [
     "JobFailure",
     "StreamSetting",
     "credential_record_id",
+    "write_credential_record_id",
+    "writes_enabled",
 ]
 
 RECENT_ERRORS: Final = 10
@@ -42,6 +49,16 @@ RECENT_ERRORS: Final = 10
 def credential_record_id(connection_id: str) -> str:
     """The vault record that holds the connection's credential (U-08: replaced, never shown)."""
     return f"connection.{connection_id}"
+
+
+def write_credential_record_id(connection_id: str) -> str:
+    """The vault record of the connection's write-scoped credential (D-13); absent until "Enable writes"."""
+    return f"connection_write.{connection_id}"
+
+
+def writes_enabled(engine: Engine, connection_id: str) -> bool:
+    """The user completed "Enable writes" for the connection: its write credential record exists (D-13)."""
+    return SqliteRecordStore(engine).load(write_credential_record_id(connection_id)) is not None
 
 
 @dataclass(frozen=True)

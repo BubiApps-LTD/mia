@@ -31,7 +31,7 @@ from mia.panel_api import actions as panel_actions
 from mia.panel_api.security import CSRF_HEADER, SESSION_COOKIE, csrf_token, totp_code
 from mia.state.projects import ProjectStore
 from mia.state.schema import action_approvals, action_dispatches
-from tests.unit.test_action_proposals import ALL, CONN, LINK, Clock
+from tests.unit.test_action_proposals import ALL, CONN, LINK, Clock, enable_writes
 from tests.unit.test_approval_service import (
     ALL_SPECS,
     BUDGET_S1,
@@ -89,6 +89,7 @@ def panel() -> Iterator[Panel]:
         projects.add_connection(CONN, source="meta_ads", level="account", display_name="Shared Meta")
         projects.bind("p1", CONN, "campaign", "c1")
         projects.bind("p2", CONN, "campaign", "c2")
+        enable_writes(engine)
         clock = Clock()
         clock.now = datetime.now(UTC)
         platform = Platform(engine=engine)

@@ -49,6 +49,7 @@ from mia.connectors.base.live import EntityNotFoundError, LiveEntity
 from mia.state import open_state, state_path
 from mia.state.projects import ProjectStore
 from mia.state.schema import proposal_actions
+from tests.unit.test_action_proposals import enable_writes
 
 T0 = datetime(2026, 10, 31, 9, 0, tzinfo=UTC)
 CONN = "conn-meta"
@@ -193,6 +194,7 @@ def site(tmp_path: Path) -> Iterator[Site]:
     for campaign in ("c1", "c5", "c6"):
         projects.bind("p1", CONN, "campaign", campaign)
     projects.bind("p2", CONN, "campaign", "c2")
+    enable_writes(engine)
     clock = Clock()
     platform = FakeMeta()
     service = ProposalService(lambda: engine, platform.live_read, lambda s, c: None, specs=SPECS, clock=clock)

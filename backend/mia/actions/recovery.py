@@ -26,8 +26,10 @@ from mia.actions.dispatch import DispatchRequest
 from mia.actions.proposals import ActionInput, ProposalError, ProposalService, Proposer
 from mia.actions.spec import Change, WriteSpec
 from mia.connectors.base.live import EntityNotFoundError, LiveEntity
-from mia.state import open_state, state_path
+from mia.state import SqliteRecordStore, open_state, state_path
+from mia.state.connections import write_credential_record_id
 from mia.state.projects import ProjectStore
+from mia.vault import MasterKey, Vault
 
 log = logging.getLogger(__name__)
 
@@ -82,6 +84,10 @@ class Harness:
             projects.create_project("Recovery", project_id=PROJECT)
             projects.add_connection(CONNECTION, source=SOURCE, level="account", display_name="Fake")
             projects.bind(PROJECT, CONNECTION, "campaign", CAMPAIGN)
+            # D-13: the "Enable writes" step's result, a separate write credential for the connection.
+            Vault(MasterKey.generate(), SqliteRecordStore(self.engine)).put(
+                write_credential_record_id(CONNECTION), "{}"
+            )
         specs: dict[tuple[str, str], WriteSpec] = {(SOURCE, "set_status"): _SetValue()}
         self.proposals = ProposalService(lambda: self.engine, self._live, lambda s, c: None, specs=specs)
         rules = self.proposals.guardrails()

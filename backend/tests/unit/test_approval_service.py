@@ -35,7 +35,7 @@ from mia.connectors.base.live import LiveEntity
 from mia.state import open_state, state_path
 from mia.state.projects import ProjectStore
 from mia.state.schema import action_approvals, action_dispatches, action_events
-from tests.unit.test_action_proposals import ALL, CONN, LINK, SPECS, Clock, FakePlatform
+from tests.unit.test_action_proposals import ALL, CONN, LINK, SPECS, Clock, FakePlatform, enable_writes
 
 KEY = hashlib.sha256(b"test approval key").digest()
 SESSION = "sess-1"
@@ -140,6 +140,7 @@ def site(tmp_path: Path) -> Iterator[Site]:
     projects.add_connection(CONN, source="meta_ads", level="account", display_name="Shared Meta")
     projects.bind("p1", CONN, "campaign", "c1")
     projects.bind("p2", CONN, "campaign", "c2")
+    enable_writes(engine)
     clock = Clock()
     platform = Platform(engine=engine)
 

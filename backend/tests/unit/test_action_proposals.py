@@ -53,9 +53,11 @@ from mia.mcp.action_tools import (
 )
 from mia.mcp.reader import Caller, ReadError
 from mia.mcp.scope import make_service
-from mia.state import open_state, state_path
+from mia.state import SqliteRecordStore, open_state, state_path
+from mia.state.connections import write_credential_record_id
 from mia.state.projects import ProjectStore
 from mia.state.schema import action_events, action_proposals, proposal_actions
+from mia.vault import MasterKey, Vault
 from tests.gates.test_isolation import FIXTURE
 
 T0 = datetime(2026, 10, 31, 9, 0, tzinfo=UTC)
@@ -173,6 +175,13 @@ class Site:
         return ProposalStore(self.engine)
 
 
+def enable_writes(engine: Engine, connection_id: str = CONN) -> None:
+    """The "Enable writes" step's result (D-13, P9.05): a sealed write credential for the connection."""
+    Vault(MasterKey.generate(), SqliteRecordStore(engine)).put(
+        write_credential_record_id(connection_id), '{"token": "write-token"}'
+    )
+
+
 @pytest.fixture
 def site(tmp_path: Path) -> Iterator[Site]:
     engine = open_state(state_path(tmp_path))
@@ -182,6 +191,7 @@ def site(tmp_path: Path) -> Iterator[Site]:
     projects.add_connection(CONN, source="meta_ads", level="account", display_name="Shared Meta")
     projects.bind("p1", CONN, "campaign", "c1")
     projects.bind("p2", CONN, "campaign", "c2")
+    enable_writes(engine)
     clock = Clock()
     platform = FakePlatform()
     service = ProposalService(

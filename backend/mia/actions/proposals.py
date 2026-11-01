@@ -9,7 +9,8 @@ the panel (U-02) and execution only through ``ApprovalService`` (P9.03); this mo
 
 1. the action type, platform and entity kind are in the v1 catalog (``mia.actions.catalog``) and a write
    spec exists for them (``mia.actions.spec``);
-2. the connection is one of the project's active connections of that platform;
+2. the connection is one of the project's active connections of that platform and the user completed
+   "Enable writes" for it (D-13: its write credential is saved);
 3. **binding (U-09):** a campaign is checked before any API call; for an ad set, ad group, ad or keyword
    the live read gives its campaign, which is checked before the result is used. A campaign belongs to the
    project when the project's state binding says so, or (without one) when the published
@@ -65,6 +66,7 @@ from mia.actions.store import (
     plain,
 )
 from mia.connectors.base.live import EntityNotFoundError, LiveEntity
+from mia.state.connections import writes_enabled
 from mia.state.projects import ProjectSnapshot, ProjectStore
 
 LIFETIME: Final = timedelta(hours=24)
@@ -78,6 +80,10 @@ LIST_DEFAULT: Final = 20
 LIST_MAX: Final = 100
 STATUS_FIELD: Final = "status"
 NOT_IN_PROJECT: Final = "the entity is not assigned to this project or does not exist"
+WRITES_NOT_ENABLED: Final = (
+    'writes are not enabled for this connection; the user completes "Enable writes" for it on the '
+    "panel's Connections page (a separate write credential, D-13)"
+)
 
 LiveRead = Callable[[str, str, str], Awaitable[LiveEntity]]
 """(connection_id, source, entity) -> the entity's live state; ``EntityNotFoundError`` outside the account."""
@@ -370,6 +376,8 @@ class ProposalService:
         status = next(c.status for c in snapshot.connections if c.connection_id == chosen)
         if status != "active":
             raise ProposalError(f"the connection is {status}; renew it on the Connections page first")
+        if not writes_enabled(self._engine(), chosen):
+            raise ProposalError(WRITES_NOT_ENABLED)
         return chosen
 
     def _assigned(
@@ -656,10 +664,12 @@ class ProposalService:
                         "why_not_enabled": why,
                     }
                 )
+            engine = self._engine()
             platforms.append(
                 {
                     "platform": source,
                     "connections": connections,
+                    "writes_enabled_connections": [c for c in connections if writes_enabled(engine, c)],
                     "account_limits": [
                         {
                             "connection_id": c,

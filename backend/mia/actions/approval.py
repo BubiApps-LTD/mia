@@ -10,7 +10,8 @@ the installation's approval key (kept in the vault). :meth:`ApprovalService.exec
 1. verifies the signature and that the stored payload still hashes to the bound digest;
 2. refuses, without using the approval, while another action on the entity has an unknown outcome;
 3. **consumes** the approval (single use: a second call changes nothing and calls no API);
-4. checks again the project binding (U-09), the connection, the master switch and the enablement;
+4. checks again the project binding (U-09), the connection (still active, writes still enabled: its write
+   credential exists, D-13), the master switch and the enablement;
 5. reads the live state again and compares only the touched fields plus ``status``: a difference is
    ``stale`` (nothing sent); the spec re-plans on the fresh state and the guardrails run again with the
    reservation of every other pending, in-flight and recently applied action;
@@ -46,6 +47,7 @@ from mia.actions.proposals import STATUS_FIELD, Assignment, LiveRead, assigned
 from mia.actions.spec import WRITE_SPECS, ActionRejectedError, Impact, WriteSpecs
 from mia.actions.store import ActionRecord, ProposalStore, dumps, iso, plain
 from mia.connectors.base.live import EntityNotFoundError, LiveEntity
+from mia.state.connections import writes_enabled
 from mia.state.projects import ProjectStore
 from mia.state.schema import action_approvals, action_dispatches, proposal_actions
 
@@ -365,6 +367,8 @@ class ApprovalService:
             return "the connection is no longer bound to the project"
         if connection.status != "active":
             return f"the connection is {connection.status}"
+        if not writes_enabled(engine, action.connection_id):
+            return "writes are no longer enabled for the connection (no write credential, D-13)"
         if not assigned(
             snapshot,
             self._assignment,

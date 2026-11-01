@@ -605,6 +605,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/connections/{connection_id}/writes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Enable Writes
+         * @description Save a separate, tested write credential; until then the connection is read-only (D-13).
+         */
+        put: operations["enableConnectionWrites"];
+        post?: never;
+        /**
+         * Disable Writes
+         * @description Delete the write credential: the connection is read-only again and no approved action is sent.
+         */
+        delete: operations["disableConnectionWrites"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/data/catalog": {
         parameters: {
             query?: never;
@@ -1871,6 +1895,10 @@ export interface components {
             streams_on: number;
             /** Streams Total */
             streams_total: number;
+            /** Writes Available */
+            writes_available: boolean;
+            /** Writes Enabled */
+            writes_enabled: boolean;
         };
         /** ConnectionTestResult */
         ConnectionTestResult: {
@@ -2302,6 +2330,12 @@ export interface components {
         };
         /** OAuthStart */
         OAuthStart: {
+            /**
+             * Purpose
+             * @default read
+             * @enum {string}
+             */
+            purpose: "read" | "write";
             /** Redirect Uri */
             redirect_uri: string;
         };
@@ -2879,6 +2913,13 @@ export interface components {
             platforms: components["schemas"]["PlatformSettings"][];
             /** Reauthentication */
             reauthentication: string;
+        };
+        /** WritesEnable */
+        WritesEnable: {
+            /** Values */
+            values: {
+                [key: string]: string;
+            };
         };
     };
     responses: never;
@@ -3792,6 +3833,72 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ConnectionTestResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    enableConnectionWrites: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                connection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WritesEnable"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectionDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    disableConnectionWrites: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                connection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectionDetail"];
                 };
             };
             /** @description Validation Error */

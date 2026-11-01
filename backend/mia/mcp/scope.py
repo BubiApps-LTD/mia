@@ -45,10 +45,12 @@ from mia.lake import LakeWriter, PullMeta
 from mia.mcp.budget import MIN_BUDGET, Page
 from mia.mcp.reader import PORTFOLIO, Caller, ReadError, ReadService, generation_path
 from mia.mcp.tokens import TokenStore
-from mia.state import open_state, state_path
+from mia.state import SqliteRecordStore, open_state, state_path
+from mia.state.connections import write_credential_record_id
 from mia.state.generations import PUBLISHED_DIR, GenerationStore, generation_file
 from mia.state.projects import ProjectStore
 from mia.supervisor import QueryWorkerSupervisor
+from mia.vault import MasterKey, Vault
 from mia.warehouse import rebuild_warehouse
 from mia.warehouse.graph import ModelGraph, build_graph, load_models, models_dir, parse_model
 
@@ -123,6 +125,11 @@ def build_site(fixture: IsolationFixture, folder: Path) -> dict[str, str]:
         store.add_connection(CONNECTION, source=SOURCE, level="account", display_name="Shared ad account")
         for campaign, pid in sorted(fixture.assignment.items()):
             store.bind(pid, CONNECTION, "campaign", campaign)
+        # D-13: the shared account completed "Enable writes" (a separate write credential), so the site's
+        # proposals reach the binding check.
+        Vault(MasterKey.generate(), SqliteRecordStore(engine)).put(
+            write_credential_record_id(CONNECTION), "{}"
+        )
         columns: list[tuple[str, pa.DataType]] = [
             ("campaign_id", pa.string()),
             ("campaign_name", pa.string()),

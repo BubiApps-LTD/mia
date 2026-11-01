@@ -1,6 +1,6 @@
 # Write actions and approval engine
 
-> Last updated: 2026-10-31 — P9.04 · Source: blueprint §12.1, §12.4 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P9.05 · Source: blueprint §12.1, §12.4 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Flow
 
@@ -65,6 +65,14 @@ Panel: the user reviews → approval or rejection per action
 - **Immutable audit:** every move is an `action_events` row; triggers refuse deleting approvals or dispatch intents, changing anything but a single `consumed_at` / `released_at` (+ `outcome`) set.
 - **App wiring:** the dispatcher calls the connector's `async apply_write(request)`; until the platform write tasks add it, a dispatch is refused as "no write support in this version" (and no proposal can exist without a write spec anyway). `hist.ad_entity_changes` rows and the targeted re-pull arrive with the platform writes.
 - Acceptance: `backend/tests/unit/test_approval_service.py`, `writes:recovery` against the real engine, `writes:guard` (executor only from `ApprovalService.execute`).
+
+## As built (P9.05)
+
+- **Write credentials (D-13):** a connection is read-only until the user completes **Enable writes** on its Connections page ([panel](../panel/panel.md#connections), `backend/mia/panel_api/write_credentials.py`): a pasted write credential (Meta `ads_management` token, Apple Ads "API Read & Write" key) is tested with the connector's `test_connection` and sealed only when the source accepts it; an OAuth source (Google Ads, TikTok Ads) signs in a second time (`oauth/start` with `purpose: "write"`). The result is the separate vault record `connection_write.<connection_id>`; the read credential `connection.<connection_id>` is never used for a write. "Disable writes" deletes the record.
+- **Checks:** `writes_enabled(engine, connection_id)` (`mia.state.connections`: the record exists) is part of the proposal's connection check (refused before any live read: "writes are not enabled for this connection") and of the execute re-check ("writes are no longer enabled", `failed`, nothing sent). `actions_capabilities` lists per platform `writes_enabled_connections`.
+- **Dispatch:** the app's dispatcher builds the connector with the write credential only (none → refused, nothing sent); live reads, the staleness check and the read-back keep using the read credential.
+- **Enforcement:** `writes:guard` allows the name of the write record only in its owners (the state helper, the Enable writes routes, the OAuth write sign-in, the Connections summary, the app's dispatcher and the two gate harnesses) and turns red on a planted user.
+- Acceptance: `backend/tests/unit/test_write_credentials.py` (real app, fake Meta and Google Ads: no write credential before enablement, tested and separate, write only with it, disable stops sending), `panel/src/connections/connections.test.tsx`.
 
 ## As built (P9.04)
 
