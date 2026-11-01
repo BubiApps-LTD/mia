@@ -349,7 +349,7 @@ infra/scripts/gate verify:smoke
 - **Amaç:** Proof that v1 is useful on real data ([core questions](docs/product/core-questions.md)).
 
 ### Tasks
-- [ ] **P11.01 — Pilot app proposal.** List BubiApps apps that use RevenueCat and Firebase and have ad spend; propose 2–3 (at least one iOS + Android, at least one with ad revenue) for M06.
+- [x] **P11.01 — Pilot app proposal.** List BubiApps apps that use RevenueCat and Firebase and have ad spend; propose 2–3 (at least one iOS + Android, at least one with ad revenue) for M06.
 - [ ] **P11.02 — eval_agent_pack.** A fixed agent answers Q-01…Q-08 over MCP on demo data; an external evaluator compares numbers with the known truths; expected refusals on unsupported questions. Kritik yol.
 - [ ] ⏸M04,M06,M10 **P11.03 — Pilot install and backfill.** Install on the pilot server, connect every source of the pilot apps, complete backfill; record friction per step.
 - [ ] ⏸M04,M06,M10 ⛓P11.03 **P11.04 — Reconciliation test.** Script compares 30-day spend per network, store revenue and RevenueCat revenue with platform UI totals (±2% with a known-reasons list); ingestion quality, not a MIA metric.
@@ -407,7 +407,7 @@ infra/scripts/gate verify:smoke
 | M03 | Register the self-hosted runner on this Ubuntu machine with labels `self-hosted, linux, mia-ci`, as a service (location decided 2026-10-30) | Manual CI runs | P0.13 | OPEN |
 | M04 | Pilot read credentials: RevenueCat v2 key (+ export bucket), ASC API key (Admin for first setup), Play service account, Google Cloud OAuth client (Google Ads + AdMob), Meta system user token, Apple Ads API user + ES256 key, GA4 service account, MAX report key, MMP tokens if any; write credentials in P9 | Real fixtures, spikes, live-check, pilot | P4.01, P4.14, P4.15, P5.07, P9.12, P11.03 | OPEN |
 | M05 | TikTok for Business developer registration and app approval (company email and site; 2–3 business days) | TikTok onboarding (SP-11) | P6.09 | OPEN |
-| M06 | Confirm the pilot app list proposed by P11.01 | Pilot scope | P11.03–P11.05 | OPEN |
+| M06 | Confirm the pilot app list proposed by P11.01 ([pilot apps](docs/product/pilot-apps.md)) | Pilot scope | P11.03–P11.05 | OPEN |
 | M07 | Approve making the repo public | Launch (D-15) | P12.10 | OPEN |
 | M08 | Approve source logo usage guidelines for the landing page | Brand compliance | P12.08 | OPEN |
 | M09 | Trademark search for "MIA – Mobile Intelligence Agent" (TÜRKPATENT, EUIPO/WIPO) | "MIA" alone is weak (R-07) | — | OPEN |

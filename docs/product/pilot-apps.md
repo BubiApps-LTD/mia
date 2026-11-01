@@ -1,0 +1,46 @@
+# Pilot app proposal (P11)
+
+> Last updated: 2026-10-31 — P11.01 · Source: blueprint §25 M-06, §28 open question 1 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+
+The P11 pilot proves v1 on BubiApps' own apps ([core questions](core-questions.md)). This page is the agent's proposal; the product owner confirms or changes it in manual task **M06** (`TODO.md`). Until M06 is closed the list is a proposal, and P11.03–P11.05 wait.
+
+## Selection rules
+
+- The app uses RevenueCat and Firebase and has had ad spend, so Q-01…Q-08 have real inputs.
+- 2–3 apps; at least one ships on iOS **and** Android; at least one earns ad revenue (AdMob or AppLovin MAX).
+- Every source the app needs is a connector MIA ships, so P11.03 can connect it without new code.
+
+## How the list was built
+
+The agent read the BubiApps app repos on the owner's machine (dependency files and store identifiers: `purchases_flutter`/RevenueCat, Firebase, `google_mobile_ads`/AppLovin MAX, attribution SDKs) and the owner's portfolio review of 2026-10-17 (which apps had paid campaigns and on which networks). Code shows which SDKs an app uses; it cannot show ad spend, so the spend column comes from that review and is for the owner to confirm in M06. No revenue or spend figures are copied here.
+
+## Proposed pilot apps
+
+| App | Store IDs | Platforms | RevenueCat | Firebase | Ad spend | Ad revenue | MIA connectors | Repo |
+|---|---|---|---|---|---|---|---|---|
+| Simple Kashbok | iOS `com.example.simplekashbok.jp`, Android `com.example.simplekashbok` | iOS, Android | yes (`purchases_flutter`) | yes (Analytics) | yes: Google App Campaigns, Apple Ads | yes: AdMob (with Pangle bidding) | `google_ads`, `apple_ads`, `admob`, `revenuecat`, `ga4`, `app_store_connect`, `google_play`, `ecb_fx`, `github` | `example-org/simple-kashbok` |
+| PX Clip Downloader v4 ("PX Clip Downloader") | Android `com.example.clipdownloader` | Android | yes (Android SDK) | yes (Analytics, linked to Google Ads) | yes: Google Ads tROAS campaigns | yes: AppLovin MAX (AdMob until its account closed on 2026-09-25) | `google_ads`, `applovin_max`, `admob`, `revenuecat`, `ga4`, `google_play`, `ecb_fx`, `github` | `example-org/clip-downloader-v4` |
+
+Why these two:
+
+- **Simple Kashbok** is the only app with paid campaigns on both stores, so it covers the iOS-only paths: Apple Ads keywords (Q-05), App Store Connect analytics (Q-04) and the AdServices gap in attribution (Q-08). It sells in JPY, so FX handling is exercised.
+- **PX Clip Downloader v4** has the longest continuous paid history and its revenue is ad-heavy, so it covers MAX ad revenue, the AdMob-to-MAX switch (Q-02 change history) and a Google Ads write target for P11.06.
+- Together they cover every Q-01…Q-08 source family except Meta Ads, TikTok Ads, MMPs and paywall vendors, which none of the qualifying apps uses today. The pilot states those parts as unsupported in the Q sessions.
+
+Points for the owner in M06:
+
+- Simple Kashbok is published under the sister company EXAMPLECO (its Google Ads account is shared with v4). Confirm it counts as a BubiApps pilot app; with MIA's project isolation (U-09) each app stays its own project even though the ad account is shared.
+- The v4 repo is in a personal GitHub account, not `BubiApps-LTD`; the M11 PAT for P11.09 must reach it.
+- The v4 AdMob account is closed; the `admob` connection gives history only if the reporting API still answers, otherwise it is dropped for v4.
+- An optional third app is possible only if the owner confirms paid campaigns for one of the near misses below.
+
+## Considered, not proposed
+
+| App | Platforms | Why not |
+|---|---|---|
+| Hide Calculator | iOS, Android | RevenueCat, Firebase and AdMob, but no known ad spend |
+| FamilyLocation | iOS, Android | RevenueCat, Firebase and the Meta SDK, but no known ad spend |
+| Breathing Exercise | iOS, Android | RevenueCat and Firebase, but no known ad spend and no ad revenue |
+| Video Downloader v5, All Video Downloader, Pinterest Downloader, RedNote Downloader | Android | RevenueCat, Firebase and AppLovin MAX, but organic only today |
+| X Video Downloader | Android | RevenueCat, Firebase and AppLovin MAX; past paid installs, no current spend |
+| ParodifyAI, TryCut, Mochi Pack, Smart Alarm | iOS and/or Android | Not live in the stores yet, so no spend or revenue history |

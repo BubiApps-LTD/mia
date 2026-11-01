@@ -1,6 +1,6 @@
 # Documentation map
 
-> Last updated: 2026-10-31 — P10.04
+> Last updated: 2026-10-31 — P11.01
 
 If you are asking …, read … . Every file traces back to a section of the frozen blueprint ([blueprint map](reference/blueprint-map.md)).
 
@@ -13,6 +13,7 @@ If you are asking …, read … . Every file traces back to a section of the fro
 | How do projects, connections and bindings isolate data? | [product/project-isolation.md](product/project-isolation.md) |
 | What are the end-to-end user journeys (J-01…J-12)? | [product/user-journeys.md](product/user-journeys.md) |
 | Which questions must the data answer (Q-01…Q-08)? | [product/core-questions.md](product/core-questions.md) |
+| Which apps are proposed for the P11 pilot? | [product/pilot-apps.md](product/pilot-apps.md) |
 | What is in and out of v1? | [product/scope.md](product/scope.md) |
 | Market and competitors? | [product/market.md](product/market.md) |
 | Governance, versioning, release; site and launch? | [product/open-source.md](product/open-source.md), [product/launch.md](product/launch.md) |
