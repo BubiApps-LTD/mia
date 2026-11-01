@@ -69,6 +69,9 @@ RESOLVE_MARGIN: Final = 0.15
 """How far the best match must lead the next project to be resolved; closer matches are ambiguous."""
 CANDIDATE_AT: Final = 0.3
 APP_SELECTORS: Final = ("store_app", "mmp_app")
+PUBLIC_SOURCES: Final = frozenset({"ecb_fx"})
+"""Public reference sources (the ECB rates of ``core.fx_rates``, a ``GLOBAL_RELATIONS`` table): no account
+and no project data, so every scope sees their freshness (U-03; found by ``eval_agent_pack``, P11.02)."""
 STATE_SOURCES: Final = ("state/", "lake/", "warehouse/", "core.", "link.", "meta.", "hist.")
 """``sources`` entries that name MIA's own inputs rather than a pulled ``<source>/<stream>``."""
 ENTITY_HISTORY: Final = "hist.ad_entity_changes"
@@ -235,7 +238,8 @@ class FreshnessLookup:
         self._meta = meta
         self._last: dict[tuple[str, str], datetime] = {}
         for p in meta.pulls:
-            if p.last_complete is not None and (sources is None or p.source in sources):
+            visible = sources is None or p.source in sources or p.source in PUBLIC_SOURCES
+            if p.last_complete is not None and visible:
                 self._last[(p.source, p.stream)] = p.last_complete
 
     def _dataset(self, table: str) -> Dataset | None:

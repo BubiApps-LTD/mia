@@ -1,6 +1,6 @@
 # Scenario registry and gates
 
-> Last updated: 2026-10-31 — P10.06 · Source: blueprint §19.2, §19.3 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-11-01 — P11.02 · Source: blueprint §19.2, §19.3 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Scenario registry
 
@@ -17,7 +17,7 @@
 | `scn_backup_restore_upgrade` (`backend/tests/scenarios/test_scn_backup_restore_upgrade.py`, P10.06: a demo folder on version A → `mia backup --out FILE` → the original volume destroyed → `mia restore` on another path → a new image with one more state migration starts: pre-upgrade backup, migration, upgrade recorded, same lake files by SHA-256, same token; a failing migration puts `state.sqlite` back and names the previous image, which then starts; a newer lake format is refused before anything changes, an older one converted after the backup; changed models rebuilt in the background; a crash after a pull's Parquet commit before its manifest record and one after the record before the publish lose nothing and the pull re-runs) | J-10 | P10 (before P11) |
 | `scn_as_of_query` | J-11 | P7 |
 | `scn_oauth_remote_client` (write tools cannot be reached with a read-only token; `backend/tests/scenarios/test_scn_oauth_remote_client.py` since P10.03: the MCP SDK's OAuth client over the real socket discovers the metadata from the `401`, uses its CIMD URL as `client_id`, passes the panel-password consent with PKCE, `state` and `iss` and calls tools; a read-only token from a pre-registered confidential client and one refreshed down to `read` read the demo data while every non-read-only tool in `tools/list` is refused with no proposal or sync job recorded; revoking the grant in the panel ends access; K1 runs it when `mia/oauth/`, `mia/mcp/` or `mia/app` changes) | — | P10 |
-| `eval_agent_pack` (a fixed agent answers questions Q-01…Q-08 over MCP on the demo data; an external evaluator compares the numbers with the known truths; expected refusal on unsupported questions) | J-04, J-06, J-07 | P11 |
+| `eval_agent_pack` (a fixed agent answers questions Q-01…Q-08 over MCP on the demo data; an external evaluator compares the numbers with the known truths; expected refusal on unsupported questions; `backend/tests/scenarios/test_eval_agent_pack.py`, P11.02: after `mia init`, `demo`, `rebuild-warehouse` and `mcp-token create` the fixed agent `tests/eval/agent.py` uses only MCP tools (`catalog_list`, `sql_query`, `sql_page`) for every demo project: per question it checks which required tables have rows, refuses with the missing tables named or answers and states each unsupported part, computes sums, USD conversion at the ECB rate of the day and blended tROAS itself (U-01) and keeps each result's provenance; the evaluator `tests/eval/evaluator.py` derives the expected values from the known-truths file, the demo identity and the seeded ECB rates, never from the warehouse: campaign spend, monthly spend, revenue by app and currency, store installs (Android per country, iOS reconciled with the `ZZ` privacy fold) exact, USD totals and tROAS within 1e-6, Q-01/Q-02/Q-04/Q-08 partial with their gaps stated, Q-03/Q-05/Q-06/Q-07 refused without numbers; eight deliberate violations turn it red; K1 runs it when `mia/mcp`, `mia/demo`, `mia/warehouse` or `warehouse/` change) | J-04, J-06, J-07 | P11 |
 
 ## Gates and their evidence
 

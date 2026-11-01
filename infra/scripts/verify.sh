@@ -83,6 +83,8 @@ case "$mode" in
         && run "scn_propose_approve_execute" bash -c "cd backend && uv run pytest -q tests/scenarios/test_scn_propose_approve_execute.py"
       echo "$changed" | grep -qE "^backend/(mia/(oauth/|mcp/|app)|tests/scenarios/test_scn_oauth_remote_client)" \
         && run "scn_oauth_remote_client" bash -c "cd backend && uv run pytest -q tests/scenarios/test_scn_oauth_remote_client.py"
+      echo "$changed" | grep -qE "^(warehouse/|backend/(mia/(mcp|demo|warehouse)/|tests/eval/|tests/scenarios/test_eval_agent_pack))" \
+        && run "eval_agent_pack" bash -c "cd backend && uv run pytest -q tests/scenarios/test_eval_agent_pack.py"
       echo "$changed" | grep -qE "^backend/(mia/mcp/|$R|tests/gates/test_mcp_budget)" && run "mcp:budget" $G mcp:budget
       echo "$changed" | grep -qE "^backend/(mia/(mcp|app|state/projects)|tests/gates/test_mcp_conformance)" \
         && run "mcp:conformance" $G mcp:conformance

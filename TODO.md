@@ -350,7 +350,7 @@ infra/scripts/gate verify:smoke
 
 ### Tasks
 - [x] **P11.01 — Pilot app proposal.** List BubiApps apps that use RevenueCat and Firebase and have ad spend; propose 2–3 (at least one iOS + Android, at least one with ad revenue) for M06.
-- [ ] **P11.02 — eval_agent_pack.** A fixed agent answers Q-01…Q-08 over MCP on demo data; an external evaluator compares numbers with the known truths; expected refusals on unsupported questions. Kritik yol.
+- [x] **P11.02 — eval_agent_pack.** A fixed agent answers Q-01…Q-08 over MCP on demo data; an external evaluator compares numbers with the known truths; expected refusals on unsupported questions. Kritik yol.
 - [ ] ⏸M04,M06,M10 **P11.03 — Pilot install and backfill.** Install on the pilot server, connect every source of the pilot apps, complete backfill; record friction per step.
 - [ ] ⏸M04,M06,M10 ⛓P11.03 **P11.04 — Reconciliation test.** Script compares 30-day spend per network, store revenue and RevenueCat revenue with platform UI totals (±2% with a known-reasons list); ingestion quality, not a MIA metric.
 - [ ] ⏸M06 ⛓P11.03 **P11.05 — Q-01…Q-08 sessions (K4).** One Claude Code session per question with provenance; MV rows for the product owner's judgment.

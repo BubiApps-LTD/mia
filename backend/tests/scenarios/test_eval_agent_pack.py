@@ -1,0 +1,197 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+
+"""eval_agent_pack (P11.02; J-04, J-06, J-07): a fixed agent answers Q-01…Q-08 over MCP on demo data.
+
+On a clean data folder the owner's path runs (``mia init`` → ``mia demo`` → ``mia rebuild-warehouse`` →
+``mia mcp-token create``) and the service answers MCP over a real socket. The fixed agent
+(``tests/eval/agent.py``) answers the eight core questions for every demo project using only MCP tools,
+with provenance per answer. The external evaluator (``tests/eval/evaluator.py``) computes the expected
+numbers from the seeded known truths, the demo identity and the seeded ECB rates — never from the
+warehouse — and compares: exact native sums and counts, tROAS and USD totals within tolerance, expected
+refusals (no numbers, missing tables named) on the questions the demo data cannot support, and every
+unsupported part of a partial answer stated.
+
+The evaluator is proven red once on deliberate violations (wrong spend, a tROAS off by a cent, a refusal
+that guesses, a missing statement, a lost provenance line).
+"""
+
+import asyncio
+import contextlib
+import copy
+import io
+import socket
+import threading
+import time
+from collections.abc import Iterator
+from dataclasses import dataclass
+from datetime import date
+from decimal import Decimal
+from pathlib import Path
+
+import pytest
+import uvicorn
+from mcp import Client
+from mcp.client.streamable_http import streamable_http_client
+from mcp.shared._httpx_utils import create_mcp_http_client
+
+from mia.app import create_app
+from mia.cli import main
+from mia.demo.generator import TRUTHS_FILE, build_world
+from mia.demo.identity import DemoIdentity, build_identity
+from mia.demo.truths import KnownTruths, loads_known_truths
+from mia.mcp.server import MCP_PATH
+from tests.eval.agent import QUESTIONS, Answer, FixedAgent, dump
+from tests.eval.evaluator import EXPECTED_STATUS, FxTable, evaluate
+
+TOKEN_HEADER = "token (shown once, only its hash is stored):"  # noqa: S105 - a CLI label
+
+
+@dataclass
+class Run:
+    answers: dict[str, dict[str, Answer]]
+    truths: KnownTruths
+    identity: DemoIdentity
+    fx: FxTable
+    folder: Path
+
+
+def _free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return int(s.getsockname()[1])
+
+
+def _cli(*argv: str) -> str:
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        code = main(list(argv))
+    assert code == 0, f"mia {' '.join(argv)} exited {code}"
+    return out.getvalue()
+
+
+def _seeded_fx() -> FxTable:
+    """The ECB rates the generator seeded (the evaluator's own copy, not the warehouse's)."""
+    rates: dict[tuple[date, str], Decimal] = {}
+    for pull in build_world().pulls:
+        if pull.meta.source == "ecb_fx":
+            for row in pull.rows:
+                rates[(row["source_date"], row["quote"])] = row["rate"]
+    return FxTable(rates)
+
+
+async def _ask(base: str, token: str, projects: list[str]) -> dict[str, dict[str, Answer]]:
+    http = create_mcp_http_client(headers={"Authorization": f"Bearer {token}"})
+    async with http, Client(streamable_http_client(f"{base}{MCP_PATH}", http_client=http)) as client:
+        agent = FixedAgent(client)
+        return {p: await agent.answer_all(p) for p in projects}
+
+
+@pytest.fixture(scope="module")
+def run(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Run]:
+    root = tmp_path_factory.mktemp("eval-agent-pack")
+    folder, key = root / "data", root / "secrets" / "mia_master_key"
+    key.parent.mkdir()
+    # the owner's path first, then the service over the ready data folder
+    _cli("init", "--data-dir", str(folder), "--key-file", str(key))
+    _cli("demo", "--data-dir", str(folder))
+    assert "generation published" in _cli("rebuild-warehouse", "--data-dir", str(folder))
+    issued = _cli("mcp-token", "create", "--name", "eval-agent", "--data-dir", str(folder)).splitlines()
+    token = issued[issued.index(TOKEN_HEADER) + 1].strip()
+    app = create_app(master_key_path=key, data_dir=folder)
+    port = _free_port()
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    deadline = time.monotonic() + 30
+    while not server.started:
+        assert thread.is_alive(), "uvicorn stopped during startup"
+        assert time.monotonic() < deadline, "uvicorn did not start"
+        time.sleep(0.05)
+    try:
+        identity = build_identity()
+        projects = sorted(p.project_id for p in identity.projects)
+        answers = asyncio.run(_ask(f"http://127.0.0.1:{port}", token, projects))
+        truths = loads_known_truths((folder / TRUTHS_FILE).read_text(encoding="utf-8"), identity)
+        yield Run(answers, truths, identity, _seeded_fx(), folder)
+    finally:
+        server.should_exit = True
+        thread.join(timeout=10)
+
+
+def test_fixed_agent_answers_q01_to_q08_and_the_evaluator_passes(run: Run) -> None:
+    failures = evaluate(run.answers, run.truths, run.identity, run.fx)
+    assert failures == [], "\n".join(failures) + "\n" + dump(next(iter(run.answers.values())))
+    for per_question in run.answers.values():
+        assert tuple(per_question) == QUESTIONS
+        for q, answer in per_question.items():
+            assert answer.status == EXPECTED_STATUS[q]
+            if answer.status != "unsupported":
+                assert answer.numbers
+                assert answer.provenance  # U-03: every supported answer cites what it read
+
+
+def test_supported_answers_carry_real_numbers(run: Run) -> None:
+    for answers in run.answers.values():
+        q01 = answers["Q-01"].numbers
+        assert q01["spend_usd"] > 0
+        assert q01["revenue_usd"] > 0
+        assert q01["troas"] > 0
+        assert answers["Q-04"].numbers["installs"]
+        assert answers["Q-02"].numbers["monthly_spend"]
+    # TikTok campaigns bind to a project but not to an app: stated, never guessed (V-07)
+    stated = [
+        line for a in run.answers.values() for line in a["Q-01"].unsupported if "link.campaign_app" in line
+    ]
+    assert stated
+
+
+def test_every_mcp_call_was_audited(run: Run) -> None:
+    calls = _cli("mcp-calls", "--data-dir", str(run.folder), "--limit", "1000")
+    tools = {line.split("\t")[2] for line in calls.splitlines() if line}
+    assert {"catalog_list", "sql_query"} <= tools
+
+
+def _broken(run: Run, project: str, question: str) -> tuple[dict[str, dict[str, Answer]], Answer]:
+    answers = copy.deepcopy(run.answers)
+    return answers, answers[project][question]
+
+
+@pytest.mark.parametrize(
+    ("question", "fragment"),
+    [
+        ("Q-01", "spend"),
+        ("Q-01", "tROAS"),
+        ("Q-02", "monthly spend"),
+        ("Q-04", "installs"),
+        ("Q-05", "carries numbers"),
+        ("Q-06", "status"),
+        ("Q-08", "link.user_identity"),
+        ("Q-01", "provenance"),
+    ],
+)
+def test_evaluator_turns_red_on_deliberate_violations(run: Run, question: str, fragment: str) -> None:
+    project = sorted(run.answers)[0]
+    answers, answer = _broken(run, project, question)
+    n = answer.numbers
+    match (question, fragment):
+        case ("Q-01", "spend"):
+            first = sorted(n["spend_by_campaign"])[0]
+            n["spend_by_campaign"][first]["amount"] += Decimal("0.01")
+        case ("Q-01", "tROAS"):
+            n["troas"] *= Decimal("1.0001")
+        case ("Q-02", _):
+            first = sorted(n["monthly_spend"])[0]
+            n["monthly_spend"][first] += Decimal("1")
+        case ("Q-04", _):
+            first = sorted(n["installs"])[0]
+            n["installs"][first] += 1
+        case ("Q-05", _):  # a refusal that guesses a number instead
+            answer.numbers = {"keywords": {"puzzle game": 12}}
+        case ("Q-06", _):  # claims an answer where the data does not exist
+            answer.status = "answered"
+        case ("Q-08", _):  # the unsupported part is silently dropped
+            answer.unsupported = [u for u in answer.unsupported if "link.user_identity" not in u]
+        case ("Q-01", "provenance"):
+            answer.provenance.pop("core.fx_rates")
+    failures = evaluate(answers, run.truths, run.identity, run.fx)
+    assert any(question in f and fragment in f for f in failures), failures

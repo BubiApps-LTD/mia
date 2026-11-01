@@ -280,6 +280,20 @@ async def test_sql_query_is_project_scoped_with_provenance_first(site: dict[str,
     assert {r[0] for r in ok(everything)["rows"]} >= {PUZZLE, HABIT}
 
 
+async def test_public_reference_data_shows_its_freshness_in_every_project_scope(site: dict[str, str]) -> None:
+    """The ECB rates belong to no project (a global relation): a project-restricted token still gets their
+    last pull in the provenance, without seeing any other project's source (U-03, U-09; P11.02)."""
+    sql = "SELECT count(*) AS n FROM core.fx_rates"
+    for who, project in (("puzzle", PUZZLE), ("all", HABIT)):
+        page = ok(await call(site, who, "sql_query", project=project, sql=sql))
+        assert page["rows"][0][0] > 0
+        (fx,) = page["provenance"]["tables"]
+        assert fx["table"] == "core.fx_rates"
+        assert fx["last_pull"] is not None
+    tables = ok(await call(site, "puzzle", "catalog_list"))["tables"]
+    assert next(t for t in tables if t["table"] == "core.fx_rates")["last_pull"] is not None
+
+
 async def test_params_are_bound_as_literals(site: dict[str, str]) -> None:
     sql = "SELECT $1 AS a, $2 AS b, $1 AS c"
     got = ok(await call(site, "all", "sql_query", project=PUZZLE, sql=sql, params=["x'; DROP", 3]))
