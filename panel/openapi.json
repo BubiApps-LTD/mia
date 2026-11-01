@@ -2801,6 +2801,52 @@
         "title": "QueryRows",
         "type": "object"
       },
+      "ReadDenyInfo": {
+        "additionalProperties": false,
+        "properties": {
+          "built_in": {
+            "description": "Always denied: environment files, keys, certificates.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Built In",
+            "type": "array"
+          },
+          "extra": {
+            "description": "The owner's additions (a name glob, or a path glob with '/').",
+            "items": {
+              "type": "string"
+            },
+            "title": "Extra",
+            "type": "array"
+          }
+        },
+        "required": [
+          "built_in",
+          "extra"
+        ],
+        "title": "ReadDenyInfo",
+        "type": "object"
+      },
+      "ReadDenyUpdate": {
+        "additionalProperties": false,
+        "properties": {
+          "extra": {
+            "items": {
+              "maxLength": 200,
+              "type": "string"
+            },
+            "maxItems": 100,
+            "title": "Extra",
+            "type": "array"
+          }
+        },
+        "required": [
+          "extra"
+        ],
+        "title": "ReadDenyUpdate",
+        "type": "object"
+      },
       "RetentionSettings": {
         "additionalProperties": false,
         "properties": {
@@ -4952,6 +4998,70 @@
           }
         },
         "summary": "Renew Github Token",
+        "tags": [
+          "panel",
+          "github"
+        ]
+      }
+    },
+    "/api/github/read-deny": {
+      "get": {
+        "description": "The repo read deny list the repo tools apply: built-in patterns plus the owner's additions.",
+        "operationId": "getRepoReadDeny",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReadDenyInfo"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Repo Read Deny",
+        "tags": [
+          "panel",
+          "github"
+        ]
+      },
+      "put": {
+        "description": "Replace the owner's additions to the deny list (the built-in list stays).",
+        "operationId": "setRepoReadDeny",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReadDenyUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReadDenyInfo"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Repo Read Deny",
         "tags": [
           "panel",
           "github"

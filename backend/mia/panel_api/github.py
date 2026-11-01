@@ -15,6 +15,8 @@ session.
   canonical name and default branch) with its role and monorepo ``paths``.
 - ``PATCH /api/projects/{id}/repos/{owner}/{name}``: change the role or the paths.
 - ``DELETE /api/projects/{id}/repos/{owner}/{name}``: unbind it.
+- ``GET /api/github/read-deny``: the built-in repo read deny list and the owner's additions (P8.03, S-04).
+- ``PUT /api/github/read-deny``: replace the owner's additions; the built-in list cannot be shortened.
 
 The setup wizard's step 7 uses these same routes (skippable). GitHub is reached only through
 ``mia.connectors.github`` (T-07, U-05); the token is registered with the redactor before every call (S-01).
@@ -35,6 +37,7 @@ from mia.connectors.base.errors import ConnectorError, TransientError
 from mia.connectors.github import SOURCE, GitHubApi, readable
 from mia.panel_api.auth import require_session
 from mia.panel_api.connections import state_engine, vault_of
+from mia.repos.read import DENY
 from mia.state.connections import credential_record_id
 from mia.state.projects import (
     Connection,
@@ -45,6 +48,7 @@ from mia.state.projects import (
     ProjectStore,
     normalize_repo_paths,
 )
+from mia.state.settings import SettingError, read_deny, set_read_deny
 from mia.vault import REDACTOR, Secret
 
 __all__ = ["router"]
@@ -355,3 +359,32 @@ async def remove_project_repo(
     except ProjectModelError as exc:
         raise _refused(exc) from None
     return _project_repos(store, project_id)
+
+
+# --- repo read deny list (P8.03, S-04) ----------------------------------------------------------------------
+
+
+class ReadDenyInfo(_Body):
+    built_in: list[str] = Field(description="Always denied: environment files, keys, certificates.")
+    extra: list[str] = Field(description="The owner's additions (a name glob, or a path glob with '/').")
+
+
+class ReadDenyUpdate(_Body):
+    extra: list[Annotated[str, Field(max_length=200)]] = Field(max_length=100)
+
+
+@router.get("/github/read-deny", operation_id="getRepoReadDeny")
+async def get_repo_read_deny(request: Request) -> ReadDenyInfo:
+    """The repo read deny list the repo tools apply: built-in patterns plus the owner's additions."""
+    return ReadDenyInfo(built_in=list(DENY), extra=read_deny(state_engine(request)))
+
+
+@router.put("/github/read-deny", operation_id="setRepoReadDeny")
+async def set_repo_read_deny(body: ReadDenyUpdate, request: Request) -> ReadDenyInfo:
+    """Replace the owner's additions to the deny list (the built-in list stays)."""
+    engine = state_engine(request)
+    try:
+        extra = set_read_deny(engine, body.extra)
+    except SettingError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from None
+    return ReadDenyInfo(built_in=list(DENY), extra=extra)

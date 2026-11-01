@@ -19,6 +19,7 @@ from mia import __version__
 from mia.mcp.audit import AuditLog
 from mia.mcp.ga4_tool import Ga4QueryService, refresh_warehouse
 from mia.mcp.reader import ReadService, generation_path
+from mia.mcp.repo_tools import RepoToolService
 from mia.mcp.server import MCP_PATH, apply_public_url, build_server, mount_app
 from mia.mcp.sync_tool import SyncRequestService
 from mia.mcp.tokens import StateTokenVerifier
@@ -32,11 +33,12 @@ from mia.panel_api.setup import DemoLoader
 from mia.panel_api.spa import mount_spa
 from mia.panel_api.spa import panel_dir as configured_panel_dir
 from mia.repos import RepoSync
+from mia.repos.read import RepoReader
 from mia.state import data_dir as configured_data_dir
 from mia.state import open_state, state_path
 from mia.state.connections import credential_record_id
 from mia.state.records import SqliteRecordStore
-from mia.state.settings import public_url
+from mia.state.settings import public_url, read_deny
 from mia.state.setup import mark_master_key_generated
 from mia.supervisor import QueryWorkerSupervisor
 from mia.vault import MASTER_KEY_PATH_ENV, REDACTOR, Vault, install_log_redaction, load_master_key
@@ -127,7 +129,16 @@ def create_app(
     # P8.02: repo sync into <data>/repos; sync_request runs one repository's sync now. The token comes from
     # the GitHub connection's vault record (U-08) and reaches git only through its scrubbed environment.
     repo_sync = RepoSync(lambda: app_state.get("engine"), folder / "repos", credential)
-    mcp_server = build_server(verifier, reader, audit, ga4, SyncRequestService(repo_sync))
+
+    # P8.03: the repo read tools over those clones; the owner's deny list additions come from settings.
+    def deny_extra() -> list[str]:
+        engine = app_state.get("engine")
+        return read_deny(engine) if engine is not None else []
+
+    repo_reader = RepoReader(repo_sync, deny=deny_extra)
+    mcp_server = build_server(
+        verifier, reader, audit, ga4, SyncRequestService(repo_sync), RepoToolService(repo_reader)
+    )
     mcp_app = mount_app(mcp_server)
 
     @asynccontextmanager

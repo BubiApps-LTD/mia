@@ -12,6 +12,7 @@ import {
   type ProjectDetail,
   type ProjectInfo,
   type ProjectRepoInfo,
+  type ReadDenyInfo,
   type SetupState,
   type SourceCard,
   type TableDetail,
@@ -34,6 +35,7 @@ export const SOURCES_QUERY_KEY = ["sources"] as const;
 export const UNASSIGNED_QUERY_KEY = ["unassigned"] as const;
 export const DATA_QUERY_KEY = ["data"] as const;
 export const SETTINGS_QUERY_KEY = ["settings"] as const;
+export const READ_DENY_QUERY_KEY = ["repo-read-deny"] as const;
 export const SESSIONS_QUERY_KEY = ["auth-sessions"] as const;
 export const MCP_QUERY_KEY = ["mcp"] as const;
 export const GITHUB_QUERY_KEY = ["github-connections"] as const;
@@ -334,6 +336,20 @@ export function useMcpCalls(tokenId: string) {
       });
       if (data === undefined)
         throw new Error(errorMessage(error, "The recent calls are not available."));
+      return data;
+    },
+  });
+}
+
+/** The repo read deny list the repo tools apply: built-in patterns plus the owner's additions (P8.03). */
+export function useRepoReadDeny() {
+  const client = useApi();
+  return useQuery({
+    queryKey: READ_DENY_QUERY_KEY,
+    queryFn: async (): Promise<ReadDenyInfo> => {
+      const { data, error } = await client.GET("/api/github/read-deny");
+      if (data === undefined)
+        throw new Error(errorMessage(error, "The repo read deny list is not available."));
       return data;
     },
   });

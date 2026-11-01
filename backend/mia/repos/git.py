@@ -16,6 +16,8 @@ Every git command MIA runs goes through ``GitRunner.run``:
   command line and never in ``.git/config``; it is registered with the log redactor (S-01).
 - **Working tree:** ``core.symlinks=false`` checks out a symlink as a plain file holding its target, so a
   repository cannot point a path outside its clone (S-04).
+- **Offline reads (P8.03):** ``run(..., offline=True)`` (``repo_log``) allows no transport at all and sets
+  ``GIT_NO_LAZY_FETCH``: a read of a blob-less clone never fetches a missing object from the remote.
 
 MIA never writes to a repository: no command here pushes.
 """
@@ -166,15 +168,15 @@ class GitRunner:
         addresses = ",".join(f"[{a}]" if ":" in a else a for a in checked.addresses)
         return ["-c", f"http.curloptResolve={checked.host}:443:{addresses}"]
 
-    def _config(self) -> list[str]:
+    def _config(self, offline: bool = False) -> list[str]:
         out = ["-c", "protocol.allow=never"]
-        for protocol in self._protocols:
+        for protocol in () if offline else self._protocols:
             out += ["-c", f"protocol.{protocol}.allow=always"]
         for item in HARDENING:
             out += ["-c", item]
         return out
 
-    def _env(self, token: str | None) -> dict[str, str]:
+    def _env(self, token: str | None, offline: bool = False) -> dict[str, str]:
         self._home.mkdir(mode=0o700, parents=True, exist_ok=True)
         env = {
             "PATH": os.environ.get("PATH", os.defpath),
@@ -188,6 +190,8 @@ class GitRunner:
             "GIT_LFS_SKIP_SMUDGE": "1",
             "GIT_NO_REPLACE_OBJECTS": "1",
         }
+        if offline:
+            env |= {"GIT_ALLOW_PROTOCOL": "none", "GIT_NO_LAZY_FETCH": "1"}
         if token:
             basic = base64.b64encode(f"x-access-token:{token}".encode()).decode("ascii")
             REDACTOR.register(token)
@@ -200,16 +204,27 @@ class GitRunner:
         return env
 
     def run(
-        self, args: Sequence[str], *, cwd: Path, remote: str | None = None, token: str | None = None
+        self,
+        args: Sequence[str],
+        *,
+        cwd: Path,
+        remote: str | None = None,
+        token: str | None = None,
+        offline: bool = False,
     ) -> str:
-        """Run ``git <args>`` in ``cwd``; ``remote`` is the URL the command talks to (checked first)."""
+        """Run ``git <args>`` in ``cwd``; ``remote`` is the URL the command talks to (checked first).
+
+        ``offline`` (local reads): no transport is allowed and a missing object is never fetched lazily.
+        """
+        if offline and (remote is not None or token is not None):
+            raise GitRemoteRejectedError("an offline git command takes no remote and no token")
         pinned = self.remote_options(remote) if remote is not None else []
-        argv = [self._git, *self._config(), *pinned, *args]
+        argv = [self._git, *self._config(offline), *pinned, *args]
         try:
             done = subprocess.run(  # noqa: S603 - fixed git binary, validated arguments, no shell
                 argv,
                 cwd=cwd,
-                env=self._env(token),
+                env=self._env(token, offline),
                 stdin=subprocess.DEVNULL,
                 capture_output=True,
                 text=True,

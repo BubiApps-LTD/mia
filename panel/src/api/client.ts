@@ -43,6 +43,7 @@ export type AuthStatus = components["schemas"]["AuthStatus"];
 export type SetupState = components["schemas"]["SetupState"];
 export type TotpEnrollmentInfo = components["schemas"]["TotpEnrollmentInfo"];
 export type ProjectInfo = components["schemas"]["ProjectInfo"];
+export type ReadDenyInfo = components["schemas"]["ReadDenyInfo"];
 export type ProjectDetail = components["schemas"]["ProjectDetail"];
 export type AppInfo = components["schemas"]["AppInfo"];
 export type AppCreate = components["schemas"]["AppCreate"];

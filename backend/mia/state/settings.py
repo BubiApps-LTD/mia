@@ -13,6 +13,8 @@
   the panel's Settings page (P2.09), read by the backup job (P10.05).
 - ``updates.check`` (bool, default ``false``): the opt-in update check (P2.09); off by default, and with it
   off MIA makes no request for it (U-05).
+- ``repos.read_deny`` (list of glob patterns, default empty): the owner's additions to the repo read deny list
+  (P8.03, S-04). They extend the built-in list in ``mia.repos.read``; they can never remove an entry from it.
 
 Values are JSON text; an absent key means the default.
 """
@@ -183,3 +185,44 @@ def mcp_hash_key(engine: Engine) -> str:
     with engine.begin() as conn:
         conn.execute(stmt.on_conflict_do_nothing(index_elements=[settings.c.key]))
     return mcp_hash_key(engine)
+
+
+# P8.03 (S-04): the owner's additions to the repo read deny list. A pattern without "/" matches a file or
+# folder name at any depth, one with "/" the repo-relative path; matching ignores case.
+READ_DENY_KEY: Final = "repos.read_deny"
+MAX_READ_DENY: Final = 100
+MAX_READ_DENY_CHARS: Final = 200
+
+
+def normalize_read_deny(patterns: object) -> list[str]:
+    """Sorted, unique, non-empty glob patterns without control characters, ``..`` or a leading ``/``."""
+    if not isinstance(patterns, list | tuple):
+        raise SettingError(f"{READ_DENY_KEY} must be a list of glob patterns")
+    out: set[str] = set()
+    for raw in patterns:
+        if not isinstance(raw, str):
+            raise SettingError(f"{READ_DENY_KEY} entries must be text")
+        text = raw.strip().strip("/") if raw.strip() != "/" else ""
+        if not text:
+            continue
+        if len(text) > MAX_READ_DENY_CHARS or any(ord(ch) < 32 or ord(ch) == 127 for ch in text):
+            raise SettingError(
+                f"{READ_DENY_KEY} entries are at most {MAX_READ_DENY_CHARS} printable characters"
+            )
+        if "\\" in text or ".." in text.split("/"):
+            raise SettingError(f"{READ_DENY_KEY} entries use / as separator and no '..'")
+        out.add(text)
+    if len(out) > MAX_READ_DENY:
+        raise SettingError(f"at most {MAX_READ_DENY} {READ_DENY_KEY} entries")
+    return sorted(out)
+
+
+def read_deny(engine: Engine) -> list[str]:
+    value = get_setting(engine, READ_DENY_KEY)
+    return [] if value is None else normalize_read_deny(value)
+
+
+def set_read_deny(engine: Engine, patterns: object) -> list[str]:
+    value = normalize_read_deny(patterns)
+    set_setting(engine, READ_DENY_KEY, value)
+    return value

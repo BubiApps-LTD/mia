@@ -509,6 +509,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/github/read-deny": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Repo Read Deny
+         * @description The repo read deny list the repo tools apply: built-in patterns plus the owner's additions.
+         */
+        get: operations["getRepoReadDeny"];
+        /**
+         * Set Repo Read Deny
+         * @description Replace the owner's additions to the deny list (the built-in list stays).
+         */
+        put: operations["setRepoReadDeny"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/mcp": {
         parameters: {
             query?: never;
@@ -1937,6 +1961,24 @@ export interface components {
             /** Truncated */
             truncated: boolean;
         };
+        /** ReadDenyInfo */
+        ReadDenyInfo: {
+            /**
+             * Built In
+             * @description Always denied: environment files, keys, certificates.
+             */
+            built_in: string[];
+            /**
+             * Extra
+             * @description The owner's additions (a name glob, or a path glob with '/').
+             */
+            extra: string[];
+        };
+        /** ReadDenyUpdate */
+        ReadDenyUpdate: {
+            /** Extra */
+            extra: string[];
+        };
         /** RetentionSettings */
         RetentionSettings: {
             /** Compaction */
@@ -3012,6 +3054,59 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["GitHubConnectionInfo"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getRepoReadDeny: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReadDenyInfo"];
+                };
+            };
+        };
+    };
+    setRepoReadDeny: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReadDenyUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReadDenyInfo"];
                 };
             };
             /** @description Validation Error */

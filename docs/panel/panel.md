@@ -1,6 +1,6 @@
 # Panel
 
-> Last updated: 2026-10-31 — P8.01 · Source: blueprint §14.1, §14.2, §14.3 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P8.03 · Source: blueprint §14.1, §14.2, §14.3 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Principles
 
@@ -167,6 +167,7 @@ P2.09; code in `backend/mia/panel_api/settings.py`, `logs.py` and `panel/src/set
 | `PUT /api/settings/retention` | `deep_mode_months` 1-120 (default 25) and `compaction` (default on): `retention.deep_mode_months`, `lake.compaction` ([storage](../data/storage.md)) |
 | `PUT /api/settings/update-check` | `enabled` (default off): `updates.check`. With it off MIA makes no request for it (U-05); the check itself ships with the upgrade path (P10.06) |
 | `GET /api/settings/logs` | `level` (default `INFO`) and `limit` (1-1,000, default 200): the newest records of the process, newest first |
+| `GET`/`PUT /api/github/read-deny` | The repo read deny list (P8.03, S-04): `built_in` (fixed) and `extra`, the owner's patterns (at most 100, 200 characters each; a name glob, or a path glob with `/`; no `..`, control character or backslash): `repos.read_deny`. The Settings page's "Repo read deny list" section edits `extra` one pattern per line; code in `backend/mia/panel_api/github.py` |
 
 - **Security:** the password, TOTP and sessions use the [auth](#authentication) routes (a password change signs every other session out). The master key is rotated with `mia rotate-key` on the server ([secrets](../security/secrets.md)), because the service holds the key in memory and must restart; the page shows the command (`--new-key-file <data dir>/mia_master_key.new` when the key folder is read-only, as with a Docker secret), and the state from the vault's key fence: `ready`, `rotating` (an interrupted run), `restart_required` (rotated, this service still has the old key) or `environment` (a key from `MIA_MASTER_KEY` is not rotated in place). Key material is never returned (U-08).
 - **Logs:** `LogBuffer` is a handler on the root logger for the app's lifetime that keeps the newest 1,000 records in memory (no log file, no extra service, U-06). Records are already scrubbed by the process-wide redaction and the buffer redacts once more (S-01); a message is cut at 4,000 characters; the page renders it as plain text (S-08).
@@ -208,4 +209,4 @@ P2.10; code in `panel/src/theme/` and `panel/src/index.css`.
 | **Data** | Catalog browser, table preview, column dictionary, freshness, `meta.gaps`; read-only SQL console (the same sandbox as MCP) |
 | **Actions** (all projects) | Pending proposals with project labels (rationale, evidence, before/after diff, guardrail results, approve/reject), history, undo, guardrail settings, write master switch |
 | **MCP** | Endpoint, tokens (create, revoke, scope), client configuration snippets, OAuth settings, recent calls |
-| **Settings** | Public URL, backups, retention, security (password, TOTP, key rotation), update check (off by default), logs, "about" |
+| **Settings** | Public URL, backups, retention, security (password, TOTP, key rotation), update check (off by default), repo read deny list, logs, "about" |

@@ -355,3 +355,19 @@ async def test_a_classic_token_never_reaches_the_network() -> None:
     with pytest.raises(AuthError, match="fine-grained"):
         await GitHubApi(transport=api).check_token("ghp_" + "a" * 36)
     assert api.calls == []
+
+
+def test_the_owner_extends_the_repo_read_deny_list(client: TestClient) -> None:
+    # P8.03 (S-04): the built-in list is fixed; the owner's patterns are added, normalized and validated.
+    first = client.get("/api/github/read-deny").json()
+    assert ".env" in first["built_in"]
+    assert first["extra"] == []
+    saved = _send(client, "PUT", "/api/github/read-deny", {"extra": [" *.secret ", "/config/prod/*", ""]})
+    assert saved.status_code == 200
+    assert saved.json()["extra"] == ["*.secret", "config/prod/*"]
+    assert client.get("/api/github/read-deny").json()["extra"] == ["*.secret", "config/prod/*"]
+    assert _send(client, "PUT", "/api/github/read-deny", {"extra": ["../up"]}).status_code == 422
+    assert (
+        _send(client, "PUT", "/api/github/read-deny", {"extra": ["*.x"], "built_in": []}).status_code == 422
+    )
+    assert client.get("/api/github/read-deny").json()["built_in"] == first["built_in"]

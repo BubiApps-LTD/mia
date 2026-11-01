@@ -73,6 +73,8 @@ class FakeSettings {
     },
   ];
 
+  denyExtra: string[] = [];
+
   logs(level: string): LogList {
     const all = [
       {
@@ -145,6 +147,10 @@ class FakeSettings {
     if (path === "/api/settings/update-check") {
       this.state.update_check = body as { enabled: boolean };
       return json(this.state.update_check);
+    }
+    if (path === "/api/github/read-deny") {
+      if (request.method === "PUT") this.denyExtra = (body as { extra: string[] }).extra;
+      return json({ built_in: [".env", "*.pem"], extra: this.denyExtra });
     }
     if (path === "/api/auth/sessions") return json(this.sessions);
     if (path === "/api/auth/sessions/s-old" && request.method === "DELETE") {
@@ -256,6 +262,22 @@ describe("settings page", () => {
     expect(server.requests.at(-1)).toMatchObject({
       path: "/api/settings/retention",
       body: { deep_mode_months: 13, compaction: false },
+    });
+  });
+
+  it("shows the built-in repo read deny list and saves the owner's patterns", async () => {
+    const server = new FakeSettings();
+    renderPanel(server);
+    const region = await section("Repo read deny list");
+    expect(await within(region).findByText(".env *.pem")).toBeInTheDocument();
+    const box = within(region).getByRole("textbox");
+    fireEvent.change(box, { target: { value: "*.secret\n\n config/prod/* " } });
+    fireEvent.click(within(region).getByRole("button", { name: "Save" }));
+    expect(await within(region).findByText("Deny list saved.")).toBeInTheDocument();
+    expect(server.requests.at(-1)).toMatchObject({
+      method: "PUT",
+      path: "/api/github/read-deny",
+      body: { extra: ["*.secret", "config/prod/*"] },
     });
   });
 

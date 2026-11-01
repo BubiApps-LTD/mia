@@ -44,6 +44,8 @@ case "$name" in
                     exec uv run pytest -q tests/gates/test_mcp_budget.py "$@" ;;
   mcp:conformance)  cd backend || exit 1
                     exec uv run pytest -q tests/gates/test_mcp_conformance.py "$@" ;;
+  repo:test)        cd backend || exit 1
+                    exec uv run pytest -q tests/gates/test_repo.py "$@" ;;
   isolation:test)   cd backend || exit 1
                     exec uv run pytest -q tests/gates/test_isolation.py "$@" ;;
   panel:security)   cd backend || exit 1

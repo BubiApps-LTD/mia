@@ -215,7 +215,9 @@ class RepoSync:
              f"+refs/heads/{branch}:{ref}"],
             cwd=clone, remote=url, token=token,
         )  # fmt: skip
-        run(["checkout", "--quiet", "--force", "-B", branch, ref], cwd=clone)
+        # The checkout fetches the new tip's blobs lazily from the promisor remote: pinned and authorized
+        # like the fetch itself (S-11), so it works for a private repository too.
+        run(["checkout", "--quiet", "--force", "-B", branch, ref], cwd=clone, remote=url, token=token)
         run(["clean", "-ffdxq"], cwd=clone)
 
     # --- scheduler ----------------------------------------------------------------------------------------

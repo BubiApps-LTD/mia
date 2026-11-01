@@ -71,6 +71,8 @@ NETWORK_PATHS: dict[str, str] = {
     # P8.02: git subprocesses for repo sync: https://github.com/<owner>/<name>.git only, SSRF-checked and
     # pinned to the checked addresses, no other protocol, no redirect, scrubbed environment.
     "mia.repos.git": "git clone/fetch of bound repositories from github.com (S-11)",
+    # P8.03: repo_search runs ripgrep on a local clone: a local child process, not a connection.
+    "mia.repos.ripgrep": "ripgrep over a local clone for repo_search, scrubbed environment, no network",
 }
 
 

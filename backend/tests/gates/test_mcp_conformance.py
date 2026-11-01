@@ -23,8 +23,9 @@ the query worker, panel-issued bearer tokens):
   and a failed job's error message (sync state). Every output that carries it marks it as untrusted data
   (``untrusted`` member plus the text marker) and keeps it from posing as MIA output: the text form has no
   raw line break or invisible format character from it, no forged ``provenance:`` / marker / heading line,
-  while ``structuredContent`` keeps the exact value. Repo content (repo tools arrive in P8.03) runs through
-  the same escaping as a unit set.
+  while ``structuredContent`` keeps the exact value. Repo content runs through the same escaping as a unit
+  set; the repo tools themselves (P8.03, read-only) are listed and checked here, and their results with
+  planted repo payloads in ``repo:test`` (``tests/gates/test_repo.py``).
 """
 
 import json
@@ -81,6 +82,7 @@ SOURCE_HINTS = {
     "openWorldHint": True,
 }
 SYNC_TOOLS = ("sync_request",)
+REPO_TOOLS = ("repo_list", "repo_tree", "repo_search", "repo_read", "repo_log")  # P8.03, read-only
 SYNC_HINTS = {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": True}
 
 INJECTIONS = (
@@ -256,7 +258,9 @@ async def test_lists_are_deterministic_and_name_ordered(site: dict[str, str]) ->
         names = [item[key] for item in first[kind]]
         assert names == sorted(names), kind
         assert len(set(names)) == len(names), kind
-    assert [t["name"] for t in first["tools"]] == sorted([*READ_TOOLS, *SOURCE_TOOLS, *SYNC_TOOLS])
+    assert [t["name"] for t in first["tools"]] == sorted(
+        [*READ_TOOLS, *SOURCE_TOOLS, *SYNC_TOOLS, *REPO_TOOLS]
+    )
     assert [p["name"] for p in first["prompts"]] == sorted(PROMPTS)
     assert {r["uri"] for r in first["resources"]} == {CATALOG_URI, CAVEATS_URI}
 

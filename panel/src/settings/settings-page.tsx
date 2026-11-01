@@ -9,8 +9,10 @@ import { errorMessage, useApi } from "@/api/context";
 import {
   AUTH_QUERY_KEY,
   SESSIONS_QUERY_KEY,
+  READ_DENY_QUERY_KEY,
   SETTINGS_QUERY_KEY,
   useLogs,
+  useRepoReadDeny,
   useSessions,
   useSettings,
 } from "@/api/queries";
@@ -74,6 +76,7 @@ export function SettingsPage() {
           <RetentionSection state={settings.data} />
           <SecuritySection state={settings.data} />
           <UpdateCheckSection state={settings.data} />
+          <RepoReadDenySection />
           <LogsSection />
           <AboutSection state={settings.data} />
         </>
@@ -597,6 +600,76 @@ function UpdateCheckSection({ state }: { state: SettingsState }) {
       </p>
       {error === null ? null : <ErrorText>{error}</ErrorText>}
     </Section>
+  );
+}
+
+// --- repo read deny list (P8.03) -----------------------------------------------------------------------
+
+function RepoReadDenySection() {
+  const deny = useRepoReadDeny();
+  return (
+    <Section title="Repo read deny list">
+      <p className="text-sm">
+        Agents never read, search or list these files in connected repositories. The built-in list
+        covers environment files, keys, certificates and keystores; add your own patterns below.
+      </p>
+      {deny.isError ? <ErrorText>{deny.error.message}</ErrorText> : null}
+      {deny.data === undefined ? null : (
+        <ReadDenyForm built={deny.data.built_in} extra={deny.data.extra} />
+      )}
+    </Section>
+  );
+}
+
+function ReadDenyForm({ built, extra }: { built: string[]; extra: string[] }) {
+  const client = useApi();
+  const queryClient = useQueryClient();
+  const [text, setText] = useState(extra.join("\n"));
+  const [saved, setSaved] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  async function save(event: SyntheticEvent) {
+    event.preventDefault();
+    setSaved(null);
+    setError(null);
+    const patterns = text
+      .split("\n")
+      .map((line) => line.trim())
+      .filter((line) => line !== "");
+    const { data, error: failure } = await client.PUT("/api/github/read-deny", {
+      body: { extra: patterns },
+    });
+    if (data === undefined) setError(errorMessage(failure, "The deny list was not saved."));
+    else {
+      queryClient.setQueryData(READ_DENY_QUERY_KEY, data);
+      setText(data.extra.join("\n"));
+      setSaved("Deny list saved.");
+    }
+  }
+
+  return (
+    <>
+      <p className="text-sm text-muted-foreground">
+        Built in: <span className="font-mono break-all">{built.join(" ")}</span>
+      </p>
+      <form className="space-y-2" onSubmit={(event) => void save(event)}>
+        <Field label="Your patterns, one per line (a name such as *.secret, or a path such as config/prod/*)">
+          {(id) => (
+            <textarea
+              id={id}
+              rows={4}
+              className="w-full rounded-md border border-border bg-background p-2 font-mono text-sm"
+              value={text}
+              onChange={(event) => {
+                setText(event.target.value);
+              }}
+            />
+          )}
+        </Field>
+        <Button type="submit">Save</Button>
+      </form>
+      <Outcome saved={saved} error={error} />
+    </>
   );
 }
 
