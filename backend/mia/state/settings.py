@@ -13,6 +13,8 @@
   the panel's Settings page (P2.09), read by the backup job (P10.05).
 - ``updates.check`` (bool, default ``false``): the opt-in update check (P2.09); off by default, and with it
   off MIA makes no request for it (U-05).
+- ``oauth.dcr`` (bool, default ``false``): OAuth Dynamic Client Registration (RFC 7591, P10.02) at
+  ``/oauth/register``; off by default (CIMD and pre-registration are the registration paths, ADR-0018).
 - ``repos.read_deny`` (list of glob patterns, default empty): the owner's additions to the repo read deny list
   (P8.03, S-04). They extend the built-in list in ``mia.repos.read``; they can never remove an entry from it.
 
@@ -104,6 +106,20 @@ def set_update_check_enabled(engine: Engine, enabled: bool) -> None:
     if not isinstance(enabled, bool):
         raise SettingError(f"{UPDATE_CHECK_KEY} must be true or false, got {enabled!r}")
     set_setting(engine, UPDATE_CHECK_KEY, enabled)
+
+
+OAUTH_DCR_KEY: Final = "oauth.dcr"
+
+
+def oauth_dcr_enabled(engine: Engine) -> bool:
+    """Dynamic Client Registration (RFC 7591) is an opt-in for compatibility; off unless turned on."""
+    return get_setting(engine, OAUTH_DCR_KEY) is True
+
+
+def set_oauth_dcr_enabled(engine: Engine, enabled: bool) -> None:
+    if not isinstance(enabled, bool):
+        raise SettingError(f"{OAUTH_DCR_KEY} must be true or false, got {enabled!r}")
+    set_setting(engine, OAUTH_DCR_KEY, enabled)
 
 
 def _months(value: Any) -> int:

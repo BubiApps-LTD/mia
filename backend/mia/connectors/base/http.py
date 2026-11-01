@@ -92,6 +92,10 @@ class TransportFailure(Exception):  # noqa: N818 - a transport outcome, mapped t
     """The transport could not complete the exchange (timeout, refused or reset connection)."""
 
 
+class ResponseTooLarge(TransportFailure):
+    """The answer's body is longer than the transport's ``max_body`` (the rest is never read)."""
+
+
 def host_allowed(host: str, egress_domains: frozenset[str]) -> bool:
     """Exact names match themselves; ``*.example.com`` matches any subdomain, not the apex."""
     host = host.lower().rstrip(".")
@@ -294,7 +298,10 @@ def system_resolve(host: str) -> Sequence[str]:
 
 
 class HttpxTransport:
-    """Sends one request over httpx to the SSRF-checked addresses of its host (no redirects, no env proxy)."""
+    """Sends one request over httpx to the SSRF-checked addresses of its host (no redirects, no env proxy).
+
+    With ``max_body`` the body is streamed and the exchange ends with ``ResponseTooLarge`` as soon as it
+    grows past that many bytes (the restricted fetcher, ``mia.connectors.base.fetch``)."""
 
     def __init__(
         self,
@@ -302,9 +309,11 @@ class HttpxTransport:
         timeout: float = 60.0,
         *,
         client: httpx.AsyncClient | None = None,
+        max_body: int | None = None,
     ) -> None:
         self._resolve = resolve
         self._client = client or httpx.AsyncClient(follow_redirects=False, trust_env=False, timeout=timeout)
+        self._max_body = max_body
 
     async def aclose(self) -> None:
         await self._client.aclose()
@@ -322,20 +331,41 @@ class HttpxTransport:
             pinned = urlunsplit(("https", f"{literal}:{checked.port}", parts.path, parts.query, ""))
             headers = {**request.headers, "Host": parts.netloc.rsplit("@", 1)[-1]}
             try:
-                answer = await self._client.request(
-                    request.method,
-                    pinned,
-                    headers=headers,
-                    content=request.content,
-                    extensions={"sni_hostname": checked.host},
-                )
+                if self._max_body is None:
+                    answer = await self._client.request(
+                        request.method,
+                        pinned,
+                        headers=headers,
+                        content=request.content,
+                        extensions={"sni_hostname": checked.host},
+                    )
+                    return Response(
+                        status=answer.status_code, body=answer.content, headers=dict(answer.headers)
+                    )
+                return await self._limited(request, pinned, headers, checked.host, self._max_body)
             except httpx.TransportError as exc:
                 if request.once and not isinstance(exc, httpx.ConnectError | httpx.ConnectTimeout):
                     raise TransportFailure(type(exc).__name__) from exc
                 last = exc
                 continue
-            return Response(status=answer.status_code, body=answer.content, headers=dict(answer.headers))
         raise TransportFailure(type(last).__name__ if last else "no address")
+
+    async def _limited(
+        self, request: Request, pinned: str, headers: Mapping[str, str], host: str, limit: int
+    ) -> Response:
+        async with self._client.stream(
+            request.method,
+            pinned,
+            headers=headers,
+            content=request.content,
+            extensions={"sni_hostname": host},
+        ) as answer:
+            body = bytearray()
+            async for chunk in answer.aiter_bytes():
+                body.extend(chunk)
+                if len(body) > limit:
+                    raise ResponseTooLarge(f"the answer is longer than {limit} bytes")
+            return Response(status=answer.status_code, body=bytes(body), headers=dict(answer.headers))
 
 
 def make_client(

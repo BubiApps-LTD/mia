@@ -21,6 +21,7 @@ import {
   type LogList,
   type McpCalls,
   type McpTab,
+  type OAuthSection,
   type QueryRows,
   type SessionInfo,
   type SettingsState,
@@ -41,6 +42,7 @@ export const SETTINGS_QUERY_KEY = ["settings"] as const;
 export const READ_DENY_QUERY_KEY = ["repo-read-deny"] as const;
 export const SESSIONS_QUERY_KEY = ["auth-sessions"] as const;
 export const MCP_QUERY_KEY = ["mcp"] as const;
+export const OAUTH_QUERY_KEY = ["mcp-oauth"] as const;
 export const GITHUB_QUERY_KEY = ["github-connections"] as const;
 export const ACTIONS_QUERY_KEY = ["actions"] as const;
 export const WRITE_SETTINGS_QUERY_KEY = ["actions", "settings"] as const;
@@ -328,6 +330,20 @@ export function useMcpTab() {
     queryFn: async (): Promise<McpTab> => {
       const { data, error } = await client.GET("/api/mcp");
       if (data === undefined) throw new Error(errorMessage(error, "The MCP tab is not available."));
+      return data;
+    },
+  });
+}
+
+/** The MCP tab's OAuth section: status, the DCR switch, stored clients (never a secret) and live grants. */
+export function useOAuthSection() {
+  const client = useApi();
+  return useQuery({
+    queryKey: OAUTH_QUERY_KEY,
+    queryFn: async (): Promise<OAuthSection> => {
+      const { data, error } = await client.GET("/api/mcp/oauth");
+      if (data === undefined)
+        throw new Error(errorMessage(error, "The OAuth settings are not available."));
       return data;
     },
   });

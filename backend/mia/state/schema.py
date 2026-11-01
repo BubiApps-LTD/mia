@@ -592,3 +592,19 @@ oauth_tokens = Table(
     CheckConstraint("kind IN ('access', 'refresh')", name="ck_oauth_tokens_kind"),
     Index("ix_oauth_tokens_grant_id", "grant_id"),
 )
+
+# Revision 0018 (P10.02): clients registered in the panel or, when the opt-in DCR endpoint is on, through RFC
+# 7591. A CIMD client (an https client_id) is never stored. Only the SHA-256 of a client secret (U-08).
+
+oauth_clients = Table(
+    "oauth_clients",
+    metadata,
+    Column("client_id", Text, primary_key=True),
+    Column("kind", Text, nullable=False),  # registered / dynamic
+    Column("name", Text, nullable=False),
+    Column("redirect_uris", Text, nullable=False),  # JSON list, exact match
+    Column("secret_hash", Text),  # NULL = public client (PKCE only)
+    Column("created_at", Text, nullable=False),  # ISO 8601 UTC
+    Column("revoked_at", Text),  # ISO 8601 UTC; a revoked client's grants are revoked with it
+    CheckConstraint("kind IN ('registered', 'dynamic')", name="ck_oauth_clients_kind"),
+)

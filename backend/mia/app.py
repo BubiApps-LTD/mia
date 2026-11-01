@@ -38,7 +38,7 @@ from mia.mcp.repo_tools import RepoToolService
 from mia.mcp.server import MCP_PATH, apply_public_url, build_server, mount_app
 from mia.mcp.sync_tool import SyncRequestService
 from mia.mcp.tokens import StateTokenVerifier
-from mia.oauth.clients import no_clients
+from mia.oauth.registry import client_lookup
 from mia.oauth.server import OAuthTokenVerifier, protect_mcp
 from mia.oauth.server import router as oauth_router
 from mia.panel_api import router as panel_router
@@ -362,9 +362,10 @@ def create_app(
     # The MCP app is routed for the exact path /mcp only (no /mcp/mcp, no /mcp/ redirect; ADR-0027 amendment):
     # its bearer middleware wraps only the MCP route, and routes added later and unknown paths stay FastAPI's.
     app.include_router(panel_router)
-    # P10.01: the OAuth 2.1 authorization server (metadata, /oauth/authorize, /oauth/token); clients come
-    # from the lookup in app.state.oauth_clients (registration is P10.02; none is known before it).
-    app.state.oauth_clients = no_clients
+    # P10.01: the OAuth 2.1 authorization server (metadata, /oauth/authorize, /oauth/token, opt-in DCR);
+    # clients come from the lookup in app.state.oauth_clients (P10.02: CIMD through the restricted fetcher,
+    # then the clients registered in the panel or through DCR).
+    app.state.oauth_clients = client_lookup(lambda: app_state.get("engine"))
     app.include_router(oauth_router)
     app.router.routes.append(Route(MCP_PATH, endpoint=mcp_app))
     spa = panel_dir if panel_dir is not None else configured_panel_dir()

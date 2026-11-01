@@ -19,6 +19,7 @@ Runs against the real app with a public HTTPS URL and a fixture client lookup (c
 
 import base64
 import hashlib
+import json
 import secrets
 import sqlite3
 from collections.abc import Iterator
@@ -27,18 +28,31 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
+import anyio
 import pytest
 from fastapi.testclient import TestClient
 from httpx2 import Response
 from sqlalchemy import Engine
 
 from mia.app import create_app
+from mia.connectors.base.fetch import RestrictedFetcher
+from mia.connectors.base.http import Request as FetchRequest
+from mia.connectors.base.http import Response as FetchResponse
 from mia.mcp.server import apply_public_url
+from mia.oauth.cimd import CACHE_TTL, CimdResolver
 from mia.oauth.clients import OAuthClient, hash_secret
-from mia.oauth.server import AS_METADATA_PATH, AUTHORIZE_PATH, PRM_PATH, TOKEN_PATH
+from mia.oauth.registry import CLIENT_ID_PREFIX, MAX_DYNAMIC_CLIENTS, ClientRegistry, client_lookup
+from mia.oauth.server import AS_METADATA_PATH, AUTHORIZE_PATH, PRM_PATH, REGISTER_PATH, TOKEN_PATH
 from mia.oauth.store import ACCESS_LIFETIME, CODE_LIFETIME, GrantError, OAuthStore
-from mia.panel_api.security import CLIENT_FAILURES, PanelAuth, totp_code
-from mia.state.settings import set_public_url
+from mia.panel_api.security import (
+    CLIENT_FAILURES,
+    CSRF_HEADER,
+    SESSION_COOKIE,
+    PanelAuth,
+    csrf_token,
+    totp_code,
+)
+from mia.state.settings import set_oauth_dcr_enabled, set_public_url
 
 PASSWORD = "correct horse battery staple"  # noqa: S105 - a test password
 ISSUER = "https://mia.example.test"
@@ -538,3 +552,333 @@ def test_codes_and_access_tokens_expire(client: TestClient) -> None:
     assert store.verify(issued.access_token, RESOURCE) is None
     assert "***" in repr(issued)
     assert issued.access_token not in repr(issued)
+
+
+# --- client registration (P10.02): CIMD, pre-registration, opt-in DCR ---------------------------------------
+
+CIMD_ID = "https://agent.example.test/oauth/client.json"
+CIMD_REDIRECT = "https://agent.example.test/callback"
+CIMD_DOC: dict[str, Any] = {
+    "client_id": CIMD_ID,
+    "client_name": "Metadata Agent",
+    "redirect_uris": [CIMD_REDIRECT],
+    "grant_types": ["authorization_code", "refresh_token"],
+    "token_endpoint_auth_method": "none",
+}
+
+
+class _Documents:
+    """A fake network for the restricted fetcher: URL -> (status, headers, body); records every request."""
+
+    def __init__(self) -> None:
+        self.answers: dict[str, tuple[int, dict[str, str], bytes]] = {}
+        self.requests: list[FetchRequest] = []
+
+    def publish(self, url: str, document: object, status: int = 200, **headers: str) -> None:
+        body = document if isinstance(document, bytes) else json.dumps(document).encode()
+        self.answers[url] = (status, {"Content-Type": "application/json", **headers}, body)
+
+    async def __call__(self, request: FetchRequest) -> FetchResponse:
+        self.requests.append(request)
+        status, headers, body = self.answers.get(request.url, (404, {}, b""))
+        return FetchResponse(status=status, body=body, headers=headers)
+
+
+@pytest.fixture
+def documents() -> _Documents:
+    docs = _Documents()
+    docs.publish(CIMD_ID, CIMD_DOC)
+    return docs
+
+
+@pytest.fixture
+def registry_client(client: TestClient, documents: _Documents) -> TestClient:
+    """The app with its real client lookup; CIMD documents come from the fake network."""
+    engine = _engine(client)
+    cimd = CimdResolver(RestrictedFetcher(documents))
+    client.app.state.oauth_clients = client_lookup(lambda: engine, cimd)  # type: ignore[attr-defined]
+    return client
+
+
+def _flow(
+    client: TestClient,
+    client_id: str,
+    redirect: str,
+    secret: str | None = None,
+) -> Response:
+    verifier, challenge = _pkce()
+    params = {**_auth_params(challenge, client_id=client_id, redirect_uri=redirect)}
+    consent = client.post(
+        AUTHORIZE_PATH,
+        data={**params, "password": PASSWORD, "decision": "allow"},
+        headers={"Origin": ISSUER},
+        follow_redirects=False,
+    )
+    assert consent.status_code == 303, consent.text
+    query = {k: v[0] for k, v in parse_qs(urlsplit(consent.headers["location"]).query).items()}
+    assert consent.headers["location"].startswith(redirect + "?")
+    assert query["iss"] == ISSUER
+    form = {
+        "grant_type": "authorization_code",
+        "code": query["code"],
+        "redirect_uri": redirect,
+        "client_id": client_id,
+        "code_verifier": verifier,
+        "resource": RESOURCE,
+    }
+    if secret is not None:
+        form["client_secret"] = secret
+    return client.post(TOKEN_PATH, data=form)
+
+
+def _panel(client: TestClient) -> dict[str, str]:
+    """Sign in to the panel; returns the CSRF header of the session."""
+    assert client.post("/api/auth/login", json={"password": PASSWORD}).status_code == 200
+    token = client.cookies.get(SESSION_COOKIE)
+    assert token is not None
+    return {CSRF_HEADER: csrf_token(token)}
+
+
+def test_metadata_advertises_cimd_and_dcr_only_when_on(client: TestClient) -> None:
+    body = client.get(AS_METADATA_PATH).json()
+    assert body["client_id_metadata_document_supported"] is True
+    assert "registration_endpoint" not in body
+    set_oauth_dcr_enabled(_engine(client), True)
+    assert client.get(AS_METADATA_PATH).json()["registration_endpoint"] == ISSUER + REGISTER_PATH
+
+
+def test_cimd_client_full_flow(registry_client: TestClient, documents: _Documents) -> None:
+    _, challenge = _pkce()
+    page = registry_client.get(
+        AUTHORIZE_PATH, params=_auth_params(challenge, client_id=CIMD_ID, redirect_uri=CIMD_REDIRECT)
+    )
+    assert page.status_code == 200, page.text
+    assert "Metadata Agent" in page.text
+    assert "agent.example.test" in page.text  # the consent names the host that published the metadata
+    tokens = _flow(registry_client, CIMD_ID, CIMD_REDIRECT)
+    assert tokens.status_code == 200, tokens.text
+    assert _mcp(registry_client, tokens.json()["access_token"]).status_code == 200
+    # the restricted fetcher sent nothing but Accept, and the cache served the later lookups
+    assert {r.url for r in documents.requests} == {CIMD_ID}
+    assert len(documents.requests) == 1
+    assert all(dict(r.headers) == {"Accept": "application/json"} for r in documents.requests)
+    assert all(r.method == "GET" and r.content is None for r in documents.requests)
+
+
+@pytest.mark.parametrize(
+    ("name", "client_id", "document"),
+    [
+        ("id_mismatch", CIMD_ID, {**CIMD_DOC, "client_id": "https://agent.example.test/other.json"}),
+        ("client_secret", CIMD_ID, {**CIMD_DOC, "client_secret": "s"}),
+        ("secret_auth", CIMD_ID, {**CIMD_DOC, "token_endpoint_auth_method": "client_secret_basic"}),
+        ("no_redirects", CIMD_ID, {k: v for k, v in CIMD_DOC.items() if k != "redirect_uris"}),
+        ("http_redirect", CIMD_ID, {**CIMD_DOC, "redirect_uris": ["http://agent.example.test/cb"]}),
+        ("fragment_redirect", CIMD_ID, {**CIMD_DOC, "redirect_uris": [CIMD_REDIRECT + "#x"]}),
+        ("not_object", CIMD_ID, [CIMD_DOC]),
+        ("not_json", CIMD_ID, b"<html>"),
+        ("too_large", CIMD_ID, {**CIMD_DOC, "pad": "x" * 6000}),
+        ("bad_name", CIMD_ID, {**CIMD_DOC, "client_name": "x" * 101}),
+        (
+            "root_path",
+            "https://agent.example.test/",
+            {**CIMD_DOC, "client_id": "https://agent.example.test/"},
+        ),
+        ("dot_segment", "https://agent.example.test/a/../c.json", None),
+        ("query", "https://agent.example.test/c.json?x=1", None),
+        ("http_id", "http://agent.example.test/c.json", None),
+    ],
+)
+def test_cimd_documents_are_validated(
+    registry_client: TestClient, documents: _Documents, name: str, client_id: str, document: object
+) -> None:
+    if document is not None:
+        documents.publish(client_id, document)
+    redirect = CIMD_REDIRECT
+    _, challenge = _pkce()
+    page = registry_client.get(
+        AUTHORIZE_PATH, params=_auth_params(challenge, client_id=client_id, redirect_uri=redirect)
+    )
+    assert page.status_code == 400, name
+    assert "unknown client" in page.text
+    assert "location" not in page.headers
+    if document is None:
+        assert documents.requests == []  # an invalid client ID is refused before any fetch
+
+
+@pytest.mark.parametrize(
+    ("status", "headers"),
+    [
+        (302, {"Location": "https://169.254.169.254/latest/meta-data/"}),
+        (301, {"Location": "https://agent.example.test/moved.json"}),
+        (500, {}),
+        (200, {"Content-Type": "text/html"}),
+    ],
+)
+def test_cimd_fetch_never_follows_redirects(
+    registry_client: TestClient, documents: _Documents, status: int, headers: dict[str, str]
+) -> None:
+    documents.publish(CIMD_ID, CIMD_DOC, status, **headers)
+    documents.publish("https://agent.example.test/moved.json", CIMD_DOC)
+    _, challenge = _pkce()
+    page = registry_client.get(
+        AUTHORIZE_PATH, params=_auth_params(challenge, client_id=CIMD_ID, redirect_uri=CIMD_REDIRECT)
+    )
+    assert page.status_code == 400
+    assert [r.url for r in documents.requests] == [CIMD_ID]
+
+
+def test_cimd_cache_is_bounded_in_time(documents: _Documents) -> None:
+    now = [0.0]
+    resolver = CimdResolver(RestrictedFetcher(documents), clock=lambda: now[0])
+    assert anyio.run(resolver, CIMD_ID) is not None
+    assert anyio.run(resolver, CIMD_ID) is not None
+    assert len(documents.requests) == 1
+    now[0] += CACHE_TTL + 1
+    documents.publish(CIMD_ID, {**CIMD_DOC, "client_id": "https://elsewhere.example.test/x"})
+    assert anyio.run(resolver, CIMD_ID) is None  # refetched after the TTL; the changed document is refused
+    assert len(documents.requests) == 2
+    assert anyio.run(resolver, CIMD_ID) is None  # the refusal is cached too
+    assert len(documents.requests) == 2
+
+
+def test_pre_registered_clients_from_the_panel(registry_client: TestClient, data_dir: Path) -> None:
+    csrf = _panel(registry_client)
+    assert (
+        registry_client.post(
+            "/api/mcp/oauth/clients", json={"name": "x", "redirect_uris": [REDIRECT]}
+        ).status_code
+        == 403
+    )
+    created = registry_client.post(
+        "/api/mcp/oauth/clients",
+        json={"name": "Claude connector", "redirect_uris": [REDIRECT], "confidential": True},
+        headers=csrf,
+    )
+    assert created.status_code == 201, created.text
+    assert created.headers["cache-control"] == "no-store"
+    issued = created.json()
+    client_id, secret = issued["client"]["client_id"], issued["client_secret"]
+    assert client_id.startswith(CLIENT_ID_PREFIX)
+    assert issued["client"]["kind"] == "registered"
+    assert secret
+    section = registry_client.get("/api/mcp/oauth").json()
+    assert section["enabled"] is True
+    assert section["issuer"] == ISSUER
+    assert section["dcr_enabled"] is False
+    assert secret not in json.dumps(section)  # never shown again (U-08)
+    assert [c["client_id"] for c in section["clients"]] == [client_id]
+    dump = "\n".join(sqlite3.connect(data_dir / "state.sqlite").iterdump())
+    assert secret not in dump
+    assert hashlib.sha256(secret.encode()).hexdigest() in dump
+
+    no_secret = _flow(registry_client, client_id, REDIRECT)
+    assert no_secret.status_code == 401
+    tokens = _flow(registry_client, client_id, REDIRECT, secret)
+    assert tokens.status_code == 200, tokens.text
+    access = tokens.json()["access_token"]
+    assert _mcp(registry_client, access).status_code == 200
+    grants = registry_client.get("/api/mcp/oauth").json()["grants"]
+    assert [g["client_id"] for g in grants] == [client_id]
+
+    bad = registry_client.post(
+        "/api/mcp/oauth/clients",
+        json={"name": "bad", "redirect_uris": ["http://evil.example.test/cb"]},
+        headers=csrf,
+    )
+    assert bad.status_code == 422
+    revoked = registry_client.post(f"/api/mcp/oauth/clients/{client_id}/revoke", headers=csrf)
+    assert revoked.status_code == 200
+    assert revoked.json()["grants"] == []
+    assert revoked.json()["clients"][0]["active"] is False
+    assert _mcp(registry_client, access).status_code == 401  # its grants went with it
+    _, challenge = _pkce()
+    refused = registry_client.get(
+        AUTHORIZE_PATH, params=_auth_params(challenge, client_id=client_id, redirect_uri=REDIRECT)
+    )
+    assert refused.status_code == 400
+    assert (
+        registry_client.post("/api/mcp/oauth/clients/mia_client_nobody/revoke", headers=csrf).status_code
+        == 404
+    )
+
+
+def test_panel_revokes_a_cimd_grant(registry_client: TestClient) -> None:
+    tokens = _flow(registry_client, CIMD_ID, CIMD_REDIRECT)
+    access = tokens.json()["access_token"]
+    csrf = _panel(registry_client)
+    grants = registry_client.get("/api/mcp/oauth").json()["grants"]
+    assert [g["client_id"] for g in grants] == [CIMD_ID]
+    answer = registry_client.post(f"/api/mcp/oauth/grants/{grants[0]['grant_id']}/revoke", headers=csrf)
+    assert answer.status_code == 200
+    assert _mcp(registry_client, access).status_code == 401
+    again = registry_client.post(f"/api/mcp/oauth/grants/{grants[0]['grant_id']}/revoke", headers=csrf)
+    assert again.status_code == 404
+
+
+def test_dcr_is_off_by_default_and_opt_in(registry_client: TestClient, data_dir: Path) -> None:
+    request = {
+        "client_name": "Dynamic Agent",
+        "redirect_uris": [REDIRECT],
+        "token_endpoint_auth_method": "none",
+        "grant_types": ["authorization_code", "refresh_token"],
+        "response_types": ["code"],
+    }
+    assert registry_client.post(REGISTER_PATH, json=request).status_code == 404
+    csrf = _panel(registry_client)
+    switched = registry_client.put("/api/mcp/oauth/dcr", json={"enabled": True}, headers=csrf)
+    assert switched.json()["dcr_enabled"] is True
+    registry_client.cookies.clear()  # registration needs no panel session
+
+    created = registry_client.post(REGISTER_PATH, json=request)
+    assert created.status_code == 201, created.text
+    assert created.headers["cache-control"] == "no-store"
+    body = created.json()
+    assert body["client_id"].startswith(CLIENT_ID_PREFIX)
+    assert body["redirect_uris"] == [REDIRECT]
+    assert body["token_endpoint_auth_method"] == "none"  # noqa: S105 - an auth method name
+    assert "client_secret" not in body
+    assert _flow(registry_client, body["client_id"], REDIRECT).status_code == 200
+
+    confidential = registry_client.post(REGISTER_PATH, json={"redirect_uris": [REDIRECT]})
+    assert confidential.status_code == 201
+    secret = confidential.json()["client_secret"]
+    assert confidential.json()["client_secret_expires_at"] == 0
+    assert confidential.json()["token_endpoint_auth_method"] == "client_secret_basic"  # noqa: S105
+    assert secret not in "\n".join(sqlite3.connect(data_dir / "state.sqlite").iterdump())
+    assert _flow(registry_client, confidential.json()["client_id"], REDIRECT, secret).status_code == 200
+
+    for bad, error in (
+        ({"redirect_uris": ["http://evil.example.test/cb"]}, "invalid_redirect_uri"),
+        ({"redirect_uris": []}, "invalid_redirect_uri"),
+        (
+            {"redirect_uris": [REDIRECT], "token_endpoint_auth_method": "private_key_jwt"},
+            "invalid_client_metadata",
+        ),
+        ({"redirect_uris": [REDIRECT], "grant_types": ["client_credentials"]}, "invalid_client_metadata"),
+        ({"redirect_uris": [REDIRECT], "response_types": ["token"]}, "invalid_client_metadata"),
+        ({"redirect_uris": [REDIRECT], "scope": "admin"}, "invalid_client_metadata"),
+    ):
+        refused = registry_client.post(REGISTER_PATH, json=bad)
+        assert refused.status_code == 400, bad
+        assert refused.json()["error"] == error, bad
+    not_json = registry_client.post(REGISTER_PATH, content=b"x", headers={"Content-Type": "text/plain"})
+    assert not_json.status_code == 400
+
+    _panel(registry_client)
+    listed = registry_client.get("/api/mcp/oauth").json()["clients"]
+    assert {c["kind"] for c in listed} == {"dynamic"}
+    assert len(listed) == 2
+    set_oauth_dcr_enabled(_engine(registry_client), False)
+    assert registry_client.post(REGISTER_PATH, json=request).status_code == 404
+    # a client registered while DCR was on keeps working until the owner revokes it
+    assert _flow(registry_client, body["client_id"], REDIRECT).status_code == 200
+
+
+def test_dcr_live_clients_are_capped(registry_client: TestClient) -> None:
+    set_oauth_dcr_enabled(_engine(registry_client), True)
+    registry = ClientRegistry(_engine(registry_client))
+    for n in range(MAX_DYNAMIC_CLIENTS):
+        registry.register(name=f"c{n}", redirect_uris=[REDIRECT], confidential=False, kind="dynamic")
+    refused = registry_client.post(REGISTER_PATH, json={"redirect_uris": [REDIRECT]})
+    assert refused.status_code == 400
+    assert refused.json()["error"] == "invalid_client_metadata"

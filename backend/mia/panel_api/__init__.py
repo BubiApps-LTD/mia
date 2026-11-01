@@ -20,6 +20,7 @@ from mia.panel_api import (
     connections,
     data,
     github,
+    oauth_clients,
     projects,
     settings,
     setup,
@@ -72,6 +73,8 @@ router.include_router(data.router)
 router.include_router(settings.router)
 # P2.12: the MCP tab (tokens: create, list, revoke; recent calls); wizard step 8 uses the same routes.
 router.include_router(agents.router)
+# P10.02: the MCP tab's OAuth section (pre-registered clients, the DCR switch, live grants).
+router.include_router(oauth_clients.router)
 # P8.01: GitHub connections (fine-grained PATs) and the project ↔ repo binding; wizard step 7 uses them.
 router.include_router(github.router)
 # P9.04: the Actions page (review, approve with re-authentication, approve all, undo, guardrail settings).

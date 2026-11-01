@@ -70,6 +70,7 @@
 | [0028](docs/architecture/adr/0028-pyarrow-and-600-mb-image-limit.md) | Keep PyArrow, trim its unused native libraries, image limit 600 MB | D-05 |
 | [0029](docs/architecture/adr/0029-bigquery-storage-read-over-rest.md) | BigQuery Storage Read API over its REST mapping through the base client; no gRPC SDK | D-05, D-08 |
 | [0030](docs/architecture/adr/0030-p6-desk-spikes-superwall-mmp-plan-access-skan.md) | P6 desk spikes: Superwall probes retention and schema, MMP plan access by test call, SKAN streams from the MMP APIs, Meta AMM row-level data hidden | — |
+| [0031](docs/architecture/adr/0031-cimd-restricted-fetcher-outside-the-connector-allowlist.md) | CIMD documents come through a restricted fetcher, outside any connector allowlist | D-18 |
 
 ## Deferred decisions and their triggers
 Source: blueprint §23.2. A deferred decision becomes an ADR when its trigger fires.

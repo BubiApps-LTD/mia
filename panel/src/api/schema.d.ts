@@ -897,6 +897,106 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/mcp/oauth": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Oauth Section
+         * @description OAuth status, the DCR switch, the stored clients and the live grants.
+         */
+        get: operations["getOAuthSection"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/mcp/oauth/clients": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create Oauth Client
+         * @description Pre-register a client; a confidential client's secret is shown once.
+         */
+        post: operations["createOAuthClient"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/mcp/oauth/clients/{client_id}/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Revoke Oauth Client
+         * @description Revoke a stored client (idempotent) and every grant it holds.
+         */
+        post: operations["revokeOAuthClient"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/mcp/oauth/dcr": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Put Oauth Dcr
+         * @description Turn Dynamic Client Registration (RFC 7591) on or off; off by default.
+         */
+        put: operations["setOAuthDcr"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/mcp/oauth/grants/{grant_id}/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Revoke Oauth Grant
+         * @description Revoke one live grant; its tokens stop working on the next request.
+         */
+        post: operations["revokeOAuthGrant"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/mcp/tokens": {
         parameters: {
             query?: never;
@@ -2355,6 +2455,43 @@ export interface components {
              */
             mode: "demo" | "connect";
         };
+        /**
+         * OAuthClientInfo
+         * @description A stored client: never its secret or the secret's hash.
+         */
+        OAuthClientInfo: {
+            /** Active */
+            active: boolean;
+            /** Client Id */
+            client_id: string;
+            /** Confidential */
+            confidential: boolean;
+            /** Created At */
+            created_at: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "registered" | "dynamic";
+            /** Name */
+            name: string;
+            /** Redirect Uris */
+            redirect_uris: string[];
+            /** Revoked At */
+            revoked_at: string | null;
+        };
+        /** OAuthClientRequest */
+        OAuthClientRequest: {
+            /**
+             * Confidential
+             * @default false
+             */
+            confidential: boolean;
+            /** Name */
+            name: string;
+            /** Redirect Uris */
+            redirect_uris: string[];
+        };
         /** OAuthComplete */
         OAuthComplete: {
             /** Code */
@@ -2369,6 +2506,44 @@ export interface components {
             error: components["schemas"]["CardError"] | null;
             /** Ok */
             ok: boolean;
+        };
+        /** OAuthDcrUpdate */
+        OAuthDcrUpdate: {
+            /** Enabled */
+            enabled: boolean;
+        };
+        /** OAuthGrantInfo */
+        OAuthGrantInfo: {
+            /** Client Id */
+            client_id: string;
+            /** Created At */
+            created_at: string;
+            /** Grant Id */
+            grant_id: string;
+            /** Scopes */
+            scopes: ("read" | "propose")[];
+        };
+        /**
+         * OAuthIssuedClient
+         * @description Answered once: ``client_secret`` is never shown again.
+         */
+        OAuthIssuedClient: {
+            client: components["schemas"]["OAuthClientInfo"];
+            /** Client Secret */
+            client_secret: string | null;
+        };
+        /** OAuthSection */
+        OAuthSection: {
+            /** Clients */
+            clients: components["schemas"]["OAuthClientInfo"][];
+            /** Dcr Enabled */
+            dcr_enabled: boolean;
+            /** Enabled */
+            enabled: boolean;
+            /** Grants */
+            grants: components["schemas"]["OAuthGrantInfo"][];
+            /** Issuer */
+            issuer: string | null;
         };
         /** OAuthStart */
         OAuthStart: {
@@ -4382,6 +4557,154 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["McpCalls"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getOAuthSection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OAuthSection"];
+                };
+            };
+        };
+    };
+    createOAuthClient: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OAuthClientRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OAuthIssuedClient"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    revokeOAuthClient: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                client_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OAuthSection"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    setOAuthDcr: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OAuthDcrUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OAuthSection"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    revokeOAuthGrant: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                grant_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OAuthSection"];
                 };
             };
             /** @description Validation Error */

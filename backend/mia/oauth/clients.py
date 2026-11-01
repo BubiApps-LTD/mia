@@ -1,10 +1,11 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""OAuth clients as the authorization server sees them (P10.01).
+"""OAuth clients as the authorization server sees them (P10.01, P10.02).
 
-The server asks a ``ClientLookup`` for a ``client_id``; registration (Client ID Metadata Documents through the
-restricted fetcher, pre-registration, optional DCR) is P10.02. Until a lookup is installed no client is known,
-so no authorization can start (fail closed).
+The server asks a ``ClientLookup`` for a ``client_id``. The app installs ``mia.oauth.registry.client_lookup``:
+an https ``client_id`` is a Client ID Metadata Document (``mia.oauth.cimd``, fetched through the restricted
+fetcher), any other one a client registered in the panel or, opt-in, through DCR (``oauth_clients``). Without
+a lookup no client is known, so no authorization can start (fail closed).
 """
 
 import hashlib
@@ -41,6 +42,7 @@ class OAuthClient:
     name: str
     redirect_uris: tuple[str, ...]
     secret_hash: str | None = None  # None = public client: PKCE only, token endpoint auth method "none"
+    kind: str = "registered"  # registered (panel) / dynamic (RFC 7591) / metadata_document (CIMD)
 
     @property
     def public(self) -> bool:

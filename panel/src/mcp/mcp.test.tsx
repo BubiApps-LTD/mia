@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
 
 import { App } from "@/app";
@@ -10,12 +10,16 @@ import {
   type McpCall,
   type McpTab,
   type McpTokenInfo,
+  type OAuthClientInfo,
+  type OAuthSection,
   setCsrfToken,
 } from "@/api/client";
 import { createAppRouter } from "@/router";
 import { expectAccessible } from "@/test/axe";
 
 const SECRET = "mia_issued_once_token_value";
+const CLIENT_SECRET = "mia_cs_shown_once_client_secret";
+const CIMD_ID = "https://claude.ai/oauth/mcp-oauth-client-metadata";
 
 function token(overrides: Partial<McpTokenInfo>): McpTokenInfo {
   return {
@@ -70,6 +74,38 @@ class FakeMcp {
     },
   ];
 
+  dcr = false;
+  clients: OAuthClientInfo[] = [
+    {
+      client_id: "mia_client_dyn",
+      kind: "dynamic",
+      name: "Dynamic <i>Agent</i>",
+      redirect_uris: ["https://agent.example/cb"],
+      confidential: false,
+      created_at: "2026-10-31T07:00:00Z",
+      revoked_at: null,
+      active: true,
+    },
+  ];
+  grants = [
+    {
+      grant_id: "g1",
+      client_id: CIMD_ID,
+      scopes: ["read" as const],
+      created_at: "2026-10-31T08:00:00Z",
+    },
+  ];
+
+  oauth(): OAuthSection {
+    return {
+      enabled: true,
+      issuer: "https://mia.example",
+      dcr_enabled: this.dcr,
+      clients: this.clients,
+      grants: this.grants,
+    };
+  }
+
   tab(): McpTab {
     return {
       endpoint: "http://127.0.0.1:8790/mcp",
@@ -99,6 +135,41 @@ class FakeMcp {
       });
     }
     if (url.pathname === "/api/mcp") return json(this.tab());
+    if (url.pathname === "/api/mcp/oauth") return json(this.oauth());
+    if (url.pathname === "/api/mcp/oauth/dcr" && request.method === "PUT") {
+      this.dcr = (body as { enabled: boolean }).enabled;
+      return json(this.oauth());
+    }
+    if (url.pathname === "/api/mcp/oauth/clients" && request.method === "POST") {
+      const req = body as { name: string; redirect_uris: string[]; confidential: boolean };
+      if (req.name === "bad") return json({ detail: "a redirect URI must be https" }, 422);
+      const info: OAuthClientInfo = {
+        client_id: "mia_client_new",
+        kind: "registered",
+        name: req.name,
+        redirect_uris: req.redirect_uris,
+        confidential: req.confidential,
+        created_at: "2026-10-31T10:00:00Z",
+        revoked_at: null,
+        active: true,
+      };
+      this.clients = [...this.clients, info];
+      return json({ client: info, client_secret: req.confidential ? CLIENT_SECRET : null }, 201);
+    }
+    const revokeClient = /^\/api\/mcp\/oauth\/clients\/([^/]+)\/revoke$/.exec(url.pathname);
+    if (revokeClient !== null && request.method === "POST") {
+      this.clients = this.clients.map((c) =>
+        c.client_id === revokeClient[1]
+          ? { ...c, active: false, revoked_at: "2026-10-31T11:00:00Z" }
+          : c,
+      );
+      return json(this.oauth());
+    }
+    const revokeGrant = /^\/api\/mcp\/oauth\/grants\/([^/]+)\/revoke$/.exec(url.pathname);
+    if (revokeGrant !== null && request.method === "POST") {
+      this.grants = this.grants.filter((g) => g.grant_id !== revokeGrant[1]);
+      return json(this.oauth());
+    }
     if (url.pathname === "/api/mcp/calls") {
       const only = url.searchParams.get("token_id");
       return json({
@@ -271,10 +342,105 @@ describe("MCP tab", () => {
   });
 });
 
+describe("MCP tab OAuth section (P10.02)", () => {
+  it("lists registered clients as text and the connected clients", async () => {
+    renderPanel(new FakeMcp());
+    const clients = await screen.findByRole("list", { name: "Registered clients" });
+    const row = within(clients).getAllByRole("listitem")[0] as HTMLElement;
+    // a dynamic client's name is untrusted text: shown as text, never as markup
+    expect(row).toHaveTextContent("Dynamic <i>Agent</i>");
+    expect(row).toHaveTextContent("registered by DCR");
+    expect(row).toHaveTextContent("Public (PKCE only)");
+    const grants = screen.getByRole("list", { name: "Connected clients" });
+    expect(grants).toHaveTextContent(CIMD_ID);
+    expect(screen.getByText(/OAuth is on at https:\/\/mia.example/)).toBeInTheDocument();
+  });
+
+  it("registers a confidential client and shows its secret once", async () => {
+    const server = new FakeMcp();
+    renderPanel(server);
+    fireEvent.click(await screen.findByRole("button", { name: "Register the client" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Give the client a name");
+    fireEvent.change(screen.getByLabelText("Client name"), { target: { value: "Claude" } });
+    fireEvent.click(screen.getByRole("button", { name: "Register the client" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("redirect URIs");
+    fireEvent.change(screen.getByLabelText("Redirect URIs"), {
+      target: { value: "https://claude.ai/api/mcp/auth_callback\n\n" },
+    });
+    fireEvent.click(screen.getByLabelText(/^Confidential client/));
+    fireEvent.click(screen.getByRole("button", { name: "Register the client" }));
+    await screen.findByText(/client secret is shown only now/);
+    expect(screen.getByRole("region", { name: "Client secret configuration" })).toHaveTextContent(
+      CLIENT_SECRET,
+    );
+    expect(screen.getByRole("region", { name: "Client ID configuration" })).toHaveTextContent(
+      "mia_client_new",
+    );
+    expect(server.requests).toEqual([
+      {
+        method: "POST",
+        path: "/api/mcp/oauth/clients",
+        body: {
+          name: "Claude",
+          redirect_uris: ["https://claude.ai/api/mcp/auth_callback"],
+          confidential: true,
+        },
+      },
+    ]);
+    fireEvent.click(screen.getByRole("button", { name: "Done, hide the client details" }));
+    expect(document.body).not.toHaveTextContent(CLIENT_SECRET);
+  });
+
+  it("shows why a client was refused", async () => {
+    renderPanel(new FakeMcp());
+    fireEvent.change(await screen.findByLabelText("Client name"), { target: { value: "bad" } });
+    fireEvent.change(screen.getByLabelText("Redirect URIs"), {
+      target: { value: "http://evil.example/cb" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Register the client" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("a redirect URI must be https");
+  });
+
+  it("revokes a client and a connection, and switches DCR", async () => {
+    const server = new FakeMcp();
+    renderPanel(server);
+    const clients = await screen.findByRole("list", { name: "Registered clients" });
+    fireEvent.click(
+      within(clients).getByRole("button", { name: "Revoke the client Dynamic <i>Agent</i>" }),
+    );
+    await within(clients).findByText("Revoked 2026-10-31 11:00 UTC");
+    fireEvent.click(screen.getByRole("button", { name: `Revoke the access of ${CIMD_ID}` }));
+    await screen.findByText("No client has access.");
+    const dcr = screen.getByLabelText(/Allow Dynamic Client Registration/);
+    expect(dcr).not.toBeChecked();
+    fireEvent.click(dcr);
+    await waitFor(() => {
+      expect(screen.getByLabelText(/Allow Dynamic Client Registration/)).toBeChecked();
+    });
+    expect(server.requests).toEqual([
+      { method: "POST", path: "/api/mcp/oauth/clients/mia_client_dyn/revoke", body: null },
+      { method: "POST", path: "/api/mcp/oauth/grants/g1/revoke", body: null },
+      { method: "PUT", path: "/api/mcp/oauth/dcr", body: { enabled: true } },
+    ]);
+  });
+});
+
 describe("MCP tab accessibility (P2.10)", () => {
   it("has no critical or serious axe findings", async () => {
     renderPanel(new FakeMcp());
     await screen.findByRole("table");
+    await expectAccessible();
+  });
+
+  it("has no critical or serious axe findings with a client secret shown", async () => {
+    renderPanel(new FakeMcp());
+    fireEvent.change(await screen.findByLabelText("Client name"), { target: { value: "x" } });
+    fireEvent.change(screen.getByLabelText("Redirect URIs"), {
+      target: { value: "https://x.example/cb" },
+    });
+    fireEvent.click(screen.getByLabelText(/^Confidential client/));
+    fireEvent.click(screen.getByRole("button", { name: "Register the client" }));
+    await screen.findByText(/client secret is shown only now/);
     await expectAccessible();
   });
 

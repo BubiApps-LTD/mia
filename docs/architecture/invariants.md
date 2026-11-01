@@ -29,7 +29,7 @@
 | U-02 | Nothing is written to any ad account without a human approval that is recorded in the panel and given per action. MCP has no approval tool. | `writes:guard` (the executor can only be called from the approval service; static import check) + scenario test |
 | U-03 | Every result given to the agent carries provenance: tables used, last pull time, restatement window, source caveats. | `mcp:conformance` (output schema) |
 | U-04 | Raw data is never modified or deleted (except under the retention policy). The normalized layer can always be rebuilt from raw. | `warehouse:rebuild` test |
-| U-05 | There is no telemetry and no "phone home". Every outbound HTTP request passes through the domain allowlist that the connector declares. Update checks are off by default and opt-in. | `egress:test` |
+| U-05 | There is no telemetry and no "phone home". Every outbound HTTP request passes through the domain allowlist that the connector declares. Update checks are off by default and opt-in. OAuth Client ID Metadata Documents are the one fetch outside a connector allowlist, through the restricted fetcher ([ADR-0031](adr/0031-cimd-restricted-fetcher-outside-the-connector-allowlist.md)). | `egress:test` |
 | U-06 | The installation runs with a single container and a single data folder. No additional service (database server, queue) is required. | `verify:smoke` (in a clean environment) |
 | U-07 | The panel and MCP language is English; all text in the repo is English. | `lang:check` (scan for Turkish characters in docs and UI strings) |
 | U-08 | Once the user's credentials are saved, they are never shown in plain text again, neither in the panel nor in MCP. | Scenario test + S-01 |

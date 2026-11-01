@@ -2928,6 +2928,101 @@
         "title": "ModeChoice",
         "type": "object"
       },
+      "OAuthClientInfo": {
+        "additionalProperties": false,
+        "description": "A stored client: never its secret or the secret's hash.",
+        "properties": {
+          "active": {
+            "title": "Active",
+            "type": "boolean"
+          },
+          "client_id": {
+            "title": "Client Id",
+            "type": "string"
+          },
+          "confidential": {
+            "title": "Confidential",
+            "type": "boolean"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "registered",
+              "dynamic"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "redirect_uris": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Redirect Uris",
+            "type": "array"
+          },
+          "revoked_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revoked At"
+          }
+        },
+        "required": [
+          "client_id",
+          "kind",
+          "name",
+          "redirect_uris",
+          "confidential",
+          "created_at",
+          "revoked_at",
+          "active"
+        ],
+        "title": "OAuthClientInfo",
+        "type": "object"
+      },
+      "OAuthClientRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "confidential": {
+            "default": false,
+            "title": "Confidential",
+            "type": "boolean"
+          },
+          "name": {
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "redirect_uris": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 10,
+            "minItems": 1,
+            "title": "Redirect Uris",
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "redirect_uris"
+        ],
+        "title": "OAuthClientRequest",
+        "type": "object"
+      },
       "OAuthComplete": {
         "additionalProperties": false,
         "properties": {
@@ -2979,6 +3074,129 @@
           "error"
         ],
         "title": "OAuthCompleteResult",
+        "type": "object"
+      },
+      "OAuthDcrUpdate": {
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "title": "OAuthDcrUpdate",
+        "type": "object"
+      },
+      "OAuthGrantInfo": {
+        "additionalProperties": false,
+        "properties": {
+          "client_id": {
+            "title": "Client Id",
+            "type": "string"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "grant_id": {
+            "title": "Grant Id",
+            "type": "string"
+          },
+          "scopes": {
+            "items": {
+              "enum": [
+                "read",
+                "propose"
+              ],
+              "type": "string"
+            },
+            "title": "Scopes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "grant_id",
+          "client_id",
+          "scopes",
+          "created_at"
+        ],
+        "title": "OAuthGrantInfo",
+        "type": "object"
+      },
+      "OAuthIssuedClient": {
+        "additionalProperties": false,
+        "description": "Answered once: ``client_secret`` is never shown again.",
+        "properties": {
+          "client": {
+            "$ref": "#/components/schemas/OAuthClientInfo"
+          },
+          "client_secret": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Client Secret"
+          }
+        },
+        "required": [
+          "client",
+          "client_secret"
+        ],
+        "title": "OAuthIssuedClient",
+        "type": "object"
+      },
+      "OAuthSection": {
+        "additionalProperties": false,
+        "properties": {
+          "clients": {
+            "items": {
+              "$ref": "#/components/schemas/OAuthClientInfo"
+            },
+            "title": "Clients",
+            "type": "array"
+          },
+          "dcr_enabled": {
+            "title": "Dcr Enabled",
+            "type": "boolean"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "grants": {
+            "items": {
+              "$ref": "#/components/schemas/OAuthGrantInfo"
+            },
+            "title": "Grants",
+            "type": "array"
+          },
+          "issuer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Issuer"
+          }
+        },
+        "required": [
+          "enabled",
+          "issuer",
+          "dcr_enabled",
+          "clients",
+          "grants"
+        ],
+        "title": "OAuthSection",
         "type": "object"
       },
       "OAuthStart": {
@@ -7001,6 +7219,203 @@
           }
         },
         "summary": "List Mcp Calls",
+        "tags": [
+          "panel",
+          "mcp"
+        ]
+      }
+    },
+    "/api/mcp/oauth": {
+      "get": {
+        "description": "OAuth status, the DCR switch, the stored clients and the live grants.",
+        "operationId": "getOAuthSection",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthSection"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Oauth Section",
+        "tags": [
+          "panel",
+          "mcp"
+        ]
+      }
+    },
+    "/api/mcp/oauth/clients": {
+      "post": {
+        "description": "Pre-register a client; a confidential client's secret is shown once.",
+        "operationId": "createOAuthClient",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OAuthClientRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthIssuedClient"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Oauth Client",
+        "tags": [
+          "panel",
+          "mcp"
+        ]
+      }
+    },
+    "/api/mcp/oauth/clients/{client_id}/revoke": {
+      "post": {
+        "description": "Revoke a stored client (idempotent) and every grant it holds.",
+        "operationId": "revokeOAuthClient",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "client_id",
+            "required": true,
+            "schema": {
+              "title": "Client Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthSection"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Revoke Oauth Client",
+        "tags": [
+          "panel",
+          "mcp"
+        ]
+      }
+    },
+    "/api/mcp/oauth/dcr": {
+      "put": {
+        "description": "Turn Dynamic Client Registration (RFC 7591) on or off; off by default.",
+        "operationId": "setOAuthDcr",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OAuthDcrUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthSection"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Oauth Dcr",
+        "tags": [
+          "panel",
+          "mcp"
+        ]
+      }
+    },
+    "/api/mcp/oauth/grants/{grant_id}/revoke": {
+      "post": {
+        "description": "Revoke one live grant; its tokens stop working on the next request.",
+        "operationId": "revokeOAuthGrant",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "grant_id",
+            "required": true,
+            "schema": {
+              "title": "Grant Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthSection"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Revoke Oauth Grant",
         "tags": [
           "panel",
           "mcp"

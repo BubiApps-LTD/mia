@@ -18,6 +18,9 @@ only panel bearer tokens reach ``/mcp``.
 - ``POST /oauth/token``: ``authorization_code`` (PKCE verifier, redirect URI, client, resource) and
   ``refresh_token`` (rotation, replay revokes the grant). Public clients send only ``client_id``; a client
   with a secret authenticates with ``client_secret_basic`` or ``client_secret_post``.
+- Client registration (P10.02, ``mia.oauth.registry``): CIMD (``client_id_metadata_document_supported``),
+  panel pre-registration and, only while the ``oauth.dcr`` setting is on, ``POST /oauth/register`` (RFC 7591;
+  ``registration_endpoint`` is published only then). The consent page names a CIMD client's host.
 - ``OAuthTokenVerifier`` admits an OAuth access token only for the current resource URL (audience check), and
   passes every other token to the panel bearer verifier (P3.02).
 """
@@ -25,7 +28,9 @@ only panel bearer tokens reach ``/mcp``.
 import base64
 import binascii
 import html
+import json
 from collections.abc import Callable, Mapping
+from datetime import datetime
 from typing import Any, Final
 from urllib.parse import unquote, urlencode, urlsplit, urlunsplit
 
@@ -36,15 +41,18 @@ from mcp.server.auth.provider import AccessToken, TokenVerifier
 from sqlalchemy import Engine
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from mia.oauth.cimd import METADATA_DOCUMENT
 from mia.oauth.clients import ClientLookup, OAuthClient, no_clients, redirect_uri_allowed
+from mia.oauth.registry import ClientRegistry, RegistrationError
 from mia.oauth.store import ACCESS_PREFIX, SCOPES, GrantError, IssuedTokens, OAuthStore, parse_scopes
 from mia.panel_api.security import PASSWORD_MAX, PanelAuth
-from mia.state.settings import public_url
+from mia.state.settings import oauth_dcr_enabled, public_url
 
 __all__ = [
     "AS_METADATA_PATH",
     "AUTHORIZE_PATH",
     "PRM_PATH",
+    "REGISTER_PATH",
     "TOKEN_PATH",
     "OAuthTokenVerifier",
     "issuer",
@@ -57,6 +65,8 @@ AS_METADATA_PATH: Final = "/.well-known/oauth-authorization-server"
 PRM_PATH: Final = "/.well-known/oauth-protected-resource/mcp"
 AUTHORIZE_PATH: Final = "/oauth/authorize"
 TOKEN_PATH: Final = "/oauth/token"  # noqa: S105 - a path, not a secret
+REGISTER_PATH: Final = "/oauth/register"
+_REGISTER_BODY_MAX: Final = 16 * 1024
 MCP_RESOURCE_PATH: Final = "/mcp"
 _PARAM_MAX: Final = 2048
 _NO_STORE: Final = {"Cache-Control": "no-store", "Pragma": "no-cache"}
@@ -106,8 +116,8 @@ def _not_found() -> JSONResponse:
 # --- metadata -----------------------------------------------------------------------------------------------
 
 
-def as_metadata(iss: str) -> dict[str, Any]:
-    return {
+def as_metadata(iss: str, dcr: bool = False) -> dict[str, Any]:
+    metadata: dict[str, Any] = {
         "issuer": iss,
         "authorization_endpoint": iss + AUTHORIZE_PATH,
         "token_endpoint": iss + TOKEN_PATH,
@@ -118,7 +128,11 @@ def as_metadata(iss: str) -> dict[str, Any]:
         "token_endpoint_auth_methods_supported": ["none", "client_secret_basic", "client_secret_post"],
         "scopes_supported": list(SCOPES),
         "authorization_response_iss_parameter_supported": True,
+        "client_id_metadata_document_supported": True,
     }
+    if dcr:
+        metadata["registration_endpoint"] = iss + REGISTER_PATH
+    return metadata
 
 
 def prm_metadata(iss: str) -> dict[str, Any]:
@@ -136,7 +150,9 @@ async def authorization_server_metadata(request: Request) -> Response:
     iss = _issuer_or_404(request)
     if iss is None:
         return _not_found()
-    return JSONResponse(as_metadata(iss), headers=_CORS)
+    engine = _engine(request)
+    dcr = engine is not None and await anyio.to_thread.run_sync(oauth_dcr_enabled, engine)
+    return JSONResponse(as_metadata(iss, dcr), headers=_CORS)
 
 
 @router.get(PRM_PATH)
@@ -150,6 +166,7 @@ async def protected_resource_metadata(request: Request) -> Response:
 @router.options(AS_METADATA_PATH)
 @router.options(PRM_PATH)
 @router.options(TOKEN_PATH)
+@router.options(REGISTER_PATH)
 async def preflight() -> Response:
     return Response(
         status_code=204,
@@ -270,6 +287,12 @@ def _consent(
         if params.get(name)
     )
     host = urlsplit(checked.redirect_uri).netloc
+    origin = (
+        f" (client metadata published by <strong>{html.escape(urlsplit(checked.client.client_id).netloc)}"
+        "</strong>)"
+        if checked.client.kind == METADATA_DOCUMENT
+        else ""
+    )
     scopes = ", ".join(checked.scopes)
     totp = (
         '<label for="totp_code">Authenticator code</label>'
@@ -280,7 +303,7 @@ def _consent(
     )
     problem = f'<p class="error">{html.escape(error)}</p>' if error else ""
     body = (
-        f"<p><strong>{html.escape(checked.client.name)}</strong> asks to use MIA with the scopes "
+        f"<p><strong>{html.escape(checked.client.name)}</strong>{origin} asks to use MIA with the scopes "
         f"<strong>{html.escape(scopes)}</strong>. After you allow it, you are sent back to "
         f"<strong>{html.escape(host)}</strong>.</p>"
         "<p>Enter the panel password to allow it.</p>"
@@ -509,6 +532,83 @@ async def token(request: Request) -> Response:
     except GrantError as exc:
         return _token_error(exc.error, exc.description)
     return _tokens(issued)
+
+
+# --- dynamic client registration (RFC 7591, opt-in) ---------------------------------------------------------
+
+
+def _registration_error(error: str, description: str, status: int = 400) -> JSONResponse:
+    return JSONResponse(
+        {"error": error, "error_description": description}, status, headers={**_NO_STORE, **_CORS}
+    )
+
+
+_AUTH_METHODS: Final = ("none", "client_secret_basic", "client_secret_post")
+
+
+@router.post(REGISTER_PATH)
+async def register(request: Request) -> Response:
+    """RFC 7591 registration: only while ``oauth.dcr`` is on (404 otherwise, like OAuth without a URL)."""
+    iss = _issuer_or_404(request)
+    engine = _engine(request)
+    if iss is None or engine is None or not await anyio.to_thread.run_sync(oauth_dcr_enabled, engine):
+        return _not_found()
+    if request.headers.get("content-type", "").split(";", 1)[0].strip().lower() != "application/json":
+        return _registration_error("invalid_client_metadata", "the body must be application/json")
+    body = await request.body()
+    if len(body) > _REGISTER_BODY_MAX:
+        return _registration_error("invalid_client_metadata", "the registration request is too large")
+    try:
+        metadata = json.loads(body)
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return _registration_error("invalid_client_metadata", "the body is not JSON")
+    if not isinstance(metadata, dict):
+        return _registration_error("invalid_client_metadata", "the body is not a JSON object")
+    method = metadata.get("token_endpoint_auth_method", "client_secret_basic")
+    if method not in _AUTH_METHODS:
+        return _registration_error(
+            "invalid_client_metadata", f"token_endpoint_auth_method must be one of {', '.join(_AUTH_METHODS)}"
+        )
+    grant_types = metadata.get("grant_types", ["authorization_code"])
+    if not isinstance(grant_types, list) or not set(grant_types) <= {"authorization_code", "refresh_token"}:
+        return _registration_error(
+            "invalid_client_metadata", "grant_types: authorization_code, refresh_token"
+        )
+    response_types = metadata.get("response_types", ["code"])
+    if not isinstance(response_types, list) or not set(response_types) <= {"code"}:
+        return _registration_error("invalid_client_metadata", "response_types: code")
+    scope = metadata.get("scope")
+    if scope is not None:
+        try:
+            if not isinstance(scope, str):
+                raise GrantError("invalid_scope", "scope must be a string")
+            parse_scopes(scope)
+        except GrantError:
+            return _registration_error("invalid_client_metadata", "scope: read, propose")
+    try:
+        client, secret = await anyio.to_thread.run_sync(
+            lambda: ClientRegistry(engine).register(
+                name=metadata.get("client_name", "Dynamically registered client"),
+                redirect_uris=metadata.get("redirect_uris"),
+                confidential=method != "none",
+                kind="dynamic",
+            )
+        )
+    except RegistrationError as exc:
+        return _registration_error(exc.error, exc.description)
+    answer: dict[str, Any] = {
+        "client_id": client.client_id,
+        "client_id_issued_at": int(datetime.fromisoformat(client.created_at).timestamp()),
+        "client_name": client.name,
+        "redirect_uris": list(client.redirect_uris),
+        "token_endpoint_auth_method": method,
+        "grant_types": ["authorization_code", "refresh_token"],
+        "response_types": ["code"],
+    }
+    if secret is not None:
+        answer["client_secret"] = secret
+        answer["client_secret_expires_at"] = 0
+    return JSONResponse(answer, 201, headers={**_NO_STORE, **_CORS})
 
 
 # --- resource server side -----------------------------------------------------------------------------------

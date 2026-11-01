@@ -10,6 +10,7 @@ import { MCP_QUERY_KEY, useMcpCalls, useMcpTab } from "@/api/queries";
 import { ErrorText } from "@/components/form";
 import { Button } from "@/components/ui/button";
 import { formatUtc } from "@/connections/shared";
+import { OAuthClientsSection } from "@/mcp/oauth-section";
 import { IssuedToken, TokenCreateForm } from "@/mcp/token-flow";
 import { SELECT_CLASS } from "@/projects/shared";
 
@@ -176,7 +177,7 @@ function RecentCalls({ tokens }: { tokens: McpTokenInfo[] }) {
   );
 }
 
-/** The MCP tab: endpoint, tokens (create, list, revoke) and the recent calls. */
+/** The MCP tab: endpoint, tokens (create, list, revoke), OAuth clients and the recent calls. */
 export function McpPage() {
   const tab = useMcpTab();
   const queryClient = useQueryClient();
@@ -250,6 +251,7 @@ export function McpPage() {
               </ul>
             )}
           </section>
+          <OAuthClientsSection />
           <RecentCalls tokens={data.tokens} />
         </>
       )}
