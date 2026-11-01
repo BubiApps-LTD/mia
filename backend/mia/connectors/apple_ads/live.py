@@ -7,21 +7,87 @@ the daily budget and its countries or regions (``budget_level`` is always campai
 strategy, default bid, CPA goal and Search Match, and ``keyword_bids_ignored`` when the strategy is
 ``MAX_CONVERSIONS`` (Apple ignores keyword bids then; the action engine warns during validation); for a
 keyword its bid and match type. Amounts are ``DECIMAL(38,9)`` with their currency.
+
+Keywords (P9.08): an ad group also carries one field per keyword and per negative keyword it holds, a
+campaign one per campaign-level negative keyword: ``keyword:<MATCH TYPE>:<text>`` → ``{"status", "bid"}``
+and ``negative_keyword:<MATCH TYPE>:<text>`` → its status (the text lower case with single spaces; deleted
+ones are left out). A keyword action touches only the fields of its own keywords, so another keyword's change
+is not staleness, and a read-back where only some of the keywords hold is ``partially_applied``. A keyword
+carries its ad group's bid strategy (``adgroup_bid_strategy``, ``keyword_bids_ignored``).
 """
 
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
 from typing import Any, Final
 
 from mia.connectors.apple_ads.entities import countries_of
 from mia.connectors.apple_ads.reports import money, required, text
 from mia.connectors.base.live import EntityNotFoundError, LiveEntity
 
-__all__ = ["ENTITY_PATHS", "EntityNotFoundError", "LiveEntity", "entity_fields", "parse_entity"]
+__all__ = [
+    "ENTITY_PATHS",
+    "EntityNotFoundError",
+    "LiveEntity",
+    "LiveObject",
+    "entity_fields",
+    "keyword_key",
+    "negative_key",
+    "parse_entity",
+]
 
 ENTITY_PATHS: Final = {"campaign": "campaigns", "adgroup": "adgroups", "keyword": "keywords"}
 MAX_CONVERSIONS: Final = "MAX_CONVERSIONS"
 _ENTITY: Final = re.compile(r"\A(campaign|adgroup|keyword)/(\d{1,25})\Z")
+KEYWORD_PREFIX: Final = "keyword:"
+NEGATIVE_PREFIX: Final = "negative_keyword:"
+
+
+@dataclass(frozen=True)
+class LiveObject:
+    """One Apple Ads object as read: the object, its keywords and negative keywords (an ad group), its
+    campaign-level negative keywords (a campaign) or its ad group (a keyword)."""
+
+    result: Mapping[str, Any]
+    keywords: Sequence[Mapping[str, Any]] = field(default_factory=tuple)
+    negatives: Sequence[Mapping[str, Any]] = field(default_factory=tuple)
+    adgroup: Mapping[str, Any] | None = None
+
+
+def _norm(value: str) -> str:
+    return " ".join(value.lower().split())
+
+
+def keyword_key(match_type: str, value: str) -> str:
+    """The live field of a keyword: ``keyword:EXACT:weather app``."""
+    return f"{KEYWORD_PREFIX}{match_type.upper()}:{_norm(value)}"
+
+
+def negative_key(match_type: str, value: str) -> str:
+    """The live field of a negative keyword: ``negative_keyword:EXACT:free weather``."""
+    return f"{NEGATIVE_PREFIX}{match_type.upper()}:{_norm(value)}"
+
+
+def _alive(rows: Sequence[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
+    return [r for r in rows if r.get("deleted") is not True and str(r.get("status") or "") != "DELETED"]
+
+
+def keyword_fields(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for row in _alive(rows):
+        bid, _ = money(row, "bidAmount")
+        out[keyword_key(str(row.get("matchType") or ""), str(row.get("text") or ""))] = {
+            "status": text(row, "status"),
+            "bid": bid,
+        }
+    return out
+
+
+def negative_fields(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    return {
+        negative_key(str(row.get("matchType") or ""), str(row.get("text") or "")): text(row, "status")
+        for row in _alive(rows)
+    }
 
 
 def parse_entity(entity: str) -> tuple[str, str]:
@@ -32,8 +98,11 @@ def parse_entity(entity: str) -> tuple[str, str]:
     return match.group(1), match.group(2)
 
 
-def entity_fields(kind: str, result: Mapping[str, Any], currency: str | None) -> dict[str, Any]:
-    """The live fields of one Apple Ads object of ``kind``."""
+def entity_fields(
+    kind: str, result: Mapping[str, Any], currency: str | None, live: LiveObject | None = None
+) -> dict[str, Any]:
+    """The live fields of one Apple Ads object of ``kind``; ``live`` adds its keywords (P9.08)."""
+    live = live or LiveObject(result)
     if kind == "campaign":
         daily, daily_currency = money(result, "dailyBudgetAmount")
         return {
@@ -46,6 +115,7 @@ def entity_fields(kind: str, result: Mapping[str, Any], currency: str | None) ->
             "budget_level": "campaign",
             "countries": countries_of(result),
             "adam_id": text(result, "adamId"),
+            **negative_fields(live.negatives),
         }
     if kind == "adgroup":
         bid, bid_currency = money(result, "defaultBidAmount")
@@ -63,8 +133,11 @@ def entity_fields(kind: str, result: Mapping[str, Any], currency: str | None) ->
             "currency": bid_currency or goal_currency or currency,
             "search_match": result.get("automatedKeywordsOptIn"),
             "keyword_bids_ignored": strategy == MAX_CONVERSIONS,
+            **keyword_fields(live.keywords),
+            **negative_fields(live.negatives),
         }
     bid, bid_currency = money(result, "bidAmount")
+    adgroup_strategy = text(live.adgroup, "bidStrategy") if live.adgroup is not None else None
     return {
         "keyword_id": required(result, "id"),
         "adgroup_id": required(result, "adGroupId"),
@@ -74,4 +147,6 @@ def entity_fields(kind: str, result: Mapping[str, Any], currency: str | None) ->
         "status": text(result, "status"),
         "bid": bid,
         "currency": bid_currency or currency,
+        "adgroup_bid_strategy": adgroup_strategy,
+        "keyword_bids_ignored": adgroup_strategy == MAX_CONVERSIONS,
     }

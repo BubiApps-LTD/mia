@@ -415,7 +415,7 @@ async def test_proposal_tools_answer_with_provenance_and_refuse_what_they_cannot
     site: dict[str, str],
 ) -> None:
     schemas = {t["name"]: t["outputSchema"] for t in (await _lists(site, "all"))["tools"]}
-    action = {"source": "meta_ads", "entity": "campaign/1", "action_type": "set_status", "params": {}}
+    action = {"source": "tiktok_ads", "entity": "campaign/1", "action_type": "set_status", "params": {}}
     propose = {"project": PUZZLE, "actions": [action], "rationale": "test"}
     results = await _calls(
         site,

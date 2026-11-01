@@ -432,12 +432,20 @@ async def test_live_get_reads_a_campaign_an_ad_group_and_a_keyword() -> None:
         "ENABLED", "50.000000000", ["TR", "US"], "campaign", NOW)  # fmt: skip
     adgroup = await connector.live_get(f"adgroup/{ADGROUP_IOS}", client)
     assert (adgroup.fields["bid_strategy"], adgroup.fields["keyword_bids_ignored"]) == ("MANUAL_CPT", False)
+    # P9.08: one field per keyword and negative keyword of the ad group (deleted ones left out)
+    assert adgroup.fields["keyword:EXACT:weather app"] == {"status": "ACTIVE", "bid": Decimal("2.100000000")}
+    assert adgroup.fields["keyword:BROAD:rain radar"] == {"status": "PAUSED", "bid": None}
+    assert adgroup.fields["negative_keyword:EXACT:weather news"] == "ACTIVE"
+    assert "negative_keyword:BROAD:free weather" not in adgroup.fields
+    assert campaign.fields["negative_keyword:BROAD:free weather"] == "ACTIVE"
     keyword = await connector.live_get(f"keyword/{KEYWORD_WEATHER}", client)
     assert (keyword.entity, str(keyword.fields["bid"]), keyword.fields["match_type"]) == (
         f"keyword/{KEYWORD_WEATHER}",
         "2.100000000",
         "EXACT",
     )
+    strategy = (keyword.fields["adgroup_bid_strategy"], keyword.fields["keyword_bids_ignored"])
+    assert strategy == ("MANUAL_CPT", False)
 
 
 async def test_live_get_refuses_unknown_ids_wrong_types_and_bad_names() -> None:

@@ -1,6 +1,6 @@
 # Guardrails
 
-> Last updated: 2026-10-31 — P9.07 · Source: blueprint §12.3 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P9.08 · Source: blueprint §12.3 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 The user sets them in the panel; the defaults are on the safe side. Guardrails are safety rules, not business metrics; they do not conflict with U-01.
 
@@ -19,7 +19,7 @@ The user sets them in the panel; the defaults are on the safe side. Guardrails a
 | Starting a paused entity | Counts as a budget increase: the daily budget of the started entity is included in the account's daily increase limit |
 | Actions that require re-authentication | Budget increase, adding countries, starting a paused campaign |
 | Budget semantics | The panel states the platform's budget semantics explicitly (e.g. "average daily budget" on Google; daily spend can reach 2 times this amount). Every proposal states that undo does not bring back money already spent or the learning state. |
-| Platform constraints (fixed) | Meta: at most 4 budget changes per ad set per hour; Google App: strategy type lock; TikTok CBO constraint; Apple Ads `MAX_CONVERSIONS` warning |
+| Platform constraints (fixed) | Meta: at most 4 budget changes per ad set per hour; Google App: strategy type lock; TikTok CBO constraint; Apple Ads `MAX_CONVERSIONS` warning (P9.08: a keyword bid, or keywords added with a bid, under a `MAX_CONVERSIONS` ad group; an ad group default bid changes only under `MANUAL_CPT`) |
 
 ## As built (P9.02)
 

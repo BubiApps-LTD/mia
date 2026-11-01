@@ -13,7 +13,10 @@
   that replaces its account days in full (V-02). Backfill runs newest first.
 - **Entities and history** (``entities.py``, ``live.py``): daily snapshots of campaigns, ad groups and
   keywords; Apple's audit history by day windows → ``core.ad_change_events``; ``live_get`` of one campaign,
-  ad group or keyword for the approval engine.
+  ad group or keyword for the approval engine (an ad group with its keywords and negative keywords, a campaign
+  with its negative keywords).
+- **Writes** (P9.08, ``writes.py``): the write specs of the action catalog and ``apply_write``, one request
+  per approved action sent once with the connection's write credential (the "API Read & Write" role).
 - **Rate limits:** Apple publishes no number. ``Retry-After`` on HTTP 429 is obeyed by the base client;
   ``RateLimit-Remaining: 0`` holds the connection's next request for ``RateLimit-Reset`` seconds.
 - **T-08:** ``API_VERSION`` pins the Platform API path version in every URL (docs/deprecations.yaml). There is
@@ -31,6 +34,8 @@ from typing import Any, Final
 
 import pyarrow as pa
 
+from mia.actions.dispatch import DispatchRejectedError, DispatchRequest
+from mia.connectors.apple_ads import writes
 from mia.connectors.apple_ads.entities import (
     AUDIT_PATH,
     AUDIT_SCHEMA,
@@ -43,7 +48,7 @@ from mia.connectors.apple_ads.entities import (
     countries_of,
     zone,
 )
-from mia.connectors.apple_ads.live import ENTITY_PATHS, entity_fields, parse_entity
+from mia.connectors.apple_ads.live import ENTITY_PATHS, LiveObject, entity_fields, parse_entity
 from mia.connectors.apple_ads.reports import (
     CAMPAIGN_COUNTRY_DAILY,
     PAGE_LIMIT,
@@ -61,6 +66,7 @@ from mia.connectors.apple_ads.token import TOKEN_HOST, AccessTokens
 from mia.connectors.base import (
     AuthError,
     BadResponse,
+    ConnectorError,
     ConnectorSpec,
     HttpClient,
     PermissionMissing,
@@ -465,14 +471,14 @@ class AppleAdsConnector:
             for a, b in split_window(start, end, window)
         ]
 
-    async def live_get(self, entity: str, client: HttpClient | None = None) -> LiveEntity:
-        """The live state of ``campaign/<id>``, ``adgroup/<id>`` or ``keyword/<id>`` of the connection's ad
-        account with the fields the write actions touch; ``EntityNotFoundError`` otherwise."""
-        kind, entity_id = parse_entity(entity)
-        client = client or self.client()
+    async def live_object(self, kind: str, entity_id: str, client: HttpClient) -> tuple[Account, LiveObject]:
+        """The object of ``kind`` of the connection's ad account as read, with its keywords (an ad group),
+        its campaign-level negative keywords (a campaign) or its ad group (a keyword)."""
         account = await self.account_info(client)
+        entity = f"{kind}/{entity_id}"
+        path = f"{ENTITY_PATHS[kind]}/{entity_id}"
         try:
-            body = await self.call(client, "GET", f"{ENTITY_PATHS[kind]}/{entity_id}")
+            body = await self.call(client, "GET", path)
         except RequestRejected as exc:
             if exc.status in (400, 404):
                 raise EntityNotFoundError(
@@ -485,7 +491,59 @@ class AppleAdsConnector:
         owner = text(result, "adAccountId")
         if owner is not None and owner != account.account_id:
             raise EntityNotFoundError(f"{entity} belongs to another ad account")
-        return LiveEntity(f"{kind}/{entity_id}", entity_fields(kind, result, account.currency), self._now())
+        if kind == "campaign":
+            negatives = await self.paged(client, "GET", f"{path}/{writes.NEGATIVES}", ("data",))
+            return account, LiveObject(result, negatives=negatives)
+        if kind == "adgroup":
+            keywords = await self.paged(client, "GET", f"{path}/{writes.KEYWORDS}", ("data",))
+            negatives = await self.paged(client, "GET", f"{path}/{writes.NEGATIVES}", ("data",))
+            return account, LiveObject(result, keywords=keywords, negatives=negatives)
+        adgroup_id = text(result, "adGroupId")
+        adgroup = None
+        if adgroup_id is not None:
+            found = (await self.call(client, "GET", f"{ENTITY_PATHS['adgroup']}/{adgroup_id}")).get("data")
+            adgroup = found if isinstance(found, Mapping) else None
+        return account, LiveObject(result, adgroup=adgroup)
+
+    async def live_get(self, entity: str, client: HttpClient | None = None) -> LiveEntity:
+        """The live state of ``campaign/<id>``, ``adgroup/<id>`` or ``keyword/<id>`` of the connection's ad
+        account with the fields the write actions touch; ``EntityNotFoundError`` otherwise."""
+        kind, entity_id = parse_entity(entity)
+        client = client or self.client()
+        account, live = await self.live_object(kind, entity_id, client)
+        fields = entity_fields(kind, live.result, account.currency, live)
+        return LiveEntity(f"{kind}/{entity_id}", fields, self._now())
+
+    # --- writes (P9.08) ----------------------------------------------------------------------------------
+
+    async def apply_write(self, request: DispatchRequest, client: HttpClient | None = None) -> None:
+        """Send one approved action (P9.08): one request, sent once (``writes.py``).
+
+        Only ``mia.actions.executor`` reaches it, through the app's dispatcher, with the connection's write
+        credential (D-13). The object is read first with that credential (it must belong to the ad account;
+        a keyword status change needs the keywords' IDs); anything failing before the request is
+        ``DispatchRejectedError``: nothing is sent."""
+        client = client or self.client()
+        try:
+            kind, entity_id = parse_entity(request.entity)
+            if kind != request.entity_kind:
+                raise DispatchRejectedError(
+                    f"nothing was sent: {request.entity} is not a {request.entity_kind}"
+                )
+            _, live = await self.live_object(kind, entity_id, client)
+            method, path, body = writes.request_of(request, kind, entity_id, live)
+            tokens = self.tokens()
+            headers = {
+                "Authorization": await tokens.bearer(client),
+                CONTEXT_HEADER: f"adAccountId={self.account_id()}",
+                "Accept": "application/json",
+                "Content-Type": "application/json",
+            }
+        except (ConnectorError, EntityNotFoundError, ValueError) as exc:
+            raise DispatchRejectedError(f"nothing was sent: {exc}") from None
+        content = json.dumps(body, separators=(",", ":")).encode("utf-8")
+        response = await client.send_once(method, f"{API_URL}/{path}", headers=headers, content=content)
+        writes.check_answer(response)
 
     # --- source card --------------------------------------------------------------------------------
 

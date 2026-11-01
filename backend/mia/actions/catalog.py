@@ -78,6 +78,9 @@ PLATFORM_CONSTRAINTS: Final[dict[str, tuple[str, ...]]] = {
     ),
     "apple_ads": (
         "Ad groups on MAX_CONVERSIONS ignore keyword bids: a keyword bid change carries a warning.",
+        "An ad group's default bid changes only under MANUAL_CPT; the bid strategy never changes.",
+        "Keyword status in bulk: set_status with params.keywords or params.negative_keywords.",
+        "Undo of an added keyword or negative keyword pauses it (no keyword delete).",
     ),
     "tiktok_ads": (
         "Budget is set on the campaign when campaign budget optimization (CBO) is on, else on the ad group.",

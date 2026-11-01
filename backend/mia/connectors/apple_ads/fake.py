@@ -21,6 +21,16 @@ and reaches no network. It answers the way the documented API does:
   ``POST /v1/insights/search-terms/popularity/query`` (one country per query); ``POST
   /v1/audit/changes/query`` (``startTime``/``endTime`` UTC). Queries page by ``selector.pagination``,
   ``page_size`` rows at most, with ``pagination.totalResults``.
+- ``GET /v1/adgroups/<id>/keywords``, ``/v1/adgroups/<id>/negative-keywords`` and
+  ``/v1/campaigns/<id>/negative-keywords`` (paged; campaign-level negatives have no ``adGroupId``).
+- Writes (P9.08): ``PUT /v1/campaigns/<id>`` (``{"campaign": {status, dailyBudgetAmount,
+  countriesOrRegions}}``), ``PUT /v1/adgroups/<id>`` (``status``, ``defaultBidAmount``), ``PUT
+  /v1/keywords/<id>`` (``status``, ``bidAmount``); ``POST`` (create) and ``PUT`` (``[{id, status}]``) of
+  ``/v1/adgroups/<id>/keywords`` and ``.../negative-keywords`` (ad group or campaign), ``{"data": [...]}``.
+  A bulk create answers the created items and an ``error`` per refused item (``refuse_texts`` or a keyword
+  the parent has), so a bulk call can apply only in part. A field the object does not take, a wrong status or
+  currency is HTTP 400; ``write_failure`` forces an error without applying, ``answer_after_apply`` applies
+  and then answers that HTTP status (a lost response). Every write is kept in ``writes``.
 - ``rate_remaining`` adds ``RateLimit-Remaining``/``RateLimit-Reset`` to every answer.
 
 ``docs_sample()`` is the committed fixture's account (``fixture_origin: docs``). Without an account the fake
@@ -47,6 +57,8 @@ from mia.connectors.apple_ads.token import AUDIENCE, TOKEN_HOST
 from mia.connectors.base.http import Request, Response
 
 JSON: Final = {"Content-Type": "application/json"}
+KEYWORDS: Final = "keywords"
+NEGATIVES: Final = "negative-keywords"
 DOCS_ACCOUNT: Final = NO_ACCOUNT
 CAMPAIGN_IOS: Final = "1100000001"
 CAMPAIGN_SKY: Final = "1100000003"
@@ -54,6 +66,8 @@ ADGROUP_IOS: Final = "1200000001"
 ADGROUP_SKY: Final = "1200000003"
 KEYWORD_WEATHER: Final = "1300000001"
 KEYWORD_RADAR: Final = "1300000002"
+NEGATIVE_FREE: Final = "1400000001"
+NEGATIVE_NEWS: Final = "1400000002"
 ADAM_WEATHER: Final = "1500000001"
 ADAM_SKY: Final = "1500000003"
 CONTRACT_CAMPAIGN: Final = "1100000999"
@@ -79,6 +93,8 @@ class FakeAccount:
     campaigns: list[dict[str, Any]] = field(default_factory=list)
     adgroups: list[dict[str, Any]] = field(default_factory=list)
     keywords: list[dict[str, Any]] = field(default_factory=list)
+    negatives: list[dict[str, Any]] = field(default_factory=list)
+    """Negative keywords: ``campaignId`` and, at ad group level, ``adGroupId``."""
     perf: list[dict[str, Any]] = field(default_factory=list)
     """Campaign-country days: ``campaignId``, ``countryOrRegion``, ``date`` and the day's metrics."""
     search_terms: list[dict[str, Any]] = field(default_factory=list)
@@ -124,6 +140,13 @@ def docs_sample() -> FakeAccount:
             {"id": int(KEYWORD_RADAR), "adGroupId": int(ADGROUP_IOS), "campaignId": int(CAMPAIGN_IOS),
              "adAccountId": int(DOCS_ACCOUNT), "text": "rain radar", "matchType": "BROAD",
              "status": "PAUSED", "deleted": False, "modificationTime": "2026-01-07T15:00:00.000"},
+        ],
+        negatives=[
+            {"id": int(NEGATIVE_FREE), "campaignId": int(CAMPAIGN_IOS), "adAccountId": int(DOCS_ACCOUNT),
+             "text": "free weather", "matchType": "BROAD", "status": "ACTIVE", "deleted": False},
+            {"id": int(NEGATIVE_NEWS), "campaignId": int(CAMPAIGN_IOS), "adGroupId": int(ADGROUP_IOS),
+             "adAccountId": int(DOCS_ACCOUNT), "text": "weather news", "matchType": "EXACT",
+             "status": "ACTIVE", "deleted": False},
         ],
         perf=[
             {"campaignId": int(CAMPAIGN_IOS), "countryOrRegion": "US", "date": "2026-01-05", "impressions": 1200,
@@ -248,6 +271,15 @@ class FakeAppleAdsApi:
     bodies_seen: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
     now: datetime | None = None
     """The token endpoint's clock for ``exp``; None: the secret's own ``iat``."""
+    write_failure: tuple[int, str, str] | None = None
+    """(HTTP status, messageCode, message) answered to every write, nothing applied."""
+    answer_after_apply: int | None = None
+    """Apply the write, then answer this HTTP status (the response is lost to the caller)."""
+    refuse_texts: frozenset[str] = frozenset()
+    """Keyword texts a bulk create refuses item by item (a bulk call applied in part)."""
+    writes: list[tuple[str, str, dict[str, Any]]] = field(default_factory=list)
+    """Every write request: (method, path, JSON body)."""
+    next_id: int = 1700000001
 
     def __post_init__(self) -> None:
         if not self.public_keys:
@@ -303,6 +335,8 @@ class FakeAppleAdsApi:
         if request.method == "GET":
             return self._get(account, path, query)
         body = json.loads(request.content or b"{}")
+        if request.method == "PUT" or path[-1] in (KEYWORDS, NEGATIVES):
+            return self._write(account, request.method, path, body)
         self.bodies_seen.append(("/".join(path), body))
         return self._query(account, "/".join(path), body)
 
@@ -363,7 +397,135 @@ class FakeAppleAdsApi:
             if found is None:
                 return _error(404, "NOT_FOUND", f"No {path[0][:-1]} with id {path[1]}")
             return self._ok({"data": found})
+        if len(path) == 3 and path[0] in ("campaigns", "adgroups") and path[2] in (KEYWORDS, NEGATIVES):
+            if self._find(account, path[0], path[1]) is None:
+                return _error(404, "NOT_FOUND", f"No {path[0][:-1]} with id {path[1]}")
+            rows = self._children(account, path[0], path[1], path[2])
+            return self._page(rows, int(query.get("offset", "0")), int(query.get("limit", "20")))
         return _error(404, "NOT_FOUND", "Unknown path")
+
+    # --- writes (P9.08) -------------------------------------------------------------------------------------
+
+    @staticmethod
+    def _find(account: FakeAccount, kind: str, object_id: str) -> dict[str, Any] | None:
+        lists = {"campaigns": account.campaigns, "adgroups": account.adgroups, "keywords": account.keywords}
+        return next((o for o in lists.get(kind, []) if str(o["id"]) == object_id), None)
+
+    @staticmethod
+    def _children(account: FakeAccount, kind: str, object_id: str, child: str) -> list[dict[str, Any]]:
+        if child == KEYWORDS:
+            return [k for k in account.keywords if kind == "adgroups" and str(k["adGroupId"]) == object_id]
+        if kind == "campaigns":
+            return [n for n in account.negatives
+                    if str(n["campaignId"]) == object_id and n.get("adGroupId") is None]  # fmt: skip
+        return [n for n in account.negatives if str(n.get("adGroupId")) == object_id]
+
+    def find(self, kind: str, object_id: str) -> dict[str, Any]:
+        """The object of ``kind`` (``campaigns``, ``adgroups``, ``keywords``) in any fake account."""
+        for account in self.accounts:
+            found = self._find(account, kind, object_id)
+            if found is not None:
+                return found
+        raise KeyError(object_id)
+
+    def _write(self, account: FakeAccount, method: str, path: list[str], body: dict[str, Any]) -> Response:
+        self.writes.append((method, "/".join(path), body))
+        if self.write_failure is not None:
+            status, code, message = self.write_failure
+            return _error(status, code, message)
+        obj = self._find(account, path[0], path[1]) if len(path) >= 2 else None
+        if obj is None:
+            return _error(404, "NOT_FOUND", f"No object at {'/'.join(path)}")
+        if len(path) == 2 and method == "PUT":
+            answer = self._update(account, path[0], obj, body)
+        elif len(path) == 3 and method == "POST":
+            answer = self._create(account, path[0], obj, path[2], body)
+        elif len(path) == 3 and method == "PUT":
+            answer = self._bulk_update(account, path[0], path[1], path[2], body)
+        else:
+            answer = _error(404, "NOT_FOUND", "Unknown path")
+        if answer.status == 200 and self.answer_after_apply is not None:
+            return Response(
+                self.answer_after_apply, b"upstream connect error", {"Content-Type": "text/plain"}
+            )
+        return answer
+
+    def _money_ok(self, account: FakeAccount, value: object) -> bool:
+        return (isinstance(value, Mapping) and value.get("currency") == account.currency
+                and isinstance(value.get("amount"), str) and float(value["amount"]) > 0)  # fmt: skip
+
+    def _update(self, account: FakeAccount, kind: str, obj: dict[str, Any], body: dict[str, Any]) -> Response:
+        if kind == "campaigns":
+            fields = body.get("campaign")
+            if not isinstance(fields, dict) or set(body) - {
+                "campaign",
+                "clearGeoTargetingOnCountryOrRegionChange",
+            }:
+                return _error(400, "INVALID_BODY", "A campaign update is {campaign: {...}}")
+            allowed, statuses = {"status", "dailyBudgetAmount", "countriesOrRegions"}, ("ENABLED", "PAUSED")
+        elif kind == "adgroups":
+            fields, allowed, statuses = body, {"status", "defaultBidAmount"}, ("ENABLED", "PAUSED")
+        else:
+            fields, allowed, statuses = body, {"status", "bidAmount"}, ("ACTIVE", "PAUSED")
+        if not fields or set(fields) - allowed:
+            return _error(400, "INVALID_ATTRIBUTE", f"Invalid fields {sorted(set(fields) - allowed)}")
+        for name, value in fields.items():
+            if name == "status" and value not in statuses:
+                return _error(400, "INVALID_STATUS", f"Invalid status {value}")
+            if name.endswith("Amount") and not self._money_ok(account, value):
+                return _error(
+                    400, "INVALID_AMOUNT", f"{name} must be a positive amount in {account.currency}"
+                )
+            if name == "countriesOrRegions" and (not isinstance(value, list) or not value):
+                return _error(400, "INVALID_COUNTRIES", "A campaign needs a country or region")
+        obj.update(fields)
+        return self._ok({"data": obj})
+
+    def _create(
+        self, account: FakeAccount, kind: str, parent: dict[str, Any], child: str, body: dict[str, Any]
+    ) -> Response:
+        items = body.get("data")
+        if not isinstance(items, list) or not items or (child == KEYWORDS and kind != "adgroups"):
+            return _error(400, "INVALID_BODY", "A bulk create is {data: [...]}")
+        rows = self._children(account, kind, str(parent["id"]), child)
+        created: list[dict[str, Any]] = []
+        errors: list[dict[str, str]] = []
+        for item in items:
+            text, match = item.get("text"), item.get("matchType")
+            exists = any(r["text"].lower() == str(text).lower() and r["matchType"] == match for r in rows)
+            if text in self.refuse_texts or exists or match not in ("EXACT", "BROAD"):
+                errors.append({"messageCode": "INVALID_KEYWORD", "message": f"{text} was not created",
+                               "field": "text"})  # fmt: skip
+                continue
+            if "bidAmount" in item and not self._money_ok(account, item["bidAmount"]):
+                return _error(400, "INVALID_AMOUNT", "bidAmount must be a positive amount")
+            campaign = parent["id"] if kind == "campaigns" else parent["campaignId"]
+            row: dict[str, Any] = {"id": self.next_id, "campaignId": campaign, "adAccountId": int(account.account_id),
+                                   "text": text, "matchType": match, "status": item.get("status", "ACTIVE"),
+                                   "deleted": False}  # fmt: skip
+            if kind == "adgroups":
+                row["adGroupId"] = parent["id"]
+            if "bidAmount" in item:
+                row["bidAmount"] = item["bidAmount"]
+            self.next_id += 1
+            (account.keywords if child == KEYWORDS else account.negatives).append(row)
+            rows.append(row)
+            created.append(row)
+        return self._ok({"data": created, "error": {"errors": errors} if errors else None})
+
+    def _bulk_update(
+        self, account: FakeAccount, kind: str, parent_id: str, child: str, body: dict[str, Any]
+    ) -> Response:
+        items = body.get("data")
+        rows = {str(r["id"]): r for r in self._children(account, kind, parent_id, child)}
+        if not isinstance(items, list) or not items:
+            return _error(400, "INVALID_BODY", "A bulk update is {data: [{id, status}]}")
+        for item in items:
+            if str(item.get("id")) not in rows or item.get("status") not in ("ACTIVE", "PAUSED"):
+                return _error(400, "INVALID_KEYWORD", f"Keyword {item.get('id')} cannot be updated")
+        for item in items:
+            rows[str(item["id"])]["status"] = item["status"]
+        return self._ok({"data": [rows[str(i["id"])] for i in items]})
 
     def _page(self, rows: Sequence[Mapping[str, Any]], offset: int, limit: int) -> Response:
         size = min(limit, self.page_size)

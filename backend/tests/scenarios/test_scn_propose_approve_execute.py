@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""scn_propose_approve_execute (J-05), per platform with its fake API: Google Ads (P9.06), Meta (P9.07).
+"""scn_propose_approve_execute (J-05), per platform with its fake API: Google Ads (P9.06), Meta (P9.07),
+Apple Ads (P9.08).
 
-Apple Ads joins with its write task (P9.08) and P9.11 completes the journey. For each platform with write
+P9.11 completes the journey. For each platform with write
 specs, through the real proposal and approval services:
 
 - every (action type, entity kind) the catalog allows on the platform goes propose → approve → execute →
@@ -15,7 +16,9 @@ specs, through the real proposal and approval services:
 - a lost response is ``unknown``, never sent again and settled by reconciliation.
 
 Meta adds its fixed platform rules: the fifth budget change of an ad set within an hour is refused, and a
-legacy Advantage+ campaign is ``manual_required`` with nothing sent.
+legacy Advantage+ campaign is ``manual_required`` with nothing sent. Apple Ads adds keywords: an added keyword
+or negative keyword is paused by its undo (the catalog has no keyword delete), and a bulk add Apple refuses in
+part is ``partially_applied``.
 """
 
 from collections.abc import Iterator
@@ -28,7 +31,10 @@ from mia.actions.catalog import ACTION_TYPES, entity_kinds
 from mia.actions.platforms import WRITE_SPECS
 from mia.actions.proposals import ActionInput, ProposalError
 from mia.actions.store import ProposalStore
+from mia.connectors.apple_ads.fake import ADGROUP_IOS, ADGROUP_SKY, KEYWORD_WEATHER
+from mia.connectors.apple_ads.fake import CAMPAIGN_IOS as APPLE_CAMPAIGN
 from mia.connectors.meta_ads.fake import ADSET_ANDROID, ADSET_SKY, CAMPAIGN_ANDROID, CAMPAIGN_IOS
+from tests.unit import test_apple_ads_writes as apple
 from tests.unit import test_meta_ads_writes as meta
 from tests.unit.test_google_ads_writes import PROJECT, PROPOSER, SOURCE, Site, campaign, google_ads_site
 
@@ -276,3 +282,125 @@ async def test_a_meta_lost_response_is_unknown_never_resent_and_reconciled(meta_
     [settled] = await site.approvals.reconcile()
     assert (settled.action_id, settled.status) == (planned["action_id"], "reconciled_applied")
     assert len(site.api.updates) == 1
+
+
+# --- Apple Ads (P9.08) --------------------------------------------------------------------------------------
+
+APPLE = apple.SOURCE
+RADAR = [{"text": "radar", "match_type": "EXACT"}]
+EVERY_APPLE_ACTION: list[ActionInput] = [
+    apple.act(f"campaign/{APPLE_CAMPAIGN}", "set_status", status="paused"),
+    apple.act(f"adgroup/{ADGROUP_IOS}", "set_status", status="paused"),
+    apple.act(f"keyword/{KEYWORD_WEATHER}", "set_status", status="paused"),
+    apple.act(f"campaign/{APPLE_CAMPAIGN}", "set_daily_budget", amount="60", currency="USD"),
+    apple.act(f"adgroup/{ADGROUP_IOS}", "set_bid_target", field="bid", value="1.80"),
+    apple.act(f"keyword/{KEYWORD_WEATHER}", "set_bid_target", field="bid", value="2.50"),
+    apple.act(f"campaign/{APPLE_CAMPAIGN}", "targeting_countries", add=["GB"], remove=["TR"]),
+    apple.act(f"adgroup/{ADGROUP_IOS}", "keywords_add", keywords=apple.NEW_KEYWORDS),
+    apple.act(f"campaign/{APPLE_CAMPAIGN}", "negative_keywords_add", keywords=RADAR),
+    apple.act(f"adgroup/{ADGROUP_IOS}", "negative_keywords_add", keywords=RADAR),
+]
+ADDS = ("keywords_add", "negative_keywords_add")
+
+
+@pytest.fixture
+def apple_site(tmp_path: Path) -> Iterator[apple.Site]:
+    with apple.apple_ads_site(tmp_path) as built:
+        yield built
+
+
+def apple_status(site: apple.Site, action_id: str) -> str:
+    record = ProposalStore(site.engine).action(action_id)
+    assert record is not None
+    return record.status
+
+
+def test_the_apple_journey_covers_every_action_type_apple_ads_writes() -> None:
+    allowed = {(a, kind) for a in ACTION_TYPES for kind in entity_kinds(a, APPLE)}
+    covered = {(a.action_type, a.entity.split("/")[0]) for a in EVERY_APPLE_ACTION}
+    assert covered == allowed
+    assert {a for a, _ in allowed} == {a for s, a in WRITE_SPECS if s == APPLE}
+
+
+@pytest.mark.parametrize("action", EVERY_APPLE_ACTION, ids=lambda a: f"{a.action_type}-{a.entity}")
+async def test_each_apple_action_is_applied_read_back_and_undone(
+    apple_site: apple.Site, action: ActionInput
+) -> None:
+    site = apple_site
+    before = await site.fields(action.entity)
+    planned, outcome, detail = await site.run(action)
+    assert outcome == "applied", detail
+    assert apple_status(site, planned["action_id"]) == "applied"
+    assert len(site.api.writes) == 1
+    assert await site.fields(action.entity) != before
+    undo, outcome, detail = await site.run(site.undo(planned))
+    assert outcome == "applied", detail
+    assert apple_status(site, undo["action_id"]) == "applied"
+    after_undo = await site.fields(action.entity)
+    touched = {d["field"] for d in planned["diff"]}
+    if action.action_type in ADDS:  # an added keyword is paused by its undo: no keyword delete in the catalog
+        assert all(
+            (v["status"] if isinstance(v, dict) else v) == "PAUSED" for v in (after_undo[k] for k in touched)
+        )
+    else:
+        assert {k: after_undo.get(k) for k in touched} == {k: before.get(k) for k in touched}
+
+
+async def test_an_apple_change_after_the_proposal_is_stale_and_nothing_is_sent(
+    apple_site: apple.Site,
+) -> None:
+    site = apple_site
+    planned = await site.propose(EVERY_APPLE_ACTION[1])
+    approval = site.approvals.approve(planned["action_id"], session_id="sess", reauthenticated=True)
+    site.obj("adgroups", ADGROUP_IOS)["status"] = "PAUSED"  # paused in Apple Ads meanwhile
+    outcome = await site.approvals.execute(approval)
+    assert outcome.status == "stale"
+    assert site.api.writes == []
+
+
+async def test_apple_guardrail_violations_send_nothing(apple_site: apple.Site) -> None:
+    site = apple_site
+    with pytest.raises(ProposalError, match="25%"):
+        await site.propose(apple.act(f"adgroup/{ADGROUP_IOS}", "set_bid_target", field="bid", value="2.50"))
+    planned = await site.propose(EVERY_APPLE_ACTION[3])
+    approval = site.approvals.approve(planned["action_id"], session_id="sess", reauthenticated=True)
+    site.proposals.guardrails().set_enabled(APPLE, "set_daily_budget", False, actor="test")
+    outcome = await site.approvals.execute(approval)
+    assert outcome.status == "failed"
+    assert site.api.writes == []
+
+
+async def test_an_apple_bulk_add_refused_in_part_is_partially_applied(apple_site: apple.Site) -> None:
+    site = apple_site
+    site.api.refuse_texts = frozenset({"rain alert"})
+    _, outcome, detail = await site.run(EVERY_APPLE_ACTION[7])
+    assert outcome == "partially_applied", detail
+    assert len(site.api.writes) == 1
+
+
+async def test_an_apple_plan_with_a_refused_action_ends_partly_applied(apple_site: apple.Site) -> None:
+    site = apple_site
+    proposal = await site.proposals.propose(
+        PROPOSER, PROJECT, [EVERY_APPLE_ACTION[2], EVERY_APPLE_ACTION[4]], "Pause a keyword, raise the bid."
+    )
+    first, second = (a["action_id"] for a in proposal["actions"])
+    results: dict[str, Any] = {}
+    for action_id in (first, second):
+        approval = site.approvals.approve(action_id, session_id="sess", reauthenticated=True)
+        if action_id == second:
+            site.api.write_failure = (400, "INVALID_ATTRIBUTE", "Invalid bid")
+        results[action_id] = (await site.approvals.execute(approval)).status
+    assert results == {first: "applied", second: "failed"}
+    assert site.obj("keywords", KEYWORD_WEATHER)["status"] == "PAUSED"
+    assert site.obj("adgroups", ADGROUP_IOS)["defaultBidAmount"]["amount"] == "1.50"
+
+
+async def test_an_apple_lost_response_is_unknown_never_resent_and_reconciled(apple_site: apple.Site) -> None:
+    site = apple_site
+    site.api.answer_after_apply = 503
+    planned, outcome, _ = await site.run(EVERY_APPLE_ACTION[0])
+    assert outcome == "unknown"
+    [settled] = await site.approvals.reconcile()
+    assert (settled.action_id, settled.status) == (planned["action_id"], "reconciled_applied")
+    assert len(site.api.writes) == 1
+    assert site.obj("adgroups", ADGROUP_SKY)["status"] == "PAUSED"
