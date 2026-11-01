@@ -1,6 +1,6 @@
 # Pilot app proposal (P11)
 
-> Last updated: 2026-10-31 — P11.01 · Source: blueprint §25 M-06, §28 open question 1 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-11-01 — P11.01 · Source: blueprint §25 M-06, §28 open question 1 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 The P11 pilot proves v1 on BubiApps' own apps ([core questions](core-questions.md)). This page is the agent's proposal; the product owner confirms or changes it in manual task **M06** (`TODO.md`). Until M06 is closed the list is a proposal, and P11.03–P11.05 wait.
 

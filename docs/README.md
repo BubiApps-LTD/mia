@@ -1,6 +1,6 @@
 # Documentation map
 
-> Last updated: 2026-10-31 — P11.01
+> Last updated: 2026-11-01 — P11.01
 
 If you are asking …, read … . Every file traces back to a section of the frozen blueprint ([blueprint map](reference/blueprint-map.md)).
 

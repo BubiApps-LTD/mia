@@ -7,6 +7,7 @@ and has ad spend; at least one ships on iOS and Android; at least one earns ad r
 pilot needs is a connector MIA ships, so P11.03 can connect it.
 """
 
+import re
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
@@ -63,3 +64,24 @@ def test_proposal_stays_open_until_the_owner_confirms_m06() -> None:
     todo = (REPO / "TODO.md").read_text(encoding="utf-8")
     m06 = next(line for line in todo.splitlines() if line.startswith("| M06 |"))
     assert "pilot-apps.md" in m06
+
+
+def _runlog_rows() -> list[list[str]]:
+    sources = [REPO / "RUNLOG.md", *sorted((REPO / "docs" / "run-log").glob("*.md"))]
+    rows = []
+    for path in sources:
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if line.startswith("| 20"):
+                rows.append([cell.strip() for cell in line.strip("|").split("|")])
+    return rows
+
+
+def test_runlog_row_carries_the_commit_time_and_stays_in_order() -> None:
+    rows = _runlog_rows()
+    p11 = next(row for row in rows if row[2] == "P11.01")
+    p10 = next(row for row in rows if row[2] == "FAZ P10")
+    assert re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}Z", p11[0]), p11[0]
+    assert p11[0] >= p10[0], f"P11.01 row {p11[0]} is earlier than the FAZ P10 row {p10[0]}"
+    stamp = re.search(r"^> Last updated: (\d{4}-\d{2}-\d{2})", DOC.read_text(encoding="utf-8"), re.M)
+    assert stamp, "no Last updated stamp"
+    assert stamp.group(1) >= p11[0][:10], f"stamp {stamp.group(1)} predates the P11.01 row {p11[0]}"
