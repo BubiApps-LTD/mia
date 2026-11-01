@@ -1,6 +1,6 @@
 # Panel
 
-> Last updated: 2026-10-31 — P9.05 · Source: blueprint §14.1, §14.2, §14.3 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P9.10 · Source: blueprint §14.1, §14.2, §14.3 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Principles
 
@@ -198,15 +198,17 @@ P9.04; code in `backend/mia/panel_api/actions.py` and `panel/src/actions/`; ever
 | Endpoint | Behaviour |
 |---|---|
 | `GET /api/actions` | `view` `open` (default: an action pending, approved, dispatching, unknown or manual) or `history`, optional `project`, `limit` 1-100: proposals of every project newest first with the project name and each action's status, plus the pending count |
-| `GET /api/actions/proposals/{id}` | The review: per action the before/after diff read from the platform (with the read time), guardrail results, platform warnings, the budget semantics of the platform for a budget change, `reauthentication_required`, `approve_all_eligible`, `undo_available`; then the agent's rationale and evidence, the undo notice and the audit trail |
+| `GET /api/actions/proposals/{id}` | The review: per action the before/after diff read from the platform (with the read time), guardrail results, platform warnings, the budget semantics of the platform for a budget change, `reauthentication_required`, `approve_all_eligible`, `undo_available`, `manual_link` (P9.10: a `manual_required` action's page in the platform UI); then the agent's rationale and evidence, the undo notice and the audit trail |
 | `POST /api/actions/{action_id}/approve` | One approval (`ApprovalService.approve`, bound to the payload digest, the session as actor), then `execute` at once; answers the outcome. A `reauthentication_required` action needs `password` or `totp_code` (TOTP on) in the body; wrong or missing is a 403 and nothing is approved; both count toward the login rate limit. A refusal before the approval was used (another action on the entity has an unknown outcome) leaves it `approved` |
 | `POST /api/actions/proposals/{id}/approve-all` | `action_ids` + `seen: true`: must be exactly the proposal's pending actions that need no re-authentication and passed every guardrail, at most 10 (else 409/422, nothing approved); one approval record per action, then each is executed |
 | `POST /api/actions/{action_id}/reject` · `/execute` | Reject a pending action (optional `reason`); run an `approved` action again |
+| `POST /api/actions/{action_id}/verify-manual` · `/dismiss-manual` | P9.10, a `manual_required` action only (else 409): verify reads the change back from the platform (`applied` when every changed field holds, else it stays `manual_required` and the read-back is audited); dismiss (optional `reason`) closes it as `cancelled`. Nothing is sent to the platform |
 | `POST /api/actions/{action_id}/undo` | An applied action's stored inverse becomes a **new proposal** (proposer `panel`, actor `panel:<session>`) that meets the same checks, guardrails and approval; a still-pending undo is returned again (`replayed`) |
 | `GET /api/actions/settings` | Master switch, per platform the action types (supported in this version, enabled), fixed platform rules and each account's daily increase limit, the numeric limits with default and range, entity budget ceilings, the newest 50 setting changes |
 | `PUT /api/actions/settings/master-switch` · `/enablement` · `/limits` · `/budget-ceiling` · `/account-limit` | Change one guardrail ([guardrails](../writes/guardrails.md)); a bad value is a 422 naming the rule; every change is a `write_setting_events` row with actor `panel:<session>`. Amounts are decimal strings, never floats |
 
 - **Review page (S-08):** each action shows the platform diff table first, then budget rules, warnings, guardrails and the decision buttons; the agent's rationale and evidence come below every action as plain text (never markup), with a note that the agent wrote them. High-risk actions show password and TOTP fields.
+- **Manual step (P9.10):** a `manual_required` action says the platform does not allow the change over its API and nothing was sent, shows "Open in <platform>" (an `https` link, new tab, `noopener noreferrer`) and the buttons "Verify the change" and "Close without applying".
 - **Approve all:** shown when at least two actions qualify; the list must be expanded ("Show the N actions it covers") before the button appears, and it sends exactly that list.
 - Acceptance: `backend/tests/unit/test_panel_actions_api.py` (real app, fake platform: session and CSRF, review content, approve and execute, re-authentication by password and TOTP, stale and partial outcomes, approve-all rules, reject, run again after a refused execution, undo as a new proposal, settings with audit) and `panel/src/actions/actions.test.tsx` (list, review order and plain-text rationale, approve, re-authentication, approve all after expanding, reject, undo, settings, axe).
 

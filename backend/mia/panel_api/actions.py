@@ -15,6 +15,10 @@ needs a session and every change a CSRF token; this is the only place an ad-acco
   showed expanded (``action_ids`` + ``seen``); a separate approval record per action.
 - ``POST /api/actions/{action_id}/reject`` and ``/execute`` (an approved action whose execution was refused
   without using the approval, e.g. while another action on the entity had an unknown outcome).
+- ``POST /api/actions/{action_id}/verify-manual`` and ``/dismiss-manual`` (P9.10): a ``manual_required``
+  action (the platform does not allow the change over its API) is applied by the user in the platform UI
+  through the review's ``manual_link``; verify reads it back (``applied`` when every changed field holds,
+  else the step stays open and the read-back is audited), dismiss closes the step as ``cancelled``.
 - ``POST /api/actions/{action_id}/undo``: the stored inverse of an applied action as a **new proposal**,
   which goes through the same approval flow.
 - ``GET /api/actions/settings`` and ``PUT /api/actions/settings/*``: the write master switch, the enablement
@@ -33,7 +37,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
 from sqlalchemy import Engine
 
 from mia.actions import catalog, state_machine
-from mia.actions.approval import ApprovalError, ApprovalService, Outcome
+from mia.actions.approval import MANUAL, ApprovalError, ApprovalService, Outcome
 from mia.actions.guardrails import (
     APPLIED,
     LIMIT_DEFAULTS,
@@ -116,6 +120,8 @@ class ActionReview(_Body):
     undo_available: bool
     platform_notes: list[str]
     """The platform's budget semantics for a budget change (e.g. Google's average daily budget)."""
+    manual_link: str | None = None
+    """For a ``manual_required`` action: the entity's page in the platform UI (P9.10)."""
 
 
 class ProposalReview(_Body):
@@ -394,6 +400,12 @@ async def get_proposal(proposal_id: str, request: Request) -> ProposalReview:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "unknown proposal")
     snapshot = await anyio.to_thread.run_sync(ProjectStore(_engine(request)).snapshot)
     names = {c.connection_id: c.display_name for c in snapshot.connections}
+    approvals = _approvals(request)
+    links = {
+        a["action_id"]: await approvals.manual_link(a["action_id"])
+        for a in view["actions"]
+        if a["status"] == MANUAL
+    }
     return ProposalReview(
         proposal_id=view["proposal_id"],
         project_id=view["project_id"],
@@ -431,6 +443,7 @@ async def get_proposal(proposal_id: str, request: Request) -> ProposalReview:
                     if a["action_type"] == "set_daily_budget"
                     else []
                 ),
+                manual_link=links.get(a["action_id"]),
             )
             for a in view["actions"]
         ],
@@ -542,6 +555,34 @@ async def execute_action(action_id: str, request: Request) -> ActionOutcome:
     if approval_id is None:  # pragma: no cover - an approved action always has its approval
         raise HTTPException(status.HTTP_409_CONFLICT, "the action has no approval")
     return await _execute(approvals, action_id, approval_id)
+
+
+@router.post("/{action_id}/verify-manual", operation_id="verifyManualAction")
+async def verify_manual(action_id: str, session: Session, request: Request) -> ActionOutcome:
+    """Read back a change the user applied in the platform UI; ``applied`` when every changed field holds."""
+    approvals = _approvals(request)
+    await anyio.to_thread.run_sync(_action, request, action_id)
+    try:
+        outcome = await approvals.verify_manual(action_id, session_id=session.session_id)
+    except ApprovalError as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from None
+    return _outcome(outcome)
+
+
+@router.post("/{action_id}/dismiss-manual", operation_id="dismissManualAction")
+async def dismiss_manual(
+    action_id: str, body: RejectRequest, session: Session, request: Request
+) -> ActionOutcome:
+    """Close a manual step the user will not apply in the platform UI (``cancelled``)."""
+    approvals = _approvals(request)
+    await anyio.to_thread.run_sync(_action, request, action_id)
+    try:
+        outcome = await anyio.to_thread.run_sync(
+            lambda: approvals.dismiss_manual(action_id, session_id=session.session_id, reason=body.reason)
+        )
+    except ApprovalError as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from None
+    return _outcome(outcome)
 
 
 @router.post("/{action_id}/undo", operation_id="undoAction")

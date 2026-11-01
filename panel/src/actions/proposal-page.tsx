@@ -214,6 +214,55 @@ function Decision({ action, onDone }: { action: ActionReview; onDone: () => void
           Run again
         </Button>
       ) : null}
+      {action.status === "manual_required" ? (
+        <div className="space-y-2">
+          <p className="text-sm">
+            {platformLabel(action.source)} does not allow this change through its API. Nothing was
+            sent. Apply the change shown above in {platformLabel(action.source)} yourself, then
+            verify it here: MIA reads it back from the platform.
+          </p>
+          {action.manual_link?.startsWith("https://") ? (
+            <p className="text-sm">
+              <a
+                href={action.manual_link}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-medium underline"
+                aria-label={`Open ${label} in ${platformLabel(action.source)}`}
+              >
+                Open in {platformLabel(action.source)}
+              </a>
+            </p>
+          ) : null}
+          <div className="flex flex-wrap gap-2">
+            <Button
+              disabled={busy}
+              aria-label={`Verify ${label}`}
+              onClick={() =>
+                void run(
+                  client.POST("/api/actions/{action_id}/verify-manual", path),
+                  "The change could not be verified.",
+                )
+              }
+            >
+              Verify the change
+            </Button>
+            <Button
+              variant="outline"
+              disabled={busy}
+              aria-label={`Close ${label} without applying`}
+              onClick={() =>
+                void run(
+                  client.POST("/api/actions/{action_id}/dismiss-manual", { ...path, body: {} }),
+                  "The manual step could not be closed.",
+                )
+              }
+            >
+              Close without applying
+            </Button>
+          </div>
+        </div>
+      ) : null}
       {action.undo_available ? (
         <Button
           variant="outline"

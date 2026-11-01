@@ -229,9 +229,20 @@ class FakeActions {
         outcomes: ids.map((id) => ({ action_id: id, status: "applied", detail: null })),
       });
     }
-    const act = /^\/api\/actions\/([^/]+)\/(approve|reject|execute|undo)$/.exec(path);
+    const act =
+      /^\/api\/actions\/([^/]+)\/(approve|reject|execute|undo|verify-manual|dismiss-manual)$/.exec(
+        path,
+      );
     if (act !== null) {
       const [, id, verb] = act as unknown as [string, string, string];
+      if (verb === "verify-manual") {
+        this.setStatus(id, "applied", true);
+        return json({ action_id: id, status: "applied", detail: "applied manually" });
+      }
+      if (verb === "dismiss-manual") {
+        this.setStatus(id, "cancelled");
+        return json({ action_id: id, status: "cancelled", detail: null });
+      }
       if (verb === "approve") {
         const risky = id === "act_raise";
         const given = body as { password?: string | null };
@@ -407,6 +418,33 @@ describe("Actions page", () => {
     expect(server.requests).toEqual([
       { method: "POST", path: "/api/actions/act_pause/undo", body: null },
     ]);
+  });
+
+  it("shows a manual step with its platform link, verifies it and closes another", async () => {
+    const server = new FakeActions();
+    const link =
+      "https://adsmanager.facebook.com/adsmanager/manage/campaigns?act=42&selected_campaign_ids=c1";
+    server.setStatus("act_pause", "manual_required");
+    server.setStatus("act_cut", "manual_required");
+    const first = server.proposals.prop_1 as ProposalReview;
+    first.actions = first.actions.map((a) =>
+      a.action_id === "act_pause" ? { ...a, manual_link: link } : a,
+    );
+    renderPanel(server, "/actions/prop_1");
+    const open = await screen.findByRole("link", { name: "Open action 1 in Meta" });
+    expect(open).toHaveAttribute("href", link);
+    expect(open).toHaveAttribute("rel", "noopener noreferrer");
+    expect(screen.queryByRole("link", { name: "Open action 2 in Meta" })).toBeNull();
+    expect(screen.getAllByText(/does not allow this change through its API/)).toHaveLength(2);
+    fireEvent.click(screen.getByRole("button", { name: "Verify action 1" }));
+    expect(await screen.findByText("Applied: applied manually")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Close action 2 without applying" }));
+    await expect.poll(() => server.requests.length).toBe(2);
+    expect(server.requests).toEqual([
+      { method: "POST", path: "/api/actions/act_pause/verify-manual", body: null },
+      { method: "POST", path: "/api/actions/act_cut/dismiss-manual", body: {} },
+    ]);
+    await expectAccessible();
   });
 
   it("changes the master switch, an action type, a limit and a budget ceiling", async () => {

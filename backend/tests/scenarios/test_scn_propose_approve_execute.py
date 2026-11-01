@@ -16,10 +16,12 @@ specs, through the real proposal and approval services:
 - a lost response is ``unknown``, never sent again and settled by reconciliation.
 
 Meta adds its fixed platform rules: the fifth budget change of an ad set within an hour is refused, and a
-legacy Advantage+ campaign is ``manual_required`` with nothing sent. Apple Ads adds keywords: an added keyword
-or negative keyword is paused by its undo (the catalog has no keyword delete), and a bulk add Apple refuses in
-part is ``partially_applied``. TikTok adds its CBO rule (the budget on the campaign under CBO, else on the ad
-group; the other level is refused with nothing sent), every bid field and ``roas_bid`` within 0.01-10.
+legacy Advantage+ campaign is ``manual_required`` with nothing sent, and once the user applied it in Ads
+Manager through the direct link the read-back verifies it as ``applied`` (P9.10). Apple Ads adds keywords: an
+added keyword or negative keyword is paused by its undo (the catalog has no keyword delete), and a bulk add
+Apple refuses in part is ``partially_applied``. TikTok adds its CBO rule (the budget on the campaign under
+CBO, else on the ad group; the other level is refused with nothing sent), every bid field and ``roas_bid``
+within 0.01-10.
 """
 
 from collections.abc import Iterator
@@ -251,6 +253,19 @@ async def test_a_legacy_advantage_plus_campaign_is_manual_required_with_nothing_
     assert outcome == "manual_required"
     assert meta_status(site, planned["action_id"]) == "manual_required"
     assert site.api.updates == []
+    # P9.10: the user applies it in Ads Manager through the direct link; MIA verifies by reading back.
+    action_id = planned["action_id"]
+    link = await site.approvals.manual_link(action_id)
+    assert link is not None
+    assert link.startswith("https://adsmanager.facebook.com/adsmanager/manage/campaigns?act=")
+    assert f"selected_campaign_ids={CAMPAIGN_IOS}" in link
+    not_yet = await site.approvals.verify_manual(action_id, session_id="sess")
+    assert not_yet.status == "manual_required"
+    site.obj(CAMPAIGN_IOS)["status"] = "PAUSED"  # changed by the user in Ads Manager
+    verified = await site.approvals.verify_manual(action_id, session_id="sess")
+    assert verified.status == "applied", verified.detail
+    assert meta_status(site, action_id) == "applied"
+    assert site.api.updates == []  # MIA never sent the change
 
 
 async def test_a_meta_read_back_with_only_some_fields_is_partially_applied(meta_site: meta.Site) -> None:

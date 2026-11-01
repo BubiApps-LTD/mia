@@ -25,7 +25,7 @@ const STATUS_LABELS: Record<string, string> = {
   stale: "Stale: changed on the platform, not sent",
   expired: "Expired",
   rejected: "Rejected",
-  cancelled: "Cancelled by the agent",
+  cancelled: "Cancelled",
   manual_required: "Apply manually in the platform",
 };
 

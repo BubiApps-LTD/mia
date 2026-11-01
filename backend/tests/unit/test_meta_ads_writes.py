@@ -155,8 +155,12 @@ def meta_ads_site(tmp_path: Path) -> Iterator[Site]:
             hook()
 
     proposals = ProposalService(lambda: engine, live_read, lambda s, c: None, clock=clock)
+
+    async def ui_link(connection_id: str, source: str, entity: str, campaign_id: str) -> str | None:
+        return MetaAdsConnector(docs_credential(), transport=api).ui_link(entity, campaign_id)
+
     approvals = ApprovalService(
-        lambda: engine, live_read, lambda s, c: None, dispatch, lambda: KEY, clock=clock
+        lambda: engine, live_read, lambda s, c: None, dispatch, lambda: KEY, clock=clock, ui_link=ui_link
     )
     rules = proposals.guardrails()
     rules.set_master_switch(True, actor="test")

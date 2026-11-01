@@ -39,6 +39,7 @@ from typing import Any, Final
 import pyarrow as pa
 
 from mia.actions.dispatch import DispatchRejectedError, DispatchRequest
+from mia.actions.links import platform_link
 from mia.connectors.base import (
     AuthError,
     BadResponse,
@@ -222,6 +223,10 @@ class GoogleAdsConnector:
         chosen = self._chosen(credential)
         value = str(chosen.get("login_customer_id") or "").strip() if chosen is not None else ""
         return customer_digits(value, "manager account ID") if value else None
+
+    def ui_link(self, entity: str, campaign_id: str) -> str | None:
+        """The entity's page in the platform UI for a ``manual_required`` action (P9.10)."""
+        return platform_link(SOURCE, self.customer_id(), entity, campaign_id)
 
     def client(self) -> HttpClient:
         """The connection's client: paced by the declared rate limit on the network (T-03)."""

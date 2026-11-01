@@ -24,12 +24,20 @@ the installation's approval key (kept in the vault). :meth:`ApprovalService.exec
 process and ``unknown`` actions with a live read (``reconciled_*``) and fails an approved action whose
 approval was consumed but which never got a dispatch intent (nothing was sent). Every status change is a
 row of the append-only ``action_events``; approvals and dispatch intents cannot be deleted or rewritten.
+
+**Manual application fallback (P9.10):** an action the platform does not allow over its API is
+``manual_required``; nothing was sent and its lock is released. :meth:`ApprovalService.manual_link` gives
+the direct link into the platform UI, the user applies the change there, and
+:meth:`ApprovalService.verify_manual` reads the live state back: every changed field as expected is
+``applied`` (actor the panel session), otherwise the step stays open and the read-back is audited.
+:meth:`ApprovalService.dismiss_manual` closes the step as ``cancelled``; an open step expires after 24 hours.
+MIA never sends anything for a manual step.
 """
 
 import hashlib
 import hmac
 import secrets
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import partial
@@ -58,6 +66,9 @@ MAX_DETAIL: Final = 500
 
 ApprovalKey = Callable[[], bytes]
 """The installation's approval HMAC key (32 bytes); the app keeps it as a vault record."""
+ManualLink = Callable[[str, str, str, str], Awaitable[str | None]]
+"""(connection_id, source, entity, campaign_id) → the entity's page in the platform UI (P9.10)."""
+MANUAL: Final = "manual_required"
 
 
 class ApprovalError(ValueError):
@@ -122,8 +133,10 @@ class ApprovalService:
         *,
         specs: WriteSpecs = WRITE_SPECS,
         clock: Callable[[], datetime] | None = None,
+        ui_link: ManualLink | None = None,
     ) -> None:
         self._state = state
+        self._ui_link = ui_link
         self._live_read = live_read
         self._assignment = assignment
         self._dispatcher = dispatcher
@@ -550,6 +563,99 @@ class ApprovalService:
                 f"read-back at {when}: applied {', '.join(matching)}; not applied {', '.join(differing)}",
             )
         return f"{prefix}failed", f"read-back at {when}: not applied ({', '.join(differing)})"
+
+    # --- manual application fallback (P9.10) ---------------------------------------------------------------
+
+    def _manual(self, action_id: str) -> ActionRecord:
+        store = self._store()
+        store.expire_due(self._clock())
+        action = store.action(action_id)
+        if action is None:
+            raise ApprovalError("unknown action")
+        if action.status != MANUAL:
+            raise ApprovalError(
+                f"the action is {action.status}; only a manual step can be verified or closed"
+            )
+        return action
+
+    async def manual_link(self, action_id: str) -> str | None:
+        """The direct link that opens a ``manual_required`` action's entity in the platform UI, if known."""
+        action = await anyio.to_thread.run_sync(self._store().action, action_id)
+        if action is None or action.status != MANUAL or self._ui_link is None:
+            return None
+        try:
+            return await self._ui_link(action.connection_id, action.source, action.entity, action.campaign_id)
+        except Exception:  # no credential any more or a malformed account: the page shows no link
+            return None
+
+    async def verify_manual(self, action_id: str, *, session_id: str) -> Outcome:
+        """Read back a change the user applied in the platform UI; ``applied`` when every field holds.
+
+        Nothing is sent. A read-back that does not match yet (or fails) keeps the step open and is audited."""
+        if not isinstance(session_id, str) or not session_id:
+            raise ApprovalError("a verification needs the panel session")
+        action = await anyio.to_thread.run_sync(self._manual, action_id)
+        actor = f"panel:{session_id}"
+        try:
+            live = await self._live_read(action.connection_id, action.source, action.entity)
+        except EntityNotFoundError:
+            note = "not verified: the entity is no longer in the account"
+        except Exception as exc:
+            note = f"not verified: the live read failed ({type(exc).__name__})"
+        else:
+            moved = (
+                action.entity_kind != "campaign"
+                and str(live.fields.get("campaign_id") or "") != action.campaign_id
+            )
+            matching, differing = compare(action.after, live.fields)
+            when = iso(live.read_at)
+            if moved:
+                note = "not verified: the entity moved to another campaign"
+            elif not differing:
+                return await anyio.to_thread.run_sync(
+                    partial(
+                        self._close_manual,
+                        action_id,
+                        "applied",
+                        actor,
+                        f"applied manually in the platform UI; read-back at {when} matches "
+                        "every changed field",
+                    )
+                )
+            elif matching:
+                note = (
+                    f"not verified: read-back at {when} shows {', '.join(matching)} applied, "
+                    f"{', '.join(differing)} not yet"
+                )
+            else:
+                note = f"not verified: read-back at {when} shows no change yet ({', '.join(differing)})"
+        return await anyio.to_thread.run_sync(partial(self._note_manual, action_id, actor, note))
+
+    def dismiss_manual(self, action_id: str, *, session_id: str, reason: str | None = None) -> Outcome:
+        """Close a manual step the user will not apply (``cancelled``); nothing was or will be sent."""
+        if not isinstance(session_id, str) or not session_id:
+            raise ApprovalError("closing a manual step needs the panel session")
+        self._manual(action_id)
+        detail = _short(reason.strip()) if reason and reason.strip() else "not applied; closed in the panel"
+        return self._close_manual(action_id, "cancelled", f"panel:{session_id}", detail)
+
+    def _close_manual(self, action_id: str, new: str, actor: str, detail: str) -> Outcome:
+        store = self._store()
+        with self._engine().begin() as conn:
+            current = store.action(action_id, conn)
+            if current is None or current.status != MANUAL:
+                return Outcome(action_id, current.status if current else "unknown", "moved meanwhile")
+            store.move(conn, action_id, new, actor=actor, now=self._clock(), detail=_short(detail))
+        return Outcome(action_id, new, detail)
+
+    def _note_manual(self, action_id: str, actor: str, detail: str) -> Outcome:
+        store = self._store()
+        with self._engine().begin() as conn:
+            current = store.action(action_id, conn)
+            if current is None or current.status != MANUAL:
+                return Outcome(action_id, current.status if current else "unknown", "moved meanwhile")
+            store.note(conn, action_id, actor=actor, now=self._clock(), detail=_short(detail))
+        return Outcome(action_id, MANUAL, detail)
 
     # --- reconciliation -----------------------------------------------------------------------------------
 

@@ -35,6 +35,7 @@ from typing import Any, Final
 import pyarrow as pa
 
 from mia.actions.dispatch import DispatchRejectedError, DispatchRequest
+from mia.actions.links import platform_link
 from mia.connectors.apple_ads import writes
 from mia.connectors.apple_ads.entities import (
     AUDIT_PATH,
@@ -201,6 +202,10 @@ class AppleAdsConnector:
         if not value.strip():
             raise AuthError("the credential needs the Apple Ads ad account ID")
         return account_digits(value)
+
+    def ui_link(self, entity: str, campaign_id: str) -> str | None:
+        """The entity's page in the platform UI for a ``manual_required`` action (P9.10)."""
+        return platform_link(SOURCE, self.account_id(), entity, campaign_id)
 
     def client(self) -> HttpClient:
         """The connection's client: paced by the declared rate limit on the network (T-03)."""

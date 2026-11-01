@@ -234,8 +234,22 @@ def create_app(
                 vault.put(APPROVAL_KEY_RECORD, secrets.token_hex(APPROVAL_KEY_BYTES))
             return bytes.fromhex(vault.get(APPROVAL_KEY_RECORD).reveal())
 
+    # P9.10: a manual_required action links to its entity in the platform UI; the account ID comes from
+    # the connection's read credential (never shown itself, U-08).
+    async def ui_link(connection_id: str, source: str, entity: str, campaign_id: str) -> str | None:
+        values = await anyio.to_thread.run_sync(credential, connection_id)
+        connector = type(connector_by_id(source))(values)  # type: ignore[call-arg]
+        link = getattr(connector, "ui_link", None)
+        found = None if link is None else link(entity, campaign_id)
+        return found if isinstance(found, str) else None
+
     approvals = ApprovalService(
-        lambda: app_state.get("engine"), live_read, reader.campaign_assignment, dispatch, approval_key
+        lambda: app_state.get("engine"),
+        live_read,
+        reader.campaign_assignment,
+        dispatch,
+        approval_key,
+        ui_link=ui_link,
     )
 
     async def reconcile_loop(stop: asyncio.Event) -> None:

@@ -44,6 +44,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import pyarrow as pa
 
 from mia.actions.dispatch import DispatchRejectedError, DispatchRequest
+from mia.actions.links import platform_link
 from mia.connectors.base import (
     AuthError,
     BadResponse,
@@ -272,6 +273,10 @@ class TikTokAdsConnector:
         if not value.strip():
             raise AuthError("the credential needs the TikTok advertiser ID")
         return advertiser_digits(value)
+
+    def ui_link(self, entity: str, campaign_id: str) -> str | None:
+        """The entity's page in the platform UI for a ``manual_required`` action (P9.10)."""
+        return platform_link(SOURCE, self.advertiser_id(), entity, campaign_id)
 
     def client(self) -> HttpClient:
         """The connection's client: paced by the declared rate limit on the network (T-03)."""

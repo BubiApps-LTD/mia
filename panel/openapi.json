@@ -323,6 +323,17 @@
             "title": "Live Read At",
             "type": "string"
           },
+          "manual_link": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Manual Link"
+          },
           "params": {
             "additionalProperties": true,
             "title": "Params",
@@ -5411,6 +5422,60 @@
         ]
       }
     },
+    "/api/actions/{action_id}/dismiss-manual": {
+      "post": {
+        "description": "Close a manual step the user will not apply in the platform UI (``cancelled``).",
+        "operationId": "dismissManualAction",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "action_id",
+            "required": true,
+            "schema": {
+              "title": "Action Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RejectRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionOutcome"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Dismiss Manual",
+        "tags": [
+          "panel",
+          "actions"
+        ]
+      }
+    },
     "/api/actions/{action_id}/execute": {
       "post": {
         "description": "Execute an approved action whose earlier execution was refused before its approval was used.",
@@ -5547,6 +5612,50 @@
           }
         },
         "summary": "Undo Action",
+        "tags": [
+          "panel",
+          "actions"
+        ]
+      }
+    },
+    "/api/actions/{action_id}/verify-manual": {
+      "post": {
+        "description": "Read back a change the user applied in the platform UI; ``applied`` when every changed field holds.",
+        "operationId": "verifyManualAction",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "action_id",
+            "required": true,
+            "schema": {
+              "title": "Action Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionOutcome"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Verify Manual",
         "tags": [
           "panel",
           "actions"

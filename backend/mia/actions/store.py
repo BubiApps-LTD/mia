@@ -12,15 +12,19 @@ import hashlib
 import json
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
-from typing import Any
+from typing import Any, Final
 
 from sqlalchemy import Connection as SAConnection
 from sqlalchemy import Engine, and_, func, insert, select, update
 
 from mia.actions import state_machine
 from mia.state.schema import action_events, action_proposals, proposal_actions
+
+MANUAL_LIFETIME: Final = timedelta(hours=24)
+"""A ``manual_required`` step expires this long after it opened (P9.10); it stops reserving the limits."""
+MANUAL: Final = "manual_required"
 
 
 def iso(moment: datetime) -> str:
@@ -304,10 +308,39 @@ class ProposalStore:
         self._event(conn, action_id, at, current, new, actor, detail)
         return str(current)
 
+    def note(self, conn: SAConnection, action_id: str, *, actor: str, now: datetime, detail: str) -> None:
+        """Append an audit event that does not change the status (e.g. a manual step not verified yet)."""
+        current = conn.execute(
+            select(proposal_actions.c.status).where(proposal_actions.c.action_id == action_id)
+        ).scalar_one()
+        self._event(conn, action_id, iso(now), current, current, actor, detail)
+
     def expire_due(self, now: datetime) -> list[str]:
-        """Expire every ``pending_approval`` action whose proposal lifetime is over; returns their IDs."""
+        """Expire every ``pending_approval`` action whose proposal lifetime is over and every
+        ``manual_required`` step open for :data:`MANUAL_LIFETIME`; returns their IDs."""
         at = iso(now)
         with self._engine.begin() as conn:
+            manual = (
+                conn.execute(
+                    select(proposal_actions.c.action_id)
+                    .where(
+                        proposal_actions.c.status == MANUAL,
+                        proposal_actions.c.updated_at <= iso(now - MANUAL_LIFETIME),
+                    )
+                    .order_by(proposal_actions.c.action_id)
+                )
+                .scalars()
+                .all()
+            )
+            for action_id in manual:
+                self._transition(
+                    conn,
+                    action_id,
+                    "expired",
+                    actor="system",
+                    at=at,
+                    detail="the manual step was not verified within 24 hours",
+                )
             due = (
                 conn.execute(
                     select(proposal_actions.c.action_id)
@@ -325,7 +358,7 @@ class ProposalStore:
                 self._transition(
                     conn, action_id, "expired", actor="system", at=at, detail="proposal lifetime ended"
                 )
-        return list(due)
+        return [*manual, *due]
 
     # --- read -------------------------------------------------------------------------------------------
 

@@ -205,6 +205,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/actions/{action_id}/dismiss-manual": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Dismiss Manual
+         * @description Close a manual step the user will not apply in the platform UI (``cancelled``).
+         */
+        post: operations["dismissManualAction"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/actions/{action_id}/execute": {
         parameters: {
             query?: never;
@@ -259,6 +279,26 @@ export interface paths {
          * @description Propose the stored inverse of an applied action as a new proposal (the same approval flow).
          */
         post: operations["undoAction"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/actions/{action_id}/verify-manual": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Verify Manual
+         * @description Read back a change the user applied in the platform UI; ``applied`` when every changed field holds.
+         */
+        post: operations["verifyManualAction"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1504,6 +1544,8 @@ export interface components {
             };
             /** Live Read At */
             live_read_at: string;
+            /** Manual Link */
+            manual_link?: string | null;
             /** Params */
             params: {
                 [key: string]: unknown;
@@ -3249,6 +3291,41 @@ export interface operations {
             };
         };
     };
+    dismissManualAction: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                action_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RejectRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActionOutcome"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     executeApprovedAction: {
         parameters: {
             query?: never;
@@ -3333,6 +3410,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UndoResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    verifyManualAction: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                action_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActionOutcome"];
                 };
             };
             /** @description Validation Error */
