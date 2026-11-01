@@ -16,7 +16,7 @@ NOT_STARTED · IN_PROGRESS (at least one task done) · BLOCKED (only manual task
 | P2 | IN_PROGRESS | Panel shell and setup wizard | P2.17 (review follow-ups P2.17, P2.18) |
 | P3 | DONE | MCP core | — (MV-03 open; P3 phase review r0 result pending) |
 | P4 | BLOCKED | Connector wave 1 | P4.01 (⏸M04; P4.14, P4.15 ⏸M04) |
-| P5 | NOT_STARTED | Connector wave 2 | P5.01 |
+| P5 | BLOCKED | Connector wave 2 | P5.07 (⏸M04; P5 phase review r0 result pending) |
 | P6 | NOT_STARTED | Connector wave 3 | P6.01 |
 | P7 | NOT_STARTED | Link layer and automatic assignment | P7.01 |
 | P8 | NOT_STARTED | GitHub integration | P8.01 |
