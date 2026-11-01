@@ -110,6 +110,13 @@ apis:
     checked: 2026-10-31
     shutdown: null
     source: https://dev.appsflyer.com/hc/reference/get_app-id-installs-report-v5
+  - connector: adjust
+    api: Adjust Report Service API (parquet_report, report)
+    version: reports-service
+    owner: maintainer
+    checked: 2026-10-31
+    shutdown: null
+    source: https://dev.adjust.com/en/api/rs-api/parquet
   - connector: tiktok_ads
     api: TikTok API for Business (Marketing API)
     version: v1.3

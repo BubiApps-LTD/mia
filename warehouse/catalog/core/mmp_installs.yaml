@@ -3,25 +3,30 @@ table: core.mmp_installs
 description: >-
   Installs as the MMP's raw data reports them, one row per install with the attributed touch, campaign and
   device IDs. AppsFlyer (C-14) since P6.05: the Raw Data Pull API installs_report and organic_installs_report.
-grain: one row per install line of an MMP raw installs report
-keys: [mmp, app_id, report, source_date, appsflyer_id, installed_at, conversion_type]
-sources: [appsflyer/installs, appsflyer/organic_installs]
+  Adjust (C-15) since P6.06: the install, reinstall, reattribution and reattribution_reinstall lines of the
+  cloud storage upload CSV files in the user's bucket (report cloud_storage_upload).
+grain: one row per install line of an MMP raw installs report or install activity of an MMP raw upload
+keys: [mmp, app_id, report, source_date, appsflyer_id, adid, installed_at, conversion_type]
+sources: [appsflyer/installs, appsflyer/organic_installs, adjust/raw_activities]
 restatement_window: >-
   A raw day is read on the day after and once more the day after that; the newest pull of an app day replaces
   it in full. AppsFlyer serves installs for 60 of the last 90 days: a missing day is in meta.gaps.
+  Adjust uploads every hour; each file is read once (a re-written file again, only its newest copy counts).
 join_recipes:
+  - "core.mmp_installs.adid = core.mmp_events.adid AND core.mmp_installs.app_id = core.mmp_events.app_id"
   - "core.mmp_installs.project_id = core.projects.project_id"
   - "core.mmp_installs.appsflyer_id = core.mmp_events.appsflyer_id AND core.mmp_installs.app_id = core.mmp_events.app_id"
   - "core.mmp_installs.app_id = core.mmp_aggregate_daily.app_id AND core.mmp_installs.source_date = core.mmp_aggregate_daily.source_date AND core.mmp_installs.media_source = core.mmp_aggregate_daily.media_source"
 pitfalls:
+  - "Adjust rows (mmp adjust) exist only when the user points Adjust's cloud storage upload at their bucket; their columns are what the CSV definition carries (missing placeholders are NULL). They have adid instead of appsflyer_id and no campaign_id, adset_id or ad_id."
   - "Only apps whose AppsFlyer package includes raw data have rows; meta.capabilities (basis plan_detection) tells whether the table can answer."
   - "The attribution is AppsFlyer's claim; ad networks claim the same installs in their own tables (no arbitration, V-07)."
   - "conversion_type separates installs, reinstalls and re-attributions; is_primary_attribution is false while another touch's re-engagement window is open."
   - "Meta-attributed rows (media_source Facebook Ads) have no campaign columns: Meta's AMM terms restrict them (meta_amm_fields, hidden)."
   - "appsflyer_id and customer_user_id are pseudonymous IDs; the device IDs are hashed for agents."
 columns:
-  - {name: mmp, description: "The MMP connector: appsflyer."}
-  - {name: app_id, source_field: app_id, description: "The AppsFlyer app ID."}
+  - {name: mmp, description: "The MMP connector: appsflyer or adjust."}
+  - {name: app_id, source_field: app_id, description: "The AppsFlyer app ID or the Adjust app token."}
   - {name: report, description: "The AppsFlyer report: installs_report or organic_installs_report."}
   - {name: source_date, description: "The UTC day of the install (Event Time)."}
   - {name: source_tz, description: "The IANA time zone of source_date: UTC."}
@@ -51,12 +56,13 @@ columns:
   - {name: country, source_field: Country Code, description: "The ISO 3166 country code AppsFlyer derived from the device."}
   - {name: platform, source_field: Platform, description: "The app platform, lower case: ios or android."}
   - {name: app_version, source_field: App Version, description: "The app version the SDK reported."}
+  - {name: adid, source_field: "{adid}", description: "Adjust's own device ID; NULL for AppsFlyer rows.", pii_class: pseudonymous_id}
   - {name: appsflyer_id, source_field: AppsFlyer ID, description: "AppsFlyer's own device install ID.", pii_class: pseudonymous_id}
   - {name: customer_user_id, source_field: Customer User ID, description: "The app's own user ID set in the AppsFlyer SDK; NULL when the app sets none.", pii_class: pseudonymous_id}
   - {name: advertising_id, source_field: Advertising ID, description: "The Android advertising ID (GAID) the SDK sent.", pii_class: ad_id}
   - {name: idfa, source_field: IDFA, description: "The iOS IDFA the SDK sent (only with tracking consent).", pii_class: ad_id}
   - {name: idfv, source_field: IDFV, description: "The iOS identifier for vendor.", pii_class: ad_id}
   - {name: android_id, source_field: Android ID, description: "The Android ID, when the app collects it.", pii_class: ad_id}
-  - {name: project_id, description: "The app's project from its appsflyer mmp_app binding; NULL when unbound or bound to several projects."}
+  - {name: project_id, description: "The app's project from its mmp_app binding under the same source; NULL when unbound or bound to several projects."}
   - {name: pulled_at, description: "When MIA pulled the row (UTC)."}
   - {name: pull_id, description: "The pull the row comes from."}

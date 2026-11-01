@@ -165,7 +165,8 @@ def test_routes_need_a_session_and_csrf(data_dir: Path) -> None:
         # the shipped card sources in wizard order: RevenueCat since P4.03, App Store Connect since P4.05,
         # Google Play since P4.07, Google Ads since P4.08, Meta Ads since P4.10, Apple Ads since P4.12,
         # GA4 since P5.01, the BigQuery bridge since P5.03, AdMob since P5.04, AppLovin MAX since P5.05,
-        # AppsFlyer since P6.05 (one category sorts by name; ECB FX needs no credential, so it has no card)
+        # AppsFlyer since P6.05, Adjust since P6.06 (one category sorts by name; ECB FX needs no credential,
+        # so it has no card)
         assert [card["source"] for card in c.get("/api/sources").json()] == [
             "adapty",
             "revenuecat",
@@ -180,6 +181,7 @@ def test_routes_need_a_session_and_csrf(data_dir: Path) -> None:
             "ga4",
             "admob",
             "applovin_max",
+            "adjust",
             "appsflyer",
         ]
         assert c.post("/api/connections/c/test").status_code == 403

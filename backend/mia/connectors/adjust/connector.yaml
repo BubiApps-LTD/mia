@@ -1,0 +1,152 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# C-15 Adjust (docs/connectors/adjust.md): the Report Service (parquet_report) of the app tokens the
+# connection names, with an API token, and the raw CSV files Adjust's cloud storage upload writes to the
+# user's own S3/GCS bucket. Report Service access is detected per app with one test call (plan_access,
+# ADR-0030); an app Adjust refuses (403) is skipped, never failed.
+id: adjust
+display_name: Adjust
+category: mmp
+connection_level: project
+api_version: reports-service
+auth:
+  type: api_key
+  credential_schema:
+    type: object
+    required: [api_token, app_tokens]
+    properties:
+      api_token:
+        type: string
+        title: API token
+        description: >-
+          The Adjust API token of a user who can see this project's apps (Account settings → My profile →
+          API token). Resetting it in Adjust invalidates the old one. MIA only reads reports with it.
+        pattern: "^[A-Za-z0-9._-]{16,4096}$"
+        format: password
+      app_tokens:
+        type: string
+        title: App tokens
+        description: >-
+          The Adjust app tokens of this project's apps, separated by commas (AppView → app settings, e.g.
+          abc123def456).
+        pattern: "^[A-Za-z0-9]{6,32}([ ,]+[A-Za-z0-9]{6,32})*$"
+      export_provider:
+        type: string
+        title: Upload bucket provider (optional)
+        description: >-
+          Only for raw installs and events: where Adjust's cloud storage upload writes its CSV files, s3
+          (Amazon S3) or gcs (Google Cloud Storage). Leave empty to read the Report Service only.
+        enum: [s3, gcs]
+      export_bucket:
+        type: string
+        title: Upload bucket
+        description: The bucket Adjust uploads the raw data CSV files to.
+      export_prefix:
+        type: string
+        title: Folder inside the bucket (optional)
+        description: The folder of the uploads inside the bucket, if any.
+      export_region:
+        type: string
+        title: S3 region
+        description: The AWS region of an S3 bucket, e.g. us-east-1. Not used for GCS.
+      export_access_id:
+        type: string
+        title: Read-only access key id (S3) or HMAC access id (GCS)
+        description: A key that can only list and read the upload bucket.
+      export_secret:
+        type: string
+        title: Read-only secret
+        description: The secret of that key.
+        format: password
+  guides:
+    - https://dev.adjust.com/en/api/rs-api/parquet
+    - https://help.adjust.com/en/article/cloud-storage-uploads
+  notice: >-
+    Adjust has no raw data pull API: per-device installs and events reach MIA only if you point Adjust's
+    cloud storage upload at your own bucket. MIA tests Report Service access per app and reads only the apps
+    your plan allows; the others are listed as unavailable.
+  steps:
+    - text: In Adjust open Account settings → My profile and copy the API token.
+      url: https://dev.adjust.com/en/api/rs-api/
+    - text: Enter the token and the app tokens of this project's apps.
+    - text: >-
+        Optional, for raw installs and events: in Adjust set up the cloud storage upload into your own S3 or
+        GCS bucket. Its CSV definition must include {activity_kind} and {created_at}; add {adid},
+        {network_name}, {campaign_name}, {event_name}, {revenue_float} and {currency} for useful rows. Then
+        enter a key that can only list and read that bucket.
+      url: https://help.adjust.com/en/article/cloud-storage-uploads
+egress_domains:
+  - automate.adjust.com
+  # the user's own upload bucket (read only): S3, GCS (S3-compatible XML API)
+  - "*.amazonaws.com"
+  - storage.googleapis.com
+rate_limit:
+  # Adjust allows 50 requests a second per source IP with a burst of 100; MIA stays well below it.
+  requests_per_second: 5
+  requests_per_hour: 18000
+  retry_after_headers: [Retry-After]
+  max_inline_wait_seconds: 60
+streams:
+  - name: report_daily
+    cursor: date_window
+    max_window_days: 31
+    backfill_depth_days: 730
+    restatement_days: 14
+    replacement:
+      mode: replace_scope
+      scope: [account, source_date]
+    schedule:
+      every: 6h
+      publication_lag_days: 0
+    retention_window_days: null
+    caveats: >-
+      Report Service parquet_report per UTC day, app, network, campaign and country: installs, clicks,
+      impressions, sessions, cost and all revenue in USD as Adjust attributes them, asked with
+      attribution_source dynamic, attribution_types click, impression and engaged_ad, and cohort_maturity
+      immature (each row keeps them). The last 14 days are read again on every pull. Adjust publishes no
+      history depth: history_start records the earliest day that answers and no older day is asked.
+  - name: raw_activities
+    cursor: file_listing
+    max_window_days: 1
+    backfill_depth_days: 0
+    restatement_days: 0
+    replacement:
+      mode: append
+    schedule:
+      every: 1h
+      publication_lag_days: 0
+    retention_window_days: null
+    caveats: >-
+      The hourly gzip CSV files Adjust's cloud storage upload writes to the user's bucket, one pull per file
+      of a named app. The columns are the user's CSV definition: {activity_kind} and {created_at} are
+      required, the known placeholders are kept by name and any other one in extra_columns; ip_address is
+      never stored. A re-written file is read again and the models keep only its newest copy.
+  - name: plan_access
+    cursor: full_snapshot
+    max_window_days: 1
+    backfill_depth_days: 0
+    restatement_days: 0
+    replacement:
+      mode: append
+    schedule:
+      every: 1d
+      publication_lag_days: 0
+    retention_window_days: null
+    caveats: >-
+      The answer of one small Report Service test call per app (ADR-0030): available, or plan_or_permission
+      when Adjust refused it with 403 (the plan has no API access to it, or the token's user cannot see the
+      app). A report pull refused with 403 adds a row too. The newest row of an app decides; apps are tested
+      again every day, so an upgraded plan is picked up without a new connection.
+  - name: history_start
+    cursor: full_snapshot
+    max_window_days: 1
+    backfill_depth_days: 0
+    restatement_days: 0
+    replacement:
+      mode: append
+    schedule:
+      every: 7d
+      publication_lag_days: 0
+    retention_window_days: null
+    caveats: >-
+      Adjust publishes no history depth: one request per app asks every day since 2012-01-01 and records the
+      earliest day that answers (NULL when none does). Backfill never asks before it.

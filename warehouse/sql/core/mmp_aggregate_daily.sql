@@ -8,17 +8,21 @@
 -- of a report is replaced in full by the newest pull whose window covers it (the last 14 days are re-read),
 -- also when that pull has no row for the day. Days are UTC and money USD as AppsFlyer reports them (V-04);
 -- AppsFlyer's ratios and per-event columns stay in raw extra_columns; nothing is computed (U-01).
--- project_id comes from the appsflyer mmp_app binding of the app; a manual binding overrides automatic
--- ones and an app bound to several projects has none (U-09).
+-- Adjust (C-15, P6.06): the Report Service parquet_report per UTC day, network (media_source), campaign and
+-- country, asked with attribution_source dynamic and cohort_maturity immature (both kept per row); cost and
+-- all revenue in USD; the same replace_scope rule per app day.
+-- project_id comes from the mmp_app binding of the app under its own source; a manual binding overrides
+-- automatic ones and an app bound to several projects has none (U-09).
 WITH pulls AS (
     -- every published aggregate pull; an unchanged pull reads its rows from data_pull_id (V-08)
-    SELECT stream, account_id, pull_id, data_pull_id, pulled_at, window_start, window_end
+    SELECT source, stream, account_id, pull_id, data_pull_id, pulled_at, window_start, window_end
     FROM raw.published_pulls
-    WHERE source = 'appsflyer' AND stream IN ('agg_geo_by_date', 'agg_partners_by_date')
+    WHERE (source = 'appsflyer' AND stream IN ('agg_geo_by_date', 'agg_partners_by_date'))
+        OR (source = 'adjust' AND stream = 'report_daily')
 ),
 covered AS (
     SELECT
-        stream, account_id, pull_id, data_pull_id, pulled_at,
+        source, stream, account_id, pull_id, data_pull_id, pulled_at,
         CAST(unnest(generate_series(window_start, window_end, INTERVAL 1 DAY)) AS DATE) AS source_date
     FROM pulls
     WHERE window_start IS NOT NULL AND window_end IS NOT NULL
@@ -27,42 +31,70 @@ winners AS (
     SELECT *
     FROM covered
     QUALIFY row_number() OVER (
-        PARTITION BY stream, account_id, source_date ORDER BY pulled_at DESC, pull_id DESC
+        PARTITION BY source, stream, account_id, source_date ORDER BY pulled_at DESC, pull_id DESC
     ) = 1
 ),
-reported AS (
+appsflyer AS (
     SELECT * FROM raw.appsflyer__agg_geo_by_date
     UNION ALL BY NAME
     SELECT * FROM raw.appsflyer__agg_partners_by_date
+),
+reported AS (
+    SELECT
+        source, stream, account_id, pull_id, source_date, source_tz, app_id, report, agency, media_source,
+        campaign, country, impressions, clicks, installs, sessions, loyal_users,
+        CAST(total_revenue AS DECIMAL(38, 9)) AS total_revenue,
+        CAST(total_cost AS DECIMAL(38, 9)) AS total_cost,
+        currency,
+        CAST(NULL AS VARCHAR) AS attribution_source,
+        CAST(NULL AS VARCHAR) AS cohort_maturity
+    FROM appsflyer
+    UNION ALL BY NAME
+    SELECT
+        source, stream, account_id, pull_id, source_date, source_tz,
+        app_token AS app_id,
+        'parquet_report' AS report,
+        CAST(NULL AS VARCHAR) AS agency,
+        network AS media_source,
+        campaign,
+        country_code AS country,
+        impressions, clicks, installs, sessions,
+        CAST(NULL AS BIGINT) AS loyal_users,
+        CAST(all_revenue AS DECIMAL(38, 9)) AS total_revenue,
+        CAST(cost AS DECIMAL(38, 9)) AS total_cost,
+        currency, attribution_source, cohort_maturity
+    FROM raw.adjust__report_daily
 ),
 winning AS (
     SELECT r.*, w.pulled_at AS won_at, w.pull_id AS won_pull_id
     FROM winners AS w
     JOIN reported AS r
-        ON r.stream = w.stream AND r.account_id = w.account_id AND r.pull_id = w.data_pull_id
+        ON r.source = w.source AND r.stream = w.stream AND r.account_id = w.account_id AND r.pull_id = w.data_pull_id
         AND r.source_date = w.source_date
 ),
 app_bindings AS (
     SELECT
+        source,
         selector_value AS app_id,
         project_id,
         CASE WHEN method = 'manual' THEN 0 ELSE 1 END AS method_rank
     FROM core.project_bindings
-    WHERE source = 'appsflyer' AND selector_type = 'mmp_app'
+    WHERE source IN ('appsflyer', 'adjust') AND selector_type = 'mmp_app'
 ),
 app_projects AS (
     SELECT
+        source,
         app_id,
         CASE WHEN min(project_id) = max(project_id) THEN min(project_id) END AS project_id
     FROM (
-        SELECT app_id, project_id
+        SELECT source, app_id, project_id
         FROM app_bindings
-        QUALIFY method_rank = min(method_rank) OVER (PARTITION BY app_id)
+        QUALIFY method_rank = min(method_rank) OVER (PARTITION BY source, app_id)
     )
-    GROUP BY app_id
+    GROUP BY source, app_id
 )
 SELECT
-    'appsflyer' AS mmp,
+    r.source AS mmp,
     r.app_id AS app_id,
     r.report AS report,
     r.source_date AS source_date,
@@ -79,8 +111,10 @@ SELECT
     CAST(r.total_revenue AS DECIMAL(38, 9)) AS total_revenue,
     CAST(r.total_cost AS DECIMAL(38, 9)) AS total_cost,
     r.currency AS currency,
+    r.attribution_source AS attribution_source,
+    r.cohort_maturity AS cohort_maturity,
     p.project_id AS project_id,
     r.won_at AS pulled_at,
     r.won_pull_id AS pull_id
 FROM winning AS r
-LEFT JOIN app_projects AS p ON p.app_id = r.app_id
+LEFT JOIN app_projects AS p ON p.source = r.source AND p.app_id = r.app_id
