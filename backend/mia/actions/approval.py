@@ -45,7 +45,7 @@ from typing import Any, Final
 
 import anyio.to_thread
 from sqlalchemy import Connection as SAConnection
-from sqlalchemy import Engine, insert, select, update
+from sqlalchemy import Engine, false, insert, select, update
 from sqlalchemy.exc import IntegrityError
 
 from mia.actions import executor, state_machine
@@ -114,6 +114,12 @@ def compare(expected: Mapping[str, Any], live: Mapping[str, Any]) -> tuple[list[
     now = plain({f: live.get(f) for f in fields})
     matching = [f for f in fields if now[f] == expected[f]]
     return matching, [f for f in fields if f not in matching]
+
+
+def _write_lock(conn: SAConnection) -> None:
+    """Take the SQLite write lock now (a write statement that changes no row): a deferred transaction
+    otherwise reads a snapshot that another writer may change before this one writes."""
+    conn.execute(update(action_dispatches).where(false()).values(released_at=action_dispatches.c.released_at))
 
 
 def _short(text: str) -> str:
@@ -437,43 +443,54 @@ class ApprovalService:
             )
         return await anyio.to_thread.run_sync(self._intent, action, approval, change.impact, live)
 
+    def _dynamic_refusal(
+        self, action: ActionRecord, impact: Impact, conn: SAConnection, now: datetime
+    ) -> str | None:
+        """The guardrails with the reservation and the entity's in-flight actions, inside ``conn``."""
+        rules = GuardrailStore(self._engine(), self._clock).settings(conn)
+        verdict = evaluate(
+            rules,
+            [
+                Planned(
+                    action.connection_id,
+                    action.source,
+                    action.action_type,
+                    action.entity,
+                    action.entity_kind,
+                    impact,
+                )
+            ],
+            reservation(conn, now, exclude={action.action_id}),
+        )[0]
+        if isinstance(verdict, GuardrailViolation):
+            return f"guardrail: {verdict}"
+        if [
+            a
+            for a in self._store().blocking(action.source, action.connection_id, action.entity, conn)
+            if a != action.action_id
+        ]:
+            return "another action on this entity is in flight"
+        return None
+
     def _intent(
         self, action: ActionRecord, approval: _Approval, impact: Impact, live: LiveEntity
     ) -> DispatchRequest | Outcome:
-        """Guardrails with the reservation, then the dispatch intent and lock, in one transaction."""
+        """Binding, guardrails with the reservation, then the dispatch intent and lock, in one transaction.
+
+        The transaction takes the state write lock first, so no binding, connection or setting change can
+        commit between the recheck and the intent: the static checks (the project binding above all, U-09)
+        run again here, after the awaited live read, and decide on the state the dispatch is recorded in."""
         store, now = self._store(), self._clock()
         key = f"mia-{action.action_id}"
         try:
             with self._engine().begin() as conn:
+                _write_lock(conn)
                 current = store.action(action.action_id, conn)
                 if current is None or current.status != "approved":  # pragma: no cover - moved meanwhile
                     return Outcome(
                         action.action_id, current.status if current else "unknown", "moved meanwhile"
                     )
-                refusal: str | None = None
-                rules = GuardrailStore(self._engine(), self._clock).settings(conn)
-                verdict = evaluate(
-                    rules,
-                    [
-                        Planned(
-                            action.connection_id,
-                            action.source,
-                            action.action_type,
-                            action.entity,
-                            action.entity_kind,
-                            impact,
-                        )
-                    ],
-                    reservation(conn, now, exclude={action.action_id}),
-                )[0]
-                if isinstance(verdict, GuardrailViolation):
-                    refusal = f"guardrail: {verdict}"
-                elif [
-                    a
-                    for a in store.blocking(action.source, action.connection_id, action.entity, conn)
-                    if a != action.action_id
-                ]:
-                    refusal = "another action on this entity is in flight"
+                refusal = self._static_recheck(action) or self._dynamic_refusal(action, impact, conn, now)
                 if refusal is not None:
                     store.move(
                         conn,

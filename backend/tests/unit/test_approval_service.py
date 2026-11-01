@@ -318,6 +318,33 @@ async def test_a_change_of_a_touched_field_is_stale_and_unrelated_changes_are_no
     assert status(site, other) == "stale"
 
 
+async def test_a_binding_moved_during_the_execution_live_read_sends_nothing(site: Site) -> None:
+    """P9 review r1 (U-09): the dispatch intent rechecks the binding in its own transaction."""
+    projects = ProjectStore(site.engine)
+    projects.bind("p1", CONN, "campaign", "c5")  # the connection stays bound to p1
+    action_id, approval = await approved(site)
+
+    async def moving_read(connection_id: str, source: str, entity: str) -> LiveEntity:
+        projects.assign_campaign(CONN, "c1", "p2")  # reassigned after the static recheck passed
+        return await site.platform.live_read(connection_id, source, entity)
+
+    approvals = ApprovalService(
+        lambda: site.engine,
+        moving_read,
+        lambda source, campaign: LINK.get((source, campaign)),
+        site.platform.dispatch,
+        lambda: KEY,
+        specs=ALL_SPECS,
+        clock=site.clock,
+    )
+    outcome = await approvals.execute(approval)
+    assert outcome.status == "failed"
+    assert "no longer assigned" in (outcome.detail or "")
+    assert site.platform.sent == []
+    assert status(site, action_id) == "failed"
+    assert unreleased(site) == []
+
+
 async def test_a_status_change_is_stale(site: Site) -> None:
     _, approval = await approved(site, DECREASE_S1)
     site.platform.entities["adset/s1"]["status"] = "PAUSED"
