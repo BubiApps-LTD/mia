@@ -1,6 +1,6 @@
 # `core` tables and common columns
 
-> Last updated: 2026-10-31 — P6.06 · Source: blueprint §8.4, §8.5 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P6.07 · Source: blueprint §8.4, §8.5 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Common columns (in every fact table)
 
@@ -82,7 +82,7 @@ The grain and natural key of each table are defined in the catalog. The list bel
 | `core.paywall_events` | event | Superwall/Adapty paywall view, close and conversion events; placement, paywall, experiment |
 | `core.experiments` | experiment × variant | RevenueCat/Superwall/Adapty experiment definitions (if the provider supplies them) |
 | `core.experiment_enrollments` | user × experiment × variant | Enrollment and exposure records are separate; RevenueCat `enrolled_experiments_by_layer`, Superwall and Adapty events |
-| `core.vendor_charts` | provider chart × day × segment | RevenueCat Charts, Adapty analytics export, Superwall hourly summaries; **always `vendor_computed = true`** |
+| `core.vendor_charts` | provider chart × day × segment | RevenueCat Charts, Adapty analytics export, Superwall hourly summaries; **always `vendor_computed = true`**; Tenjin since P6.07: cohort metrics of the spend report (`spend_cohort`, install day × channel × campaign × country) |
 
 **Analytics (Firebase / GA4)**
 
@@ -95,14 +95,14 @@ The grain and natural key of each table are defined in the catalog. The list bel
 
 | Table | Grain | Source |
 |---|---|---|
-| `core.ad_revenue_daily` | app × day × country × format × network × ad unit | AdMob (network/mediation), MAX Revenue Reporting; AdMob since P5.04: `report` (`network`/`mediation`, overlapping, never added), `revenue` (estimated earnings) + `currency`, `impressions`, `clicks`, `ad_requests`, `matched_requests`, `warnings`; project from the `ad_unit` binding; MAX since P5.05: `report` `max`, UTC days, USD, AppLovin's `ecpm` (`vendor_computed`) |
+| `core.ad_revenue_daily` | app × day × country × format × network × ad unit | AdMob (network/mediation), MAX Revenue Reporting; AdMob since P5.04: `report` (`network`/`mediation`, overlapping, never added), `revenue` (estimated earnings) + `currency`, `impressions`, `clicks`, `ad_requests`, `matched_requests`, `warnings`; project from the `ad_unit` binding; MAX since P5.05: `report` `max`, UTC days, USD, AppLovin's `ecpm` (`vendor_computed`); Tenjin since P6.07: `report` `tenjin`, ad revenue per channel and country in USD, project from the `mmp_app` binding |
 | `core.user_ad_revenue` | user × day × ad unit | MAX User-Level (IDFA/GAID, IDFV, `user_id`, impressions, revenue); since P5.05: `advertising_id` and `idfv` hashed for agents, `placement`, project from the `applovin_max` `ad_unit` binding |
 
 **MMP**
 
 | Table | Grain | Source |
 |---|---|---|
-| `core.mmp_aggregate_daily` | MMP × app × day × media source × campaign × country | AppsFlyer aggregate, Adjust Report Service, Tenjin; AppsFlyer since P6.05: `geo_by_date_report` and `partners_by_date_report` (`report`, overlapping, never added), counts, `total_revenue`/`total_cost` in USD, ratios left in raw; project from the `mmp_app` binding; Adjust since P6.06: `parquet_report` per network (`media_source`), campaign and country with `attribution_source`/`cohort_maturity` as asked, cost and all revenue in USD |
+| `core.mmp_aggregate_daily` | MMP × app × day × media source × campaign × country | AppsFlyer aggregate, Adjust Report Service, Tenjin; AppsFlyer since P6.05: `geo_by_date_report` and `partners_by_date_report` (`report`, overlapping, never added), counts, `total_revenue`/`total_cost` in USD, ratios left in raw; project from the `mmp_app` binding; Adjust since P6.06: `parquet_report` per network (`media_source`), campaign and country with `attribution_source`/`cohort_maturity` as asked, cost and all revenue in USD; Tenjin since P6.07: the spend report (`report` spend) per channel (`media_source`), campaign and country, Tenjin's tracked installs/clicks/impressions, `total_cost` = spend in USD, no revenue |
 | `core.mmp_installs` | attributed install (raw) | AppsFlyer raw, Adjust bucket; AppsFlyer since P6.05: `installs_report` and `organic_installs_report` with touch, `conversion_type`, `is_primary_attribution`, cost, device IDs (hashed for agents) and Meta-attributed campaign fields only in hidden `meta_amm_fields`; Adjust since P6.06: install, reinstall and reattribution lines of the cloud storage upload (`report` `cloud_storage_upload`, `adid`) |
 | `core.mmp_events` | in-app event (raw) | Same; AppsFlyer since P6.05: in-app events (organic too), uninstalls and `ad_revenue_raw`, revenue as the SDK sent it with its currency; Adjust since P6.06: event, uninstall and ad revenue lines of the upload |
 

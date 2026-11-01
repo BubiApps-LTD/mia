@@ -117,6 +117,13 @@ apis:
     checked: 2026-10-31
     shutdown: null
     source: https://dev.adjust.com/en/api/rs-api/parquet
+  - connector: tenjin
+    api: Tenjin Reporting Metrics API (/v2/reports)
+    version: v2
+    owner: maintainer
+    checked: 2026-10-31
+    shutdown: null
+    source: https://api-docs.tenjin.com/reporting-metrics-api
   - connector: tiktok_ads
     api: TikTok API for Business (Marketing API)
     version: v1.3

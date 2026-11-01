@@ -11,6 +11,10 @@
 -- Adjust (C-15, P6.06): the Report Service parquet_report per UTC day, network (media_source), campaign and
 -- country, asked with attribution_source dynamic and cohort_maturity immature (both kept per row); cost and
 -- all revenue in USD; the same replace_scope rule per app day.
+-- Tenjin (C-16, P6.07): the Reporting Metrics API spend report per UTC day, campaign and country; media_source
+-- is Tenjin's channel, installs, clicks and impressions are Tenjin's tracked counts (the ad network's own
+-- counts stay in raw), total_cost is spend in USD and total_revenue is NULL (Tenjin's revenue is cohort
+-- based, core.vendor_charts); the last 7 days are re-read and the same replace_scope rule applies.
 -- project_id comes from the mmp_app binding of the app under its own source; a manual binding overrides
 -- automatic ones and an app bound to several projects has none (U-09).
 WITH pulls AS (
@@ -19,6 +23,7 @@ WITH pulls AS (
     FROM raw.published_pulls
     WHERE (source = 'appsflyer' AND stream IN ('agg_geo_by_date', 'agg_partners_by_date'))
         OR (source = 'adjust' AND stream = 'report_daily')
+        OR (source = 'tenjin' AND stream = 'spend_daily')
 ),
 covered AS (
     SELECT
@@ -64,6 +69,26 @@ reported AS (
         CAST(cost AS DECIMAL(38, 9)) AS total_cost,
         currency, attribution_source, cohort_maturity
     FROM raw.adjust__report_daily
+    UNION ALL BY NAME
+    SELECT
+        source, stream, account_id, pull_id, source_date, source_tz,
+        app_id,
+        'spend' AS report,
+        CAST(NULL AS VARCHAR) AS agency,
+        ad_network_name AS media_source,
+        campaign_name AS campaign,
+        country,
+        tracked_impressions AS impressions,
+        tracked_clicks AS clicks,
+        tracked_installs AS installs,
+        CAST(NULL AS BIGINT) AS sessions,
+        CAST(NULL AS BIGINT) AS loyal_users,
+        CAST(NULL AS DECIMAL(38, 9)) AS total_revenue,
+        CAST(spend AS DECIMAL(38, 9)) AS total_cost,
+        currency,
+        CAST(NULL AS VARCHAR) AS attribution_source,
+        CAST(NULL AS VARCHAR) AS cohort_maturity
+    FROM raw.tenjin__spend_daily
 ),
 winning AS (
     SELECT r.*, w.pulled_at AS won_at, w.pull_id AS won_pull_id
@@ -79,7 +104,7 @@ app_bindings AS (
         project_id,
         CASE WHEN method = 'manual' THEN 0 ELSE 1 END AS method_rank
     FROM core.project_bindings
-    WHERE source IN ('appsflyer', 'adjust') AND selector_type = 'mmp_app'
+    WHERE source IN ('appsflyer', 'adjust', 'tenjin') AND selector_type = 'mmp_app'
 ),
 app_projects AS (
     SELECT

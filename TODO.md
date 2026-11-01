@@ -215,7 +215,7 @@ infra/scripts/gate verify:smoke
 - [x] **P6.04 — C-11 TikTok Ads.** Advertiser OAuth → permanent token, integrated report (30-day windows, async tasks), 40100 handling, panel warning on company requirement (R-03). Kritik yol.
 - [x] **P6.05 — C-14 AppsFlyer.** v2 token, plan detection that disables inaccessible streams, aggregate and raw pulls with 1M-row hour splitting (V-06). Kritik yol.
 - [x] **P6.06 — C-15 Adjust.** Report Service (Parquet), `cohort_maturity` and `attribution_source`, raw CSVs from the user's bucket. Kritik yol.
-- [ ] **P6.07 — C-16 Tenjin.** Reporting Metrics API tables; cohort tables vendor_computed. Kritik yol.
+- [x] **P6.07 — C-16 Tenjin.** Reporting Metrics API tables; cohort tables vendor_computed. Kritik yol.
 - [ ] ⛓P6.01 **P6.08 — Apple attribution tables.** `core.ad_apple_attribution_daily` and `hist.conversion_value_schemas` from ad networks and MMPs per SP-17. Kritik yol.
 - [ ] ⏸M05 **P6.09 — SP-11 TikTok onboarding and live-check.** BubiApps developer app approval, history depth and restatement window measured; fixtures re-recorded.
 - [ ] ⏸M17 ⛓P6.01 **P6.10 — SP-14/15/17 account checks.** On real or trial accounts: Superwall earliest available row per table, Adjust and Tenjin history depth and 403 answers per plan, AppsFlyer SKAN CSV columns, Adapty Analytics Export point shape and `profile_event_id` presence in the export; results into the connector docs' "Spike outcome" sections and [ADR-0030](docs/architecture/adr/0030-p6-desk-spikes-superwall-mmp-plan-access-skan.md).

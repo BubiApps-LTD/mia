@@ -11,7 +11,29 @@
 -- value column a measure (table order), each hour and dimension set of a day a segment (by hour, then
 -- dimensions); a value that is not a number stays in raw. project_id comes from the rc_project, adapty_app
 -- or superwall_app binding (U-09).
-WITH superwall_reported AS (
+-- Tenjin (C-16, P6.07): the cohort metrics of the spend report (chart spend_cohort) per install day, each
+-- metric a measure (position in the asked list), each campaign and country of a day a segment (by channel,
+-- campaign and country; segment_name the JSON of them), cohort_strategy RELATIVE; replace_scope by app day
+-- (37 days re-read); project from the app's tenjin mmp_app binding.
+WITH tenjin_reported AS (
+    SELECT
+        account_id, pull_id, 'spend_cohort' AS chart_name, CAST(NULL AS VARCHAR) AS chart_display_name,
+        'day' AS resolution, source_date, source_tz, CAST(NULL AS TIMESTAMPTZ) AS cohort_at,
+        metric_index AS measure_index, metric AS measure_name, unit AS measure_unit,
+        dense_rank() OVER (
+            PARTITION BY account_id, pull_id, source_date
+            ORDER BY coalesce(CAST(ad_network_id AS VARCHAR), ''), coalesce(campaign_id, ''),
+                coalesce(campaign_name, ''), coalesce(country, '')
+        ) - 1 AS segment_index,
+        to_json(struct_pack(
+            ad_network_id := ad_network_id, ad_network_name := ad_network_name, campaign_id := campaign_id,
+            campaign_name := campaign_name, country := country, cohort_strategy := cohort_strategy
+        ))::VARCHAR AS segment_name,
+        value, CAST(NULL AS BOOLEAN) AS incomplete, unit AS currency,
+        CAST(NULL AS TIMESTAMPTZ) AS last_computed_at
+    FROM raw.tenjin__cohort_daily
+),
+superwall_reported AS (
     SELECT
         account_id, pull_id, 'events_hr_agg' AS chart_name, CAST(NULL AS VARCHAR) AS chart_display_name,
         'hour' AS resolution, source_date, source_tz, hour_at AS cohort_at, measure_index,
@@ -49,6 +71,8 @@ reported AS (
     SELECT 'adapty' AS provider, * FROM adapty_reported
     UNION ALL BY NAME
     SELECT 'superwall' AS provider, * FROM superwall_reported
+    UNION ALL BY NAME
+    SELECT 'tenjin' AS provider, * FROM tenjin_reported
 ),
 pulls AS (
     -- every published pull of the streams; an unchanged pull reads its rows from data_pull_id (V-08)
@@ -56,6 +80,7 @@ pulls AS (
     FROM raw.published_pulls
     WHERE (source = 'revenuecat' AND stream = 'charts') OR (source = 'adapty' AND stream = 'analytics')
         OR (source = 'superwall' AND stream = 'hourly_summary')
+        OR (source = 'tenjin' AND stream = 'cohort_daily')
 ),
 covered AS (
     -- the account days a pull replaces: every day of its window, rows or not, and every day it holds rows for
@@ -86,6 +111,7 @@ bound AS (
     WHERE (source = 'revenuecat' AND selector_type = 'rc_project')
         OR (source = 'adapty' AND selector_type = 'adapty_app')
         OR (source = 'superwall' AND selector_type = 'superwall_app')
+        OR (source = 'tenjin' AND selector_type = 'mmp_app')
     GROUP BY source, selector_value
 )
 SELECT

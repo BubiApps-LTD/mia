@@ -27,6 +27,7 @@ from mia.connectors.google_play import GooglePlayConnector
 from mia.connectors.meta_ads import MetaAdsConnector
 from mia.connectors.revenuecat import RevenueCatConnector
 from mia.connectors.superwall import SuperwallConnector
+from mia.connectors.tenjin import TenjinConnector
 from mia.connectors.tiktok_ads import TikTokAdsConnector
 
 ConnectorFactory = Callable[[], RecordableConnector]
@@ -48,6 +49,7 @@ CONNECTORS: Sequence[ConnectorFactory] = (
     TikTokAdsConnector,
     AppsFlyerConnector,
     AdjustConnector,
+    TenjinConnector,
 )
 
 

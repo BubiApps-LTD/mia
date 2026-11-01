@@ -15,12 +15,17 @@
 -- unit's project from its applovin_max ad_unit binding. A MAX network row (e.g. ADMOB_BIDDING) can be the same
 -- revenue an AdMob report holds: sources overlap and are never added. ecpm, clicks and requests are NULL
 -- where a source does not report them.
+-- Tenjin (C-16, P6.07): the Reporting Metrics API ad revenue report (report 'tenjin') per UTC day, app,
+-- channel and country in USD as Tenjin received it from the ad networks; no ad unit or format; replace_scope by
+-- app day (7 days re-read); project_id from the app's tenjin mmp_app binding. It can hold the same revenue as
+-- an AdMob or MAX report and is never added to them.
 WITH pulls AS (
     -- every published report pull; an unchanged pull reads its rows from data_pull_id (V-08)
     SELECT source, stream, account_id, pull_id, data_pull_id, pulled_at, window_start, window_end
     FROM raw.published_pulls
     WHERE (source = 'admob' AND stream IN ('network_daily', 'mediation_daily'))
         OR (source = 'applovin_max' AND stream = 'revenue_daily')
+        OR (source = 'tenjin' AND stream = 'ad_revenue_daily')
 ),
 covered AS (
     SELECT
@@ -53,6 +58,13 @@ max_winning AS (
     FROM winners AS w
     JOIN raw.applovin_max__revenue_daily AS r
         ON w.source = 'applovin_max' AND r.stream = w.stream AND r.account_id = w.account_id
+        AND r.pull_id = w.data_pull_id AND r.source_date = w.source_date
+),
+tenjin_winning AS (
+    SELECT r.*, w.pulled_at AS won_at, w.pull_id AS won_pull_id
+    FROM winners AS w
+    JOIN raw.tenjin__ad_revenue_daily AS r
+        ON w.source = 'tenjin' AND r.stream = w.stream AND r.account_id = w.account_id
         AND r.pull_id = w.data_pull_id AND r.source_date = w.source_date
 ),
 reported AS (
@@ -109,6 +121,33 @@ reported AS (
         won_at,
         won_pull_id
     FROM max_winning
+    UNION ALL
+    SELECT
+        source,
+        account_id,
+        'tenjin' AS report,
+        source_date,
+        source_tz,
+        app_id,
+        app_name,
+        lower(platform) AS platform,
+        country,
+        CAST(NULL AS VARCHAR) AS ad_format,
+        CAST(ad_network_id AS VARCHAR) AS network_id,
+        ad_network_name AS network,
+        CAST(NULL AS VARCHAR) AS ad_unit_id,
+        CAST(NULL AS VARCHAR) AS ad_unit_name,
+        CAST(ad_revenue AS DECIMAL(38, 9)) AS revenue,
+        currency,
+        impressions,
+        clicks,
+        CAST(NULL AS BIGINT) AS ad_requests,
+        CAST(NULL AS BIGINT) AS matched_requests,
+        CAST(NULL AS VARCHAR) AS warnings,
+        CAST(NULL AS DECIMAL(38, 9)) AS ecpm,
+        won_at,
+        won_pull_id
+    FROM tenjin_winning
 ),
 unit_bindings AS (
     SELECT
@@ -130,6 +169,25 @@ unit_projects AS (
         QUALIFY method_rank = min(method_rank) OVER (PARTITION BY source, ad_unit_id)
     )
     GROUP BY source, ad_unit_id
+),
+app_bindings AS (
+    SELECT
+        selector_value AS app_id,
+        project_id,
+        CASE WHEN method = 'manual' THEN 0 ELSE 1 END AS method_rank
+    FROM core.project_bindings
+    WHERE source = 'tenjin' AND selector_type = 'mmp_app'
+),
+app_projects AS (
+    SELECT
+        app_id,
+        CASE WHEN min(project_id) = max(project_id) THEN min(project_id) END AS project_id
+    FROM (
+        SELECT app_id, project_id
+        FROM app_bindings
+        QUALIFY method_rank = min(method_rank) OVER (PARTITION BY app_id)
+    )
+    GROUP BY app_id
 )
 SELECT
     r.source AS source,
@@ -154,8 +212,9 @@ SELECT
     r.matched_requests AS matched_requests,
     r.warnings AS warnings,
     r.ecpm AS ecpm,
-    p.project_id AS project_id,
+    CASE WHEN r.source = 'tenjin' THEN a.project_id ELSE p.project_id END AS project_id,
     r.won_at AS pulled_at,
     r.won_pull_id AS pull_id
 FROM reported AS r
 LEFT JOIN unit_projects AS p ON p.source = r.source AND p.ad_unit_id = r.ad_unit_id
+LEFT JOIN app_projects AS a ON r.source = 'tenjin' AND a.app_id = r.account_id

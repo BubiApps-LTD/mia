@@ -2,12 +2,13 @@
 table: core.vendor_charts
 description: >-
   RevenueCat Charts (optional C-01 stream), Adapty Analytics Export (optional C-02 stream) and Superwall
-  hourly summaries (C-03, sw.events_hr_agg) values as the provider computed them, one row per chart, day,
+  hourly summaries (C-03, sw.events_hr_agg) and Tenjin cohort metrics (C-16, spend_cohort) values as the
+  provider computed them, one row per chart, day,
   measure and segment. Always vendor_computed: MIA stores
   them as reported and computes nothing.
 grain: one row per provider chart, day, measure and segment
 keys: [provider, account_id, chart_name, source_date, measure_index, segment_index]
-sources: [revenuecat/charts, adapty/analytics, superwall/hourly_summary]
+sources: [revenuecat/charts, adapty/analytics, superwall/hourly_summary, tenjin/cohort_daily]
 join_recipes:
   - "core.vendor_charts.project_id = core.projects.project_id"
 pitfalls:
@@ -16,10 +17,11 @@ pitfalls:
   - incomplete marks a day RevenueCat has not finished; recent days change and are pulled again.
   - Rows of different measures or segments of one chart are not added together.
   - "Superwall rows have resolution hour: cohort_at is the hour, segment_name the JSON of the row's dimension columns (e.g. the event name); a uniq value of one hour is not additive across hours."
+  - "Tenjin rows (chart spend_cohort): source_date is the install day, measure_name Tenjin's cohort metric (e.g. users_7d, total_rev_7d, retention_7d, roas_7d: N days after install, cohort_strategy RELATIVE), segment_name the JSON of channel, campaign and country. A cohort keeps growing for N days; the last 37 days are pulled again. Retention and ROAS are Tenjin's ratios, never added or averaged."
 columns:
-  - {name: provider, description: "Connector id of the provider: revenuecat, adapty or superwall."}
-  - {name: account_id, description: "The RevenueCat project id, the Adapty app id or the Superwall application id."}
-  - {name: chart_name, description: "The provider's chart name, e.g. revenue or actives (RevenueCat), revenue or mrr (Adapty chart_id), events_hr_agg (Superwall table)."}
+  - {name: provider, description: "Connector id of the provider: revenuecat, adapty, superwall or tenjin."}
+  - {name: account_id, description: "The RevenueCat project id, the Adapty app id, the Superwall application id or the Tenjin app id."}
+  - {name: chart_name, description: "The provider's chart name, e.g. revenue or actives (RevenueCat), revenue or mrr (Adapty chart_id), events_hr_agg (Superwall table), spend_cohort (Tenjin)."}
   - {name: chart_display_name, description: "The chart's title as RevenueCat shows it; NULL for Adapty."}
   - {name: resolution, description: "The chart resolution: day, or hour for Superwall."}
   - {name: source_date, description: "The cohort day of the value."}
@@ -35,6 +37,6 @@ columns:
   - {name: currency, source_field: yaxis_currency, description: "ISO 4217 code of money values; NULL for counts."}
   - {name: last_computed_at, source_field: last_computed_at, description: "When RevenueCat last computed the chart (UTC); NULL for Adapty."}
   - {name: vendor_computed, description: "Always true: the value is the provider's own computation (D-10)."}
-  - {name: project_id, description: "The project from the rc_project (RevenueCat), adapty_app (Adapty) or superwall_app (Superwall) binding."}
+  - {name: project_id, description: "The project from the rc_project (RevenueCat), adapty_app (Adapty), superwall_app (Superwall) or mmp_app (Tenjin) binding."}
   - {name: pulled_at, description: "When MIA pulled the chart (UTC)."}
   - {name: pull_id, description: "The pull the row comes from."}
