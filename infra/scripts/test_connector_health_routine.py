@@ -161,6 +161,46 @@ def test_open_maintenance_creates_only_new_keys():
         assert r.returncode == 1
 
 
+INSTALLED = '/home/mahir/routines/routines/mia-connector-health/routine.md'
+
+
+def test_routine_install_is_done_or_tracked():
+    # The routine runs scripts from the MIA main checkout, so it is installed in the owner's routines repo
+    # only after this work reaches main. Until then an open TODO task must track the install.
+    if os.path.exists(INSTALLED):
+        assert open(INSTALLED, encoding='utf-8').read() == open(os.path.join(ROUTINE, 'routine.md'),
+                                                                encoding='utf-8').read(), \
+            'installed routine.md differs from infra/routines/mia-connector-health/routine.md'
+        return
+    todo = open(os.path.join(REPO, 'TODO.md'), encoding='utf-8').read().splitlines()
+    tracking = [line for line in todo if line.startswith('- [ ]') and 'mia-connector-health' in line
+                and 'install' in line.lower()]
+    assert tracking, f'{INSTALLED} is missing and no open TODO task tracks the routine install'
+    done = next(line for line in todo if '**P12.02' in line)
+    assert '/home/mahir/routines` running' not in done, 'P12.02 still claims the routine runs in /home/mahir/routines'
+
+
+def runlog_rows():
+    rows = []
+    for line in open(os.path.join(REPO, 'RUNLOG.md'), encoding='utf-8').read().splitlines():
+        if line.startswith('| 20'):
+            rows.append([cell.strip() for cell in line.strip('|').split('|')])
+    return rows
+
+
+def test_runlog_row_carries_the_commit_time_and_stays_in_order():
+    rows = runlog_rows()
+    p12_01 = next(r for r in rows if r[2] == 'P12.01')
+    p12_02 = next(r for r in rows if r[2] == 'P12.02')
+    assert re.fullmatch(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}Z', p12_02[0]), p12_02[0]
+    assert p12_02[0] >= p12_01[0], f'P12.02 row {p12_02[0]} is earlier than the P12.01 row {p12_01[0]}'
+    for doc in ('docs/connectors/testing.md', 'docs/development/setup.md', 'docs/reference/risks.md'):
+        text = open(os.path.join(REPO, doc), encoding='utf-8').read()
+        stamp = re.search(r'^> Last updated: (\d{4}-\d{2}-\d{2})', text, re.M)
+        assert stamp, f'{doc} has no Last updated stamp'
+        assert stamp.group(1) >= p12_02[0][:10], f'{doc} stamp {stamp.group(1)} predates the P12.02 row {p12_02[0]}'
+
+
 if __name__ == '__main__':
     tests = [v for k, v in sorted(globals().items()) if k.startswith('test_') and callable(v)]
     failed = 0

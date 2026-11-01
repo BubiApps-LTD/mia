@@ -1,6 +1,6 @@
 # Risks
 
-> Last updated: 2026-10-31 — P12.02 · Source: blueprint §27 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-11-01 — P12.02 · Source: blueprint §27 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 | # | Risk | Likelihood / Impact | Mitigation | Trigger and response |
 |---|---|---|---|---|
