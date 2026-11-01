@@ -136,6 +136,30 @@ def test_text_is_scrubbed_by_whole_ids_and_suppressed_words() -> None:
     assert clean == f"pull ok for {SCRUBBED}, user user-alice2 and DEV-1; later {SCRUBBED}"
 
 
+def test_saved_proposal_evidence_and_rationale_are_scrubbed_as_valid_json(tmp_path: Path) -> None:
+    """P9 review r1: the saved write proposals are an erasure surface (V-01 exception)."""
+    from sqlalchemy import select
+
+    from mia.lake.erasure import scrub_surfaces
+    from mia.state import open_state, state_path
+    from mia.state.schema import action_proposals
+
+    store = make_store(tmp_path)
+    store.remember("evidence", "device dev-alice-phone and dev-bob")
+    engine = open_state(state_path(tmp_path))
+    try:
+        assert scrub_surfaces(tmp_path, engine, {"dev-alice-phone"}, ()) >= 1
+        with engine.connect() as conn:
+            ((rationale, evidence),) = conn.execute(
+                select(action_proposals.c.rationale, action_proposals.c.evidence)
+            ).fetchall()
+        assert rationale == f"why: device {SCRUBBED} and dev-bob"
+        assert json.loads(evidence)[0]["rows"] == [[f"device {SCRUBBED} and dev-bob"]]
+        assert scrub_surfaces(tmp_path, engine, {"dev-alice-phone"}, ()) == 0
+    finally:
+        engine.dispose()
+
+
 @pytest.fixture
 def folder(tmp_path: Path) -> Path:
     store = make_store(tmp_path)

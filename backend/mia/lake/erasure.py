@@ -22,7 +22,8 @@
    never an id or erased content.
 5. **Caches, evidence and logs.** Everything under ``tmp/`` (query spill files and caches) is deleted. The
    text surfaces, the files under ``logs/`` and ``exports/`` and the MCP call audit (``mcp_calls``, the
-   agent's arguments and the evidence it was shown; proposal evidence joins with P9.01), get every erased id
+   agent's arguments and the evidence it was shown) and the saved write proposals (``action_proposals``: the
+   rationale and the evidence snapshots, P9.01), get every erased id
    and every value found only in erased rows (at least ``MIN_DERIVED`` characters) replaced by ``[erased]``;
    a word whose hash is on the suppression list is replaced too. ``state.sqlite`` is updated with
    ``secure_delete``. In-memory caches (MCP result pages, the panel log buffer) belong to the server
@@ -335,6 +336,51 @@ def _scrub_audit(engine: Engine, marks: Collection[str], hashes: Collection[str]
     return changed
 
 
+def _scrub_json(value: Any, marks: Collection[str], hashes: Collection[str]) -> Any:
+    """``value`` (parsed JSON) with every string scrubbed; keys and structure stay."""
+    if isinstance(value, str):
+        return scrub_text(value, marks, hashes)
+    if isinstance(value, list):
+        return [_scrub_json(v, marks, hashes) for v in value]
+    if isinstance(value, dict):
+        return {k: _scrub_json(v, marks, hashes) for k, v in value.items()}
+    return value
+
+
+def _scrub_proposals(engine: Engine, marks: Collection[str], hashes: Collection[str]) -> int:
+    """Scrub the saved write proposals: the agent's rationale and the evidence snapshots (P9.01). Each
+    evidence string is scrubbed inside the parsed JSON, so the record stays valid JSON; the payload of the
+    proposed actions is the approval's signed record and holds platform entities, not personal data."""
+    from mia.actions.store import dumps
+    from mia.state.schema import action_proposals
+
+    changed = 0
+    with engine.begin() as conn:
+        conn.exec_driver_sql("PRAGMA secure_delete = ON")
+        query = select(
+            action_proposals.c.proposal_id, action_proposals.c.rationale, action_proposals.c.evidence
+        )
+        for proposal_id, rationale, evidence in conn.execute(query).fetchall():
+            clean_rationale = scrub_text(rationale, marks, hashes)
+            try:
+                parsed = json.loads(evidence)
+            except ValueError:  # not JSON: scrub it as text
+                clean_evidence = scrub_text(evidence, marks, hashes)
+            else:
+                scrubbed = _scrub_json(parsed, marks, hashes)
+                clean_evidence = evidence if scrubbed == parsed else dumps(scrubbed)
+            if clean_rationale != rationale or clean_evidence != evidence:
+                conn.execute(
+                    update(action_proposals)
+                    .where(action_proposals.c.proposal_id == proposal_id)
+                    .values(rationale=clean_rationale, evidence=clean_evidence)
+                )
+                changed += 1
+    with engine.connect() as conn:
+        conn.exec_driver_sql("PRAGMA wal_checkpoint(TRUNCATE)")
+    return changed
+
+
 def clear_cache(data_dir: Path) -> None:
     """Delete everything under ``tmp/``: spill files and caches, all regenerable."""
     folder = data_dir / CACHE_FOLDER
@@ -348,10 +394,11 @@ def clear_cache(data_dir: Path) -> None:
 
 
 def scrub_surfaces(data_dir: Path, engine: Engine, marks: Collection[str], hashes: Collection[str]) -> int:
-    """Clear the caches and scrub logs, exports and the MCP audit; returns the number of changed items."""
+    """Clear the caches and scrub logs, exports, the MCP audit and the saved proposals' rationale and
+    evidence; returns the number of changed items."""
     clear_cache(data_dir)
     changed = sum(_scrub_files(data_dir / name, marks, hashes) for name in TEXT_FOLDERS)
-    return changed + _scrub_audit(engine, marks, hashes)
+    return changed + _scrub_audit(engine, marks, hashes) + _scrub_proposals(engine, marks, hashes)
 
 
 # --- warehouse ----------------------------------------------------------------------------------------------
@@ -510,7 +557,8 @@ class DataFolderStore:
     A record is an AppsFlyer raw install (``appsflyer_id`` = the device, ``customer_user_id`` = the user key,
     ``campaign`` = the payload); a link is a RevenueCat ``$idfv`` customer attribute, so both reach
     ``link.user_identity`` through the real models. Cache entries are files under ``tmp/``, log lines go to
-    ``logs/mia.log`` and evidence is an MCP audit row (``mcp_calls``) until proposals exist (P9.01). A backup
+    ``logs/mia.log`` and evidence is both an MCP audit row (``mcp_calls``) and a saved write proposal
+    (``action_proposals``: the rationale and an evidence snapshot row, P9.01). A backup
     is a copy of the data folder without ``backups/`` and ``erasure/``, as P10.05 will take it.
     """
 
@@ -602,10 +650,25 @@ class DataFolderStore:
             try:
                 audit = AuditLog(engine)
                 audit.record(tool="sql", arguments={"evidence": text}, token_id=None, duration_ms=1)
+                self._propose(engine, text)
             finally:
                 engine.dispose()
         else:
             raise ValueError(f"unknown place {place!r}")
+
+    def _propose(self, engine: Engine, text: str) -> None:
+        from mia.state.schema import action_proposals
+
+        snapshot = [{"label": "evidence", "sql": "SELECT 1", "columns": ["value"], "rows": [[text]]}]
+        with engine.begin() as conn:
+            n = len(conn.execute(select(action_proposals.c.proposal_id)).fetchall())
+            conn.execute(
+                action_proposals.insert().values(
+                    proposal_id=f"prop_erasure_{n}", project_id=_PROJECT, token_id="tok-erasure",  # noqa: S106 - a token ID, not a secret
+                    rationale=f"why: {text}", evidence=json.dumps(snapshot), created_at=_T0.isoformat(),
+                    expires_at=_T0.isoformat(),
+                )
+            )  # fmt: skip
 
     def purge(self, user_key: str) -> None:
         purge_user(self.data_dir, user_key)
@@ -673,11 +736,14 @@ class DataFolderStore:
                 core += self._database_text(db)
         engine = self._engine()
         try:
-            from mia.state.schema import mcp_calls
+            from mia.state.schema import action_proposals, mcp_calls
 
             with engine.connect() as conn:
                 calls = conn.execute(select(mcp_calls.c.arguments, mcp_calls.c.error)).fetchall()
-            evidence = [f"{a} {e or ''}" for a, e in calls]
+                proposals = conn.execute(
+                    select(action_proposals.c.rationale, action_proposals.c.evidence)
+                ).fetchall()
+            evidence = [f"{a} {e or ''}" for a, e in calls] + [f"{r} {e}" for r, e in proposals]
         finally:
             engine.dispose()
         return {
