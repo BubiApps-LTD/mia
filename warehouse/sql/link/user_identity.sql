@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
 -- grain: one row per source namespace, account, reported app and pair of ids the source reports together
--- keys: namespace, account_id, app_ref, id_type_a, value_a, ad_value_a, id_type_b, value_b, ad_value_b
+-- keys: namespace, account_id, app_ref, id_type_a, value_a, ad_value_a, id_type_b, value_b, personal_value_b, ad_value_b
 -- Identity links (P7.03, V-07): two ids are linked only when one source reports them on the same record:
 --   revenuecat     a customer's app user id with each id attribute ($idfv, $gpsAdId, $appsflyerId, ...)
 --   applovin_max   the user-level ad revenue row's User Id, IDFV and IDFA/GAID
@@ -13,6 +13,9 @@
 -- matching on IP, device model, country or time, and no chaining of links across records or sources.
 -- The all-zero advertising id (no tracking consent) is not an identity and links nothing.
 -- project_id comes from the source rows' own bindings (U-09); app_id only from an exact store key.
+-- Exposure (S-10): a RevenueCat id attribute comes from core.customer_attributes.personal_value, which agents
+-- see hashed; its side B stays hashed here (personal_value_b or ad_value_b), never in plain value_b. Side A of
+-- a RevenueCat pair is always the app user id: a customer without one has a single id and no pair.
 WITH rc_attributes AS (
     SELECT
         'revenuecat' AS namespace, account_id, CAST(NULL AS VARCHAR) AS app_ref, updated_at AS observed_at,
@@ -201,8 +204,10 @@ SELECT
     CASE WHEN l.id_type_a IN ('idfa', 'idfv', 'gaid', 'android_id', 'amazon_advertising_id') THEN l.id_a END
         AS ad_value_a,
     l.id_type_b AS id_type_b,
-    CASE WHEN l.id_type_b NOT IN ('idfa', 'idfv', 'gaid', 'android_id', 'amazon_advertising_id') THEN l.id_b END
-        AS value_b,
+    CASE WHEN l.id_type_b NOT IN ('idfa', 'idfv', 'gaid', 'android_id', 'amazon_advertising_id')
+        AND l.namespace <> 'revenuecat' THEN l.id_b END AS value_b,
+    CASE WHEN l.id_type_b NOT IN ('idfa', 'idfv', 'gaid', 'android_id', 'amazon_advertising_id')
+        AND l.namespace = 'revenuecat' THEN l.id_b END AS personal_value_b,
     CASE WHEN l.id_type_b IN ('idfa', 'idfv', 'gaid', 'android_id', 'amazon_advertising_id') THEN l.id_b END
         AS ad_value_b,
     l.first_observed_at AS first_observed_at,

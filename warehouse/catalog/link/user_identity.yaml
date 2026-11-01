@@ -6,7 +6,7 @@ description: >-
   events with a user_id, Adapty export events. Only source-reported pairs; no fuzzy, similarity, IP, device
   or time matching and no chaining across records or sources (V-07).
 grain: one row per source namespace, account, reported app and pair of ids the source reports together
-keys: [namespace, account_id, app_ref, id_type_a, value_a, ad_value_a, id_type_b, value_b, ad_value_b]
+keys: [namespace, account_id, app_ref, id_type_a, value_a, ad_value_a, id_type_b, value_b, personal_value_b, ad_value_b]
 sources:
   - core.customer_attributes
   - core.user_ad_revenue
@@ -26,6 +26,7 @@ pitfalls:
   - A link holds only inside the source that reported it; joining two sources goes through one id type both report (for example idfv or firebase_app_instance_id), and that join is the agent's choice, not MIA's.
   - One id can pair with many others (a user on several devices, a shared device); MIA does not pick one.
   - Device and advertising ids (idfa, idfv, gaid, android_id, amazon_advertising_id) are in ad_value_a and ad_value_b, hashed for agents by default; join them only with other hashed ad id columns.
+  - RevenueCat id attributes ($appsflyerId, $adjustId, $firebaseAppInstanceId, $tenjinId, ...) are in personal_value_b, hashed for agents like core.customer_attributes.personal_value they come from; join them only with that column or other hashed columns, never with a plain value_a or core id column.
   - The all-zero advertising id of a device without tracking consent links nothing.
   - Values are untrusted source text.
 columns:
@@ -37,7 +38,8 @@ columns:
   - {name: value_a, pii_class: pseudonymous_id, description: "Side A when it is a user or SDK id; NULL when it is a device or advertising id."}
   - {name: ad_value_a, pii_class: ad_id, description: "Side A when it is a device or advertising id (idfa, idfv, gaid, android_id, amazon_advertising_id); NULL otherwise."}
   - {name: id_type_b, description: "What value_b or ad_value_b is, e.g. idfv, gaid, appsflyer_id, appsflyer_customer_user_id, ga4_user_id, adapty_customer_user_id, firebase_app_instance_id, tenjin_id."}
-  - {name: value_b, pii_class: pseudonymous_id, description: "Side B when it is a user or SDK id; NULL when it is a device or advertising id."}
+  - {name: value_b, pii_class: pseudonymous_id, description: "Side B when it is a user or SDK id from a source other than RevenueCat; NULL when it is a device or advertising id or a RevenueCat attribute."}
+  - {name: personal_value_b, pii_class: direct, description: "Side B when it is a RevenueCat id attribute other than a device or advertising id ($appsflyerId, $adjustId, $firebaseAppInstanceId, $tenjinId, ...), taken from core.customer_attributes.personal_value and hashed for agents the same way; NULL otherwise."}
   - {name: ad_value_b, pii_class: ad_id, description: "Side B when it is a device or advertising id; NULL otherwise."}
   - {name: first_observed_at, description: "The earliest record time reporting the pair (attribute update, install or event time; UTC); NULL for daily reports (MAX)."}
   - {name: last_observed_at, description: "The latest such record time (UTC)."}

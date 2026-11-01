@@ -194,7 +194,7 @@ def test_user_identity_holds_only_the_pairs_a_source_reports_on_one_record(wareh
     rows = _rows(
         warehouse,
         "SELECT namespace, account_id, id_type_a, coalesce(value_a, ad_value_a), id_type_b,"
-        " coalesce(value_b, ad_value_b) FROM link.user_identity ORDER BY ALL",
+        " coalesce(value_b, personal_value_b, ad_value_b) FROM link.user_identity ORDER BY ALL",
     )
     assert rows == [
         ("adapty", ADAPTY_APP, "adapty_profile_id", "prof-1", "adapty_customer_user_id", "User-1"),
@@ -228,7 +228,10 @@ def test_no_probabilistic_matching(warehouse: Path) -> None:
     """V-07: look-alike ids, a shared IP, device, country or time, or a chain via a third id never link."""
     values = {
         v
-        for row in _rows(warehouse, "SELECT value_a, ad_value_a, value_b, ad_value_b FROM link.user_identity")
+        for row in _rows(
+            warehouse,
+            "SELECT value_a, ad_value_a, value_b, personal_value_b, ad_value_b FROM link.user_identity",
+        )
         for v in row
         if v is not None
     }
@@ -239,7 +242,8 @@ def test_no_probabilistic_matching(warehouse: Path) -> None:
         frozenset((a, b))
         for a, b in _rows(
             warehouse,
-            "SELECT coalesce(value_a, ad_value_a), coalesce(value_b, ad_value_b) FROM link.user_identity",
+            "SELECT coalesce(value_a, ad_value_a), coalesce(value_b, personal_value_b, ad_value_b)"
+            " FROM link.user_identity",
         )
     }
     # look-alikes: other case, one character more
@@ -273,3 +277,39 @@ def test_identity_sql_uses_no_fuzzy_or_heuristic_matching(model: str) -> None:
     code = "\n".join(line.split("--", 1)[0] for line in sql.splitlines())
     assert _FUZZY.findall(code) == []
     assert _HEURISTIC_INPUTS.findall(code) == []
+
+
+def test_ids_hashed_in_core_stay_hashed_in_the_link_table(warehouse: Path) -> None:
+    """S-10: an id MIA hashes for agents in core keeps a hashed column in link.user_identity.
+
+    RevenueCat id attributes come from ``core.customer_attributes.personal_value`` (``direct``, hashed). A
+    link column holding one of those values must be hashed as well, or the link table would serve in plain
+    text what core hides, and the plain column would no longer join the consistent hash of core.
+    """
+    exposure = dict(
+        _rows(
+            warehouse,
+            "SELECT dataset || '.' || column_name, mcp_exposure FROM meta.columns"
+            " WHERE dataset IN ('core.customer_attributes', 'link.user_identity')",
+        )
+    )
+    assert exposure["core.customer_attributes.personal_value"] == "hash"
+    personal = {v for (v,) in _rows(warehouse, "SELECT personal_value FROM core.customer_attributes")} - {
+        None
+    }
+    assert {"af-1", "IDFV-1"} <= personal
+    columns = ("value_a", "personal_value_b", "ad_value_a", "value_b", "ad_value_b")
+    rows = _rows(
+        warehouse,
+        "SELECT value_a, personal_value_b, ad_value_a, value_b, ad_value_b FROM link.user_identity"
+        " WHERE namespace = 'revenuecat'",
+    )
+    for row in rows:
+        for column, value in zip(columns, row, strict=True):
+            if value in personal:
+                assert exposure[f"link.user_identity.{column}"] == "hash", (column, value)
+    assert ("af-1",) in _rows(
+        warehouse,
+        "SELECT personal_value_b FROM link.user_identity WHERE id_type_b = 'appsflyer_id'"
+        " AND namespace = 'revenuecat'",
+    )
