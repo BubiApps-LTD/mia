@@ -29,6 +29,7 @@ from mia.actions.catalog import ACTION_TYPES, entity_kinds
 from mia.actions.dispatch import DispatchRejectedError, DispatchRequest
 from mia.actions.platforms import WRITE_SPECS
 from mia.actions.proposals import ActionInput, ProposalError, ProposalService, Proposer
+from mia.actions.store import ActionRecord, ProposalStore
 from mia.connectors.apple_ads.connector import AppleAdsConnector
 from mia.connectors.apple_ads.fake import (
     ADGROUP_IOS,
@@ -99,6 +100,11 @@ class Site:
         approval = self.approvals.approve(planned["action_id"], session_id="sess", reauthenticated=True)
         outcome = await self.approvals.execute(approval)
         return planned, outcome.status, outcome.detail
+
+    def action(self, action_id: str) -> ActionRecord:
+        record = ProposalStore(self.engine).action(action_id)
+        assert record is not None
+        return record
 
     def undo(self, planned: dict[str, Any]) -> ActionInput:
         inverse = planned["inverse"]
@@ -391,6 +397,36 @@ async def test_a_bulk_add_apple_refuses_in_part_is_partially_applied(site: Site)
     assert status == "partially_applied", detail
     assert "applied keyword:EXACT:rain alert; not applied keyword:BROAD:storm tracker" in (detail or "")
     assert len(site.api.writes) == 1
+
+
+async def test_the_undo_of_a_partial_keyword_add_pauses_only_what_was_added(site: Site) -> None:
+    """P9 review r1: the undo of a partially applied add names only the keywords Apple created."""
+    group = f"adgroup/{ADGROUP_IOS}"
+    site.api.refuse_texts = frozenset({"storm tracker"})
+    planned, status, detail = await site.run(act(group, "keywords_add", keywords=NEW_KEYWORDS))
+    assert status == "partially_applied", detail
+    with pytest.raises(ProposalError, match="'storm tracker' is not a keyword"):
+        await site.propose(site.undo(planned))  # the stored inverse names the refused keyword too
+    undo = await site.proposals.undo_input(site.action(planned["action_id"]))
+    assert undo.params == {"status": "paused", "keywords": [{"text": "rain alert", "match_type": "EXACT"}]}
+    _, status, detail = await site.run(undo)
+    assert status == "applied", detail
+    assert (await site.fields(group))["keyword:EXACT:rain alert"]["status"] == "PAUSED"
+
+    site.api.refuse_texts = frozenset({"free storm"})
+    negatives = [{"text": "free radar", "match_type": "EXACT"}, {"text": "free storm", "match_type": "EXACT"}]
+    planned, status, detail = await site.run(act(group, "negative_keywords_add", keywords=negatives))
+    assert status == "partially_applied", detail
+    undo = await site.proposals.undo_input(site.action(planned["action_id"]))
+    assert undo.params == {"status": "paused", "negative_keywords": negatives[:1]}
+    _, status, detail = await site.run(undo)
+    assert status == "applied", detail
+    assert (await site.fields(group))["negative_keyword:EXACT:free radar"] == "PAUSED"
+
+    planned, status, _ = await site.run(act(f"campaign/{CAMPAIGN_IOS}", "set_status", status="paused"))
+    assert status == "applied"
+    undo = await site.proposals.undo_input(site.action(planned["action_id"]))
+    assert (undo.action_type, undo.params) == ("set_status", {"status": "active"})
 
 
 async def test_negative_keywords_on_a_campaign_and_an_ad_group_are_added_and_paused_by_undo(

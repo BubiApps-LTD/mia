@@ -29,7 +29,7 @@ HTTP 400/401/403/404/409/422/429 → ``failed``, nothing applied; any other answ
 """
 
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from decimal import Decimal, InvalidOperation
 from typing import Any, Final
 
@@ -148,6 +148,20 @@ def keywords_of(params: Mapping[str, Any], key: str, *, bids: bool) -> list[Keyw
 
 def _plain(keywords: Sequence[Keyword]) -> list[dict[str, str]]:
     return [{"text": text, "match_type": match} for match, text, _ in keywords]
+
+
+def _applied_only(
+    inverse_params: Mapping[str, Any], which: str, key_of: Any, applied: Collection[str]
+) -> dict[str, Any]:
+    """The inverse of a bulk add narrowed to the keywords in ``applied`` (their live field names)."""
+    items = inverse_params.get(which)
+    kept = [
+        k
+        for k in (items if isinstance(items, list) else [])
+        if isinstance(k, Mapping)
+        and key_of(str(k.get("match_type") or ""), str(k.get("text") or "")) in applied
+    ]
+    return {**inverse_params, which: kept}
 
 
 # --- platform rules --------------------------------------------------------------------------------------
@@ -391,6 +405,9 @@ class KeywordsAdd:
             Impact(keywords_added=len(keywords)),
         )
 
+    def applied_inverse(self, inverse_params: Mapping[str, Any], applied: Collection[str]) -> dict[str, Any]:
+        return _applied_only(inverse_params, "keywords", keyword_key, applied)
+
 
 class NegativeKeywordsAdd:
     source = SOURCE
@@ -418,6 +435,9 @@ class NegativeKeywordsAdd:
             (UNDO_ADD_WARNING,),
             Impact(keywords_added=len(keywords)),
         )
+
+    def applied_inverse(self, inverse_params: Mapping[str, Any], applied: Collection[str]) -> dict[str, Any]:
+        return _applied_only(inverse_params, "negative_keywords", negative_key, applied)
 
 
 SPECS: Final[Mapping[tuple[str, str], WriteSpec]] = {

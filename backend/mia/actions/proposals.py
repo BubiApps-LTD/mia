@@ -54,8 +54,9 @@ from mia.actions.guardrails import (
     reservation,
 )
 from mia.actions.platforms import WRITE_SPECS
-from mia.actions.spec import ActionRejectedError, Impact, WriteSpecs
+from mia.actions.spec import ActionRejectedError, Impact, PartialInverse, WriteSpecs
 from mia.actions.store import (
+    ActionRecord,
     NewAction,
     NewProposal,
     ProposalRecord,
@@ -80,6 +81,7 @@ MAX_EVIDENCE_BYTES: Final = 12_000
 EVIDENCE_ACCESS: Final = "access"
 """The key of an evidence snapshot's access digest: the reading token's table access and the exposure
 policy it was read under. Only a caller with the same digest gets the snapshot's result back (S-10)."""
+PARTIAL: Final = frozenset({"partially_applied", "reconciled_partially_applied"})
 LIST_DEFAULT: Final = 20
 LIST_MAX: Final = 100
 STATUS_FIELD: Final = "status"
@@ -478,6 +480,36 @@ class ProposalService:
                 f"the evidence snapshots exceed {MAX_EVIDENCE_BYTES} bytes; aggregate or narrow the queries"
             )
         return out
+
+    # --- undo -------------------------------------------------------------------------------------------
+
+    async def undo_input(self, action: ActionRecord) -> ActionInput:
+        """The undo of an applied action as a new action input: its stored inverse. For a partially applied
+        bulk action (a spec with ``applied_inverse``) the inverse is narrowed to the items whose changed
+        field holds its expected value in a fresh live read, so the undo never names an item that was not
+        applied; ``ProposalError`` when none is left."""
+        inverse = action.inverse
+        params = dict(inverse.get("params") or {})
+        spec: object = self._specs.get((action.source, action.action_type))
+        if action.status in PARTIAL and isinstance(spec, PartialInverse):
+            try:
+                live = await self._live_read(action.connection_id, action.source, action.entity)
+            except EntityNotFoundError:
+                raise ProposalError("the entity is no longer in the account; nothing to undo") from None
+            except Exception as exc:
+                raise ProposalError(f"the live read failed ({type(exc).__name__}); try again") from None
+            now = plain({f: live.fields.get(f) for f in action.after})
+            applied = [f for f in action.after if now[f] == action.after[f]]
+            params = spec.applied_inverse(params, applied)
+            if not applied or not any(isinstance(v, list) and v for v in params.values()):
+                raise ProposalError("nothing the action changed holds any more; nothing to undo")
+        return ActionInput(
+            source=action.source,
+            entity=action.entity,
+            action_type=str(inverse.get("action_type")),
+            params=params,
+            connection_id=action.connection_id,
+        )
 
     # --- cancel -----------------------------------------------------------------------------------------
 

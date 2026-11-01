@@ -10,10 +10,10 @@ engine reads the live state and dispatches. The connectors register their specs 
 a proposal for an action type without a spec is refused as not supported yet.
 """
 
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
 from decimal import Decimal
-from typing import Any, Protocol
+from typing import Any, Protocol, runtime_checkable
 
 from mia.connectors.base.live import LiveEntity
 
@@ -66,6 +66,17 @@ class WriteSpec(Protocol):
     def plan(self, kind: str, params: Mapping[str, Any], live: LiveEntity) -> Change:
         """The planned change of ``params`` on the live entity of ``kind``; ``ActionRejectedError``
         otherwise."""
+        ...
+
+
+@runtime_checkable
+class PartialInverse(Protocol):
+    """A spec whose action changes several independent items at once (a bulk add): when only some of them
+    applied, the inverse is narrowed to those, since the inverse of an item that was never created is
+    refused."""
+
+    def applied_inverse(self, inverse_params: Mapping[str, Any], applied: Collection[str]) -> dict[str, Any]:
+        """``inverse_params`` for the changed fields in ``applied`` only (possibly with an empty list)."""
         ...
 
 

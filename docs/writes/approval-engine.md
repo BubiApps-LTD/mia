@@ -78,7 +78,7 @@ Panel: the user reviews → approval or rejection per action
 ## As built (P9.04)
 
 - **Panel:** the [Actions page](../panel/panel.md#actions) (`backend/mia/panel_api/actions.py`) is the only caller of `approve` and `execute`: one approval per action and its execution in the same request; `reauthenticated` is true only after the password or a TOTP code was checked in that request (required for `reauth_required` actions). Approve all checks the documented rules on the server (exact expanded list, pending, no re-authentication, every guardrail passed, at most 10) and writes a separate approval per action.
-- **Undo:** `POST /api/actions/{id}/undo` turns an applied action's `inverse` into a new proposal through `ProposalService.propose` (proposer `panel`, audit actor `panel:<session>`, idempotency key `undo:<action>:<n>`); it meets the master switch, enablement, binding, live read and guardrails like any proposal and needs its own approval.
+- **Undo:** `POST /api/actions/{id}/undo` turns an applied action's `inverse` into a new proposal through `ProposalService.propose` (proposer `panel`, audit actor `panel:<session>`, idempotency key `undo:<action>:<n>`); it meets the master switch, enablement, binding, live read and guardrails like any proposal and needs its own approval. The inverse comes from `ProposalService.undo_input`: for a partially applied bulk add (Apple Ads `keywords_add`, `negative_keywords_add`: specs with `applied_inverse`) a fresh live read keeps only the keywords whose field holds its expected value, so the undo never names a keyword that was not created; with none left it is refused.
 
 ## As built (P9.10)
 

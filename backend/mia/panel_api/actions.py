@@ -46,7 +46,7 @@ from mia.actions.guardrails import (
     GuardrailError,
     GuardrailStore,
 )
-from mia.actions.proposals import EVIDENCE_ACCESS, ActionInput, ProposalError, ProposalService, Proposer
+from mia.actions.proposals import EVIDENCE_ACCESS, ProposalError, ProposalService, Proposer
 from mia.actions.store import ActionRecord, ProposalStore
 from mia.panel_api.auth import reauthenticate, require_session
 from mia.panel_api.security import PASSWORD_MAX, PanelSession
@@ -599,21 +599,8 @@ async def undo_action(action_id: str, session: Session, request: Request) -> Und
         f"panel: back to the values read before it. {catalog.UNDO_NOTICE}"
     )
     try:
-        result = await service.propose(
-            proposer,
-            action.project_id,
-            [
-                ActionInput(
-                    source=action.source,
-                    entity=action.entity,
-                    action_type=str(action.inverse.get("action_type")),
-                    params=dict(action.inverse.get("params") or {}),
-                    connection_id=action.connection_id,
-                )
-            ],
-            rationale,
-            idempotency_key=key,
-        )
+        undo = await service.undo_input(action)
+        result = await service.propose(proposer, action.project_id, [undo], rationale, idempotency_key=key)
     except ProposalError as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from None
     return UndoResult(proposal_id=result["proposal_id"], replayed=bool(result["replayed"]))
