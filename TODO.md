@@ -247,7 +247,7 @@ infra/scripts/gate verify:smoke
 - [ ] ⛓P7.04 **P7.07 — Join recipes.** Catalog join recipes (keys only, no formulas) for revenue ↔ claims ↔ campaigns and the other core questions.
 - [ ] ⛓P7.07 **P7.08 — scn_agent_troas_data_path (J-04).** An MCP client finds and queries the tables Q-01 needs on demo data and gets provenance.
 - [x] ⛓P7.03 **P7.09 — Personal data erasure (V-01 exception).** `mia purge --user-key`: rewrite affected Parquet via identity links, clean derived tables, caches, evidence and logs, suppress-on-restore list, no re-ingest, `meta.retention_log`; `erasure:test` real. Kritik yol.
-- [ ] ⛓P7.01 **P7.10 — scn_app_registry_mapping (J-03) full path.** Second project reuses account connections; unassigned campaigns land in Unassigned; manual assignment persists.
+- [x] ⛓P7.01 **P7.10 — scn_app_registry_mapping (J-03) full path.** Second project reuses account connections; unassigned campaigns land in Unassigned; manual assignment persists.
 
 ### Kabul kriterleri
 - `scn_app_registry_mapping`, `scn_agent_troas_data_path`, `scn_as_of_query` pass.

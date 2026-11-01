@@ -75,7 +75,7 @@ P2.04, J-03; code in `backend/mia/panel_api/projects.py` and `panel/src/projects
 - **Errors:** 404 unknown project, app, connection or binding; 409 conflict; 422 invalid input (bundle ID `com.example.app` form, package name Java-identifier segments, App Store ID digits).
 - **Warehouse:** the rows live in `state.sqlite` (`apps`, revision `0009`); the next warehouse run copies them into `core.apps` and `core.project_bindings` ([core tables](../data/core-tables.md)). The demo world registers its apps the same way.
 - **Project page tabs (P2.04):** **Apps** (list, remove, add form: platform, optional store connection, name, bundle ID/package name, App Store ID), **Sources** (bindings table with unbind; bind form: connection, part type, part ID), **Repos** (placeholder until the GitHub integration, P8.01). Campaigns, Actions and Data tabs arrive with P2.07/P7.01, P9 and P2.08. Tabs follow the WAI-ARIA tabs pattern (arrow keys, Home/End). Name, aliases and description are edited above the tabs.
-- Account connections are created on the source cards (P2.06; the Sources tab shows them below the bindings) and managed on the [Connections](#connections) page (P2.05); campaigns are assigned automatically through the app registry (P7.01) and by hand on Unassigned; the full J-03 path is P7.10.
+- Account connections are created on the source cards (P2.06; the Sources tab shows them below the bindings) and managed on the [Connections](#connections) page (P2.05); campaigns are assigned automatically through the app registry (P7.01) and by hand on Unassigned; the user checks a project's campaigns in the Data page's project-scoped preview of `core.ad_campaigns`. The full J-03 path is covered by `scn_app_registry_mapping` (P7.10).
 
 ## Connections
 
