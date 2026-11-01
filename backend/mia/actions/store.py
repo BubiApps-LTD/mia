@@ -9,8 +9,8 @@ move loses) and appends the matching ``action_events`` row in the same transacti
 """
 
 import json
-from collections.abc import Collection, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Any
@@ -62,6 +62,12 @@ class NewAction:
     warnings: Sequence[str]
     live_read_at: datetime
     payload_digest: str
+    guardrails: Sequence[Mapping[str, str]] = field(default_factory=tuple)
+    """The guardrail checks the action passed at proposal time (P9.02)."""
+    budget_increase: Decimal | None = None
+    """The daily budget increase it reserves against its account's limit, in ``budget_currency``."""
+    budget_currency: str | None = None
+    reauth_required: bool = False
 
 
 @dataclass(frozen=True)
@@ -98,6 +104,10 @@ class ActionRecord:
     payload_digest: str
     status: str
     updated_at: str
+    guardrails: list[dict[str, str]]
+    budget_increase: str | None
+    budget_currency: str | None
+    reauth_required: bool
 
 
 @dataclass(frozen=True)
@@ -146,6 +156,10 @@ def _action(row: Any) -> ActionRecord:
         payload_digest=m["payload_digest"],
         status=m["status"],
         updated_at=m["updated_at"],
+        guardrails=json.loads(m["guardrails"]),
+        budget_increase=m["budget_increase"],
+        budget_currency=m["budget_currency"],
+        reauth_required=bool(m["reauth_required"]),
     )
 
 
@@ -155,10 +169,19 @@ class ProposalStore:
 
     # --- write ------------------------------------------------------------------------------------------
 
-    def create(self, proposal: NewProposal, actor: str) -> None:
-        """Write the proposal, its actions in ``pending_approval`` and one audit event per action."""
+    def create(
+        self,
+        proposal: NewProposal,
+        actor: str,
+        precheck: Callable[[SAConnection], Sequence[NewAction]] | None = None,
+    ) -> None:
+        """Write the proposal, its actions in ``pending_approval`` and one audit event per action.
+
+        ``precheck`` runs first in the same transaction and returns the actions to write (it re-checks
+        what a concurrent writer may have changed and raises to refuse)."""
         when = iso(proposal.created_at)
         with self._engine.begin() as conn:
+            actions = precheck(conn) if precheck is not None else proposal.actions
             conn.execute(
                 insert(action_proposals).values(
                     proposal_id=proposal.proposal_id,
@@ -171,7 +194,7 @@ class ProposalStore:
                     expires_at=iso(proposal.expires_at),
                 )
             )
-            for seq, a in enumerate(proposal.actions, start=1):
+            for seq, a in enumerate(actions, start=1):
                 conn.execute(
                     insert(proposal_actions).values(
                         action_id=a.action_id,
@@ -193,6 +216,10 @@ class ProposalStore:
                         payload_digest=a.payload_digest,
                         status=state_machine.PENDING,
                         updated_at=when,
+                        guardrails=dumps(list(a.guardrails)),
+                        budget_increase=None if a.budget_increase is None else str(a.budget_increase),
+                        budget_currency=a.budget_currency,
+                        reauth_required=int(a.reauth_required),
                     )
                 )
                 self._event(conn, a.action_id, when, None, state_machine.PENDING, actor, "proposed")
@@ -332,19 +359,23 @@ class ProposalStore:
             ).all()
         return [EventRecord(**r._mapping) for r in rows]
 
-    def blocking(self, source: str, connection_id: str, entity: str) -> list[str]:
+    def blocking(
+        self, source: str, connection_id: str, entity: str, conn: SAConnection | None = None
+    ) -> list[str]:
         """Actions on the entity whose outcome is not known yet (``dispatching`` / ``unknown``)."""
-        with self._engine.connect() as conn:
-            return list(
-                conn.execute(
-                    select(proposal_actions.c.action_id).where(
-                        proposal_actions.c.source == source,
-                        proposal_actions.c.connection_id == connection_id,
-                        proposal_actions.c.entity == entity,
-                        proposal_actions.c.status.in_(sorted(state_machine.OUTCOME_UNKNOWN)),
-                    )
-                ).scalars()
-            )
+        if conn is None:
+            with self._engine.connect() as own:
+                return self.blocking(source, connection_id, entity, own)
+        return list(
+            conn.execute(
+                select(proposal_actions.c.action_id).where(
+                    proposal_actions.c.source == source,
+                    proposal_actions.c.connection_id == connection_id,
+                    proposal_actions.c.entity == entity,
+                    proposal_actions.c.status.in_(sorted(state_machine.OUTCOME_UNKNOWN)),
+                )
+            ).scalars()
+        )
 
 
 def pending_counts(engine: Engine, projects: Collection[str] | None, now: datetime) -> dict[str, int]:

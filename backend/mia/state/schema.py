@@ -437,6 +437,13 @@ proposal_actions = Table(
     Column("payload_digest", Text, nullable=False),  # hex SHA-256 the approval is bound to (P9.03)
     Column("status", Text, nullable=False),
     Column("updated_at", Text, nullable=False),  # ISO 8601 UTC of the last status change
+    # revision 0015 (P9.02): the guardrail checks at proposal time (JSON list), the daily budget increase
+    # the action reserves against its account limit (decimal text) in ``budget_currency``, and whether its
+    # approval needs re-authentication; fixed like the payload.
+    Column("guardrails", Text, nullable=False, server_default="[]"),
+    Column("budget_increase", Text),
+    Column("budget_currency", Text),
+    Column("reauth_required", Integer, nullable=False, server_default="0"),
     CheckConstraint(
         "status IN (" + ", ".join(f"'{s}'" for s in ACTION_STATUSES) + ")", name="ck_proposal_actions_status"
     ),
@@ -456,4 +463,38 @@ action_events = Table(
     Column("actor", Text, nullable=False),  # token:<id> / panel:<session> / system
     Column("detail", Text),
     Index("ix_action_events_action_id", "action_id", "event_id"),
+)
+
+# --- write guardrails (revision 0015, P9.02, S-05) --------------------------------------------------------
+# The master switch, enablement and numeric limits are ``settings`` keys ``writes.*``
+# (mia.actions.guardrails).
+# Per-entity daily budget ceilings (scope ``entity``) and per-account daily increase limits (scope
+# ``account``, entity '') live here; every guardrail setting change is one append-only event.
+
+write_budget_limits = Table(
+    "write_budget_limits",
+    metadata,
+    Column(
+        "connection_id",
+        Text,
+        ForeignKey("connections.connection_id", ondelete="CASCADE"),
+        primary_key=True,
+    ),
+    Column("scope", Text, primary_key=True),  # entity | account
+    Column("entity", Text, primary_key=True),  # <kind>/<id>; '' for the account limit
+    Column("amount", Text, nullable=False),  # decimal text in whole currency units
+    Column("currency", Text, nullable=False),  # ISO 4217
+    Column("updated_at", Text, nullable=False),  # ISO 8601 UTC
+    CheckConstraint("scope IN ('entity', 'account')", name="ck_write_budget_limits_scope"),
+    CheckConstraint("(scope = 'account') = (entity = '')", name="ck_write_budget_limits_entity"),
+)
+
+write_setting_events = Table(
+    "write_setting_events",
+    metadata,
+    Column("event_id", Integer, primary_key=True, autoincrement=True),
+    Column("at", Text, nullable=False),  # ISO 8601 UTC
+    Column("actor", Text, nullable=False),  # panel:<session> / cli / system
+    Column("setting", Text, nullable=False),  # e.g. writes.master_switch, budget_ceiling:<conn>:<entity>
+    Column("value", Text, nullable=False),  # JSON of the new value (null = cleared)
 )

@@ -192,6 +192,10 @@ def site(tmp_path: Path) -> Iterator[Site]:
         clock=clock,
         panel_base=lambda: "https://mia.example.com",
     )
+    rules = service.guardrails()  # P9.02: writes are off by default; these tests propose with them on
+    rules.set_master_switch(True, actor="test")
+    rules.set_enabled("meta_ads", "set_status", True, actor="test")
+    rules.set_enabled("meta_ads", "set_daily_budget", True, actor="test")
     yield Site(engine, service, platform, clock)
     engine.dispose()
 
@@ -482,6 +486,7 @@ def test_the_triggers_exist_in_a_migrated_database(tmp_path: Path) -> None:
 
 
 def test_capabilities_list_the_catalog_with_support_constraints_and_writes_off(site: Site) -> None:
+    site.service.guardrails().set_master_switch(False, actor="test")
     caps = site.service.capabilities(ALL, "p1")
     assert caps["master_switch"] == "off"
     assert caps["proposal_lifetime_hours"] == 24
@@ -497,9 +502,19 @@ def test_capabilities_list_the_catalog_with_support_constraints_and_writes_off(s
     apple = next(p for p in caps["platforms"] if p["platform"] == "apple_ads")
     assert apple["connections"] == []
     assert "keywords_add" in {a["action_type"] for a in apple["actions"]}
-    assert ("budget_increase_per_action", "at most 30%") in {
-        (g["rule"], g["default"]) for g in caps["guardrails"]
+    assert ("budget_increase_per_action", "at most 30%", "at most 30%") in {
+        (g["rule"], g["default"], g["current"]) for g in caps["guardrails"]
     }
+    assert by_type["set_status"]["why_not_enabled"].startswith("writes are off")
+    site.service.guardrails().set_master_switch(True, actor="test")
+    on = site.service.capabilities(ALL, "p1")
+    assert on["master_switch"] == "on"
+    meta_on = {
+        a["action_type"]: a for p in on["platforms"] if p["platform"] == "meta_ads" for a in p["actions"]
+    }
+    assert meta_on["set_status"]["enabled"] is True
+    assert meta_on["set_status"]["why_not_enabled"] is None
+    assert meta_on["targeting_countries"]["enabled"] is False
     with pytest.raises(ProposalError, match="may not use"):
         site.service.capabilities(P2_ONLY, "p1")
 

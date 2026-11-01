@@ -12,6 +12,7 @@ proposal for that platform is refused as not supported yet.
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from decimal import Decimal
 from typing import Any, Final, Protocol
 
 from mia.connectors.base.live import LiveEntity
@@ -19,6 +20,29 @@ from mia.connectors.base.live import LiveEntity
 
 class ActionRejectedError(ValueError):
     """The action breaks a platform constraint or its params are invalid; the message says which."""
+
+
+@dataclass(frozen=True)
+class Impact:
+    """What the guardrails measure (docs/writes/guardrails.md), declared by the spec that knows the fields.
+
+    Amounts are in the entity's ``currency`` and in whole currency units (not micros). A field left at its
+    default means the action does not change that dimension.
+    """
+
+    currency: str | None = None
+    budget_before: Decimal | None = None
+    """The entity's daily budget before the action (``set_daily_budget``)."""
+    budget_after: Decimal | None = None
+    bid_before: Decimal | None = None
+    """The bid or target value before the action (``set_bid_target``, keyword bids)."""
+    bid_after: Decimal | None = None
+    countries_added: int = 0
+    keywords_added: int = 0
+    starts_paused: bool = False
+    """The action starts a paused entity."""
+    started_budget: Decimal | None = None
+    """The daily budget the started entity spends against; counted as a budget increase."""
 
 
 @dataclass(frozen=True)
@@ -31,6 +55,8 @@ class Change:
     inverse_params: Mapping[str, Any]
     """The action (same catalog) that brings the touched fields back to their proposal-time values."""
     warnings: tuple[str, ...] = field(default_factory=tuple)
+    impact: Impact = field(default_factory=Impact)
+    """What the guardrails measure; the default changes no budget, bid, country or keyword."""
 
 
 class WriteSpec(Protocol):

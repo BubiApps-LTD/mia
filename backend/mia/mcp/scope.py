@@ -209,6 +209,9 @@ class ScopedService:
             self.reader.campaign_assignment,
             specs={(SOURCE, "set_status"): FixturePause()},
         )
+        rules = self.proposals.guardrails()  # writes are off by default (P9.02): the site turns its pause on
+        rules.set_master_switch(True, actor="isolation-fixture")
+        rules.set_enabled(SOURCE, "set_status", True, actor="isolation-fixture")
         self._finalizer = weakref.finalize(self, _close, self._worker, self._engine, folder)
 
     def close(self) -> None:

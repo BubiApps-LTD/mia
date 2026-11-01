@@ -16,9 +16,14 @@ the panel (U-02) and execution only through ``ApprovalService`` (P9.03); this mo
    ``link.campaign_app`` assigns it to the project. A refusal names neither the other project nor the
    entity's name;
 4. no action on the entity has an unknown outcome (``dispatching`` / ``unknown``);
-5. the live state is read (``live_get``) and the spec plans the change: touched fields, before/after, the
-   inverse action and platform warnings; a platform constraint breach refuses the plan;
-6. the evidence queries run in the project scope through the query sandbox and their first rows are kept as
+5. the write master switch is on and the action type is enabled for the platform (P9.02, before any API
+   call);
+6. the live state is read (``live_get``) and the spec plans the change: touched fields, before/after, the
+   inverse action, platform warnings and the guardrail impact; a platform constraint breach refuses the plan;
+7. **guardrails (S-05, P9.02):** the per-action limits, the entity's budget ceiling, the account's daily
+   increase limit and the daily action limit, counting what pending, in-flight and recently applied actions
+   reserve (``mia.actions.guardrails``); they run again inside the write transaction;
+8. the evidence queries run in the project scope through the query sandbox and their first rows are kept as
    a snapshot.
 
 The proposal is then written with every action in ``pending_approval``, a payload digest per action (the
@@ -33,10 +38,22 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, Final
 
 import anyio.to_thread
+from sqlalchemy import Connection as SAConnection
 from sqlalchemy import Engine
 
 from mia.actions import catalog, state_machine
-from mia.actions.spec import WRITE_SPECS, ActionRejectedError, WriteSpecs
+from mia.actions.guardrails import (
+    LIMIT_DEFAULTS,
+    PERCENT_LIMITS,
+    GuardrailSettings,
+    GuardrailStore,
+    GuardrailViolation,
+    Planned,
+    Verdict,
+    evaluate,
+    reservation,
+)
+from mia.actions.spec import WRITE_SPECS, ActionRejectedError, Impact, WriteSpecs
 from mia.actions.store import (
     NewAction,
     NewProposal,
@@ -161,6 +178,9 @@ class ProposalService:
     def _store(self) -> ProposalStore:
         return ProposalStore(self._engine())
 
+    def guardrails(self) -> GuardrailStore:
+        return GuardrailStore(self._engine(), self._clock)
+
     def _project(self, proposer: Proposer, project: str) -> ProjectSnapshot:
         if not isinstance(project, str) or not project.strip():
             raise ProposalError("project is required: a project ID (see project_resolve)")
@@ -203,15 +223,17 @@ class ProposalService:
             )
             if found is not None:
                 return {**await anyio.to_thread.run_sync(self._view, found), "replayed": True}
-        planned: list[NewAction] = []
+        rules = await anyio.to_thread.run_sync(self.guardrails().settings)
+        planned: list[tuple[NewAction, Impact]] = []
         errors: list[str] = []
         for n, action in enumerate(actions, start=1):
             try:
-                planned.append(await self._plan(snapshot, project, action))
+                planned.append(await self._plan(snapshot, project, action, rules))
             except ProposalError as exc:
                 errors.append(f"action {n}: {exc}")
         if errors:
             raise ProposalError("proposal refused, nothing recorded: " + "; ".join(errors))
+        await anyio.to_thread.run_sync(self._guarded, planned, None)
         snapshots = await anyio.to_thread.run_sync(self._evidence, evidence, evidence_run)
         now = self._clock()
         proposal = NewProposal(
@@ -223,20 +245,65 @@ class ProposalService:
             evidence=snapshots,
             created_at=now,
             expires_at=now + self._lifetime,
-            actions=planned,
+            actions=[a for a, _ in planned],
         )
-        await anyio.to_thread.run_sync(self._create, proposal, proposer.actor)
+        await anyio.to_thread.run_sync(self._create, proposal, planned, proposer.actor)
         return {**await anyio.to_thread.run_sync(self._view, proposal.proposal_id), "replayed": False}
 
-    def _create(self, proposal: NewProposal, actor: str) -> None:
-        store = self._store()
-        for a in proposal.actions:  # again inside the write path: a dispatch may have started meanwhile
-            if store.blocking(a.source, a.connection_id, a.entity):
-                raise ProposalError(
-                    "proposal refused, nothing recorded: an action on one of its entities has an unknown "
-                    "outcome; wait until it is reconciled"
+    def _guarded(
+        self, planned: Sequence[tuple[NewAction, Impact]], conn: SAConnection | None
+    ) -> list[NewAction]:
+        """The plan's actions with their guardrail verdicts; ``ProposalError`` naming each broken one."""
+        if conn is None:
+            with self._engine().connect() as own:
+                return self._guarded(planned, own)
+        rules = self.guardrails().settings(conn)
+        verdicts = evaluate(
+            rules,
+            [
+                Planned(a.connection_id, a.source, a.action_type, a.entity, a.entity_kind, impact)
+                for a, impact in planned
+            ],
+            reservation(conn, self._clock()),
+        )
+        errors = [
+            f"action {n}: guardrail: {v}"
+            for n, v in enumerate(verdicts, start=1)
+            if isinstance(v, GuardrailViolation)
+        ]
+        if errors:
+            raise ProposalError("proposal refused, nothing recorded: " + "; ".join(errors))
+        out: list[NewAction] = []
+        for (a, _), v in zip(planned, verdicts, strict=True):
+            assert isinstance(v, Verdict)  # noqa: S101 - errors were raised above
+            out.append(
+                NewAction(
+                    **{
+                        **a.__dict__,
+                        "guardrails": [dict(c) for c in v.checks],
+                        "budget_increase": v.budget_increase,
+                        "budget_currency": v.currency,
+                        "reauth_required": v.reauth_required,
+                    }
                 )
-        store.create(proposal, actor)
+            )
+        return out
+
+    def _create(self, proposal: NewProposal, planned: Sequence[tuple[NewAction, Impact]], actor: str) -> None:
+        store = self._store()
+
+        def precheck(conn: SAConnection) -> list[NewAction]:
+            # again inside the write transaction: a dispatch may have started, a setting or another
+            # proposal's reservation may have changed meanwhile
+            for a in proposal.actions:
+                if store.blocking(a.source, a.connection_id, a.entity, conn):
+                    raise ProposalError(
+                        "proposal refused, nothing recorded: an action on one of its entities has an "
+                        "unknown outcome; wait until it is reconciled"
+                    )
+            return self._guarded(planned, conn)
+
+        store.create(proposal, actor, precheck)
 
     @staticmethod
     def _check_request(
@@ -296,7 +363,9 @@ class ProposalService:
             return bound == [project]
         return self._assignment(source, campaign) == project
 
-    async def _plan(self, snapshot: ProjectSnapshot, project: str, action: ActionInput) -> NewAction:
+    async def _plan(
+        self, snapshot: ProjectSnapshot, project: str, action: ActionInput, rules: GuardrailSettings
+    ) -> tuple[NewAction, Impact]:
         source, action_type = action.source, action.action_type
         if source not in catalog.PLATFORMS:
             raise ProposalError(f"platform must be one of {', '.join(catalog.PLATFORMS)}")
@@ -315,6 +384,10 @@ class ProposalService:
         spec = self._specs.get((source, action_type))
         if spec is None:
             raise ProposalError(f"{action_type} on {source} is not supported by this version yet")
+        try:
+            rules.check_enabled(source, action_type)
+        except GuardrailViolation as exc:
+            raise ProposalError(str(exc)) from None
         connection = self._connection(snapshot, project, action)
         entity = f"{kind}/{entity_id}"
         if kind == "campaign" and not await anyio.to_thread.run_sync(
@@ -359,7 +432,7 @@ class ProposalService:
             live_read_at=live.read_at,
             payload_digest="",
         )
-        return NewAction(**{**new.__dict__, "payload_digest": payload_digest(project, new)})
+        return NewAction(**{**new.__dict__, "payload_digest": payload_digest(project, new)}), change.impact
 
     @staticmethod
     def _evidence(evidence: Sequence[EvidenceInput], run: EvidenceRun | None) -> list[dict[str, Any]]:
@@ -504,6 +577,8 @@ class ProposalService:
                     "warnings": a.warnings,
                     "live_read_at": a.live_read_at,
                     "payload_digest": a.payload_digest,
+                    "guardrails": a.guardrails,
+                    "reauthentication_required": a.reauth_required,
                 }
                 for a in record.actions
             ],
@@ -526,6 +601,7 @@ class ProposalService:
     def capabilities(self, proposer: Proposer, project: str) -> dict[str, Any]:
         """Platform x action type for the project: catalog, support, connection, constraints, guardrails."""
         snapshot = self._project(proposer, project)
+        rules = self.guardrails().settings()
         bound = {b.connection_id for b in snapshot.bindings if b.project_id == project}
         platforms = []
         for source in catalog.PLATFORMS:
@@ -540,34 +616,69 @@ class ProposalService:
                 if not kinds:
                     continue
                 supported = (source, action_type) in self._specs
+                enabled = supported and rules.is_enabled(source, action_type)
+                if enabled:
+                    why = None
+                elif not supported:
+                    why = "not supported by this version yet"
+                elif not rules.master_switch:
+                    why = "writes are off: the write master switch is off (set in the panel)"
+                else:
+                    why = "not enabled for this platform (enabled one by one in the panel)"
                 actions.append(
                     {
                         "action_type": action_type,
                         "entity_kinds": list(kinds),
                         "description": catalog.ACTION_DESCRIPTIONS[action_type],
                         "supported": supported,
-                        "enabled": False,
-                        "why_not_enabled": (
-                            "writes are off: the master switch and per-action enablement are set in the panel"
-                            if supported
-                            else "not supported by this version yet"
-                        ),
+                        "enabled": enabled,
+                        "why_not_enabled": why,
                     }
                 )
             platforms.append(
                 {
                     "platform": source,
                     "connections": connections,
+                    "account_limits": [
+                        {
+                            "connection_id": c,
+                            "daily_budget_increase_limit": (
+                                rules.account_limits[c].show() if c in rules.account_limits else None
+                            ),
+                        }
+                        for c in connections
+                    ],
                     "constraints": list(catalog.PLATFORM_CONSTRAINTS[source]),
                     "actions": actions,
                 }
             )
         return {
             "project_id": project,
-            "master_switch": "off",
+            "master_switch": "on" if rules.master_switch else "off",
             "proposal_lifetime_hours": int(self._lifetime.total_seconds() // 3600),
             "platforms": platforms,
-            "guardrails": [{"rule": r, "default": d} for r, d in catalog.GUARDRAIL_DEFAULTS],
+            "guardrails": [
+                {"rule": r, "default": d, "current": _current(rules, r, d)}
+                for r, d in catalog.GUARDRAIL_DEFAULTS
+            ],
             "notice": catalog.UNDO_NOTICE,
             "generated_at": iso(self._clock()),
         }
+
+
+def _current(rules: GuardrailSettings, rule: str, default: str) -> str:
+    """The installation's value of a guardrail rule, in the words of ``catalog.GUARDRAIL_DEFAULTS``."""
+    if rule == "write_master_switch":
+        return "on" if rules.master_switch else "off"
+    if rule == "enablement":
+        return f"{len(rules.enabled)} platform and action type pairs enabled"
+    if rule in LIMIT_DEFAULTS:
+        value = rules.limits[rule]
+        if rule == "actions_applied_per_day":
+            return str(value)
+        return f"at most {value}%" if rule in PERCENT_LIMITS else f"at most {value}"
+    if rule == "daily_budget_ceiling_per_entity":
+        return "set per entity in the panel; no budget increase without it"
+    if rule == "daily_budget_increase_per_account":
+        return "set per account in the panel (see account_limits); no budget increase without it"
+    return default

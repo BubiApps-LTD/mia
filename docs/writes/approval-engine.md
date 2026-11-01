@@ -1,6 +1,6 @@
 # Write actions and approval engine
 
-> Last updated: 2026-10-31 — P9.01 · Source: blueprint §12.1, §12.4 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P9.02 · Source: blueprint §12.1, §12.4 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Flow
 
@@ -50,5 +50,6 @@ Panel: the user reviews → approval or rejection per action
 - **State machine:** `pending_approval → approved | rejected | expired | cancelled`; `approved → dispatching | stale | failed | manual_required`; `dispatching → applied | failed | partially_applied | unknown | manual_required`; `unknown → reconciled_applied | reconciled_failed | reconciled_partially_applied`; `manual_required → applied | failed | cancelled | expired`; every other status is final. `cancelled` is the agent's `actions_cancel` of a pending action. `ProposalStore.transition` checks the move, applies it only from the status it read and appends the event in the same transaction.
 - **Expiry:** pending actions become `expired` (actor `system`) once 24 hours have passed since the proposal; every proposal call expires the due ones first, and pending counts ignore expired proposals.
 - **Immutable records:** SQLite triggers refuse deleting a proposal or an action, changing an action's payload columns and changing or deleting an audit event.
-- **Not yet:** guardrails, master switch and enablement (P9.02), approval and execution (P9.03), the panel review page at `/actions/<proposal_id>` (P9.04), the platform write specs (P9.06-P9.09).
+- **Guardrails (P9.02):** after the catalog and spec checks the master switch and the action type's enablement are checked before any API call; after the live read the plan runs the [guardrails](guardrails.md#as-built-p902) with the reservation, and again inside the write transaction. Each action stores its checks, its reserved budget increase and `reauth_required`.
+- **Not yet:** approval and execution (P9.03), the panel review page at `/actions/<proposal_id>` (P9.04), the platform write specs (P9.06-P9.09).
 - Acceptance: `backend/tests/unit/test_action_proposals.py` (fake platform, real `state.sqlite`; the isolation site's real service through the tool layer with sandboxed evidence).

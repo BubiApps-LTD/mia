@@ -5,7 +5,7 @@ entity kinds, the fixed platform constraints and the guardrail defaults (docs/wr
 
 Everything outside this table is refused at proposal time: campaign creation, creatives, strategy type
 changes, audiences. Platform constraints are fixed code, not settings. The guardrail defaults are listed for
-``actions_capabilities``; P9.02 makes them the user's settings and enforces them.
+``actions_capabilities``; ``mia.actions.guardrails`` holds the user's settings and enforces them (P9.02).
 """
 
 from typing import Final
@@ -97,7 +97,7 @@ GUARDRAIL_DEFAULTS: Final = (
     ("start_paused_entity", "counts as a budget increase of its daily budget"),
     ("reauthentication", "budget increase, adding countries, starting a paused campaign"),
 )
-"""(rule, default) as in docs/writes/guardrails.md; enforced from P9.02."""
+"""(rule, default) as in docs/writes/guardrails.md; enforced by ``mia.actions.guardrails`` (P9.02)."""
 
 UNDO_NOTICE: Final = "Undo does not bring back money already spent or the learning state."
 

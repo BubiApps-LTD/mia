@@ -114,6 +114,15 @@ class ActionDetail(BaseModel):
     warnings: list[str]
     live_read_at: str
     payload_digest: str = Field(description="SHA-256 of the payload; an approval is bound to it.")
+    guardrails: list[dict[str, str]] = Field(
+        default_factory=list,
+        description="The guardrail checks the action passed at proposal time: rule, limit, value, result.",
+    )
+    reauthentication_required: bool = Field(
+        default=False,
+        description="Approving it needs re-authentication (budget increase, adding countries, starting a "
+        "paused campaign).",
+    )
 
 
 class Event(BaseModel):
@@ -143,7 +152,8 @@ class ProposeResult(ProposalDetail):
     replayed: bool = Field(description="True when the idempotency key returned an earlier proposal.")
     validation: str = Field(description="valid: every action passed the binding and platform checks.")
     guardrails: list[dict[str, Any]] = Field(
-        description="Guardrail checks (enforced from P9.02; the write master switch is off by default)."
+        description="Per action: the guardrail checks it passed and whether its approval needs "
+        "re-authentication. A plan breaking a guardrail is refused; the master switch is off by default."
     )
 
 
@@ -168,7 +178,9 @@ class Capabilities(_Out):
     platforms: list[dict[str, Any]] = Field(
         description="Per platform: connections, fixed constraints, action types with entity kinds and state."
     )
-    guardrails: list[dict[str, Any]] = Field(description="Guardrail rules and their defaults.")
+    guardrails: list[dict[str, Any]] = Field(
+        description="Guardrail rules: their default and this installation's current value."
+    )
     notice: str
     generated_at: str
 
@@ -282,7 +294,15 @@ class ActionToolService:
             evidence_run=self._evidence_run(caller, project),
             idempotency_key=idempotency_key,
         )
-        data = {**data, "validation": "valid", "guardrails": []}
+        guardrails = [
+            {
+                "action_id": a["action_id"],
+                "checks": a["guardrails"],
+                "reauthentication_required": a["reauthentication_required"],
+            }
+            for a in data["actions"]
+        ]
+        data = {**data, "validation": "valid", "guardrails": guardrails}
         return _fit(self._head(data))
 
     def cancel(
