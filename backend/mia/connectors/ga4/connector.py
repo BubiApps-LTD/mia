@@ -14,6 +14,9 @@
 - **Agent reports** (``custom.py``, P5.02): ``source_query_ga4`` definitions as ``runReport`` or the
   ``v1alpha`` ``runFunnelReport`` (``FUNNEL_API_VERSION``), one ``agent_reports`` pull per definition and
   range; ``pull_saved_reports_to_lake`` is the scheduled pull of the saved definitions on the schedule.
+- **SKAN conversion value schemas** (``skan_schema.py``, P6.08): the Admin API ``v1alpha``
+  (``SKAN_API_VERSION``) schema of every iOS app data stream of a property, one ``skan_cv_schemas`` snapshot
+  pull per property → ``hist.conversion_value_schemas``.
 - **Quota:** every request asks ``returnPropertyQuota``; the ``QuotaGuard`` refuses the next request with
   ``RateLimited`` once a budget is at its reserve, so MIA never exhausts the property's quota.
 - **T-08:** ``API_VERSION`` pins the Data API; the funnel endpoint and the Admin API have their own
@@ -68,6 +71,17 @@ from mia.connectors.ga4.reports import (
     request_body,
     to_report_batch,
 )
+from mia.connectors.ga4.skan_schema import (
+    SCHEMA_ROWS,
+    SKAN_API_VERSION,
+    SKAN_SCHEMA_STREAM,
+    STREAMS_PAGE,
+    ios_streams,
+    schema_path,
+    schema_rows,
+    streams_path,
+    to_schema_batch,
+)
 from mia.connectors.google_play.token import AccessTokens, load_service_account
 from mia.lake.manifest import PullRecord
 from mia.lake.writer import LakeWriter, PullMeta
@@ -103,6 +117,7 @@ _PROPERTY: Final = re.compile(r"\A(?:properties/)?([0-9]{1,20})\Z")
 RAW_SCHEMAS: Final[Mapping[str, pa.Schema]] = {
     **{report.stream: REPORT_SCHEMA for report in DEFAULT_REPORTS},
     AGENT_STREAM: AGENT_SCHEMA,
+    SKAN_SCHEMA_STREAM: SCHEMA_ROWS,
 }
 """Every declared stream's raw schema; the warehouse stands in an empty view for a stream without pulls."""
 
@@ -458,6 +473,50 @@ class Ga4Connector:
             )
             for report in reports
         ]
+
+    # --- SKAN conversion value schemas (P6.08) -----------------------------------------------------------
+
+    async def _admin_get(
+        self, client: HttpClient, tokens: AccessTokens, path: str, params: Mapping[str, str], where: str
+    ) -> Mapping[str, Any]:
+        headers = {"Authorization": await tokens.bearer(client), "Accept": "application/json"}
+        async with self._needs(PERMISSION_VIEWER):
+            response = await client.request(
+                "GET", f"https://{ADMIN_HOST}{path}", params=dict(params), headers=headers
+            )
+        return _json_object(response.body, where)
+
+    async def skan_schemas(self, client: HttpClient, tokens: AccessTokens, property_id: str) -> list[Row]:
+        """The raw ``skan_cv_schemas`` rows of every iOS app data stream of ``property_id``."""
+        where = f"GA4 data streams of properties/{property_id}"
+        streams: list[tuple[str, str | None]] = []
+        params = {"pageSize": str(STREAMS_PAGE)}
+        while True:
+            body = await self._admin_get(client, tokens, streams_path(property_id), params, where)
+            streams += ios_streams(body, where)
+            following = body.get("nextPageToken")
+            if not following:
+                break
+            params = {**params, "pageToken": str(following)}
+        rows: list[Row] = []
+        for stream_id, bundle in sorted(streams):
+            answer = await self._admin_get(
+                client, tokens, schema_path(property_id, stream_id), {}, f"{where}: {stream_id} schema"
+            )
+            rows += schema_rows(answer, property_id, stream_id, bundle)
+        return rows
+
+    async def pull_skan_schemas_to_lake(
+        self, client: HttpClient, writer: LakeWriter, property_id: str
+    ) -> PullRecord:
+        """One ``skan_cv_schemas`` snapshot pull of the property, written after every stream was read;
+        an unchanged snapshot writes no file (V-08). Only the writer process calls this (T-01)."""
+        prop = property_id_of(property_id)
+        rows = await self.skan_schemas(client, self._tokens_for(None), prop)
+        meta = PullMeta(
+            source=SOURCE, stream=SKAN_SCHEMA_STREAM, account_id=prop, api_version=SKAN_API_VERSION
+        )
+        return writer.write_pull(meta, SCHEMA_ROWS, [to_schema_batch(rows)] if rows else [])
 
     # --- source card -------------------------------------------------------------------------------------
 

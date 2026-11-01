@@ -12,6 +12,9 @@ and reaches no network. It answers the way the documented APIs do:
 - Every other call needs ``Authorization: Bearer <issued token>``, else HTTP 401.
 - Admin API ``v1beta``: ``GET /v1beta/accountSummaries`` (``pageSize``, ``pageToken``) and
   ``GET /v1beta/properties/{id}`` (``timeZone``, ``currencyCode``).
+- Admin API ``v1alpha`` (P6.08): ``GET /v1alpha/properties/{id}/dataStreams`` (``pageSize``,
+  ``pageToken``) lists the property's ``data_streams``; ``GET .../dataStreams/{stream}/
+  sKAdNetworkConversionValueSchema`` answers ``skadnetworkConversionValueSchemas`` from ``skan_schemas``.
 - Data API ``v1beta``: ``POST /v1beta/properties/{id}:runReport`` with ``dateRanges`` (``date`` as
   ``YYYYMMDD``) or a daily ``firstSessionDate`` ``cohortSpec`` (``cohort`` = the cohort's name,
   ``cohortNthDay`` as four digits), ``orderBys`` by dimension, ``offset``/``limit`` and ``rowCount``,
@@ -83,6 +86,10 @@ class FakeProperty:
     tokens_per_request: int = 10
     funnel_rows: list[dict[str, dict[str, str]]] = field(default_factory=list)
     """Funnel table rows: ``{"dims": {"funnelStepName": ..., <breakdown>: ...}, "metrics": {...}}``."""
+    data_streams: list[dict[str, Any]] = field(default_factory=list)
+    """Admin API data streams (``name``, ``type``, ``iosAppStreamData``/``androidAppStreamData``)."""
+    skan_schemas: dict[str, dict[str, Any]] = field(default_factory=dict)
+    """Data stream id → its SKAdNetworkConversionValueSchema resource."""
 
 
 def docs_sample() -> list[FakeProperty]:
@@ -138,6 +145,38 @@ def docs_sample() -> list[FakeProperty]:
         ),
         FakeProperty(OTHER_PROPERTY, "PocketSky - GA4", time_zone="UTC", currency="USD"),
     ]
+
+
+def skan_sample(property_id: str = DOCS_PROPERTY) -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]]]:
+    """An iOS and an Android data stream, and the iOS stream's SKAN schema in the Admin API's shape."""
+    base = f"properties/{property_id}/dataStreams"
+    streams = [
+        {"name": f"{base}/1000000001", "type": "IOS_APP_DATA_STREAM", "displayName": "MagicWeather iOS",
+         "iosAppStreamData": {"bundleId": "com.example.magicweather", "firebaseAppId": "1:1:ios:1"}},
+        {"name": f"{base}/1000000002", "type": "ANDROID_APP_DATA_STREAM", "displayName": "Weather Android",
+         "androidAppStreamData": {"packageName": "com.example.magicweather", "firebaseAppId": "1:1:a:1"}},
+    ]  # fmt: skip
+    purchase = [{"eventName": "purchase", "minEventCount": "1", "maxEventCount": "1"}]
+    schema = {
+        "name": f"{base}/1000000001/sKAdNetworkConversionValueSchema/1",
+        "applyConversionValues": True,
+        "postbackWindowOne": {
+            "postbackWindowSettingsEnabled": True,
+            "conversionValues": [
+                {"displayName": "Opened", "fineValue": 1, "coarseValue": "COARSE_VALUE_LOW",
+                 "eventMappings": [{"eventName": "first_open", "minEventCount": "1"}]},
+                {"displayName": "Purchased", "fineValue": 24, "coarseValue": "COARSE_VALUE_HIGH",
+                 "eventMappings": purchase, "lockEnabled": True},
+            ],
+        },
+        "postbackWindowTwo": {
+            "postbackWindowSettingsEnabled": True,
+            "conversionValues": [
+                {"displayName": "Purchased", "coarseValue": "COARSE_VALUE_HIGH", "eventMappings": purchase},
+            ],
+        },
+    }  # fmt: skip
+    return streams, {"1000000001": schema}
 
 
 def docs_credential(key: rsa.RSAPrivateKey) -> dict[str, str]:
@@ -196,6 +235,10 @@ class FakeGa4Api:
             return _error(401, "Request had invalid authentication credentials.", "UNAUTHENTICATED")
         if parts.hostname == "analyticsadmin.googleapis.com" and parts.path == "/v1beta/accountSummaries":
             return self._summaries(q)
+        if parts.hostname == "analyticsadmin.googleapis.com" and parts.path.startswith(
+            "/v1alpha/properties/"
+        ):
+            return self._skan(parts.path.removeprefix("/v1alpha/properties/").split("/"), q)
         if parts.hostname == "analyticsadmin.googleapis.com" and parts.path.startswith("/v1beta/properties/"):
             return self._property(parts.path.removeprefix("/v1beta/properties/"))
         if (
@@ -277,6 +320,26 @@ class FakeGa4Api:
         if offset + size < len(summaries):
             body["nextPageToken"] = str(offset + size)
         return Response(200, body, JSON)
+
+    def _skan(self, path: list[str], q: Mapping[str, str]) -> Response:
+        found = self.prop(path[0])
+        if found is None or path[0] in self.forbidden or "admin" in self.forbidden:
+            return _error(403, "The caller does not have permission", "PERMISSION_DENIED")
+        if len(path) == 2 and path[1] == "dataStreams":
+            size = int(q.get("pageSize", "200"))
+            start = int(q.get("pageToken", "0"))
+            page = found.data_streams[start : start + size]
+            body: dict[str, Any] = {"dataStreams": page}
+            if start + size < len(found.data_streams):
+                body["nextPageToken"] = str(start + size)
+            return Response(200, body, JSON)
+        if len(path) == 4 and path[1] == "dataStreams" and path[3] == "sKAdNetworkConversionValueSchema":
+            names = {str(d["name"]).rsplit("/", 1)[-1] for d in found.data_streams}
+            if path[2] not in names:
+                return _error(404, "Requested entity was not found.", "NOT_FOUND")
+            schema = found.skan_schemas.get(path[2])
+            return Response(200, {"skadnetworkConversionValueSchemas": [schema]} if schema else {}, JSON)
+        return _error(404, "Not Found", "NOT_FOUND")
 
     def _property(self, property_id: str) -> Response:
         found = self.prop(property_id)

@@ -11,6 +11,10 @@ server, and reaches no network. It answers the way the documented API does:
 - ``GET https://hq1.appsflyer.com/api/raw-data/export/app/{app}/{report}/v5?from&to&timezone=UTC
   &maximum_rows&additional_fields``: the raw lines whose ``Event Time`` lies in ``[from, to]`` (a day
   bound covers the whole day, an ``hh:mm`` bound the whole minute), at most ``maximum_rows`` of them.
+- ``GET https://hq1.appsflyer.com/api/skadnetworks/v3/data/app/{app}?start_date&end_date&date_type
+  &view_type&modeled_conversion_values``: the SKAN aggregated performance report lines of the install days
+  ``[start_date, end_date]`` (``SKAN_HEADER``: the reference page names no columns, so these follow the SKAN
+  field names of AppsFlyer's Data Locker until P6.10 records a real answer).
 - ``Authorization: Bearer <token>``: a wrong token is HTTP 401; an app the account does not have is 404; a
   report the account's package does not include (``denied``) is 403.
 
@@ -98,6 +102,26 @@ RAW_HEADER: Final = (
     "Match Type",
     "Conversion Type",
 )
+SKAN_HEADER: Final = (
+    "Date",
+    "Media Source",
+    "Campaign",
+    "Campaign ID",
+    "Country",
+    "SKAD Version",
+    "SKAD Postback Sequence Index",
+    "SKAD Fine Conversion Value",
+    "SKAD Coarse Conversion Value",
+    "SKAD Source Identifier",
+    "SKAD Did Win",
+    "SKAD Redownload",
+    "SKAD Fidelity Type",
+    "Installs",
+    "Postbacks",
+    "Cost",
+    "eCPI",
+)
+SKAN_REPORT: Final = "skadnetworks_v3"
 IDFA_1: Final = "6d92078a-8246-4ba4-ae5b-76104861e7dc"  # Apple's documented example IDFA
 IDFV_1: Final = "6f9619ff-8b86-d011-b42d-00cf4fc964ff"
 AGG_REPORTS: Final = ("geo_by_date_report", "partners_by_date_report")
@@ -147,6 +171,42 @@ def agg_line(
     if country is not None:
         line["Country"] = country
     return line
+
+
+def skan_line(
+    day: str,
+    source: str,
+    campaign: str,
+    campaign_id: str,
+    sequence: str,
+    fine: str,
+    coarse: str,
+    postbacks: int,
+    *,
+    installs: int = 0,
+    cost: str = "",
+    win: str = "true",
+) -> dict[str, str]:
+    """One SKAN report line (SKAN 4; empty strings where AppsFlyer leaves a field empty)."""
+    return {
+        "Date": day,
+        "Media Source": source,
+        "Campaign": campaign,
+        "Campaign ID": campaign_id,
+        "Country": "",
+        "SKAD Version": "4.0",
+        "SKAD Postback Sequence Index": sequence,
+        "SKAD Fine Conversion Value": fine,
+        "SKAD Coarse Conversion Value": coarse,
+        "SKAD Source Identifier": "1234",
+        "SKAD Did Win": win,
+        "SKAD Redownload": "false",
+        "SKAD Fidelity Type": "1",
+        "Installs": str(installs) if sequence == "0" else "",
+        "Postbacks": str(postbacks),
+        "Cost": cost,
+        "eCPI": "N/A",
+    }
 
 
 def raw_line(
@@ -215,8 +275,10 @@ class FakeAppsFlyerAccount:
     """``(app, report)`` → aggregate lines (``AGG_HEADER`` keys)."""
     raw: dict[tuple[str, str], list[dict[str, str]]] = field(default_factory=dict)
     """``(app, report)`` → raw lines (``RAW_HEADER`` keys)."""
+    skan: dict[str, list[dict[str, str]]] = field(default_factory=dict)
+    """app → SKAN report lines (``SKAN_HEADER`` keys)."""
     denied: set[tuple[str, str]] = field(default_factory=set)
-    """``(app, report)`` the package does not include: HTTP 403."""
+    """``(app, report)`` the package does not include: HTTP 403 (SKAN: ``skadnetworks_v3``)."""
 
 
 def docs_sample() -> FakeAppsFlyerAccount:
@@ -260,6 +322,14 @@ def docs_sample() -> FakeAppsFlyerAccount:
             install_time="2026-01-05 23:59:40",
         )
     ]
+    s = skan_line
+    skan = [
+        s("2026-01-05", "googleadwords_int", "Spring Launch", "2001", "0", "24", "high", 6, installs=6,
+          cost="15.00"),
+        s("2026-01-05", "googleadwords_int", "Spring Launch", "2001", "1", "", "medium", 2),
+        s("2026-01-05", "Facebook Ads", "Meta Broad", "9001", "0", "3", "low", 4, installs=4, win="false"),
+        s("2026-01-06", "googleadwords_int", "Spring Launch", "2001", "0", "0", "", 5, installs=5),
+    ]  # fmt: skip
     return FakeAppsFlyerAccount(
         apps=(ios, android),
         agg={
@@ -276,6 +346,7 @@ def docs_sample() -> FakeAppsFlyerAccount:
             (ios, "uninstall_events_report"): uninstalls,
             (ios, "ad_revenue_raw"): [],
         },
+        skan={ios: skan},
         denied={(android, report) for report in RAW_REPORTS},
     )
 
@@ -283,7 +354,9 @@ def docs_sample() -> FakeAppsFlyerAccount:
 def zero_plan() -> FakeAppsFlyerAccount:
     """An account on the free Zero plan: every report of every app is refused."""
     account = docs_sample()
-    account.denied = {(app, report) for app in account.apps for report in (*AGG_REPORTS, *RAW_REPORTS)}
+    account.denied = {
+        (app, report) for app in account.apps for report in (*AGG_REPORTS, *RAW_REPORTS, SKAN_REPORT)
+    }
     return account
 
 
@@ -335,6 +408,12 @@ class FakeAppsFlyerApi:
         if request.headers.get("Authorization") != f"Bearer {token}":
             return Response(401, b"Unauthorized", TEXT)
         segments = [unquote(s) for s in parts.path.split("/")]
+        if (
+            segments[1:5] == ["api", "skadnetworks", "v3", "data"]
+            and len(segments) == 7
+            and segments[5] == "app"
+        ):
+            return self._skan(segments[6], parts.query)
         # ['', 'api', 'agg-data'|'raw-data', 'export', 'app', <app>, <report>, 'v5']
         if len(segments) != 8 or segments[1:5] not in (
             ["api", "agg-data", "export", "app"],
@@ -379,6 +458,22 @@ class FakeAppsFlyerApi:
             AGG_HEADER if report == "geo_by_date_report" else tuple(h for h in AGG_HEADER if h != "Country")
         )
         return _csv(header, lines)
+
+    def _skan(self, app: str, query: str) -> Response:
+        q = {k: v[0] for k, v in parse_qs(query, keep_blank_values=True).items()}
+        self.requests.append((app, SKAN_REPORT, q.get("start_date", ""), q.get("end_date", "")))
+        if self.account is not None and app not in self.account.apps:
+            return Response(404, b"App not found", TEXT)
+        if self.account is not None and (app, SKAN_REPORT) in self.account.denied:
+            return Response(403, b"Your current subscription package doesn't include this report", TEXT)
+        if not app.startswith("id"):
+            return Response(400, b"SKAN reports exist only for iOS apps", TEXT)
+        first, last = date.fromisoformat(q["start_date"]), date.fromisoformat(q["end_date"])
+        if (last - first).days > 89:
+            return Response(400, b"The date range is at most 90 days", TEXT)
+        lines = [] if self.account is None else self.account.skan.get(app, [])
+        kept = [line for line in lines if first <= date.fromisoformat(line["Date"]) <= last]
+        return _csv(SKAN_HEADER, kept)
 
     def _raw(self, app: str, report: str, q: Mapping[str, str]) -> Response:
         start, end = _bound(q["from"], closing=False), _bound(q["to"], closing=True)

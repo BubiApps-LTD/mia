@@ -2,7 +2,8 @@
 
 """C-14 AppsFlyer: the Aggregate and Raw Data Pull APIs (v5) of the apps one V2 API token connection names,
 with plan detection per app and stream → ``raw.appsflyer__*`` → ``core.mmp_aggregate_daily``,
-``core.mmp_installs``, ``core.mmp_events``."""
+``core.mmp_installs``, ``core.mmp_events``; the SKAN aggregated performance report (v3) of iOS apps →
+``core.ad_apple_attribution_daily``."""
 
 from mia.connectors.appsflyer.connector import (
     CAPABILITIES,
@@ -23,6 +24,7 @@ from mia.connectors.appsflyer.reports import (
     ORGANIC_IN_APP_EVENTS,
     ORGANIC_INSTALLS,
     PLAN_ACCESS,
+    SKAN_DAILY,
     UNINSTALLS,
 )
 
@@ -41,6 +43,7 @@ __all__ = [
     "PLAN_ACCESS",
     "RAW_SCHEMAS",
     "SELECTOR_TYPE",
+    "SKAN_DAILY",
     "SOURCE",
     "UNINSTALLS",
     "AppsFlyerConnector",

@@ -128,3 +128,16 @@ streams:
     retention_window_days: null
     caveats: >-
       Reports and funnels an agent defined with source_query_ga4 (report_def_id agent_*), run on request and, for a saved definition put on the schedule, once a day. A pull's account is <property>:<report_def_id> and its window the answered range (range_start..range_end); the newest pull of one definition and range replaces that answer in full. Rows with a date dimension carry that day as source_date; rows aggregated over the range (no date dimension, every funnel row) carry the range's last day. Funnel answers come from the Data API v1alpha runFunnelReport, which may still change. Values are GA4's own aggregates (vendor_computed), never recomputed; user counts, completion and abandonment rates are not additive across rows, ranges or definitions. Every row carries GA4's flags (V-05): thresholded, sampled with the sample sizes, other_row_loss and other_row.
+  - name: skan_cv_schemas
+    cursor: full_snapshot
+    max_window_days: 1
+    backfill_depth_days: 0
+    restatement_days: 0
+    replacement:
+      mode: append
+    schedule:
+      every: 24h
+      publication_lag_days: 0
+    retention_window_days: null
+    caveats: >-
+      The SKAdNetwork conversion value schema of every iOS app data stream of the property (Admin API v1alpha sKAdNetworkConversionValueSchema, which may still change): one row per conversion value entry of postback windows one to three with its fine value, coarse value, lock flag and event mappings. One snapshot a day; an unchanged schema writes no file. GA4 keeps no history of a schema, so hist.conversion_value_schemas knows a version from the first snapshot that showed it: a change made between two snapshots is dated at the later one.

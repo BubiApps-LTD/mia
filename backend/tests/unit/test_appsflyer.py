@@ -42,6 +42,7 @@ from mia.connectors.appsflyer import (
     ORGANIC_IN_APP_EVENTS,
     ORGANIC_INSTALLS,
     PLAN_ACCESS,
+    SKAN_DAILY,
     UNINSTALLS,
     AppsFlyerConnector,
 )
@@ -185,7 +186,7 @@ async def test_plan_detection_tests_each_stream_once_per_app() -> None:
             **dict.fromkeys(RAW_STREAMS, "plan_or_permission"),
         },
     }
-    assert len(api.requests) == 2 * len(DATA_STREAMS)
+    assert len(api.requests) == 2 * len(DATA_STREAMS) - 1  # SKAN only for the iOS app (P6.08)
     # the smallest calls: one UTC day of an aggregate report, one hour of a raw report
     assert ("id1234567890", "geo_by_date_report", "2026-01-07", "2026-01-07") in api.requests
     assert ("id1234567890", "installs_report", "2026-01-07 00:00", "2026-01-07 01:00") in api.requests
@@ -420,7 +421,8 @@ async def test_models_fill_the_mmp_tables_of_the_project(data_dir: Path) -> None
             ("mmp_campaign_attribution", "available", "plan_detection", AGG_GEO),
             ("user_level_attribution", "available", "plan_detection", INSTALLS),
             ("user_level_attribution", "unavailable", "plan_detection", f"{INSTALLS}:denied"),
-        ]  # the iOS app has raw data, the Android app does not
+            ("skan_attribution", "available", "plan_detection", SKAN_DAILY),
+        ]  # the iOS app has raw data and SKAN, the Android app neither
         exposure = dict(
             conn.execute(
                 "SELECT column_name, mcp_exposure FROM meta.columns WHERE dataset = 'core.mmp_installs'"
@@ -462,7 +464,7 @@ async def test_newest_detection_decides_the_capability(data_dir: Path) -> None:
         assert conn.execute(
             "SELECT DISTINCT plan FROM meta.capabilities "
             "WHERE source = 'appsflyer' AND basis = 'plan_detection' ORDER BY plan"
-        ).fetchall() == [(AGG_GEO,), (f"{INSTALLS}:denied",)]
+        ).fetchall() == [(AGG_GEO,), (f"{INSTALLS}:denied",), (f"{SKAN_DAILY}:denied",)]
 
 
 # --- fixture and golden rows -------------------------------------------------------------------------------

@@ -55,7 +55,10 @@ IN_APP_EVENTS: Final = "in_app_events"
 ORGANIC_IN_APP_EVENTS: Final = "organic_in_app_events"
 UNINSTALLS: Final = "uninstalls"
 AD_REVENUE: Final = "ad_revenue"
+SKAN_DAILY: Final = "skan_daily"
 PLAN_ACCESS: Final = "plan_access"
+SKAN_REPORT: Final = "skadnetworks_v3"
+"""The report name of ``skan_daily`` (the SKAN aggregated performance report, ``skan.py``)."""
 
 AGGREGATE_REPORTS: Final[Mapping[str, str]] = {
     AGG_GEO: "geo_by_date_report",
@@ -71,7 +74,7 @@ RAW_REPORTS: Final[Mapping[str, str]] = {
     AD_REVENUE: "ad_revenue_raw",
 }
 """Stream → Raw Data Pull API report."""
-DATA_STREAMS: Final = (*AGGREGATE_REPORTS, *RAW_REPORTS)
+DATA_STREAMS: Final = (*AGGREGATE_REPORTS, *RAW_REPORTS, SKAN_DAILY)
 ADDITIONAL_FIELDS: Final = ("match_type", "conversion_type", "campaign_type", "store_reinstall", "is_lat")
 """Raw fields AppsFlyer sends only when asked (``additional_fields``)."""
 
@@ -84,6 +87,8 @@ def report_of(stream: str) -> str:
         return AGGREGATE_REPORTS[stream]
     if stream in RAW_REPORTS:
         return RAW_REPORTS[stream]
+    if stream == SKAN_DAILY:
+        return SKAN_REPORT
     raise KeyError(f"appsflyer has no data stream {stream!r}")
 
 

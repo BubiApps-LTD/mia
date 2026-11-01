@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+table: hist.conversion_value_schemas
+description: >-
+  SKAdNetwork conversion value schemas with their validity range: what a fine or coarse conversion value of
+  an app meant at a given time (P6.08). Source today: the GA4 Admin API schema of every iOS app data stream
+  (C-06 skan_cv_schemas, one snapshot a day); MMP and user-entered schemas follow in P6.11.
+grain: one row per app data stream, schema version, postback window and conversion value entry
+keys: [source, property_id, data_stream_id, schema_version, postback_window, value_index]
+sources: [ga4/skan_cv_schemas]
+join_recipes:
+  - "hist.conversion_value_schemas.property_id = core.project_bindings.selector_value AND core.project_bindings.selector_type = 'ga4_property'"
+  - "hist.conversion_value_schemas.fine_value = core.ad_apple_attribution_daily.fine_value AND hist.conversion_value_schemas.postback_window = 1 AND core.ad_apple_attribution_daily.postback_sequence = 0 AND hist.conversion_value_schemas.valid_from <= <the day's start in UTC> AND hist.conversion_value_schemas.valid_to > <the day's start in UTC>"
+pitfalls:
+  - "GA4 keeps no schema history: a version is known from the first daily snapshot that showed it, so valid_from can be up to a day after the real change. A postback of a day near valid_from may follow either version."
+  - "A postback reports the value the app set on the device, possibly days before it arrived: match the schema valid when the app set it (around the install), not the day of arrival."
+  - "postback_window 1 entries carry fine_value and coarse_value; windows 2 and 3 carry only coarse_value. event_mappings is GA4's JSON list (eventName, min/max event count and value)."
+  - "An app whose conversion values are set by an MMP or by its own code has no row here, or a GA4 schema with apply_conversion_values FALSE that the app does not use."
+restatement_window: one snapshot a day; a new version closes the previous one (valid_to)
+columns:
+  - {name: source, description: "Where the schema comes from: ga4."}
+  - {name: property_id, description: "The GA4 property id."}
+  - {name: data_stream_id, description: "The GA4 iOS app data stream id."}
+  - {name: bundle_id, source_field: iosAppStreamData.bundleId, description: "The iOS bundle id of the data stream's app."}
+  - {name: schema_version, description: "1, 2, ...: the stream's schema versions in time order as MIA saw them."}
+  - {name: valid_from, description: "When MIA first saw this version (UTC, the snapshot's pulled_at)."}
+  - {name: valid_to, description: "When MIA first saw a different version or none (UTC); infinity while current."}
+  - {name: schema_name, source_field: name, description: "GA4's resource name of the schema."}
+  - {name: apply_conversion_values, source_field: applyConversionValues, description: "Whether GA4 (the Firebase SDK) sets these conversion values in the app."}
+  - {name: postback_window, description: "1, 2 or 3: postbackWindowOne, Two or Three."}
+  - {name: window_settings_enabled, source_field: postbackWindowSettingsEnabled, description: "Whether the window's settings are enabled (windows 2 and 3)."}
+  - {name: value_index, description: "Position of the entry in the window's conversionValues list."}
+  - {name: display_name, source_field: displayName, description: "The entry's name in GA4 (user text, untrusted)."}
+  - {name: fine_value, source_field: fineValue, description: "Fine conversion value 0-63 (window 1 only)."}
+  - {name: coarse_value, source_field: coarseValue, description: "Coarse conversion value low, medium or high."}
+  - {name: lock_enabled, source_field: lockEnabled, description: "Whether reaching this value locks the window's postback early."}
+  - {name: event_mappings, source_field: eventMappings, description: "The GA4 events and thresholds that set this value, as GA4's JSON list."}
+  - {name: project_id, description: "The property's project from the ga4_property binding; NULL when unassigned."}
+  - {name: pulled_at, description: "The pulled_at of the snapshot that first showed this version (equals valid_from)."}
+  - {name: pull_id, description: "The snapshot pull that first showed this version."}

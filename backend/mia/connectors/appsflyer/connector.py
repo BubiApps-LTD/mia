@@ -21,6 +21,9 @@ pull's account and the ``mmp_app`` binding that gives the rows their project.
   revenue): one request per app and UTC day with ``maximum_rows`` 1,000,000. An answer with as many lines
   as the limit may be cut, so the day is asked again hour by hour (V-06); an hour that still reaches the
   limit stops the pull and nothing of the day is written (V-02).
+- **SKAN** (``skan_daily``, ``skan.py``, P6.08): the SKAN aggregated performance report of each iOS app,
+  one request per window of at most 31 install days, one raw row per line and measure; replace_scope per app
+  day, the last 40 days read again (postbacks keep arriving for weeks after the install).
 - **Errors:** 401 bad token, 403 plan or permission (above), 404 unknown app ID, 429 waits
   (``RateLimited``), 5xx after the client's retries is ``TransientError``.
 """
@@ -49,6 +52,7 @@ from mia.connectors.appsflyer.reports import (
     PLAN_ACCESS,
     RAW_REPORTS,
     RAW_SCHEMA,
+    SKAN_DAILY,
     Row,
     access_row,
     aggregate_rows,
@@ -59,6 +63,7 @@ from mia.connectors.appsflyer.reports import (
     raw_url,
     to_batch,
 )
+from mia.connectors.appsflyer.skan import SKAN_API_VERSION, SKAN_SCHEMA, is_ios_app, skan_rows, skan_url
 from mia.connectors.base import (
     AuthError,
     BadResponse,
@@ -90,6 +95,7 @@ DOCS_ANDROID_APP: Final = "com.example.magicweather"
 RAW_SCHEMAS: Final[Mapping[str, pa.Schema]] = {
     **dict.fromkeys(AGGREGATE_REPORTS, AGGREGATE_SCHEMA),
     **dict.fromkeys(RAW_REPORTS, RAW_SCHEMA),
+    SKAN_DAILY: SKAN_SCHEMA,
     PLAN_ACCESS: ACCESS_SCHEMA,
 }
 """Every declared stream's raw schema; the warehouse stands in an empty view for a stream without pulls."""
@@ -97,6 +103,7 @@ RAW_SCHEMAS: Final[Mapping[str, pa.Schema]] = {
 _EVIDENCE_PLANS: Final = "https://support.appsflyer.com/hc/en-us/articles/115000136303"
 _EVIDENCE_RAW: Final = "https://dev.appsflyer.com/hc/reference/get_app-id-installs-report-v5"
 _EVIDENCE_AMM: Final = "https://support.appsflyer.com/hc/en-us/articles/207033826"
+_EVIDENCE_SKAN: Final = "https://dev.appsflyer.com/hc/reference/skan-agg-performance-report-api-get"
 
 CAPABILITIES: Final[Sequence[Mapping[str, str]]] = (
     {
@@ -142,6 +149,29 @@ CAPABILITIES: Final[Sequence[Mapping[str, str]]] = (
         "plan": f"{INSTALLS}:denied",
     },
     {
+        "question_type": "skan_attribution",
+        "status": "available",
+        "reason": (
+            "AppsFlyer's SKAN aggregated performance report answered for an iOS app of this connection: "
+            "postbacks as AppsFlyer counted them per install day, media source, campaign and postback "
+            "(core.ad_apple_attribution_daily, source appsflyer)."
+        ),
+        "evidence": _EVIDENCE_SKAN,
+        "platform": "ios",
+        "plan": SKAN_DAILY,
+    },
+    {
+        "question_type": "skan_attribution",
+        "status": "unavailable",
+        "reason": (
+            "AppsFlyer refused the SKAN aggregated performance report (403) for an iOS app of this "
+            "connection: the package does not include it, or the token's user cannot see the app."
+        ),
+        "evidence": _EVIDENCE_SKAN,
+        "platform": "ios",
+        "plan": f"{SKAN_DAILY}:denied",
+    },
+    {
         "question_type": "meta_user_level_attribution",
         "status": "restricted",
         "reason": (
@@ -155,7 +185,7 @@ CAPABILITIES: Final[Sequence[Mapping[str, str]]] = (
         "question_type": "aak_attribution",
         "status": "unavailable",
         "reason": "AppsFlyer documents no AdAttributionKit fields in its Pull API reports (ADR-0030).",
-        "evidence": "https://dev.appsflyer.com/hc/reference/skan-agg-performance-report-api-get",
+        "evidence": _EVIDENCE_SKAN,
         "platform": "ios",
     },
 )
@@ -286,7 +316,9 @@ class AppsFlyerConnector:
     ) -> int:
         """One stream's test call for ``app``: 200, or 403 when AppsFlyer refuses it (other errors raise)."""
         yesterday = self._now().date() - timedelta(days=1)
-        if stream in AGGREGATE_REPORTS:
+        if stream == SKAN_DAILY:
+            url = skan_url(app, yesterday, yesterday)
+        elif stream in AGGREGATE_REPORTS:
             url = aggregate_url(app, stream, yesterday, yesterday)
         else:
             url = raw_url(app, stream, *hour_bounds(yesterday, 0), self.row_limit)
@@ -303,7 +335,7 @@ class AppsFlyerConnector:
         out: dict[str, list[Row]] = {}
         for app in self.app_ids(credential):
             rows = []
-            for stream in DATA_STREAMS:
+            for stream in self.streams_of(app):
                 status = await self.probe(client, app, stream, credential)
                 detail = None if status == 200 else f"HTTP 403: AppsFlyer refused {stream} ({PERMISSION})"
                 rows.append(access_row(app, stream, status, self._now(), detail))
@@ -314,6 +346,15 @@ class AppsFlyerConnector:
             out[app] = rows
         return out
 
+    @staticmethod
+    def streams_of(app: str) -> tuple[str, ...]:
+        """The data streams of ``app``: SKAN only for an iOS app."""
+        return tuple(s for s in DATA_STREAMS if s != SKAN_DAILY or is_ios_app(app))
+
+    async def skan(self, client: HttpClient, app: str, first: date, last: date) -> list[Row]:
+        """The raw ``skan_daily`` rows of ``app`` for the install days ``[first, last]``."""
+        return skan_rows(await self._csv(client, skan_url(app, first, last)), app)
+
     # --- lake ------------------------------------------------------------------------------------------
 
     def _meta(self, stream: str, app: str, first: date | None = None, last: date | None = None) -> PullMeta:
@@ -323,7 +364,7 @@ class AppsFlyerConnector:
             account_id=app,
             window_start=first,
             window_end=last,
-            api_version=API_VERSION,
+            api_version=SKAN_API_VERSION if stream == SKAN_DAILY else API_VERSION,
         )
 
     def _write_access(self, writer: LakeWriter, app: str, rows: Sequence[Row]) -> PullRecord:
@@ -357,14 +398,16 @@ class AppsFlyerConnector:
         if stream not in DATA_STREAMS:
             raise KeyError(f"{SOURCE} has no stream {stream!r}")
         aggregate = stream in AGGREGATE_REPORTS
-        schema = AGGREGATE_SCHEMA if aggregate else RAW_SCHEMA
+        schema = RAW_SCHEMAS[stream]
         records: list[PullRecord] = []
         for app in self.app_ids():
-            if (app, stream) in self.denied:
+            if (app, stream) in self.denied or stream not in self.streams_of(app):
                 continue
             for first, last in split_window(start, end, self.spec.stream(stream).max_window_days):
                 try:
-                    if aggregate:
+                    if stream == SKAN_DAILY:
+                        rows = await self.skan(client, app, first, last)
+                    elif aggregate:
                         rows = await self.aggregate(client, app, stream, first, last)
                     else:
                         rows = await self.raw_day(client, app, stream, first)

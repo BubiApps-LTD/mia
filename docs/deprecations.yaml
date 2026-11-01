@@ -110,6 +110,13 @@ apis:
     checked: 2026-10-31
     shutdown: null
     source: https://dev.appsflyer.com/hc/reference/get_app-id-installs-report-v5
+  - connector: appsflyer
+    api: AppsFlyer SKAN aggregated performance report (skadnetworks, SKAN 4; P6.08)
+    version: v3
+    owner: maintainer
+    checked: 2026-10-31
+    shutdown: null
+    source: https://dev.appsflyer.com/hc/reference/skan-agg-performance-report-api-get
   - connector: adjust
     api: Adjust Report Service API (parquet_report, report)
     version: reports-service
@@ -159,6 +166,13 @@ apis:
     checked: 2026-10-31
     shutdown: null
     source: https://developers.google.com/analytics/devguides/config/admin/v1/changelog
+  - connector: ga4
+    api: Google Analytics Admin API data streams and SKAdNetwork conversion value schema (alpha only; P6.08)
+    version: v1alpha
+    owner: maintainer
+    checked: 2026-10-31
+    shutdown: null
+    source: https://developers.google.com/analytics/devguides/config/admin/v1/rest/v1alpha/properties.dataStreams.sKAdNetworkConversionValueSchema
   - connector: bigquery_bridge
     api: BigQuery Storage Read API (read sessions, ReadRows over the REST mapping; ADR-0029)
     version: v1
