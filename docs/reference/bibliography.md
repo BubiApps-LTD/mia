@@ -1,6 +1,6 @@
 # Bibliography
 
-> Last updated: 2026-10-30 — P0.01 · Source: blueprint §29 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P6.01 · Source: blueprint §29 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 Accessed on 2026-10-30.
 
@@ -76,6 +76,16 @@ Accessed on 2026-10-30.
 - Adjust raw data: https://help.adjust.com/en/article/raw-data-exports
 - Tenjin pricing: https://tenjin.com/pricing
 - Tenjin DataVault: https://tenjin.com/docs/datavault
+- P6.01 desk spikes (accessed 2026-10-31, [ADR-0030](../architecture/adr/0030-p6-desk-spikes-superwall-mmp-plan-access-skan.md)):
+  - Adjust Parquet report: https://dev.adjust.com/en/api/rs-api/parquet
+  - Adjust reports parameters: https://dev.adjust.com/en/api/rs-api/reports/
+  - Adjust rate limits: https://dev.adjust.com/en/api/rs-api/rate-limits
+  - Adjust SKAN raw data: https://help.adjust.com/en/article/skad-raw-data-export
+  - Adjust Meta raw data (AMM): https://help.adjust.com/en/article/facebook-raw-data-reporting
+  - Tenjin Reporting Metrics API: https://api-docs.tenjin.com/reporting-metrics-api
+  - AppsFlyer SKAN aggregated performance report: https://dev.appsflyer.com/hc/reference/skan-agg-performance-report-api-get
+  - Adapty pricing: https://adapty.io/pricing/
+  - Adapty GCS export: https://adapty.io/docs/google-cloud-storage
 
 **Platform technology**
 - MCP versioning: https://modelcontextprotocol.io/specification/versioning

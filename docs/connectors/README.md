@@ -1,6 +1,6 @@
 # Source catalog
 
-> Last updated: 2026-10-31 — P5.05 · Source: blueprint §10, §10.1, §10.2 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P6.01 · Source: blueprint §10, §10.1, §10.2 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 The information in this section was verified against official documentation on 2026-10-30 (references [§29](../reference/bibliography.md)). The "(SP-xx)" mark indicates a point that could not be verified and will be closed by a spike. Each connector's `connector.yaml` file is generated from this section; changes require an ADR.
 
@@ -9,8 +9,8 @@ The information in this section was verified against official documentation on 2
 | # | Source | Category | Credential | Main streams | History | Restatement | Write | Phase |
 |---|---|---|---|---|---|---|---|---|
 | C-01 | [RevenueCat](revenuecat.md) | Revenue | v2 secret key (+ bucket) | Export files / customers, subscriptions, transactions, attributes; Charts (vendor); REST path since P4.03, export, webhook and Charts since P4.04 | As much as the export contains; REST: all | Export `updated_at`; REST 7 days | — | P4 |
-| C-02 | Adapty | Revenue | API key + bucket | S3/GCS daily events; analytics export (vendor) | Manual date-range export | 3 days | — | P6 |
-| C-03 | Superwall | Paywall + revenue | Org API key (`data:read`) | Query API (ClickHouse SQL): events, transactions, subscription status | As much as the provider retains (SP-14) | 48 hours | — | P6 |
+| C-02 | [Adapty](adapty.md) | Revenue | API key + bucket | S3/GCS daily events; analytics export (vendor) | Manual date-range export | 3 days | — | P6 |
+| C-03 | [Superwall](superwall.md) | Paywall + revenue | Org API key (`data:read`) | Query API (ClickHouse SQL): events, transactions, subscription status | Earliest available row, measured (retention not published, SP-14) | 48 hours | — | P6 |
 | C-04 | [App Store Connect](app-store-connect.md) | Store | ES256 API key | Sales & Trends, Analytics Reports, Finance, reviews; Sales & Trends, Finance, reviews and apps since P4.05; Analytics Reports (engagement, downloads) since P4.06 | Daily sales 365 days; Analytics ~35 days (SP-06) | Analytics: the newest `processingDate` applies | — | P4 |
 | C-05 | [Google Play](google-play.md) | Store | Service account | GCS report bucket, Reporting API (vitals), voided purchases, reviews; all four since P4.07 | Everything in the bucket | The month file changes entirely | — | P4 |
 | C-06 | [Firebase / GA4 (standard mode)](ga4.md) | Analytics | Service account / OAuth | runReport (report definitions), runFunnelReport (alpha), cohort; the five default reports with quota tracking since P5.01 | Aggregate reports can also be older than 14 months; funnels are limited by the retention period | 14 days | — | P5 |
@@ -21,9 +21,9 @@ The information in this section was verified against official documentation on 2
 | C-11 | TikTok Ads | Ads | Advertiser OAuth → permanent token | Integrated report (campaign, set, ad × country) | SP-11 | 2 days | ✓ | P6 |
 | C-12 | [AdMob](admob.md) | Ad revenue | OAuth (the user's Cloud project) | Network and mediation reports; both → `core.ad_revenue_daily` since P5.04 | SP-13 | 30 days | — | P5 |
 | C-13 | [AppLovin MAX](applovin-max.md) | Ad revenue | Report key | Revenue Reporting → `core.ad_revenue_daily`, User-Level Ad Revenue → `core.user_ad_revenue` since P5.05 | **45 days** (V-06) | 7 days | — | P5 |
-| C-14 | AppsFlyer | MMP | v2 bearer token | Aggregate (geo-by-date, partners-by-date), raw installs and events (if the plan allows) | Aggregate 25 months; raw 31-60/90 days | 14 days | — | P6 |
-| C-15 | Adjust | MMP | API token (+ bucket) | Report Service (Parquet); raw data from the user's bucket | SP-15 | 14 days | — | P6 |
-| C-16 | Tenjin | MMP | API token | Reporting Metrics API tables | SP-15 | 7 days (cohort 37) | — | P6 |
+| C-14 | [AppsFlyer](appsflyer.md) | MMP | v2 bearer token | Aggregate (geo-by-date, partners-by-date), raw installs and events (if the plan allows) | Aggregate 25 months; raw 31-60/90 days | 14 days | — | P6 |
+| C-15 | [Adjust](adjust.md) | MMP | API token (+ bucket) | Report Service (Parquet); raw data from the user's bucket | Earliest answering day, measured (not published, SP-15) | 14 days | — | P6 |
+| C-16 | [Tenjin](tenjin.md) | MMP | API token | Reporting Metrics API `/v2/reports/*` | Not published, measured (SP-15) | 7 days (cohort 37) | — | P6 |
 | C-17 | [ECB FX](ecb-fx.md) | Reference | — | Daily reference rates (`daily_rates` → `core.fx_rates`, P4.02) | Since 1999 | — | — | P4 |
 
 ## Common notes
