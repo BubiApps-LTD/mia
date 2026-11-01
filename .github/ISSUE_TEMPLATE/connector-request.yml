@@ -1,0 +1,50 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+name: Connector request
+description: Ask for a new data source, or a new stream of an existing one.
+labels: [connector]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        MIA stores what a source reports, raw and with provenance; it does not compute metrics on top.
+        The current sources: docs/connectors/README.md. Building it yourself? Read the connector guide in CONTRIBUTING.md.
+  - type: input
+    id: source
+    attributes:
+      label: Source
+      placeholder: e.g. Unity Ads, Snapchat Ads, Qonversion
+    validations:
+      required: true
+  - type: dropdown
+    id: category
+    attributes:
+      label: Category
+      options:
+        - Ads
+        - Ad revenue
+        - Revenue / subscriptions
+        - Store
+        - Analytics
+        - Attribution (MMP)
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: data
+    attributes:
+      label: Data you need
+      description: Reports, entities or fields, and the questions you want your agent to answer with them.
+    validations:
+      required: true
+  - type: textarea
+    id: api
+    attributes:
+      label: Official API documentation
+      description: Links to the reporting API, its authentication and its rate limits.
+  - type: checkboxes
+    id: contribute
+    attributes:
+      label: Contribution
+      options:
+        - label: I can test it with my own account (read access).
+        - label: I would like to build it myself.

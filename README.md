@@ -2,6 +2,8 @@
 
 **All your app growth data. One MCP. Your server.**
 
+![MIA install in three steps: master key, docker compose up, connect your agent](docs/assets/readme-install.svg)
+
 MIA is a self-hosted, open-source data layer for mobile app developers. It pulls data from these sources into a local, versioned DuckDB + Parquet store on your own server:
 
 - **Ads:** Google Ads, Meta, Apple Ads, TikTok
@@ -16,15 +18,51 @@ Each project is linked to its GitHub repositories. Any AI agent (Claude, ChatGPT
 - **MIA does not compute metrics.** Your agent does the analysis. MIA delivers complete, historical, provenance-tagged data.
 - **Human-approved writes.** Your agent can propose ad changes (pause, budget, bid, keywords, countries). MIA applies them only after you approve each one in the panel, within guardrails, and verifies the result.
 - **Project isolation.** Ask about "my Twitter video downloader app" and the agent only sees that project's data.
+- **Your data stays with you.** No telemetry; every outbound call goes only to the source's own API domains.
 
-> Status: pre-development (P0). The frozen blueprint is [docs/blueprint/mia-blueprint-v1.md](docs/blueprint/mia-blueprint-v1.md). This repository stays private until the pilot on BubiApps' own apps passes.
+> Status: pre-release. The repository becomes public after the launch preparation (P12) is accepted. Until the first release image is published, step 2 builds the image from this checkout.
 
-## Development
+## Install
 
-- Agents and contributors start with [AGENTS.md](AGENTS.md); the documentation map is [docs/README.md](docs/README.md).
-- Plan and status: [TODO.md](TODO.md) (phases P0–P12, manual tasks); log: [RUNLOG.md](RUNLOG.md).
-- Every gate runs through `infra/scripts/gate <command>`, e.g. `infra/scripts/gate next` and `infra/scripts/gate verify:batch` ([commands](docs/development/commands.md)).
+You need Docker with Compose v2 (Linux, macOS with Docker Desktop or OrbStack, Windows with WSL2) and 2 vCPU, 2 GB RAM and 10 GB disk. The demo data needs no account and no credential.
+
+### 1. Get MIA and create the master key
+
+```bash
+git clone https://github.com/BubiApps-LTD/mia.git && cd mia/deploy
+head -c 32 /dev/urandom > mia_master_key && chmod 0400 mia_master_key
+sudo chown 10001:10001 mia_master_key   # the container reads it as uid 10001
+```
+
+The master key encrypts every saved credential. Back up `mia_master_key` somewhere other than this server: without it the saved credentials cannot be opened ([secrets](docs/security/secrets.md)).
+
+### 2. Start it
+
+```bash
+docker compose up -d --build --wait
+```
+
+One container (`mia`) and one data volume (`mia-data`). The panel and the MCP server listen on `127.0.0.1:8790` only.
+
+### 3. Set up in the panel and connect your agent
+
+Open <http://127.0.0.1:8790> (on a remote server: `ssh -L 8790:127.0.0.1:8790 <server>` first). The setup wizard asks for an admin password, then offers **Try with demo data** (3 synthetic projects, 12 months) or **Connect a source**. Its "Connect your agent" step creates an MCP token and shows the command for your client; for Claude Code:
+
+```bash
+claude mcp add --transport http mia http://127.0.0.1:8790/mcp --header "Authorization: Bearer mia_…"
+```
+
+Then ask your agent about your apps. Cursor, Codex and Gemini CLI snippets are on the same page; claude.ai and ChatGPT need a public HTTPS address ([remote access](docs/operations/remote-access.md)).
+
+More: [deployment](docs/operations/deployment.md) · [backup and restore](docs/operations/backup-restore.md) · [upgrade and `mia doctor`](docs/operations/upgrade-diagnostics.md) · [MCP tools](docs/mcp/tools.md) · [source catalog](docs/connectors/README.md).
+
+## Contributing
+
+- Read [CONTRIBUTING.md](CONTRIBUTING.md) (the connector guide is there) and the [Code of Conduct](CODE_OF_CONDUCT.md). Contributions require signing a CLA.
+- Security issues: never in a public issue, see [SECURITY.md](SECURITY.md).
+- Changes per release: [CHANGELOG.md](CHANGELOG.md).
+- Agents and maintainers start with [AGENTS.md](AGENTS.md); the documentation map is [docs/README.md](docs/README.md). Plan and status: [TODO.md](TODO.md); log: [RUNLOG.md](RUNLOG.md). Every gate runs through `infra/scripts/gate <command>` ([commands](docs/development/commands.md)).
 
 ## License
 
-AGPL-3.0-only. Contributions require signing a CLA.
+[AGPL-3.0-only](LICENSE).
