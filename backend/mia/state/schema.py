@@ -172,6 +172,27 @@ apps = Table(
     ),
 )
 
+# --- project repos (revision 0012, P8.01) ----------------------------------------------------------------
+# A project's GitHub repositories (app, backend, shared package), each read through one account-level GitHub
+# connection (a fine-grained PAT); ``paths`` lists monorepo subpaths (JSON list, empty = the whole repo).
+# The writer copies the rows into core.project_repos on every warehouse run.
+
+project_repos = Table(
+    "project_repos",
+    metadata,
+    Column("project_id", Text, ForeignKey("projects.project_id", ondelete="RESTRICT"), primary_key=True),
+    Column("repo", Text, primary_key=True),  # owner/name as GitHub reports it
+    Column(
+        "connection_id", Text, ForeignKey("connections.connection_id", ondelete="RESTRICT"), nullable=False
+    ),
+    Column("default_branch", Text, nullable=False),
+    Column("paths", Text, nullable=False),  # JSON list of repo-relative POSIX paths
+    Column("role", Text, nullable=False),  # app / backend / shared
+    Column("created_at", Text, nullable=False),  # ISO 8601 UTC
+    CheckConstraint("role IN ('app', 'backend', 'shared')", name="ck_project_repos_role"),
+    Index("ix_project_repos_connection_id", "connection_id"),
+)
+
 # --- connection streams (revision 0010, P2.05) ----------------------------------------------------------
 # What the owner changed on the Connections page for one stream of one connection: switched off, or pulled
 # less often than the connector declares. No row = the declaration applies (on, declared schedule).

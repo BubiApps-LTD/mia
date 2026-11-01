@@ -1,6 +1,6 @@
 # Panel
 
-> Last updated: 2026-10-31 — P7.02 · Source: blueprint §14.1, §14.2, §14.3 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P8.01 · Source: blueprint §14.1, §14.2, §14.3 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Principles
 
@@ -55,7 +55,7 @@ S-06, P2.02; code in `backend/mia/panel_api/auth.py` (routes, guard) and `securi
 
 **Wizard E2E (P2.11).** `panel/e2e/wizard.spec.ts` drives the wizard in demo mode with Playwright against a real MIA: welcome → password (TOTP skipped) → master key (a generated key is downloaded once and is 32 bytes; a supplied key has nothing to download) → demo load → steps 5-7 marked skipped → agent token and snippets → finish → done → "Open the panel" lands on the three demo projects, and a reload of `/setup` resumes at step 9. axe runs on every step in a real browser (colour contrast included); a critical or serious finding fails the run. Locally `pnpm e2e` starts the backend on a fresh data folder (`panel/scripts/e2e-server.sh`); `verify:smoke` runs it against the smoke container (`MIA_E2E_BASE_URL`, `--project wizard`). Finishing the wizard refreshes the cached auth status and setup state, so "Open the panel" does not send the owner back to step 1.
 
-In demo mode steps 5-7 are skipped (marked in the progress list): the demo world brings its projects, connections and bindings. Step 5 creates the name and aliases, then shows the same apps editor as the project's Apps tab (P2.04; a reload resumes at step 6, apps stay editable on the Apps tab); step 6 shows the [source cards](#source-cards) of the first project in category order (a category without a shipped connector says so) and, until its task lands, step 7 is a skip (GitHub: P8.01); step 8 uses the MCP tab's token form and route (P2.12; `POST /api/setup/agent-token` is gone).
+In demo mode steps 5-7 are skipped (marked in the progress list): the demo world brings its projects, connections and bindings. Step 5 creates the name and aliases, then shows the same apps editor as the project's Apps tab (P2.04; a reload resumes at step 6, apps stay editable on the Apps tab); step 6 shows the [source cards](#source-cards) of the first project in category order (a category without a shipped connector says so) and step 7 shows the same repos editor as the project's [Repos tab](#repos-tab) (P8.01): connect a GitHub token, add the project's repositories, or skip (the button says "Skip for now" until a repository is added, then "Continue"); step 8 uses the MCP tab's token form and route (P2.12; `POST /api/setup/agent-token` is gone).
 
 ## Projects
 
@@ -74,8 +74,25 @@ P2.04, J-03; code in `backend/mia/panel_api/projects.py` and `panel/src/projects
 - **Isolation (U-09):** a store key (bundle ID, package name, App Store ID) belongs to one project (409 for a second registration); another project's project-level connection cannot be bound (422); a campaign stays bound to one project per connection (409; moving it is the Unassigned flow, P2.07).
 - **Errors:** 404 unknown project, app, connection or binding; 409 conflict; 422 invalid input (bundle ID `com.example.app` form, package name Java-identifier segments, App Store ID digits).
 - **Warehouse:** the rows live in `state.sqlite` (`apps`, revision `0009`); the next warehouse run copies them into `core.apps` and `core.project_bindings` ([core tables](../data/core-tables.md)). The demo world registers its apps the same way.
-- **Project page tabs (P2.04):** **Apps** (list, remove, add form: platform, optional store connection, name, bundle ID/package name, App Store ID), **Sources** (bindings table with unbind; bind form: connection, part type, part ID), **Repos** (placeholder until the GitHub integration, P8.01). Campaigns, Actions and Data tabs arrive with P2.07/P7.01, P9 and P2.08. Tabs follow the WAI-ARIA tabs pattern (arrow keys, Home/End). Name, aliases and description are edited above the tabs.
+- **Project page tabs (P2.04):** **Apps** (list, remove, add form: platform, optional store connection, name, bundle ID/package name, App Store ID), **Sources** (bindings table with unbind; bind form: connection, part type, part ID), **Repos** (P8.01, [below](#repos-tab)). Campaigns, Actions and Data tabs arrive with P2.07/P7.01, P9 and P2.08. Tabs follow the WAI-ARIA tabs pattern (arrow keys, Home/End). Name, aliases and description are edited above the tabs.
 - Account connections are created on the source cards (P2.06; the Sources tab shows them below the bindings) and managed on the [Connections](#connections) page (P2.05); campaigns are assigned automatically through the app registry (P7.01) and by hand on Unassigned; the user checks a project's campaigns in the Data page's project-scoped preview of `core.ad_campaigns`. The full J-03 path is covered by `scn_app_registry_mapping` (P7.10).
+
+### Repos tab
+
+P8.01, [GitHub](../integrations/github.md); code in `backend/mia/panel_api/github.py`, `mia.connectors.github` and `panel/src/projects/repos-editor.tsx`; every route behind `require_session`. Wizard step 7 shows the same editor.
+
+| Endpoint | Behaviour |
+|---|---|
+| `GET /api/github/connections` | The GitHub connections (fine-grained PATs) with `expires_at` (NULL when the token has no expiry) and whether a token is saved; never the token (U-08) |
+| `POST /api/github/connections` | `token` (`github_pat_…`; a classic `ghp_` token is refused before any call) and an optional name (default `GitHub (<user>)`). The token is tested with `GET /user` first and saved only when GitHub accepts it, as an account-level `github` connection with the expiry GitHub reports; a refusal is 422 with a readable, redacted reason. One token reaches one owner or organization: several organizations take several connections |
+| `PUT /api/github/connections/{id}/token` | Replace an expiring token: tested first, then the expiry and status follow the new token |
+| `GET /api/github/connections/{id}/repos` | The repositories the token reads (`GET /user/repos`, every page), each with the projects it is bound to |
+| `GET /api/projects/{id}/repos` | The project's repositories: `repo`, `role` (app/backend/shared), `paths`, `default_branch`, the connection |
+| `POST /api/projects/{id}/repos` | `connection_id`, `repo` (`owner/name`), `role`, `paths`. GitHub is asked for the repository through the connection (`GET /repos/{owner}/{repo}`): its canonical name and default branch are stored; a repository the token cannot see is 422. Monorepo `paths` are normalized to repo-relative POSIX paths (`./apps/ios/` → `apps/ios`); an absolute path, `..`, a backslash or a control character is 422 (S-04). The same repository twice in one project is 409; a shared package may be bound to several projects. The connection's `repo` part is bound to the project too |
+| `PATCH /api/projects/{id}/repos/{owner}/{name}`, `DELETE …` | Change the role or paths; unbind (with its `repo` binding). 404 when not bound |
+
+- **UI:** the repositories table (role, paths or "whole repository", default branch, token, Remove), the "Add a repository" form (token with its expiry, "List the token's repositories" fills the repository suggestions, role, comma-separated paths) and the GitHub tokens list (name, expiry, "Replace the token") with the "Connect a GitHub token" form linking GitHub's fine-grained token guide (Contents and Metadata read-only). The token field is emptied as soon as it is sent.
+- **Warehouse:** `state.sqlite` `project_repos` (revision `0012`); the next warehouse run copies it into `core.project_repos` ([core tables](../data/core-tables.md)). Syncing the clones is P8.02, the repo tools P8.03.
 
 ## Connections
 

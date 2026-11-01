@@ -445,6 +445,70 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/github/connections": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Github Connections
+         * @description Every GitHub connection with its token's expiry, in connection id order.
+         */
+        get: operations["listGitHubConnections"];
+        put?: never;
+        /**
+         * Create Github Connection
+         * @description Test the token on GitHub, then save it (sealed in the vault, never shown again).
+         */
+        post: operations["createGitHubConnection"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/github/connections/{connection_id}/repos": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Github Repos
+         * @description The repositories the connection's token can read, each with the projects it is bound to.
+         */
+        get: operations["listGitHubRepos"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/github/connections/{connection_id}/token": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Renew Github Token
+         * @description Replace the connection's token with a tested new one; its expiry follows the new token.
+         */
+        put: operations["renewGitHubToken"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/mcp": {
         parameters: {
             query?: never;
@@ -655,6 +719,54 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/repos": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Project Repos
+         * @description The project's repositories, in name order.
+         */
+        get: operations["listProjectRepos"];
+        put?: never;
+        /**
+         * Add Project Repo
+         * @description Bind a repository the connection's token can read, with its role and monorepo paths.
+         */
+        post: operations["addProjectRepo"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/repos/{owner}/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove Project Repo
+         * @description Unbind the repository from the project.
+         */
+        delete: operations["removeProjectRepo"];
+        options?: never;
+        head?: never;
+        /**
+         * Update Project Repo
+         * @description Change the repository's role or its monorepo paths.
+         */
+        patch: operations["updateProjectRepo"];
         trace?: never;
     };
     "/api/settings": {
@@ -1430,6 +1542,54 @@ export interface components {
             /** Stream */
             stream: string;
         };
+        /** GitHubConnect */
+        GitHubConnect: {
+            /** Display Name */
+            display_name?: string | null;
+            /** Token */
+            token: string;
+        };
+        /**
+         * GitHubConnectionInfo
+         * @description A GitHub connection without its token (U-08).
+         */
+        GitHubConnectionInfo: {
+            /** Connection Id */
+            connection_id: string;
+            /** Credential Set */
+            credential_set: boolean;
+            /** Display Name */
+            display_name: string;
+            /** Expires At */
+            expires_at: string | null;
+            /** Status */
+            status: string;
+        };
+        /** GitHubRepoInfo */
+        GitHubRepoInfo: {
+            /** Archived */
+            archived: boolean;
+            /** Default Branch */
+            default_branch: string;
+            /** Full Name */
+            full_name: string;
+            /** Private */
+            private: boolean;
+            /** Projects */
+            projects: components["schemas"]["GitHubRepoProject"][];
+        };
+        /** GitHubRepoProject */
+        GitHubRepoProject: {
+            /** Name */
+            name: string;
+            /** Project Id */
+            project_id: string;
+        };
+        /** GitHubTokenRenew */
+        GitHubTokenRenew: {
+            /** Token */
+            token: string;
+        };
         /** GuideStepInfo */
         GuideStepInfo: {
             /** Text */
@@ -1694,6 +1854,47 @@ export interface components {
             project_id: string;
             /** Reporting Currency Hint */
             reporting_currency_hint: string | null;
+        };
+        /** ProjectRepoCreate */
+        ProjectRepoCreate: {
+            /** Connection Id */
+            connection_id: string;
+            /** Paths */
+            paths?: string[];
+            /** Repo */
+            repo: string;
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "app" | "backend" | "shared";
+        };
+        /** ProjectRepoInfo */
+        ProjectRepoInfo: {
+            /** Connection Id */
+            connection_id: string;
+            /** Connection Name */
+            connection_name: string;
+            /** Created At */
+            created_at: string;
+            /** Default Branch */
+            default_branch: string;
+            /** Paths */
+            paths: string[];
+            /** Repo */
+            repo: string;
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "app" | "backend" | "shared";
+        };
+        /** ProjectRepoUpdate */
+        ProjectRepoUpdate: {
+            /** Paths */
+            paths?: string[] | null;
+            /** Role */
+            role?: ("app" | "backend" | "shared") | null;
         };
         /**
          * ProjectUpdate
@@ -2705,6 +2906,125 @@ export interface operations {
             };
         };
     };
+    listGitHubConnections: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GitHubConnectionInfo"][];
+                };
+            };
+        };
+    };
+    createGitHubConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GitHubConnect"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GitHubConnectionInfo"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    listGitHubRepos: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                connection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GitHubRepoInfo"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    renewGitHubToken: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                connection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GitHubTokenRenew"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GitHubConnectionInfo"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     getMcpTab: {
         parameters: {
             query?: never;
@@ -3097,6 +3417,142 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProjectDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    listProjectRepos: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectRepoInfo"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    addProjectRepo: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProjectRepoCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectRepoInfo"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    removeProjectRepo: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                owner: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectRepoInfo"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    updateProjectRepo: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                owner: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProjectRepoUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectRepoInfo"][];
                 };
             };
             /** @description Validation Error */

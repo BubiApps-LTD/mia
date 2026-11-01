@@ -18,6 +18,7 @@ from mia.panel_api import (
     auth,
     connections,
     data,
+    github,
     projects,
     settings,
     setup,
@@ -69,6 +70,8 @@ router.include_router(data.router)
 router.include_router(settings.router)
 # P2.12: the MCP tab (tokens: create, list, revoke; recent calls); wizard step 8 uses the same routes.
 router.include_router(agents.router)
+# P8.01: GitHub connections (fine-grained PATs) and the project ↔ repo binding; wizard step 7 uses them.
+router.include_router(github.router)
 
 
 async def validation_error(request: Request, exc: Exception) -> JSONResponse:

@@ -215,3 +215,10 @@ apis:
     checked: 2026-10-31
     shutdown: null
     source: https://support.applovin.com/en/max/reporting-apis/revenue-reporting-api/
+  - connector: github
+    api: GitHub REST API
+    version: 2022-11-28
+    owner: maintainer
+    checked: 2026-10-31
+    shutdown: null
+    source: https://docs.github.com/en/rest/about-the-rest-api/api-versions

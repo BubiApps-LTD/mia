@@ -17,6 +17,7 @@ import {
   SETUP_QUERY_KEY,
   useMcpTab,
   useProject,
+  useProjectRepos,
 } from "@/api/queries";
 import { ErrorText, Field } from "@/components/form";
 import { splitList } from "@/lib/utils";
@@ -24,6 +25,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { IssuedToken, TokenCreateForm } from "@/mcp/token-flow";
 import { AppsEditor } from "@/projects/apps-editor";
+import { ReposEditor } from "@/projects/repos-editor";
 import { PROJECT_STEPS, STEPS, type StepNumber } from "@/setup/steps";
 import { SourceCards } from "@/sources/source-cards";
 
@@ -518,14 +520,23 @@ function SourcesStep({ projectId, onNext }: { projectId: string | null; onNext: 
 
 // --- 7. GitHub -----------------------------------------------------------------------------------------------
 
-function GithubStep({ onNext }: { onNext: () => void }) {
+/** Step 7: the same editor as the project's Repos tab (P8.01); optional, so it can be skipped. */
+function GithubStep({ projectId, onNext }: { projectId: string | null; onNext: () => void }) {
+  const repos = useProjectRepos(projectId ?? "", projectId !== null);
+  const added = (repos.data?.length ?? 0) > 0;
   return (
     <>
       <p>
-        Connect the project&apos;s GitHub repository so your agent can read the code next to the
-        data. This step is optional; repositories are connected on the project&apos;s Repos tab.
+        Connect the project&apos;s GitHub repositories so your agent can read the code next to the
+        data. This step is optional; you can connect repositories later on the project&apos;s Repos
+        tab.
       </p>
-      <Button onClick={onNext}>Skip for now</Button>
+      {projectId === null ? (
+        <ErrorText>Create the first project before its repositories.</ErrorText>
+      ) : (
+        <ReposEditor projectId={projectId} />
+      )}
+      <Button onClick={onNext}>{added ? "Continue" : "Skip for now"}</Button>
     </>
   );
 }
@@ -699,6 +710,7 @@ export function SetupWizard({
   } else if (step === 7) {
     body = (
       <GithubStep
+        projectId={setup.project_id}
         onNext={() => {
           setStep(8);
         }}

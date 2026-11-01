@@ -1465,6 +1465,148 @@
         "title": "GapRecord",
         "type": "object"
       },
+      "GitHubConnect": {
+        "additionalProperties": false,
+        "properties": {
+          "display_name": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "token": {
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token"
+        ],
+        "title": "GitHubConnect",
+        "type": "object"
+      },
+      "GitHubConnectionInfo": {
+        "additionalProperties": false,
+        "description": "A GitHub connection without its token (U-08).",
+        "properties": {
+          "connection_id": {
+            "title": "Connection Id",
+            "type": "string"
+          },
+          "credential_set": {
+            "title": "Credential Set",
+            "type": "boolean"
+          },
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "connection_id",
+          "display_name",
+          "status",
+          "expires_at",
+          "credential_set"
+        ],
+        "title": "GitHubConnectionInfo",
+        "type": "object"
+      },
+      "GitHubRepoInfo": {
+        "additionalProperties": false,
+        "properties": {
+          "archived": {
+            "title": "Archived",
+            "type": "boolean"
+          },
+          "default_branch": {
+            "title": "Default Branch",
+            "type": "string"
+          },
+          "full_name": {
+            "title": "Full Name",
+            "type": "string"
+          },
+          "private": {
+            "title": "Private",
+            "type": "boolean"
+          },
+          "projects": {
+            "items": {
+              "$ref": "#/components/schemas/GitHubRepoProject"
+            },
+            "title": "Projects",
+            "type": "array"
+          }
+        },
+        "required": [
+          "full_name",
+          "default_branch",
+          "private",
+          "archived",
+          "projects"
+        ],
+        "title": "GitHubRepoInfo",
+        "type": "object"
+      },
+      "GitHubRepoProject": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "project_id": {
+            "title": "Project Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project_id",
+          "name"
+        ],
+        "title": "GitHubRepoProject",
+        "type": "object"
+      },
+      "GitHubTokenRenew": {
+        "additionalProperties": false,
+        "properties": {
+          "token": {
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token"
+        ],
+        "title": "GitHubTokenRenew",
+        "type": "object"
+      },
       "GuideStepInfo": {
         "additionalProperties": false,
         "properties": {
@@ -2354,6 +2496,137 @@
           "apps"
         ],
         "title": "ProjectInfo",
+        "type": "object"
+      },
+      "ProjectRepoCreate": {
+        "additionalProperties": false,
+        "properties": {
+          "connection_id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Connection Id",
+            "type": "string"
+          },
+          "paths": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50,
+            "title": "Paths",
+            "type": "array"
+          },
+          "repo": {
+            "maxLength": 200,
+            "minLength": 3,
+            "title": "Repo",
+            "type": "string"
+          },
+          "role": {
+            "enum": [
+              "app",
+              "backend",
+              "shared"
+            ],
+            "title": "Role",
+            "type": "string"
+          }
+        },
+        "required": [
+          "connection_id",
+          "repo",
+          "role"
+        ],
+        "title": "ProjectRepoCreate",
+        "type": "object"
+      },
+      "ProjectRepoInfo": {
+        "additionalProperties": false,
+        "properties": {
+          "connection_id": {
+            "title": "Connection Id",
+            "type": "string"
+          },
+          "connection_name": {
+            "title": "Connection Name",
+            "type": "string"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "default_branch": {
+            "title": "Default Branch",
+            "type": "string"
+          },
+          "paths": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Paths",
+            "type": "array"
+          },
+          "repo": {
+            "title": "Repo",
+            "type": "string"
+          },
+          "role": {
+            "enum": [
+              "app",
+              "backend",
+              "shared"
+            ],
+            "title": "Role",
+            "type": "string"
+          }
+        },
+        "required": [
+          "repo",
+          "connection_id",
+          "connection_name",
+          "default_branch",
+          "paths",
+          "role",
+          "created_at"
+        ],
+        "title": "ProjectRepoInfo",
+        "type": "object"
+      },
+      "ProjectRepoUpdate": {
+        "additionalProperties": false,
+        "properties": {
+          "paths": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 50,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paths"
+          },
+          "role": {
+            "anyOf": [
+              {
+                "enum": [
+                  "app",
+                  "backend",
+                  "shared"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Role"
+          }
+        },
+        "title": "ProjectRepoUpdate",
         "type": "object"
       },
       "ProjectUpdate": {
@@ -4511,6 +4784,180 @@
         ]
       }
     },
+    "/api/github/connections": {
+      "get": {
+        "description": "Every GitHub connection with its token's expiry, in connection id order.",
+        "operationId": "listGitHubConnections",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/GitHubConnectionInfo"
+                  },
+                  "title": "Response Listgithubconnections",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Github Connections",
+        "tags": [
+          "panel",
+          "github"
+        ]
+      },
+      "post": {
+        "description": "Test the token on GitHub, then save it (sealed in the vault, never shown again).",
+        "operationId": "createGitHubConnection",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GitHubConnect"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitHubConnectionInfo"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Github Connection",
+        "tags": [
+          "panel",
+          "github"
+        ]
+      }
+    },
+    "/api/github/connections/{connection_id}/repos": {
+      "get": {
+        "description": "The repositories the connection's token can read, each with the projects it is bound to.",
+        "operationId": "listGitHubRepos",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connection_id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "minLength": 1,
+              "title": "Connection Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/GitHubRepoInfo"
+                  },
+                  "title": "Response Listgithubrepos",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Github Repos",
+        "tags": [
+          "panel",
+          "github"
+        ]
+      }
+    },
+    "/api/github/connections/{connection_id}/token": {
+      "put": {
+        "description": "Replace the connection's token with a tested new one; its expiry follows the new token.",
+        "operationId": "renewGitHubToken",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connection_id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "minLength": 1,
+              "title": "Connection Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GitHubTokenRenew"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitHubConnectionInfo"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Renew Github Token",
+        "tags": [
+          "panel",
+          "github"
+        ]
+      }
+    },
     "/api/mcp": {
       "get": {
         "description": "The endpoint, every token (never the token itself) and the projects a token can be limited to.",
@@ -5136,6 +5583,266 @@
         "tags": [
           "panel",
           "projects"
+        ]
+      }
+    },
+    "/api/projects/{project_id}/repos": {
+      "get": {
+        "description": "The project's repositories, in name order.",
+        "operationId": "listProjectRepos",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "minLength": 1,
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ProjectRepoInfo"
+                  },
+                  "title": "Response Listprojectrepos",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Project Repos",
+        "tags": [
+          "panel",
+          "github"
+        ]
+      },
+      "post": {
+        "description": "Bind a repository the connection's token can read, with its role and monorepo paths.",
+        "operationId": "addProjectRepo",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "minLength": 1,
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProjectRepoCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ProjectRepoInfo"
+                  },
+                  "title": "Response Addprojectrepo",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Add Project Repo",
+        "tags": [
+          "panel",
+          "github"
+        ]
+      }
+    },
+    "/api/projects/{project_id}/repos/{owner}/{name}": {
+      "delete": {
+        "description": "Unbind the repository from the project.",
+        "operationId": "removeProjectRepo",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "minLength": 1,
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "owner",
+            "required": true,
+            "schema": {
+              "maxLength": 39,
+              "minLength": 1,
+              "title": "Owner",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "maxLength": 100,
+              "minLength": 1,
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ProjectRepoInfo"
+                  },
+                  "title": "Response Removeprojectrepo",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove Project Repo",
+        "tags": [
+          "panel",
+          "github"
+        ]
+      },
+      "patch": {
+        "description": "Change the repository's role or its monorepo paths.",
+        "operationId": "updateProjectRepo",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "minLength": 1,
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "owner",
+            "required": true,
+            "schema": {
+              "maxLength": 39,
+              "minLength": 1,
+              "title": "Owner",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "maxLength": 100,
+              "minLength": 1,
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProjectRepoUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ProjectRepoInfo"
+                  },
+                  "title": "Response Updateprojectrepo",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Project Repo",
+        "tags": [
+          "panel",
+          "github"
         ]
       }
     },

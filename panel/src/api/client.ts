@@ -74,6 +74,10 @@ export type McpTokenRequest = components["schemas"]["McpTokenRequest"];
 export type McpIssuedToken = components["schemas"]["McpIssuedToken"];
 export type McpCall = components["schemas"]["McpCall"];
 export type McpCalls = components["schemas"]["McpCalls"];
+export type GitHubConnectionInfo = components["schemas"]["GitHubConnectionInfo"];
+export type GitHubRepoInfo = components["schemas"]["GitHubRepoInfo"];
+export type ProjectRepoInfo = components["schemas"]["ProjectRepoInfo"];
+export type ProjectRepoCreate = components["schemas"]["ProjectRepoCreate"];
 
 let currentCsrfToken: string | null = null;
 

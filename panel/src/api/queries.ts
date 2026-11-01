@@ -8,8 +8,10 @@ import {
   type ConnectionSummary,
   type DataCatalog,
   type DataFreshness,
+  type GitHubConnectionInfo,
   type ProjectDetail,
   type ProjectInfo,
+  type ProjectRepoInfo,
   type SetupState,
   type SourceCard,
   type TableDetail,
@@ -34,6 +36,7 @@ export const DATA_QUERY_KEY = ["data"] as const;
 export const SETTINGS_QUERY_KEY = ["settings"] as const;
 export const SESSIONS_QUERY_KEY = ["auth-sessions"] as const;
 export const MCP_QUERY_KEY = ["mcp"] as const;
+export const GITHUB_QUERY_KEY = ["github-connections"] as const;
 
 export function connectionQueryKey(connectionId: string) {
   return ["connections", connectionId] as const;
@@ -41,6 +44,10 @@ export function connectionQueryKey(connectionId: string) {
 
 export function projectQueryKey(projectId: string) {
   return ["projects", projectId] as const;
+}
+
+export function projectReposQueryKey(projectId: string) {
+  return ["project-repos", projectId] as const;
 }
 
 /** Whether the admin password is set and this browser is signed in; remembers the session's CSRF token. */
@@ -98,6 +105,37 @@ export function useProject(projectId: string) {
         params: { path: { project_id: projectId } },
       });
       if (data === undefined) throw new Error(errorMessage(error, "The project is not available."));
+      return data;
+    },
+  });
+}
+
+/** The GitHub connections (fine-grained access tokens) with their expiry; never a token (P8.01). */
+export function useGitHubConnections() {
+  const client = useApi();
+  return useQuery({
+    queryKey: GITHUB_QUERY_KEY,
+    queryFn: async (): Promise<GitHubConnectionInfo[]> => {
+      const { data, error } = await client.GET("/api/github/connections");
+      if (data === undefined)
+        throw new Error(errorMessage(error, "The GitHub connections are not available."));
+      return data;
+    },
+  });
+}
+
+/** The project's repositories with their role and monorepo paths (P8.01). */
+export function useProjectRepos(projectId: string, enabled = true) {
+  const client = useApi();
+  return useQuery({
+    queryKey: projectReposQueryKey(projectId),
+    enabled,
+    queryFn: async (): Promise<ProjectRepoInfo[]> => {
+      const { data, error } = await client.GET("/api/projects/{project_id}/repos", {
+        params: { path: { project_id: projectId } },
+      });
+      if (data === undefined)
+        throw new Error(errorMessage(error, "The project's repositories are not available."));
       return data;
     },
   });

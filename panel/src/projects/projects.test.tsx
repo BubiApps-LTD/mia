@@ -10,8 +10,11 @@ import {
   type ConnectionInfo,
   createApiClient,
   getCsrfToken,
+  type GitHubConnectionInfo,
   type ProjectDetail,
   type ProjectInfo,
+  type ProjectRepoCreate,
+  type ProjectRepoInfo,
   setCsrfToken,
 } from "@/api/client";
 import { createAppRouter } from "@/router";
@@ -40,6 +43,16 @@ class FakeProjects {
     },
   ];
   requests: string[] = [];
+  github: GitHubConnectionInfo[] = [
+    {
+      connection_id: "github-1",
+      display_name: "Acme org",
+      status: "active",
+      expires_at: "2027-01-31T00:00:00Z",
+      credential_set: true,
+    },
+  ];
+  repos = new Map<string, ProjectRepoInfo[]>();
 
   add(name: string, aliases: string[] = []): ProjectInfo {
     const project: ProjectInfo = {
@@ -90,6 +103,18 @@ class FakeProjects {
       });
     }
     if (url.pathname === "/api/setup") return json({ completed: true });
+    if (url.pathname === "/api/github/connections") return json(this.github);
+    if (url.pathname === "/api/github/connections/github-1/repos") {
+      return json(
+        ["acme/mono", "acme/notes-ios"].map((full_name) => ({
+          full_name,
+          default_branch: "main",
+          private: true,
+          archived: false,
+          projects: [],
+        })),
+      );
+    }
     if (url.pathname === "/api/projects") {
       if (request.method === "GET") return json(this.projects);
       const { name, aliases } = body as { name: string; aliases: string[] };
@@ -121,6 +146,32 @@ class FakeProjects {
     if (parts[3] === "apps" && request.method === "DELETE") {
       project.apps = project.apps.filter((a) => a.app_id !== parts[4]);
       return json(this.detail(id));
+    }
+    if (parts[3] === "repos") {
+      const list = this.repos.get(id) ?? [];
+      if (request.method === "POST") {
+        const r = body as ProjectRepoCreate;
+        if (r.paths?.some((p) => p.includes(".."))) {
+          return json({ detail: `a path cannot leave the repository: ${r.paths.join(",")}` }, 422);
+        }
+        list.push({
+          repo: r.repo,
+          connection_id: r.connection_id,
+          connection_name: "Acme org",
+          default_branch: "main",
+          paths: r.paths ?? [],
+          role: r.role,
+          created_at: "2026-10-31T12:00:00Z",
+        });
+        this.repos.set(id, list);
+        return json(list, 201);
+      }
+      if (request.method === "DELETE") {
+        const left = list.filter((r) => r.repo !== `${parts[4] ?? ""}/${parts[5] ?? ""}`);
+        this.repos.set(id, left);
+        return json(left);
+      }
+      return json(list);
     }
     if (parts[3] === "bindings" && request.method === "POST") {
       const b = body as Omit<BindingInfo, "source" | "method">;
@@ -199,7 +250,7 @@ describe("projects", () => {
     expect(screen.getByLabelText("Store connection")).not.toHaveTextContent("RevenueCat");
   });
 
-  it("adds and removes apps, binds sources and shows the repos placeholder", async () => {
+  it("adds and removes apps, binds sources and binds repositories", async () => {
     const server = new FakeProjects();
     server.add("Snap Notes");
     renderPanel(server, "/projects/p-1");
@@ -241,8 +292,26 @@ describe("projects", () => {
     await screen.findByText("No source is bound to this project yet.");
     expect(server.requests).toContain("DELETE /api/projects/p-1/bindings");
 
+    // Repos (P8.01): the GitHub tokens with their expiry; a repository with its role and monorepo paths
     fireEvent.click(screen.getByRole("tab", { name: "Repos" }));
-    expect(screen.getByRole("tabpanel")).toHaveTextContent("GitHub integration");
+    expect(await screen.findByText(/No repository is connected/)).toBeInTheDocument();
+    expect(await screen.findByRole("list", { name: "GitHub tokens" })).toHaveTextContent(
+      "Acme org · expires 2027-01-31",
+    );
+    type("Repository", "acme/mono");
+    type("Paths", "../outside");
+    click("Add the repository");
+    expect(await screen.findByRole("alert")).toHaveTextContent("cannot leave the repository");
+    fireEvent.change(screen.getByLabelText("Role"), { target: { value: "shared" } });
+    type("Paths", "apps/ios, packages/ui");
+    click("Add the repository");
+    const repos = await screen.findByRole("table", { name: "Repositories of this project" });
+    expect(within(repos).getByText("acme/mono")).toBeInTheDocument();
+    expect(within(repos).getByText("Shared package")).toBeInTheDocument();
+    expect(within(repos).getByText("apps/ios, packages/ui")).toBeInTheDocument();
+    click("Remove acme/mono");
+    expect(await screen.findByText(/No repository is connected/)).toBeInTheDocument();
+    expect(server.requests).toContain("DELETE /api/projects/p-1/repos/acme/mono");
   });
 
   it("edits the name and aliases", async () => {
