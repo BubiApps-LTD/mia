@@ -19,7 +19,7 @@ NOT_STARTED · IN_PROGRESS (at least one task done) · BLOCKED (only manual task
 | P5 | BLOCKED | Connector wave 2 | P5.07 (⏸M04; P5 phase review r0 result pending) |
 | P6 | IN_PROGRESS | Connector wave 3 | P6.11 (P6.09 ⏸M05, P6.10 ⏸M17) |
 | P7 | IN_PROGRESS | Link layer and automatic assignment | P7.04 (decision KR3; P7.05 decision KR4; P7.06–P7.08 wait on P7.04/P7.05; P7 phase review r0 result pending) |
-| P8 | NOT_STARTED | GitHub integration | P8.01 |
+| P8 | IN_PROGRESS | GitHub integration | P8.05 (review follow-ups P8.05–P8.08) |
 | P9 | NOT_STARTED | Approved write engine | P9.01 |
 | P10 | NOT_STARTED | Remote access, OAuth, backup | P10.01 |
 | P11 | NOT_STARTED | Pilot | P11.01 |
@@ -261,7 +261,7 @@ infra/scripts/gate verify:smoke
 
 ## P8 — GitHub integration
 
-- **Durum:** NOT_STARTED
+- **Durum:** IN_PROGRESS
 - **Bağımlılık:** P4
 - **Amaç:** Projects are linked to their repos and the agent can read code safely ([github](docs/integrations/github.md)).
 
@@ -270,6 +270,10 @@ infra/scripts/gate verify:smoke
 - [x] ⛓P8.01 **P8.02 — Repo sync.** `git clone --depth 1 --filter=blob:none` into `/data/repos`, hourly fetch, `sync_request`, optional `repo_log` depth (default 500 commits); git subprocess egress inventoried (S-11).
 - [x] ⛓P8.02 **P8.03 — Repo tools (S-04).** `repo_list`, `repo_tree`, `repo_search` (ripgrep), `repo_read`, `repo_log`; path normalization, `..`/symlink escape blocked, deny list, untrusted marking; `repo:test`. Kritik yol.
 - [x] ⛓P8.03,P5.02 **P8.04 — scn_funnel_with_repo (J-06).** GA4 fixture + repo fixture: the agent locates the funnel break and answers with file and line references.
+- [ ] ⛓P8.03 **P8.05 — repo_search reports truncation caused by the per-file match cap.** `run_ripgrep` (`backend/mia/repos/ripgrep.py:90`) passes `--max-count 50`, so a file with more than 50 matching lines stops at 50, ripgrep exits successfully and `more=false`; with `max_results=200` the MCP response says `truncated=false` although matches were omitted (reproduced on the 579-line `read.py` with pattern `^`). Report truncation when a file hits the per-file cap (or raise the cap to the remaining budget); test a file with more matching lines than the cap gives `truncated=true`. Kritik yol. Kaynak: P8 faz review.
+- [ ] ⛓P8.03 **P8.06 — repo_read preserves or reports clipped long lines.** `_cut_line` (`backend/mia/repos/read.py:445`) drops everything after character 2,000 before budget handling, yet `repo_read` returns `truncated=false`, `notes=[]` and `next_start_line=null`, so a file with one 5,000-character line reaches the agent as an apparently complete read with no way to get the rest. Mark clipped lines (note + `truncated=true`) and give a way to read the remainder; test a 5,000-character line is reported as clipped. Kritik yol. Kaynak: P8 faz review.
+- [ ] ⛓P8.03 **P8.07 — Decode Git filenames before scope and deny-list checks.** The `repo_log` changed-file parser (`backend/mia/repos/read.py:560`) reads Git's default `--name-only` output, which C-quotes non-ASCII paths, as literal names: for `café/view.dart` and `café/.env` monorepo scope checks drop the legitimate file and the deny list misses the quoted `.env` (it ends with a quote). Use unambiguous framing (`-z` / `core.quotePath=false`) and decode paths before filtering; test both files with a non-ASCII directory. Kritik yol. Kaynak: P8 faz review.
+- [ ] ⛓P8.03 **P8.08 — Apply the response budget to repo_list.** `repo_list` (`backend/mia/mcp/repo_tools.py:248`) returns every repository row and monorepo path with no budget check, pagination or truncation flag; one repository with 50 paths of ~700 characters gives ~35 KB, above the default 24 KB budget, and more repositories exceed the maximum. Budget the response like the other repo tools (truncation flag + cursor or clipped paths); test an oversized binding set stays within the budget and reports truncation. Kritik yol. Kaynak: P8 faz review.
 
 ### Kabul kriterleri
 - `repo:test` and `scn_funnel_with_repo` pass.
