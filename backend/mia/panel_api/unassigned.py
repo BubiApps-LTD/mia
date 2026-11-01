@@ -7,7 +7,9 @@
   with the connections it can be assigned through and, when ``state.sqlite`` already gives it one project,
   that project (the assignment applies with the next warehouse run). A campaign carries the reason
   ``link.campaign_app`` (P7.01) gives for it (no app, an app key no registered app has, an unsupported
-  promotion type, a conflict) and the app key the network reported.
+  promotion type, a conflict) and the app key the network reported. A store app comes from
+  ``link.store_app`` (P7.02): one whose store key a registered app has exactly is a ``candidate`` with that
+  app's project suggested, so confirming it is one click.
 - ``POST /api/unassigned/assign``: one click gives the part to a project (a manual binding that replaces
   every other binding of the same part on the same source, ``ProjectStore.assign_part``).
 
@@ -81,8 +83,8 @@ class ProjectChoice(_Body):
     name: str
 
 
-Reason = Literal["unbound", "conflict", "no_app", "unmatched", "unsupported"]
-_LINK_REASONS: Final = frozenset({"conflict", "no_app", "unmatched", "unsupported"})
+Reason = Literal["unbound", "conflict", "no_app", "unmatched", "unsupported", "candidate", "ambiguous"]
+_LINK_REASONS: Final = frozenset({"conflict", "no_app", "unmatched", "unsupported", "candidate", "ambiguous"})
 
 
 class UnassignedItem(_Body):
@@ -92,16 +94,24 @@ class UnassignedItem(_Body):
     value: str
     """The source-reported ID: campaign ID, store app ID (App Store ID or package name) or ad unit ID."""
     name: str | None
-    """The campaign name as the source reports it (untrusted text, S-08); ``None`` for apps and ad units."""
+    """The campaign or store app name as the source reports it (untrusted text, S-08); ``None`` when it
+    reports none and for ad units."""
     status: str | None
     reason: Reason
     """``unbound``: no project has it; ``conflict``: several projects do, so it mixes into none. A campaign
     has the automatic assignment's reason instead (P7.01): ``no_app`` (it reports no app, e.g. web traffic),
     ``unmatched`` (the app it reports is not registered in any project) or ``unsupported`` (a promotion type
-    MIA cannot map, e.g. an Apple Maps brand)."""
+    MIA cannot map, e.g. an Apple Maps brand). A store app has the reason of ``link.store_app`` (P7.02):
+    ``candidate`` (a registered app has a key the store reports; confirm the suggested project),
+    ``unmatched`` (no registered app has it) or ``ambiguous`` (its keys match apps of several
+    registrations)."""
     promoted_app_ref: str | None = None
     """The network's own key for the promoted app (store ID, store URL, TikTok app id) as reported (S-08);
     ``None`` when it reports none and for store apps and ad units."""
+    suggested_project_id: str | None = None
+    """A candidate store app: the project of the registered app with its store key (confirm to assign)."""
+    suggested_app_id: str | None = None
+    """A candidate store app: the registered app (``core.apps``) whose store key it reports."""
     connections: list[ConnectionChoice]
     """The connections of its source it can be assigned through (narrowed to the ad account's)."""
     assigned_project_id: str | None
@@ -159,6 +169,18 @@ def _keyed_sql(tables: dict[str, set[str]], key: str) -> str | None:
     return f"SELECT source, account_id, value FROM ({union}) ORDER BY source, account_id, value"  # noqa: S608
 
 
+def _store_app_sql(tables: dict[str, set[str]]) -> str | None:
+    """The store apps without a project from ``link.store_app`` (P7.02) with the candidate's project."""
+    need = {"source", "account_id", "store_app_ref", "name", "matched_app_id", "project_id", "status"}
+    if not need <= tables.get("link.store_app", set()):
+        return None
+    return (
+        "SELECT l.source, l.account_id, l.store_app_ref, l.name, l.status, l.matched_app_id, a.project_id "
+        "FROM link.store_app AS l LEFT JOIN core.apps AS a ON a.app_id = l.matched_app_id "
+        "WHERE l.project_id IS NULL ORDER BY l.source, l.account_id, l.store_app_ref"
+    )
+
+
 def _relation(name: str) -> str:
     return ".".join(_quote(part) for part in name.split("."))
 
@@ -204,6 +226,7 @@ class _Resolver:
         state: str | None = None,
         link_status: str | None = None,
         promoted_app_ref: str | None = None,
+        suggested: tuple[str | None, str | None] = (None, None),
     ) -> UnassignedItem:
         candidates = self._by_source.get(source, [])
         narrowed = [c for c in candidates if (source, account_id, c.connection_id) in self._accounts]
@@ -226,6 +249,8 @@ class _Resolver:
             status=state,
             reason=reason,
             promoted_app_ref=promoted_app_ref,
+            suggested_project_id=suggested[0] if reason == "candidate" else None,
+            suggested_app_id=suggested[1] if reason == "candidate" else None,
             connections=[
                 ConnectionChoice(connection_id=c.connection_id, display_name=c.display_name)
                 for c in (narrowed or candidates)
@@ -296,7 +321,25 @@ def list_unassigned(request: Request) -> UnassignedList:
                 )
                 for r in result.rows
             ]
+        store_sql = _store_app_sql(tables)
+        if store_sql is not None:
+            result = run(store_sql)
+            truncated |= result.truncated
+            keyed["store_app"] = [
+                resolve.item(
+                    "store_app",
+                    str(r[0]),
+                    _text(r[1]),
+                    str(r[2]),
+                    _text(r[3]),
+                    link_status=_text(r[4]),
+                    suggested=(_text(r[6]), _text(r[5])),
+                )
+                for r in result.rows
+            ]
         for kind, key in _KEY_COLUMNS.items():
+            if kind == "store_app" and store_sql is not None:
+                continue  # read from link.store_app above
             sql = _keyed_sql(tables, key)
             if sql is not None:
                 result = run(sql)

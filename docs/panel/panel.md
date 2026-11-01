@@ -1,6 +1,6 @@
 # Panel
 
-> Last updated: 2026-10-31 — P7.01 · Source: blueprint §14.1, §14.2, §14.3 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P7.02 · Source: blueprint §14.1, §14.2, §14.3 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Principles
 
@@ -115,7 +115,7 @@ P2.07, J-03; code in `backend/mia/panel_api/unassigned.py`, `ProjectStore.assign
 
 | Endpoint | Behaviour |
 |---|---|
-| `GET /api/unassigned` | The campaigns, store apps and ad units of the current published generation with `project_id` NULL in `core`, each with `reason` (`unbound`: no project has it; `conflict`: several projects do, so it mixes into none; for campaigns the automatic assignment's reason from `link.campaign_app`, P7.01: `no_app`, `unmatched`, `unsupported`) and, for campaigns, `promoted_app_ref` (the app key the network reported, shown as plain text), the connections of its source it can be assigned through (narrowed to those whose `ad_account` binding is the item's account), and `assigned_project_id` when `state.sqlite` already gives it one project. Before the first warehouse run `generation` is `null` and the lists are empty |
+| `GET /api/unassigned` | The campaigns, store apps and ad units of the current published generation with `project_id` NULL in `core`, each with `reason` (`unbound`: no project has it; `conflict`: several projects do, so it mixes into none; for campaigns the automatic assignment's reason from `link.campaign_app`, P7.01: `no_app`, `unmatched`, `unsupported`; for store apps the reason from `link.store_app`, P7.02: `candidate`, `unmatched`, `ambiguous`; a candidate also carries `suggested_project_id` and `suggested_app_id`, the registered app whose store key it reports, and the page preselects that project with a **Confirm** button; a store app lists the name the App Store Connect app list reports, as plain text) and, for campaigns, `promoted_app_ref` (the app key the network reported, shown as plain text), the connections of its source it can be assigned through (narrowed to those whose `ad_account` binding is the item's account), and `assigned_project_id` when `state.sqlite` already gives it one project. Before the first warehouse run `generation` is `null` and the lists are empty |
 | `POST /api/unassigned/assign` | `kind` (`campaign` / `store_app` / `ad_unit`), `connection_id`, `value`, `project_id`: one manual binding replaces every binding of the same part on the connections of the same source (resolves a conflict). 404 unknown project or connection; 409 a store app registered as another project's app (remove the app first, U-09); 422 another project's project-level connection or another kind |
 
 - **Reading the warehouse:** fixed SQL through the query worker on the published generation (T-01); no user text reaches it. Campaigns come from `core.ad_campaigns`; store apps and ad units from every `core` table with `source`, `account_id`, `project_id` and `store_app_ref` / `ad_unit_id` (today `core.store_installs_daily`; ad units appear with the ad revenue models), at most 5,000 rows per list (`truncated`).

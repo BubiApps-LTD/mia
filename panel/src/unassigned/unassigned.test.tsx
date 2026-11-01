@@ -97,6 +97,9 @@ class FakeUnassigned {
       this.campaigns = this.campaigns.map((c) =>
         c.value === change.value ? { ...c, assigned_project_id: change.project_id } : c,
       );
+      this.storeApps = this.storeApps.map((a) =>
+        a.value === change.value ? { ...a, assigned_project_id: change.project_id } : a,
+      );
       return json(this.list());
     }
     if (url.pathname === "/api/projects") return json([]);
@@ -217,6 +220,58 @@ describe("unassigned", () => {
     expect(rows[1]).toHaveTextContent("not registered in any project");
     expect(rows[1]).toHaveTextContent("Promoted app as reported: com.example.other");
     expect(rows[2]).toHaveTextContent("cannot assign this promotion type automatically");
+  });
+
+  it("suggests a discovered store app's project and confirms it with one click (P7.02)", async () => {
+    const server = new FakeUnassigned();
+    server.storeApps = [
+      item({
+        kind: "store_app",
+        source: "app_store_connect",
+        account_id: "vendor-1",
+        value: "1500000001",
+        name: "Snap Notes",
+        status: null,
+        reason: "candidate",
+        suggested_project_id: "p-snap",
+        suggested_app_id: "a-snap-ios",
+        connections: [{ connection_id: "conn-asc", display_name: "App Store Connect" }],
+      }),
+      item({
+        kind: "store_app",
+        source: "google_play",
+        account_id: "dev-1",
+        value: "com.example.other",
+        name: null,
+        status: null,
+        reason: "unmatched",
+        connections: [{ connection_id: "conn-play", display_name: "Play" }],
+      }),
+    ];
+    renderPanel(server);
+    const apps = await screen.findByRole("list", { name: "Store apps" });
+    const rows = within(apps).getAllByRole("listitem");
+    const candidate = rows[0] as HTMLElement;
+    expect(candidate).toHaveTextContent("Snap Notes (1500000001)");
+    expect(candidate).toHaveTextContent("A registered app of Snap Notes has the store key");
+    expect(rows[1]).toHaveTextContent("No registered app has its store key");
+    expect(within(rows[1] as HTMLElement).getByRole("button", { name: /^Assign / })).toBeVisible();
+
+    fireEvent.click(
+      within(candidate).getByRole("button", { name: "Confirm Snap Notes (1500000001)" }),
+    );
+    await within(candidate).findByText(/Assigned to Snap Notes/);
+    expect(server.requests).toEqual([
+      {
+        path: "/api/unassigned/assign",
+        body: {
+          kind: "store_app",
+          connection_id: "conn-asc",
+          value: "1500000001",
+          project_id: "p-snap",
+        },
+      },
+    ]);
   });
 
   it("says when nothing has reached the warehouse yet", async () => {

@@ -3382,7 +3382,9 @@
               "conflict",
               "no_app",
               "unmatched",
-              "unsupported"
+              "unsupported",
+              "candidate",
+              "ambiguous"
             ],
             "title": "Reason",
             "type": "string"
@@ -3401,6 +3403,28 @@
               }
             ],
             "title": "Status"
+          },
+          "suggested_app_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Suggested App Id"
+          },
+          "suggested_project_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Suggested Project Id"
           },
           "value": {
             "title": "Value",

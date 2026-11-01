@@ -185,7 +185,7 @@ def test_unassigned_store_apps_are_listed_and_assigned(demo: TestClient, data_di
 
     apps = demo.get("/api/unassigned").json()["store_apps"]
     assert [(a["source"], a["value"], a["reason"]) for a in apps] == [
-        ("google_play", app.package_name, "unbound")
+        ("google_play", app.package_name, "unmatched")  # no registered app has it (P7.02)
     ]
     assert [c["connection_id"] for c in apps[0]["connections"]] == [app.connection_id]
 

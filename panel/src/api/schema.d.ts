@@ -1993,11 +1993,15 @@ export interface components {
              * Reason
              * @enum {string}
              */
-            reason: "unbound" | "conflict" | "no_app" | "unmatched" | "unsupported";
+            reason: "unbound" | "conflict" | "no_app" | "unmatched" | "unsupported" | "candidate" | "ambiguous";
             /** Source */
             source: string;
             /** Status */
             status: string | null;
+            /** Suggested App Id */
+            suggested_app_id?: string | null;
+            /** Suggested Project Id */
+            suggested_project_id?: string | null;
             /** Value */
             value: string;
         };

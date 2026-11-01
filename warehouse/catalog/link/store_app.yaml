@@ -1,0 +1,37 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+table: link.store_app
+description: >-
+  Store app to app to project link. Every store app a store connection reported (the App Store Connect
+  team app list, the apps the store reports carry) is matched to a registered app only by exact equality
+  of a key the store itself reports (Apple ID, bundle ID, package name). A match is a candidate the user
+  confirms in the panel; only a store_app binding gives the project.
+grain: one row per store app a store connection reported or a store_app binding names
+keys: [source, store_app_ref]
+sources:
+  - core.project_bindings
+  - core.apps
+  - core.store_installs_daily
+  - core.store_engagement_daily
+  - core.store_sales
+  - core.store_reviews
+  - core.store_vitals_daily
+  - app_store_connect/apps
+join_recipes:
+  - "<store fact>.source = link.store_app.source AND <store fact>.store_app_ref = link.store_app.store_app_ref"
+  - "link.store_app.app_id = core.apps.app_id"
+pitfalls:
+  - A candidate (status candidate) has no project until the user confirms it in the panel; its matched_app_id is a suggestion, not an assignment.
+  - The match is exact on the key the store reports; an app registered with a bundle ID or package name that differs in any character stays unmatched, never matched by name.
+  - A store app bound to two projects has status conflict and no project; its data mixes into neither.
+columns:
+  - {name: source, description: "Connector id of the store: app_store_connect or google_play."}
+  - {name: store_app_ref, description: "The store's app key: the Apple ID (App Store Connect) or the package name (Google Play)."}
+  - {name: account_id, description: "The store account that reported it (vendor number, Play developer account); NULL for a store app only a binding names."}
+  - {name: store_key_type, description: "What store_app_ref is: adam_id (Apple ID) or package_name."}
+  - {name: bundle_id, description: "The bundle ID the App Store Connect app list reports for it; NULL otherwise."}
+  - {name: name, description: "The app name the App Store Connect app list reports (untrusted text); NULL otherwise."}
+  - {name: matched_app_id, description: "The registered app (core.apps) whose store key equals a key the store reports; NULL when none or more than one does."}
+  - {name: app_id, description: "MIA's app id when the store app is confirmed for the matched app's project; NULL otherwise."}
+  - {name: project_id, description: "The project its store_app binding gives; NULL without one (candidate, unmatched, ambiguous) or with a conflict."}
+  - {name: method, description: "auto or manual: how the store_app binding was made; NULL without a project."}
+  - {name: status, description: "confirmed (bound to one project), candidate (a registered app has its key; waiting for confirmation in the panel), unmatched (no registered app has its key), ambiguous (its keys match more than one registered app) or conflict (bound to several projects)."}

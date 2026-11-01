@@ -34,6 +34,7 @@ const SECTIONS = [
 
 function itemLabel(item: UnassignedItem): string {
   if (item.kind === "campaign") return item.name ?? `Campaign ${item.value}`;
+  if (item.kind === "store_app" && item.name !== null) return `${item.name} (${item.value})`;
   return item.value;
 }
 
@@ -45,12 +46,23 @@ function stateText(item: UnassignedItem, projects: Project[]): string {
     return `Assigned to ${name}; it moves there with the next warehouse run.`;
   }
   switch (item.reason) {
+    case "candidate": {
+      const name =
+        projects.find((p) => p.project_id === item.suggested_project_id)?.name ??
+        item.suggested_project_id ??
+        "a project";
+      return `A registered app of ${name} has the store key this store reports; confirm to assign it there.`;
+    }
+    case "ambiguous":
+      return "Its store keys match more than one registered app, so it was not suggested; assign it here.";
     case "conflict":
       return "Bound to several projects, so its data goes to none of them.";
     case "no_app":
       return "It promotes no app (e.g. web traffic), so it was not assigned automatically.";
     case "unmatched":
-      return "The app it promotes is not registered in any project; add the app or assign it here.";
+      return item.kind === "store_app"
+        ? "No registered app has its store key; add the app or assign it here."
+        : "The app it promotes is not registered in any project; add the app or assign it here.";
     case "unsupported":
       return "MIA cannot assign this promotion type automatically; assign it here.";
     default:
@@ -66,11 +78,18 @@ function UnassignedRow({ item, projects }: { item: UnassignedItem; projects: Pro
   const client = useApi();
   const queryClient = useQueryClient();
   const id = useId();
-  const [project, setProject] = useState(item.assigned_project_id ?? "");
+  const [project, setProject] = useState(
+    item.assigned_project_id ?? item.suggested_project_id ?? "",
+  );
   const [connection, setConnection] = useState(item.connections[0]?.connection_id ?? "");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const label = itemLabel(item);
+  const confirming =
+    item.reason === "candidate" &&
+    item.assigned_project_id === null &&
+    project !== "" &&
+    project === item.suggested_project_id;
 
   async function assign(event: SyntheticEvent) {
     event.preventDefault();
@@ -157,8 +176,12 @@ function UnassignedRow({ item, projects }: { item: UnassignedItem; projects: Pro
               </select>
             </div>
           ) : null}
-          <Button type="submit" disabled={busy} aria-label={`Assign ${label}`}>
-            Assign
+          <Button
+            type="submit"
+            disabled={busy}
+            aria-label={`${confirming ? "Confirm" : "Assign"} ${label}`}
+          >
+            {confirming ? "Confirm" : "Assign"}
           </Button>
         </form>
       )}
