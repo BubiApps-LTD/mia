@@ -1,6 +1,6 @@
 # Guardrails
 
-> Last updated: 2026-10-31 — P9.02 · Source: blueprint §12.3 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P9.04 · Source: blueprint §12.3 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 The user sets them in the panel; the defaults are on the safe side. Guardrails are safety rules, not business metrics; they do not conflict with U-01.
 

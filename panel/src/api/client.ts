@@ -79,6 +79,14 @@ export type GitHubConnectionInfo = components["schemas"]["GitHubConnectionInfo"]
 export type GitHubRepoInfo = components["schemas"]["GitHubRepoInfo"];
 export type ProjectRepoInfo = components["schemas"]["ProjectRepoInfo"];
 export type ProjectRepoCreate = components["schemas"]["ProjectRepoCreate"];
+export type ActionsList = components["schemas"]["ActionsList"];
+export type ProposalListItem = components["schemas"]["ProposalListItem"];
+export type ProposalReview = components["schemas"]["ProposalReview"];
+export type ActionReview = components["schemas"]["ActionReview"];
+export type ActionOutcome = components["schemas"]["ActionOutcome"];
+export type WriteSettings = components["schemas"]["WriteSettings"];
+export type PlatformSettings = components["schemas"]["PlatformSettings"];
+export type LimitInfo = components["schemas"]["LimitInfo"];
 
 let currentCsrfToken: string | null = null;
 

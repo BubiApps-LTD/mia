@@ -28,7 +28,7 @@ from mia.panel_api.security import (
 )
 from mia.state.settings import public_url
 
-__all__ = ["PUBLIC_ROUTES", "require_session", "router", "session_router"]
+__all__ = ["PUBLIC_ROUTES", "reauthenticate", "require_session", "router", "session_router"]
 
 _SAFE_METHODS: Final = frozenset({"GET", "HEAD", "OPTIONS"})
 _BAD_LOGIN: Final = "wrong password or code"
@@ -175,6 +175,30 @@ def _confirm_password(request: Request, auth: PanelAuth, password: str) -> None:
     if not auth.verify_password(password):
         auth.limiter.failure(client)
         raise HTTPException(status.HTTP_403_FORBIDDEN, "wrong password")
+
+
+def reauthenticate(request: Request, password: str | None, code: str | None) -> None:
+    """Re-authentication for a high-risk step (P9.04): the password, or a current TOTP code when TOTP is on.
+
+    Both count toward the login rate limit; a wrong value is a 403, neither given a 403 too."""
+    auth = _auth(request)
+    client = _client(request)
+    _check_rate_limit(auth, client)
+    if password:
+        if not auth.verify_password(password):
+            auth.limiter.failure(client)
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "wrong password")
+        return
+    if code:
+        if not auth.totp_enabled():
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "TOTP is not enabled; confirm with the password")
+        if not auth.verify_totp(code):
+            auth.limiter.failure(client)
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "wrong code")
+        return
+    raise HTTPException(
+        status.HTTP_403_FORBIDDEN, "this action needs re-authentication: enter the password or a TOTP code"
+    )
 
 
 def require_session(request: Request) -> PanelSession:

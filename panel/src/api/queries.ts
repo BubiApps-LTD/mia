@@ -3,6 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 
 import {
+  type ActionsList,
   type AuthStatus,
   type ConnectionDetail,
   type ConnectionSummary,
@@ -12,6 +13,7 @@ import {
   type ProjectDetail,
   type ProjectInfo,
   type ProjectRepoInfo,
+  type ProposalReview,
   type ReadDenyInfo,
   type SetupState,
   type SourceCard,
@@ -23,6 +25,7 @@ import {
   type SessionInfo,
   type SettingsState,
   type UnassignedList,
+  type WriteSettings,
   setCsrfToken,
 } from "@/api/client";
 import { errorMessage, useApi } from "@/api/context";
@@ -39,6 +42,12 @@ export const READ_DENY_QUERY_KEY = ["repo-read-deny"] as const;
 export const SESSIONS_QUERY_KEY = ["auth-sessions"] as const;
 export const MCP_QUERY_KEY = ["mcp"] as const;
 export const GITHUB_QUERY_KEY = ["github-connections"] as const;
+export const ACTIONS_QUERY_KEY = ["actions"] as const;
+export const WRITE_SETTINGS_QUERY_KEY = ["actions", "settings"] as const;
+
+export function proposalQueryKey(proposalId: string) {
+  return ["actions", "proposal", proposalId] as const;
+}
 
 export function connectionQueryKey(connectionId: string) {
   return ["connections", connectionId] as const;
@@ -350,6 +359,50 @@ export function useRepoReadDeny() {
       const { data, error } = await client.GET("/api/github/read-deny");
       if (data === undefined)
         throw new Error(errorMessage(error, "The repo read deny list is not available."));
+      return data;
+    },
+  });
+}
+
+/** Proposals of every project: the open ones (waiting for the owner or an outcome) or the whole history. */
+export function useActions(view: "open" | "history") {
+  const client = useApi();
+  return useQuery({
+    queryKey: [...ACTIONS_QUERY_KEY, "list", view] as const,
+    queryFn: async (): Promise<ActionsList> => {
+      const { data, error } = await client.GET("/api/actions", { params: { query: { view } } });
+      if (data === undefined)
+        throw new Error(errorMessage(error, "The proposals are not available."));
+      return data;
+    },
+  });
+}
+
+/** One proposal for review: the platform diff, guardrails, rationale, evidence and audit trail. */
+export function useProposalReview(proposalId: string) {
+  const client = useApi();
+  return useQuery({
+    queryKey: proposalQueryKey(proposalId),
+    queryFn: async (): Promise<ProposalReview> => {
+      const { data, error } = await client.GET("/api/actions/proposals/{proposal_id}", {
+        params: { path: { proposal_id: proposalId } },
+      });
+      if (data === undefined)
+        throw new Error(errorMessage(error, "The proposal is not available."));
+      return data;
+    },
+  });
+}
+
+/** The write master switch, enablement, limits, budget ceilings and account limits. */
+export function useWriteSettings() {
+  const client = useApi();
+  return useQuery({
+    queryKey: WRITE_SETTINGS_QUERY_KEY,
+    queryFn: async (): Promise<WriteSettings> => {
+      const { data, error } = await client.GET("/api/actions/settings");
+      if (data === undefined)
+        throw new Error(errorMessage(error, "The write settings are not available."));
       return data;
     },
   });

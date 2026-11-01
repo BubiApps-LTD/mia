@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict
 
 from mia import __version__
 from mia.panel_api import (
+    actions,
     agents,
     auth,
     connections,
@@ -72,6 +73,8 @@ router.include_router(settings.router)
 router.include_router(agents.router)
 # P8.01: GitHub connections (fine-grained PATs) and the project ↔ repo binding; wizard step 7 uses them.
 router.include_router(github.router)
+# P9.04: the Actions page (review, approve with re-authentication, approve all, undo, guardrail settings).
+router.include_router(actions.router)
 
 
 async def validation_error(request: Request, exc: Exception) -> JSONResponse:

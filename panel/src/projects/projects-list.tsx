@@ -34,6 +34,9 @@ export function ProjectsList() {
         <Link to="/data" className="underline">
           Data
         </Link>
+        <Link to="/actions" className="underline">
+          Actions
+        </Link>
         <Link to="/agents" className="underline">
           MCP
         </Link>

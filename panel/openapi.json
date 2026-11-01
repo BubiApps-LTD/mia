@@ -66,6 +66,393 @@
         "title": "AboutInfo",
         "type": "object"
       },
+      "AccountInfo": {
+        "additionalProperties": false,
+        "properties": {
+          "connection_id": {
+            "title": "Connection Id",
+            "type": "string"
+          },
+          "daily_budget_increase_limit": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BudgetAmount"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "connection_id",
+          "display_name",
+          "daily_budget_increase_limit"
+        ],
+        "title": "AccountInfo",
+        "type": "object"
+      },
+      "AccountLimitRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "amount": {
+            "anyOf": [
+              {
+                "maxLength": 40,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amount"
+          },
+          "connection_id": {
+            "maxLength": 200,
+            "title": "Connection Id",
+            "type": "string"
+          },
+          "currency": {
+            "anyOf": [
+              {
+                "maxLength": 3,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Currency"
+          }
+        },
+        "required": [
+          "connection_id"
+        ],
+        "title": "AccountLimitRequest",
+        "type": "object"
+      },
+      "ActionBrief": {
+        "additionalProperties": false,
+        "properties": {
+          "action_id": {
+            "title": "Action Id",
+            "type": "string"
+          },
+          "action_type": {
+            "title": "Action Type",
+            "type": "string"
+          },
+          "entity": {
+            "title": "Entity",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "action_id",
+          "source",
+          "entity",
+          "action_type",
+          "status"
+        ],
+        "title": "ActionBrief",
+        "type": "object"
+      },
+      "ActionEvent": {
+        "additionalProperties": false,
+        "properties": {
+          "action_id": {
+            "title": "Action Id",
+            "type": "string"
+          },
+          "actor": {
+            "title": "Actor",
+            "type": "string"
+          },
+          "at": {
+            "title": "At",
+            "type": "string"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "from_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "From Status"
+          },
+          "to_status": {
+            "title": "To Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "action_id",
+          "at",
+          "from_status",
+          "to_status",
+          "actor",
+          "detail"
+        ],
+        "title": "ActionEvent",
+        "type": "object"
+      },
+      "ActionOutcome": {
+        "additionalProperties": false,
+        "properties": {
+          "action_id": {
+            "title": "Action Id",
+            "type": "string"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "action_id",
+          "status",
+          "detail"
+        ],
+        "title": "ActionOutcome",
+        "type": "object"
+      },
+      "ActionReview": {
+        "additionalProperties": false,
+        "properties": {
+          "action_id": {
+            "title": "Action Id",
+            "type": "string"
+          },
+          "action_type": {
+            "title": "Action Type",
+            "type": "string"
+          },
+          "approve_all_eligible": {
+            "title": "Approve All Eligible",
+            "type": "boolean"
+          },
+          "before": {
+            "additionalProperties": true,
+            "title": "Before",
+            "type": "object"
+          },
+          "campaign_id": {
+            "title": "Campaign Id",
+            "type": "string"
+          },
+          "connection_id": {
+            "title": "Connection Id",
+            "type": "string"
+          },
+          "connection_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Connection Name"
+          },
+          "diff": {
+            "items": {
+              "$ref": "#/components/schemas/DiffRow"
+            },
+            "title": "Diff",
+            "type": "array"
+          },
+          "entity": {
+            "title": "Entity",
+            "type": "string"
+          },
+          "entity_kind": {
+            "title": "Entity Kind",
+            "type": "string"
+          },
+          "guardrails": {
+            "items": {
+              "$ref": "#/components/schemas/GuardrailCheck"
+            },
+            "title": "Guardrails",
+            "type": "array"
+          },
+          "inverse": {
+            "additionalProperties": true,
+            "title": "Inverse",
+            "type": "object"
+          },
+          "live_read_at": {
+            "title": "Live Read At",
+            "type": "string"
+          },
+          "params": {
+            "additionalProperties": true,
+            "title": "Params",
+            "type": "object"
+          },
+          "platform_notes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Platform Notes",
+            "type": "array"
+          },
+          "reauthentication_required": {
+            "title": "Reauthentication Required",
+            "type": "boolean"
+          },
+          "seq": {
+            "title": "Seq",
+            "type": "integer"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "undo_available": {
+            "title": "Undo Available",
+            "type": "boolean"
+          },
+          "updated_at": {
+            "title": "Updated At",
+            "type": "string"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "action_id",
+          "seq",
+          "source",
+          "connection_id",
+          "connection_name",
+          "entity",
+          "entity_kind",
+          "campaign_id",
+          "action_type",
+          "params",
+          "status",
+          "updated_at",
+          "diff",
+          "before",
+          "inverse",
+          "warnings",
+          "live_read_at",
+          "guardrails",
+          "reauthentication_required",
+          "approve_all_eligible",
+          "undo_available",
+          "platform_notes"
+        ],
+        "title": "ActionReview",
+        "type": "object"
+      },
+      "ActionToggle": {
+        "additionalProperties": false,
+        "properties": {
+          "action_type": {
+            "title": "Action Type",
+            "type": "string"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "entity_kinds": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Entity Kinds",
+            "type": "array"
+          },
+          "supported": {
+            "title": "Supported",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "action_type",
+          "entity_kinds",
+          "description",
+          "supported",
+          "enabled"
+        ],
+        "title": "ActionToggle",
+        "type": "object"
+      },
+      "ActionsList": {
+        "additionalProperties": false,
+        "properties": {
+          "pending_approval": {
+            "title": "Pending Approval",
+            "type": "integer"
+          },
+          "proposals": {
+            "items": {
+              "$ref": "#/components/schemas/ProposalListItem"
+            },
+            "title": "Proposals",
+            "type": "array"
+          }
+        },
+        "required": [
+          "proposals",
+          "pending_approval"
+        ],
+        "title": "ActionsList",
+        "type": "object"
+      },
       "AppCreate": {
         "additionalProperties": false,
         "properties": {
@@ -213,6 +600,78 @@
           "connection_id"
         ],
         "title": "AppInfo",
+        "type": "object"
+      },
+      "ApproveAllRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "action_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 10,
+            "minItems": 1,
+            "title": "Action Ids",
+            "type": "array"
+          },
+          "seen": {
+            "title": "Seen",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "action_ids",
+          "seen"
+        ],
+        "title": "ApproveAllRequest",
+        "type": "object"
+      },
+      "ApproveAllResult": {
+        "additionalProperties": false,
+        "properties": {
+          "outcomes": {
+            "items": {
+              "$ref": "#/components/schemas/ActionOutcome"
+            },
+            "title": "Outcomes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "outcomes"
+        ],
+        "title": "ApproveAllResult",
+        "type": "object"
+      },
+      "ApproveRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "password": {
+            "anyOf": [
+              {
+                "maxLength": 1024,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Password"
+          },
+          "totp_code": {
+            "anyOf": [
+              {
+                "maxLength": 16,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Totp Code"
+          }
+        },
+        "title": "ApproveRequest",
         "type": "object"
       },
       "AssignRequest": {
@@ -472,6 +931,25 @@
         "title": "BindingInfo",
         "type": "object"
       },
+      "BudgetAmount": {
+        "additionalProperties": false,
+        "properties": {
+          "amount": {
+            "title": "Amount",
+            "type": "string"
+          },
+          "currency": {
+            "title": "Currency",
+            "type": "string"
+          }
+        },
+        "required": [
+          "amount",
+          "currency"
+        ],
+        "title": "BudgetAmount",
+        "type": "object"
+      },
       "CardConnection": {
         "additionalProperties": false,
         "description": "An existing connection of the source the card can reuse; never a credential (U-08).",
@@ -625,6 +1103,81 @@
           "in_generation"
         ],
         "title": "CatalogTable",
+        "type": "object"
+      },
+      "CeilingInfo": {
+        "additionalProperties": false,
+        "properties": {
+          "amount": {
+            "title": "Amount",
+            "type": "string"
+          },
+          "connection_id": {
+            "title": "Connection Id",
+            "type": "string"
+          },
+          "currency": {
+            "title": "Currency",
+            "type": "string"
+          },
+          "entity": {
+            "title": "Entity",
+            "type": "string"
+          }
+        },
+        "required": [
+          "connection_id",
+          "entity",
+          "amount",
+          "currency"
+        ],
+        "title": "CeilingInfo",
+        "type": "object"
+      },
+      "CeilingRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "amount": {
+            "anyOf": [
+              {
+                "maxLength": 40,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amount"
+          },
+          "connection_id": {
+            "maxLength": 200,
+            "title": "Connection Id",
+            "type": "string"
+          },
+          "currency": {
+            "anyOf": [
+              {
+                "maxLength": 3,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Currency"
+          },
+          "entity": {
+            "maxLength": 300,
+            "minLength": 3,
+            "title": "Entity",
+            "type": "string"
+          }
+        },
+        "required": [
+          "connection_id",
+          "entity"
+        ],
+        "title": "CeilingRequest",
         "type": "object"
       },
       "ColumnInfo": {
@@ -1261,6 +1814,28 @@
         "title": "DemoState",
         "type": "object"
       },
+      "DiffRow": {
+        "additionalProperties": false,
+        "properties": {
+          "after": {
+            "title": "After"
+          },
+          "before": {
+            "title": "Before"
+          },
+          "field": {
+            "title": "Field",
+            "type": "string"
+          }
+        },
+        "required": [
+          "field",
+          "before",
+          "after"
+        ],
+        "title": "DiffRow",
+        "type": "object"
+      },
       "DiscoveredPartInfo": {
         "additionalProperties": false,
         "properties": {
@@ -1340,6 +1915,32 @@
           "error"
         ],
         "title": "DiscoveryResult",
+        "type": "object"
+      },
+      "EnablementRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "action_type": {
+            "maxLength": 40,
+            "title": "Action Type",
+            "type": "string"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "platform": {
+            "maxLength": 40,
+            "title": "Platform",
+            "type": "string"
+          }
+        },
+        "required": [
+          "platform",
+          "action_type",
+          "enabled"
+        ],
+        "title": "EnablementRequest",
         "type": "object"
       },
       "ErrorInfo": {
@@ -1607,6 +2208,35 @@
         "title": "GitHubTokenRenew",
         "type": "object"
       },
+      "GuardrailCheck": {
+        "additionalProperties": false,
+        "properties": {
+          "limit": {
+            "title": "Limit",
+            "type": "string"
+          },
+          "result": {
+            "title": "Result",
+            "type": "string"
+          },
+          "rule": {
+            "title": "Rule",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "rule",
+          "limit",
+          "value",
+          "result"
+        ],
+        "title": "GuardrailCheck",
+        "type": "object"
+      },
       "GuideStepInfo": {
         "additionalProperties": false,
         "properties": {
@@ -1644,6 +2274,65 @@
           }
         },
         "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "LimitInfo": {
+        "additionalProperties": false,
+        "properties": {
+          "default": {
+            "title": "Default",
+            "type": "integer"
+          },
+          "max": {
+            "title": "Max",
+            "type": "integer"
+          },
+          "min": {
+            "title": "Min",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "percent": {
+            "title": "Percent",
+            "type": "boolean"
+          },
+          "value": {
+            "title": "Value",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "value",
+          "default",
+          "min",
+          "max",
+          "percent"
+        ],
+        "title": "LimitInfo",
+        "type": "object"
+      },
+      "LimitRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "maxLength": 60,
+            "title": "Name",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "value"
+        ],
+        "title": "LimitRequest",
         "type": "object"
       },
       "LogList": {
@@ -1822,6 +2511,20 @@
           "downloaded_at"
         ],
         "title": "MasterKeyState",
+        "type": "object"
+      },
+      "MasterSwitchRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "on": {
+            "title": "On",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "on"
+        ],
+        "title": "MasterSwitchRequest",
         "type": "object"
       },
       "McpCall": {
@@ -2338,6 +3041,44 @@
         "title": "PasswordSetup",
         "type": "object"
       },
+      "PlatformSettings": {
+        "additionalProperties": false,
+        "properties": {
+          "accounts": {
+            "items": {
+              "$ref": "#/components/schemas/AccountInfo"
+            },
+            "title": "Accounts",
+            "type": "array"
+          },
+          "actions": {
+            "items": {
+              "$ref": "#/components/schemas/ActionToggle"
+            },
+            "title": "Actions",
+            "type": "array"
+          },
+          "constraints": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Constraints",
+            "type": "array"
+          },
+          "platform": {
+            "title": "Platform",
+            "type": "string"
+          }
+        },
+        "required": [
+          "platform",
+          "constraints",
+          "actions",
+          "accounts"
+        ],
+        "title": "PlatformSettings",
+        "type": "object"
+      },
       "ProjectChoice": {
         "additionalProperties": false,
         "properties": {
@@ -2689,6 +3430,138 @@
         "title": "ProjectUpdate",
         "type": "object"
       },
+      "ProposalListItem": {
+        "additionalProperties": false,
+        "properties": {
+          "actions": {
+            "items": {
+              "$ref": "#/components/schemas/ActionBrief"
+            },
+            "title": "Actions",
+            "type": "array"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "expires_at": {
+            "title": "Expires At",
+            "type": "string"
+          },
+          "project_id": {
+            "title": "Project Id",
+            "type": "string"
+          },
+          "project_name": {
+            "title": "Project Name",
+            "type": "string"
+          },
+          "proposal_id": {
+            "title": "Proposal Id",
+            "type": "string"
+          },
+          "statuses": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Statuses",
+            "type": "object"
+          }
+        },
+        "required": [
+          "proposal_id",
+          "project_id",
+          "project_name",
+          "created_at",
+          "expires_at",
+          "statuses",
+          "actions"
+        ],
+        "title": "ProposalListItem",
+        "type": "object"
+      },
+      "ProposalReview": {
+        "additionalProperties": false,
+        "properties": {
+          "actions": {
+            "items": {
+              "$ref": "#/components/schemas/ActionReview"
+            },
+            "title": "Actions",
+            "type": "array"
+          },
+          "approve_all_max": {
+            "title": "Approve All Max",
+            "type": "integer"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/ActionEvent"
+            },
+            "title": "Events",
+            "type": "array"
+          },
+          "evidence": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Evidence",
+            "type": "array"
+          },
+          "expires_at": {
+            "title": "Expires At",
+            "type": "string"
+          },
+          "notice": {
+            "title": "Notice",
+            "type": "string"
+          },
+          "project_id": {
+            "title": "Project Id",
+            "type": "string"
+          },
+          "project_name": {
+            "title": "Project Name",
+            "type": "string"
+          },
+          "proposal_id": {
+            "title": "Proposal Id",
+            "type": "string"
+          },
+          "rationale": {
+            "title": "Rationale",
+            "type": "string"
+          },
+          "statuses": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Statuses",
+            "type": "object"
+          }
+        },
+        "required": [
+          "proposal_id",
+          "project_id",
+          "project_name",
+          "created_at",
+          "expires_at",
+          "statuses",
+          "rationale",
+          "evidence",
+          "actions",
+          "events",
+          "notice",
+          "approve_all_max"
+        ],
+        "title": "ProposalReview",
+        "type": "object"
+      },
       "PublicUrlSettings": {
         "additionalProperties": false,
         "properties": {
@@ -2847,6 +3720,25 @@
         "title": "ReadDenyUpdate",
         "type": "object"
       },
+      "RejectRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "title": "RejectRequest",
+        "type": "object"
+      },
       "RetentionSettings": {
         "additionalProperties": false,
         "properties": {
@@ -2954,6 +3846,35 @@
           "current"
         ],
         "title": "SessionInfo",
+        "type": "object"
+      },
+      "SettingEvent": {
+        "additionalProperties": false,
+        "properties": {
+          "actor": {
+            "title": "Actor",
+            "type": "string"
+          },
+          "at": {
+            "title": "At",
+            "type": "string"
+          },
+          "setting": {
+            "title": "Setting",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "at",
+          "actor",
+          "setting",
+          "value"
+        ],
+        "title": "SettingEvent",
         "type": "object"
       },
       "SettingsState": {
@@ -3834,6 +4755,25 @@
         "title": "UnassignedList",
         "type": "object"
       },
+      "UndoResult": {
+        "additionalProperties": false,
+        "properties": {
+          "proposal_id": {
+            "title": "Proposal Id",
+            "type": "string"
+          },
+          "replayed": {
+            "title": "Replayed",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "proposal_id",
+          "replayed"
+        ],
+        "title": "UndoResult",
+        "type": "object"
+      },
       "UpdateCheckSettings": {
         "additionalProperties": false,
         "properties": {
@@ -3901,6 +4841,62 @@
         ],
         "title": "ValidationError",
         "type": "object"
+      },
+      "WriteSettings": {
+        "additionalProperties": false,
+        "properties": {
+          "ceilings": {
+            "items": {
+              "$ref": "#/components/schemas/CeilingInfo"
+            },
+            "title": "Ceilings",
+            "type": "array"
+          },
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/SettingEvent"
+            },
+            "title": "Events",
+            "type": "array"
+          },
+          "limits": {
+            "items": {
+              "$ref": "#/components/schemas/LimitInfo"
+            },
+            "title": "Limits",
+            "type": "array"
+          },
+          "master_switch": {
+            "title": "Master Switch",
+            "type": "boolean"
+          },
+          "notice": {
+            "title": "Notice",
+            "type": "string"
+          },
+          "platforms": {
+            "items": {
+              "$ref": "#/components/schemas/PlatformSettings"
+            },
+            "title": "Platforms",
+            "type": "array"
+          },
+          "reauthentication": {
+            "title": "Reauthentication",
+            "type": "string"
+          }
+        },
+        "required": [
+          "master_switch",
+          "platforms",
+          "limits",
+          "ceilings",
+          "events",
+          "reauthentication",
+          "notice"
+        ],
+        "title": "WriteSettings",
+        "type": "object"
       }
     }
   },
@@ -3910,6 +4906,616 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/actions": {
+      "get": {
+        "description": "Open proposals (an action waiting for approval, execution, reconciliation or manual work) or all.",
+        "operationId": "listActions",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "view",
+            "required": false,
+            "schema": {
+              "default": "open",
+              "enum": [
+                "open",
+                "history"
+              ],
+              "title": "View",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "project",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Project"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionsList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Actions",
+        "tags": [
+          "panel",
+          "actions"
+        ]
+      }
+    },
+    "/api/actions/proposals/{proposal_id}": {
+      "get": {
+        "description": "One proposal for review: per action the platform diff, guardrails and warnings; then the rationale.",
+        "operationId": "getProposalReview",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "proposal_id",
+            "required": true,
+            "schema": {
+              "title": "Proposal Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProposalReview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Proposal",
+        "tags": [
+          "panel",
+          "actions"
+        ]
+      }
+    },
+    "/api/actions/proposals/{proposal_id}/approve-all": {
+      "post": {
+        "description": "Approve the listed low-risk actions of a proposal, one approval record each, then execute them.",
+        "operationId": "approveAllActions",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "proposal_id",
+            "required": true,
+            "schema": {
+              "title": "Proposal Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApproveAllRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApproveAllResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Approve All",
+        "tags": [
+          "panel",
+          "actions"
+        ]
+      }
+    },
+    "/api/actions/settings": {
+      "get": {
+        "description": "Master switch, enablement, limits, budget ceilings and account limits, with recent changes.",
+        "operationId": "getWriteSettings",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WriteSettings"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Settings",
+        "tags": [
+          "panel",
+          "actions"
+        ]
+      }
+    },
+    "/api/actions/settings/account-limit": {
+      "put": {
+        "description": "Set (or clear with ``amount: null``) an account's total daily budget increase limit.",
+        "operationId": "setAccountIncreaseLimit",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccountLimitRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WriteSettings"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Account Limit",
+        "tags": [
+          "panel",
+          "actions"
+        ]
+      }
+    },
+    "/api/actions/settings/budget-ceiling": {
+      "put": {
+        "description": "Set (or clear with ``amount: null``) an entity's absolute daily budget ceiling.",
+        "operationId": "setBudgetCeiling",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CeilingRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WriteSettings"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Budget Ceiling",
+        "tags": [
+          "panel",
+          "actions"
+        ]
+      }
+    },
+    "/api/actions/settings/enablement": {
+      "put": {
+        "description": "Enable or disable one action type on one platform.",
+        "operationId": "setWriteEnablement",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EnablementRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WriteSettings"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Enablement",
+        "tags": [
+          "panel",
+          "actions"
+        ]
+      }
+    },
+    "/api/actions/settings/limits": {
+      "put": {
+        "description": "Change one numeric guardrail limit within its range.",
+        "operationId": "setWriteLimit",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LimitRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WriteSettings"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Limit",
+        "tags": [
+          "panel",
+          "actions"
+        ]
+      }
+    },
+    "/api/actions/settings/master-switch": {
+      "put": {
+        "description": "Turn every ad-account write on or off (the kill switch; off by default).",
+        "operationId": "setWriteMasterSwitch",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MasterSwitchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WriteSettings"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Master Switch",
+        "tags": [
+          "panel",
+          "actions"
+        ]
+      }
+    },
+    "/api/actions/{action_id}/approve": {
+      "post": {
+        "description": "Approve one action and execute it; a high-risk action needs the password or a TOTP code.",
+        "operationId": "approveAction",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "action_id",
+            "required": true,
+            "schema": {
+              "title": "Action Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApproveRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionOutcome"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Approve Action",
+        "tags": [
+          "panel",
+          "actions"
+        ]
+      }
+    },
+    "/api/actions/{action_id}/execute": {
+      "post": {
+        "description": "Execute an approved action whose earlier execution was refused before its approval was used.",
+        "operationId": "executeApprovedAction",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "action_id",
+            "required": true,
+            "schema": {
+              "title": "Action Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionOutcome"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Execute Action",
+        "tags": [
+          "panel",
+          "actions"
+        ]
+      }
+    },
+    "/api/actions/{action_id}/reject": {
+      "post": {
+        "description": "Reject one pending action.",
+        "operationId": "rejectAction",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "action_id",
+            "required": true,
+            "schema": {
+              "title": "Action Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RejectRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionOutcome"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Reject Action",
+        "tags": [
+          "panel",
+          "actions"
+        ]
+      }
+    },
+    "/api/actions/{action_id}/undo": {
+      "post": {
+        "description": "Propose the stored inverse of an applied action as a new proposal (the same approval flow).",
+        "operationId": "undoAction",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "action_id",
+            "required": true,
+            "schema": {
+              "title": "Action Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UndoResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Undo Action",
+        "tags": [
+          "panel",
+          "actions"
+        ]
+      }
+    },
     "/api/auth/login": {
       "post": {
         "description": "Password (and TOTP code when enabled) -> a new session cookie. Rate-limited per client (429).",

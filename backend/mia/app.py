@@ -265,6 +265,7 @@ def create_app(
         )
         app.state.demo_loader = demo_loader
         app.state.approvals = approvals  # the panel's Actions page (P9.04) approves and executes through it
+        app.state.proposals = proposals  # ... and reviews, undoes (a new proposal) and sets the guardrails
         # P2.09: the Settings page shows the newest records of this process (already redacted, S-01).
         log_buffer.install()
         stop = asyncio.Event()

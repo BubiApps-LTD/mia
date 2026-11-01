@@ -1,6 +1,6 @@
 # Panel
 
-> Last updated: 2026-10-31 — P8.03 · Source: blueprint §14.1, §14.2, §14.3 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P9.04 · Source: blueprint §14.1, §14.2, §14.3 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Principles
 
@@ -10,7 +10,7 @@
 
 ## Panel API and client
 
-- **Endpoints** live in `backend/mia/panel_api/` under `/api` (P2.01: `GET /api/system` → product name and version; P2.02: `/api/auth/*`, see [Authentication](#authentication); P2.03: `/api/setup/*`; P2.04: `/api/projects/*`, see [Projects](#projects); P2.05: `/api/connections/*`, see [Connections](#connections); P2.06: `/api/sources/*` and the connection test and discovery, see [Source cards](#source-cards); P2.07: `/api/unassigned/*`, see [Unassigned](#unassigned); P2.08: `/api/data/*`, see [Data](#data); P2.09: `/api/settings/*`, see [Settings](#settings)). A rejected request body is a 422 that names the field and the problem but never echoes the input (U-08). Unknown `/api/*` paths are JSON 404s, never the SPA.
+- **Endpoints** live in `backend/mia/panel_api/` under `/api` (P2.01: `GET /api/system` → product name and version; P2.02: `/api/auth/*`, see [Authentication](#authentication); P2.03: `/api/setup/*`; P2.04: `/api/projects/*`, see [Projects](#projects); P2.05: `/api/connections/*`, see [Connections](#connections); P2.06: `/api/sources/*` and the connection test and discovery, see [Source cards](#source-cards); P2.07: `/api/unassigned/*`, see [Unassigned](#unassigned); P2.08: `/api/data/*`, see [Data](#data); P2.09: `/api/settings/*`, see [Settings](#settings); P9.04: `/api/actions/*`, see [Actions](#actions)). A rejected request body is a 422 that names the field and the problem but never echoes the input (U-08). Unknown `/api/*` paths are JSON 404s, never the SPA.
 - **No runtime API docs:** the app serves no `/openapi.json`, `/docs` or `/redoc`. The OpenAPI 3.1 document of the panel routes is written into the repo as `panel/openapi.json` (`cd backend && uv run python -m mia.panel_api.openapi ../panel/openapi.json`; `--check` fails on drift).
 - **Generated client:** `openapi-typescript` turns `openapi.json` into `panel/src/api/schema.d.ts` (`pnpm api:generate`); `src/api/client.ts` wraps it with `openapi-fetch` (same origin, `credentials: "same-origin"`). Two tests keep the chain in step: the backend test compares `openapi.json` with the code, the panel test compares `schema.d.ts` with `openapi.json`.
 - **SPA serving:** with `MIA_PANEL_DIR` (the image sets `/app/panel`) or `create_app(panel_dir=...)`, a GET of an existing build file returns it (`assets/*` cached as immutable, everything else `no-cache`), a client route (last segment without a dot) returns `index.html`, and a missing file is 404. `/api*`, `/mcp/*` and `/healthz` are never shadowed, `/mcp` stays exact (ADR-0027) and paths cannot leave the build folder; a path with a NUL byte is 404, not 500. A configured folder without `index.html` stops startup.
@@ -187,6 +187,25 @@ P2.12; code in `backend/mia/panel_api/agents.py` and `panel/src/mcp/`; every rou
 - **One flow:** the create form (name, scopes, all or selected projects) and the shown-once view (token, endpoint, Claude Code, Cursor, Codex and Gemini CLI snippets with copy buttons) are shared by the tab and wizard step 8 (`panel/src/mcp/token-flow.tsx`). "Done, hide the token" drops it from the page; it cannot be shown again.
 - **Recent calls:** a table filtered by token, with refresh. Arguments and errors are what the agent sent and saw; they are rendered as plain text, never markup (S-08).
 - Acceptance: `backend/tests/unit/test_mcp_tab_api.py` (session and CSRF, shown-once token and `no-store`, list without token or hash, selected projects and all projects, refused bodies, revoke → `/mcp` 401, recent calls order, filter and bounds) and `panel/src/mcp/mcp.test.tsx` (list, create with validation, revoke, calls filter, axe).
+
+## Actions
+
+P9.04; code in `backend/mia/panel_api/actions.py` and `panel/src/actions/`; every route behind `require_session`, every change with the CSRF token. SPA routes `/actions` (linked from the Projects page) and `/actions/<proposal_id>` (the `panel_url` an `actions_propose` answer carries). The panel is the only place a write is approved (U-02); the engine is [approval engine](../writes/approval-engine.md).
+
+| Endpoint | Behaviour |
+|---|---|
+| `GET /api/actions` | `view` `open` (default: an action pending, approved, dispatching, unknown or manual) or `history`, optional `project`, `limit` 1-100: proposals of every project newest first with the project name and each action's status, plus the pending count |
+| `GET /api/actions/proposals/{id}` | The review: per action the before/after diff read from the platform (with the read time), guardrail results, platform warnings, the budget semantics of the platform for a budget change, `reauthentication_required`, `approve_all_eligible`, `undo_available`; then the agent's rationale and evidence, the undo notice and the audit trail |
+| `POST /api/actions/{action_id}/approve` | One approval (`ApprovalService.approve`, bound to the payload digest, the session as actor), then `execute` at once; answers the outcome. A `reauthentication_required` action needs `password` or `totp_code` (TOTP on) in the body; wrong or missing is a 403 and nothing is approved; both count toward the login rate limit. A refusal before the approval was used (another action on the entity has an unknown outcome) leaves it `approved` |
+| `POST /api/actions/proposals/{id}/approve-all` | `action_ids` + `seen: true`: must be exactly the proposal's pending actions that need no re-authentication and passed every guardrail, at most 10 (else 409/422, nothing approved); one approval record per action, then each is executed |
+| `POST /api/actions/{action_id}/reject` · `/execute` | Reject a pending action (optional `reason`); run an `approved` action again |
+| `POST /api/actions/{action_id}/undo` | An applied action's stored inverse becomes a **new proposal** (proposer `panel`, actor `panel:<session>`) that meets the same checks, guardrails and approval; a still-pending undo is returned again (`replayed`) |
+| `GET /api/actions/settings` | Master switch, per platform the action types (supported in this version, enabled), fixed platform rules and each account's daily increase limit, the numeric limits with default and range, entity budget ceilings, the newest 50 setting changes |
+| `PUT /api/actions/settings/master-switch` · `/enablement` · `/limits` · `/budget-ceiling` · `/account-limit` | Change one guardrail ([guardrails](../writes/guardrails.md)); a bad value is a 422 naming the rule; every change is a `write_setting_events` row with actor `panel:<session>`. Amounts are decimal strings, never floats |
+
+- **Review page (S-08):** each action shows the platform diff table first, then budget rules, warnings, guardrails and the decision buttons; the agent's rationale and evidence come below every action as plain text (never markup), with a note that the agent wrote them. High-risk actions show password and TOTP fields.
+- **Approve all:** shown when at least two actions qualify; the list must be expanded ("Show the N actions it covers") before the button appears, and it sends exactly that list.
+- Acceptance: `backend/tests/unit/test_panel_actions_api.py` (real app, fake platform: session and CSRF, review content, approve and execute, re-authentication by password and TOTP, stale and partial outcomes, approve-all rules, reject, run again after a refused execution, undo as a new proposal, settings with audit) and `panel/src/actions/actions.test.tsx` (list, review order and plain-text rationale, approve, re-authentication, approve all after expanding, reject, undo, settings, axe).
 
 ## Theme, accessibility and budget
 

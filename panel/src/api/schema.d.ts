@@ -5,6 +5,266 @@
  */
 
 export interface paths {
+    "/api/actions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Actions
+         * @description Open proposals (an action waiting for approval, execution, reconciliation or manual work) or all.
+         */
+        get: operations["listActions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/actions/proposals/{proposal_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Proposal
+         * @description One proposal for review: per action the platform diff, guardrails and warnings; then the rationale.
+         */
+        get: operations["getProposalReview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/actions/proposals/{proposal_id}/approve-all": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve All
+         * @description Approve the listed low-risk actions of a proposal, one approval record each, then execute them.
+         */
+        post: operations["approveAllActions"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/actions/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Settings
+         * @description Master switch, enablement, limits, budget ceilings and account limits, with recent changes.
+         */
+        get: operations["getWriteSettings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/actions/settings/account-limit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Account Limit
+         * @description Set (or clear with ``amount: null``) an account's total daily budget increase limit.
+         */
+        put: operations["setAccountIncreaseLimit"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/actions/settings/budget-ceiling": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Budget Ceiling
+         * @description Set (or clear with ``amount: null``) an entity's absolute daily budget ceiling.
+         */
+        put: operations["setBudgetCeiling"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/actions/settings/enablement": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Enablement
+         * @description Enable or disable one action type on one platform.
+         */
+        put: operations["setWriteEnablement"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/actions/settings/limits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Limit
+         * @description Change one numeric guardrail limit within its range.
+         */
+        put: operations["setWriteLimit"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/actions/settings/master-switch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Master Switch
+         * @description Turn every ad-account write on or off (the kill switch; off by default).
+         */
+        put: operations["setWriteMasterSwitch"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/actions/{action_id}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve Action
+         * @description Approve one action and execute it; a high-risk action needs the password or a TOTP code.
+         */
+        post: operations["approveAction"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/actions/{action_id}/execute": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Execute Action
+         * @description Execute an approved action whose earlier execution was refused before its approval was used.
+         */
+        post: operations["executeApprovedAction"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/actions/{action_id}/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reject Action
+         * @description Reject one pending action.
+         */
+        post: operations["rejectAction"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/actions/{action_id}/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Undo Action
+         * @description Propose the stored inverse of an applied action as a new proposal (the same approval flow).
+         */
+        post: operations["undoAction"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/auth/login": {
         parameters: {
             query?: never;
@@ -1134,6 +1394,133 @@ export interface components {
             /** Version */
             version: string;
         };
+        /** AccountInfo */
+        AccountInfo: {
+            /** Connection Id */
+            connection_id: string;
+            daily_budget_increase_limit: components["schemas"]["BudgetAmount"] | null;
+            /** Display Name */
+            display_name: string;
+        };
+        /** AccountLimitRequest */
+        AccountLimitRequest: {
+            /** Amount */
+            amount?: string | null;
+            /** Connection Id */
+            connection_id: string;
+            /** Currency */
+            currency?: string | null;
+        };
+        /** ActionBrief */
+        ActionBrief: {
+            /** Action Id */
+            action_id: string;
+            /** Action Type */
+            action_type: string;
+            /** Entity */
+            entity: string;
+            /** Source */
+            source: string;
+            /** Status */
+            status: string;
+        };
+        /** ActionEvent */
+        ActionEvent: {
+            /** Action Id */
+            action_id: string;
+            /** Actor */
+            actor: string;
+            /** At */
+            at: string;
+            /** Detail */
+            detail: string | null;
+            /** From Status */
+            from_status: string | null;
+            /** To Status */
+            to_status: string;
+        };
+        /** ActionOutcome */
+        ActionOutcome: {
+            /** Action Id */
+            action_id: string;
+            /** Detail */
+            detail: string | null;
+            /** Status */
+            status: string;
+        };
+        /** ActionReview */
+        ActionReview: {
+            /** Action Id */
+            action_id: string;
+            /** Action Type */
+            action_type: string;
+            /** Approve All Eligible */
+            approve_all_eligible: boolean;
+            /** Before */
+            before: {
+                [key: string]: unknown;
+            };
+            /** Campaign Id */
+            campaign_id: string;
+            /** Connection Id */
+            connection_id: string;
+            /** Connection Name */
+            connection_name: string | null;
+            /** Diff */
+            diff: components["schemas"]["DiffRow"][];
+            /** Entity */
+            entity: string;
+            /** Entity Kind */
+            entity_kind: string;
+            /** Guardrails */
+            guardrails: components["schemas"]["GuardrailCheck"][];
+            /** Inverse */
+            inverse: {
+                [key: string]: unknown;
+            };
+            /** Live Read At */
+            live_read_at: string;
+            /** Params */
+            params: {
+                [key: string]: unknown;
+            };
+            /** Platform Notes */
+            platform_notes: string[];
+            /** Reauthentication Required */
+            reauthentication_required: boolean;
+            /** Seq */
+            seq: number;
+            /** Source */
+            source: string;
+            /** Status */
+            status: string;
+            /** Undo Available */
+            undo_available: boolean;
+            /** Updated At */
+            updated_at: string;
+            /** Warnings */
+            warnings: string[];
+        };
+        /** ActionToggle */
+        ActionToggle: {
+            /** Action Type */
+            action_type: string;
+            /** Description */
+            description: string;
+            /** Enabled */
+            enabled: boolean;
+            /** Entity Kinds */
+            entity_kinds: string[];
+            /** Supported */
+            supported: boolean;
+        };
+        /** ActionsList */
+        ActionsList: {
+            /** Pending Approval */
+            pending_approval: number;
+            /** Proposals */
+            proposals: components["schemas"]["ProposalListItem"][];
+        };
         /** AppCreate */
         AppCreate: {
             /** Apple Adam Id */
@@ -1171,6 +1558,25 @@ export interface components {
              * @enum {string}
              */
             platform: "ios" | "android";
+        };
+        /** ApproveAllRequest */
+        ApproveAllRequest: {
+            /** Action Ids */
+            action_ids: string[];
+            /** Seen */
+            seen: boolean;
+        };
+        /** ApproveAllResult */
+        ApproveAllResult: {
+            /** Outcomes */
+            outcomes: components["schemas"]["ActionOutcome"][];
+        };
+        /** ApproveRequest */
+        ApproveRequest: {
+            /** Password */
+            password?: string | null;
+            /** Totp Code */
+            totp_code?: string | null;
         };
         /** AssignRequest */
         AssignRequest: {
@@ -1264,6 +1670,13 @@ export interface components {
             /** Source */
             source: string;
         };
+        /** BudgetAmount */
+        BudgetAmount: {
+            /** Amount */
+            amount: string;
+            /** Currency */
+            currency: string;
+        };
         /**
          * CardConnection
          * @description An existing connection of the source the card can reuse; never a credential (U-08).
@@ -1312,6 +1725,28 @@ export interface components {
             sources: string[];
             /** Table */
             table: string;
+        };
+        /** CeilingInfo */
+        CeilingInfo: {
+            /** Amount */
+            amount: string;
+            /** Connection Id */
+            connection_id: string;
+            /** Currency */
+            currency: string;
+            /** Entity */
+            entity: string;
+        };
+        /** CeilingRequest */
+        CeilingRequest: {
+            /** Amount */
+            amount?: string | null;
+            /** Connection Id */
+            connection_id: string;
+            /** Currency */
+            currency?: string | null;
+            /** Entity */
+            entity: string;
         };
         /** ColumnInfo */
         ColumnInfo: {
@@ -1508,6 +1943,15 @@ export interface components {
              */
             status: "idle" | "running" | "done" | "failed";
         };
+        /** DiffRow */
+        DiffRow: {
+            /** After */
+            after: unknown;
+            /** Before */
+            before: unknown;
+            /** Field */
+            field: string;
+        };
         /** DiscoveredPartInfo */
         DiscoveredPartInfo: {
             /** Label */
@@ -1528,6 +1972,15 @@ export interface components {
             ok: boolean;
             /** Parts */
             parts: components["schemas"]["DiscoveredPartInfo"][];
+        };
+        /** EnablementRequest */
+        EnablementRequest: {
+            /** Action Type */
+            action_type: string;
+            /** Enabled */
+            enabled: boolean;
+            /** Platform */
+            platform: string;
         };
         /** ErrorInfo */
         ErrorInfo: {
@@ -1614,6 +2067,17 @@ export interface components {
             /** Token */
             token: string;
         };
+        /** GuardrailCheck */
+        GuardrailCheck: {
+            /** Limit */
+            limit: string;
+            /** Result */
+            result: string;
+            /** Rule */
+            rule: string;
+            /** Value */
+            value: string;
+        };
         /** GuideStepInfo */
         GuideStepInfo: {
             /** Text */
@@ -1625,6 +2089,28 @@ export interface components {
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
+        };
+        /** LimitInfo */
+        LimitInfo: {
+            /** Default */
+            default: number;
+            /** Max */
+            max: number;
+            /** Min */
+            min: number;
+            /** Name */
+            name: string;
+            /** Percent */
+            percent: boolean;
+            /** Value */
+            value: number;
+        };
+        /** LimitRequest */
+        LimitRequest: {
+            /** Name */
+            name: string;
+            /** Value */
+            value: number;
         };
         /** LogList */
         LogList: {
@@ -1682,6 +2168,11 @@ export interface components {
             generated: boolean;
             /** Key Id */
             key_id: string;
+        };
+        /** MasterSwitchRequest */
+        MasterSwitchRequest: {
+            /** On */
+            on: boolean;
         };
         /** McpCall */
         McpCall: {
@@ -1836,6 +2327,17 @@ export interface components {
             /** Password */
             password: string;
         };
+        /** PlatformSettings */
+        PlatformSettings: {
+            /** Accounts */
+            accounts: components["schemas"]["AccountInfo"][];
+            /** Actions */
+            actions: components["schemas"]["ActionToggle"][];
+            /** Constraints */
+            constraints: string[];
+            /** Platform */
+            platform: string;
+        };
         /** ProjectChoice */
         ProjectChoice: {
             /** Name */
@@ -1934,6 +2436,56 @@ export interface components {
             /** Reporting Currency Hint */
             reporting_currency_hint?: string | null;
         };
+        /** ProposalListItem */
+        ProposalListItem: {
+            /** Actions */
+            actions: components["schemas"]["ActionBrief"][];
+            /** Created At */
+            created_at: string;
+            /** Expires At */
+            expires_at: string;
+            /** Project Id */
+            project_id: string;
+            /** Project Name */
+            project_name: string;
+            /** Proposal Id */
+            proposal_id: string;
+            /** Statuses */
+            statuses: {
+                [key: string]: number;
+            };
+        };
+        /** ProposalReview */
+        ProposalReview: {
+            /** Actions */
+            actions: components["schemas"]["ActionReview"][];
+            /** Approve All Max */
+            approve_all_max: number;
+            /** Created At */
+            created_at: string;
+            /** Events */
+            events: components["schemas"]["ActionEvent"][];
+            /** Evidence */
+            evidence: {
+                [key: string]: unknown;
+            }[];
+            /** Expires At */
+            expires_at: string;
+            /** Notice */
+            notice: string;
+            /** Project Id */
+            project_id: string;
+            /** Project Name */
+            project_name: string;
+            /** Proposal Id */
+            proposal_id: string;
+            /** Rationale */
+            rationale: string;
+            /** Statuses */
+            statuses: {
+                [key: string]: number;
+            };
+        };
         /** PublicUrlSettings */
         PublicUrlSettings: {
             /** Mcp Endpoint */
@@ -1979,6 +2531,11 @@ export interface components {
             /** Extra */
             extra: string[];
         };
+        /** RejectRequest */
+        RejectRequest: {
+            /** Reason */
+            reason?: string | null;
+        };
         /** RetentionSettings */
         RetentionSettings: {
             /** Compaction */
@@ -2015,6 +2572,17 @@ export interface components {
             session_id: string;
             /** User Agent */
             user_agent: string | null;
+        };
+        /** SettingEvent */
+        SettingEvent: {
+            /** Actor */
+            actor: string;
+            /** At */
+            at: string;
+            /** Setting */
+            setting: string;
+            /** Value */
+            value: string;
         };
         /** SettingsState */
         SettingsState: {
@@ -2265,6 +2833,13 @@ export interface components {
             /** Truncated */
             truncated: boolean;
         };
+        /** UndoResult */
+        UndoResult: {
+            /** Proposal Id */
+            proposal_id: string;
+            /** Replayed */
+            replayed: boolean;
+        };
         /** UpdateCheckSettings */
         UpdateCheckSettings: {
             /** Enabled */
@@ -2288,6 +2863,23 @@ export interface components {
             /** Error Type */
             type: string;
         };
+        /** WriteSettings */
+        WriteSettings: {
+            /** Ceilings */
+            ceilings: components["schemas"]["CeilingInfo"][];
+            /** Events */
+            events: components["schemas"]["SettingEvent"][];
+            /** Limits */
+            limits: components["schemas"]["LimitInfo"][];
+            /** Master Switch */
+            master_switch: boolean;
+            /** Notice */
+            notice: string;
+            /** Platforms */
+            platforms: components["schemas"]["PlatformSettings"][];
+            /** Reauthentication */
+            reauthentication: string;
+        };
     };
     responses: never;
     parameters: never;
@@ -2297,6 +2889,422 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    listActions: {
+        parameters: {
+            query?: {
+                view?: "open" | "history";
+                project?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActionsList"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getProposalReview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                proposal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProposalReview"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    approveAllActions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                proposal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApproveAllRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApproveAllResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getWriteSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WriteSettings"];
+                };
+            };
+        };
+    };
+    setAccountIncreaseLimit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccountLimitRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WriteSettings"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    setBudgetCeiling: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CeilingRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WriteSettings"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    setWriteEnablement: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EnablementRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WriteSettings"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    setWriteLimit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LimitRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WriteSettings"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    setWriteMasterSwitch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MasterSwitchRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WriteSettings"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    approveAction: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                action_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApproveRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActionOutcome"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    executeApprovedAction: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                action_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActionOutcome"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rejectAction: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                action_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RejectRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActionOutcome"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    undoAction: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                action_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UndoResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     login: {
         parameters: {
             query?: never;

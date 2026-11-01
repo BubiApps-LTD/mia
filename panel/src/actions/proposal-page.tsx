@@ -1,0 +1,440 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import { useQueryClient } from "@tanstack/react-query";
+import { Link, useNavigate } from "@tanstack/react-router";
+import { type SyntheticEvent, useState } from "react";
+
+import type { ActionOutcome, ActionReview, ProposalReview } from "@/api/client";
+import { errorMessage, useApi } from "@/api/context";
+import { ACTIONS_QUERY_KEY, useProposalReview } from "@/api/queries";
+import { platformLabel, statusLabel, valueText, words } from "@/actions/shared";
+import { ErrorText, Field } from "@/components/form";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { formatUtc } from "@/connections/shared";
+
+function outcomeText(outcome: ActionOutcome): string {
+  const status = statusLabel(outcome.status);
+  return outcome.detail === null ? status : `${status}: ${outcome.detail}`;
+}
+
+/** Refreshes the proposal and the lists after a change. */
+function useRefresh() {
+  const queryClient = useQueryClient();
+  return () => void queryClient.invalidateQueries({ queryKey: ACTIONS_QUERY_KEY });
+}
+
+function DiffTable({ action }: { action: ActionReview }) {
+  return (
+    <div
+      tabIndex={0}
+      role="region"
+      aria-label={`Change of action ${String(action.seq)}`}
+      className="overflow-x-auto"
+    >
+      <table className="w-full text-left text-sm">
+        <caption className="text-left text-sm text-muted-foreground">
+          Read from {platformLabel(action.source)} at {formatUtc(action.live_read_at)}
+        </caption>
+        <thead>
+          <tr className="border-b border-border">
+            <th scope="col" className="p-2">
+              Field
+            </th>
+            <th scope="col" className="p-2">
+              Now on the platform
+            </th>
+            <th scope="col" className="p-2">
+              After the change
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {action.diff.map((row) => (
+            <tr key={row.field} className="border-b border-border">
+              <th scope="row" className="p-2 font-medium">
+                {row.field}
+              </th>
+              <td className="p-2">{valueText(row.before)}</td>
+              <td className="p-2">{valueText(row.after)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function Guardrails({ action }: { action: ActionReview }) {
+  if (action.guardrails.length === 0) {
+    return (
+      <p className="text-sm">Guardrails: this action changes no budget, bid or count limit.</p>
+    );
+  }
+  return (
+    <ul
+      className="list-disc pl-5 text-sm"
+      aria-label={`Guardrails of action ${String(action.seq)}`}
+    >
+      {action.guardrails.map((check) => (
+        <li key={check.rule}>
+          {words(check.rule)}: {check.value} (limit {check.limit}) · {check.result}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function Decision({ action, onDone }: { action: ActionReview; onDone: () => void }) {
+  const client = useApi();
+  const navigate = useNavigate();
+  const [password, setPassword] = useState("");
+  const [code, setCode] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [outcome, setOutcome] = useState<ActionOutcome | null>(null);
+  const path = { params: { path: { action_id: action.action_id } } };
+
+  async function run(
+    request: Promise<{ data?: ActionOutcome; error?: unknown }>,
+    fallback: string,
+  ) {
+    setError(null);
+    setBusy(true);
+    const { data, error: failure } = await request;
+    setBusy(false);
+    if (data === undefined) {
+      setError(errorMessage(failure, fallback));
+      return;
+    }
+    setOutcome(data);
+    setPassword("");
+    setCode("");
+    onDone();
+  }
+
+  function approve(e: SyntheticEvent) {
+    e.preventDefault();
+    const body = action.reauthentication_required
+      ? { password: password === "" ? null : password, totp_code: code === "" ? null : code }
+      : {};
+    void run(
+      client.POST("/api/actions/{action_id}/approve", { ...path, body }),
+      "The action could not be approved.",
+    );
+  }
+
+  async function undo() {
+    setError(null);
+    setBusy(true);
+    const { data, error: failure } = await client.POST("/api/actions/{action_id}/undo", path);
+    setBusy(false);
+    if (data === undefined) {
+      setError(errorMessage(failure, "The undo could not be proposed."));
+      return;
+    }
+    onDone();
+    void navigate({ to: "/actions/$proposalId", params: { proposalId: data.proposal_id } });
+  }
+
+  const label = `action ${String(action.seq)}`;
+  return (
+    <div className="space-y-2">
+      {action.status === "pending_approval" ? (
+        <form className="space-y-2" onSubmit={approve}>
+          {action.reauthentication_required ? (
+            <>
+              <p className="text-sm font-medium">
+                High-risk change: confirm with your password or a TOTP code.
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <Field label={`Password for ${label}`}>
+                  {(id) => (
+                    <Input
+                      id={id}
+                      type="password"
+                      autoComplete="current-password"
+                      value={password}
+                      onChange={(e) => {
+                        setPassword(e.target.value);
+                      }}
+                    />
+                  )}
+                </Field>
+                <Field label={`TOTP code for ${label}`}>
+                  {(id) => (
+                    <Input
+                      id={id}
+                      inputMode="numeric"
+                      autoComplete="one-time-code"
+                      className="w-32"
+                      value={code}
+                      onChange={(e) => {
+                        setCode(e.target.value);
+                      }}
+                    />
+                  )}
+                </Field>
+              </div>
+            </>
+          ) : null}
+          <div className="flex flex-wrap gap-2">
+            <Button type="submit" disabled={busy} aria-label={`Approve ${label}`}>
+              Approve and apply
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={busy}
+              aria-label={`Reject ${label}`}
+              onClick={() =>
+                void run(
+                  client.POST("/api/actions/{action_id}/reject", { ...path, body: {} }),
+                  "The action could not be rejected.",
+                )
+              }
+            >
+              Reject
+            </Button>
+          </div>
+        </form>
+      ) : null}
+      {action.status === "approved" ? (
+        <Button
+          variant="outline"
+          disabled={busy}
+          aria-label={`Run ${label} again`}
+          onClick={() =>
+            void run(
+              client.POST("/api/actions/{action_id}/execute", path),
+              "The action could not be run.",
+            )
+          }
+        >
+          Run again
+        </Button>
+      ) : null}
+      {action.undo_available ? (
+        <Button
+          variant="outline"
+          disabled={busy}
+          aria-label={`Undo ${label}`}
+          onClick={() => void undo()}
+        >
+          Undo (as a new proposal)
+        </Button>
+      ) : null}
+      {outcome === null ? null : <p role="status">{outcomeText(outcome)}</p>}
+      {error === null ? null : <ErrorText>{error}</ErrorText>}
+    </div>
+  );
+}
+
+function ActionCard({ action, onDone }: { action: ActionReview; onDone: () => void }) {
+  return (
+    <li className="space-y-3 rounded-md border border-border p-4">
+      <h3 className="font-semibold">
+        Action {action.seq}: {words(action.action_type)} on {action.entity}
+      </h3>
+      <p className="text-sm text-muted-foreground">
+        {platformLabel(action.source)} · {action.connection_name ?? action.connection_id} · campaign{" "}
+        {action.campaign_id}
+      </p>
+      <p className="text-sm">
+        Status: <span className="font-medium">{statusLabel(action.status)}</span>
+        {action.reauthentication_required ? " · needs re-authentication" : ""}
+      </p>
+      <DiffTable action={action} />
+      {action.platform_notes.length === 0 ? null : (
+        <ul
+          className="list-disc pl-5 text-sm"
+          aria-label={`Budget rules of action ${String(action.seq)}`}
+        >
+          {action.platform_notes.map((note) => (
+            <li key={note}>{note}</li>
+          ))}
+        </ul>
+      )}
+      {action.warnings.length === 0 ? null : (
+        <ul
+          className="list-disc pl-5 text-sm font-medium"
+          aria-label={`Warnings of action ${String(action.seq)}`}
+        >
+          {action.warnings.map((w) => (
+            <li key={w}>{w}</li>
+          ))}
+        </ul>
+      )}
+      <Guardrails action={action} />
+      <Decision action={action} onDone={onDone} />
+    </li>
+  );
+}
+
+function ApproveAll({ proposal, onDone }: { proposal: ProposalReview; onDone: () => void }) {
+  const client = useApi();
+  const [expanded, setExpanded] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [outcomes, setOutcomes] = useState<ActionOutcome[] | null>(null);
+  const eligible = proposal.actions.filter((a) => a.approve_all_eligible);
+  if (eligible.length < 2 && outcomes === null) return null;
+
+  async function approveAll() {
+    setError(null);
+    setBusy(true);
+    const { data, error: failure } = await client.POST(
+      "/api/actions/proposals/{proposal_id}/approve-all",
+      {
+        params: { path: { proposal_id: proposal.proposal_id } },
+        body: { action_ids: eligible.map((a) => a.action_id), seen: true },
+      },
+    );
+    setBusy(false);
+    if (data === undefined) {
+      setError(errorMessage(failure, "The actions could not be approved."));
+      return;
+    }
+    setOutcomes(data.outcomes);
+    setExpanded(false);
+    onDone();
+  }
+
+  return (
+    <section
+      className="space-y-2 rounded-md border border-border p-4"
+      aria-labelledby="approve-all"
+    >
+      <h2 id="approve-all" className="text-lg font-semibold">
+        Approve all
+      </h2>
+      {outcomes !== null ? (
+        <ul className="list-disc pl-5 text-sm" aria-label="Approve all outcomes">
+          {outcomes.map((o) => (
+            <li key={o.action_id}>
+              {o.action_id}: {outcomeText(o)}
+            </li>
+          ))}
+        </ul>
+      ) : eligible.length > proposal.approve_all_max ? (
+        <p className="text-sm">
+          Approve all covers at most {proposal.approve_all_max} actions; approve these one by one.
+        </p>
+      ) : (
+        <>
+          <p className="text-sm text-muted-foreground">
+            Covers only the pending actions that need no re-authentication and passed every
+            guardrail. Each gets its own approval.
+          </p>
+          <Button
+            variant="outline"
+            aria-expanded={expanded}
+            onClick={() => {
+              setExpanded(!expanded);
+            }}
+          >
+            {expanded ? "Hide the list" : `Show the ${String(eligible.length)} actions it covers`}
+          </Button>
+          {expanded ? (
+            <>
+              <ul className="list-disc pl-5 text-sm" aria-label="Actions approve all covers">
+                {eligible.map((a) => (
+                  <li key={a.action_id}>
+                    Action {a.seq}: {words(a.action_type)} on {a.entity} (
+                    {a.diff
+                      .map((d) => `${d.field} ${valueText(d.before)} → ${valueText(d.after)}`)
+                      .join(", ")}
+                    )
+                  </li>
+                ))}
+              </ul>
+              <Button disabled={busy} onClick={() => void approveAll()}>
+                Approve all {eligible.length}
+              </Button>
+            </>
+          ) : null}
+        </>
+      )}
+      {error === null ? null : <ErrorText>{error}</ErrorText>}
+    </section>
+  );
+}
+
+/** One proposal under review: per action the platform diff first, the agent's rationale below it (S-08). */
+export function ProposalPage({ proposalId }: { proposalId: string }) {
+  const review = useProposalReview(proposalId);
+  const refresh = useRefresh();
+  const data = review.data;
+  return (
+    <section className="space-y-6">
+      <nav aria-label="Breadcrumb" className="flex gap-2 text-sm">
+        <Link to="/" className="underline">
+          All projects
+        </Link>
+        <span aria-hidden="true">/</span>
+        <Link to="/actions" className="underline">
+          Actions
+        </Link>
+      </nav>
+      <h1 className="text-2xl font-semibold">Proposal {proposalId}</h1>
+      {review.isError ? <ErrorText>{review.error.message}</ErrorText> : null}
+      {data === undefined ? null : (
+        <>
+          <p className="text-muted-foreground">
+            Project {data.project_name} · proposed {formatUtc(data.created_at)} · pending actions
+            expire {formatUtc(data.expires_at)}
+          </p>
+          <ul className="space-y-4" aria-label="Proposed actions">
+            {data.actions.map((action) => (
+              <ActionCard key={action.action_id} action={action} onDone={refresh} />
+            ))}
+          </ul>
+          <ApproveAll proposal={data} onDone={refresh} />
+          <p className="text-sm font-medium">{data.notice}</p>
+          <section className="space-y-2" aria-labelledby="rationale">
+            <h2 id="rationale" className="text-lg font-semibold">
+              The agent&apos;s rationale
+            </h2>
+            <p className="text-sm text-muted-foreground">
+              Written by the agent and shown as plain text; check it against the change above.
+            </p>
+            <p className="rounded-md border border-border p-3 text-sm whitespace-pre-wrap">
+              {data.rationale}
+            </p>
+          </section>
+          {data.evidence.length === 0 ? null : (
+            <section className="space-y-2" aria-labelledby="evidence">
+              <h2 id="evidence" className="text-lg font-semibold">
+                Evidence the agent queried
+              </h2>
+              {data.evidence.map((item, n) => (
+                <pre
+                  key={String(n)}
+                  tabIndex={0}
+                  aria-label={`Evidence ${String(n + 1)}`}
+                  className="overflow-x-auto rounded-md border border-border p-3 text-xs whitespace-pre-wrap"
+                >
+                  {JSON.stringify(item, null, 2)}
+                </pre>
+              ))}
+            </section>
+          )}
+          <section className="space-y-2" aria-labelledby="trail">
+            <h2 id="trail" className="text-lg font-semibold">
+              Audit trail
+            </h2>
+            <ul className="space-y-1 text-sm" aria-label="Audit trail">
+              {data.events.map((e, n) => (
+                <li key={`${e.action_id}-${String(n)}`}>
+                  {formatUtc(e.at)} · {e.action_id}: {e.from_status ?? "new"} → {e.to_status} ·{" "}
+                  {e.actor}
+                  {e.detail === null ? "" : ` · ${e.detail}`}
+                </li>
+              ))}
+            </ul>
+          </section>
+        </>
+      )}
+    </section>
+  );
+}

@@ -1,6 +1,6 @@
 # Write actions and approval engine
 
-> Last updated: 2026-10-31 — P9.03 · Source: blueprint §12.1, §12.4 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P9.04 · Source: blueprint §12.1, §12.4 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Flow
 
@@ -51,7 +51,7 @@ Panel: the user reviews → approval or rejection per action
 - **Expiry:** pending actions become `expired` (actor `system`) once 24 hours have passed since the proposal; every proposal call expires the due ones first, and pending counts ignore expired proposals.
 - **Immutable records:** SQLite triggers refuse deleting a proposal or an action, changing an action's payload columns and changing or deleting an audit event.
 - **Guardrails (P9.02):** after the catalog and spec checks the master switch and the action type's enablement are checked before any API call; after the live read the plan runs the [guardrails](guardrails.md#as-built-p902) with the reservation, and again inside the write transaction. Each action stores its checks, its reserved budget increase and `reauth_required`.
-- **Not yet (after P9.01/P9.02):** the panel review page at `/actions/<proposal_id>` (P9.04), the platform write specs (P9.06-P9.09).
+- **Not yet (after P9.01/P9.02):** the platform write specs (P9.06-P9.09). The panel review page at `/actions/<proposal_id>` arrived with P9.04.
 - Acceptance: `backend/tests/unit/test_action_proposals.py` (fake platform, real `state.sqlite`; the isolation site's real service through the tool layer with sandboxed evidence).
 
 ## As built (P9.03)
@@ -65,3 +65,8 @@ Panel: the user reviews → approval or rejection per action
 - **Immutable audit:** every move is an `action_events` row; triggers refuse deleting approvals or dispatch intents, changing anything but a single `consumed_at` / `released_at` (+ `outcome`) set.
 - **App wiring:** the dispatcher calls the connector's `async apply_write(request)`; until the platform write tasks add it, a dispatch is refused as "no write support in this version" (and no proposal can exist without a write spec anyway). `hist.ad_entity_changes` rows and the targeted re-pull arrive with the platform writes.
 - Acceptance: `backend/tests/unit/test_approval_service.py`, `writes:recovery` against the real engine, `writes:guard` (executor only from `ApprovalService.execute`).
+
+## As built (P9.04)
+
+- **Panel:** the [Actions page](../panel/panel.md#actions) (`backend/mia/panel_api/actions.py`) is the only caller of `approve` and `execute`: one approval per action and its execution in the same request; `reauthenticated` is true only after the password or a TOTP code was checked in that request (required for `reauth_required` actions). Approve all checks the documented rules on the server (exact expanded list, pending, no re-authentication, every guardrail passed, at most 10) and writes a separate approval per action.
+- **Undo:** `POST /api/actions/{id}/undo` turns an applied action's `inverse` into a new proposal through `ProposalService.propose` (proposer `panel`, audit actor `panel:<session>`, idempotency key `undo:<action>:<n>`); it meets the master switch, enablement, binding, live read and guardrails like any proposal and needs its own approval.

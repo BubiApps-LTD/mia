@@ -95,13 +95,15 @@ class ProposalError(ValueError):
 class Proposer:
     token_id: str
     projects: tuple[str, ...] | None  # None = every project
+    by: str | None = None
+    """The audit actor when not the MCP token: the panel undo (P9.04) proposes as ``panel:<session>``."""
 
     def may_use(self, project_id: str) -> bool:
         return self.projects is None or project_id in self.projects
 
     @property
     def actor(self) -> str:
-        return f"token:{self.token_id}"
+        return self.by if self.by is not None else f"token:{self.token_id}"
 
 
 @dataclass(frozen=True)
@@ -208,6 +210,10 @@ class ProposalService:
         if snapshot.project(project) is None:
             raise ProposalError("unknown project; use project_resolve or projects_list")
         return snapshot
+
+    def supports(self, source: str, action_type: str) -> bool:
+        """A write spec for ``action_type`` on ``source`` exists in this version."""
+        return (source, action_type) in self._specs
 
     def expire_due(self) -> list[str]:
         """Expire the pending actions whose proposal is older than the lifetime (run before every call)."""
@@ -504,6 +510,13 @@ class ProposalService:
         self._project(proposer, project)
         self.expire_due()
         self._visible(proposer, project, proposal_id)
+        return self._view(proposal_id, events=True)
+
+    def review(self, proposal_id: str) -> dict[str, Any] | None:
+        """The panel's view of any proposal (every project, with its events); ``None`` if unknown."""
+        self.expire_due()
+        if not isinstance(proposal_id, str) or self._store().get(proposal_id) is None:
+            return None
         return self._view(proposal_id, events=True)
 
     def list_proposals(

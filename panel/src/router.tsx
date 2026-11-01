@@ -8,11 +8,13 @@ import {
 } from "@tanstack/react-router";
 
 import {
+  ActionsRoute,
   ConnectionRoute,
   ConnectionsRoute,
   DataRoute,
   McpRoute,
   OAuthCallbackRoute,
+  ProposalRoute,
   SettingsRoute,
   UnassignedRoute,
 } from "@/routes/connections";
@@ -95,6 +97,22 @@ const mcpRoute = createRoute({
   component: McpRoute,
 });
 
+const actionsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/actions",
+  component: ActionsRoute,
+});
+
+// The review page an agent's proposal links to (actions_propose answers with this panel URL).
+const proposalRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/actions/$proposalId",
+  component: function ProposalRouteComponent() {
+    const { proposalId } = proposalRoute.useParams();
+    return <ProposalRoute proposalId={proposalId} />;
+  },
+});
+
 const oauthCallbackRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/oauth/callback",
@@ -112,6 +130,8 @@ const routeTree = rootRoute.addChildren([
   dataRoute,
   settingsRoute,
   mcpRoute,
+  actionsRoute,
+  proposalRoute,
   oauthCallbackRoute,
 ]);
 

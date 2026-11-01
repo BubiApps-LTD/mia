@@ -3,6 +3,8 @@
 import { Navigate } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 
+import { ActionsPage } from "@/actions/actions-page";
+import { ProposalPage } from "@/actions/proposal-page";
 import { useAuthStatus } from "@/api/queries";
 import { ConnectionPage } from "@/connections/connection-page";
 import { ConnectionsList } from "@/connections/connections-list";
@@ -72,6 +74,22 @@ export function OAuthCallbackRoute() {
   return (
     <SignedIn>
       <OAuthCallbackPage />
+    </SignedIn>
+  );
+}
+
+export function ActionsRoute() {
+  return (
+    <SignedIn>
+      <ActionsPage />
+    </SignedIn>
+  );
+}
+
+export function ProposalRoute({ proposalId }: { proposalId: string }) {
+  return (
+    <SignedIn>
+      <ProposalPage proposalId={proposalId} />
     </SignedIn>
   );
 }
