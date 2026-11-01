@@ -24,6 +24,9 @@
   sets and ads (``keyed_upsert``) with budgets, bids, targeting and the Advantage+ facts; the ad account's
   ``activities`` (Meta's change log) by day windows → ``core.ad_change_events``; ``live_get`` of one
   campaign, ad set or ad for the approval engine.
+- **Writes** (P9.07, ``writes.py``): the write specs of the action catalog and ``apply_write``, one
+  ``POST /<id>`` update sent once with the connection's write credential; legacy Advantage+ campaigns are
+  ``manual_required``.
 - **T-08:** ``API_VERSION`` pins the Graph/Marketing API version in every URL (docs/deprecations.yaml).
 - **Fake API** (``fake.py``): the contract suite and the fixture scenario drive the connector through it.
 """
@@ -39,9 +42,11 @@ from typing import Any, Final
 
 import pyarrow as pa
 
+from mia.actions.dispatch import DispatchRejectedError, DispatchRequest
 from mia.connectors.base import (
     AuthError,
     BadResponse,
+    ConnectorError,
     ConnectorSpec,
     HttpClient,
     NotPublished,
@@ -58,6 +63,7 @@ from mia.connectors.base import (
 from mia.connectors.base.card import ConnectionCheck, DiscoveredPart
 from mia.connectors.base.live import EntityNotFoundError, LiveEntity
 from mia.connectors.base.spec import RateLimitSpec
+from mia.connectors.meta_ads import writes
 from mia.connectors.meta_ads.entities import (
     ACTIVITIES_SCHEMA,
     ACTIVITIES_STREAM,
@@ -75,7 +81,7 @@ from mia.connectors.meta_ads.insights import (
     InsightsStream,
     required,
 )
-from mia.connectors.meta_ads.live import entity_fields, fields_for, parse_entity
+from mia.connectors.meta_ads.live import CAMPAIGN_FACTS, entity_fields, fields_for, parse_entity
 from mia.connectors.meta_ads.throttle import BLOCKED_WAIT, MetaError, Usage, classify, graph_error, usage
 from mia.lake.manifest import PullRecord
 from mia.lake.writer import LakeWriter, PullMeta
@@ -546,7 +552,45 @@ class MetaAdsConnector:
         owner = str(result.get("account_id") or "").removeprefix("act_")
         if owner != self.account_id() or str(result.get("id") or "") != entity_id:
             raise EntityNotFoundError(f"{entity} is not a {kind} of ad account act_{self.account_id()}")
-        return LiveEntity(f"{kind}/{entity_id}", entity_fields(kind, result, account.currency), self._now())
+        campaign = None
+        if kind != "campaign":  # the campaign's Advantage+ facts decide whether the API may change it
+            campaign = await self.call(
+                client,
+                "GET",
+                f"{API_URL}/{required(result, 'campaign_id')}",
+                params={"fields": ",".join(CAMPAIGN_FACTS)},
+            )
+        fields = entity_fields(kind, result, account.currency, campaign)
+        return LiveEntity(f"{kind}/{entity_id}", fields, self._now())
+
+    # --- writes (P9.07) ----------------------------------------------------------------------------------
+
+    async def apply_write(self, request: DispatchRequest, client: HttpClient | None = None) -> None:
+        """Send one approved action (P9.07): one ``POST /<id>`` update, sent once (``writes.py``).
+
+        Only ``mia.actions.executor`` reaches it, through the app's dispatcher, with the connection's write
+        credential (D-13). The object is read first with that credential (it must belong to the ad account;
+        a country change needs its entire targeting); a legacy Advantage+ campaign is ``ManualRequiredError``
+        and anything failing before the request is ``DispatchRejectedError``: nothing is sent."""
+        writes.check_locked(request)
+        client = client or self.client()
+        try:
+            kind, entity_id = parse_entity(request.entity)
+            live = await self.live_get(request.entity, client)
+            fields = writes.update_of(request, live.fields)
+            headers = {
+                "Authorization": f"Bearer {self.token()}",
+                "Accept": "application/json",
+                "Content-Type": "application/x-www-form-urlencoded",
+            }
+        except (ConnectorError, EntityNotFoundError, ValueError) as exc:
+            raise DispatchRejectedError(f"nothing was sent: {exc}") from None
+        if kind != request.entity_kind:
+            raise DispatchRejectedError(f"nothing was sent: {request.entity} is not a {request.entity_kind}")
+        response = await client.send_once(
+            "POST", f"{API_URL}/{entity_id}", headers=headers, content=writes.form(fields)
+        )
+        writes.check_answer(response)
 
     # --- source card --------------------------------------------------------------------------------
 

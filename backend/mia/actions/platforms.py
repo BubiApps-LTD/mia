@@ -5,13 +5,14 @@
 
 The connectors define their specs next to their write code (``mia.connectors.<source>.writes``); this module
 only collects them, so ``mia.actions.spec`` stays free of connector imports. An action type of a platform
-without a spec here is refused as not supported yet (Meta P9.07, Apple Ads P9.08, TikTok P9.09).
+without a spec here is refused as not supported yet (Apple Ads P9.08, TikTok P9.09).
 """
 
 from typing import Final
 
 from mia.actions.spec import WriteSpec
 from mia.connectors.google_ads.writes import SPECS as GOOGLE_ADS
+from mia.connectors.meta_ads.writes import SPECS as META_ADS
 
-WRITE_SPECS: Final[dict[tuple[str, str], WriteSpec]] = {**GOOGLE_ADS}
+WRITE_SPECS: Final[dict[tuple[str, str], WriteSpec]] = {**GOOGLE_ADS, **META_ADS}
 """(source, action type) -> spec; the default of ``ProposalService`` and ``ApprovalService``."""

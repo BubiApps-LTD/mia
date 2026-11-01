@@ -36,7 +36,7 @@ ENTITY_KINDS: Final[dict[str, dict[str, tuple[str, ...]]]] = {
     },
     "set_bid_target": {
         "google_ads": ("campaign",),
-        "meta_ads": ("campaign", "adset", "ad"),
+        "meta_ads": ("adset",),
         "apple_ads": ("adgroup", "keyword"),
         "tiktok_ads": ("adgroup",),
     },
@@ -71,6 +71,8 @@ PLATFORM_CONSTRAINTS: Final[dict[str, tuple[str, ...]]] = {
     ),
     "meta_ads": (
         "At most 4 budget changes per ad set per hour.",
+        "Bids (bid_amount, roas_average_floor) change on the ad set within its bid strategy.",
+        "A country change writes the ad set's entire targeting object back with only the countries changed.",
         "The budget is changed at the level that holds it (Advantage campaign budget or ad set).",
         "Advantage+ campaigns locked for API updates become manual_required.",
     ),

@@ -6,8 +6,9 @@ It returns the fields the v1 Meta actions touch (docs/writes/action-catalog.md):
 in the account currency and as Meta's integers in the currency's smallest unit (what a write sends back);
 for a campaign the budget level (Advantage campaign budget) and the Advantage+ facts; for an ad set the bid
 (``bid_amount``, ``roas_average_floor``), the countries and the **entire** ``targeting`` object (a country
-change writes the whole object back with only the country field changed). An object of another ad account,
-or one the token cannot read, is ``EntityNotFoundError``.
+change writes the whole object back with only the country field changed); an ad set or ad also its
+campaign's Advantage+ facts (P9.07: legacy Advantage+ campaigns are closed for API updates). An object of
+another ad account, or one the token cannot read, is ``EntityNotFoundError``.
 """
 
 import re
@@ -24,7 +25,15 @@ from mia.connectors.meta_ads.entities import (
 )
 from mia.connectors.meta_ads.insights import required, text
 
-__all__ = ["ENTITY_TYPES", "EntityNotFoundError", "LiveEntity", "entity_fields", "fields_for", "parse_entity"]
+__all__ = [
+    "CAMPAIGN_FACTS",
+    "ENTITY_TYPES",
+    "EntityNotFoundError",
+    "LiveEntity",
+    "entity_fields",
+    "fields_for",
+    "parse_entity",
+]
 
 ENTITY_TYPES: Final = ("campaign", "adset", "ad")
 _ENTITY: Final = re.compile(r"\A(campaign|adset|ad)/(\d{1,25})\Z")
@@ -56,8 +65,29 @@ def _budgets(result: Mapping[str, Any], currency: str | None) -> dict[str, Any]:
     }
 
 
-def entity_fields(kind: str, result: Mapping[str, Any], currency: str | None) -> dict[str, Any]:
-    """The live fields of one Graph object of ``kind``."""
+CAMPAIGN_FACTS: Final = ("id", "account_id", "smart_promotion_type", "advantage_state_info")
+"""What an ad set or ad carries of its campaign: the Advantage+ facts the write rules depend on (P9.07)."""
+
+
+def _advantage(result: Mapping[str, Any]) -> str | None:
+    advantage = result.get("advantage_state_info")
+    if isinstance(advantage, Mapping) and advantage.get("advantage_state") is not None:
+        return str(advantage.get("advantage_state"))
+    return None
+
+
+def entity_fields(
+    kind: str,
+    result: Mapping[str, Any],
+    currency: str | None,
+    campaign: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """The live fields of one Graph object of ``kind``; an ad set or ad also carries its ``campaign``'s
+    ``smart_promotion_type`` and ``advantage_state`` (read with ``CAMPAIGN_FACTS``)."""
+    facts = {
+        "smart_promotion_type": text(campaign or {}, "smart_promotion_type"),
+        "advantage_state": _advantage(campaign or {}),
+    }
     base = {
         "name": text(result, "name"),
         "status": text(result, "status"),
@@ -66,7 +96,6 @@ def entity_fields(kind: str, result: Mapping[str, Any], currency: str | None) ->
     }
     if kind == "campaign":
         budgets = _budgets(result, currency)
-        advantage = result.get("advantage_state_info")
         return {
             "campaign_id": required(result, "id"),
             **base,
@@ -79,11 +108,7 @@ def entity_fields(kind: str, result: Mapping[str, Any], currency: str | None) ->
                 else "adset"
             ),
             "smart_promotion_type": text(result, "smart_promotion_type"),
-            "advantage_state": (
-                str(advantage.get("advantage_state"))
-                if isinstance(advantage, Mapping) and advantage.get("advantage_state") is not None
-                else None
-            ),
+            "advantage_state": _advantage(result),
         }
     if kind == "adset":
         targeting = result.get("targeting")
@@ -102,10 +127,12 @@ def entity_fields(kind: str, result: Mapping[str, Any], currency: str | None) ->
             "optimization_goal": text(result, "optimization_goal"),
             "countries": countries(targeting),
             "targeting": dict(targeting),
+            **facts,
         }
     return {
         "ad_id": required(result, "id"),
         "adset_id": required(result, "adset_id"),
         "campaign_id": required(result, "campaign_id"),
         **base,
+        **facts,
     }

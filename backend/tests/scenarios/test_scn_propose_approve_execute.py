@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""scn_propose_approve_execute (J-05), per platform with its fake API; Google Ads since P9.06.
+"""scn_propose_approve_execute (J-05), per platform with its fake API: Google Ads (P9.06), Meta (P9.07).
 
-Meta and Apple Ads join with their write tasks (P9.07, P9.08) and P9.11 completes the journey. For each
-platform with write specs, through the real proposal and approval services:
+Apple Ads joins with its write task (P9.08) and P9.11 completes the journey. For each platform with write
+specs, through the real proposal and approval services:
 
 - every (action type, entity kind) the catalog allows on the platform goes propose → approve → execute →
   read-back ``applied``, and its inverse (undo, a new proposal) brings the live state back;
@@ -13,6 +13,9 @@ platform with write specs, through the real proposal and approval services:
 - partial success: a read-back where only some touched fields hold is ``partially_applied``, and a plan
   whose second action the platform refuses ends with one action applied and one failed;
 - a lost response is ``unknown``, never sent again and settled by reconciliation.
+
+Meta adds its fixed platform rules: the fifth budget change of an ad set within an hour is refused, and a
+legacy Advantage+ campaign is ``manual_required`` with nothing sent.
 """
 
 from collections.abc import Iterator
@@ -25,6 +28,8 @@ from mia.actions.catalog import ACTION_TYPES, entity_kinds
 from mia.actions.platforms import WRITE_SPECS
 from mia.actions.proposals import ActionInput, ProposalError
 from mia.actions.store import ProposalStore
+from mia.connectors.meta_ads.fake import ADSET_ANDROID, ADSET_SKY, CAMPAIGN_ANDROID, CAMPAIGN_IOS
+from tests.unit import test_meta_ads_writes as meta
 from tests.unit.test_google_ads_writes import PROJECT, PROPOSER, SOURCE, Site, campaign, google_ads_site
 
 EVERY_ACTION: list[ActionInput] = [
@@ -131,3 +136,143 @@ async def test_a_lost_response_is_unknown_never_resent_and_reconciled(site: Site
     [settled] = await site.approvals.reconcile()
     assert (settled.action_id, settled.status) == (planned["action_id"], "reconciled_applied")
     assert len(site.api.mutations) == 1
+
+
+# --- Meta (P9.07) -------------------------------------------------------------------------------------------
+
+META = meta.SOURCE
+EVERY_META_ACTION: list[ActionInput] = [
+    meta.act(f"campaign/{CAMPAIGN_ANDROID}", "set_status", status="paused"),
+    meta.act(f"adset/{ADSET_ANDROID}", "set_status", status="paused"),
+    meta.act(f"ad/{meta.AD_ANDROID}", "set_status", status="paused"),
+    meta.act(f"campaign/{meta.CAMPAIGN_CBO}", "set_daily_budget", amount="90", currency="USD"),
+    meta.act(f"adset/{ADSET_ANDROID}", "set_daily_budget", amount="30", currency="USD"),
+    meta.act(f"adset/{ADSET_ANDROID}", "set_bid_target", field="bid_amount", value="1.7"),
+    meta.act(f"adset/{ADSET_SKY}", "set_bid_target", field="roas_average_floor", value="1.6"),
+    meta.act(f"adset/{ADSET_ANDROID}", "targeting_countries", add=["GB"], remove=["US"]),
+]
+
+
+@pytest.fixture
+def meta_site(tmp_path: Path) -> Iterator[meta.Site]:
+    with meta.meta_ads_site(tmp_path) as built:
+        yield built
+
+
+def meta_status(site: meta.Site, action_id: str) -> str:
+    record = ProposalStore(site.engine).action(action_id)
+    assert record is not None
+    return record.status
+
+
+def test_the_meta_journey_covers_every_action_type_meta_writes() -> None:
+    allowed = {(a, kind) for a in ACTION_TYPES for kind in entity_kinds(a, META)}
+    covered = {(a.action_type, a.entity.split("/")[0]) for a in EVERY_META_ACTION}
+    assert covered == allowed
+    assert {a for a, _ in allowed} == {a for s, a in WRITE_SPECS if s == META}
+
+
+@pytest.mark.parametrize("action", EVERY_META_ACTION, ids=lambda a: f"{a.action_type}-{a.entity}")
+async def test_each_meta_action_is_applied_read_back_and_undone(
+    meta_site: meta.Site, action: ActionInput
+) -> None:
+    site = meta_site
+    before = (await site.connector().live_get(action.entity)).fields
+    planned, outcome, detail = await site.run(action)
+    assert outcome == "applied", detail
+    assert meta_status(site, planned["action_id"]) == "applied"
+    assert len(site.api.updates) == 1
+    changed = (await site.connector().live_get(action.entity)).fields
+    assert changed != before
+    undo, outcome, detail = await site.run(site.undo(planned))
+    assert outcome == "applied", detail
+    assert meta_status(site, undo["action_id"]) == "applied"
+    after_undo = (await site.connector().live_get(action.entity)).fields
+    touched = {d["field"] for d in planned["diff"]}
+    assert {k: after_undo.get(k) for k in touched} == {k: before.get(k) for k in touched}
+
+
+async def test_a_meta_change_after_the_proposal_is_stale_and_nothing_is_sent(meta_site: meta.Site) -> None:
+    site = meta_site
+    planned = await site.propose(EVERY_META_ACTION[0])
+    approval = site.approvals.approve(planned["action_id"], session_id="sess", reauthenticated=True)
+    site.obj(CAMPAIGN_ANDROID)["status"] = "PAUSED"  # paused in Ads Manager meanwhile
+    outcome = await site.approvals.execute(approval)
+    assert outcome.status == "stale"
+    assert site.api.updates == []
+
+
+async def test_meta_guardrail_violations_send_nothing(meta_site: meta.Site) -> None:
+    site = meta_site
+    over = meta.act(f"adset/{ADSET_ANDROID}", "set_daily_budget", amount="40", currency="USD")
+    with pytest.raises(ProposalError, match="30%"):
+        await site.propose(over)
+    planned = await site.propose(EVERY_META_ACTION[4])
+    approval = site.approvals.approve(planned["action_id"], session_id="sess", reauthenticated=True)
+    site.proposals.guardrails().set_master_switch(False, actor="test")  # switched off after the approval
+    outcome = await site.approvals.execute(approval)
+    assert outcome.status == "failed"
+    assert "master switch" in (outcome.detail or "")
+    assert site.api.updates == []
+
+
+async def test_the_fifth_budget_change_of_an_ad_set_within_an_hour_is_refused(meta_site: meta.Site) -> None:
+    site = meta_site
+    entity = f"adset/{ADSET_ANDROID}"
+    for amount in ("30", "25.5", "30", "25.5"):
+        _, outcome, detail = await site.run(
+            meta.act(entity, "set_daily_budget", amount=amount, currency="USD")
+        )
+        assert outcome == "applied", detail
+    with pytest.raises(ProposalError, match="4 budget changes per ad set per hour"):
+        await site.propose(meta.act(entity, "set_daily_budget", amount="30", currency="USD"))
+    assert len(site.api.updates) == 4
+
+
+async def test_a_legacy_advantage_plus_campaign_is_manual_required_with_nothing_sent(
+    meta_site: meta.Site,
+) -> None:
+    site = meta_site
+    planned, outcome, _ = await site.run(meta.act(f"campaign/{CAMPAIGN_IOS}", "set_status", status="paused"))
+    assert outcome == "manual_required"
+    assert meta_status(site, planned["action_id"]) == "manual_required"
+    assert site.api.updates == []
+
+
+async def test_a_meta_read_back_with_only_some_fields_is_partially_applied(meta_site: meta.Site) -> None:
+    site = meta_site
+
+    def currency_changed_on_the_platform() -> None:  # the minor units hold, the amount does not
+        site.api.accounts[0].currency = "JPY"
+
+    site.after_send.append(currency_changed_on_the_platform)
+    _, outcome, detail = await site.run(EVERY_META_ACTION[4])
+    assert outcome == "partially_applied", detail
+    assert "not applied daily_budget" in (detail or "")
+    assert len(site.api.updates) == 1
+
+
+async def test_a_meta_plan_with_a_refused_action_ends_partly_applied(meta_site: meta.Site) -> None:
+    site = meta_site
+    proposal = await site.proposals.propose(
+        PROPOSER, PROJECT, [EVERY_META_ACTION[2], EVERY_META_ACTION[6]], "Pause the ad and lift the floor."
+    )
+    first, second = (a["action_id"] for a in proposal["actions"])
+    results: dict[str, Any] = {}
+    for action_id in (first, second):
+        approval = site.approvals.approve(action_id, session_id="sess", reauthenticated=True)
+        if action_id == second:
+            site.api.write_failure = (400, 100, None, "(#100) Invalid parameter")
+        results[action_id] = (await site.approvals.execute(approval)).status
+    assert results == {first: "applied", second: "failed"}
+    assert site.obj(ADSET_SKY)["bid_constraints"] == {"roas_average_floor": 15000}
+
+
+async def test_a_meta_lost_response_is_unknown_never_resent_and_reconciled(meta_site: meta.Site) -> None:
+    site = meta_site
+    site.api.answer_after_apply = 503
+    planned, outcome, _ = await site.run(EVERY_META_ACTION[0])
+    assert outcome == "unknown"
+    [settled] = await site.approvals.reconcile()
+    assert (settled.action_id, settled.status) == (planned["action_id"], "reconciled_applied")
+    assert len(site.api.updates) == 1

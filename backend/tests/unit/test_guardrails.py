@@ -78,6 +78,9 @@ class FakeMeta:
                 "countries": ["US"],
             },
             "campaign/c2": {"campaign_id": "c2", "status": "PAUSED", "daily_budget": "500.00", "bid": "9"},
+            # Meta bids live on the ad set (P9.07): set_bid_target applies to adsets only
+            "adset/s2": {"campaign_id": "c1", "status": "ACTIVE", "bid": "2.00"},
+            "adset/s6": {"campaign_id": "c1", "status": "ACTIVE", "bid": None},
         }
     )
     reads: list[str] = field(default_factory=list)
@@ -331,6 +334,7 @@ async def test_a_budget_increase_needs_the_ceiling_and_the_account_limit_and_sta
         ("daily_budget_ceiling_per_entity", "500 USD", "130 USD"),
         ("daily_budget_increase_per_account", "100 USD", "within the limit"),
         ("actions_applied_per_day", "50", "within the limit"),
+        ("budget_changes_per_hour", "4", "1"),  # Meta's fixed platform rule (P9.07)
     ]
     assert all(c["result"] == "pass" for c in action["guardrails"])
     assert "increase of 30.1% exceeds the limit of 30%" in await refused(
@@ -366,13 +370,13 @@ async def test_a_budget_decrease_stays_within_50_percent_and_needs_no_limit_or_r
 async def test_a_bid_or_target_change_stays_within_25_percent(site: Site) -> None:
     site.writes_on()
     for value in ("2.50", "1.50"):
-        (action,) = (await ok(site, act("campaign/c1", "set_bid_target", value=value)))["actions"]
+        (action,) = (await ok(site, act("adset/s2", "set_bid_target", value=value)))["actions"]
         assert action["guardrails"][0]["value"] == "25.0%"
         assert action["reauthentication_required"] is False
     assert "change of 25.5% exceeds the limit of 25%" in await refused(
-        site, act("campaign/c1", "set_bid_target", value="2.51")
+        site, act("adset/s2", "set_bid_target", value="2.51")
     )
-    assert "no current value" in await refused(site, act("campaign/c6", "set_bid_target", value="1"))
+    assert "no current value" in await refused(site, act("adset/s6", "set_bid_target", value="1"))
 
 
 async def test_adding_countries_is_limited_to_5_and_needs_reauthentication(site: Site) -> None:

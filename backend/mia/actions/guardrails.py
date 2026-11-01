@@ -53,6 +53,12 @@ ENABLED_KEY: Final = "writes.enabled"
 LIMITS_KEY: Final = "writes.limits"
 WINDOW: Final = timedelta(hours=24)
 """Applied actions count against the daily limits for 24 hours after they were applied."""
+HOUR: Final = timedelta(hours=1)
+BUDGET_CHANGES_PER_HOUR: Final[Mapping[str, int]] = {"meta_ads": 4}
+"""Fixed platform rules, not settings: Meta accepts at most 4 budget changes per ad set per hour (error
+613/1487632). MIA counts every ``set_daily_budget`` on the entity that is pending (not expired), in flight or
+applied in the last hour, plus the plan's earlier ones; changes made outside MIA are not seen, Meta's own
+refusal of them is a failed action."""
 
 LIMIT_DEFAULTS: Final[dict[str, int]] = {
     "budget_increase_per_action": 30,
@@ -132,6 +138,9 @@ class Reservation:
     """(connection, currency) -> the daily budget increase held by reserving actions."""
     actions: int = 0
     """Reserving actions across the installation."""
+    budget_changes: Mapping[tuple[str, str, str], int] = field(default_factory=dict)
+    """(source, connection, entity) -> ``set_daily_budget`` actions pending, in flight or applied in the last
+    hour, for platforms with an hourly budget change limit (``BUDGET_CHANGES_PER_HOUR``)."""
 
 
 @dataclass(frozen=True)
@@ -354,7 +363,7 @@ class GuardrailStore:
 
 def reservation(conn: SAConnection, now: datetime, exclude: Collection[str] = ()) -> Reservation:
     """What reserving actions hold now: pending (not expired), in-flight and applied in the last 24 h."""
-    at, since = _iso(now), _iso(now - WINDOW)
+    at, since, hour = _iso(now), _iso(now - WINDOW), _iso(now - HOUR)
     applied_at = (
         select(action_events.c.action_id, func.max(action_events.c.at).label("applied_at"))
         .where(action_events.c.to_status.in_(sorted(APPLIED)))
@@ -367,6 +376,11 @@ def reservation(conn: SAConnection, now: datetime, exclude: Collection[str] = ()
             proposal_actions.c.connection_id,
             proposal_actions.c.budget_increase,
             proposal_actions.c.budget_currency,
+            proposal_actions.c.source,
+            proposal_actions.c.entity,
+            proposal_actions.c.action_type,
+            proposal_actions.c.status,
+            applied_at.c.applied_at,
         )
         .join(action_proposals, action_proposals.c.proposal_id == proposal_actions.c.proposal_id)
         .outerjoin(applied_at, applied_at.c.action_id == proposal_actions.c.action_id)
@@ -380,14 +394,23 @@ def reservation(conn: SAConnection, now: datetime, exclude: Collection[str] = ()
     )
     increase: dict[tuple[str, str], Decimal] = {}
     count = 0
-    for action_id, connection_id, amount, currency in conn.execute(query).all():
+    changes: dict[tuple[str, str, str], int] = {}
+    for row in conn.execute(query).all():
+        action_id, connection_id, amount, currency, source, entity, action_type, status, applied = row
         if action_id in exclude:
             continue
         count += 1
+        if (
+            action_type == "set_daily_budget"
+            and source in BUDGET_CHANGES_PER_HOUR
+            and (status not in APPLIED or (applied is not None and applied >= hour))
+        ):
+            key3 = (source, connection_id, entity)
+            changes[key3] = changes.get(key3, 0) + 1
         if amount is not None and currency is not None:
             key = (connection_id, currency)
             increase[key] = increase.get(key, Decimal(0)) + Decimal(amount)
-    return Reservation(increase, count)
+    return Reservation(increase, count, changes)
 
 
 def _check(rule: str, limit: str, value: str) -> dict[str, str]:
@@ -494,6 +517,7 @@ def evaluate(
     out: list[Verdict | GuardrailViolation] = []
     increase = dict(reserved.increase)
     count = reserved.actions
+    changes = dict(reserved.budget_changes)
     per_day = s.limits["actions_applied_per_day"]
     for p in plan:
         try:
@@ -526,6 +550,15 @@ def evaluate(
                     "applied actions count)"
                 )
             checks.append(_check("actions_applied_per_day", str(per_day), "within the limit"))
+            hourly = BUDGET_CHANGES_PER_HOUR.get(p.source) if p.action_type == "set_daily_budget" else None
+            if hourly is not None:
+                done = changes.get((p.source, p.connection_id, p.entity), 0)
+                if done + 1 > hourly:
+                    raise GuardrailViolation(
+                        f"{p.source} allows at most {hourly} budget changes per ad set per hour; {done} on "
+                        f"{p.entity} are pending, in flight or applied in the last hour"
+                    )
+                checks.append(_check("budget_changes_per_hour", str(hourly), str(done + 1)))
         except GuardrailViolation as exc:
             out.append(exc)
             continue
@@ -533,5 +566,8 @@ def evaluate(
             key = (p.connection_id, verdict.currency)
             increase[key] = increase.get(key, Decimal(0)) + verdict.budget_increase
         count += 1
+        if p.action_type == "set_daily_budget" and p.source in BUDGET_CHANGES_PER_HOUR:
+            key3 = (p.source, p.connection_id, p.entity)
+            changes[key3] = changes.get(key3, 0) + 1
         out.append(Verdict(tuple(checks), verdict.budget_increase, verdict.currency, verdict.reauth_required))
     return out

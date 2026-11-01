@@ -18,6 +18,13 @@ and reaches no network. It answers the way the documented API does:
 - ``GET /v26.0/act_<id>/adsets``, ``/ads`` (paged) and ``/activities`` (``since``/``until`` Unix times on
   ``event_time``, paged); ``GET /v26.0/<object id>`` answers a campaign, ad set or ad of a fake account with
   the requested fields that object type has (another type's field is error 100, an unknown id 100/33).
+- Writes (P9.07): ``POST /v26.0/<object id>`` with form fields updates a campaign, ad set or ad and answers
+  ``{"success": true}``: ``status``, ``daily_budget`` (campaign or ad set), ``bid_amount`` and
+  ``bid_constraints`` (ad set, JSON) and ``targeting`` (ad set, JSON, replacing the whole object). A field
+  the object type does not take is error 100; ``api_locked`` campaigns (and their ad sets and ads) answer
+  error 100 "Advantage+ ... cannot be updated"; ``write_failure`` forces an error without applying,
+  ``answer_after_apply`` applies and then answers that HTTP status (a lost response). Every update is kept in
+  ``updates``.
 - A window longer than ``max_days`` is error 1/99 "Please reduce the amount of data" (HTTP
   ``too_much_status``); ``rate_limit_code`` answers every job start with that throttling error. Every answer
   carries the usage headers with ``usage_pct`` and ``regain_minutes``.
@@ -71,6 +78,13 @@ OBJECT_FIELDS: Final = {
                      "configured_status", "creative", "created_time", "updated_time"}),
 }  # fmt: skip
 """The fields each Graph object type has (a request for another one is error 100)."""
+WRITABLE: Final = {
+    "campaign": frozenset({"status", "daily_budget"}),
+    "adset": frozenset({"status", "daily_budget", "bid_amount", "bid_constraints", "targeting"}),
+    "ad": frozenset({"status"}),
+}
+"""The update fields the fake takes per object type (the ones MIA writes)."""
+JSON_FIELDS: Final = frozenset({"bid_constraints", "targeting"})
 CAMPAIGN_IDS_STREAM: Final = "campaign_ids"
 FIRST_RUN: Final = 6000000000001
 
@@ -260,6 +274,14 @@ class FakeMetaApi:
     reports: list[tuple[str, str, str, list[str] | None]] = field(default_factory=list)
     """Every job started: (stream, since, until, campaigns)."""
     jobs: dict[str, Job] = field(default_factory=dict)
+    api_locked: frozenset[str] = frozenset()
+    """Campaign IDs Meta does not let the API update (with their ad sets and ads)."""
+    write_failure: tuple[int, int, int | None, str] | None = None
+    """(HTTP status, code, subcode, message) answered to every update, nothing applied."""
+    answer_after_apply: int | None = None
+    """Apply the update, then answer this HTTP status (the response is lost to the caller)."""
+    updates: list[tuple[str, dict[str, str]]] = field(default_factory=list)
+    """Every update request: (object id, form fields)."""
 
     @staticmethod
     def window_of(url: str) -> tuple[str, str] | None:
@@ -311,6 +333,8 @@ class FakeMetaApi:
             return self._job_call(path, query, parts.path)
         if len(path) == 1 and path[0].isdigit() and request.method == "GET":
             return self._object(path[0], query)
+        if len(path) == 1 and path[0].isdigit() and request.method == "POST":
+            return self._update(path[0], request.content)
         return _error(400, 100, "Unsupported get request.", 33)
 
     def _account_call(self, request: Request, path: list[str], query: dict[str, str]) -> Response:
@@ -442,6 +466,59 @@ class FakeMetaApi:
                 return self._ok(body, account.account_id)
         return _error(400, 100, f"Unsupported get request. Object with ID '{object_id}' does not exist, "
                       "cannot be loaded due to missing permissions.", 33)  # fmt: skip
+
+    def find(self, object_id: str) -> tuple[FakeAccount, str, dict[str, Any]] | None:
+        """(account, object type, object) of a campaign, ad set or ad id."""
+        for account in self.accounts:
+            for kind, objects in (("campaign", account.campaigns), ("adset", account.adsets),
+                                  ("ad", account.ads)):  # fmt: skip
+                found = next((o for o in objects if o.get("id") == object_id), None)
+                if found is not None:
+                    return account, kind, found
+        return None
+
+    def _update(self, object_id: str, content: bytes | None) -> Response:
+        fields = {k: v[0] for k, v in parse_qs((content or b"").decode("utf-8")).items()}
+        self.updates.append((object_id, fields))
+        if self.write_failure is not None:
+            status, code, subcode, message = self.write_failure
+            return _error(status, code, message, subcode)
+        found = self.find(object_id)
+        if found is None:
+            return _error(400, 100, f"Unsupported post request. Object with ID '{object_id}' does not exist, "
+                          "cannot be loaded due to missing permissions.", 33)  # fmt: skip
+        account, kind, obj = found
+        campaign = object_id if kind == "campaign" else str(obj.get("campaign_id"))
+        if campaign in self.api_locked:
+            return _error(400, 100, "Advantage+ shopping and app campaigns created before v25.0 cannot be "
+                          "updated through the Marketing API.", 3858504)  # fmt: skip
+        unknown = sorted(set(fields) - WRITABLE[kind])
+        if not fields or unknown:
+            return _error(400, 100, f"(#100) Invalid parameter {', '.join(unknown) or '(none)'}")
+        values: dict[str, Any] = {}
+        for name, value in fields.items():
+            if name in JSON_FIELDS:
+                try:
+                    values[name] = json.loads(value)
+                except ValueError:
+                    return _error(400, 100, f"(#100) {name} is not valid JSON")
+            elif name == "status":
+                if value not in ("ACTIVE", "PAUSED", "ARCHIVED", "DELETED"):
+                    return _error(400, 100, "(#100) Invalid status")
+                values[name] = value
+            else:
+                if not value.isdigit():
+                    return _error(400, 100, f"(#100) {name} must be a whole number")
+                values[name] = value
+        obj.update(values)
+        if "status" in values:
+            obj["configured_status"] = values["status"]
+            obj["effective_status"] = values["status"]
+        if self.answer_after_apply is not None:
+            return Response(
+                self.answer_after_apply, b"upstream connect error", {"Content-Type": "text/plain"}
+            )
+        return self._ok({"success": True}, account.account_id)
 
     def _paged(
         self,
