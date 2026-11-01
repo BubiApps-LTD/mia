@@ -5,7 +5,10 @@
 Commands: ``init`` and ``doctor`` (P1.14), ``rotate-key`` (P1.02), ``rebuild-warehouse`` (P1.06: builds
 ``mia.duckdb`` from the raw lake from scratch, with the catalog in ``meta.datasets``/``meta.columns`` since
 P1.07 and the project model of ``state.sqlite`` since P1.08) and ``dev record`` (P1.12, a developer tool
-that records a redacted connector fixture). ``demo`` (P1.13) writes the synthetic demo world into the lake
+that records a redacted connector fixture). ``dev live-check`` (P12.02, R-01) pulls one short window per
+connector from the real API with the maintainer's credential, stores nothing and writes the
+``connector-health`` report (JSON and Markdown) with the ``docs/deprecations.yaml`` dates
+(``mia.connectors.livecheck``). ``demo`` (P1.13) writes the synthetic demo world into the lake
 and the project model, plus the seeded known-truths file; ``reset-password`` arrives with its task.
 ``backup`` (P10.05) takes a generation-boundary backup: without ``--out`` a local one in ``<data
 dir>/backups`` (the newest ``backup.keep`` are kept), ``--out FILE`` a full archive with the lake, ``--out
@@ -25,15 +28,25 @@ and paths only, never key material or a credential value.
 
 import argparse
 import asyncio
+import json
 import os
 import sys
 from collections.abc import Sequence
-from datetime import date
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 from mia.backup import BackupError, create_backup, prune_local, restore_backup
 from mia.connectors.base import ConnectorError, Transport
 from mia.connectors.base.recorder import RecordingRefused, record
+from mia.connectors.livecheck import (
+    LiveResult,
+    default_window,
+    health_report,
+    healthy,
+    live_check,
+    load_deprecations,
+    render_markdown,
+)
 from mia.connectors.registry import CONNECTORS, ConnectorFactory, connector_by_id
 from mia.datadir import WAREHOUSE_FILE, init_data_dir
 from mia.demo.generator import VERSION_RULES, write_demo
@@ -368,6 +381,48 @@ def _dev_record(
     return 0
 
 
+def _dev_live_check(
+    args: argparse.Namespace, connectors: Sequence[ConnectorFactory], transport: Transport | None
+) -> int:
+    today = date.fromisoformat(args.today) if args.today else datetime.now(UTC).date()
+    start, end = default_window(today)
+    if args.start:
+        start = date.fromisoformat(args.start)
+        end = date.fromisoformat(args.end or args.start)
+    if end < start:
+        print("mia dev live-check: --end is before --start", file=sys.stderr)
+        return 1
+    try:
+        chosen = [connector_by_id(cid, connectors) for cid in args.connector] or [f() for f in connectors]
+    except KeyError as exc:
+        print(f"mia dev live-check: {exc.args[0]}", file=sys.stderr)
+        return 1
+    deprecations = None
+    if args.deprecations != "none":
+        try:
+            deprecations = load_deprecations(Path(args.deprecations))
+        except (OSError, ValueError) as exc:
+            print(f"mia dev live-check: deprecations not read: {exc}", file=sys.stderr)
+            return 1
+
+    async def run_all() -> list[LiveResult]:
+        return [await live_check(c, start, end, transport=transport) for c in chosen]
+
+    report = health_report(asyncio.run(run_all()), deprecations, today)
+    for c in report["connectors"]:
+        detail = c["error_kind"] or ("unset " + ",".join(c["missing_env"]) if c["missing_env"] else "")
+        print(f"{c['status']:<15} {c['connector']:<20} {detail}".rstrip())
+    for m in report["maintenance"]:
+        print(f"MAINTENANCE {m['title']} ({m['days_left']} days)")
+    if args.json:
+        Path(args.json).parent.mkdir(parents=True, exist_ok=True)
+        Path(args.json).write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    if args.markdown:
+        Path(args.markdown).parent.mkdir(parents=True, exist_ok=True)
+        Path(args.markdown).write_text(render_markdown(report), encoding="utf-8")
+    return 0 if healthy(report) else 1
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="mia", description="MIA maintenance commands.")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -512,6 +567,22 @@ def _parser() -> argparse.ArgumentParser:
     rec.add_argument(
         "--out", help="fixture file (default: tests/fixtures/connectors/<connector>/<start>_<end>.json)"
     )
+    live = dev_commands.add_parser(
+        "live-check",
+        help="pull one short window per connector from the real API (stores nothing) and write the "
+        "connector-health report (R-01)",
+    )
+    live.add_argument("connector", nargs="*", help="connector ids (default: every connector)")
+    live.add_argument("--start", help="first day of the window (default: 3 days ending 2 days ago)")
+    live.add_argument("--end", help="last day of the window (YYYY-MM-DD, default: --start)")
+    live.add_argument("--today", help="the report day (YYYY-MM-DD, default: today in UTC)")
+    live.add_argument(
+        "--deprecations",
+        default="docs/deprecations.yaml",
+        help="deprecation register to join (default: docs/deprecations.yaml; 'none' skips it)",
+    )
+    live.add_argument("--json", help="write the connector-health report as JSON to this file")
+    live.add_argument("--markdown", help="write the connector-health report as Markdown to this file")
     return parser
 
 
@@ -526,6 +597,8 @@ def main(
     try:
         if args.command == "dev" and args.dev_command == "record":
             return _dev_record(args, connectors, transport)
+        if args.command == "dev" and args.dev_command == "live-check":
+            return _dev_live_check(args, connectors, transport)
         if args.command == "init":
             return _init(args)
         if args.command == "doctor":

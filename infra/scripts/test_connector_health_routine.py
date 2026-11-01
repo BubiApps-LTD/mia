@@ -1,0 +1,174 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Acceptance test for P12.02 (R-01): the maintainer live-check routine in infra/routines/mia-connector-health.
+
+routine.md is a valid routine for the owner's routines repo (HH:MM schedule, days, absolute workdir) and names
+scripts that exist; run.sh runs the live check with the credential file loaded, writes the report, links
+`latest`, keeps the newest reports and maps the exit codes; open_maintenance.py opens one issue per new
+maintenance key (deduplicated against open and closed issues, limited, dry-run aware). `mia dev live-check`
+itself is tested in backend/tests/unit/test_livecheck.py. Run: python3 this file"""
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+
+import yaml
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.abspath(os.path.join(HERE, '../..'))
+ROUTINE = os.path.join(REPO, 'infra/routines/mia-connector-health')
+MAIN_CHECKOUT = '/home/mahir/Documents/mia'
+TIME_RE = re.compile(r'^([01]\d|2[0-3]):[0-5]\d$')
+DAYS = {'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'}
+
+
+def frontmatter():
+    text = open(os.path.join(ROUTINE, 'routine.md'), encoding='utf-8').read()
+    assert text.startswith('---\n'), 'routine.md has no frontmatter'
+    head, body = text[4:].split('\n---\n', 1)
+    return yaml.safe_load(head), body
+
+
+def test_routine_md_is_a_valid_routine():
+    meta, body = frontmatter()
+    for key in ('title', 'schedule', 'enabled', 'workdir', 'provider', 'runtime_mode'):
+        assert key in meta, f'routine.md lacks {key}'
+    times = [t.strip() for t in str(meta['schedule']).split(',')]
+    assert times and all(TIME_RE.match(t) for t in times), f'schedule must be HH:MM times: {meta["schedule"]}'
+    days = [d.strip() for d in str(meta.get('days') or '').split(',') if d.strip()]
+    assert all(d in DAYS for d in days), f'unknown days: {days}'
+    assert meta['workdir'] == MAIN_CHECKOUT
+    assert meta['enabled'] is True
+    for needle in ('run.sh', 'open_maintenance.py', 'review_due', '60 days', 'Never write to an ad account'):
+        assert needle in body, f'routine.md does not mention {needle!r}'
+    for path in re.findall(r'`(/home/mahir/Documents/mia/[^`\s]+)`', body):
+        local = os.path.join(REPO, os.path.relpath(path, MAIN_CHECKOUT))
+        assert os.path.exists(local), f'routine.md names a missing file: {path}'
+
+
+def test_scripts_parse():
+    for name in ('run.sh', 'install.sh'):
+        subprocess.run(['bash', '-n', os.path.join(ROUTINE, name)], check=True)
+    path = os.path.join(ROUTINE, 'open_maintenance.py')
+    compile(open(path, encoding='utf-8').read(), path, 'exec')
+
+
+STUB = '''#!/usr/bin/env bash
+# fake `mia dev live-check`: records its arguments and whether the credential was loaded
+json= md=
+while [ $# -gt 0 ]; do case "$1" in --json) json=$2; shift;; --markdown) md=$2; shift;; esac; shift; done
+[ "${STUB_WRITE:-1}" = 1 ] || exit 3
+printf '{"format": "mia-connector-health", "loaded": "%s", "cwd": "%s"}\\n' "${MIA_FAKE_TOKEN:+yes}" "$PWD" > "$json"
+echo '# Connector health' > "$md"
+exit "${STUB_EXIT:-0}"
+'''
+
+
+def run_sh(tmp, **env):
+    stub = os.path.join(tmp, 'stub.sh')
+    with open(stub, 'w', encoding='utf-8') as f:
+        f.write(STUB)
+    os.chmod(stub, 0o755)
+    envfile = os.path.join(tmp, 'health.env')
+    with open(envfile, 'w', encoding='utf-8') as f:
+        f.write('MIA_FAKE_TOKEN=canary-value\n')
+    full = {**os.environ, 'MIA_REPO': REPO, 'MIA_HEALTH_ENV': envfile, 'MIA_HEALTH_DIR': os.path.join(tmp, 'out'),
+            'MIA_LIVE_CHECK': stub, **env}
+    return subprocess.run(['bash', os.path.join(ROUTINE, 'run.sh')], env=full, capture_output=True, text=True)
+
+
+def test_run_sh_writes_the_report_and_maps_exit_codes():
+    with tempfile.TemporaryDirectory() as tmp:
+        out = os.path.join(tmp, 'out')
+        os.makedirs(out)
+        for day in ('2026-01-01', '2026-01-02', '2026-01-03'):
+            for ext in ('json', 'md'):
+                open(os.path.join(out, f'{day}.{ext}'), 'w').close()
+        r = run_sh(tmp, MIA_HEALTH_KEEP='2')
+        assert r.returncode == 0, r.stderr
+        report = json.load(open(os.path.join(out, 'latest.json'), encoding='utf-8'))
+        assert report['loaded'] == 'yes', 'the credential file was not loaded'
+        assert report['cwd'] == REPO, 'the check must run from the MIA checkout (docs/deprecations.yaml)'
+        assert 'canary-value' not in r.stdout + r.stderr
+        assert os.path.islink(os.path.join(out, 'latest.md'))
+        kept = sorted(f for f in os.listdir(out) if f.endswith('.json') and f != 'latest.json')
+        assert len(kept) == 2 and '2026-01-01.json' not in kept, kept
+        assert not os.path.exists(os.path.join(out, '2026-01-01.md'))
+        assert run_sh(tmp, STUB_EXIT='1').returncode == 1, 'an unhealthy report must exit 1'
+        assert run_sh(tmp, STUB_WRITE='0').returncode == 2, 'no report must exit 2'
+        assert run_sh(tmp, MIA_REPO=os.path.join(tmp, 'nope')).returncode == 2
+
+
+GH = '''#!/usr/bin/env python3
+import json, os, sys
+log = os.environ['GH_LOG']
+with open(log, 'a') as f:
+    f.write(json.dumps(sys.argv[1:]) + "\\n")
+if sys.argv[1:3] == ['issue', 'list']:
+    print(json.dumps([{"number": 7, "title": "old", "body": "text\\n`mia-maintenance:meta_ads:v3:2026-12-30`"}]))
+elif sys.argv[1:3] == ['issue', 'create']:
+    print("https://github.com/o/r/issues/8")
+'''
+
+
+def item(version, shutdown):
+    return {'key': f'mia-maintenance:meta_ads:{version}:{shutdown}', 'connector': 'meta_ads', 'api': 'Marketing API',
+            'version': version, 'shutdown': shutdown, 'days_left': 30, 'source': 'https://vendor.example/n',
+            'title': f'Migrate meta_ads off Marketing API {version} before {shutdown}'}
+
+
+def open_maintenance(tmp, report, *extra):
+    gh = os.path.join(tmp, 'gh')
+    with open(gh, 'w', encoding='utf-8') as f:
+        f.write(GH)
+    os.chmod(gh, 0o755)
+    path = os.path.join(tmp, 'report.json')
+    with open(path, 'w', encoding='utf-8') as f:
+        json.dump(report, f)
+    log = os.path.join(tmp, 'gh.log')
+    if os.path.exists(log):
+        os.remove(log)
+    r = subprocess.run([sys.executable, os.path.join(ROUTINE, 'open_maintenance.py'), path, '--repo', 'o/r',
+                        '--gh', gh, *extra], env={**os.environ, 'GH_LOG': log}, capture_output=True, text=True)
+    calls = [json.loads(line) for line in open(log)] if os.path.exists(log) else []
+    return r, calls
+
+
+def test_open_maintenance_creates_only_new_keys():
+    with tempfile.TemporaryDirectory() as tmp:
+        report = {'format': 'mia-connector-health',
+                  'maintenance': [item('v3', '2026-12-30'), item('v4', '2026-11-30'), item('v5', '2026-12-01')]}
+        r, calls = open_maintenance(tmp, report, '--limit', '1')
+        assert r.returncode == 0, r.stderr
+        creates = [c for c in calls if c[:2] == ['issue', 'create']]
+        assert len(creates) == 1, creates
+        assert creates[0][creates[0].index('--title') + 1] == 'Migrate meta_ads off Marketing API v4 before 2026-11-30'
+        assert '`mia-maintenance:meta_ads:v4:2026-11-30`' in creates[0][creates[0].index('--body') + 1]
+        assert 'exists #7' in r.stdout and 'skipped (limit 1)' in r.stdout
+        listing = next(c for c in calls if c[:2] == ['issue', 'list'])
+        assert listing[listing.index('--state') + 1] == 'all', 'closed issues must deduplicate too'
+        assert not any(c[:2] in (['issue', 'edit'], ['issue', 'close'], ['issue', 'comment']) for c in calls)
+
+        r, calls = open_maintenance(tmp, report, '--dry-run')
+        assert r.returncode == 0 and 'would create' in r.stdout
+        assert not any(c[:2] == ['issue', 'create'] for c in calls)
+
+        r, calls = open_maintenance(tmp, {'format': 'mia-connector-health', 'maintenance': []})
+        assert r.returncode == 0 and calls == [] and 'no maintenance items' in r.stdout
+        r, _ = open_maintenance(tmp, {'format': 'other'})
+        assert r.returncode == 1
+
+
+if __name__ == '__main__':
+    tests = [v for k, v in sorted(globals().items()) if k.startswith('test_') and callable(v)]
+    failed = 0
+    for t in tests:
+        try:
+            t()
+            print(f'PASS {t.__name__}')
+        except (AssertionError, subprocess.CalledProcessError) as e:
+            failed += 1
+            print(f'FAIL {t.__name__}: {e}')
+    sys.exit(1 if failed else 0)
