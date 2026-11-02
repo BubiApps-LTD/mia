@@ -302,6 +302,8 @@ class FakeBigQueryApi:
     public_key: rsa.RSAPublicKey | None = None
     storage_forbidden: bool = False
     """The Storage Read API answers 403 (not enabled, no read session role): the extract fallback applies."""
+    extract_forbidden: bool = False
+    """Starting an extract job answers 403 (no BigQuery Job User role): the fallback fails too."""
     forbidden: frozenset[str] = frozenset()
     """Dataset ids (or ``admin``) answered with HTTP 403."""
     rows_per_answer: int = 1
@@ -433,6 +435,8 @@ class FakeBigQueryApi:
             projects = sorted({d.project for d in known})
             return self._page([{"projectReference": {"projectId": p}} for p in projects], "projects", q)
         if len(segments) == 3 and segments[2] == "jobs" and request.method == "POST":
+            if self.extract_forbidden:
+                return _error(403, "Access Denied: Project: bigquery.jobs.create", "PERMISSION_DENIED")
             return self._start_extract(segments[1], json.loads(request.content or b"{}"))
         if len(segments) == 4 and segments[2] == "jobs":
             job = self.jobs.get(segments[3])

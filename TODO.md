@@ -16,7 +16,7 @@ NOT_STARTED · IN_PROGRESS (at least one task done) · BLOCKED (only manual task
 | P2 | DONE | Panel shell and setup wizard | — |
 | P3 | DONE | MCP core | — (MV-03 open) |
 | P4 | BLOCKED | Connector wave 1 | P4.01 (⏸M04; P4.14, P4.15 ⏸M04) |
-| P5 | IN_PROGRESS | Connector wave 2 | P5.08 (late review follow-up; P5.07 ⏸M04) |
+| P5 | IN_PROGRESS | Connector wave 2 | P5 phase end (P5.07 ⏸M04) |
 | P6 | IN_PROGRESS | Connector wave 3 | P6.11 (P6.09 ⏸M05, P6.10 ⏸M17) |
 | P7 | IN_PROGRESS | Link layer and automatic assignment | P7.11 (P7.04–P7.08 done; P7.11–P7.15 open; review follow-ups P7.16 from the KARAR phase review, P7.17 from the late P7 review) |
 | P8 | IN_PROGRESS | GitHub integration | P8.05 (review follow-ups P8.05–P8.08) |
@@ -159,7 +159,7 @@ infra/scripts/gate verify:smoke
 - [x] **P5.05 — C-13 AppLovin MAX.** Revenue Reporting (45-day window) and User-Level Ad Revenue (CSV, 08:00 UTC) → `core.ad_revenue_daily`, `core.user_ad_revenue`; missed-day recovery test (V-06). Kritik yol.
 - [x] **P5.06 — meta.capabilities.** Source × platform × question type matrix filled from connections and plan detection; `instructions` points agents to it.
 - [ ] ⏸M04 **P5.07 — Account spikes.** SP-04 (GA4 quota budget), SP-05 (BigQuery cost), SP-12 (deep-mode storage and query), SP-13 (AdMob); results → ADR or docs; SP-12 fixes the deep-mode p95 target.
-- [ ] **P5.08 — BigQuery bridge connection test tries the configured extract fallback.** `test_connection` (`backend/mia/connectors/bigquery_bridge/connector.py:737`) calls `read_session` unconditionally and reports `PermissionMissing` when Storage Read answers 403, although a connection with a valid extract bucket and extract permissions pulls through the fallback (`read_day` returned four rows on the fake API with the same credential); when an extract bucket is configured, test the fallback and pass with a warning; regression test. Source: P5 phase review (late review, P5-RX-5).
+- [x] **P5.08 — BigQuery bridge connection test tries the configured extract fallback.** `test_connection` (`backend/mia/connectors/bigquery_bridge/connector.py:737`) calls `read_session` unconditionally and reports `PermissionMissing` when Storage Read answers 403, although a connection with a valid extract bucket and extract permissions pulls through the fallback (`read_day` returned four rows on the fake API with the same credential); when an extract bucket is configured, test the fallback and pass with a warning; regression test. Source: P5 phase review (late review, P5-RX-5).
 
 ### Kabul kriterleri
 - Contract and golden tests pass for every wave-2 connector.
