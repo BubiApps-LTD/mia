@@ -11,58 +11,111 @@ Links between apps, campaigns, store listings and people, only from source-repor
 
 | Table | Grain |
 |---|---|
-| [link.attribution_claims](#linkattribution_claims) | one row per claim source, provider customer |
+| [link.acquisition_episodes](#linkacquisition_episodes) | one row per acquisition event a source reports for one of its users (install, reinstall, re-attribution, first open) |
+| [link.attribution_claims](#linkattribution_claims) | one row per claim source, provider account, user and attributed acquisition episode |
 | [link.campaign_app](#linkcampaign_app) | one row per ad platform campaign that a network reported or a campaign binding names |
 | [link.store_app](#linkstore_app) | one row per store app a store connection reported or a store_app binding names |
 | [link.transaction_xref](#linktransaction_xref) | one row per copy of a store transaction in a source feed |
 | [link.user_alias](#linkuser_alias) | one row per provider customer, linked app user id, relation and evidence source |
 | [link.user_identity](#linkuser_identity) | one row per source namespace, account, reported app and pair of ids the source reports together |
 
+## link.acquisition_episodes
+
+The install, reinstall, re-attribution and first-open events the sources report for their users: AppsFlyer raw installs and organic installs lines, Adjust install, reinstall and reattribution lines, GA4 first_open and first_visit events. Attribution claims carry the episode_id of the event they attribute, so a user with several claims is counted once per episode, not once per claim. Built only from the source's own rows (V-07).
+
+- **Grain:** one row per acquisition event a source reports for one of its users (install, reinstall, re-attribution, first open)
+- **Keys:** `episode_id`
+- **Sources:** `core.mmp_installs`, `core.firebase_events`, `core.apps`
+- **Catalog file:** `warehouse/catalog/link/acquisition_episodes.yaml`
+
+**Join recipes**
+
+- `link.acquisition_episodes.episode_id = link.attribution_claims.episode_id`
+- `link.acquisition_episodes.user_key = core.mmp_installs.appsflyer_id AND link.acquisition_episodes.account_id = core.mmp_installs.app_id AND link.acquisition_episodes.install_at = core.mmp_installs.installed_at`
+- `link.acquisition_episodes.user_key = link.user_identity.value_a AND link.acquisition_episodes.user_id_type = link.user_identity.id_type_a AND link.acquisition_episodes.account_id = link.user_identity.account_id`
+
+**Pitfalls**
+
+- An episode is one source's report; AppsFlyer, Adjust and GA4 can each report the same install of the same device under their own user id. MIA does not merge them.
+- is_primary_attribution and reengagement_window are AppsFlyer's own fields; Adjust and GA4 rows leave them NULL.
+- A GA4 user id is reset on reinstall, so a reinstall appears as a new user's first_open.
+- RevenueCat (revenuecat_attr, asa_adservices) reports no install event, so its claims have no episode.
+
+| Column | Type | Description | Notes |
+|---|---|---|---|
+| `episode_id` |  | Deterministic id of the episode: a hash of the source, account, user, conversion type and reported times. |  |
+| `episode_source` |  | The source that reports the event: appsflyer, adjust or ga4. |  |
+| `account_id` |  | The source account: the AppsFlyer app id, the Adjust app token or the GA4 export dataset. |  |
+| `app_ref` |  | The app as the source reports it (AppsFlyer app id, Adjust app token, GA4 app store id). |  |
+| `app_id` |  | The registered app whose store key equals app_ref exactly within the project, else NULL. |  |
+| `user_id_type` |  | The id type of user_key: appsflyer_id, adjust_adid, firebase_app_instance_id or ga4_client_id. |  |
+| `user_key` |  | The source's own user id (AppsFlyer ID, Adjust adid, GA4 user_pseudo_id). | personal data: pseudonymous_id |
+| `conversion_type` |  | As reported: AppsFlyer conversion type (install, reinstall, ...), Adjust activity kind (install, reinstall, reattribution, reattribution_reinstall) or the GA4 event name (first_open, first_visit). |  |
+| `install_at` |  | The install (or re-attribution, first open) time the source reports (UTC). |  |
+| `touch_at` |  | The attributed touch time the MMP reports (UTC), else NULL. |  |
+| `touch_type` |  | The attributed touch type as reported (click or impression), else NULL. |  |
+| `is_retargeting` |  | True when the MMP reports a retargeting (re-engagement) conversion. |  |
+| `is_primary_attribution` |  | AppsFlyer's primary attribution flag: false while another touch's re-engagement window is open. |  |
+| `reengagement_window` |  | The re-engagement window AppsFlyer reports for the conversion (e.g. 30d). |  |
+| `source_date` |  | The day of the report the event comes from. |  |
+| `source_tz` |  | The time zone of source_date. |  |
+| `project_id` |  | The project from the source's own binding (mmp_app or the GA4 dataset binding). |  |
+| `pulled_at` |  | When MIA pulled the report the event comes from (UTC). |  |
+| `pull_id` |  | The pull the event comes from (the raw evidence). |  |
+
 ## link.attribution_claims
 
-Attribution claims as each source reports them; a user can have several and MIA does not arbitrate. Since P4.03: the RevenueCat claim (revenuecat_attr), one row per customer with attribution attributes. Acquisition episodes and the other claim sources arrive in P7.04.
+Attribution claims as each source reports them; a user can have several and MIA does not arbitrate. Claim sources: revenuecat_attr (RevenueCat attribution attributes), asa_adservices (the AdServices answer the app hands to RevenueCat as Apple Ads attributes), appsflyer and adjust (raw install lines), and ga4_first_user (GA4's first-user traffic source). meta_install_referrer is not available (no source reports it under a standard field) and Tenjin has no user-level rows.
 
-- **Grain:** one row per claim source, provider customer
-- **Keys:** `claim_source`, `provider`, `account_id`, `user_key`
-- **Sources:** `revenuecat/customer_attributes`
+- **Grain:** one row per claim source, provider account, user and attributed acquisition episode
+- **Keys:** `claim_source`, `provider`, `account_id`, `user_key`, `episode_id`
+- **Sources:** `revenuecat/customer_attributes`, `core.customer_attributes`, `core.mmp_installs`, `core.firebase_events`
 - **Catalog file:** `warehouse/catalog/link/attribution_claims.yaml`
 
 **Join recipes**
 
 - `link.attribution_claims.user_key = core.revenue_events.user_key AND link.attribution_claims.account_id = core.revenue_events.account_id`
 - `link.attribution_claims.platform = core.ad_campaigns.platform AND link.attribution_claims.campaign_id = core.ad_campaigns.campaign_id`
+- `link.attribution_claims.episode_id = link.acquisition_episodes.episode_id`
+- `link.attribution_claims.user_key = link.user_identity.value_a AND link.attribution_claims.user_id_type = link.user_identity.id_type_a AND link.attribution_claims.account_id = link.user_identity.account_id`
 
 **Pitfalls**
 
-- platform and the id columns are set only when the source reports platform ids (Apple Ads ids); campaign, ad_group, ad, keyword and creative are reported text, sometimes names.
-- A claim is what one source says; another source may claim the same user for another campaign.
+- A claim is what one source says; another source may claim the same user (or episode) for another campaign. Count users or episodes, not claims.
+- platform comes only from ids the source reports (Apple Ads ids of the AdServices claim) or from an exact match of the MMP's own media source identifier (AppsFlyer googleadwords_int, Facebook Ads, Apple Search Ads, tiktokglobal_int; Adjust Apple Search Ads and the Meta network names); otherwise NULL.
+- user_key is the source's own user id (user_id_type); reaching a RevenueCat customer from an MMP or GA4 claim goes through link.user_identity.
+- campaign, ad_group, ad, keyword and creative are reported text, sometimes names. Meta-attributed MMP lines carry no campaign, ad set or ad (M-12).
 - Values are untrusted source text.
 
 | Column | Type | Description | Notes |
 |---|---|---|---|
-| `claim_source` |  | Where the claim comes from: revenuecat_attr (RevenueCat attribution attributes). |  |
-| `provider` |  | Connector id of the source that holds the user: revenuecat. |  |
-| `account_id` |  | The RevenueCat project id. |  |
-| `user_key` |  | The RevenueCat customer id. | personal data: pseudonymous_id |
-| `platform` |  | The ad platform whose ids the claim reports (apple_ads), else NULL. |  |
-| `campaign_id` |  | The platform campaign id the source reports. | source field $appleAdsCampaignId |
+| `claim_source` |  | Where the claim comes from: revenuecat_attr, asa_adservices, appsflyer, adjust or ga4_first_user. |  |
+| `provider` |  | Connector id of the source that holds the user: revenuecat, appsflyer, adjust or ga4. |  |
+| `account_id` |  | The source account: the RevenueCat project id, the AppsFlyer app id, the Adjust app token or the GA4 export dataset. |  |
+| `user_id_type` |  | The id type of user_key: revenuecat_app_user_id, appsflyer_id, adjust_adid, firebase_app_instance_id or ga4_client_id. |  |
+| `user_key` |  | The source's own user id (RevenueCat customer id, AppsFlyer ID, Adjust adid, GA4 user_pseudo_id). | personal data: pseudonymous_id |
+| `episode_id` |  | The link.acquisition_episodes event the claim attributes; NULL when the source reports no install event (RevenueCat, a GA4 user without first_open in the export). |  |
+| `app_ref` |  | The app as the source reports it (MMP app id or token, GA4 app store id), else NULL. |  |
+| `platform` |  | The ad platform of the claim (apple_ads, google_ads, meta_ads, tiktok_ads) when the source reports it, else NULL. |  |
+| `campaign_id` |  | The platform campaign id the source reports (Apple Ads id of the AdServices claim, MMP campaign id). | source field $appleAdsCampaignId |
 | `adset_id` |  | The platform ad group id the source reports. | source field $appleAdsAdGroupId |
 | `ad_id` |  | The platform ad id the source reports. | source field $appleAdsAdId |
 | `keyword_id` |  | The platform keyword id the source reports. | source field $appleAdsKeywordId |
-| `media_source` |  | The media source as reported. | source field $mediaSource |
-| `campaign` |  | The campaign as reported (a name or an id). | source field $campaign |
+| `media_source` |  | The media source as reported (RevenueCat $mediaSource, MMP media source or network, GA4 traffic_source.source). | source field $mediaSource |
+| `medium` |  | The medium or channel as reported (MMP channel, GA4 traffic_source.medium). |  |
+| `campaign` |  | The campaign as reported (a name or an id; GA4 traffic_source.name). | source field $campaign |
 | `ad_group` |  | The ad group as reported. | source field $adGroup |
 | `ad` |  | The ad as reported. | source field $ad |
-| `keyword` |  | The keyword as reported. | source field $keyword |
+| `keyword` |  | The keyword as reported (untrusted text). | source field $keyword |
 | `creative` |  | The creative as reported. | source field $creative |
 | `apple_ads_org_id` |  | The Apple Ads organization id as reported. | source field $appleAdsOrgId |
 | `apple_ads_country_or_region` |  | The Apple Ads country or region as reported. | source field $appleAdsCountryOrRegion |
-| `claim_type` |  | The claim type as reported (e.g. click, view). | source field $claimType |
-| `conversion_type` |  | The conversion type as reported (e.g. download, redownload). | source field $conversionType |
+| `claim_type` |  | The claim type as reported (click, view or impression). | source field $claimType |
+| `conversion_type` |  | The conversion type as reported (e.g. download, redownload, install, reinstall, reattribution). | source field $conversionType |
 | `supply_placement` |  | The supply placement as reported. | source field $supplyPlacement |
-| `claimed_at` |  | When the source first recorded an attribution value of the claim (UTC). |  |
-| `project_id` |  | The project from the RevenueCat project's rc_project binding. |  |
-| `pulled_at` |  | When MIA pulled the scan the claim comes from (UTC). |  |
+| `claimed_at` |  | When the source recorded the claim (UTC): the first attribution attribute (RevenueCat), the attributed install (MMP) or the GA4 event. |  |
+| `project_id` |  | The project from the source's own binding (rc_project, mmp_app, GA4 dataset). |  |
+| `pulled_at` |  | When MIA pulled the data the claim comes from (UTC). |  |
 | `pull_id` |  | The pull the claim comes from (the raw evidence). |  |
 
 ## link.campaign_app

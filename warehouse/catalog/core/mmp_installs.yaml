@@ -47,6 +47,7 @@ columns:
   - {name: keywords, source_field: Keywords, description: "The search keywords the media source reported (untrusted text)."}
   - {name: match_type, source_field: Match Type, description: "How AppsFlyer matched the touch, e.g. id_matching, probabilistic or srn."}
   - {name: attribution_lookback, source_field: Attribution Lookback, description: "The lookback window of the attribution, e.g. 7d."}
+  - {name: reengagement_window, source_field: Reengagement Window, description: "The re-engagement window AppsFlyer reports for the conversion, as reported (e.g. 30d); NULL for Adjust."}
   - {name: meta_amm_fields, description: "JSON of campaign, campaign_id, adset, adset_id, ad and ad_id of a Meta-attributed row (media source Facebook Ads); Meta's AMM terms restrict them, hidden from agents until M-12.", mcp_exposure: hide}
   - {name: is_retargeting, source_field: Is Retargeting, description: "True for a retargeting (re-engagement) conversion."}
   - {name: is_primary_attribution, source_field: Is Primary Attribution, description: "AppsFlyer's primary attribution flag: false when a re-engagement window of another touch is open."}

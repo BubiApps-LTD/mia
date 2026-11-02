@@ -1074,6 +1074,7 @@ Installs as the MMP's raw data reports them, one row per install with the attrib
 | `keywords` |  | The search keywords the media source reported (untrusted text). | source field Keywords |
 | `match_type` |  | How AppsFlyer matched the touch, e.g. id_matching, probabilistic or srn. | source field Match Type |
 | `attribution_lookback` |  | The lookback window of the attribution, e.g. 7d. | source field Attribution Lookback |
+| `reengagement_window` |  | The re-engagement window AppsFlyer reports for the conversion, as reported (e.g. 30d); NULL for Adjust. | source field Reengagement Window |
 | `meta_amm_fields` |  | JSON of campaign, campaign_id, adset, adset_id, ad and ad_id of a Meta-attributed row (media source Facebook Ads); Meta's AMM terms restrict them, hidden from agents until M-12. | MCP exposure: hide |
 | `is_retargeting` |  | True for a retargeting (re-engagement) conversion. | source field Is Retargeting |
 | `is_primary_attribution` |  | AppsFlyer's primary attribution flag: false when a re-engagement window of another touch is open. | source field Is Primary Attribution |

@@ -1,6 +1,6 @@
 # C-09 Meta Ads
 
-> Last updated: 2026-10-31 — P9.07 · Source: blueprint §10.11 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-11-02 — P7.04 · Source: blueprint §10.11 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 - **Version:** Graph/Marketing API v26.0 (2026-07-29). Versions live ~12-13 months. Version pin T-08; migration is a maintenance task outside the P phases (R-01).
 - **Credential:**
@@ -29,7 +29,7 @@
   - Write: `actions_capabilities` reports, for each campaign type, which actions are possible through the API, based on the SP-02 results. If the API rejects an action, it falls back to `manual_required` ([§12.1](../writes/approval-engine.md)).
   - In the Advantage+ structure, country targeting and set-level bidding may not always be possible; MIA reads the entire targeting object and writes it with only the country field changed, and rejects the action if it is not supported.
 - **Insights quota and historical data:** The Limited tier also has an hourly Insights quota (600 + 400 × active ads) and an app-level Insights limit (error 4, subcodes 1504022/1504039). Backfill is split into day and campaign chunks; on a "request less data" error, the chunk is made smaller. Metric sets are separated by retention period (totals 37 months; unique counts and hourly breakdowns 13 months; frequency 6 months). First the last 30 days, then backward.
-- **Meta Install Referrer:** MIA does not resolve this in the app (no SDK). If the app resolves it and writes the values as a RevenueCat attribute or a Firebase user property, those values are carried into `link.attribution_claims` as `meta_install_referrer`.
+- **Meta Install Referrer:** MIA does not resolve this in the app (no SDK). It is not available as a claim source: Meta Install Referrer has no standard RevenueCat attribute or Firebase user property name, and ADR-0009 forbids setup recipes, so `link.attribution_claims` has no `meta_install_referrer` claim (owner decision KR3, P7.04).
 
 ## Implementation (P4.10, insights)
 

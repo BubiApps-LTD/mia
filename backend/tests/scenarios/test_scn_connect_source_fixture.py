@@ -319,13 +319,14 @@ async def test_scn_connect_source_fixture_revenuecat(data_dir: Path) -> None:
             ("$mediaSource", False, False),
             ("$displayName", True, True),
         ]
-        # the RevenueCat claims as reported, platform ids only where the source reports them (V-07)
+        # the RevenueCat claims as reported, platform ids only where the source reports them (V-07); the
+        # customer whose attributes carry Apple Ads ids holds the AdServices claim (P7.04)
         assert conn.execute(
             "SELECT claim_source, user_key, platform, campaign_id, adset_id, keyword_id, ad_id, "
             "media_source, "
             "campaign, claim_type, claimed_at, project_id FROM link.attribution_claims ORDER BY user_key"
         ).fetchall() == [
-            ("revenuecat_attr", "rc-user-001", "apple_ads", "542370539", "542317095", "87675432", "542317136",
+            ("asa_adservices", "rc-user-001", "apple_ads", "542370539", "542317095", "87675432", "542317136",
              "Apple Search Ads", "Brand US", "click", datetime(2026, 1, 2, 9, tzinfo=UTC), "prj-weather"),
             ("revenuecat_attr", "rc-user-002", None, None, None, None, None, "Facebook Ads", "tr_install_q4",
              None, datetime(2025, 11, 14, 9, tzinfo=UTC), "prj-weather"),

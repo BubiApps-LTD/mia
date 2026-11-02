@@ -95,6 +95,7 @@ appsflyer_rows AS (
         r.keywords AS keywords,
         r.match_type AS match_type,
         r.attribution_lookback AS attribution_lookback,
+        r.reengagement_window AS reengagement_window,
         CASE lower(r.is_retargeting) WHEN 'true' THEN TRUE WHEN 'false' THEN FALSE END AS is_retargeting,
         CASE lower(r.is_primary_attribution) WHEN 'true' THEN TRUE WHEN 'false' THEN FALSE END
             AS is_primary_attribution,
@@ -201,6 +202,7 @@ SELECT
     keywords,
     match_type,
     attribution_lookback,
+    reengagement_window,
     is_retargeting,
     is_primary_attribution,
     cost_model,

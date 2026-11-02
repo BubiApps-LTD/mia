@@ -18,7 +18,7 @@ NOT_STARTED · IN_PROGRESS (at least one task done) · BLOCKED (only manual task
 | P4 | BLOCKED | Connector wave 1 | P4.01 (⏸M04; P4.14, P4.15 ⏸M04) |
 | P5 | BLOCKED | Connector wave 2 | P5.07 (⏸M04; P5 phase review r0 result pending) |
 | P6 | IN_PROGRESS | Connector wave 3 | P6.11 (P6.09 ⏸M05, P6.10 ⏸M17) |
-| P7 | IN_PROGRESS | Link layer and automatic assignment | P7.04 (decision KR3; P7.05 decision KR4; P7.06–P7.08 wait on P7.04/P7.05; P7 phase review r0 result pending) |
+| P7 | IN_PROGRESS | Link layer and automatic assignment | P7.05 (decision KR4; P7.06 waits on P7.05; P7.07–P7.08 open; P7 phase review r0 result pending) |
 | P8 | IN_PROGRESS | GitHub integration | P8.05 (review follow-ups P8.05–P8.08) |
 | P9 | IN_PROGRESS | Approved write engine | P9.13 (review follow-ups P9.13–P9.15; P9.12 ⏸M04) |
 | P10 | BLOCKED | Remote access, OAuth, backup | P10.07 (⏸M10; P10 phase review r0 result pending) |
@@ -241,7 +241,7 @@ infra/scripts/gate verify:smoke
 - [x] **P7.01 — link.campaign_app.** Automatic assignment (Google `app_id`, Meta promoted object/store URL, Apple `promotedObjectId` for `APPSTORE_APP` only, TikTok `app_id`), manual override, unsupported types stored as such; panel Unassigned flow. Kritik yol.
 - [x] **P7.02 — link.store_app.** Discovery candidates plus manual confirmation in the panel. Kritik yol.
 - [x] **P7.03 — Identity links (V-07).** `link.user_alias` and `link.user_identity` from source-reported keys only; test that no probabilistic matching exists. Kritik yol.
-- [ ] ⛓P7.03 **P7.04 — Attribution claims.** `link.acquisition_episodes` and `link.attribution_claims` (many claims per user, claim sources of [link layer](docs/data/link-layer.md)); no arbitration. Kritik yol.
+- [x] ⛓P7.03 **P7.04 — Attribution claims.** `link.acquisition_episodes` and `link.attribution_claims` (many claims per user, claim sources of [link layer](docs/data/link-layer.md)); no arbitration. Kritik yol.
 - [ ] **P7.05 — Entity and configuration history.** `hist.*_versions`, `hist.ad_entity_changes` (change events ∪ snapshot diffs, intervals), `hist.product_prices`, `hist.offerings`, `hist.paywall_config`, `hist.app_builds`. Kritik yol.
 - [ ] ⛓P7.05 **P7.06 — as_of queries.** `sql_query(as_of=…)` per the SP-07 ADR; `scn_as_of_query` (J-11). Kritik yol.
 - [ ] ⛓P7.04 **P7.07 — Join recipes.** Catalog join recipes (keys only, no formulas) for revenue ↔ claims ↔ campaigns and the other core questions.
