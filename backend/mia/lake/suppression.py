@@ -16,14 +16,19 @@ keeps the union of the current list and the backup's list (P10.05).
 
 A row matches an id when one of its **personal id values** equals the id exactly: no case folding, no
 partial or similar ids (V-07). Any other value that happens to be equal (a campaign id, a country, a
-custom attribute) is another record's data and never matches (P7 review rx: over-matching is data loss,
-U-04). A value is a personal id value when its field names a personal id (``personal_id_field``), or the
-field of a parent does, at any depth:
+custom attribute, a timestamp) is another record's data and never matches (P7 review rx: over-matching is
+data loss, U-04). A value is a personal id value when its own field names a personal id
+(``personal_id_field``), or it is the id held by such a field, at any depth:
 
 - columns, struct fields, list elements and map entries (an element has the name of its list);
 - a name/value pair (a struct, a map entry, a JSON object, or a row with ``name`` and ``value`` columns such
   as a RevenueCat customer attribute): ``value`` is named by the pair's ``key`` or ``name``
   (``$idfv``, ``user_id``);
+- the id held by a personal id field is the scalar itself, every element of its list, or, for an object
+  (a struct, a JSON object), only its id value child (``ID_VALUE_FIELDS``: ``value``, ``id``, GA4's
+  ``string_value``/``int_value``), again at any depth. The object's other children are its metadata
+  (``updated_at_ms``, flags, sources) and are not ids unless their own name is one (P7 review rx2: a
+  subscriber attribute's ``updated_at_ms`` equal to another person's numeric user key is not an id);
 - a raw JSON payload in a string value (``extra_columns``, ``fields_json``, a subscriber attribute object):
   it is parsed and its keys name its values the same way; an id reported as a JSON number counts as text.
 
@@ -75,7 +80,10 @@ PERSONAL_ID_SUFFIXES: Final = (
     ("app", "instance", "id"),
 )
 """A field name ending in these words names a personal id too (``customer_user_id``, ``kochava_device_id``,
-``Subscriber ID``); ``ad_id``, ``instance_id`` or ``developer_id`` do not."""
+``Subscriber ID``, the plural ``user_ids``); ``ad_id``, ``instance_id`` or ``developer_id`` do not."""
+ID_VALUE_FIELDS: Final = frozenset({"value", "id", "string_value", "int_value"})
+"""The children (``field_name`` form) of an object under a personal id field that hold its id; the other
+children are the id's metadata."""
 _CAMEL: Final = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
 _SEPARATORS: Final = re.compile(r"[^a-z0-9]+")
 _JSON_START: Final = r"^\s*[\[{]"
@@ -134,7 +142,15 @@ def personal_id_field(name: str) -> bool:
     if norm in PERSONAL_ID_FIELDS:
         return True
     words = tuple(norm.split("_"))
+    if words[-1] == "ids":  # a list of ids: ``user_ids``, ``device_ids``
+        words = (*words[:-1], "id")
     return any(words[-len(suffix) :] == suffix for suffix in PERSONAL_ID_SUFFIXES)
+
+
+@lru_cache(maxsize=4096)
+def id_value_field(name: str) -> bool:
+    """Whether the child ``name`` of an object under a personal id field holds the id (ID_VALUE_FIELDS)."""
+    return field_name(name) in ID_VALUE_FIELDS
 
 
 def _either(a: Any, b: Any) -> Any:
@@ -169,9 +185,11 @@ def _pair_mask(children: list[tuple[str, Any]]) -> Any:
 
 
 def _fields(children: list[tuple[str, Any]], rows: list[int], personal: Any) -> Iterator[_Leaf]:
+    """The leaves of an object's (a struct's, a row's) children: under a personal mark only its id value
+    children inherit the mark, the others are its metadata."""
     pair = _pair_mask(children)
     for name, arr in children:
-        mark = _either(personal, personal_id_field(name))
+        mark = _either(personal if id_value_field(name) else False, personal_id_field(name))
         if name == "value":
             mark = _either(mark, pair)
         yield from _leaves(arr, rows, mark)
@@ -245,7 +263,8 @@ def _json_ids(value: Any, personal: bool, out: set[str], depth: int = 0) -> None
         label = value.get("key", value.get("name"))
         pair = "value" in value and isinstance(label, str) and personal_id_field(label)
         for key, item in value.items():
-            mark = personal or personal_id_field(str(key)) or (pair and key == "value")
+            name = str(key)
+            mark = (personal and id_value_field(name)) or personal_id_field(name) or (pair and key == "value")
             _json_ids(item, mark, out, depth + 1)
 
 
@@ -339,6 +358,7 @@ def row_values(table: pa.Table, rows: Collection[int]) -> set[str]:
 
 __all__ = [
     "ERASURE_DIR",
+    "ID_VALUE_FIELDS",
     "PERSONAL_ID_FIELDS",
     "PERSONAL_ID_SUFFIXES",
     "SUPPRESSION_FILE",
@@ -347,6 +367,7 @@ __all__ = [
     "field_name",
     "hashed_values",
     "id_hash",
+    "id_value_field",
     "load_suppression",
     "matching_rows",
     "personal_id_field",

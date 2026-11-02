@@ -365,3 +365,112 @@ def test_a_purge_refuses_while_the_service_runs(folder: Path) -> None:
     restore_backup(folder, archive)  # the service is stopped: the restore runs and erases her again
     files = [pq.read_table(p).to_pylist() for p in (folder / "lake").rglob("*.parquet")]
     assert "alice" not in json.dumps(files, default=str)
+
+
+# --- P7 review rx2: inside a personal id object only the id value is an id, never its metadata ------------
+
+
+def _transaction(**values: Any) -> dict[str, Any]:
+    base = {"source_date": date(2026, 1, 5), "source_tz": "UTC", "store_transaction_id": "GPA.0001",
+            "export_file": "transactions_2026-01-05.csv.gz"}  # fmt: skip
+    return {**base, **values}
+
+
+def test_a_timestamp_beside_an_id_in_a_subscriber_attribute_is_not_an_id() -> None:
+    """P7-RX-NEW-1: Bob's RevenueCat transaction carries its ``$idfv`` attribute's ``updated_at_ms``; erasing
+    the user key ``1762000000000`` (another person) neither matches nor suppresses the transaction."""
+    from mia.connectors.revenuecat.export import TRANSACTIONS_SCHEMA
+    from mia.lake.suppression import drop_suppressed, hashed_values
+
+    bob = _transaction(
+        rc_original_app_user_id="user-bob",
+        rc_last_seen_app_user_id_alias="user-bob",
+        reserved_subscriber_attributes='{"$idfv":{"value":"bob-device","updated_at_ms":1762000000000}}',
+    )
+    batch = pa.RecordBatch.from_pylist([bob], schema=TRANSACTIONS_SCHEMA)
+    assert matching_rows(batch, {"1762000000000"}) == set()
+    assert hashed_values(batch, {id_hash("1762000000000")}) == set()
+    assert drop_suppressed(batch, {id_hash("1762000000000")}).num_rows == 1
+    # the attribute's value is Bob's IDFV: still an id
+    assert matching_rows(batch, {"bob-device"}) == {0}
+    assert drop_suppressed(batch, {id_hash("bob-device")}).num_rows == 0
+
+
+def test_inside_a_personal_id_object_only_the_id_value_matches() -> None:
+    """The class of P7-RX-NEW-1: under a personal id key the id is the scalar itself, a list element, or
+    the ``value`` (``id``, a typed ``string_value``/``int_value``) of an object; sibling metadata
+    (timestamps, flags, sources, nested objects) is never an id, as text or as a JSON number."""
+    batch = _attr_rows(
+        {"extra_columns": '{"$idfv": {"value": "dev-1", "updated_at_ms": 123}}'},  # 0
+        {"extra_columns": '{"$email": {"value": "a@b.c", "updated_at_ms": "123", "set": true, "by": "123"}}'},
+        {"extra_columns": '{"user_id": 123}'},  # 2: a scalar directly under the key, as a number
+        {"extra_columns": '{"aliases": ["123", "x"]}'},  # 3: an element of an id list
+        {"extra_columns": '{"aliases": [{"value": "x", "updated_at_ms": 123}]}'},  # 4: metadata in a list
+        {"extra_columns": '{"aliases": [{"value": 123, "updated_at_ms": 5}]}'},  # 5: an id object in a list
+        {"extra_columns": '{"key": "user_id", "value": {"string_value": "123", "set_timestamp_micros": 7}}'},
+        {"extra_columns": '{"key": "user_id", "value": {"string_value": "x", "set_timestamp_micros": 123}}'},
+        {"extra_columns": '{"device_id": {"id": "123", "first_seen_ms": 9}}'},  # 8: an id object's ``id``
+        {"extra_columns": '{"device_id": {"id": "x", "first_seen_ms": 123}}'},  # 9
+        {"extra_columns": '{"$idfa": {"value": "x", "meta": {"value": "123"}}}'},  # 10: a nested sibling
+        {"extra_columns": '{"$idfv": {"value": "x", "customer_user_id": "123"}}'},  # 11: an id by its name
+        {"extra_columns": '{"$idfv": "{\\"value\\": \\"x\\", \\"updated_at_ms\\": 123}"}'},  # 12: JSON text
+    )
+    assert matching_rows(batch, {"123"}) == {2, 3, 5, 6, 8, 11}
+    assert matching_rows(batch, {"dev-1"}) == {0}
+    assert matching_rows(batch, {"a@b.c"}) == {1}
+    assert matching_rows(batch, {"5", "7", "9"}) == set()
+
+
+def test_inside_a_personal_id_struct_or_map_only_the_id_value_matches() -> None:
+    """The same rule for Arrow structs and maps: a struct column named by a personal id, a map of attribute
+    objects, a map of ids by platform."""
+    attribute = pa.struct([pa.field("value", pa.string()), pa.field("updated_at", pa.string())])
+    schema = pa.schema(
+        [
+            pa.field("device_id", pa.struct([pa.field("id", pa.string()), pa.field("source", pa.string())])),
+            pa.field("attributes", pa.map_(pa.string(), attribute)),
+            pa.field("user_ids", pa.map_(pa.string(), pa.string())),
+        ]
+    )
+    batch = pa.RecordBatch.from_pylist(
+        [
+            {"device_id": {"id": "123", "source": "x"}},  # 0
+            {"device_id": {"id": "x", "source": "123"}},  # 1: a sibling of the id
+            {"attributes": [("$idfv", {"value": "123", "updated_at": "x"})]},  # 2
+            {"attributes": [("$idfv", {"value": "x", "updated_at": "123"})]},  # 3: the attribute's metadata
+            {"attributes": [("$campaign", {"value": "123", "updated_at": "x"})]},  # 4: not an id attribute
+            {"user_ids": [("ios", "123")]},  # 5: a map named by a personal id: its values
+            {"user_ids": [("123", "x")]},  # 6: its keys are labels
+        ],
+        schema=schema,
+    )
+    assert matching_rows(batch, {"123"}) == {0, 2, 5}
+
+
+def test_ga4_export_ids_match_and_their_metadata_does_not() -> None:
+    """The BigQuery GA4 export: ``user_id``, ``user_pseudo_id``, ``device.advertising_id`` and a ``user_id``
+    event parameter's ``string_value`` are ids; other parameters, user properties and the app id are not."""
+    from mia.connectors.bigquery_bridge.events import EXPORT_COLUMNS
+
+    schema = pa.schema(EXPORT_COLUMNS)
+
+    def event(**values: Any) -> dict[str, Any]:
+        return {f.name: values.get(f.name) for f in schema}
+
+    def param(key: str, text: str) -> dict[str, Any]:
+        return {"key": key, "value": {"string_value": text}}
+
+    batch = pa.RecordBatch.from_pylist(
+        [
+            event(user_id="123"),  # 0
+            event(user_pseudo_id="123"),  # 1
+            event(device={"advertising_id": "123", "category": "mobile"}),  # 2
+            event(device={"category": "123"}),  # 3
+            event(event_params=[param("user_id", "123")]),  # 4
+            event(event_params=[param("level", "123")]),  # 5
+            event(user_properties=[{"key": "plan", "value": {"string_value": "123"}}]),  # 6
+            event(app_info={"id": "123"}),  # 7: the app's id, not a person's
+        ],
+        schema=schema,
+    )
+    assert matching_rows(batch, {"123"}) == {0, 1, 2, 4}
