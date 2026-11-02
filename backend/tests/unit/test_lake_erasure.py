@@ -160,6 +160,42 @@ def test_saved_proposal_evidence_and_rationale_are_scrubbed_as_valid_json(tmp_pa
         engine.dispose()
 
 
+def test_an_erased_numeric_id_in_saved_proposal_evidence_is_scrubbed(tmp_path: Path) -> None:
+    """P9.15: ``_cell`` keeps int and float evidence cells as JSON numbers; an erased numeric id goes too."""
+    from sqlalchemy import select, update
+
+    from mia.lake.erasure import scrub_surfaces
+    from mia.state import open_state, state_path
+    from mia.state.schema import action_proposals
+
+    store = make_store(tmp_path)
+    store.remember("evidence", "placeholder")
+    snapshot = [
+        {
+            "label": "evidence",
+            "sql": "SELECT 1",
+            "columns": ["user_id", "other", "flag", "spend", "hashed"],
+            "rows": [[48213907, 48213, True, 1.5, 77001.0], [5, 48213907.0, False, None, 9]],
+        }
+    ]
+    engine = open_state(state_path(tmp_path))
+    try:
+        with engine.begin() as conn:
+            conn.execute(update(action_proposals).values(evidence=json.dumps(snapshot)))
+        assert scrub_surfaces(tmp_path, engine, {"48213907"}, {id_hash("77001")}) >= 1
+        with engine.connect() as conn:
+            ((evidence,),) = conn.execute(select(action_proposals.c.evidence)).fetchall()
+        assert "48213907" not in evidence
+        assert "77001" not in evidence
+        assert json.loads(evidence)[0]["rows"] == [
+            [SCRUBBED, 48213, True, 1.5, SCRUBBED],
+            [5, SCRUBBED, False, None, 9],
+        ]
+        assert scrub_surfaces(tmp_path, engine, {"48213907"}, {id_hash("77001")}) == 0
+    finally:
+        engine.dispose()
+
+
 @pytest.fixture
 def folder(tmp_path: Path) -> Path:
     store = make_store(tmp_path)
