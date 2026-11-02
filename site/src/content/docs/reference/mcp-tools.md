@@ -210,6 +210,12 @@ Annotations: read-only no, destructive no, idempotent yes, open world no.
             "description": "Approving it needs re-authentication (budget increase, adding countries, starting a paused campaign).",
             "title": "Reauthentication Required",
             "type": "boolean"
+          },
+          "truncated": {
+            "default": false,
+            "description": "params, before, diff, inverse, warnings or guardrails were cut to fit the token budget; the panel shows the action in full.",
+            "title": "Truncated",
+            "type": "boolean"
           }
         },
         "required": [
@@ -670,6 +676,12 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
             "default": false,
             "description": "Approving it needs re-authentication (budget increase, adding countries, starting a paused campaign).",
             "title": "Reauthentication Required",
+            "type": "boolean"
+          },
+          "truncated": {
+            "default": false,
+            "description": "params, before, diff, inverse, warnings or guardrails were cut to fit the token budget; the panel shows the action in full.",
+            "title": "Truncated",
             "type": "boolean"
           }
         },
@@ -1391,6 +1403,12 @@ Annotations: read-only no, destructive no, idempotent no, open world yes.
             "default": false,
             "description": "Approving it needs re-authentication (budget increase, adding countries, starting a paused campaign).",
             "title": "Reauthentication Required",
+            "type": "boolean"
+          },
+          "truncated": {
+            "default": false,
+            "description": "params, before, diff, inverse, warnings or guardrails were cut to fit the token budget; the panel shows the action in full.",
+            "title": "Truncated",
             "type": "boolean"
           }
         },
