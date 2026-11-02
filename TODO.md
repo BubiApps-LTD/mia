@@ -18,7 +18,7 @@ NOT_STARTED · IN_PROGRESS (at least one task done) · BLOCKED (only manual task
 | P4 | BLOCKED | Connector wave 1 | P4.01 (⏸M04; P4.14, P4.15 ⏸M04) |
 | P5 | BLOCKED | Connector wave 2 | P5.07 (⏸M04; P5.01–P5.06, P5.08 done, phase recorded) |
 | P6 | IN_PROGRESS | Connector wave 3 | P6.12 (review follow-up; P6.01–P6.08, P6.11 done, phase recorded; P6.09 ⏸M05, P6.10 ⏸M17) |
-| P7 | IN_PROGRESS | Link layer and automatic assignment | P7.17 (P7.04–P7.08 and P7.11–P7.16 done; review follow-up P7.17 from the late P7 review open) |
+| P7 | IN_PROGRESS | Link layer and automatic assignment | — (P7.04–P7.08 and P7.11–P7.17 done; phase-end K2 and review pending) |
 | P8 | IN_PROGRESS | GitHub integration | P8.05 (review follow-ups P8.05–P8.08) |
 | P9 | IN_PROGRESS | Approved write engine | P9.13 (review follow-ups P9.13–P9.15; P9.12 ⏸M04) |
 | P10 | IN_PROGRESS | Remote access, OAuth, backup | P10.08 (late review follow-up; P10.07 ⏸M10) |
@@ -224,7 +224,7 @@ infra/scripts/gate verify:smoke
 - [x] ⛓P7.05 **P7.14 — Superwall and Adapty paywall configuration (KR4).** Find out whether Superwall has a public paywall/placement configuration API (if none, document it as not available like Meta install referrer); pull `adapty/paywall_configs` (placements, paywalls, A/B variants) and, if possible, `superwall/paywall_configs`; fixtures; `hist.paywall_config` rows. Kritik yol.
 - [x] ⛓P7.05 **P7.15 — Versions of the remaining core facts.** `hist.<fact>_versions` with `valid_from`/`valid_to`/`retracted_at` (the P7.05 replay pattern, checked against `mia.lake.replacement.resolve`) for every other `core` fact table (store, revenue, MMP, GA4, ad revenue, Apple Ads and Google asset facts) under its declared rule; the open versions equal `core`. Kritik yol.
 - [x] ⛓P7.06 **P7.16 — `parse_as_of` rejects out-of-range instants cleanly.** `parse_as_of` (`backend/mia/mcp/sandbox/compiler.py:291`) lets `OverflowError` escape from `moment.astimezone(UTC)` for `as_of="9999-12-31T23:59:59-05:00"` or `"0001-01-01T00:00:00+05:00"`; `ReadService.sql_query` catches only `SandboxRejected`, so the call ends as an unhandled tool exception instead of the clean `as_of must be an ISO 8601 ...` rejection. Catch `OverflowError` (and guard the `strftime` literal at `compiler.py:462` for years below 1000) and raise `SandboxRejected("as_of", _AS_OF_FORMAT)`; test both extreme values give the clean rejection. Kritik yol. Kaynak: KARAR faz review.
-- [ ] **P7.17 — Erasure matches integer identifier leaves.** Arrow integer leaves are never compared with erased ids in `backend/mia/lake/suppression.py`, so a GA4/BigQuery `user_id` event parameter sent as `int_value` (or any integer id column) is not erased; compare integer leaves under personal-id fields as their decimal text, without matching integer metadata siblings (P7 review rx2 rule); regression test on the GA4 export schema. Kritik yol. Source: P7 late review rx2 (preexisting).
+- [x] **P7.17 — Erasure matches integer identifier leaves.** Arrow integer leaves are never compared with erased ids in `backend/mia/lake/suppression.py`, so a GA4/BigQuery `user_id` event parameter sent as `int_value` (or any integer id column) is not erased; compare integer leaves under personal-id fields as their decimal text, without matching integer metadata siblings (P7 review rx2 rule); regression test on the GA4 export schema. Kritik yol. Source: P7 late review rx2 (preexisting).
 
 ### Kabul kriterleri
 - `scn_app_registry_mapping`, `scn_agent_troas_data_path`, `scn_as_of_query` pass.

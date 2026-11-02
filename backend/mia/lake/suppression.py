@@ -32,6 +32,10 @@ data loss, U-04). A value is a personal id value when its own field names a pers
 - a raw JSON payload in a string value (``extra_columns``, ``fields_json``, a subscriber attribute object):
   it is parsed and its keys name its values the same way; an id reported as a JSON number counts as text.
 
+An integer leaf (an Arrow integer column, struct field or list element) under a personal mark is an id as
+its decimal text (GA4's ``int_value`` of a ``user_id`` parameter, a numeric ``user_id`` column, P7.17); an
+integer leaf without one (a timestamp, a count, an id's metadata such as ``set_timestamp_micros``) never is.
+
 The provenance columns are not personal and are never matched.
 """
 
@@ -196,12 +200,16 @@ def _fields(children: list[tuple[str, Any]], rows: list[int], personal: Any) -> 
 
 
 def _leaves(arr: Any, rows: list[int], personal: Any) -> Iterator[_Leaf]:
-    """Every string leaf of ``arr``: its values, the table row and the personal mark of each value."""
+    """Every string leaf of ``arr``, and every integer leaf under a personal mark as its decimal text: its
+    values, the table row and the personal mark of each value."""
     kind = arr.type
     if pa.types.is_dictionary(kind):
         yield from _leaves(arr.dictionary_decode(), rows, personal)
     elif pa.types.is_string(kind) or pa.types.is_large_string(kind):
         yield arr, rows, personal
+    elif pa.types.is_integer(kind):  # P7.17: an id sent as a number (GA4 ``int_value``, an integer id column)
+        if personal is not False:  # an unmarked integer (a timestamp, a count, metadata) is never an id
+            yield arr.cast(pa.string()), rows, personal
     elif pa.types.is_struct(kind):
         yield from _fields([(kind.field(i).name, c) for i, c in enumerate(arr.flatten())], rows, personal)
     elif pa.types.is_map(kind):  # a map is a list of key/value pairs
@@ -224,13 +232,15 @@ def _columns(table: pa.Table | pa.RecordBatch) -> list[tuple[str, Any]]:
 
 
 def personal_leaves(table: pa.Table | pa.RecordBatch) -> Iterator[_Leaf]:
-    """Every string leaf of ``table`` but the provenance columns: (values, row index of each value, personal
-    mark: True, False or one flag per value). A row is one name/value pair too (``name``, ``value``)."""
+    """Every string leaf of ``table`` but the provenance columns, and every personal integer leaf as text:
+    (values, row index of each value, personal mark: True, False or one flag per value). A row is one
+    name/value pair too (``name``, ``value``)."""
     return _fields(_columns(table), list(range(table.num_rows)), False)
 
 
 def string_leaves(table: pa.Table | pa.RecordBatch) -> Iterator[tuple[Any, list[int]]]:
-    """Every string value of ``table`` but the provenance columns: (values, row index of each value)."""
+    """Every string value of ``table`` but the provenance columns, and every personal integer value as text:
+    (values, row index of each value)."""
     for values, rows, _ in personal_leaves(table):
         yield values, rows
 

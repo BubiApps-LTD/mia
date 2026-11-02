@@ -474,3 +474,43 @@ def test_ga4_export_ids_match_and_their_metadata_does_not() -> None:
         schema=schema,
     )
     assert matching_rows(batch, {"123"}) == {0, 1, 2, 4}
+
+
+def test_integer_ids_in_the_ga4_export_match_and_integer_metadata_does_not() -> None:
+    """P7.17: an id sent as a number (a ``user_id`` event parameter's or user property's ``int_value``, an
+    integer id column) matches as its decimal text; integer metadata beside it (``set_timestamp_micros``,
+    ``event_timestamp``, another parameter's ``int_value``) never does."""
+    from mia.connectors.bigquery_bridge.events import EXPORT_COLUMNS
+    from mia.lake.suppression import drop_suppressed, hashed_values
+
+    schema = pa.schema(EXPORT_COLUMNS)
+
+    def event(**values: Any) -> dict[str, Any]:
+        return {f.name: values.get(f.name) for f in schema}
+
+    def number(key: str, value: int, **extra: int) -> dict[str, Any]:
+        return {"key": key, "value": {"int_value": value, **extra}}
+
+    batch = pa.RecordBatch.from_pylist(
+        [
+            event(event_params=[number("user_id", 123)]),  # 0
+            event(event_params=[number("level", 123)]),  # 1: not an id parameter
+            event(user_properties=[number("customer_user_id", 123, set_timestamp_micros=7)]),  # 2
+            event(user_properties=[number("customer_user_id", 7, set_timestamp_micros=123)]),  # 3: metadata
+            event(user_properties=[number("plan", 123)]),  # 4
+            event(event_timestamp=123, event_bundle_sequence_id=123),  # 5: integer columns, not ids
+        ],
+        schema=schema,
+    )
+    assert matching_rows(batch, {"123"}) == {0, 2}
+    assert matching_rows(batch, {"7"}) == {3}
+    assert hashed_values(batch, {id_hash("123")}) == {"123"}
+    assert drop_suppressed(batch, {id_hash("123")}).num_rows == 4
+
+    # an integer id column (a numeric user id) matches the same way; its integer siblings do not
+    ids = pa.RecordBatch.from_pylist(
+        [{"user_id": 42, "level": 9}, {"user_id": 9, "level": 42}, {"user_id": None, "level": 42}],
+        schema=pa.schema([pa.field("user_id", pa.int64()), pa.field("level", pa.uint32())]),
+    )
+    assert matching_rows(ids, {"42"}) == {0}
+    assert hashed_values(ids, {id_hash("42"), id_hash("9")}) == {"42", "9"}
