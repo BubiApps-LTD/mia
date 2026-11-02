@@ -20,6 +20,7 @@ from mia.connectors.livecheck import (
     live_check,
     load_deprecations,
     maintenance_items,
+    missing_env,
     render_markdown,
 )
 from mia.connectors.registry import CONNECTORS
@@ -223,3 +224,14 @@ def test_cli_exits_one_on_a_failed_connector(tmp_path: Path, monkeypatch: pytest
 def test_cli_unknown_connector(capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["dev", "live-check", "nope", "--deprecations", "none"], connectors=[LiveFake]) == 1
     assert "unknown connector" in capsys.readouterr().err
+
+
+# --- P12 review r1 ------------------------------------------------------------------------------------------
+
+
+def test_tenjin_live_check_needs_the_app_ids() -> None:
+    # Without MIA_TENJIN_APP_IDS the pull raises AuthError: the check is not configured, not a failure.
+    from mia.connectors.tenjin.connector import ENV_APPS, ENV_TOKEN
+
+    assert set(LIVE_ENV["tenjin"]) == {ENV_TOKEN, ENV_APPS}
+    assert missing_env("tenjin", {ENV_TOKEN: TOKEN}) == (ENV_APPS,)

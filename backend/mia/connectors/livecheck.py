@@ -60,6 +60,7 @@ from mia.connectors.revenuecat.connector import SECRET_KEY_ENV as REVENUECAT_KEY
 from mia.connectors.superwall.connector import ENV_APPS as SUPERWALL_APPS
 from mia.connectors.superwall.connector import ENV_KEY as SUPERWALL_KEY
 from mia.connectors.superwall.connector import ENV_ORG as SUPERWALL_ORG
+from mia.connectors.tenjin.connector import ENV_APPS as TENJIN_APPS
 from mia.connectors.tenjin.connector import ENV_TOKEN as TENJIN_TOKEN
 from mia.connectors.tiktok_ads.connector import ENV_ADVERTISER as TIKTOK_ADVERTISER
 from mia.connectors.tiktok_ads.connector import ENV_TOKEN as TIKTOK_TOKEN
@@ -94,7 +95,7 @@ LIVE_ENV: Final[Mapping[str, tuple[str, ...]]] = {
     "tiktok_ads": (TIKTOK_TOKEN, TIKTOK_ADVERTISER),
     "appsflyer": (APPSFLYER_TOKEN, APPSFLYER_APPS),
     "adjust": (ADJUST_TOKEN, ADJUST_APPS),
-    "tenjin": (TENJIN_TOKEN,),
+    "tenjin": (TENJIN_TOKEN, TENJIN_APPS),
 }
 """Connector id → environment variables that must all be set before a live check sends anything.
 
