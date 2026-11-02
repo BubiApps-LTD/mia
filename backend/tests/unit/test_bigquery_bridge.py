@@ -301,8 +301,9 @@ async def test_core_keeps_the_newest_table_revision_when_an_older_one_completes_
     import duckdb
 
     from mia.state.projects import ProjectSnapshot
-    from mia.warehouse import load_models, rebuild_warehouse
+    from mia.warehouse import load_models
     from mia.warehouse.graph import models_dir
+    from tests._versions_oracle import rebuild_checked as rebuild_warehouse
 
     connector, api = setup()
     writer = LakeWriter(tmp_path / "lake", clock=Clock())

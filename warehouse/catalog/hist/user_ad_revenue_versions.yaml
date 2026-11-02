@@ -1,0 +1,109 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+table: hist.user_ad_revenue_versions
+description: 'Every pull version of core.user_ad_revenue: the rows of every complete pull, the replacement rule
+  not applied, with the interval in which each version was the one core showed.'
+grain: one row per ad revenue source account, UTC day, app, ad unit, placement and user as the source reports it,
+  in every complete pull that held it
+keys:
+- source
+- account_id
+- source_date
+- app_id
+- platform
+- ad_unit_id
+- placement
+- advertising_id
+- idfv
+- user_id
+- pull_id
+sources:
+- applovin_max/user_revenue_daily
+join_recipes:
+- hist.user_ad_revenue_versions.source = core.user_ad_revenue.source AND hist.user_ad_revenue_versions.account_id
+  = core.user_ad_revenue.account_id AND hist.user_ad_revenue_versions.source_date = core.user_ad_revenue.source_date
+  AND hist.user_ad_revenue_versions.app_id = core.user_ad_revenue.app_id AND hist.user_ad_revenue_versions.platform
+  = core.user_ad_revenue.platform AND hist.user_ad_revenue_versions.ad_unit_id = core.user_ad_revenue.ad_unit_id
+  AND hist.user_ad_revenue_versions.placement = core.user_ad_revenue.placement AND hist.user_ad_revenue_versions.advertising_id
+  = core.user_ad_revenue.advertising_id AND hist.user_ad_revenue_versions.idfv = core.user_ad_revenue.idfv AND hist.user_ad_revenue_versions.user_id
+  = core.user_ad_revenue.user_id
+- 'The state at instant T: hist.user_ad_revenue_versions.valid_from <= T AND hist.user_ad_revenue_versions.valid_to
+  > T'
+pitfalls:
+- Every pull of a unit is here; never add versions of one key to each other, pick one instant or one pull_id.
+- 'The user-level revenue of a day need not equal the day''s revenue in core.ad_revenue_daily: the two MAX reports
+  are estimated separately. Never add the two tables.'
+- advertising_id, idfv and user_id are what the app's SDK sent; any of them can be empty, and an iOS user without
+  tracking consent reports an all-zero IDFA. MIA links no IDs that the source did not report together (V-07).
+- 'advertising_id and idfv are device IDs: agents see them hashed (equal values give equal hashes, so joins on them
+  still work). user_id is the app''s pseudonymous user ID, shown like core.customers.user_key.'
+- 'Revenue is in USD; recent days are complete only after 08:00 UTC the next day. AppLovin keeps the report 45 days:
+  a missing day is in meta.gaps.'
+- Placement names are untrusted free text (S-08).
+- A version with NULL valid_from never was in core.
+- The rows with valid_to = infinity are exactly core.user_ad_revenue.
+restatement_window: AppLovin publishes a day at 08:00 UTC the next day and keeps it 45 days; the newest pull of
+  an account day replaces it in full. A day never pulled within the 45 days is lost for good and listed in meta.gaps.
+columns:
+- name: source
+  description: 'The ad revenue source connector: applovin_max.'
+- name: account_id
+  description: The MAX connection's account name (default max).
+- name: source_date
+  source_field: date
+  description: The UTC report day.
+- name: source_tz
+  description: 'The day''s IANA time zone: UTC.'
+- name: app_id
+  source_field: application
+  description: The app's package name (Android) or bundle ID (iOS).
+- name: platform
+  source_field: platform
+  description: 'The app platform, lower case: android, ios or fireos.'
+- name: ad_unit_id
+  source_field: Ad Unit ID
+  description: The MAX ad unit ID; the project binding key.
+- name: placement
+  source_field: Placement
+  description: The placement the app set for the ad, when any (untrusted text).
+- name: advertising_id
+  source_field: IDFA
+  pii_class: ad_id
+  description: 'The device advertising ID MAX reports: IDFA on iOS, GAID on Android.'
+- name: idfv
+  source_field: IDFV
+  pii_class: ad_id
+  description: The iOS identifier for vendor MAX reports; NULL on Android.
+- name: user_id
+  source_field: User Id
+  pii_class: pseudonymous_id
+  description: The app's own user ID set in the MAX SDK; NULL when the app sets none.
+- name: impressions
+  source_field: Impressions
+  additivity: sum_safe
+  description: Impressions of the user on the ad unit as MAX reports them.
+  unit: impressions
+- name: revenue
+  type: DECIMAL(38,9)
+  additivity: sum_safe
+  source_field: Revenue
+  description: MAX's revenue of the user on the ad unit in currency.
+  unit: currency
+- name: currency
+  description: 'The ISO 4217 currency: USD.'
+- name: project_id
+  description: The ad unit's project from its applovin_max ad_unit binding; NULL when unbound or bound to several
+    projects.
+- name: pulled_at
+  description: When MIA pulled this version (UTC).
+- name: pull_id
+  description: The pull this version came from (an unchanged re-pull is its own version with the rows of the pull
+    it repeats).
+- name: valid_from
+  description: 'When this version became the one core shows (UTC): the pulled_at at which it won its unit; NULL
+    for a version that never was in core (a stale out-of-order download or a copy core does not keep).'
+- name: valid_to
+  description: 'When core stopped showing it (UTC): the pulled_at of the next winner; infinity while it is in core;
+    NULL for a version that never was in core.'
+- name: retracted_at
+  description: 'For a row whose key is no longer in core: since when it has been absent (UTC), never before its
+    own pull; NULL while the key is in core.'

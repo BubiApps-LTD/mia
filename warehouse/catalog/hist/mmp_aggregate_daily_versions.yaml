@@ -1,0 +1,151 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+table: hist.mmp_aggregate_daily_versions
+description: 'Every pull version of core.mmp_aggregate_daily: the rows of every complete pull, the replacement rule
+  not applied, with the interval in which each version was the one core showed.'
+grain: one row per MMP aggregate report line, app, report, UTC day, agency, media source, campaign and country,
+  in every complete pull that held it
+keys:
+- mmp
+- app_id
+- report
+- source_date
+- agency
+- media_source
+- campaign
+- country
+- pull_id
+sources:
+- appsflyer/agg_geo_by_date
+- appsflyer/agg_partners_by_date
+- adjust/report_daily
+- tenjin/spend_daily
+join_recipes:
+- hist.mmp_aggregate_daily_versions.mmp = core.mmp_aggregate_daily.mmp AND hist.mmp_aggregate_daily_versions.app_id
+  = core.mmp_aggregate_daily.app_id AND hist.mmp_aggregate_daily_versions.report = core.mmp_aggregate_daily.report
+  AND hist.mmp_aggregate_daily_versions.source_date = core.mmp_aggregate_daily.source_date AND hist.mmp_aggregate_daily_versions.agency
+  = core.mmp_aggregate_daily.agency AND hist.mmp_aggregate_daily_versions.media_source = core.mmp_aggregate_daily.media_source
+  AND hist.mmp_aggregate_daily_versions.campaign = core.mmp_aggregate_daily.campaign AND hist.mmp_aggregate_daily_versions.country
+  = core.mmp_aggregate_daily.country
+- 'The state at instant T: hist.mmp_aggregate_daily_versions.valid_from <= T AND hist.mmp_aggregate_daily_versions.valid_to
+  > T'
+pitfalls:
+- Every pull of a unit is here; never add versions of one key to each other, pick one instant or one pull_id.
+- 'report geo_by_date_report and partners_by_date_report hold the same installs, the second summed over countries:
+  filter one report, never add them.'
+- The installs are AppsFlyer's attribution; an ad network's own install count for the same campaign differs and
+  overlaps (no arbitration, V-07).
+- total_cost is present only for user acquisition campaigns of partners that send cost to AppsFlyer; NULL or 0 is
+  not free traffic.
+- AppsFlyer's ratios (CTR, conversion rate, ROI, ARPU, average eCPI) and the per-event columns are in raw.appsflyer__agg_*.extra_columns
+  as AppsFlyer reported them; MIA does not compute them.
+- Campaign names are free text from the ad networks (untrusted, S-08); media_source organic rows carry the campaign
+  None.
+- 'Adjust rows (mmp adjust, report parquet_report) have no agency, no loyal_users and only Adjust''s network as
+  media_source; attribution_source (dynamic) and cohort_maturity (immature) say how Adjust was asked. Never add
+  Adjust and AppsFlyer rows of the same app: both claim the same installs.'
+- Adjust's total_cost is its ad spend (cost) and total_revenue its all_revenue (in-app plus ad revenue), both in
+  USD as Adjust converted them.
+- Tenjin rows (mmp tenjin, report spend) carry Tenjin's channel as media_source and Tenjin's tracked impressions,
+  clicks and installs; the ad network's own counts are in raw.tenjin__spend_daily (impressions, clicks, installs).
+  total_cost is spend in USD; total_revenue is NULL because Tenjin's revenue is cohort based (core.vendor_charts,
+  provider tenjin, vendor_computed). Never add Tenjin rows to another MMP's rows of the same app.
+- 'A stream the AppsFlyer package does not include has no rows: check meta.capabilities (basis plan_detection) before
+  reading an empty answer as zero.'
+- A version with NULL valid_from never was in core.
+- The rows with valid_to = infinity are exactly core.mmp_aggregate_daily.
+restatement_window: 'AppsFlyer and Adjust keep attributing installs to recent days: the last 14 days are read again
+  on every pull and the newest pull of an app day replaces it in full. AppsFlyer history reaches back 25 months;
+  Adjust publishes none, so raw.adjust__history_start records the earliest day its Report Service answered. Tenjin
+  refreshes spend every 2-3 hours: its last 7 days are read again and replaced the same way, and raw.tenjin__history_start
+  records the earliest day with tracked installs.'
+columns:
+- name: mmp
+  description: 'The MMP connector: appsflyer, adjust or tenjin.'
+- name: app_id
+  source_field: app_id
+  description: The AppsFlyer app ID (id + App Store ID on iOS, the package name on Android) the Adjust app token
+    or the Tenjin app id (UUID).
+- name: report
+  description: 'The MMP report: AppsFlyer geo_by_date_report or partners_by_date_report, Adjust parquet_report,
+    Tenjin spend.'
+- name: source_date
+  source_field: Date
+  description: The UTC report day.
+- name: source_tz
+  description: 'The day''s IANA time zone: UTC.'
+- name: agency
+  source_field: Agency/PMD (af_prt)
+  description: The agency or PMD that ran the campaign, when any.
+- name: media_source
+  source_field: Media Source (pid)
+  description: AppsFlyer's media source (pid), e.g. googleadwords_int, Facebook Ads or organic; Adjust's network,
+    e.g. Google Ads or Organic; Tenjin's channel (ad_network_name).
+- name: campaign
+  source_field: Campaign (c)
+  description: The campaign name the media source reported (untrusted text).
+- name: country
+  source_field: Country
+  description: The ISO 3166 country code; NULL in partners_by_date_report.
+- name: impressions
+  source_field: Impressions
+  additivity: overlaps_with:report
+  description: 'Impressions as the MMP counts them (Tenjin: tracked_impressions).'
+  unit: impressions
+- name: clicks
+  source_field: Clicks
+  additivity: overlaps_with:report
+  description: 'Clicks as the MMP counts them (Tenjin: tracked_clicks).'
+  unit: clicks
+- name: installs
+  source_field: Installs
+  additivity: overlaps_with:report
+  description: 'Installs the MMP attributed to the media source and campaign (Tenjin: tracked_installs).'
+  unit: installs
+- name: sessions
+  source_field: Sessions
+  additivity: overlaps_with:report
+  description: App sessions of the day's users as AppsFlyer counts them.
+  unit: sessions
+- name: loyal_users
+  source_field: Loyal Users
+  additivity: overlaps_with:report
+  description: Users AppsFlyer counts as loyal (its own definition).
+  unit: users
+- name: total_revenue
+  type: DECIMAL(38,9)
+  source_field: Total Revenue
+  additivity: overlaps_with:report
+  description: Revenue AppsFlyer attributed to the line, in currency.
+  unit: currency
+- name: total_cost
+  type: DECIMAL(38,9)
+  source_field: Total Cost
+  additivity: overlaps_with:report
+  description: 'Cost the MMP received for the line, in currency (Tenjin: spend).'
+  unit: currency
+- name: currency
+  description: 'The ISO 4217 currency: USD (AppsFlyer''s Pull API default; asked explicitly from Adjust).'
+- name: attribution_source
+  source_field: attribution_source
+  description: 'Adjust''s attribution_source parameter the row was asked with: dynamic; NULL for AppsFlyer.'
+- name: cohort_maturity
+  source_field: cohort_maturity
+  description: 'Adjust''s cohort_maturity parameter the row was asked with: immature (current values); NULL for
+    AppsFlyer.'
+- name: project_id
+  description: The app's project from its mmp_app binding under the same source; NULL when unbound or bound to several
+    projects.
+- name: pulled_at
+  description: When MIA pulled this version (UTC).
+- name: pull_id
+  description: The pull this version came from (an unchanged re-pull is its own version with the rows of the pull
+    it repeats).
+- name: valid_from
+  description: 'When this version became the one core shows (UTC): the pulled_at at which it won its unit; NULL
+    for a version that never was in core (a stale out-of-order download or a copy core does not keep).'
+- name: valid_to
+  description: 'When core stopped showing it (UTC): the pulled_at of the next winner; infinity while it is in core;
+    NULL for a version that never was in core.'
+- name: retracted_at
+  description: 'For a row whose key is no longer in core: since when it has been absent (UTC), never before its
+    own pull; NULL while the key is in core.'

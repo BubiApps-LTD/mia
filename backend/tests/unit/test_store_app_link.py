@@ -31,7 +31,7 @@ from mia.state.projects import ProjectSnapshot, ProjectStore
 from mia.warehouse.catalog import catalog_dir, load_catalog
 from mia.warehouse.generations import publish_warehouse
 from mia.warehouse.graph import load_models, models_dir
-from mia.warehouse.raw import rebuild_warehouse
+from tests._versions_oracle import rebuild_checked as rebuild_warehouse
 
 PASSWORD = "correct horse battery staple"  # noqa: S105 - a test password
 WEATHER, SKY = "prj-weather", "prj-sky"

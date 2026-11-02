@@ -1,0 +1,95 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+table: hist.asa_impression_share_versions
+description: 'Every pull version of core.asa_impression_share: the rows of every complete pull, the replacement
+  rule not applied, with the interval in which each version was the one core showed.'
+grain: one row per Apple Ads app, search term, UTC day and country, from the winning pull of its account day, in
+  every complete pull that held it
+keys:
+- account_id
+- adam_id
+- search_term
+- source_date
+- country_reported
+- pull_id
+sources:
+- apple_ads/impression_share
+- apple_ads/campaigns
+join_recipes:
+- hist.asa_impression_share_versions.account_id = core.asa_impression_share.account_id AND hist.asa_impression_share_versions.adam_id
+  = core.asa_impression_share.adam_id AND hist.asa_impression_share_versions.search_term = core.asa_impression_share.search_term
+  AND hist.asa_impression_share_versions.source_date = core.asa_impression_share.source_date AND hist.asa_impression_share_versions.country_reported
+  = core.asa_impression_share.country_reported
+- 'The state at instant T: hist.asa_impression_share_versions.valid_from <= T AND hist.asa_impression_share_versions.valid_to
+  > T'
+pitfalls:
+- Every pull of a unit is here; never add versions of one key to each other, pick one instant or one pull_id.
+- Every value is Apple's own computation (vendor_computed); share_low and share_high are a range, not two measurements,
+  and shares of different days or terms cannot be added.
+- Days are UTC days, unlike the Apple Ads reports (the ad account's time zone).
+- search_term is free text (untrusted data, S-08).
+- A version with NULL valid_from never was in core.
+- The rows with valid_to = infinity are exactly core.asa_impression_share.
+restatement_window: The last 2 days are read again on every daily pull; the newest pull of an account day replaces
+  it in full.
+columns:
+- name: account_id
+  description: The Apple Ads ad account ID.
+- name: adam_id
+  source_field: adamId
+  description: The app's Adam ID (App Store ID).
+- name: app_name
+  source_field: appName
+  description: The app name as Apple reports it.
+- name: source_date
+  source_field: date
+  description: The UTC day Apple reports.
+- name: source_tz
+  description: Always UTC.
+- name: country
+  description: ISO country of Apple's countryOrRegion; NULL when Apple reports none.
+- name: country_reported
+  source_field: countryOrRegion
+  description: The country or region as Apple reported it.
+- name: search_term
+  source_field: searchTerm
+  description: The search term (untrusted free text).
+- name: share_low
+  type: DECIMAL(38,9)
+  source_field: lowImpressionShare
+  additivity: not_additive
+  vendor_computed: true
+  description: Low end of Apple's impression share range (a fraction of 1).
+- name: share_high
+  type: DECIMAL(38,9)
+  source_field: highImpressionShare
+  additivity: not_additive
+  vendor_computed: true
+  description: High end of Apple's impression share range (a fraction of 1).
+- name: rank
+  source_field: rank
+  vendor_computed: true
+  description: Apple's rank label, e.g. ONE, TWO or GREATER_THAN_FIVE.
+- name: search_popularity
+  source_field: searchPopularity
+  additivity: not_additive
+  vendor_computed: true
+  description: Apple's search popularity of the term, 1 (low) to 5 (high).
+- name: vendor_computed
+  description: 'Always true: every value is Apple''s own computation (D-10).'
+- name: project_id
+  description: The app's project (app registry or the bound Apple Ads campaigns promoting it); NULL when none or
+    more than one.
+- name: pulled_at
+  description: When MIA pulled this version (UTC).
+- name: pull_id
+  description: The pull this version came from (an unchanged re-pull is its own version with the rows of the pull
+    it repeats).
+- name: valid_from
+  description: 'When this version became the one core shows (UTC): the pulled_at at which it won its unit; NULL
+    for a version that never was in core (a stale out-of-order download or a copy core does not keep).'
+- name: valid_to
+  description: 'When core stopped showing it (UTC): the pulled_at of the next winner; infinity while it is in core;
+    NULL for a version that never was in core.'
+- name: retracted_at
+  description: 'For a row whose key is no longer in core: since when it has been absent (UTC), never before its
+    own pull; NULL while the key is in core.'

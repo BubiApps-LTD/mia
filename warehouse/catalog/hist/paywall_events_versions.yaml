@@ -1,0 +1,85 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+table: hist.paywall_events_versions
+description: 'Every pull version of core.paywall_events: the rows of every complete pull, the replacement rule not
+  applied, with the interval in which each version was the one core showed.'
+grain: one row per paywall event of a revenue provider, in every complete pull that held it
+keys:
+- provider
+- account_id
+- event_id
+- pull_id
+sources:
+- adapty/paywall_visits
+- superwall/events
+join_recipes:
+- hist.paywall_events_versions.provider = core.paywall_events.provider AND hist.paywall_events_versions.account_id
+  = core.paywall_events.account_id AND hist.paywall_events_versions.event_id = core.paywall_events.event_id
+- 'The state at instant T: hist.paywall_events_versions.valid_from <= T AND hist.paywall_events_versions.valid_to
+  > T'
+pitfalls:
+- Every pull of a unit is here; never add versions of one key to each other, pick one instant or one pull_id.
+- A row is one paywall shown, not one user; the same user sees a paywall many times.
+- Purchases are not in this table; join core.revenue_events of the same provider and user_key.
+- The paywall revision and A/B test revision change when the paywall is edited; compare revisions, not only names.
+- 'Superwall rows carry the placement only: paywall, experiment, store and country stay in raw.superwall__events
+  (props, extra_columns) because the Superwall guide does not document those fields.'
+- Adapty and Superwall rows of the same app describe the same screens through two SDKs; provider tells them apart.
+- A version with NULL valid_from never was in core.
+- The rows with valid_to = infinity are exactly core.paywall_events.
+columns:
+- name: provider
+  description: 'Connector id of the provider: adapty or superwall.'
+- name: account_id
+  description: The Adapty app id or the Superwall application id.
+- name: event_id
+  description: 'h:<hash>: Adapty of profile, showing time, placement and paywall revision; Superwall of application,
+    user, event name, time and properties.'
+- name: event_type
+  description: paywall_view (Adapty visit, Superwall paywall_open), paywall_close or paywall_decline (Superwall).
+- name: occurred_at
+  source_field: paywall_showed_at
+  description: When the paywall was shown (UTC).
+- name: source_date
+  description: The UTC day of occurred_at.
+- name: user_key
+  pii_class: pseudonymous_id
+  source_field: profile_id
+  description: Adapty's profile id or Superwall's appUserId.
+- name: store
+  description: The store of the app, e.g. app_store or play_store; NULL for Superwall.
+- name: placement_id
+  source_field: developer_id
+  description: 'The placement id the developer gave the paywall''s place in the app (Superwall: the $presented_by_event_name
+    property).'
+- name: paywall_name
+  description: The paywall's name in Adapty; NULL for Superwall.
+- name: paywall_revision
+  description: The paywall's revision in Adapty; NULL for Superwall.
+- name: experiment_name
+  source_field: ab_test_name
+  description: The A/B test the paywall belonged to, when any.
+- name: experiment_revision
+  source_field: ab_test_revision
+  description: The A/B test revision, when any.
+- name: country
+  source_field: profile_country
+  description: ISO 3166 alpha-2 country of the profile as reported.
+- name: installed_at
+  source_field: install_date
+  description: When Adapty first saw the app installed for the profile (UTC).
+- name: project_id
+  description: The project from the adapty_app or superwall_app binding.
+- name: pulled_at
+  description: When MIA pulled this version (UTC).
+- name: pull_id
+  description: The pull this version came from (an unchanged re-pull is its own version with the rows of the pull
+    it repeats).
+- name: valid_from
+  description: 'When this version became the one core shows (UTC): the pulled_at at which it won its unit; NULL
+    for a version that never was in core (a stale out-of-order download or a copy core does not keep).'
+- name: valid_to
+  description: 'When core stopped showing it (UTC): the pulled_at of the next winner; infinity while it is in core;
+    NULL for a version that never was in core.'
+- name: retracted_at
+  description: 'For a row whose key is no longer in core: since when it has been absent (UTC), never before its
+    own pull; NULL while the key is in core.'

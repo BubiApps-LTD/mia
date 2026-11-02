@@ -1,0 +1,160 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+table: hist.store_sales_versions
+description: 'Every pull version of core.store_sales: the rows of every complete pull, the replacement rule not
+  applied, with the interval in which each version was the one core showed.'
+grain: one row per line of a store sales report file, in every complete pull that held it
+keys:
+- source
+- account_id
+- report_type
+- source_date
+- line_number
+- pull_id
+sources:
+- app_store_connect/sales_summary_daily
+- app_store_connect/apps
+join_recipes:
+- hist.store_sales_versions.source = core.store_sales.source AND hist.store_sales_versions.account_id = core.store_sales.account_id
+  AND hist.store_sales_versions.report_type = core.store_sales.report_type AND hist.store_sales_versions.source_date
+  = core.store_sales.source_date AND hist.store_sales_versions.line_number = core.store_sales.line_number
+- 'The state at instant T: hist.store_sales_versions.valid_from <= T AND hist.store_sales_versions.valid_to > T'
+pitfalls:
+- Every pull of a unit is here; never add versions of one key to each other, pick one instant or one pull_id.
+- developer_proceeds_per_unit and customer_price_per_unit are per unit; a line's amount is the unit count times
+  the per-unit figure, in the line's own currency. MIA does not multiply or convert them.
+- Refunds are lines with negative units; they are not separate rows elsewhere.
+- Free downloads, updates (product types 7, 7F, 7T) and redownloads (3, 3F) are lines with zero amounts; filter
+  by product_type_identifier before counting units.
+- Days are Pacific Time days; a day without sales has no rows.
+- In-app purchase lines carry the app's SKU in parent_identifier; store_app_ref is NULL when that SKU is not in
+  the newest app list.
+- These are Apple's sales report figures, not RevenueCat's; do not add them to core.transactions or core.revenue_events.
+- A version with NULL valid_from never was in core.
+- The rows with valid_to = infinity are exactly core.store_sales.
+restatement_window: Files are immutable; the last 3 days are re-read only to catch a file Apple published late.
+columns:
+- name: source
+  description: 'Connector id of the store: app_store_connect.'
+- name: account_id
+  description: The vendor number the report belongs to.
+- name: report_type
+  description: 'The store report type: SALES.'
+- name: report_version
+  description: The report version requested, e.g. 1_1.
+- name: source_date
+  description: The report day (Pacific Time for App Store Connect).
+- name: source_tz
+  description: 'Time zone of source_date: America/Los_Angeles.'
+- name: line_number
+  description: Line number in the report file (the header is line 1).
+- name: provider
+  source_field: Provider
+  description: The provider as reported, usually APPLE.
+- name: provider_country
+  source_field: Provider Country
+  description: The provider country as reported.
+- name: sku
+  source_field: SKU
+  description: The developer's SKU of the app or in-app purchase.
+- name: developer
+  source_field: Developer
+  description: The seller name as reported.
+- name: title
+  source_field: Title
+  description: The app or in-app purchase name as reported.
+- name: app_version
+  source_field: Version
+  description: The app version of the line, when reported.
+- name: product_type_identifier
+  source_field: Product Type Identifier
+  description: Apple's product type code (1F app download, 3F redownload, 7F update, IAY auto-renewable subscription...).
+- name: units
+  additivity: sum_safe
+  source_field: Units
+  description: Units as reported; negative for refunds.
+- name: developer_proceeds_per_unit
+  type: DECIMAL(38,9)
+  unit: proceeds_currency
+  additivity: not_additive
+  source_field: Developer Proceeds
+  description: Proceeds per unit as reported, in proceeds_currency.
+- name: proceeds_currency
+  source_field: Currency of Proceeds
+  description: ISO 4217 currency of developer_proceeds_per_unit.
+- name: customer_price_per_unit
+  type: DECIMAL(38,9)
+  unit: customer_currency
+  additivity: not_additive
+  source_field: Customer Price
+  description: Customer price per unit as reported, in customer_currency.
+- name: customer_currency
+  source_field: Customer Currency
+  description: ISO 4217 currency of customer_price_per_unit.
+- name: country
+  source_field: Country Code
+  description: ISO 3166 alpha-2 country of the sale.
+- name: begin_date
+  source_field: Begin Date
+  description: First day the line covers.
+- name: end_date
+  source_field: End Date
+  description: Last day the line covers.
+- name: apple_identifier
+  source_field: Apple Identifier
+  description: Apple ID of the app or in-app purchase.
+- name: parent_identifier
+  source_field: Parent Identifier
+  description: For an in-app purchase, the SKU of its app; NULL for app lines.
+- name: store_app_ref
+  description: 'Apple ID of the line''s app: apple_identifier for app lines, the app list''s Apple ID for the parent
+    SKU otherwise.'
+- name: promo_code
+  source_field: Promo Code
+  description: Promo code or offer code as reported.
+- name: subscription
+  source_field: Subscription
+  description: New or Renewal for auto-renewable subscriptions.
+- name: period
+  source_field: Period
+  description: Subscription duration as reported, e.g. 1 Month.
+- name: category
+  source_field: Category
+  description: App Store category as reported.
+- name: cmb
+  source_field: CMB
+  description: Apple's CMB flag as reported.
+- name: device
+  source_field: Device
+  description: Device type as reported.
+- name: supported_platforms
+  source_field: Supported Platforms
+  description: Platforms as reported.
+- name: proceeds_reason
+  source_field: Proceeds Reason
+  description: Why the proceeds rate differs, e.g. Rate After One Year.
+- name: preserved_pricing
+  source_field: Preserved Pricing
+  description: Whether a preserved subscription price applied.
+- name: client
+  source_field: Client
+  description: The purchase client as reported.
+- name: order_type
+  source_field: Order Type
+  description: Pre-order or other order type as reported.
+- name: project_id
+  description: The app's project from its store_app binding; NULL when unbound, bound to several projects or the
+    app is unknown.
+- name: pulled_at
+  description: When MIA pulled this version (UTC).
+- name: pull_id
+  description: The pull this version came from (an unchanged re-pull is its own version with the rows of the pull
+    it repeats).
+- name: valid_from
+  description: 'When this version became the one core shows (UTC): the pulled_at at which it won its unit; NULL
+    for a version that never was in core (a stale out-of-order download or a copy core does not keep).'
+- name: valid_to
+  description: 'When core stopped showing it (UTC): the pulled_at of the next winner; infinity while it is in core;
+    NULL for a version that never was in core.'
+- name: retracted_at
+  description: 'For a row whose key is no longer in core: since when it has been absent (UTC), never before its
+    own pull; NULL while the key is in core.'

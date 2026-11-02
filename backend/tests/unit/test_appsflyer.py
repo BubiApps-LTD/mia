@@ -67,7 +67,8 @@ from mia.lake.writer import LakeWriter
 from mia.state.projects import SELECTOR_TYPES, Binding, Connection, Project, ProjectSnapshot
 from mia.warehouse.catalog import catalog_dir, load_catalog
 from mia.warehouse.graph import load_models, models_dir
-from mia.warehouse.raw import declared_raw_schemas, rebuild_warehouse
+from mia.warehouse.raw import declared_raw_schemas
+from tests._versions_oracle import rebuild_checked as rebuild_warehouse
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
 AF_FIXTURE = FIXTURES / "connectors" / "appsflyer" / "2026-01-05_2026-01-07.json"

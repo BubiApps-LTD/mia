@@ -64,7 +64,7 @@ from mia.state.projects import (
 )
 from mia.warehouse.catalog import catalog_dir, load_catalog
 from mia.warehouse.graph import load_models, models_dir
-from mia.warehouse.raw import rebuild_warehouse
+from tests._versions_oracle import rebuild_checked as rebuild_warehouse
 
 WINDOW = (date(2026, 1, 5), date(2026, 1, 7))
 NOW = datetime(2026, 1, 8, 6, tzinfo=UTC)

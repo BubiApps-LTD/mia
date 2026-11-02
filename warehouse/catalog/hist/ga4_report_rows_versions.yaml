@@ -1,0 +1,135 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+table: hist.ga4_report_rows_versions
+description: 'Every pull version of core.ga4_report_rows: the rows of every complete pull, the replacement rule
+  not applied, with the interval in which each version was the one core showed.'
+grain: one row per GA4 property, report definition, day, cohort day offset, dimension combination and metric, in
+  every complete pull that held it
+keys:
+- property_id
+- report_def_id
+- range_start
+- range_end
+- source_date
+- cohort_nth_day
+- dimensions
+- metric
+- pull_id
+sources:
+- ga4/events_daily
+- ga4/geo_daily
+- ga4/acquisition_daily
+- ga4/google_ads_daily
+- ga4/cohort_daily
+- ga4/agent_reports
+join_recipes:
+- hist.ga4_report_rows_versions.property_id = core.ga4_report_rows.property_id AND hist.ga4_report_rows_versions.report_def_id
+  = core.ga4_report_rows.report_def_id AND hist.ga4_report_rows_versions.range_start = core.ga4_report_rows.range_start
+  AND hist.ga4_report_rows_versions.range_end = core.ga4_report_rows.range_end AND hist.ga4_report_rows_versions.source_date
+  = core.ga4_report_rows.source_date AND hist.ga4_report_rows_versions.cohort_nth_day = core.ga4_report_rows.cohort_nth_day
+  AND hist.ga4_report_rows_versions.dimensions = core.ga4_report_rows.dimensions AND hist.ga4_report_rows_versions.metric
+  = core.ga4_report_rows.metric
+- 'The state at instant T: hist.ga4_report_rows_versions.valid_from <= T AND hist.ga4_report_rows_versions.valid_to
+  > T'
+pitfalls:
+- Every pull of a unit is here; never add versions of one key to each other, pick one instant or one pull_id.
+- Filter by report_def_id first; the same metric (activeUsers, newUsers) appears in several reports with different
+  dimensions and must never be added across reports.
+- User counts (activeUsers, newUsers, cohortActiveUsers) are GA4's de-duplicated counts; they are not additive across
+  days, dimension values or reports.
+- A row with thresholded = true may miss users GA4 withheld for privacy; sampled = true means GA4 read only samples_read_count
+  of sampling_space_size events; other_row_loss = true means GA4 folded rows into an (other) row (other_row = true).
+- Days are the GA4 property's time zone (source_tz), not UTC.
+- totalRevenue and totalAdRevenue are in the property's currency (currency); MIA converts nothing.
+- 'cohort_daily rows: source_date is the cohort''s first-session day and cohort_nth_day the day offset (0 = that
+  day); other reports have cohort_nth_day NULL.'
+- Dimension values such as campaign names and event names are untrusted free text (S-08).
+- 'Agent reports (report_def_id agent_*): each answer covers range_start..range_end; filter by report_def_id and
+  the range. A row without a date dimension (every funnel row) is the whole range''s aggregate and carries the range''s
+  last day as source_date. The same definition over different ranges gives different answers that must not be added.
+  agent_* definitions are not in meta.ga4_report_defs; source_query_ga4 lists the saved ones.'
+- Funnel rows (agent funnels) carry GA4's funnelStepName (and the breakdown) in dimensions and its funnel metrics
+  (activeUsers, funnelStepCompletionRate, funnelStepAbandonments, funnelStepAbandonmentRate), from the v1alpha runFunnelReport.
+- A version with NULL valid_from never was in core.
+- The rows with valid_to = infinity are exactly core.ga4_report_rows.
+restatement_window: 'The last 14 days (cohort_daily: 44 days, 30 cohort days plus 14) are read again on every pull;
+  the newest pull of a property day replaces it in full. GA4 processes data for 24-48 hours, some arrives up to
+  7 days late and key event attribution changes for up to 12 days. Agent reports are read when an agent runs them
+  and, when saved on the schedule, once a day; the newest pull of a definition and range replaces it.'
+columns:
+- name: property_id
+  description: The GA4 property id (digits); the connection's account of the pull.
+- name: report_def_id
+  description: 'The report definition: events_daily, geo_daily, acquisition_daily, google_ads_daily or cohort_daily
+    (meta.ga4_report_defs), or agent_<digest> for a source_query_ga4 definition.'
+- name: range_start
+  description: First day of the answered date range of an agent report (agent_*); NULL for the default reports.
+  source_field: dateRanges.startDate
+- name: range_end
+  description: Last day of the answered date range of an agent report (agent_*); NULL for the default reports.
+  source_field: dateRanges.endDate
+- name: source_date
+  source_field: date
+  description: The GA4 day of the row in the property's time zone; for cohort_daily the cohort's first-session day;
+    for an agent row without a date dimension the range's last day.
+- name: source_tz
+  source_field: metadata.timeZone
+  description: The property's IANA time zone GA4 reported with the answer.
+- name: cohort_nth_day
+  source_field: cohortNthDay
+  description: Day offset from the cohort's first-session day (0..30); NULL outside cohort_daily.
+  unit: days
+- name: dimensions
+  source_field: dimensionValues
+  description: The row's other dimension values as a JSON object keyed by GA4 dimension name, e.g. {"countryId":"TR","platform":"Android"}.
+- name: metric
+  source_field: metricHeaders.name
+  description: GA4's metric name, e.g. activeUsers, newUsers, eventCount, totalRevenue or cohortActiveUsers.
+- name: metric_type
+  source_field: metricHeaders.type
+  description: GA4's metric type, e.g. TYPE_INTEGER or TYPE_CURRENCY.
+- name: value
+  type: DECIMAL(38,9)
+  additivity: not_additive
+  vendor_computed: true
+  source_field: metricValues.value
+  description: The metric value as GA4 aggregated it.
+- name: currency
+  source_field: metadata.currencyCode
+  description: The property's currency for a TYPE_CURRENCY metric; NULL for other metrics.
+- name: thresholded
+  source_field: metadata.subjectToThresholding
+  description: True when GA4 marked the answer as subject to thresholding (rows may be withheld for privacy).
+- name: sampled
+  source_field: metadata.samplingMetadatas
+  description: True when GA4 sampled the answer.
+- name: samples_read_count
+  source_field: samplingMetadatas.samplesReadCount
+  description: Events GA4 read for a sampled answer; NULL when not sampled.
+  unit: events
+- name: sampling_space_size
+  source_field: samplingMetadatas.samplingSpaceSize
+  description: Events a sampled answer could have read; NULL when not sampled.
+  unit: events
+- name: other_row_loss
+  source_field: metadata.dataLossFromOtherRow
+  description: True when GA4 folded rows of the answer into an (other) row.
+- name: other_row
+  description: True when one of the row's dimension values is (other).
+- name: vendor_computed
+  description: 'Always true: every value is GA4''s own aggregate (D-10).'
+- name: project_id
+  description: The property's project from its ga4_property binding; NULL when unbound or bound to several projects.
+- name: pulled_at
+  description: When MIA pulled this version (UTC).
+- name: pull_id
+  description: The pull this version came from (an unchanged re-pull is its own version with the rows of the pull
+    it repeats).
+- name: valid_from
+  description: 'When this version became the one core shows (UTC): the pulled_at at which it won its unit; NULL
+    for a version that never was in core (a stale out-of-order download or a copy core does not keep).'
+- name: valid_to
+  description: 'When core stopped showing it (UTC): the pulled_at of the next winner; infinity while it is in core;
+    NULL for a version that never was in core.'
+- name: retracted_at
+  description: 'For a row whose key is no longer in core: since when it has been absent (UTC), never before its
+    own pull; NULL while the key is in core.'

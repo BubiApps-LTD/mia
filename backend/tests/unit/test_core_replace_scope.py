@@ -25,8 +25,9 @@ import pytest
 from mia.demo.generator import ASC_SCHEMA, CONVERSIONS_SCHEMA, PERF_SCHEMA, PLAY_SCHEMA
 from mia.lake import LakeWriter, PullMeta
 from mia.state.projects import ProjectSnapshot
-from mia.warehouse import load_models, rebuild_warehouse
+from mia.warehouse import load_models
 from mia.warehouse.graph import models_dir
+from tests._versions_oracle import rebuild_checked as rebuild_warehouse
 
 D1, D2, FILLER_DAY = date(2026, 8, 1), date(2026, 8, 2), date(2026, 7, 1)
 ACC = "acc-1"
@@ -235,7 +236,8 @@ def _revision_readers() -> list[tuple[str, str, str, str]]:
 
 def test_every_model_of_a_revisioned_stream_ranks_its_pulls_by_the_revision() -> None:
     """V-02 (P5 review RX-3): a stream whose connector declares a ``source_revision`` is ranked by it before
-    the pull time in every model that reads it, so an older revision that completes later never wins."""
+    the pull time in every model that reads it, so an older revision that completes later never wins (in a
+    ``hist`` versions model: never becomes a version core showed)."""
     readers = _revision_readers()
     assert ("bigquery_bridge", "events", "last_modified_time", "core/firebase_events.sql") in readers
     unranked = []
@@ -245,6 +247,12 @@ def test_every_model_of_a_revisioned_stream_ranks_its_pulls_by_the_revision() ->
         text = (models_dir() / model).read_text(encoding="utf-8")
         orders = re.findall(r"ORDER BY\s+([^)]*)\)", text)
         first = re.compile(rf"(?:coalesce\()?(?:\w+\.)?(?:source_revision|{revision})\b")
-        if not any(first.match(order) for order in orders):
+        # a hist versions model replays its pulls in pulled_at order and ranks them by a precedence struct
+        # whose first field is the revision (P7.15)
+        replayed = re.search(
+            rf"struct_pack\(\s*has_revision := (?:coalesce\()?(?:\w+\.)?(?:source_revision|{revision})\b",
+            text,
+        )
+        if not any(first.match(order) for order in orders) and not replayed:
             unranked.append((source, stream, model))
     assert unranked == []

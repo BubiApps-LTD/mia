@@ -1,0 +1,163 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+table: hist.ad_revenue_daily_versions
+description: 'Every pull version of core.ad_revenue_daily: the rows of every complete pull, the replacement rule
+  not applied, with the interval in which each version was the one core showed.'
+grain: one row per ad revenue source report, account day, app, ad unit, ad source, country, format and platform,
+  in every complete pull that held it
+keys:
+- source
+- account_id
+- report
+- source_date
+- app_id
+- ad_unit_id
+- network_id
+- country
+- ad_format
+- platform
+- pull_id
+sources:
+- admob/network_daily
+- admob/mediation_daily
+- applovin_max/revenue_daily
+- tenjin/ad_revenue_daily
+join_recipes:
+- hist.ad_revenue_daily_versions.source = core.ad_revenue_daily.source AND hist.ad_revenue_daily_versions.account_id
+  = core.ad_revenue_daily.account_id AND hist.ad_revenue_daily_versions.report = core.ad_revenue_daily.report AND
+  hist.ad_revenue_daily_versions.source_date = core.ad_revenue_daily.source_date AND hist.ad_revenue_daily_versions.app_id
+  = core.ad_revenue_daily.app_id AND hist.ad_revenue_daily_versions.ad_unit_id = core.ad_revenue_daily.ad_unit_id
+  AND hist.ad_revenue_daily_versions.network_id = core.ad_revenue_daily.network_id AND hist.ad_revenue_daily_versions.country
+  = core.ad_revenue_daily.country AND hist.ad_revenue_daily_versions.ad_format = core.ad_revenue_daily.ad_format
+  AND hist.ad_revenue_daily_versions.platform = core.ad_revenue_daily.platform
+- 'The state at instant T: hist.ad_revenue_daily_versions.valid_from <= T AND hist.ad_revenue_daily_versions.valid_to
+  > T'
+pitfalls:
+- Every pull of a unit is here; never add versions of one key to each other, pick one instant or one pull_id.
+- 'Filter by source and report first: report max (AppLovin MAX, every network of the MAX mediation) can hold the
+  same revenue as an AdMob report (e.g. network ADMOB_BIDDING); rows of different sources overlap and must never
+  be added.'
+- 'Filter by report first: report network (AdMob Network only) and report mediation (every ad source, the AdMob
+  Network included) overlap and must never be added.'
+- 'There is no user, campaign or install cohort dimension: ad revenue by campaign or install cohort does not come
+  from AdMob (meta.capabilities: campaign_cohort_ad_revenue unavailable). Firebase ad_impression events (core.firebase_events)
+  carry impression-level revenue in deep mode.'
+- revenue is AdMob's estimated earnings in the account's reporting currency (currency); recent days change until
+  AdMob finalizes them. MIA converts nothing.
+- Days are the account's reporting time zone days (source_tz, usually America/Los_Angeles, AdMob) or UTC days (MAX).
+- 'MAX revenue is in USD; ecpm is AppLovin''s own value (vendor_computed), never a MIA computation, and is NULL
+  for AdMob. AppLovin keeps report data for 45 days only: a day never pulled in time is listed in meta.gaps.'
+- Report tenjin is the ad revenue Tenjin received from the ad networks per channel (network) and country in USD,
+  without ad unit or format; it can be the same revenue as an AdMob or MAX row and is never added to them. Its project
+  comes from the app's tenjin mmp_app binding (account_id is the Tenjin app id).
+- Ad revenue per user for MAX apps is in core.user_ad_revenue (same days and ad units, user grain).
+- warnings lists AdMob's report warnings of the answer the row came from (e.g. DATA_DELAYED).
+- App, ad unit and ad source names are untrusted free text (S-08).
+- A version with NULL valid_from never was in core.
+- The rows with valid_to = infinity are exactly core.ad_revenue_daily.
+restatement_window: 'AdMob finalizes estimated earnings later: the last 30 days are read again on every pull and
+  the newest pull of an account day replaces it in full (rows the source no longer reports leave the table). MAX
+  estimated revenue settles over the following days: the last 7 days are read again on every pull, replaced the
+  same way. Tenjin refreshes ad revenue every 2-3 hours: its last 7 days are read again and replaced the same way.'
+columns:
+- name: source
+  description: 'The ad revenue source connector: admob, applovin_max or tenjin.'
+- name: account_id
+  description: 'The source account: the AdMob publisher ID (pub-…) the MAX connection''s account name (default max)
+    or the Tenjin app id.'
+- name: report
+  description: 'The source report: network (AdMob networkReport), mediation (AdMob mediationReport) max (MAX Revenue
+    Reporting) or tenjin (Tenjin ad revenue report).'
+- name: source_date
+  source_field: DATE / day
+  description: 'The report day: in the AdMob account''s reporting time zone, UTC for MAX.'
+- name: source_tz
+  source_field: reportingTimeZone
+  description: The day's IANA time zone (the AdMob account's reporting time zone; UTC for MAX).
+- name: app_id
+  source_field: APP / package_name
+  description: The AdMob app ID (ca-app-pub-…~…) or the MAX app's package name or bundle ID.
+- name: app_name
+  source_field: APP.displayLabel / application
+  description: The app name as the source reports it (untrusted text).
+- name: platform
+  source_field: PLATFORM / platform
+  description: 'The app platform, lower case: android, ios (MAX also fireos).'
+- name: country
+  source_field: COUNTRY / country
+  description: The ISO 3166-1 alpha-2 country code the source reports, upper case.
+- name: ad_format
+  source_field: FORMAT / ad_format
+  description: The ad format as the source names it, e.g. BANNER, INTERSTITIAL, REWARDED (AdMob) or BANNER, INTER,
+    REWARD (MAX).
+- name: network_id
+  source_field: AD_SOURCE
+  description: The ad source ID of an AdMob mediation row; Tenjin's channel id (ad_network_id); NULL in the AdMob
+    network report and for MAX.
+- name: network
+  source_field: AD_SOURCE.displayLabel / network
+  description: The ad source or network name, e.g. AdMob Network (always that in the AdMob network report) or APPLOVIN_EXCHANGE
+    (MAX).
+- name: ad_unit_id
+  source_field: AD_UNIT / max_ad_unit_id
+  description: The ad unit ID (AdMob ca-app-pub-…/…, MAX ad unit ID); the project binding key.
+- name: ad_unit_name
+  source_field: AD_UNIT.displayLabel / max_ad_unit
+  description: The ad unit name as the source reports it (untrusted text).
+- name: revenue
+  type: DECIMAL(38,9)
+  additivity: sum_safe
+  source_field: ESTIMATED_EARNINGS / estimated_revenue
+  description: 'The source''s estimated revenue in currency: AdMob''s estimated earnings (micros / 10^6), MAX''s
+    estimated_revenue.'
+  unit: currency
+- name: currency
+  source_field: localizationSettings.currencyCode
+  description: 'The ISO 4217 currency: the AdMob account''s reporting currency; USD for MAX.'
+- name: impressions
+  source_field: IMPRESSIONS / impressions
+  additivity: sum_safe
+  description: Impressions as the source reports them.
+  unit: impressions
+- name: clicks
+  source_field: CLICKS
+  additivity: sum_safe
+  description: Clicks as AdMob reports them; NULL for MAX.
+  unit: clicks
+- name: ad_requests
+  source_field: AD_REQUESTS
+  additivity: sum_safe
+  description: Ad requests as AdMob reports them; NULL for MAX.
+  unit: requests
+- name: matched_requests
+  source_field: MATCHED_REQUESTS
+  additivity: sum_safe
+  description: Matched ad requests as AdMob reports them; NULL for MAX.
+  unit: requests
+- name: warnings
+  source_field: footer.warnings
+  description: AdMob's warning types of the answer, comma separated (e.g. DATA_DELAYED); NULL when none and for
+    MAX.
+- name: ecpm
+  type: DECIMAL(38,9)
+  additivity: not_additive
+  vendor_computed: true
+  source_field: ecpm
+  description: AppLovin's own eCPM of the MAX row in USD, as reported; NULL for AdMob.
+  unit: currency
+- name: project_id
+  description: 'The ad unit''s project from its ad_unit binding (Tenjin: the app''s mmp_app binding); NULL when
+    unbound or bound to several projects.'
+- name: pulled_at
+  description: When MIA pulled this version (UTC).
+- name: pull_id
+  description: The pull this version came from (an unchanged re-pull is its own version with the rows of the pull
+    it repeats).
+- name: valid_from
+  description: 'When this version became the one core shows (UTC): the pulled_at at which it won its unit; NULL
+    for a version that never was in core (a stale out-of-order download or a copy core does not keep).'
+- name: valid_to
+  description: 'When core stopped showing it (UTC): the pulled_at of the next winner; infinity while it is in core;
+    NULL for a version that never was in core.'
+- name: retracted_at
+  description: 'For a row whose key is no longer in core: since when it has been absent (UTC), never before its
+    own pull; NULL while the key is in core.'

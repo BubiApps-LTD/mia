@@ -32,7 +32,8 @@ from mia.state.projects import Binding, Connection, Project, ProjectSnapshot
 from mia.warehouse.catalog import catalog_dir, load_catalog
 from mia.warehouse.config_streams import PENDING_RAW_SCHEMAS
 from mia.warehouse.graph import load_models, models_dir
-from mia.warehouse.raw import declared_raw_schemas, rebuild_warehouse
+from mia.warehouse.raw import declared_raw_schemas
+from tests._versions_oracle import rebuild_checked as rebuild_warehouse
 
 CREATED = datetime(2026, 1, 1, tzinfo=UTC)
 ACCOUNT, CAMPAIGN = "1234567890", "2001"
