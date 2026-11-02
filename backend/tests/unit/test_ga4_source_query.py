@@ -221,6 +221,7 @@ def test_report_and_funnel_bodies_ask_the_property_quota() -> None:
     assert fbody["returnPropertyQuota"] is True
     assert [s["name"] for s in fbody["funnel"]["steps"]] == ["First open", "Paywall shown"]
     assert fbody["funnelBreakdown"] == {"breakdownDimension": {"name": "platform"}}
+    assert fbody["limit"] == "10001"  # one row more than the limit: a funnel answer has no rowCount
 
 
 # --- runs --------------------------------------------------------------------------------------------------
@@ -408,6 +409,26 @@ async def test_a_report_with_more_rows_than_its_limit_is_refused_and_not_written
 
 
 # --- scope -------------------------------------------------------------------------------------------------
+
+
+async def test_a_funnel_capped_at_its_limit_is_refused_and_not_written(site: Site) -> None:
+    """P5 review RX-4: GA4 cuts a funnel answer at ``limit`` rows and says nothing about the rest (no
+    ``rowCount``), so MIA asks one row more than the limit and refuses when that row comes back (V-02)."""
+    with pytest.raises(ReadError, match="more rows than its limit of 1"):
+        await site.service().run(PUZZLE_ONLY, PUZZLE, definition={**FUNNEL, "limit": 1})
+    assert LakeWriter(site.folder / "lake").pulls("ga4", AGENT_STREAM) == []
+    asked = [q for q in site.api.queries if q.get("funnel")]
+    assert [q["limit"] for q in asked] == ["2"]  # the limit and one row more to see a cut
+
+
+async def test_a_funnel_within_its_limit_is_written_whole(site: Site) -> None:
+    page, run = await site.service().run(PUZZLE_ONLY, PUZZLE, definition=FUNNEL)
+    assert run is not None
+    funnel_rows = {r["dimensions"] for r in rows_of(page.structured)}
+    limit = len(funnel_rows)  # exactly as many funnel rows as GA4 has: not a cut
+    page, run = await site.service().run(PUZZLE_ONLY, PUZZLE, definition={**FUNNEL, "limit": limit})
+    assert run is not None
+    assert {r["dimensions"] for r in rows_of(page.structured)} == funnel_rows
 
 
 async def test_the_tool_stays_inside_the_project_and_its_bound_property(site: Site) -> None:

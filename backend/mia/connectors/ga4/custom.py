@@ -315,14 +315,18 @@ def report_body(report: AgentReport, start: date, end: date) -> dict[str, Any]:
 
 
 def funnel_body(report: AgentReport, start: date, end: date) -> dict[str, Any]:
-    """The Data API ``v1alpha`` ``runFunnelReport`` body."""
+    """The Data API ``v1alpha`` ``runFunnelReport`` body.
+
+    GA4 cuts a funnel table at ``limit`` rows and its answer has no ``rowCount``, so the body asks one row
+    more than the definition's limit: that row coming back is how ``funnel_answer_rows`` sees a cut answer.
+    """
     body: dict[str, Any] = {
         "dateRanges": [{"startDate": start.isoformat(), "endDate": end.isoformat()}],
         "funnel": {
             "isOpenFunnel": report.open_funnel,
             "steps": [{"name": s.name, "filterExpression": s.filter} for s in report.steps],
         },
-        "limit": str(report.limit),
+        "limit": str(report.limit + 1),
         "returnPropertyQuota": True,
     }
     if report.dimensions:
@@ -426,7 +430,9 @@ def funnel_answer_rows(
     time_zone: str,
     currency: str | None,
 ) -> list[Row]:
-    """The raw rows of a ``runFunnelReport`` answer's ``funnelTable`` (the property's time zone given)."""
+    """The raw rows of a ``runFunnelReport`` answer's ``funnelTable`` (the property's time zone given);
+    ``ReportTooLarge`` when it has more rows than ``limit`` (the body asked ``limit + 1``, so a full answer
+    means GA4 had more rows and cut them; nothing is written, V-02)."""
     where = f"GA4 agent funnel {report.report_def_id} of property {property_id}"
     table = answer.get("funnelTable") or {}
     if not isinstance(table, Mapping):
@@ -439,7 +445,10 @@ def funnel_answer_rows(
     flags = report_flags({"metadata": {**meta, "timeZone": time_zone, "currencyCode": currency or ""}}, where)
     rows = table.get("rows")
     if isinstance(rows, list) and len(rows) > report.limit:
-        raise ReportTooLarge(f"the funnel has more rows than its limit of {report.limit}")
+        raise ReportTooLarge(
+            f"the funnel has more rows than its limit of {report.limit}; ask fewer steps, no breakdown or a "
+            f"breakdown with fewer values (at most {MAX_ROWS} rows)"
+        )
     return _rows(report, property_id, table, flags, start, end, where)
 
 
