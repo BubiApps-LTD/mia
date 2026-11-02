@@ -26,16 +26,26 @@ export function SignOutButton() {
   async function signOut() {
     setBusy(true);
     setError(null);
-    const { response, error: failure } = await client.POST("/api/auth/logout");
-    // 401: the session already ended elsewhere; the browser is signed out either way.
-    if (!response.ok && response.status !== 401) {
+    try {
+      let result;
+      try {
+        result = await client.POST("/api/auth/logout");
+      } catch {
+        // openapi-fetch rejects (TypeError) when the panel cannot be reached at all (P2.18).
+        setError("Sign-out failed: the panel could not be reached.");
+        return;
+      }
+      const { response, error: failure } = result;
+      // 401: the session already ended elsewhere; the browser is signed out either way.
+      if (!response.ok && response.status !== 401) {
+        setError(errorMessage(failure, "Sign-out failed."));
+        return;
+      }
+      setCsrfToken(null);
+      queryClient.clear();
+    } finally {
       setBusy(false);
-      setError(errorMessage(failure, "Sign-out failed."));
-      return;
     }
-    setCsrfToken(null);
-    queryClient.clear();
-    setBusy(false);
     await navigate({ to: "/login" });
   }
 

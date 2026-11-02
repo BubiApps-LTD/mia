@@ -18,6 +18,8 @@ function json(body: unknown, status = 200): Response {
 /** A signed-in panel whose logout answers with `logoutStatus`; records every request. */
 class FakePanel {
   signedIn = true;
+  /** While true, the logout request fails like a dropped connection (fetch rejects). */
+  offline = false;
   calls: { method: string; path: string; csrf: string | null }[] = [];
 
   constructor(private readonly logoutStatus = 204) {}
@@ -28,6 +30,9 @@ class FakePanel {
       csrfToken: getCsrfToken,
       fetch: (input: RequestInfo | URL) => {
         const request = input instanceof Request ? input : new Request(input);
+        if (this.offline && new URL(request.url).pathname === "/api/auth/logout") {
+          return Promise.reject(new TypeError("Failed to fetch"));
+        }
         return Promise.resolve(this.handle(request));
       },
     });
@@ -100,6 +105,35 @@ describe("sign out from the panel header (P2.16)", () => {
       expect(screen.getByRole("button", { name: "Sign out" })).toBeEnabled();
     });
     await expectAccessible();
+  });
+
+  it("recovers from a network failure and signs out once the panel is reachable (P2.18)", async () => {
+    setCsrfToken(null);
+    const panel = new FakePanel();
+    panel.offline = true;
+    const router = createAppRouter({ initialPath: "/" });
+    render(<App router={router} client={panel.client()} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Sign out" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Sign-out failed: the panel could not be reached.",
+    );
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Sign out" })).toBeEnabled();
+    });
+    expect(router.state.location.pathname).toBe("/");
+    expect(getCsrfToken()).toBe("csrf-1");
+    await expectAccessible();
+
+    // Connectivity returns: the same button works again.
+    panel.offline = false;
+    fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "Sign in to MIA" }),
+    ).toBeInTheDocument();
+    expect(getCsrfToken()).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("is not offered to a browser that is not signed in", async () => {
