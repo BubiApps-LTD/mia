@@ -211,10 +211,12 @@ class GitRunner:
         remote: str | None = None,
         token: str | None = None,
         offline: bool = False,
+        errors: str = "strict",
     ) -> str:
         """Run ``git <args>`` in ``cwd``; ``remote`` is the URL the command talks to (checked first).
 
         ``offline`` (local reads): no transport is allowed and a missing object is never fetched lazily.
+        ``errors`` is the UTF-8 decoding policy of the output (``"replace"`` for raw repo file names).
         """
         if offline and (remote is not None or token is not None):
             raise GitRemoteRejectedError("an offline git command takes no remote and no token")
@@ -228,6 +230,8 @@ class GitRunner:
                 stdin=subprocess.DEVNULL,
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors=errors,
                 timeout=self._timeout,
                 check=False,
             )

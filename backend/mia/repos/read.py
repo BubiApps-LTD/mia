@@ -21,6 +21,7 @@
   and log length are capped; every answer is cut to the caller's token budget (the cut is reported).
 - **No network:** files and folders are read from disk; search runs ripgrep (``mia.repos.ripgrep``); the log
   runs ``git log`` through ``GitRunner`` offline (no transport, no lazy fetch of a missing blob).
+  Its changed-file names are read NUL-framed (``-z``), never C-quoted, before the scope and deny checks.
 
 All repo text (file contents, file names, commit subjects, author names) is untrusted data (S-08); the MCP
 layer marks it. MIA never writes to a repository.
@@ -549,6 +550,7 @@ class RepoReader:
             "--no-ext-diff",
             "--no-textconv",
             "--name-only",
+            "-z",  # NUL-framed raw names: no C-quoting of non-ASCII, quotes, tabs or newlines
             "--format=%x1e%H%x1f%P%x1f%an%x1f%aI%x1f%s",
             f"--max-count={count + 1}",
             f"--skip={offset}",
@@ -557,18 +559,20 @@ class RepoReader:
             *(f":(literal){r}" for r in roots),
         ]
         try:
-            out = self._runner.run(args, cwd=clone.root, offline=True)
+            # raw names may hold bytes that are not UTF-8: each becomes U+FFFD, never a decoding crash
+            out = self._runner.run(args, cwd=clone.root, offline=True, errors="replace")
         except GitError as exc:
             raise RepoReadError(f"git log failed: {exc}") from exc
         deny = self.deny_list()
         commits: list[dict[str, Any]] = []
         for chunk in out.split("\x1e")[1:]:
-            head, _, rest = chunk.partition("\n")
+            # with -z a commit is "<header>\0", then (if it touched files) "\n" and one "<name>\0" per file
+            head, _, rest = chunk.partition("\0")
             fields = head.split("\x1f")
             if len(fields) != 5:
                 continue
             sha, parents, author, when, subject = fields
-            files = [f for f in rest.splitlines() if f.strip()]
+            files = [f for f in rest.removeprefix("\n").split("\0") if f]
             shown = [
                 f for f in files if (not roots or any(_inside(f, r) for r in roots)) and not deny.denies(f)
             ]

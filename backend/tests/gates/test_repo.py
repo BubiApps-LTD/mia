@@ -24,6 +24,7 @@ by the real ``RepoSync`` from local bare repositories:
 """
 
 import json
+import os
 import unicodedata
 from collections.abc import Iterator, Mapping
 from pathlib import Path
@@ -403,6 +404,35 @@ def test_log_is_path_filtered_and_never_fetches_missing_objects(site: Site) -> N
     with pytest.raises(GitError):
         runner.run(["cat-file", "-p", old], cwd=clone, offline=True)
     assert "show the paywall\n" in runner.run(["cat-file", "-p", old], cwd=clone)  # online it would fetch
+
+
+def test_log_decodes_non_ascii_file_names_before_scope_and_deny_checks(site: Site) -> None:
+    """Git C-quotes such names by default (``"caf\\303\\251/.env"``): the quoted form passes the deny list.
+
+    A name that is not UTF-8 is shown with U+FFFD instead of failing the whole log.
+    """
+    for repo, root in ((NOTES, ""), (MONO, "apps/x/")):
+        work = site.remotes[repo].work
+        for name in ("café/view.dart", "café/.env", "café/tab\tname.dart"):
+            (work / root / name).parent.mkdir(parents=True, exist_ok=True)
+            (work / root / name).write_text("SECRET=paywall-hunter2\n", encoding="utf-8")
+        (work / root / os.fsdecode(b"caf\xe9.dart")).write_text("// latin-1 name\n", encoding="utf-8")
+        git("add", "-A", cwd=work)
+        git("commit", "-q", "-m", "café screen", cwd=work)
+        git("push", "-q", "origin", "main", cwd=work)
+        site.sync().sync(repo)
+    r = reader(site)
+    notes = r.log(NOTES_PRJ, NOTES, max_commits=1)["commits"][0]
+    assert notes["subject"] == "café screen"
+    assert notes["files"] == ["café/tab\tname.dart", "café/view.dart", "caf\ufffd.dart"]
+    assert notes["files_total"] == 3
+    mono = r.log(OTHER_PRJ, MONO, max_commits=1)["commits"][0]
+    assert mono["files"] == ["apps/x/café/tab\tname.dart", "apps/x/café/view.dart", "apps/x/caf\ufffd.dart"]
+    assert [c["files"] for c in r.log(NOTES_PRJ, NOTES, path="café/view.dart")["commits"]] == [
+        ["café/view.dart"]
+    ]
+    with pytest.raises(RepoReadError):
+        r.log(NOTES_PRJ, NOTES, path="café/.env")
 
 
 # --- MCP contract -------------------------------------------------------------------------------------------
