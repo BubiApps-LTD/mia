@@ -4,12 +4,13 @@ description: >-
   Firebase / GA4 events of the BigQuery export (C-07 deep mode): every event of the export's daily tables
   events_YYYYMMDD, one row per event, with its parameters and the user's properties as MAPs. Event-level
   data exactly as GA4 exported it; MIA computes nothing.
-grain: one row per exported GA4 event of a dataset day (its newest pull)
+grain: one row per exported GA4 event of a dataset day (its winning pull, by newest table revision)
 keys: [dataset, source_date, event_ts, event_name, user_pseudo_id, stream_id, event_bundle_sequence_id, batch_ordering_id, batch_page_id, batch_event_index]
 sources: [bigquery_bridge/events]
 restatement_window: >-
   The export adds late events to a daily table for up to 3 days, so D-1…D-3 are read again on every pull and
-  the newest pull of a dataset day replaces it in full.
+  the pull of the newest table revision (lastModifiedTime, the pull's source_revision; then the newest pull) of
+  a dataset day replaces it in full, so a slower pull of an older table version never wins.
 join_recipes:
   - "core.firebase_events.project_id = core.projects.project_id"
   - "core.firebase_events.property_id = core.ga4_report_rows.property_id"

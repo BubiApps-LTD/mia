@@ -295,6 +295,40 @@ async def test_restatement_rereads_the_last_days_and_replaces_a_day_in_full(tmp_
     assert restated.source_revision > str(first[1].source_revision)
 
 
+async def test_core_keeps_the_newest_table_revision_when_an_older_one_completes_later(tmp_path: Path) -> None:
+    """P5 review RX-3: two pulls of one dataset day finish out of order; the table's ``lastModifiedTime``
+    (the pull's ``source_revision``) decides, not the pull time (V-02)."""
+    import duckdb
+
+    from mia.state.projects import ProjectSnapshot
+    from mia.warehouse import load_models, rebuild_warehouse
+    from mia.warehouse.graph import models_dir
+
+    connector, api = setup()
+    writer = LakeWriter(tmp_path / "lake", clock=Clock())
+    client = client_of(connector, api)
+    assert api.datasets is not None
+    found, day = api.datasets[0], date(2026, 1, 6)
+    old_rows, old_revision = list(found.tables[day]), found.revisions.get(day, 0)
+    late = [*old_rows, dict(old_rows[0])]
+    late[-1]["event_timestamp"] += 1
+    restate(found, day, late)
+    newer = await connector.pull_day_to_lake(client, writer, DATASET, day)  # the newer table, done first
+    found.tables[day], found.revisions[day] = old_rows, old_revision  # a slower read of the older table
+    older = await connector.pull_day_to_lake(client, writer, DATASET, day)
+    assert (newer.rows, older.rows) == (3, 2)
+    assert str(older.source_revision) < str(newer.source_revision)
+    assert older.pulled_at > newer.pulled_at
+
+    target = tmp_path / "mia.duckdb"
+    rebuild_warehouse(tmp_path / "lake", target, load_models(models_dir()), None, ProjectSnapshot())
+    with duckdb.connect(str(target), read_only=True) as conn:
+        rows = conn.execute(
+            "SELECT pull_id, count(*) FROM core.firebase_events WHERE source_date = ? GROUP BY pull_id", [day]
+        ).fetchall()
+    assert rows == [(newer.pull_id, 3)]  # the newer revision's three events, not the stale two
+
+
 async def test_a_missing_table_is_not_published_yet_or_lost() -> None:
     connector, api = setup()
     client = client_of(connector, api)

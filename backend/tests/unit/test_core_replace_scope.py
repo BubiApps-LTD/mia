@@ -10,6 +10,7 @@
 Every ``replace_scope`` model is checked: ad performance, conversions and store installs.
 """
 
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
@@ -195,3 +196,52 @@ def test_an_unchanged_repull_keeps_its_own_precedence(tmp_path: Path, case: Case
     assert {pid for *_, pid in rows} == {p3.pull_id}  # the winning pull, not the one holding the file
     if case.revision is not None:
         assert {rev for _, _, _, rev, _ in rows} == {"3"}
+
+
+PICKS_NO_WINNER = {
+    "link/transaction_xref.sql": "lists every copy of a store transaction (DISTINCT ids); no revision wins",
+}
+"""Models that read a revisioned stream without choosing one revision over another."""
+
+
+def _revision_readers() -> list[tuple[str, str, str, str]]:
+    """``(source, stream, declared revision, model file)`` for every model reading a stream whose connector
+    declares a ``source_revision`` (its raw view, or its pulls in ``raw.published_pulls``)."""
+    from mia.connectors.registry import CONNECTORS
+
+    root = models_dir()
+    models = {p: p.read_text(encoding="utf-8") for p in sorted(root.rglob("*.sql"))}
+    out: list[tuple[str, str, str, str]] = []
+    for factory in CONNECTORS:
+        connector = factory()
+        for stream in connector.spec.streams:
+            revision = stream.replacement.source_revision
+            if revision is None:
+                continue
+            reads = re.compile(
+                rf"raw\.{connector.id}__{stream.name}\b"
+                rf"|source\s*=\s*'{connector.id}'\s+AND\s+stream\s*=\s*'{stream.name}'"
+            )
+            out += [
+                (connector.id, stream.name, revision, path.relative_to(root).as_posix())
+                for path, text in models.items()
+                if reads.search(text)
+            ]
+    return out
+
+
+def test_every_model_of_a_revisioned_stream_ranks_its_pulls_by_the_revision() -> None:
+    """V-02 (P5 review RX-3): a stream whose connector declares a ``source_revision`` is ranked by it before
+    the pull time in every model that reads it, so an older revision that completes later never wins."""
+    readers = _revision_readers()
+    assert ("bigquery_bridge", "events", "last_modified_time", "core/firebase_events.sql") in readers
+    unranked = []
+    for source, stream, revision, model in readers:
+        if model in PICKS_NO_WINNER:
+            continue
+        text = (models_dir() / model).read_text(encoding="utf-8")
+        orders = re.findall(r"ORDER BY\s+([^)]*)\)", text)
+        first = re.compile(rf"(?:coalesce\()?(?:\w+\.)?(?:source_revision|{revision})\b")
+        if not any(first.match(order) for order in orders):
+            unranked.append((source, stream, model))
+    assert unranked == []
