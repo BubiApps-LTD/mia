@@ -8,7 +8,9 @@ P1.07 and the project model of ``state.sqlite`` since P1.08) and ``dev record`` 
 that records a redacted connector fixture). ``dev live-check`` (P12.02, R-01) pulls one short window per
 connector from the real API with the maintainer's credential, stores nothing and writes the
 ``connector-health`` report (JSON and Markdown) with the ``docs/deprecations.yaml`` dates
-(``mia.connectors.livecheck``). ``demo`` (P1.13) writes the synthetic demo world into the lake
+(``mia.connectors.livecheck``). ``dev site-reference`` (P12.05) writes the generated pages of the getmia.dev
+site (data dictionary, MCP tool reference, source guides, client snippets; ``mia.sitegen``); ``--check``
+only compares and exits 1 on drift. ``demo`` (P1.13) writes the synthetic demo world into the lake
 and the project model, plus the seeded known-truths file; ``reset-password`` arrives with its task.
 ``backup`` (P10.05) takes a generation-boundary backup: without ``--out`` a local one in ``<data
 dir>/backups`` (the newest ``backup.keep`` are kept), ``--out FILE`` a full archive with the lake, ``--out
@@ -35,6 +37,7 @@ from collections.abc import Sequence
 from datetime import UTC, date, datetime
 from pathlib import Path
 
+from mia import sitegen
 from mia.backup import BackupError, create_backup, prune_local, restore_backup
 from mia.connectors.base import ConnectorError, Transport
 from mia.connectors.base.recorder import RecordingRefused, record
@@ -583,7 +586,28 @@ def _parser() -> argparse.ArgumentParser:
     )
     live.add_argument("--json", help="write the connector-health report as JSON to this file")
     live.add_argument("--markdown", help="write the connector-health report as Markdown to this file")
+    site = dev_commands.add_parser(
+        "site-reference",
+        help="write the generated getmia.dev pages (data dictionary, MCP tool reference, source guides)",
+    )
+    site.add_argument("--out", help="site docs folder (default: site/src/content/docs of the source tree)")
+    site.add_argument("--check", action="store_true", help="only compare; exit 1 when a page is out of date")
     return parser
+
+
+def _dev_site_reference(args: argparse.Namespace, connectors: Sequence[ConnectorFactory]) -> int:
+    root = Path(args.out) if args.out else sitegen.SITE_DOCS
+    pages = sitegen.generate(connectors=connectors)
+    if args.check:
+        problems = sitegen.diff(pages, root)
+        for problem in problems:
+            print(f"site-reference: {problem}", file=sys.stderr)
+        if problems:
+            print("site-reference: run `uv run mia dev site-reference` in backend/", file=sys.stderr)
+        return 1 if problems else 0
+    changed = sitegen.write(pages, root)
+    print(f"site-reference: {len(pages)} pages, {len(changed)} changed in {root}")
+    return 0
 
 
 def main(
@@ -599,6 +623,8 @@ def main(
             return _dev_record(args, connectors, transport)
         if args.command == "dev" and args.dev_command == "live-check":
             return _dev_live_check(args, connectors, transport)
+        if args.command == "dev" and args.dev_command == "site-reference":
+            return _dev_site_reference(args, connectors)
         if args.command == "init":
             return _init(args)
         if args.command == "doctor":

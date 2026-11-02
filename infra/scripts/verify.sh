@@ -107,6 +107,9 @@ case "$mode" in
       if docker info >/dev/null 2>&1; then run "image:size" $G image:size
       else skip "image:size (docker daemon not reachable)"; fi
     fi
+    # P12.05: the site's generated pages follow the catalog, the MCP tools and connector.yaml.
+    echo "$changed" | grep -qE '^(site/|warehouse/catalog/|deploy/install\.sh|backend/mia/(sitegen|cli|mcp/|connectors/[^/]+/connector\.yaml|connectors/registry|warehouse/catalog))' \
+      && run "site:check" $G site:check
     if [ -f backend/pyproject.toml ] && echo "$changed" | grep -qE '^backend/'; then
       run "ruff" bash -c "cd backend && uv run ruff check . && uv run ruff format --check ."
       run "mypy" bash -c "cd backend && uv run mypy"
@@ -146,6 +149,7 @@ case "$mode" in
     else skip "backend (not present yet)"; fi
     if [ -f panel/package.json ]; then panel_steps
     else skip "panel (not present yet)"; fi
+    run "site:check" $G site:check
     run "deps:check" $G deps:check
     ;;
   *) echo "usage: verify.sh task|batch [pytest targets]" >&2; exit 2 ;;

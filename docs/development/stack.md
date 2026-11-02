@@ -1,6 +1,6 @@
 # Technology stack and repo structure
 
-> Last updated: 2026-10-31 — P5.03 · Source: blueprint §18.1, §18.2 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-11-02 — P12.05 · Source: blueprint §18.1, §18.2 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Stack (D-05)
 
@@ -21,7 +21,7 @@
 | Test | pytest, pytest-asyncio, hypothesis (normalization models), Playwright (panel E2E), MCP SDK client (end-to-end tool tests) | [§19](verification.md) |
 | Lint and format | ruff, mypy (strict), import-linter (T-07); eslint, prettier, tsc | |
 | Packaging | Multi-stage Dockerfile (panel build → Python wheel → distroless-like runtime image); buildx multi-arch | < 600 MB ([ADR-0028](../architecture/adr/0028-pyarrow-and-600-mb-image-limit.md)) |
-| Documentation site | Astro Starlight (getmia.dev) | Static; `site/` in the repo |
+| Documentation site | Astro Starlight (getmia.dev) | Static; `site/` in the repo; Astro 7.4.1 + Starlight 0.42.8 pinned exactly (Astro 7.4.2+ needs Node >= 22.23.4), pnpm via `packageManager`; generated reference pages from `mia dev site-reference` ([launch](../product/launch.md#site)) |
 
 ## Backend toolchain
 

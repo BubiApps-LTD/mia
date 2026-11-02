@@ -23,7 +23,8 @@ BLUEPRINT = 'docs/blueprint/mia-blueprint-v1.md'
 MAP = 'docs/reference/blueprint-map.md'
 ADR_DIR = 'docs/architecture/adr'
 ADR_SECTIONS = ('Context', 'Decision', 'Alternatives', 'Consequences', 'Enforcement')
-LINK_SKIP = ['docs/blueprint/drafts/*', BLUEPRINT]
+# site pages link by route (/install/), validated by the site build (site:check)
+LINK_SKIP = ['docs/blueprint/drafts/*', BLUEPRINT, 'site/*']
 STAMP_SKIP = ['docs/blueprint/*', 'docs/run-log/*', 'docs/todo/*']
 LINK_RE = re.compile(r'(?<!!)\[[^\]]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)')
 

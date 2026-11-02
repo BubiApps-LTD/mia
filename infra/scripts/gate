@@ -63,6 +63,7 @@ case "$name" in
   ci:guard)         exec python3 infra/scripts/ci_guard.py "$@" ;;
   container:check)  exec python3 infra/scripts/container_check.py "$@" ;;
   image:size)       exec python3 infra/scripts/image_size.py "$@" ;;
+  site:check)       exec python3 infra/scripts/site_check.py "$@" ;;
   gates:test)       fail=0
                     for t in infra/scripts/test_*.py; do python3 "$t" || fail=1; done
                     exit $fail ;;
