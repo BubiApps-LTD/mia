@@ -84,7 +84,11 @@ class RepoInfo(BaseModel):
     project_id: str
     repo: str
     role: str
-    paths: list[str] = Field(description="Monorepo paths of the project; empty = the whole repository.")
+    paths: list[str] = Field(
+        description="Monorepo paths of the project from paths_skip on (the first row) as far as the budget "
+        "allows; empty with paths_total 0 = the whole repository."
+    )
+    paths_total: int = Field(description="How many monorepo paths the binding has.")
     default_branch: str
     sync_status: str = Field(description="ok, failed or never.")
     synced_at: str | None
@@ -96,6 +100,13 @@ class RepoInfo(BaseModel):
 
 class RepoList(_Out):
     scope: str
+    skip: int = Field(description="Rows skipped before the first returned one.")
+    paths_skip: int = Field(description="Paths of the first returned row skipped.")
+    total: int = Field(description="Repository bindings in the scope.")
+    truncated: bool = Field(description="True when the token budget cut the answer.")
+    notes: list[str] = Field(description="What was cut and how to get the rest.")
+    next_skip: int | None = Field(description="Pass as skip for the rest; null at the end.")
+    next_paths_skip: int | None = Field(description="Pass as paths_skip with next_skip; null at the end.")
     repos: list[RepoInfo]
 
 
@@ -196,6 +207,58 @@ def _fit(items: list[Any], room: int) -> int:
     return len(items)
 
 
+def _whole(value: int | None, low: int, high: int, name: str) -> int:
+    if value is None:
+        return low
+    if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
+        raise ReadError(f"{name} must be a whole number from {low} to {high}")
+    return value
+
+
+def _page_repos(
+    repos: list[dict[str, Any]], first: int, offset: int, room: int, cut: Cut
+) -> tuple[list[dict[str, Any]], tuple[int, int] | None]:
+    """The rows from ``repos[first]`` (its paths from ``offset``) that fit ``room`` bytes, and the cursor.
+
+    Whole rows are kept while they fit. A first row that does not fit on its own keeps as many paths as fit
+    (its ``error`` text is cut when not even one path does), so every call makes progress unless one path
+    alone is larger than the budget. The cursor is ``(skip, paths_skip)`` of the rest, ``None`` when all
+    was returned.
+    """
+    rows: list[dict[str, Any]] = []
+    used = 0
+    for i in range(first, len(repos)):
+        start = offset if i == first else 0
+        row = {**repos[i], "paths": repos[i]["paths"][start:]}
+        size = _size(row)
+        if used + size <= room:
+            rows.append(row)
+            used += size
+            continue
+        if rows:
+            return rows, (i, 0)
+        paths: list[str] = row["paths"]
+        row["paths"] = []
+        error = row["error"]
+        target = room - (_size(paths[0]) if paths else 0)  # leave room for one path, so the cursor moves
+        if error and _size(row) > target:
+            while error and _size({**row, "error": error + "..."}) > target:
+                error = error[: len(error) * 3 // 4]
+            row["error"] = error + "..."
+            cut.note(
+                "the sync error text was cut by the token budget: call with a larger budget for all of it"
+            )
+        keep = _fit(paths, room - _size(row))
+        row["paths"] = paths[:keep]
+        rows.append(row)
+        if keep < len(paths):
+            if keep == 0:
+                cut.note("the next path is longer than this token budget allows: call with a larger budget")
+            return rows, (i, start + keep)
+        return rows, (i + 1, 0) if i + 1 < len(repos) else None
+    return rows, None
+
+
 class RepoToolService:
     """Scope checks around ``mia.repos.read.RepoReader``."""
 
@@ -232,12 +295,30 @@ class RepoToolService:
         except OSError as exc:
             raise ReadError("the local clone could not be read; it may be syncing, try again") from exc
 
-    def repo_list(self, caller: Caller, project: str) -> dict[str, Any]:
+    def repo_list(
+        self,
+        caller: Caller,
+        project: str,
+        skip: int | None = None,
+        paths_skip: int | None = None,
+        budget: int | None = None,
+    ) -> dict[str, Any]:
         projects = self._project(caller, project, portfolio=True)
+        room = self._room(budget) - _size(project)
         repos = self._call(self._reader.list, projects)
         for r in repos:
             r["error"] = None if r["error"] is None else escape(r["error"])
+            r["paths_total"] = len(r["paths"])
+        first = _whole(skip, 0, len(repos), "skip")
+        offset = _whole(paths_skip, 0, len(repos[first]["paths"]) if first < len(repos) else 0, "paths_skip")
         synced = [r["synced_at"] for r in repos if r["synced_at"]]
+        cut = Cut()
+        rows, cursor = _page_repos(repos, first, offset, room, cut)
+        if cursor is not None:
+            cut.note(
+                f"cut by the token budget: call again with skip={cursor[0]}, paths_skip={cursor[1]} "
+                "(or a larger budget)"
+            )
         return {
             "provenance": (
                 f"provenance: MIA's project repo bindings and local clone records, last sync "
@@ -245,7 +326,14 @@ class RepoToolService:
             ),
             "untrusted": field_mark(["repos[].error"]),
             "scope": project,
-            "repos": repos,
+            "skip": first,
+            "paths_skip": offset,
+            "total": len(repos),
+            "truncated": cut.truncated,
+            "notes": cut.notes,
+            "next_skip": None if cursor is None else cursor[0],
+            "next_paths_skip": None if cursor is None else cursor[1],
+            "repos": rows,
         }
 
     def repo_tree(
@@ -404,8 +492,18 @@ def register_repo_tools(server: MCPServer, service: RepoToolService) -> None:
         "default "
         "branch, last sync, commit and history depth.",
     )
-    async def repo_list(project: Project) -> Annotated[CallToolResult, RepoList]:
-        return await call(service.repo_list, project)
+    async def repo_list(
+        project: Project,
+        skip: Annotated[
+            int | None, Field(default=None, ge=0, description="Rows to skip (next_skip of a cut answer).")
+        ] = None,
+        paths_skip: Annotated[
+            int | None,
+            Field(default=None, ge=0, description="Paths of the first row to skip (next_paths_skip)."),
+        ] = None,
+        budget: Budget = None,
+    ) -> Annotated[CallToolResult, RepoList]:
+        return await call(service.repo_list, project, skip, paths_skip, budget)
 
     @tool(
         "repo_tree",

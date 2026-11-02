@@ -554,6 +554,81 @@ async def test_answers_fit_the_token_budget_and_say_how_to_continue(site: Site) 
     assert not whole.structured_content["truncated"]
 
 
+async def _list_pages(server: Any, args: Mapping[str, Any], budget: int | None) -> list[dict[str, Any]]:
+    """Every repo_list page from skip 0 by the cursor; each fits ``budget`` (default 8,000) tokens."""
+    pages: list[dict[str, Any]] = []
+    cursor: dict[str, Any] = {}
+    extra = {} if budget is None else {"budget": budget}
+    while True:
+        result = await call(server, EVERYONE, "repo_list", {**args, **cursor, **extra})
+        assert len(text_of(result).encode()) <= (budget or 8_000) * 3
+        data = result.structured_content
+        assert data is not None
+        pages.append(data)
+        if data["next_skip"] is None:
+            assert not data["truncated"]
+            return pages
+        assert data["truncated"]
+        assert any(
+            f"skip={data['next_skip']}, paths_skip={data['next_paths_skip']}" in n for n in data["notes"]
+        )
+        assert (data["next_skip"], data["next_paths_skip"]) > (data["skip"], data["paths_skip"])  # progress
+        cursor = {"skip": data["next_skip"], "paths_skip": data["next_paths_skip"]}
+        assert len(pages) < 200
+
+
+async def test_repo_list_fits_the_token_budget_and_pages_oversized_bindings(site: Site) -> None:
+    store = ProjectStore(site.engine)
+    wide = {}
+    for n in range(3):  # three repositories with 50 paths of ~700 characters: ~100 KB of paths
+        repo = f"acme/wide-{n}"
+        paths = [f"{'a' * 230}/{'b' * 230}/{'c' * 230}/p{n}-{i:02d}" for i in range(50)]
+        store.bind_repo(NOTES_PRJ, CONN, repo, default_branch="main", role="shared", paths=paths)
+        wide[repo] = paths
+    server = server_for(site)
+    small = (await call(server, EVERYONE, "repo_list", {"project": OTHER_PRJ})).structured_content
+    assert small is not None
+    assert not small["truncated"]
+    assert small["notes"] == []
+    assert small["next_skip"] is None
+    assert small["total"] == 1
+    assert small["repos"][0]["paths"] == ["apps/x"]
+    assert small["repos"][0]["paths_total"] == 1
+    for scope in (NOTES_PRJ, "portfolio"):
+        for budget in (None, 1_000, 20_000):
+            pages = await _list_pages(server, {"project": scope}, budget)
+            assert len(pages) > 1  # the bindings do not fit one page at any budget
+            got: dict[str, list[str]] = {}
+            for page in pages:
+                for row in page["repos"]:
+                    got.setdefault(row["repo"], []).extend(row["paths"])
+                    assert row["paths_total"] == len(wide.get(row["repo"], row["paths"]))
+            for repo, paths in wide.items():
+                assert got[repo] == paths, (scope, budget)  # every path once, in order
+            assert NOTES in got
+            if scope == "portfolio":
+                assert got[MONO] == ["apps/x"]
+    with pytest.raises(ToolError, match="skip must be a whole number"):
+        await call(server, EVERYONE, "repo_list", {"project": NOTES_PRJ, "skip": 9})
+    with pytest.raises(ToolError, match="paths_skip must be a whole number"):
+        await call(server, EVERYONE, "repo_list", {"project": NOTES_PRJ, "skip": 0, "paths_skip": 51})
+
+
+def test_repo_list_cuts_a_sync_error_that_alone_exceeds_the_budget() -> None:
+    from mia.mcp.repo_tools import _page_repos, _size
+    from mia.repos.read import Cut
+
+    row = {"project_id": "p", "repo": "a/b", "paths": ["x"], "paths_total": 1, "error": "\\u202e" * 900}
+    cut = Cut()
+    rows, cursor = _page_repos([row], 0, 0, 1_500, cut)
+    assert _size(rows[0]) <= 1_500
+    assert rows[0]["error"].endswith("...")
+    assert rows[0]["paths"] == ["x"]  # the cut leaves room for a path, so paging moves on
+    assert cursor is None
+    assert cut.truncated
+    assert any("sync error text was cut" in n for n in cut.notes)
+
+
 async def test_refusals_are_one_line_tool_errors(site: Site) -> None:
     server = server_for(site)
     refusals = [
