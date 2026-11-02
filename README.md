@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/brand/mia-logo-dark.svg">
+    <img src="docs/assets/brand/mia-logo.svg" alt="MIA" width="186" height="64">
+  </picture>
+</p>
+
 # MIA (Mobile Intelligence Agent)
 
 **All your app growth data. One MCP. Your server.**

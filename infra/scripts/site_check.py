@@ -7,7 +7,8 @@
    give today.
 2. `pnpm build` in site/ (installs from the lockfile first when node_modules is missing). The build fails on
    a broken internal link or anchor (starlight-links-validator).
-3. The built site: every required page exists, no script or stylesheet is loaded from another host (no
+3. The brand assets (P12.06): the site's logo, favicon and token copies equal docs/assets/brand/.
+4. The built site: every required page exists, no script or stylesheet is loaded from another host (no
    analytics, U-05; the site counter is M-02) and dist/install.sh equals deploy/install.sh.
 
 Usage: site_check.py [--no-build]   Exit: 0 clean · 1 problem
@@ -27,7 +28,25 @@ REQUIRED = ['index.html', 'install/index.html', 'install/vps/index.html', 'insta
             'sources/index.html', 'reference/data-dictionary/index.html', 'reference/mcp-tools/index.html',
             'writes/index.html', 'backup-upgrade/index.html', 'connector-development/index.html',
             'faq/index.html']
+# Site copy -> canonical brand asset (docs/product/launch.md, Brand). Edit the canonical file, then copy.
+BRAND_COPIES = {
+    'site/src/assets/mia-logo.svg': 'docs/assets/brand/mia-logo.svg',
+    'site/src/assets/mia-logo-dark.svg': 'docs/assets/brand/mia-logo-dark.svg',
+    'site/public/favicon.svg': 'docs/assets/brand/mia-mark.svg',
+    'site/src/styles/brand.css': 'docs/assets/brand/brand.css',
+}
 EXTERNAL = re.compile(r'<(?:script|link|iframe|img)\b[^>]*\b(?:src|href)=["\'](?:https?:)?//', re.I)
+
+
+def brand_problems(root):
+    problems = []
+    for copy, source in BRAND_COPIES.items():
+        a, b = os.path.join(root, copy), os.path.join(root, source)
+        if not os.path.isfile(a) or not os.path.isfile(b):
+            problems.append(f'{copy}: missing (or its source {source})')
+        elif open(a, 'rb').read() != open(b, 'rb').read():
+            problems.append(f'{copy}: differs from {source} (copy the canonical brand asset)')
+    return problems
 
 
 def dist_problems(dist):
@@ -62,6 +81,11 @@ def main():
     if not run(['uv', 'run', 'mia', 'dev', 'site-reference', '--check'], os.path.join(REPO, 'backend')):
         print('FAIL site reference pages out of date (run `uv run mia dev site-reference` in backend/)')
         return 1
+    brand = brand_problems(REPO)
+    for p in brand:
+        print(f'FAIL {p}')
+    if brand:
+        return 1
     if args.no_build:
         print('OK site reference pages (build skipped)')
         return 0
@@ -78,7 +102,8 @@ def main():
     for p in problems:
         print(f'FAIL {p}')
     if not problems:
-        print(f'OK site: reference pages current, build clean, {len(REQUIRED)} required pages, no third-party load')
+        print(f'OK site: reference pages current, brand assets shared, build clean, {len(REQUIRED)} required pages, '
+              'no third-party load')
     return 1 if problems else 0
 
 

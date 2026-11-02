@@ -24,11 +24,14 @@ export default defineConfig({
   integrations: [
     starlight({
       title: "MIA",
+      // Brand assets (P12.06): copies of docs/assets/brand/, kept identical by site:check.
+      logo: { light: "./src/assets/mia-logo.svg", dark: "./src/assets/mia-logo-dark.svg", replacesTitle: true },
+      favicon: "/favicon.svg",
       description:
         "Self-hosted, open source data layer that gives your AI agent all your app growth data through one MCP server.",
       social: [{ icon: "github", label: "GitHub", href: REPO }],
       editLink: { baseUrl: `${REPO}/edit/main/site/` },
-      customCss: ["./src/styles/custom.css"],
+      customCss: ["./src/styles/brand.css", "./src/styles/custom.css"],
       plugins: [starlightLinksValidator()],
       sidebar: [
         { label: "Install", items: [{ autogenerate: { directory: "install" } }] },

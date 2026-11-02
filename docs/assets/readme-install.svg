@@ -3,14 +3,15 @@
   <title id="t">MIA install in three steps</title>
   <desc id="d">An animated terminal: create the master key, start MIA with docker compose, load demo data in the
   panel, connect Claude Code with the MCP command and ask a first question.</desc>
+  <!-- Colors and the monospace stack are the brand tokens (docs/assets/brand/brand.css, P12.06). -->
   <style>
     .bg { fill: #0f172a; }
     .bar { fill: #1e293b; }
     .dot1 { fill: #ef4444; } .dot2 { fill: #f59e0b; } .dot3 { fill: #22c55e; }
-    text { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 14px; fill: #e2e8f0; }
-    .c { fill: #64748b; }
-    .p { fill: #38bdf8; }
-    .ok { fill: #4ade80; }
+    text { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; font-size: 14px; fill: #e2e8f0; }
+    .c { fill: #94a3b8; }
+    .p { fill: #b4abff; }
+    .ok { fill: #22c55e; }
     .hd { fill: #94a3b8; font-size: 13px; }
     .l { opacity: 0; animation-duration: 16s; animation-iteration-count: infinite; }
     .l1 { animation-name: s1; } .l2 { animation-name: s2; } .l3 { animation-name: s3; } .l4 { animation-name: s4; }
