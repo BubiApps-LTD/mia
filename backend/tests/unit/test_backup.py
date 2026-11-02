@@ -26,6 +26,7 @@ import pytest
 
 from mia.backup import (
     BackupError,
+    BackupResult,
     create_backup,
     daily_backup,
     local_backups,
@@ -337,3 +338,62 @@ def test_the_service_takes_the_daily_local_backup(data_dir: Path) -> None:
     with TestClient(create_app(scheduler=True)):
         time.sleep(0.5)
     assert len(local_backups(data_dir)) == 1, "one a day: a restart does not take another"
+
+
+# --- P10 review rx: data-loss classes -------------------------------------------------------------------
+
+
+def test_same_second_backups_each_publish_a_complete_archive(
+    folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two backups in one UTC second never share a partial file: the one that finishes first publishes its
+    own complete archive while the other is still writing, and the other gets the next name."""
+    moment = datetime(2026, 10, 1, 3, 0, tzinfo=UTC)
+    first_waiting, second_writing, first_done = threading.Event(), threading.Event(), threading.Event()
+    original = tarfile.TarFile.add
+
+    def add(self: tarfile.TarFile, name: str, arcname: str | None = None, **kwargs: object) -> None:
+        who = threading.current_thread().name
+        if arcname == "state.sqlite" and who == "first":
+            first_waiting.set()
+            second_writing.wait(20)
+        elif arcname == "state.sqlite" and who == "second":
+            second_writing.set()
+            first_done.wait(20)
+        original(self, name, arcname, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(tarfile.TarFile, "add", add)
+    results: dict[str, object] = {}
+
+    def run(who: str) -> None:
+        try:
+            results[who] = create_backup(folder, clock=_at(moment))
+        except BaseException as exc:  # the assertions below report it
+            results[who] = exc
+
+    first = threading.Thread(target=run, args=("first",), name="first")
+    second = threading.Thread(target=run, args=("second",), name="second")
+    first.start()
+    assert first_waiting.wait(20)
+    second.start()
+    first.join(30)
+    try:
+        done = results.get("first")
+        assert isinstance(done, BackupResult), done
+        # The first call reported success: what it names must be its complete archive right now.
+        with tarfile.open(done.path) as tar:
+            manifest = json.loads(tar.extractfile("backup.json").read())  # type: ignore[union-attr]
+            assert set(manifest["files"]) <= set(tar.getnames())
+    finally:
+        first_done.set()
+        second.join(30)
+    other = results.get("second")
+    assert isinstance(other, BackupResult), other
+    assert other.path != done.path
+    for archive in (done.path, other.path):
+        with tarfile.open(archive) as tar:
+            manifest = json.loads(tar.extractfile("backup.json").read())  # type: ignore[union-attr]
+            for rel, info in manifest["files"].items():
+                assert len(tar.extractfile(rel).read()) == info["bytes"]  # type: ignore[union-attr]
+    assert sorted(local_backups(folder)) == sorted([done.path, other.path])
+    assert not [p for p in (folder / "backups").iterdir() if p.name.endswith(".partial")]

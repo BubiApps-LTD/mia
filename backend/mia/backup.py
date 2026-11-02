@@ -10,11 +10,14 @@ suppression list. No pull or generation is published and no lake file is deleted
 hard links pin the files, so hashing and archiving run while the writer goes on. The staging folder is
 ``<data dir>/backups/.staging-<id>`` (same file system, removed at the end).
 
-**Archive.** One uncompressed tar (the Parquet and DuckDB files are compressed already) written to
-``<name>.partial`` and renamed when complete. ``backup.json`` names the format, the MIA version, the state
-schema revision, the generation, a digest of the warehouse models, the master key ids the vault records
-need (the key itself is never included) and the SHA-256 of every member; ``lake_files`` holds the SHA-256
-of every live lake file, so a backup without the lake can be checked against the lake it is restored onto.
+**Archive.** One uncompressed tar (the Parquet and DuckDB files are compressed already) written to a
+partial file of its own (``.mia-backup-<id>.partial``) and published only when complete, by a hard link
+that claims the name atomically and never overwrites: two backups of one UTC second get
+``mia-backup-<stamp>.tar`` and ``mia-backup-<stamp>-1.tar``. ``backup.json`` names the format, the MIA
+version, the state schema revision, the generation, a digest of the warehouse models, the master key ids
+the vault records need (the key itself is never included) and the SHA-256 of every member; ``lake_files``
+holds the SHA-256 of every live lake file, so a backup without the lake can be checked against the lake it
+is restored onto.
 
 Three kinds:
 
@@ -45,7 +48,7 @@ import shutil
 import sqlite3
 import tarfile
 import uuid
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
@@ -206,20 +209,41 @@ def _online_backup(source: Path, target: Path) -> None:
     os.chmod(target, 0o600)
 
 
-def _archive_name(folder: Path, moment: datetime) -> Path:
+def _archive_names(folder: Path, moment: datetime) -> Iterator[Path]:
+    """``mia-backup-<stamp>.tar``, then ``-1``, ``-2``, ... (two backups can share a UTC second)."""
     base = f"mia-backup-{moment.astimezone(UTC).strftime(_STAMP)}"
-    candidate = folder / f"{base}.tar"
+    yield folder / f"{base}.tar"
     n = 1
-    while candidate.exists():
-        candidate = folder / f"{base}-{n}.tar"
+    while True:
+        yield folder / f"{base}-{n}.tar"
         n += 1
-    return candidate
 
 
-def _write_tar(staging: Path, out: Path, manifest: dict[str, Any]) -> int:
-    out.parent.mkdir(mode=FOLDER_MODE, parents=True, exist_ok=True)
-    partial = out.with_name(f".{out.name}.partial")
-    partial.unlink(missing_ok=True)
+def _publish(partial: Path, candidates: Iterable[Path]) -> Path | None:
+    """Give the complete ``partial`` the first free name of ``candidates`` (None: every name is taken).
+
+    A hard link claims a name atomically and fails when it exists, so an archive is never overwritten and
+    two backups of one UTC second never end up under one name. A file system without hard links (some FUSE
+    mounts) falls back to a rename after an existence check: only that name check is not atomic there.
+    """
+    for candidate in candidates:
+        try:
+            os.link(partial, candidate)
+        except FileExistsError:
+            continue
+        except OSError:
+            if candidate.exists():
+                continue
+            os.rename(partial, candidate)
+        fsync_dir(candidate.parent)
+        return candidate
+    return None
+
+
+def _write_tar(staging: Path, candidates: Iterable[Path], folder: Path, manifest: dict[str, Any]) -> Path:
+    """Write the archive to a partial file of this call alone, then publish it complete (``_publish``)."""
+    folder.mkdir(mode=FOLDER_MODE, parents=True, exist_ok=True)
+    partial = folder / f".mia-backup-{uuid.uuid4().hex}.partial"  # one writer per partial file
     (staging / MANIFEST_NAME).write_text(json.dumps(manifest, sort_keys=True, indent=1), encoding="utf-8")
     try:
         fd = os.open(partial, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
@@ -230,12 +254,12 @@ def _write_tar(staging: Path, out: Path, manifest: dict[str, Any]) -> int:
             tar.close()
             raw.flush()
             os.fsync(raw.fileno())
-        os.replace(partial, out)
-        fsync_dir(out.parent)
-    except BaseException:
+        published = _publish(partial, candidates)
+    finally:
         partial.unlink(missing_ok=True)
-        raise
-    return out.stat().st_size
+    if published is None:
+        raise BackupError("the archive name was taken meanwhile; backups are never overwritten")
+    return published
 
 
 # --- backup -------------------------------------------------------------------------------------------------
@@ -255,14 +279,14 @@ def create_backup(
     moment = clock()
     incremental = out is not None and out.is_dir()
     kind: Kind = "full" if out is not None and not incremental else "local"
-    if out is None:
-        target = _archive_name(data_dir / BACKUPS_DIR, moment)
-    elif incremental:
-        target = _archive_name(out, moment)
+    folder = data_dir / BACKUPS_DIR if out is None else (out if incremental else out.parent)
+    candidates: Iterable[Path]
+    if out is not None and not incremental:
+        if out.exists():
+            raise BackupError(f"{out} already exists; backups are never overwritten")
+        candidates = (out,)
     else:
-        target = out
-        if target.exists():
-            raise BackupError(f"{target} already exists; backups are never overwritten")
+        candidates = _archive_names(folder, moment)
     staging = data_dir / BACKUPS_DIR / f".staging-{uuid.uuid4().hex}"
     staging.mkdir(mode=FOLDER_MODE, parents=True)
     lake = data_dir / "lake"
@@ -321,10 +345,10 @@ def create_backup(
             "files": files,
             "lake_files": {rel: f.sha256 for rel, f in sorted(live.items())},
         }
-        size = _write_tar(staging, target, manifest)
+        target = _write_tar(staging, candidates, folder, manifest)
     finally:
         shutil.rmtree(staging, ignore_errors=True)
-    return BackupResult(target, kind, generation, len(live), copied, keys, size)
+    return BackupResult(target, kind, generation, len(live), copied, keys, target.stat().st_size)
 
 
 def local_backups(data_dir: Path) -> list[Path]:
