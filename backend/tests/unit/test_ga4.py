@@ -336,10 +336,66 @@ async def test_quota_protection_stops_before_the_reserve_and_waits_for_the_reset
         await connector.pull_report_to_lake(client, writer, DOCS_PROPERTY, GOOGLE_ADS_DAILY, *GA4_WINDOW)
 
 
+async def test_a_quota_observation_expires_at_its_budgets_reset(tmp_path: Path) -> None:
+    """P5 review RX-2: an hourly budget observed at its reserve refuses only until the next hour, a daily one
+    until midnight Pacific time; after the reset the next request goes out and brings a fresh observation."""
+    key = docs_key()
+    api = FakeGa4Api(properties=docs_sample(), public_key=key.public_key())
+    clock = Clock(step=timedelta(0))
+    connector = Ga4Connector(docs_credential(key), transport=api, now=clock)
+    prop = api.prop(DOCS_PROPERTY)
+    assert prop is not None
+    prop.remaining["tokensPerHour"] = 4_005  # one request leaves 3,995 ≤ the 4,000 reserve
+    client = make_client(connector.egress_domains, api)
+    writer = LakeWriter(tmp_path, clock=Clock())
+    await connector.pull_report_to_lake(client, writer, DOCS_PROPERTY, EVENTS_DAILY, *GA4_WINDOW)
+    with pytest.raises(RateLimited, match="tokensPerHour"):
+        await connector.pull_report_to_lake(client, writer, DOCS_PROPERTY, EVENTS_DAILY, *GA4_WINDOW)
+    clock.now = datetime(2026, 1, 10, 18, 59, 59, tzinfo=UTC)
+    with pytest.raises(RateLimited, match="tokensPerHour"):  # still the same hour
+        await connector.pull_report_to_lake(client, writer, DOCS_PROPERTY, EVENTS_DAILY, *GA4_WINDOW)
+
+    prop.remaining["tokensPerHour"] = 40_000  # GA4 refilled the hour
+    clock.now = datetime(2026, 1, 10, 19, 0, 1, tzinfo=UTC)
+    sent = len(api.queries)
+    await connector.pull_report_to_lake(client, writer, DOCS_PROPERTY, EVENTS_DAILY, *GA4_WINDOW)
+    assert len(api.queries) > sent  # the stale observation no longer blocks; a fresh one replaced it
+    assert connector.quota.remaining[DOCS_PROPERTY]["tokensPerHour"] > 4_000
+
+    prop.remaining["tokensPerDay"] = 20_005  # the daily budget at its reserve, observed at 19:00 UTC
+    await connector.pull_report_to_lake(client, writer, DOCS_PROPERTY, EVENTS_DAILY, *GA4_WINDOW)
+    clock.now = datetime(2026, 1, 11, 7, 59, 59, tzinfo=UTC)  # 23:59:59 Pacific: the same quota day
+    with pytest.raises(RateLimited, match="daily quota"):
+        await connector.pull_report_to_lake(client, writer, DOCS_PROPERTY, EVENTS_DAILY, *GA4_WINDOW)
+    prop.remaining["tokensPerDay"] = 200_000
+    clock.now = datetime(2026, 1, 11, 8, 0, 1, tzinfo=UTC)  # after midnight Pacific
+    await connector.pull_report_to_lake(client, writer, DOCS_PROPERTY, EVENTS_DAILY, *GA4_WINDOW)
+
+
+def test_quota_guard_forgets_each_budget_after_its_own_reset() -> None:
+    guard = QuotaGuard()
+    answer = {
+        "propertyQuota": {
+            "tokensPerDay": {"consumed": 5, "remaining": 19_000},
+            "tokensPerHour": {"consumed": 5, "remaining": 3_000},
+            "concurrentRequests": {"consumed": 0, "remaining": 0},
+        }
+    }
+    guard.observe(DOCS_PROPERTY, answer, NOW)  # 18:30 UTC = 10:30 Pacific
+    with pytest.raises(RateLimited, match="daily quota"):
+        guard.check(DOCS_PROPERTY, NOW + timedelta(hours=1))  # the hourly one is gone, the daily one not
+    with pytest.raises(RateLimited, match="daily quota"):
+        guard.check(DOCS_PROPERTY, datetime(2026, 1, 11, 7, 59, tzinfo=UTC))
+    guard.check(DOCS_PROPERTY, datetime(2026, 1, 11, 8, 0, tzinfo=UTC))  # midnight Pacific: all expired
+    assert DOCS_PROPERTY not in guard.remaining
+
+
 def test_quota_guard_without_an_answer_lets_the_first_request_through() -> None:
     guard = QuotaGuard()
     guard.check(DOCS_PROPERTY, NOW)
-    guard.observe(DOCS_PROPERTY, {"propertyQuota": {"tokensPerDay": {"consumed": 5, "remaining": 19_000}}})
+    guard.observe(
+        DOCS_PROPERTY, {"propertyQuota": {"tokensPerDay": {"consumed": 5, "remaining": 19_000}}}, NOW
+    )
     with pytest.raises(RateLimited):
         guard.check(DOCS_PROPERTY, NOW)
     guard.check(OTHER_PROPERTY, NOW)

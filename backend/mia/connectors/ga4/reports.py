@@ -16,7 +16,9 @@
 - **Property quota:** every request asks ``returnPropertyQuota``; ``QuotaGuard`` keeps the last answer and
   refuses the next request (``RateLimited`` with the wait to the next hour or Pacific day) once a token,
   concurrency or thresholded-request budget falls to its reserve, so the user's own GA4 use and the
-  agent's ``source_query_ga4`` budget keep their share.
+  agent's ``source_query_ga4`` budget keep their share. Each observation holds only until its budget resets
+  (the next hour, midnight Pacific, a minute for concurrency): a refusal sends no request, so a kept
+  observation would otherwise never be replaced.
 """
 
 import json
@@ -345,15 +347,36 @@ class QuotaReserve:
     """10 % of the 120 potentially thresholded requests per hour."""
 
 
+CONCURRENCY_HOLD: Final = timedelta(seconds=60)
+"""How long an observed ``concurrentRequests`` count holds (concurrency frees as requests finish)."""
+
+
+def quota_reset(key: str, observed: datetime) -> datetime:
+    """When the budget ``key`` observed at ``observed`` resets: midnight Pacific for the daily tokens, the
+    next hour for the hourly budgets, ``CONCURRENCY_HOLD`` later for concurrency."""
+    if key == "tokensPerDay":
+        return observed + until_next_day(observed)
+    if key == "concurrentRequests":
+        return observed + CONCURRENCY_HOLD
+    return observed + until_next_hour(observed)
+
+
 @dataclass
 class QuotaGuard:
-    """The property's remaining quota as GA4 last reported it (``returnPropertyQuota``), per property."""
+    """The property's remaining quota as GA4 last reported it (``returnPropertyQuota``), per property.
+
+    Each budget's observation expires at that budget's reset (``quota_reset``): a refused request brings no
+    new answer, so without the expiry one observation at the reserve would refuse every later request.
+    """
 
     reserve: QuotaReserve = field(default_factory=QuotaReserve)
     remaining: dict[str, dict[str, int]] = field(default_factory=dict)
-    """Property id → quota name → remaining, from the last answer."""
+    """Property id → quota name → remaining, from the last answer (unexpired budgets only after ``check``)."""
+    expires: dict[str, dict[str, datetime]] = field(default_factory=dict)
+    """Property id → quota name → when that observation stops holding (its budget's reset)."""
 
-    def observe(self, property_id: str, answer: Mapping[str, Any]) -> None:
+    def observe(self, property_id: str, answer: Mapping[str, Any], now: datetime) -> None:
+        """Keep the remaining budgets of ``answer`` (received at ``now``) until their resets."""
         quota = answer.get("propertyQuota")
         if not isinstance(quota, Mapping):
             return
@@ -366,10 +389,25 @@ class QuotaGuard:
                     seen[key] = left
         if seen:
             self.remaining[property_id] = seen
+            self.expires[property_id] = {key: quota_reset(key, now) for key in seen}
+
+    def current(self, property_id: str, now: datetime) -> dict[str, int]:
+        """The budgets observed for ``property_id`` whose reset has not passed at ``now`` (expired ones are
+        dropped)."""
+        left = self.remaining.get(property_id, {})
+        until = self.expires.get(property_id, {})
+        fresh = {k: v for k, v in left.items() if k in until and now < until[k]}
+        if fresh:
+            self.remaining[property_id] = fresh
+            self.expires[property_id] = {k: until[k] for k in fresh}
+        else:
+            self.remaining.pop(property_id, None)
+            self.expires.pop(property_id, None)
+        return fresh
 
     def check(self, property_id: str, now: datetime) -> None:
-        """``RateLimited`` (with the wait to the budget's reset) when a budget is at its reserve."""
-        left = self.remaining.get(property_id)
+        """``RateLimited`` (with the wait to its reset) when an unexpired budget is at its reserve."""
+        left = self.current(property_id, now)
         if not left:
             return
         if left.get("tokensPerDay", self.reserve.tokens_per_day + 1) <= self.reserve.tokens_per_day:

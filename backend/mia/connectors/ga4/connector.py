@@ -284,7 +284,7 @@ class Ga4Connector:
                     "POST", url, headers=headers, content=json.dumps(body, separators=(",", ":")).encode()
                 )
             answer = _json_object(response.body, f"GA4 report {report.report_def_id}")
-            self.quota.observe(property_id, answer)
+            self.quota.observe(property_id, answer, self._now())
             page = answer.get("rows") or []
             if not isinstance(page, list):
                 raise BadResponse(f"GA4 report {report.report_def_id}: rows is not a list")
@@ -415,7 +415,7 @@ class Ga4Connector:
                 "POST", url, headers=headers, content=json.dumps(body, separators=(",", ":")).encode()
             )
         answer = _json_object(response.body, f"GA4 agent report {report.report_def_id}")
-        quota.observe(property_id, answer)
+        quota.observe(property_id, answer, self._now())
         after(answer)
         if settings is None:
             return report_answer_rows(report, property_id, answer, start, end)
@@ -578,7 +578,7 @@ class Ga4Connector:
             client, tokens, str(first["property_id"]), EVENTS_DAILY, day, day, first_page_only=True
         )
         notes = [f"{len(props)} GA4 property(ies) visible; reports of {first['display_name']} are readable."]
-        left = self.quota.remaining.get(str(first["property_id"]), {})
+        left = self.quota.current(str(first["property_id"]), self._now())
         if "tokensPerDay" in left:
             notes.append(f"{left['tokensPerDay']} daily quota tokens left.")
         return ConnectionCheck(message=" ".join(notes))
