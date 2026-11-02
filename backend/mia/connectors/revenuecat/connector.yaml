@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # C-01 RevenueCat (docs/connectors/revenuecat.md): a nightly full customer scan of one project (REST), the
-# Scheduled Data Exports bucket (transactions), optional Charts and optional webhooks.
+# Scheduled Data Exports bucket (transactions), optional Charts, optional webhooks and the daily offerings
+# snapshot (P7.13).
 id: revenuecat
 display_name: RevenueCat
 category: revenue
@@ -67,8 +68,9 @@ auth:
       url: https://app.revenuecat.com/
     - text: >-
         Create a new secret API key, version v2. Give it read-only access to Customer information
-        (customers, subscriptions, purchases) and to Project configuration (projects, apps, products).
-        Charts & metrics read is optional.
+        (customers, subscriptions, purchases) and to Project configuration (projects, apps, products,
+        offerings, packages). Charts & metrics read is optional; without offerings and packages read MIA
+        keeps no offering history.
       url: https://www.revenuecat.com/docs/projects/authentication
     - text: Copy the key (it starts with sk_) and paste it here. RevenueCat shows it only once.
     - text: >-
@@ -214,3 +216,20 @@ streams:
     caveats: >-
       Optional. RevenueCat's own chart values (vendor_computed): RevenueCat recomputes recent days, so the
       last 30 days are pulled again. Charts & Metrics allow 25 requests a minute.
+  - name: offerings
+    cursor: full_snapshot
+    max_window_days: 1
+    backfill_depth_days: 0
+    restatement_days: 0
+    replacement:
+      mode: append
+    schedule:
+      every: 1d
+      publication_lag_days: 0
+    retention_window_days: null
+    caveats: >-
+      Every offering of the project with its packages and the products attached to them, metadata and the
+      current flag, one snapshot a day; RevenueCat keeps no offering history, so hist.offerings dates a
+      change at the first snapshot that showed it. API v2 documents no targeting rules, so targeting_json
+      stays empty unless the answer carries them. Needs project_configuration:offerings:read and
+      project_configuration:packages:read (optional: without them only this stream stops).

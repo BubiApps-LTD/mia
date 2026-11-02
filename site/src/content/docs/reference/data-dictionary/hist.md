@@ -258,7 +258,7 @@ SKAdNetwork conversion value schemas with their validity range: what a fine or c
 
 ## hist.offerings
 
-RevenueCat offering history: offerings with their packages, products, metadata and targeting, one version per run of equal snapshots. The pull and its permission (project configuration read) are a follow-up task; until then the table is empty.
+RevenueCat offering history: offerings with their packages, products, metadata and targeting, one version per run of equal snapshots. Pulled daily; the v2 key needs the offerings and packages read permissions of project configuration.
 
 - **Grain:** one row per RevenueCat offering, package and product and version as MIA observed it
 - **Keys:** `provider`, `account_id`, `offering_id`, `package_id`, `product_id`, `valid_from`
@@ -273,7 +273,9 @@ RevenueCat offering history: offerings with their packages, products, metadata a
 
 **Pitfalls**
 
-- Empty until MIA pulls the source: the stream is declared but no connector pulls it yet (owner decision KR4).
+- Empty for a project whose v2 key lacks project_configuration:offerings:read or project_configuration:packages:read (the stream is optional).
+- An offering without packages has one row with package_id NULL; a package without products one row with product_id NULL.
+- RevenueCat's API v2 documents no targeting rules on an offering: targeting_json is NULL unless the answer carries them.
 - A version is known from the first snapshot that showed it, so valid_from can be up to a snapshot interval after the real change.
 - metadata_json and targeting_json are RevenueCat's JSON as returned; names and metadata are user text (untrusted).
 

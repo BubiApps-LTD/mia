@@ -27,7 +27,7 @@ Connect it on the RevenueCat card of the project's **Sources** tab (or the setup
 ## Step by step
 
 1. Open the RevenueCat dashboard, choose the project and go to Project settings → API keys. ([open](https://app.revenuecat.com/))
-2. Create a new secret API key, version v2. Give it read-only access to Customer information (customers, subscriptions, purchases) and to Project configuration (projects, apps, products). Charts &amp; metrics read is optional. ([open](https://www.revenuecat.com/docs/projects/authentication))
+2. Create a new secret API key, version v2. Give it read-only access to Customer information (customers, subscriptions, purchases) and to Project configuration (projects, apps, products, offerings, packages). Charts &amp; metrics read is optional; without offerings and packages read MIA keeps no offering history. ([open](https://www.revenuecat.com/docs/projects/authentication))
 3. Copy the key (it starts with sk_) and paste it here. RevenueCat shows it only once.
 4. Optional, with an export plan: in Integrations → Scheduled Data Exports, note the bucket RevenueCat writes to, then create a key that can only list and read that bucket (S3 IAM policy with s3:ListBucket and s3:GetObject, a GCS HMAC key of a Storage Object Viewer, or an Azure SAS token with read and list rights) and enter it below. ([open](https://www.revenuecat.com/docs/integrations/scheduled-data-exports))
 
@@ -48,6 +48,7 @@ Connect it on the RevenueCat card of the project's **Sources** tab (or the setup
 | `transactions` | 0 days | 0 days | not limited |
 | `webhook_events` | 0 days | 0 days | not limited |
 | `charts` | 365 days | 30 days | not limited |
+| `offerings` | 0 days | 0 days | not limited |
 
 ## Network access
 

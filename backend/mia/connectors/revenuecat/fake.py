@@ -14,6 +14,10 @@ without a bearer key and HTTP 403 ``authorization_error`` for a permission the k
   (``connector:contract``).
 - ``status`` forces an HTTP error; ``redirect_host`` points every ``next_page`` at that host (the
   contract's egress probe); ``forbidden`` answers 403 for the endpoints of those permissions.
+- Offerings (P7.13): ``GET /v2/projects/{id}/offerings``, ``.../offerings/{offering_id}/packages`` and
+  ``.../packages/{package_id}/products`` (items ``{"product": {...}, "eligibility_criteria"}``) answer the
+  project's ``offerings`` (each with its nested ``packages`` and their ``products``); the docs sample has a
+  current offering with three packages, a second one with an empty package and one without packages.
 - Charts (P4.04): ``GET /v2/projects/{id}/charts/{name}`` answers the project's ``charts`` (a 404 for any
   other chart). ``FakeExportBucket`` is an S3/GCS (ListObjectsV2, SigV4 header) or Azure (List Blobs, SAS)
   bucket of export files; ``docs_export_files()`` are the Transactions files of the docs sample and
@@ -48,6 +52,13 @@ class FakeProject:
     apps: list[dict[str, Any]] = field(default_factory=list)
     products: list[dict[str, Any]] = field(default_factory=list)
     charts: dict[str, dict[str, Any]] = field(default_factory=dict)
+    offerings: list[dict[str, Any]] = field(default_factory=list)
+    """Offerings with a nested ``packages`` list, each package with a nested ``products`` list (ids)."""
+
+    def package(self, package_id: str) -> dict[str, Any] | None:
+        return next(
+            (pkg for o in self.offerings for pkg in o.get("packages", []) if pkg["id"] == package_id), None
+        )
 
     def rows(self) -> int:
         """The raw rows a full scan of this project yields."""
@@ -179,7 +190,38 @@ def docs_sample() -> list[FakeProject]:
         "rc-user-003": [_attr("$displayName", "Test Person", "2026-01-10")],
     }
     p.charts = docs_charts()
+    p.offerings = docs_offerings(p.id)
     return [p]
+
+
+def _package(pid: str, ident: str, lookup: str, position: int | None, products: list[str]) -> dict[str, Any]:
+    return {"object": "package", "id": ident, "lookup_key": lookup,
+            "display_name": lookup.removeprefix("$rc_"), "position": position,
+            "created_at": _ms("2025-06-03"), "products": products}  # fmt: skip
+
+
+def docs_offerings(pid: str) -> list[dict[str, Any]]:
+    """The documented offering and package shapes with synthetic values (P4.14 re-records)."""
+    return [
+        {"object": "offering", "id": "ofrnge1a2b3c4d5", "lookup_key": "default", "display_name": "Default",
+         "is_current": True, "created_at": _ms("2025-06-03"), "project_id": pid,
+         "metadata": {"title": "Go Premium", "cta": {"color": "#FFAA00"}},
+         "packages": [
+             _package(pid, "pkge1a2b3c4d5", "$rc_monthly", 1, ["prod1a2b3c4d5e"]),
+             _package(pid, "pkge6f7g8h9i0", "$rc_annual", 2, ["prod6f7g8h9i0j"]),
+             _package(pid, "pkgek1l2m3n4o", "$rc_lifetime", 3, ["prodk1l2m3n4o5"]),
+         ]},
+        {"object": "offering", "id": "ofrngf6g7h8i9j0", "lookup_key": "winter_sale",
+         "display_name": "Winter sale",
+         "is_current": False, "created_at": _ms("2025-12-01"), "project_id": pid, "metadata": None,
+         "packages": [
+             _package(pid, "pkgep1q2r3s4t", "$rc_annual", 1, ["prod6f7g8h9i0j", "prod1a2b3c4d5e"]),
+             _package(pid, "pkgeu5v6w7x8y", "$rc_custom_gift", None, []),
+         ]},
+        {"object": "offering", "id": "ofrngz9y8x7w6v", "lookup_key": "holdout", "display_name": "Holdout",
+         "is_current": False, "created_at": _ms("2026-01-05"), "project_id": pid, "metadata": {},
+         "packages": []},
+    ]  # fmt: skip
 
 
 def _cohort(day: str) -> int:
@@ -440,7 +482,16 @@ _PERMISSIONS: Final = {
     "subscriptions": "customer_information:subscriptions:read",
     "purchases": "customer_information:purchases:read",
     "charts": "charts_metrics:charts:read",
+    "offerings": "project_configuration:offerings:read",
+    "packages": "project_configuration:packages:read",
 }
+
+
+def _item_id(item: Mapping[str, Any]) -> str:
+    """The paging cursor of a list item (a package's product items carry the product's id)."""
+    if "product" in item and "id" not in item:
+        return str(item["product"]["id"])
+    return str(item.get("id", item.get("name")))
 
 
 def _error(status: int, kind: str, message: str) -> Response:
@@ -511,6 +562,28 @@ class FakeRevenueCatApi:
                 if rest[2] not in by_customer and all(c["id"] != rest[2] for c in project.customers):
                     return _error(404, "resource_missing", "Customer not found.")
                 items = by_customer.get(rest[2], [])
+            elif rest[1:] == ["offerings"]:
+                kind = "offerings"
+                items = [{k: v for k, v in o.items() if k != "packages"} for o in project.offerings]
+            elif len(rest) == 4 and rest[1] == "offerings" and rest[3] == "packages":
+                kind = "packages"
+                offering = next((o for o in project.offerings if o["id"] == rest[2]), None)
+                if offering is None:
+                    return _error(404, "resource_missing", "Offering not found.")
+                items = [{k: v for k, v in pkg.items() if k != "products"} for pkg in offering["packages"]]
+            elif len(rest) == 4 and rest[1] == "packages" and rest[3] == "products":
+                kind = "packages"
+                package = project.package(rest[2])
+                if package is None:
+                    return _error(404, "resource_missing", "Package not found.")
+                by_id = {prod["id"]: prod for prod in project.products}
+                items = [
+                    {
+                        "product": by_id.get(ident, {"object": "product", "id": ident}),
+                        "eligibility_criteria": "all",
+                    }
+                    for ident in package["products"]
+                ]
             elif len(rest) == 3 and rest[1] == "charts":
                 if _PERMISSIONS["charts"] in self.forbidden:
                     return _error(403, "authorization_error", f"The API key lacks {_PERMISSIONS['charts']}.")
@@ -527,12 +600,12 @@ class FakeRevenueCatApi:
         limit = min(int(q.get("limit", "20")), self.page_size)
         start = 0
         if "starting_after" in q:
-            ids = [str(i.get("id", i.get("name"))) for i in items]
+            ids = [_item_id(i) for i in items]
             start = ids.index(q["starting_after"]) + 1 if q["starting_after"] in ids else len(ids)
         page = copy.deepcopy(items[start : start + limit])
         body: dict[str, Any] = {"object": "list", "items": page, "next_page": None, "url": parts.path}
         if start + limit < len(items):
-            last = str(page[-1].get("id", page[-1].get("name")))
+            last = _item_id(page[-1])
             following = f"{parts.path}?starting_after={last}&limit={limit}"
             body["next_page"] = (
                 f"https://{self.redirect_host}{following}" if self.redirect_host is not None else following

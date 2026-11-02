@@ -1,6 +1,6 @@
 # Source catalog
 
-> Last updated: 2026-11-02 — P7.12 · Source: blueprint §10, §10.1, §10.2 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-11-02 — P7.13 · Source: blueprint §10, §10.1, §10.2 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 The information in this section was verified against official documentation on 2026-10-30 (references [§29](../reference/bibliography.md)). The "(SP-xx)" mark indicates a point that could not be verified and will be closed by a spike. Each connector's `connector.yaml` file is generated from this section; changes require an ADR.
 
@@ -8,7 +8,7 @@ The information in this section was verified against official documentation on 2
 
 | # | Source | Category | Credential | Main streams | History | Restatement | Write | Phase |
 |---|---|---|---|---|---|---|---|---|
-| C-01 | [RevenueCat](revenuecat.md) | Revenue | v2 secret key (+ bucket) | Export files / customers, subscriptions, transactions, attributes; Charts (vendor); REST path since P4.03, export, webhook and Charts since P4.04 | As much as the export contains; REST: all | Export `updated_at`; REST 7 days | — | P4 |
+| C-01 | [RevenueCat](revenuecat.md) | Revenue | v2 secret key (+ bucket) | Export files / customers, subscriptions, transactions, attributes; Charts (vendor); REST path since P4.03, export, webhook and Charts since P4.04; offerings since P7.13 | As much as the export contains; REST: all | Export `updated_at`; REST 7 days | — | P4 |
 | C-02 | [Adapty](adapty.md) | Revenue | App ID + bucket (+ optional API key) | S3/GCS daily events → `core.revenue_events`, paywall visits → `core.paywall_events`; analytics export → `core.vendor_charts` (vendor) since P6.02 | Manual date-range export | 3 days | — | P6 |
 | C-03 | [Superwall](superwall.md) | Paywall + revenue | Org API key (`data:read`) + application IDs | Query API (ClickHouse SQL): events → `core.paywall_events`, transactions (raw), hourly summaries → `core.vendor_charts` (vendor) since P6.03; subscription status after P6.10 | Earliest available row, measured (retention not published, SP-14) | 48 hours | — | P6 |
 | C-04 | [App Store Connect](app-store-connect.md) | Store | ES256 API key | Sales & Trends, Analytics Reports, Finance, reviews; Sales & Trends, Finance, reviews and apps since P4.05; Analytics Reports (engagement, downloads) since P4.06; price schedules and builds (App Manager role) since P7.11 | Daily sales 365 days; Analytics ~35 days (SP-06) | Analytics: the newest `processingDate` applies | — | P4 |
