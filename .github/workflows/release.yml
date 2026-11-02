@@ -1,0 +1,109 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Release (P12.04, D-16, ADR-0016): a maintainer dispatches this workflow on a v* tag (Run workflow → "Use workflow
+# from" → Tags → v1.2.3). Never push/PR/tag triggered. Runs only on the self-hosted runner [self-hosted, linux,
+# mia-ci]; docker buildx (with arm64 emulation), cosign, syft and gh come from the runner machine, nothing is
+# downloaded by setup actions. Steps: release_prep.py (tag, versions, CHANGELOG section, notes) → K2 → buildx
+# multi-arch push to ghcr.io → cosign keyless signature → syft SBOM, attested and attached → GitHub Release.
+# Docs: docs/product/open-source.md#release-workflow. Untrusted values reach shell steps only through env.
+name: release
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: [self-hosted, linux, mia-ci]
+    timeout-minutes: 120
+    permissions:
+      contents: write   # create the GitHub Release
+      packages: write   # push to ghcr.io
+      id-token: write   # cosign keyless signing (GitHub OIDC)
+    env:
+      PLATFORMS: linux/amd64,linux/arm64
+      BUILDER: mia-release
+    steps:
+      - name: Checkout the tag
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Prepare (tag, versions, CHANGELOG section, notes)
+        id: prep
+        run: python3 infra/scripts/release_prep.py --ref "$GITHUB_REF" --notes "$RUNNER_TEMP/release-notes.md" >> "$GITHUB_OUTPUT"
+
+      - name: Runner tools
+        run: |
+          for t in docker cosign syft gh; do
+            command -v "$t" >/dev/null || { echo "::error::$t is not installed on the runner"; exit 1; }
+          done
+          docker buildx inspect "$BUILDER" >/dev/null 2>&1 || docker buildx create --name "$BUILDER" --driver docker-container
+          docker buildx inspect --bootstrap "$BUILDER" | grep -q 'linux/arm64' \
+            || { echo "::error::builder $BUILDER cannot build linux/arm64 (install binfmt/QEMU on the runner)"; exit 1; }
+
+      - name: verify:batch (K2)
+        run: infra/scripts/gate verify:batch
+
+      - name: Log in to ghcr.io
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+
+      - name: Build and push (buildx multi-arch)
+        id: build
+        env:
+          TAGS: ${{ steps.prep.outputs.tags }}
+          VERSION: ${{ steps.prep.outputs.version }}
+        run: |
+          set -f
+          args=""
+          for t in $(printf '%s' "$TAGS" | tr ',' ' '); do args="$args --tag $t"; done
+          # shellcheck disable=SC2086
+          docker buildx build --builder "$BUILDER" --platform "$PLATFORMS" --push $args \
+            --label "org.opencontainers.image.version=$VERSION" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.licenses=AGPL-3.0-only" \
+            --metadata-file "$RUNNER_TEMP/build.json" .
+          digest=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["containerimage.digest"])' "$RUNNER_TEMP/build.json")
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+
+      - name: Sign (cosign keyless)
+        env:
+          IMAGE: ${{ steps.prep.outputs.image }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: cosign sign --yes "$IMAGE@$DIGEST"
+
+      - name: SBOM (syft, attested with cosign)
+        env:
+          IMAGE: ${{ steps.prep.outputs.image }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+          VERSION: ${{ steps.prep.outputs.version }}
+        run: |
+          sbom="$RUNNER_TEMP/mia-$VERSION.spdx.json"
+          syft scan "registry:$IMAGE@$DIGEST" -o "spdx-json=$sbom"
+          cosign attest --yes --type spdxjson --predicate "$sbom" "$IMAGE@$DIGEST"
+
+      - name: GitHub Release with notes and SBOM
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ steps.prep.outputs.tag }}
+          VERSION: ${{ steps.prep.outputs.version }}
+          PRERELEASE: ${{ steps.prep.outputs.prerelease }}
+        run: |
+          pre=""
+          [ "$PRERELEASE" = "true" ] && pre="--prerelease"
+          # shellcheck disable=SC2086
+          gh release create "$TAG" --verify-tag --title "MIA $VERSION" $pre \
+            --notes-file "$RUNNER_TEMP/release-notes.md" "$RUNNER_TEMP/mia-$VERSION.spdx.json"
+
+      - name: Log out of ghcr.io
+        if: always()
+        run: docker logout ghcr.io || true
