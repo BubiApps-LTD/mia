@@ -39,7 +39,7 @@ from typing import Any, Final
 from sqlalchemy import Engine
 
 from mia.repos.git import GitError, GitRunner
-from mia.repos.ripgrep import RipgrepError, SearchHit, run_ripgrep
+from mia.repos.ripgrep import PER_FILE, RipgrepError, SearchHit, run_ripgrep
 from mia.repos.sync import RepoSync, RepoSyncError
 from mia.state.projects import ProjectRepo, ProjectStore
 from mia.state.repos import RepoSyncRecord, RepoSyncStore
@@ -483,7 +483,7 @@ class RepoReader:
         for root in roots:
             self._resolve(clone, root)
         try:
-            hits, more = run_ripgrep(
+            found = run_ripgrep(
                 clone.root,
                 pattern,
                 roots=[r or "." for r in roots],
@@ -498,19 +498,30 @@ class RepoReader:
             )
         except RipgrepError as exc:
             raise RepoReadError(str(exc)) from exc
-        safe: list[SearchHit] = []
-        for hit in hits:
-            hit_path = hit.path.removeprefix("./")
+
+        def allowed(raw: str) -> str | None:
             try:
-                checked = normalize_path(hit_path)
+                checked = normalize_path(raw.removeprefix("./"))
             except RepoReadError:
-                continue
+                return None
             if deny.denies(checked) or not any(_inside(checked, r) for r in roots):
-                continue
-            safe.append(SearchHit(checked, hit.line, _cut_line(hit.text), hit.match))
+                return None
+            return checked
+
+        safe: list[SearchHit] = []
+        for hit in found.hits:
+            checked = allowed(hit.path)
+            if checked is not None:
+                safe.append(SearchHit(checked, hit.line, _cut_line(hit.text), hit.match))
         cut = Cut()
-        if more:
+        if found.more:
             cut.note(f"more than {limit} matches: narrow the pattern, path or glob, or raise max_results")
+        capped = sum(allowed(p) is not None for p in found.capped)
+        if capped:  # file names stay out of the note: they are untrusted repo text (S-08)
+            cut.note(
+                f"{capped} file(s) have more than {PER_FILE} matching lines and only the first {PER_FILE} "
+                "of each are shown: narrow the pattern or the path"
+            )
         return {"clone": clone, "path": rel, "pattern": pattern, "hits": safe, "cut": cut}
 
     # --- repo_log ------------------------------------------------------------------------------------------

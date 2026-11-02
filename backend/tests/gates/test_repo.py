@@ -45,6 +45,7 @@ from mia.mcp.untrusted import NOTICE
 from mia.repos import GitRunner
 from mia.repos.git import GitError
 from mia.repos.read import DENY, MAX_FILE_BYTES, DenyList, RepoReader, RepoReadError, normalize_path
+from mia.repos.ripgrep import PER_FILE
 from mia.state import open_state, state_path
 from mia.state.projects import ProjectStore
 from mia.state.settings import SettingError, read_deny, set_read_deny
@@ -364,6 +365,18 @@ def test_search_is_ripgrep_with_context_globs_and_limits(site: Site) -> None:
     limited = r.search(NOTES_PRJ, NOTES, "^line ", max_results=5)
     assert len(limited["hits"]) == 5
     assert limited["cut"].truncated
+    capped = r.search(NOTES_PRJ, NOTES, "^line ", glob="long.txt", context=2, max_results=200)
+    assert [h.line for h in capped["hits"] if h.match] == list(range(1, PER_FILE + 1))  # per-file cap
+    assert max(h.line for h in capped["hits"]) == PER_FILE  # a line past the cap is no context line
+    sparse = r.search(NOTES_PRJ, NOTES, "^line [0-9]*[05]$", glob="long.txt", context=2, max_results=200)
+    assert [h.line for h in sparse["hits"] if h.match][-1] == 5 * PER_FILE
+    assert [h.line for h in sparse["hits"]][-2:] == [5 * PER_FILE + 1, 5 * PER_FILE + 2]  # trailing only
+    assert sparse["cut"].truncated
+    assert capped["cut"].truncated  # the file has more matching lines than the cap (P8.05)
+    assert any(n.startswith("1 file(s)") and f"first {PER_FILE}" in n for n in capped["cut"].notes)
+    exact = r.search(NOTES_PRJ, NOTES, "^line [1-4]?[0-9]$|^line 50$", glob="long.txt", max_results=200)
+    assert len(exact["hits"]) == PER_FILE  # exactly the cap is not a cut
+    assert not exact["cut"].truncated
     dash = r.search(NOTES_PRJ, NOTES, "--files", fixed_strings=True)  # never an option to ripgrep
     assert dash["hits"] == []
     assert [h.path for h in r.search(NOTES_PRJ, NOTES, "named like an option")["hits"]] == ["-dash.txt"]
