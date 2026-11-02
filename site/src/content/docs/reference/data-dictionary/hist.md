@@ -161,7 +161,7 @@ Every pull version of core.ad_perf_campaign_country_daily: the rows of every com
 
 ## hist.app_builds
 
-App build and release history: App Store Connect builds with their version and release state and Google Play track releases with their version codes, with the repo commit when known, one version per run of equal snapshots. App Store Connect builds are pulled daily (the key needs the App Manager role); the Play pull is a follow-up task, so Play rows are missing until then.
+App build and release history: App Store Connect builds with their version and release state and Google Play track releases with their version codes, with the repo commit when known, one version per run of equal snapshots. Both are pulled daily: App Store Connect builds need a key with the App Manager role, Play track releases the service account's View app information permission.
 
 - **Grain:** one row per store app build or release and version as MIA observed it
 - **Keys:** `source`, `account_id`, `store_app_ref`, `track`, `build`, `valid_from`
@@ -177,11 +177,11 @@ App build and release history: App Store Connect builds with their version and r
 
 **Pitfalls**
 
-- Google Play rows are missing until MIA pulls track releases (owner decision KR4); App Store Connect rows need a key with the App Manager role.
+- App Store Connect rows need a key with the App Manager role; Google Play rows need the service account's View app information permission.
 - A version is known from the first snapshot that showed it, so valid_from can be up to a snapshot interval after the real change.
-- repo_commit is NULL unless the source names the commit (App Store: the source commit of the Xcode Cloud run that made the build); MIA never guesses it from versions or dates (V-07).
+- repo_commit is NULL unless the source names the commit (App Store: the source commit of the Xcode Cloud run that made the build; Play names none, so Play rows keep NULL); MIA never guesses it from versions or dates (V-07).
 - App Store Connect does not state when a version went live: released_at is NULL for App Store builds.
-- A Play version code is listed once per track it was released to.
+- A Play version code is listed once per track it was released to; version is the Play release name (by default the version name of the release's artifacts), and Play states no release time (released_at NULL).
 
 | Column | Type | Description | Notes |
 |---|---|---|---|
@@ -338,10 +338,10 @@ Paywall configuration history of Superwall and Adapty: placements with the paywa
 
 ## hist.product_prices
 
-Store price history of in-app purchases and subscriptions: App Store Connect price schedules and Google Play base plan, offer and one-time product regional prices, one version per run of equal snapshots. App Store Connect price schedules are pulled daily (the key needs the App Manager role); the Play pull and its monetization read permission are a follow-up task, so Play rows are missing until then.
+Store price history of in-app purchases and subscriptions: App Store Connect price schedules and Google Play base plan, offer phase and one-time product purchase option regional prices, one version per run of equal snapshots. Both are pulled daily: App Store Connect price schedules need a key with the App Manager role, Play prices the service account's View app information permission.
 
 - **Grain:** one row per store product price entry and version as MIA observed it
-- **Keys:** `source`, `account_id`, `store_app_ref`, `product_id`, `base_plan_id`, `offer_id`, `country`, `source_start_date`, `valid_from`
+- **Keys:** `source`, `account_id`, `store_app_ref`, `product_id`, `base_plan_id`, `purchase_option_id`, `offer_id`, `offer_phase`, `country`, `source_start_date`, `valid_from`
 - **Sources:** `app_store_connect/price_schedules`, `google_play/base_plan_prices`
 - **Restatement window:** one snapshot per pull; a new version closes the previous one (valid_to)
 - **Catalog file:** `warehouse/catalog/hist/product_prices.yaml`
@@ -353,7 +353,9 @@ Store price history of in-app purchases and subscriptions: App Store Connect pri
 
 **Pitfalls**
 
-- Google Play rows are missing until MIA pulls base plan prices (owner decision KR4); App Store Connect rows need a key with the App Manager role.
+- App Store Connect rows need a key with the App Manager role; Google Play rows need the service account's View app information permission.
+- A Play offer has one row per phase (offer_phase from 0) and region; phase_pricing says whether Google stated an absolute price, an absolute discount, a relative discount or a free phase. MIA never derives a price from a discount: for discount phases price is NULL.
+- Play prices for regions Google adds later (otherRegionsConfig) and one-time product offers are not pulled.
 - App Store Connect lists both manually set and automatically equalized prices (manual = false); a product has one entry per territory and scheduled start.
 - A version is known from the first snapshot that showed it, so valid_from can be up to a snapshot interval after the real change.
 - App Store Connect schedules carry their own start and end dates (source_start_date, source_end_date), which may lie in the future; valid_from/valid_to say when MIA saw the schedule entry, not when the price applies.
@@ -367,16 +369,23 @@ Store price history of in-app purchases and subscriptions: App Store Connect pri
 | `product_id` |  | The store product id (App Store product id, Play product id). |  |
 | `product_kind` |  | The product type: App Store in-app purchase type (CONSUMABLE, NON_CONSUMABLE, NON_RENEWING_SUBSCRIPTION) or AUTO_RENEWABLE_SUBSCRIPTION; Play subscription or one_time. |  |
 | `base_plan_id` |  | The Play subscription base plan; NULL for App Store and one-time products. |  |
+| `purchase_option_id` |  | The Play one-time product purchase option; NULL otherwise. |  |
 | `offer_id` |  | The Play offer the price belongs to; NULL for a base plan price. |  |
+| `offer_phase` |  | The Play offer phase, 0 for the first; NULL for base plan, one-time and App Store prices. |  |
+| `phase_duration` |  | The Play offer phase's duration as Google states it (ISO 8601, e.g. P1M). |  |
+| `phase_recurrence_count` |  | How many times the Play offer phase's duration repeats, as Google states it. |  |
+| `phase_pricing` |  | How Google states the Play offer phase's price: price, absolute_discount, relative_discount or free; NULL for other rows. |  |
 | `country` |  | The territory (App Store, ISO 3166 alpha-3) or region code (Play, alpha-2) as the store reports it. |  |
 | `price_point_id` |  | App Store Connect price point id; NULL for Play. |  |
-| `price` |  | The customer price in currency, as the store reports it. | unit currency; additivity not_additive |
+| `price` |  | The customer price in currency, as the store reports it; NULL for Play offer phases stated as a discount or free. | unit currency; additivity not_additive |
 | `proceeds` |  | App Store Connect's proceeds of the price point in currency; NULL for Play. | unit currency; vendor_computed (the source computed it; MIA keeps it raw); additivity not_additive |
-| `currency` |  | ISO 4217 code of price and proceeds. |  |
+| `absolute_discount` |  | Play offer phase: the amount Google states is taken off the base plan price in currency; NULL otherwise. | unit currency; vendor_computed (the source computed it; MIA keeps it raw); additivity not_additive |
+| `relative_discount` |  | Play offer phase: the fraction (0 to 1) Google states is taken off the base plan price; NULL otherwise. | vendor_computed (the source computed it; MIA keeps it raw); additivity not_additive |
+| `currency` |  | ISO 4217 code of price, proceeds and absolute_discount; NULL for relative-discount and free Play offer phases. |  |
 | `source_start_date` |  | The day the store schedules the price to start; NULL when the store gives none. |  |
 | `source_end_date` |  | The day the store schedules the price to end; NULL when open-ended or not given. |  |
 | `manual` |  | App Store Connect: whether the price was set manually (not equalized automatically). |  |
-| `state` |  | Play: the base plan or offer state (e.g. ACTIVE, INACTIVE). |  |
+| `state` |  | Play: the base plan, offer or purchase option state (e.g. ACTIVE, INACTIVE). |  |
 | `valid_from` |  | When MIA first saw this version (UTC, the pulled_at of the first snapshot that showed it). |  |
 | `valid_to` |  | When MIA first saw a different version or none (UTC); infinity while current. |  |
 | `project_id` |  | The app's project from the store_app binding (link.store_app); NULL when unassigned. |  |

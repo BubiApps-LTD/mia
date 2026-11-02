@@ -17,7 +17,11 @@ server, and reaches no network. It answers the way the documented APIs do:
   (DAILY rows of the asked timeline, end exclusive).
 - Android Publisher API ``v3``: ``.../purchases/voidedpurchases`` (``startTime``/``endTime`` in epoch ms,
   ``maxResults``, ``token``) and ``.../reviews`` (``maxResults``, ``token``), paged with
-  ``tokenPagination.nextPageToken``.
+  ``tokenPagination.nextPageToken``; the monetization listings ``.../subscriptions``,
+  ``.../subscriptions/-/basePlans/-/offers`` and ``.../oneTimeProducts`` (``pageSize``, ``pageToken``,
+  ``nextPageToken``); edits: ``POST .../edits`` opens one, ``GET .../edits/{id}/tracks`` lists the tracks of
+  an open edit (HTTP 404 otherwise), ``DELETE .../edits/{id}`` deletes it (HTTP 204). ``open_edits`` holds
+  the edits not deleted; the fake has no commit.
 
 ``docs_sample()`` is the committed fixture's developer account (``fixture_origin: docs``). Without a
 developer, voided purchases carry two orders a day (``connector:contract``). ``redirect_host`` answers the
@@ -123,6 +127,10 @@ class FakeDeveloper:
     """(package, metric set) → DAILY rows as the API answers them."""
     voided: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
     reviews: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
+    subscriptions: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
+    offers: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
+    one_time_products: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
+    tracks: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
     _generation: int = 1767225600000000
 
     def put(self, name: str, data: bytes) -> FakeObject:
@@ -165,6 +173,88 @@ def review_item(review_id: str, author: str, stars: int, text: str, modified: st
             }
         )
     return {"reviewId": review_id, "authorName": author, "comments": comments}
+
+
+def money(currency: str, amount: str) -> dict[str, Any]:
+    """Google's ``Money``: whole ``units`` (a string) and ``nanos``."""
+    units, _, fraction = amount.partition(".")
+    return {"currencyCode": currency, "units": units, "nanos": int((fraction + "000000000")[:9])}
+
+
+def config_sample(dev: FakeDeveloper) -> None:
+    """The documented-shape monetization and track configuration of the sample apps (P7.12)."""
+    dev.subscriptions = {
+        MAGIC_WEATHER: [
+            {"packageName": MAGIC_WEATHER, "productId": "premium",
+             "basePlans": [
+                 {"basePlanId": "monthly", "state": "ACTIVE",
+                  "autoRenewingBasePlanType": {"billingPeriodDuration": "P1M"},
+                  "regionalConfigs": [
+                      {"regionCode": "US", "newSubscriberAvailability": True,
+                       "price": money("USD", "4.99")},
+                      {"regionCode": "TR", "newSubscriberAvailability": True,
+                       "price": money("TRY", "149.99")},
+                  ],
+                  "otherRegionsConfig": {"usdPrice": money("USD", "4.99"), "eurPrice": money("EUR", "4.99")}},
+                 {"basePlanId": "annual", "state": "INACTIVE",
+                  "autoRenewingBasePlanType": {"billingPeriodDuration": "P1Y"},
+                  "regionalConfigs": [
+                      {"regionCode": "US", "newSubscriberAvailability": True, "price": money("USD", "39.99")},
+                  ]},
+             ]},
+        ],
+    }  # fmt: skip
+    dev.offers = {
+        MAGIC_WEATHER: [
+            {"packageName": MAGIC_WEATHER, "productId": "premium", "basePlanId": "monthly",
+             "offerId": "intro-half", "state": "ACTIVE",
+             "phases": [
+                 {"recurrenceCount": 3, "duration": "P1M",
+                  "regionalConfigs": [
+                      {"regionCode": "US", "price": money("USD", "2.49")},
+                      {"regionCode": "TR", "relativeDiscount": 0.5},
+                  ]},
+             ]},
+            {"packageName": MAGIC_WEATHER, "productId": "premium", "basePlanId": "monthly",
+             "offerId": "free-week", "state": "ACTIVE",
+             "phases": [
+                 {"recurrenceCount": 1, "duration": "P1W",
+                  "regionalConfigs": [{"regionCode": "US", "free": {}}]},
+                 {"recurrenceCount": 1, "duration": "P1M",
+                  "regionalConfigs": [{"regionCode": "US", "absoluteDiscount": money("USD", "1")}]},
+             ]},
+        ],
+    }  # fmt: skip
+    dev.one_time_products = {
+        MAGIC_WEATHER: [
+            {"packageName": MAGIC_WEATHER, "productId": "remove_ads",
+             "purchaseOptions": [
+                 {"purchaseOptionId": "legacy-base", "state": "ACTIVE",
+                  "buyOption": {"legacyCompatible": True},
+                  "regionalPricingAndAvailabilityConfigs": [
+                      {"regionCode": "US", "price": money("USD", "2.99"), "availability": "AVAILABLE"},
+                      {"regionCode": "DE", "price": money("EUR", "2.99"), "availability": "AVAILABLE"},
+                      {"regionCode": "CN", "availability": "NO_LONGER_AVAILABLE"},
+                  ]},
+             ]},
+        ],
+    }  # fmt: skip
+    dev.tracks = {
+        MAGIC_WEATHER: [
+            {"track": "production", "releases": [
+                {"name": "3.2.1", "versionCodes": ["321"], "status": "inProgress", "userFraction": 0.2},
+                {"name": "3.2.0", "versionCodes": ["320"], "status": "completed"},
+            ]},
+            {"track": "internal", "releases": [
+                {"name": "3.3.0 (330)", "versionCodes": ["330", "331"], "status": "completed"},
+            ]},
+            {"track": "beta", "releases": [{"name": "draft", "status": "draft"}]},
+        ],
+        POCKET_SKY: [
+            {"track": "production",
+             "releases": [{"name": "1.0", "versionCodes": ["1"], "status": "completed"}]},
+        ],
+    }  # fmt: skip
 
 
 def docs_sample() -> FakeDeveloper:
@@ -277,6 +367,7 @@ def docs_sample() -> FakeDeveloper:
                         "2026-01-07T09:00:00+00:00"),
         ]
     }  # fmt: skip
+    config_sample(dev)
     return dev
 
 
@@ -324,6 +415,9 @@ class FakeGooglePlayApi:
     assertions: list[dict[str, Any]] = field(default_factory=list)
     downloads: list[str] = field(default_factory=list)
     issued: set[str] = field(default_factory=set)
+    open_edits: dict[str, str] = field(default_factory=dict)
+    """Edit id → package of every edit opened and not deleted."""
+    edits_opened: int = 0
     queries: list[dict[str, Any]] = field(default_factory=list)
 
     @staticmethod
@@ -358,7 +452,7 @@ class FakeGooglePlayApi:
         if host == "androidpublisher.googleapis.com":
             if self.redirect_host is not None:
                 return Response(302, b"", {"Location": f"https://{self.redirect_host}{path}?{parts.query}"})
-            return self._publisher(path, q)
+            return self._publisher(request.method, path, q)
         return _error(404, "Not Found")
 
     # --- token endpoint ---
@@ -461,11 +555,33 @@ class FakeGooglePlayApi:
 
     # --- Android Publisher API ---
 
-    def _publisher(self, path: str, q: Mapping[str, str]) -> Response:
+    def _publisher(self, method: str, path: str, q: Mapping[str, str]) -> Response:
         segments = path.split("/")
         if len(segments) < 6 or segments[1:3] != ["androidpublisher", "v3"] or segments[3] != "applications":
             return _error(404, "Not Found")
         package = segments[4]
+        rest = segments[5:]
+        dev = self.developer
+        listings = {
+            ("subscriptions",): ("subscriptions", dev.subscriptions if dev else {}),
+            ("subscriptions", "-", "basePlans", "-", "offers"): (
+                "subscriptionOffers",
+                dev.offers if dev else {},
+            ),
+            ("oneTimeProducts",): ("oneTimeProducts", dev.one_time_products if dev else {}),
+        }
+        if tuple(rest) in listings and method == "GET":
+            if "monetization" in self.forbidden:
+                return _error(403, "The current user has insufficient permissions.", "permissionDenied")
+            key, source = listings[tuple(rest)]
+            items = source.get(package, [])
+            size, offset = int(q.get("pageSize", "50")), int(q.get("pageToken", "0") or "0")
+            body: dict[str, Any] = {key: items[offset : offset + size]}
+            if offset + size < len(items):
+                body["nextPageToken"] = str(offset + size)
+            return Response(200, body, JSON)
+        if rest[0] == "edits":
+            return self._edits(method, package, rest[1:])
         if path.endswith("/purchases/voidedpurchases"):
             if "voidedpurchases" in self.forbidden:
                 return _error(403, "The current user has insufficient permissions.", "permissionDenied")
@@ -486,6 +602,24 @@ class FakeGooglePlayApi:
                 return _error(403, "The current user has insufficient permissions.", "permissionDenied")
             items = (self.developer.reviews if self.developer else {}).get(package, [])
             return self._paged("reviews", items, int(q.get("maxResults", "100")), q)
+        return _error(404, "Not Found")
+
+    def _edits(self, method: str, package: str, rest: list[str]) -> Response:
+        if "edits" in self.forbidden:
+            return _error(403, "The current user has insufficient permissions.", "permissionDenied")
+        if not rest and method == "POST":
+            self.edits_opened += 1
+            edit = f"edit-{self.edits_opened}"
+            self.open_edits[edit] = package
+            return Response(200, {"id": edit, "expiryTimeSeconds": "1767999999"}, JSON)
+        if not rest or self.open_edits.get(rest[0]) != package:
+            return _error(404, "This Edit has been deleted.", "editDeleted")
+        if rest[1:] == ["tracks"] and method == "GET":
+            tracks = (self.developer.tracks if self.developer else {}).get(package, [])
+            return Response(200, {"kind": "androidpublisher#tracksListResponse", "tracks": tracks}, JSON)
+        if len(rest) == 1 and method == "DELETE":
+            del self.open_edits[rest[0]]
+            return Response(204, b"", {})
         return _error(404, "Not Found")
 
     @staticmethod

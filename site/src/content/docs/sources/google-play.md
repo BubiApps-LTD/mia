@@ -10,7 +10,7 @@ sidebar:
 **Category:** Stores · **Connected per:** account · **API version:** `v3` · **Credential type:** `service_account`
 
 :::caution
-Invite the service account as a user in Play Console (Users and permissions) with "View app information" (Global). Sales, earnings and voided purchases also need "View financial data" (Global). MIA asks for read scopes only.
+Invite the service account as a user in Play Console (Users and permissions) with "View app information" (Global); it also reads subscription, offer and in-app product prices and the track releases (Play may ask for "Release apps to testing tracks" to read tracks). Sales, earnings and voided purchases also need "View financial data" (Global). MIA asks for read scopes only and never changes an app: track releases are read inside a draft edit that is deleted, never published.
 :::
 
 Connect it on the Google Play card of the project's **Sources** tab (or the setup wizard's sources step). The form asks for the fields below. A saved credential is encrypted with your master key and never shown again; to change it, enter a new one.
@@ -50,6 +50,8 @@ Connect it on the Google Play card of the project's **Sources** tab (or the setu
 | `vitals_daily` | 365 days | 7 days | not limited |
 | `voided_purchases` | 30 days | 30 days | 30 days |
 | `reviews` | 7 days | 7 days | 7 days |
+| `base_plan_prices` | 0 days | 0 days | not limited |
+| `releases` | 0 days | 0 days | not limited |
 
 ## Network access
 

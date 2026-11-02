@@ -125,7 +125,13 @@ def test_declaration_is_an_account_level_service_account_store_source() -> None:
     assert spec.auth.notice
     assert spec.auth.steps
     names = [s.name for s in spec.streams]
-    assert names == [f.stream for f in BUCKET_FAMILIES] + ["vitals_daily", "voided_purchases", "reviews"]
+    assert names == [f.stream for f in BUCKET_FAMILIES] + [
+        "vitals_daily",
+        "voided_purchases",
+        "reviews",
+        "base_plan_prices",
+        "releases",
+    ]
     for family in BUCKET_FAMILIES:
         stream = spec.stream(family.stream)
         assert stream.cursor is Cursor.FILE_LISTING
@@ -473,7 +479,7 @@ async def test_connection_test_checks_the_bucket_and_reports_optional_permission
     message = (await connector.test_connection(credential_of(connector))).message
     assert message == (
         f"2 app(s) visible; the report bucket {DOCS_BUCKET} is readable. Sales and earnings reports are "
-        "readable. Reviews are readable. Vitals are readable."
+        "readable. Reviews are readable. Vitals are readable. Subscription and product prices are readable."
     )
     connector, _ = setup(forbidden=frozenset({"sales/", "reviews"}))
     message = (await connector.test_connection(credential_of(connector))).message

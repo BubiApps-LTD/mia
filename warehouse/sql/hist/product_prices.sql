@@ -1,13 +1,14 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
 -- grain: one row per store product price entry and version as MIA observed it
--- keys: source, account_id, store_app_ref, product_id, base_plan_id, offer_id, country, source_start_date, valid_from
+-- keys: source, account_id, store_app_ref, product_id, base_plan_id, purchase_option_id, offer_id, offer_phase, country, source_start_date, valid_from
 -- Store price history (P7.05, SCD2): App Store Connect price schedules of in-app purchases and subscriptions
--- (app_store_connect/price_schedules) and Google Play base plan, offer and one-time product regional prices
--- (google_play/base_plan_prices). The App Store Connect stream is pulled since P7.11 (App Manager role); the
--- Play stream is declared but not pulled yet (owner decision KR4, TODO P7.12), so its rows are missing until
--- then.
+-- (app_store_connect/price_schedules, pulled since P7.11, App Manager role) and Google Play base plan, offer
+-- phase and one-time product purchase option regional prices (google_play/base_plan_prices, pulled since
+-- P7.12). A Play offer phase keeps how Google states its price (phase_pricing: price, absolute_discount,
+-- relative_discount or free); no price is derived from a discount (U-01).
 -- Every published pull is a full snapshot of the account. A price entry (store app, product, base plan,
--- offer, country, the store's own start date) has a version per run of snapshots with the same content:
+-- purchase option, offer, offer phase, country, the store's own start date) has a version per run of
+-- snapshots with the same content:
 -- valid_from is the pulled_at of the first snapshot that showed it, valid_to the pulled_at of the first
 -- snapshot that showed something else or no entry, 'infinity' while current. The store's own schedule
 -- dates stay in source_start_date/source_end_date. An unchanged snapshot reads its rows from data_pull_id
@@ -26,26 +27,35 @@ entries AS (
         product_kind, CAST(NULL AS VARCHAR) AS base_plan_id, CAST(NULL AS VARCHAR) AS offer_id,
         territory AS country, price_point_id, CAST(customer_price AS DECIMAL(38, 9)) AS price,
         CAST(proceeds AS DECIMAL(38, 9)) AS proceeds, currency, start_date AS source_start_date,
-        end_date AS source_end_date, manual, CAST(NULL AS VARCHAR) AS state
+        end_date AS source_end_date, manual, CAST(NULL AS VARCHAR) AS state,
+        CAST(NULL AS VARCHAR) AS purchase_option_id, CAST(NULL AS BIGINT) AS offer_phase,
+        CAST(NULL AS VARCHAR) AS phase_duration, CAST(NULL AS BIGINT) AS phase_recurrence_count,
+        CAST(NULL AS VARCHAR) AS phase_pricing, CAST(NULL AS DECIMAL(38, 9)) AS absolute_discount,
+        CAST(NULL AS DECIMAL(38, 9)) AS relative_discount
     FROM raw.app_store_connect__price_schedules
     UNION ALL BY NAME
     SELECT
         source, 'base_plan_prices' AS stream, account_id, pull_id, package_name AS store_app_ref, product_id,
-        CASE WHEN base_plan_id IS NULL THEN 'one_time' ELSE 'subscription' END AS product_kind, base_plan_id,
-        offer_id, region_code AS country, CAST(NULL AS VARCHAR) AS price_point_id,
+        coalesce(product_kind, CASE WHEN base_plan_id IS NULL THEN 'one_time' ELSE 'subscription' END)
+            AS product_kind,
+        base_plan_id, offer_id, region_code AS country, CAST(NULL AS VARCHAR) AS price_point_id,
         CAST(price AS DECIMAL(38, 9)) AS price, CAST(NULL AS DECIMAL(38, 9)) AS proceeds, currency,
         CAST(NULL AS DATE) AS source_start_date, CAST(NULL AS DATE) AS source_end_date,
-        CAST(NULL AS BOOLEAN) AS manual, state
+        CAST(NULL AS BOOLEAN) AS manual, state, purchase_option_id, offer_phase, phase_duration,
+        phase_recurrence_count, phase_pricing, CAST(absolute_discount AS DECIMAL(38, 9)) AS absolute_discount,
+        CAST(relative_discount AS DECIMAL(38, 9)) AS relative_discount
     FROM raw.google_play__base_plan_prices
 ),
 keyed AS (
     SELECT
         *,
         md5(to_json(struct_pack(
-            store_app_ref, product_id, base_plan_id, offer_id, country, source_start_date
+            store_app_ref, product_id, base_plan_id, purchase_option_id, offer_id, offer_phase, country,
+            source_start_date
         ))::VARCHAR) AS unit_key,
         md5(to_json(struct_pack(
-            product_kind, price_point_id, price, proceeds, currency, source_end_date, manual, state
+            product_kind, price_point_id, price, proceeds, currency, source_end_date, manual, state,
+            phase_duration, phase_recurrence_count, phase_pricing, absolute_discount, relative_discount
         ))::VARCHAR) AS content
     FROM entries
 ),
@@ -118,11 +128,18 @@ SELECT
     c.product_id AS product_id,
     c.product_kind AS product_kind,
     c.base_plan_id AS base_plan_id,
+    c.purchase_option_id AS purchase_option_id,
     c.offer_id AS offer_id,
+    c.offer_phase AS offer_phase,
+    c.phase_duration AS phase_duration,
+    c.phase_recurrence_count AS phase_recurrence_count,
+    c.phase_pricing AS phase_pricing,
     c.country AS country,
     c.price_point_id AS price_point_id,
     c.price AS price,
     c.proceeds AS proceeds,
+    c.absolute_discount AS absolute_discount,
+    c.relative_discount AS relative_discount,
     c.currency AS currency,
     c.source_start_date AS source_start_date,
     c.source_end_date AS source_end_date,
