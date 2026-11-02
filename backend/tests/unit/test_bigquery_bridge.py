@@ -34,7 +34,7 @@ from mia.connectors.base import (
     TransientError,
     make_client,
 )
-from mia.connectors.base.http import Response
+from mia.connectors.base.http import Request, Response
 from mia.connectors.base.recorder import ReplayTransport, fixture_leaks, load_fixture, record
 from mia.connectors.base.spec import AuthType, Cursor, ReplacementMode
 from mia.connectors.bigquery_bridge import (
@@ -47,6 +47,7 @@ from mia.connectors.bigquery_bridge import (
 )
 from mia.connectors.bigquery_bridge.connector import TableInfo, bucket_of, export_warnings
 from mia.connectors.bigquery_bridge.fake import (
+    ACCEPTED_SCOPES,
     DOCS_BUCKET,
     DOCS_DATASET,
     DOCS_PROJECT,
@@ -164,11 +165,30 @@ def test_a_dataset_is_a_project_and_an_analytics_dataset() -> None:
         bucket_of("gs://Bad Bucket")
 
 
-async def test_the_read_path_asks_read_only_scopes() -> None:
+async def test_the_read_path_asks_only_the_scopes_its_apis_accept() -> None:
     connector, api = setup()
     await connector.read_day(client_of(connector, api), dataset_of(DATASET), date(2026, 1, 6))
     assert {tuple(a["claims"]["scope"].split()) for a in api.assertions} == {READ_SCOPES}
     assert not any("//storage.googleapis.com" in u or "/jobs" in u for u in api.seen)
+    assert connector.read_paths == [("events_20260106", "storage")]  # no fallback: the read session worked
+    # every read-path API accepts one of the token's scopes (Google's service configurations)
+    for api_name in ("storage_read", "bigquery_read", "admin_read"):
+        assert ACCEPTED_SCOPES[api_name] & set(READ_SCOPES), api_name
+    assert "https://www.googleapis.com/auth/cloud-platform" not in READ_SCOPES  # the narrowest that works
+
+
+async def test_the_storage_read_api_refuses_a_bigquery_readonly_token() -> None:
+    """P5 review RX-1: ``BigQueryRead.*`` accepts ``bigquery`` or ``cloud-platform`` only."""
+    api = FakeBigQueryApi(datasets=docs_sample())
+    api.issued["ya29.readonly"] = (
+        "https://www.googleapis.com/auth/bigquery.readonly",
+        "https://www.googleapis.com/auth/analytics.readonly",
+    )
+    table = f"projects/{DOCS_PROJECT}/datasets/{DOCS_DATASET}/tables/events_20260106"
+    answer = await api(Request("POST", f"https://bigquerystorage.googleapis.com/v1/{table}",
+                               {"Authorization": "Bearer ya29.readonly"}, b"{}"))  # fmt: skip
+    assert answer.status == 403
+    assert "ACCESS_TOKEN_SCOPE_INSUFFICIENT" in json.dumps(answer.body)
 
 
 # --- read path ---------------------------------------------------------------------------------------------

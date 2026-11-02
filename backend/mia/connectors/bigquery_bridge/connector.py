@@ -2,10 +2,12 @@
 
 """C-07 Firebase / BigQuery bridge, deep mode (docs/connectors/bigquery-bridge.md, ADR-0008, ADR-0029).
 
-- **Credential:** a service account JSON key. Read path: one-hour access tokens for the
-  ``bigquery.readonly`` and ``analytics.readonly`` scopes (the Google service-account token of
-  ``google_play.token``); the extract fallback asks ``bigquery`` (to start the extract job) and
-  ``devstorage.read_only`` only when it runs.
+- **Credential:** a service account JSON key. Read path: one-hour access tokens for the ``bigquery`` and
+  ``analytics.readonly`` scopes (the Google service-account token of ``google_play.token``). ``bigquery`` is
+  the narrowest scope the Storage Read API accepts (its service configuration takes ``bigquery`` or
+  ``cloud-platform``, not ``bigquery.readonly``); what the key may do stays bounded by its read-only IAM
+  roles. The extract fallback asks ``bigquery`` (to start the extract job) and ``devstorage.read_only``
+  only when it runs.
 - **Datasets:** the GA4 export writes one dataset ``analytics_<property id>`` per property. Discovery lists
   the ``analytics_*`` datasets of every project the key sees; each is a ``bq_dataset`` binding
   ``<project>.analytics_<property>``, the account of its pulls.
@@ -97,10 +99,14 @@ READ_URL: Final = f"https://{READ_HOST}/{API_VERSION}"
 GCS_URL: Final = f"https://{GCS_HOST}/storage/{STORAGE_JSON_API_VERSION}"
 ADMIN_URL: Final = f"https://{ADMIN_HOST}/{ADMIN_API_VERSION}"
 READ_SCOPES: Final = (
-    "https://www.googleapis.com/auth/bigquery.readonly",
+    "https://www.googleapis.com/auth/bigquery",
     "https://www.googleapis.com/auth/analytics.readonly",
 )
-"""Read-only scopes of the read path: BigQuery and the GA4 property's settings (D-13)."""
+"""Scopes of the read path: BigQuery (metadata and the Storage Read API) and the GA4 property's settings.
+
+The Storage Read API accepts only ``bigquery`` or ``cloud-platform`` (``bigquerystorage_v1.yaml``), so the
+narrower ``bigquery.readonly`` would make every read session fail; ``bigquery`` is the narrowest that works,
+and the key's IAM roles (Data Viewer, Read Session User) keep the read path read-only (D-13)."""
 EXTRACT_SCOPES: Final = (
     "https://www.googleapis.com/auth/bigquery",
     "https://www.googleapis.com/auth/devstorage.read_only",

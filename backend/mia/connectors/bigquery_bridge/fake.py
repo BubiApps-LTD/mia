@@ -10,8 +10,11 @@ and reaches no network. It answers the way the documented APIs do:
   ``aud`` = the token URL, exactly the read scopes or exactly the extract scopes and a lifetime of at most one
   hour (signature checked when the fake is given the key's ``public_key``), else HTTP 400 ``invalid_grant``.
   ``DOCS_TOKEN`` is accepted without a trade (no key configured).
-- Every other call needs ``Authorization: Bearer <issued token>``, else HTTP 401; an extract-scope token is
-  refused (403) by the read endpoints and a read-scope token by the extract job.
+- Every other call needs ``Authorization: Bearer <issued token>``, else HTTP 401, and a token carrying one
+  of the scopes the called API's Google service configuration accepts (``ACCEPTED_SCOPES``), else HTTP 403
+  ``ACCESS_TOKEN_SCOPE_INSUFFICIENT``: the Storage Read API accepts only ``bigquery`` or ``cloud-platform``
+  (not ``bigquery.readonly``), an extract job needs ``bigquery``, Cloud Storage a ``devstorage`` scope and the
+  Admin API an ``analytics`` scope.
 - BigQuery ``v2``: ``GET /projects``, ``/projects/{p}/datasets``, ``/projects/{p}/datasets/{d}``
   (``defaultTableExpirationMs``), ``…/tables`` and ``…/tables/{t}`` (``numRows``, ``lastModifiedTime``,
   ``expirationTime``; 404 for a missing table), ``maxResults``/``pageToken``; ``POST /projects/{p}/jobs`` (an
@@ -63,6 +66,32 @@ DOCS_DATASET: Final = "analytics_312345678"
 OTHER_DATASET: Final = "analytics_398765432"
 DOCS_BUCKET: Final = "magicweather-mia-exports"
 LOCATION: Final = "US"
+_AUTH: Final = "https://www.googleapis.com/auth/"
+ACCEPTED_SCOPES: Final[Mapping[str, frozenset[str]]] = {
+    "storage_read": frozenset({f"{_AUTH}bigquery", f"{_AUTH}cloud-platform"}),
+    "bigquery_read": frozenset(
+        {
+            f"{_AUTH}bigquery",
+            f"{_AUTH}bigquery.readonly",
+            f"{_AUTH}cloud-platform",
+            f"{_AUTH}cloud-platform.read-only",
+        }
+    ),
+    "bigquery_job": frozenset({f"{_AUTH}bigquery", f"{_AUTH}cloud-platform"}),
+    "gcs_read": frozenset(
+        {
+            f"{_AUTH}devstorage.read_only",
+            f"{_AUTH}devstorage.read_write",
+            f"{_AUTH}devstorage.full_control",
+            f"{_AUTH}cloud-platform",
+            f"{_AUTH}cloud-platform.read-only",
+        }
+    ),
+    "admin_read": frozenset({f"{_AUTH}analytics.readonly", f"{_AUTH}analytics.edit"}),
+}
+"""The OAuth scopes each called API accepts (Google's service configurations, e.g.
+``google/cloud/bigquery/storage/v1/bigquerystorage_v1.yaml``: ``BigQueryRead.*`` takes ``bigquery`` or
+``cloud-platform`` only); a token needs at least one of them."""
 LAST_MODIFIED_BASE: Final = 1_767_650_000_000
 """A table's ``lastModifiedTime`` (epoch ms) is this plus its revision."""
 
@@ -229,6 +258,31 @@ def _error(status: int, message: str, state: str) -> Response:
     return Response(status, {"error": {"code": status, "message": message, "status": state}}, JSON)
 
 
+def _api_of(host: str | None, path: str, method: str) -> str | None:
+    """Which ``ACCEPTED_SCOPES`` entry a call is checked against; ``None`` for an unknown endpoint."""
+    if host == "bigquerystorage.googleapis.com":
+        return "storage_read"
+    if host == "bigquery.googleapis.com":
+        return "bigquery_job" if method == "POST" else "bigquery_read"
+    if host == "storage.googleapis.com":
+        return "gcs_read"
+    if host == "analyticsadmin.googleapis.com":
+        return "admin_read"
+    return None
+
+
+def _scope_error() -> Response:
+    body = {
+        "error": {
+            "code": 403,
+            "message": "Request had insufficient authentication scopes.",
+            "status": "PERMISSION_DENIED",
+            "details": [{"reason": "ACCESS_TOKEN_SCOPE_INSUFFICIENT"}],
+        }
+    }
+    return Response(403, body, JSON)
+
+
 def _b64(data: bytes) -> str:
     return base64.b64encode(data).decode("ascii")
 
@@ -297,14 +351,14 @@ class FakeBigQueryApi:
         token = auth.removeprefix("Bearer ")
         if not auth.startswith("Bearer ") or (token not in self.issued and token != DOCS_TOKEN):
             return _error(401, "Request had invalid authentication credentials.", "UNAUTHENTICATED")
-        scopes = self.issued.get(token)
-        extract = scopes == EXTRACT_SCOPES
+        scopes = self.issued.get(token)  # None: the docs token, any scope
         host, path = parts.hostname, unquote(parts.path)
+        api = _api_of(host, path, request.method)
+        if api is not None and scopes is not None and not ACCEPTED_SCOPES[api] & set(scopes):
+            return _scope_error()
         if host == "analyticsadmin.googleapis.com" and path.startswith("/v1beta/properties/"):
             return self._property(path.removeprefix("/v1beta/properties/"))
         if host == "bigquerystorage.googleapis.com":
-            if extract:
-                return _error(403, "Insufficient scope for the Storage Read API", "PERMISSION_DENIED")
             match = _SESSION_TABLE.match(path)
             if match is not None and request.method == "POST":
                 project, dataset, table = match.groups()
@@ -315,9 +369,9 @@ class FakeBigQueryApi:
                     return Response(307, b"", {"Location": f"https://{self.redirect_host}{parts.path}"})
                 return self._read_rows(stream.group(1), int(q.get("offset", "0")))
         if host == "bigquery.googleapis.com" and path.startswith("/bigquery/v2/"):
-            return self._bigquery(request, path.removeprefix("/bigquery/v2"), q, extract)
+            return self._bigquery(request, path.removeprefix("/bigquery/v2"), q)
         if host == "storage.googleapis.com" and path.startswith("/storage/v1/b/"):
-            return self._gcs(path.removeprefix("/storage/v1/b/"), q, extract)
+            return self._gcs(path.removeprefix("/storage/v1/b/"), q)
         return _error(404, "Not Found", "NOT_FOUND")
 
     # --- token endpoint ---
@@ -372,15 +426,13 @@ class FakeBigQueryApi:
             body["nextPageToken"] = str(offset + size)
         return Response(200, body, JSON)
 
-    def _bigquery(self, request: Request, path: str, q: Mapping[str, str], extract: bool) -> Response:
+    def _bigquery(self, request: Request, path: str, q: Mapping[str, str]) -> Response:
         segments = path.strip("/").split("/")
         known = self.datasets or []
         if segments == ["projects"]:
             projects = sorted({d.project for d in known})
             return self._page([{"projectReference": {"projectId": p}} for p in projects], "projects", q)
         if len(segments) == 3 and segments[2] == "jobs" and request.method == "POST":
-            if not extract:
-                return _error(403, "Access Denied: bigquery.jobs.create", "PERMISSION_DENIED")
             return self._start_extract(segments[1], json.loads(request.content or b"{}"))
         if len(segments) == 4 and segments[2] == "jobs":
             job = self.jobs.get(segments[3])
@@ -531,9 +583,7 @@ class FakeBigQueryApi:
 
     # --- Cloud Storage ---
 
-    def _gcs(self, path: str, q: Mapping[str, str], extract: bool) -> Response:
-        if not extract:
-            return _error(403, "Insufficient scope for Cloud Storage", "PERMISSION_DENIED")
+    def _gcs(self, path: str, q: Mapping[str, str]) -> Response:
         bucket, _, rest = path.partition("/o")
         if rest in ("", "/"):
             prefix = f"{bucket}/{q.get('prefix', '')}"
