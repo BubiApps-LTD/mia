@@ -1,6 +1,6 @@
 # `core` tables and common columns
 
-> Last updated: 2026-11-02 — P6.11 · Source: blueprint §8.4, §8.5 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-11-02 — P9.16 · Source: blueprint §8.4, §8.5 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Common columns (in every fact table)
 
@@ -25,7 +25,7 @@ The grain and natural key of each table are defined in the catalog. The list bel
 
 **Entities and mapping**
 
-`core.projects`, `core.connections`, `core.project_bindings`, `core.apps` (P2.04), `core.project_repos` (P8.01) and `core.user_cv_schemas` (P6.11: the conversion value schemas entered in the panel, one row per entry with `schema_id`, `app_id`, `valid_from`, `note`, `entry_index`, `postback_window`, `fine_value`, `coarse_value`, `meaning`) are written from `state.sqlite` on every warehouse run (`mia.warehouse.projects`, P1.08); `core.project_bindings` also carries the connection's `source`. A campaign binding exists at most once per connection; fact models take `project_id` from `link.campaign_app`, which also assigns campaigns automatically through the app registry (P7.01, [link layer](link-layer.md)).
+`core.projects`, `core.connections`, `core.project_bindings`, `core.apps` (P2.04), `core.project_repos` (P8.01) and `core.user_cv_schemas` (P6.11: the conversion value schemas entered in the panel, one row per entry with `schema_id`, `app_id`, `valid_from`, `note`, `entry_index`, `postback_window`, `fine_value`, `coarse_value`, `meaning`) are written from `state.sqlite` on every warehouse run (`mia.warehouse.projects`, P1.08); so is `core.mia_actions` (P9.16, `mia.warehouse.actions` from `mia.state.action_log.applied_changes`: one row per field an applied MIA action changed and its read-back confirmed, with `action_id`, `proposal_id`, `project_id`, `connection_id`, `platform`, `entity_type`, `entity_id`, `campaign_id`, `action_type`, `status`, `field`, `old_value`, `new_value`, `sent_at`, `applied_at`, `read_back`; no approval, signature, digest, session, token, rationale or evidence; empty without applied actions); `core.project_bindings` also carries the connection's `source`. A campaign binding exists at most once per connection; fact models take `project_id` from `link.campaign_app`, which also assigns campaigns automatically through the app registry (P7.01, [link layer](link-layer.md)).
 
 | Table | Grain | Important columns |
 |---|---|---|

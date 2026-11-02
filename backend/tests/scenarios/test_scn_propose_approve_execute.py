@@ -13,7 +13,9 @@ through the real proposal and approval services:
   switch off) refuses the execution with nothing sent;
 - partial success: a read-back where only some touched fields hold is ``partially_applied``, and a plan
   whose second action the platform refuses ends with one action applied and one failed;
-- a lost response is ``unknown``, never sent again and settled by reconciliation.
+- a lost response is ``unknown``, never sent again and settled by reconciliation;
+- every applied action and its undo are in the action log's applied changes, the ``mia_action:<id>``
+  evidence the warehouse publishes into ``hist.ad_entity_changes`` (P9.16).
 
 Meta adds its fixed platform rules: the fifth budget change of an ad set within an hour is refused, and a
 legacy Advantage+ campaign is ``manual_required`` with nothing sent, and once the user applied it in Ads
@@ -43,6 +45,7 @@ from mia.connectors.tiktok_ads.fake import ADGROUP_IOS as TIKTOK_ADGROUP
 from mia.connectors.tiktok_ads.fake import ADGROUP_WEB as TIKTOK_WEB_ADGROUP
 from mia.connectors.tiktok_ads.fake import CAMPAIGN_ANDROID as TIKTOK_ANDROID
 from mia.connectors.tiktok_ads.fake import CAMPAIGN_IOS as TIKTOK_IOS
+from mia.state.action_log import applied_changes
 from tests.unit import test_apple_ads_writes as apple
 from tests.unit import test_meta_ads_writes as meta
 from tests.unit import test_tiktok_ads_writes as tiktok
@@ -63,6 +66,18 @@ EVERY_ACTION: list[ActionInput] = [
 def site(tmp_path: Path) -> Iterator[Site]:
     with google_ads_site(tmp_path) as built:
         yield built
+
+
+def assert_published(engine: Any, *planned: dict[str, Any]) -> None:
+    """Each applied action is mia_action evidence: one change per field whose value it changed (P9.16)."""
+    entities = {p["action_id"]: p["entity"] for p in planned}
+    published: dict[str, set[str]] = {}
+    for change in applied_changes(engine):
+        published.setdefault(change.action_id, set()).add(change.field)
+        assert f"{change.entity_type}/{change.entity_id}" == entities[change.action_id]
+    for p in planned:
+        changed = {d["field"] for d in p["diff"] if d.get("before") != d.get("after")}
+        assert published.get(p["action_id"]) == changed, p["action_id"]
 
 
 def status(site: Site, action_id: str) -> str:
@@ -93,6 +108,7 @@ async def test_each_action_is_applied_read_back_and_undone(site: Site, action: A
     after_undo = (await site.connector().live_get(action.entity)).fields
     touched = {d["field"] for d in planned["diff"]}
     assert {k: after_undo.get(k) for k in touched} == {k: before.get(k) for k in touched}
+    assert_published(site.engine, planned, undo)
 
 
 async def test_a_platform_change_after_the_proposal_is_stale_and_nothing_is_sent(site: Site) -> None:
@@ -206,6 +222,7 @@ async def test_each_meta_action_is_applied_read_back_and_undone(
     after_undo = (await site.connector().live_get(action.entity)).fields
     touched = {d["field"] for d in planned["diff"]}
     assert {k: after_undo.get(k) for k in touched} == {k: before.get(k) for k in touched}
+    assert_published(site.engine, planned, undo)
 
 
 async def test_a_meta_change_after_the_proposal_is_stale_and_nothing_is_sent(meta_site: meta.Site) -> None:
@@ -367,6 +384,7 @@ async def test_each_apple_action_is_applied_read_back_and_undone(
         )
     else:
         assert {k: after_undo.get(k) for k in touched} == {k: before.get(k) for k in touched}
+    assert_published(site.engine, planned, undo)
 
 
 async def test_an_apple_change_after_the_proposal_is_stale_and_nothing_is_sent(
@@ -484,6 +502,7 @@ async def test_each_tiktok_action_is_applied_read_back_and_undone(
     after_undo = (await site.connector().live_get(action.entity)).fields
     touched = {d["field"] for d in planned["diff"]}
     assert {k: after_undo.get(k) for k in touched} == {k: before.get(k) for k in touched}
+    assert_published(site.engine, planned, undo)
 
 
 async def test_a_tiktok_change_after_the_proposal_is_stale_and_nothing_is_sent(

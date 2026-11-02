@@ -1,6 +1,6 @@
 # Write actions and approval engine
 
-> Last updated: 2026-10-31 — P9.10 · Source: blueprint §12.1, §12.4 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-11-02 — P9.16 · Source: blueprint §12.1, §12.4 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Flow
 
@@ -24,7 +24,7 @@ Panel: the user reviews → approval or rejection per action
       → response lost / timeout / crash → status = unknown → RECONCILIATION (live read);
         NO retry until the outcome is clear
   → read-back (read_back) → comparison with the expected value → status = applied | failed | partially_applied (per-action outcome)
-  → hist.ad_entity_changes (observed_by = mia_action:<id>) + audit log
+  → hist.ad_entity_changes (evidence = mia_action:<id>) + audit log
   → targeted re-pull for the related streams
 ```
 
@@ -64,7 +64,7 @@ Panel: the user reviews → approval or rejection per action
 - **Reconciliation:** `reconcile()` (the app runs it on startup and every 5 minutes) moves `dispatching` actions of a stopped process to `unknown`, settles each `unknown` action with a live read (`reconciled_applied`, `reconciled_partially_applied`, `reconciled_failed`) and releases its lock, and fails an `approved` action whose approval was consumed but which has no dispatch intent (nothing was sent). An approved action that was not executed yet is left alone. Nothing is sent again.
 - **Immutable audit:** every move is an `action_events` row; triggers refuse deleting approvals or dispatch intents, changing anything but a single `consumed_at` / `released_at` (+ `outcome`) set.
 - **Sent once:** a connector sends a write with `HttpClient.send_once` (P9.06): egress-checked and paced, but never retried, never redirected, and the transport moves to another address only when no connection was made; a lost connection is `TransientError` → `unknown`.
-- **App wiring:** the dispatcher calls the connector's `async apply_write(request)` (Google Ads since P9.06, Meta since P9.07, Apple Ads since P9.08; a legacy Advantage+ campaign is `manual_required` before any request); until the other platform write tasks add it, a dispatch is refused as "no write support in this version" (and no proposal can exist without a write spec anyway). `hist.ad_entity_changes` exists since P7.05 (change events and snapshot diffs); its `mia_action:<id>` rows need the action log in the warehouse (P9.16), and the targeted re-pull arrives with the platform writes.
+- **App wiring:** the dispatcher calls the connector's `async apply_write(request)` (Google Ads since P9.06, Meta since P9.07, Apple Ads since P9.08; a legacy Advantage+ campaign is `manual_required` before any request); until the other platform write tasks add it, a dispatch is refused as "no write support in this version" (and no proposal can exist without a write spec anyway). `hist.ad_entity_changes` exists since P7.05 (change events and snapshot diffs); its `mia_action:<id>` rows come from `core.mia_actions` since P9.16 (below), and the targeted re-pull arrives with the platform writes.
 - Acceptance: `backend/tests/unit/test_approval_service.py`, `writes:recovery` against the real engine, `writes:guard` (executor only from `ApprovalService.execute`).
 
 ## As built (P9.05)
@@ -87,3 +87,9 @@ Panel: the user reviews → approval or rejection per action
 - **Verify:** `verify_manual(action_id, session_id)` (panel only) reads the live state and compares the expected values of the touched fields: all hold → `applied` (actor `panel:<session>`, "applied manually in the platform UI"; undo is then available like any applied action); none or some, a moved entity or a failed read → the step stays open and an audit event (`manual_required → manual_required`, the read-back time and the fields) is appended. Nothing is ever sent for a manual step.
 - **Close and expiry:** `dismiss_manual` moves it to `cancelled` (actor the panel session, optional reason); a step not verified within 24 hours of opening becomes `expired` (actor `system`) with the proposal expiry, after which it reserves nothing.
 - Acceptance: `backend/tests/unit/test_manual_fallback.py` (fake platform, real state and panel API: link, verify none/some/all, failed read, dismiss, expiry and reservation, session and CSRF, links of all four platforms), `scn_propose_approve_execute` (legacy Advantage+ campaign: manual step, link, verified as applied after the change in Ads Manager, nothing sent), `panel/src/actions/actions.test.tsx`.
+
+## As built (P9.16)
+
+- **Applied actions in the warehouse:** every warehouse run copies the applied changes of the action log into `core.mia_actions` (`backend/mia/state/action_log.py` `applied_changes`, `backend/mia/warehouse/actions.py`; `rebuild_warehouse(..., actions=...)` in every writer path: CLI, app refresh, setup demo load, restore, erasure). One row per field an `applied`, `partially_applied`, `reconciled_applied` or `reconciled_partially_applied` action changed (proposed value differs from the value before, as in P9.13) and its read-back confirmed: a partially applied action keeps the fields its read-back note names as applied. Each row has the value before and the proposed value as text, `sent_at` (the move to `dispatching`, or to `manual_required` for a manual step), `applied_at` and `read_back` (the settling read-back's event time and audit note). Project-scoped by the proposal's `project_id`; no approval, signature, digest, session, token, idempotency key, rationale or evidence leaves `state.sqlite`.
+- **Evidence:** `hist.ad_entity_changes` lists each row as `evidence = mia_action:<action_id>` next to the change events and snapshot diffs ([hist layer](../data/hist-layer.md)), so `entity_history` shows MIA's own writes.
+- Acceptance: `backend/tests/unit/test_mia_action_evidence.py`; `scn_propose_approve_execute` checks every applied action and its undo are published.

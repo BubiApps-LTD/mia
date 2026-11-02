@@ -44,6 +44,7 @@ from mia.warehouse import (
     publish_projects,
     rebuild_warehouse,
 )
+from mia.warehouse.actions import publish_actions
 from mia.warehouse.builder import ALL, Partitions
 from mia.warehouse.graph import models_dir
 
@@ -382,6 +383,7 @@ def test_incremental_run_over_demo_pulls_equals_a_rebuild(tmp_path: Path) -> Non
     with duckdb.connect(str(tmp_path / "incremental.duckdb")) as conn:
         attach_lake(conn, lake)
         publish_projects(conn, snapshot)
+        publish_actions(conn)  # P9.16: core.mia_actions, empty without applied actions
         WarehouseBuilder(graph).build(conn)
         written, _ = write_pulls(lake, world.pulls[cut:])
         changes: dict[str, Partitions] = {}

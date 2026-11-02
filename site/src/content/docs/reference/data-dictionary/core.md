@@ -31,6 +31,7 @@ Facts and entities as the sources report them, one shape per kind of data.
 | [core.fx_rates](#corefx_rates) | one row per reference day, base and quote currency |
 | [core.ga4_report_rows](#corega4_report_rows) | one row per GA4 property, report definition, day, cohort day offset, dimension combination and metric |
 | [core.google_asset_perf_daily](#coregoogle_asset_perf_daily) | one row per Google Ads ad group, asset, field type and source day, from the winning pull of its account day |
+| [core.mia_actions](#coremia_actions) | one row per field an applied MIA action changed |
 | [core.mmp_aggregate_daily](#coremmp_aggregate_daily) | one row per MMP aggregate report line, app, report, UTC day, agency, media source, campaign and country |
 | [core.mmp_events](#coremmp_events) | one row per event line of an MMP raw events report or event activity of an MMP raw upload |
 | [core.mmp_installs](#coremmp_installs) | one row per install line of an MMP raw installs report or install activity of an MMP raw upload |
@@ -913,6 +914,48 @@ Google Ads App campaign asset results per ad group, asset, field type and day (a
 | `project_id` |  | The campaign's project from link.campaign_app; NULL when unassigned. |  |
 | `pulled_at` |  | When MIA pulled the row (UTC). |  |
 | `pull_id` |  | The pull the row came from. |  |
+
+## core.mia_actions
+
+The changes MIA itself applied to ad entities after a per-action panel approval (P9.16): one row per field an applied, partially applied or reconciled action changed and its read-back confirmed, copied from the action log on every warehouse run. Answers "what did MIA change, when, and was it confirmed". hist.ad_entity_changes lists the same rows as evidence mia_action:&lt;action id&gt;.
+
+- **Grain:** one row per field an applied MIA action changed
+- **Keys:** `action_id`, `field`
+- **Sources:** `state/proposal_actions`, `state/action_events`
+- **Catalog file:** `warehouse/catalog/core/mia_actions.yaml`
+
+**Join recipes**
+
+- `core.mia_actions.project_id = core.projects.project_id`
+- `core.mia_actions.connection_id = core.connections.connection_id`
+- `core.mia_actions.platform = core.ad_campaigns.platform AND core.mia_actions.campaign_id = core.ad_campaigns.campaign_id`
+
+**Pitfalls**
+
+- Only outcomes confirmed by a read-back are here; pending, rejected, stale, failed, unknown and manual steps not verified yet stay in the panel's action log.
+- A partially applied action has rows only for the fields its read-back confirmed.
+- old_value is the live value read at proposal time and new_value the proposed value, both as text (strings as is, numbers and lists as JSON), in MIA's live field names, which can differ from the snapshot columns and the platform's change history fields.
+- A routing field that did not change (e.g. Google's budget resource) is no row.
+- read_back is MIA's audit note; platform messages in it are redacted.
+
+| Column | Type | Description | Notes |
+|---|---|---|---|
+| `action_id` | VARCHAR | The action's id in the panel's action log. |  |
+| `proposal_id` | VARCHAR | The proposal (agent plan) the action belongs to. |  |
+| `project_id` | VARCHAR | The project the action was proposed and approved in. |  |
+| `connection_id` | VARCHAR | The connection the change was written through. |  |
+| `platform` | VARCHAR | Connector id of the ad network: google_ads, meta_ads, apple_ads or tiktok_ads. |  |
+| `entity_type` | VARCHAR | The changed entity's kind: campaign, ad_group, ad (Google), adset, ad (Meta), adgroup, keyword (Apple Ads, TikTok). |  |
+| `entity_id` | VARCHAR | The entity's id as the platform reports it. |  |
+| `campaign_id` | VARCHAR | The campaign whose project binding was checked (the entity itself for a campaign). |  |
+| `action_type` | VARCHAR | The action catalog type: set_status, set_daily_budget, set_bid_target, keywords_add, negative_keywords_add or targeting_countries. |  |
+| `status` | VARCHAR | The action's outcome: applied, partially_applied, reconciled_applied or reconciled_partially_applied. |  |
+| `field` | VARCHAR | The changed field in MIA's live field names (e.g. status, daily_budget, target_roas). |  |
+| `old_value` | VARCHAR | The field's live value at proposal time as text; NULL when it had none. |  |
+| `new_value` | VARCHAR | The proposed value the read-back confirmed, as text; NULL when it has none. |  |
+| `sent_at` | TIMESTAMP WITH TIME ZONE | When MIA sent the request, or opened the manual step for a change applied in the platform UI (UTC). |  |
+| `applied_at` | TIMESTAMP WITH TIME ZONE | When the read-back (or reconciliation) confirmed the outcome (UTC). |  |
+| `read_back` | VARCHAR | MIA's audit note of that read-back. |  |
 
 ## core.mmp_aggregate_daily
 

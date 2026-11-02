@@ -1,8 +1,8 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
--- grain: one row per changed field of an ad entity, from the platform's change history or between two snapshots
+-- grain: one row per changed field of an ad entity: a platform change event, a snapshot diff or a MIA action
 -- keys: platform, account_id, evidence, change_ref, entity_type, entity_id, field
 -- Field change history of campaigns, ad sets / ad groups, ads and keywords (P7.05, SCD2 by change): the union
--- of two kinds of evidence, never merged or arbitrated with each other.
+-- of three kinds of evidence, never merged or arbitrated with each other.
 -- change_event: every row of core.ad_change_events (Google Ads change_event, Meta activities, Apple Ads
 --   audit history): effective_at is the platform's own change time, actor and actor_type as the platform
 --   reports them. entity_id is the id after the last '/' of the platform's reference (Google resource names);
@@ -16,9 +16,14 @@
 --   The first observation of an entity is no change; an entity missing from a snapshot is no change either.
 --   Tracked fields are the typed snapshot columns plus config_json (every field as the platform returned it),
 --   so a field without its own column (e.g. a TikTok ROAS bid or an Apple Ads CPA goal) shows as config_json.
--- evidence mia_action:<id> (MIA's own approved writes) is not in the warehouse yet: the action log stays in
--- state.sqlite (docs/writes/approval-engine.md). project_id comes from link.campaign_app (U-09). Values are
--- the platforms' own values as text; nothing is computed (U-01).
+-- mia_action:<id>: every field an approved MIA write changed and its read-back confirmed (core.mia_actions,
+--   copied from the action log of state.sqlite, P9.16): old_value and new_value are the live value before
+--   and the proposed value, the change happened in (changed_after, observed_at], between sending the
+--   request (or opening the manual step) and the read-back that settled it; read_back is that read-back's
+--   audit note. A partially applied action lists only the fields its read-back confirmed. The same change
+--   usually also appears as a change_event (actor_type api) and a snapshot_diff; they are not merged.
+-- project_id comes from link.campaign_app (U-09). Values are the platforms' own values as text; nothing is
+-- computed (U-01).
 WITH pulls AS (
     SELECT source, stream, account_id, pull_id, data_pull_id, pulled_at
     FROM raw.published_pulls
@@ -233,6 +238,7 @@ snapshot_diffs AS (
         CAST(NULL AS VARCHAR) AS client_type,
         'snapshot_diff' AS evidence,
         pull_id AS change_ref,
+        CAST(NULL AS VARCHAR) AS read_back,
         pulled_at,
         pull_id
     FROM sequenced
@@ -259,19 +265,50 @@ change_events AS (
         client_type,
         'change_event' AS evidence,
         change_event_id AS change_ref,
+        CAST(NULL AS VARCHAR) AS read_back,
         pulled_at,
         pull_id
     FROM core.ad_change_events
+),
+mia_actions AS (
+    SELECT
+        a.platform,
+        l.account_id,
+        a.entity_type,
+        a.entity_id,
+        CAST(NULL AS VARCHAR) AS entity_ref,
+        a.campaign_id,
+        CASE WHEN a.entity_type IN ('ad_group', 'adset', 'adgroup') THEN a.entity_id END AS ad_group_id,
+        a.field,
+        a.old_value,
+        a.new_value,
+        CASE WHEN a.action_type IN ('keywords_add', 'negative_keywords_add') THEN 'CREATE' ELSE 'UPDATE' END
+            AS operation,
+        CAST(NULL AS TIMESTAMPTZ) AS effective_at,
+        a.sent_at AS changed_after,
+        a.applied_at AS observed_at,
+        'api' AS actor_type,
+        CAST(NULL AS VARCHAR) AS actor,
+        'mia' AS client_type,
+        'mia_action:' || a.action_id AS evidence,
+        a.action_id AS change_ref,
+        a.read_back,
+        a.applied_at AS pulled_at,
+        CAST(NULL AS VARCHAR) AS pull_id
+    FROM core.mia_actions AS a
+    LEFT JOIN link.campaign_app AS l ON l.platform = a.platform AND l.campaign_id = a.campaign_id
 ),
 changes AS (
     SELECT * FROM change_events
     UNION ALL BY NAME
     SELECT * FROM snapshot_diffs
+    UNION ALL BY NAME
+    SELECT * FROM mia_actions
 )
 SELECT
     c.platform, c.account_id, c.entity_type, c.entity_id, c.entity_ref, c.campaign_id, c.ad_group_id,
     c.field, c.old_value, c.new_value, c.operation, c.effective_at, c.changed_after, c.observed_at,
-    c.actor_type, c.actor, c.client_type, c.evidence, c.change_ref, l.project_id AS project_id, c.pulled_at,
-    c.pull_id
+    c.actor_type, c.actor, c.client_type, c.evidence, c.change_ref, c.read_back, l.project_id AS project_id,
+    c.pulled_at, c.pull_id
 FROM changes AS c
 LEFT JOIN link.campaign_app AS l ON l.platform = c.platform AND l.campaign_id = c.campaign_id
