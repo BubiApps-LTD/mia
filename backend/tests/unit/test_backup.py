@@ -12,6 +12,7 @@ import io
 import json
 import os
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tarfile
@@ -36,6 +37,7 @@ from mia.cli import main
 from mia.demo.generator import write_demo
 from mia.lake.barrier import BarrierTimeoutError, exclusive, publishing
 from mia.lake.manifest import LakeIndex
+from mia.lake.writer import sha256_file
 from mia.mcp.tokens import TokenStore
 from mia.state import open_state, state_path
 from mia.state.generations import GenerationStore
@@ -397,3 +399,41 @@ def test_same_second_backups_each_publish_a_complete_archive(
                 assert len(tar.extractfile(rel).read()) == info["bytes"]  # type: ignore[union-attr]
     assert sorted(local_backups(folder)) == sorted([done.path, other.path])
     assert not [p for p in (folder / "backups").iterdir() if p.name.endswith(".partial")]
+
+
+def _with_state_revision(archive: Path, out: Path, revision: str, work: Path) -> Path:
+    """A copy of ``archive`` whose state.sqlite is at ``revision`` (checksums kept consistent)."""
+    with tarfile.open(archive) as src:
+        manifest = json.loads(src.extractfile("backup.json").read())  # type: ignore[union-attr]
+        src.extract("state.sqlite", work, filter="data")
+        state = work / "state.sqlite"
+        conn = sqlite3.connect(state)
+        try:
+            conn.execute("UPDATE alembic_version SET version_num = ?", (revision,))
+            conn.commit()
+        finally:
+            conn.close()
+        manifest["files"]["state.sqlite"] = {"sha256": sha256_file(state), "bytes": state.stat().st_size}
+        body = json.dumps(manifest).encode()
+        with tarfile.open(out, "w") as dst:
+            info = tarfile.TarInfo("backup.json")
+            info.size = len(body)
+            dst.addfile(info, io.BytesIO(body))
+            for member in src.getmembers():
+                if member.name == "state.sqlite":
+                    dst.add(state, arcname="state.sqlite")
+                elif member.name != "backup.json":
+                    dst.addfile(member, src.extractfile(member))
+    return out
+
+
+def test_a_backup_this_version_cannot_open_leaves_the_state_in_place(folder: Path, tmp_path: Path) -> None:
+    archive = create_backup(folder, tmp_path / "full.tar").path
+    newer = _with_state_revision(archive, tmp_path / "newer.tar", "ffffffffffff", tmp_path / "work")
+    state = folder / "state.sqlite"
+    before = (state.stat().st_ino, sha256_file(state))
+    with pytest.raises(BackupError, match="does not know"):
+        restore_backup(folder, newer)
+    assert (state.stat().st_ino, sha256_file(state)) == before
+    assert _tokens(folder) == ["desktop"], "this version still opens the data folder"
+    assert not list((folder / "backups").glob(".restore-*"))

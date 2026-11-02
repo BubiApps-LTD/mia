@@ -32,13 +32,15 @@ Three kinds:
 **Restore** (``restore_backup``; the service must be stopped): the archive is extracted to
 ``<data dir>/backups/.restore-<id>`` and checked (format, every member's SHA-256, ``PRAGMA
 integrity_check`` of ``state.sqlite``, and every live lake file of the union of the backup's and the target
-lake's records present with its recorded SHA-256). Nothing changes before the check passes. Then, under
-the barrier: lake files and records missing from the data folder are added (raw data is never deleted or
-overwritten, U-04; a restore of an older lake brings back no record a newer one replaced), ``state.sqlite``
-is replaced, the generation is put back and copied to ``mia.duckdb``. Afterwards the state schema is
-upgraded, a generation that is missing, unreadable or reads lake files that are not there is rebuilt from
-the lake and published (``mia rebuild-warehouse``), and the erasure suppression list becomes the union of
-the current and the backup's list before ``reapply_suppression`` erases the suppressed people again.
+lake's records present with its recorded SHA-256), and the extracted ``state.sqlite`` is upgraded to this
+version's head revision in the staging folder: a copy this version cannot open (a revision it does not
+know, written by a newer MIA) is refused there. Nothing changes before both pass. Then, under the barrier:
+lake files and records missing from the data folder are added (raw data is never deleted or overwritten,
+U-04; a restore of an older lake brings back no record a newer one replaced), ``state.sqlite`` is replaced
+by the upgraded copy, the generation is put back and copied to ``mia.duckdb``. Afterwards a generation
+that is missing, unreadable or reads lake files that are not there is rebuilt from the lake and published
+(``mia rebuild-warehouse``), and the erasure suppression list becomes the union of the current and the
+backup's list before ``reapply_suppression`` erases the suppressed people again.
 """
 
 import json
@@ -488,6 +490,35 @@ def _check(staging: Path, manifest: dict[str, Any], lake_sources: Iterable[Path]
     return generation_ok
 
 
+def _upgrade_staged_state(path: Path, manifest: dict[str, Any]) -> None:
+    """Bring the backup's ``state.sqlite`` copy to this version's head revision before anything changes.
+
+    A copy this version cannot open (a revision it does not know, written by a newer MIA, or a failing
+    migration) is refused here, while the data folder's own ``state.sqlite`` is still in place.
+    """
+    from mia.state import MigrationError, open_state
+
+    try:
+        engine = open_state(path)
+    except MigrationError as exc:
+        raise BackupError(
+            f"this MIA version cannot open the backup's state.sqlite (written by MIA "
+            f"{manifest.get('mia_version', 'unknown')}): {exc}; nothing was changed"
+        ) from None
+    except Exception as exc:
+        raise BackupError(
+            f"the backup's state.sqlite could not be upgraded to this version ({type(exc).__name__}: {exc}); "
+            "nothing was changed"
+        ) from None
+    engine.dispose()
+    conn = sqlite3.connect(str(path))
+    try:
+        conn.execute("PRAGMA journal_mode = DELETE")  # one self-contained file again, no -wal next to it
+    finally:
+        conn.close()
+    os.chmod(path, 0o600)
+
+
 def _stage_lake(staging: Path, lake_from: Path | None) -> list[Path]:
     """Where the backup's lake files are: the archive (full), ``lake_from`` (incremental) or nowhere."""
     sources = [staging / "lake"]
@@ -545,6 +576,7 @@ def restore_backup(
         manifest = _extract(archive, staging)
         sources = _stage_lake(staging, lake_from)
         intact = _check(staging, manifest, [*sources, lake])
+        _upgrade_staged_state(staging / STATE_FILE, manifest)
         generation = manifest.get("generation")
         gen_rel = f"{PUBLISHED_DIR}/{generation_file(generation)}" if generation is not None else None
         gen_ok = intact and gen_rel is not None and gen_rel in manifest["files"]
@@ -600,7 +632,7 @@ def _settle_generation(data_dir: Path, generation: int | None) -> bool:
     from mia.warehouse.integrity import WarehouseState, inspect_warehouse, missing_lake_files
     from mia.warehouse.raw import rebuild_warehouse
 
-    engine = open_state(state_path(data_dir))  # an older backup's schema is upgraded to the head revision
+    engine = open_state(state_path(data_dir))  # at the head revision already (_upgrade_staged_state)
     try:
         store = GenerationStore(engine)
         usable = False
