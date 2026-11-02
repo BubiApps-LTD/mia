@@ -17,7 +17,7 @@ NOT_STARTED · IN_PROGRESS (at least one task done) · BLOCKED (only manual task
 | P3 | DONE | MCP core | — (MV-03 open) |
 | P4 | BLOCKED | Connector wave 1 | P4.01 (⏸M04; P4.14, P4.15 ⏸M04) |
 | P5 | BLOCKED | Connector wave 2 | P5.07 (⏸M04; P5.01–P5.06, P5.08 done, phase recorded) |
-| P6 | IN_PROGRESS | Connector wave 3 | P6.11 (P6.09 ⏸M05, P6.10 ⏸M17) |
+| P6 | IN_PROGRESS | Connector wave 3 | P6.12 (review follow-up; P6.01–P6.08, P6.11 done, phase recorded; P6.09 ⏸M05, P6.10 ⏸M17) |
 | P7 | IN_PROGRESS | Link layer and automatic assignment | P7.11 (P7.04–P7.08 done; P7.11–P7.15 open; review follow-ups P7.16 from the KARAR phase review, P7.17 from the late P7 review) |
 | P8 | IN_PROGRESS | GitHub integration | P8.05 (review follow-ups P8.05–P8.08) |
 | P9 | IN_PROGRESS | Approved write engine | P9.13 (review follow-ups P9.13–P9.15; P9.12 ⏸M04) |
@@ -189,6 +189,7 @@ infra/scripts/gate verify:smoke
 - [ ] ⏸M05 **P6.09 — SP-11 TikTok onboarding and live-check.** BubiApps developer app approval, history depth and restatement window measured; fixtures re-recorded.
 - [ ] ⏸M17 ⛓P6.01 **P6.10 — SP-14/15/17 account checks.** On real or trial accounts: Superwall earliest available row per table, Adjust and Tenjin history depth and 403 answers per plan, AppsFlyer SKAN CSV columns, Adapty Analytics Export point shape and `profile_event_id` presence in the export; results into the connector docs' "Spike outcome" sections and [ADR-0030](docs/architecture/adr/0030-p6-desk-spikes-superwall-mmp-plan-access-skan.md).
 - [x] ⛓P6.08 **P6.11 — Remaining SKAN sources.** Into `core.ad_apple_attribution_daily`: Tenjin `skan_ad_network`, `sk_ad_network` and `skan_apple` reports (metric names from Tenjin's metric definitions) and Adjust Report Service `skad_*` metrics (names from the Filters Data endpoint at connection), both with plan detection; into `hist.conversion_value_schemas`: user-entered schemas (panel) and MMP schemas where an MMP documents an API. Kritik yol.
+- [ ] **P6.12 — Refresh discovered Adjust SKAN metrics before each pull.** `backend/mia/connectors/adjust/connector.py:475` reuses the cached `_skad_metrics` without `fresh=True`, so after Filters Data renames a `skad_*` count a later pull with the same connector still requests the old name and publishes zero-valued old measures instead of the replacement counts; rediscover at the start of each SKAN pull and add a fake-transport regression test. Kaynak: P6 faz review.
 
 ### Kabul kriterleri
 - Contract and golden tests pass for every wave-3 connector.
