@@ -27,8 +27,10 @@
    rationale and the evidence snapshots, P9.01), get every erased id
    and every value found only in erased rows (at least ``MIN_DERIVED`` characters) replaced by ``[erased]``;
    a word whose hash is on the suppression list is replaced too. ``state.sqlite`` is updated with
-   ``secure_delete``. In-memory caches (MCP result pages, the panel log buffer) belong to the server
-   process, which does not run during a purge (the writer must be stopped), so they are gone already.
+   ``secure_delete``. In-memory caches (MCP result pages, the panel log buffer) belong to the service
+   process: ``purge_user`` and ``reapply_suppression`` hold the service lock exclusive
+   (``mia.lake.barrier.offline``) and refuse before anything changed while the service runs, so those
+   caches are gone already and a service started meanwhile waits until the erasure is complete.
 
 The same key in two sources is treated as the same person: the purge errs on erasing more. A request that
 finds nothing is still logged. ``make_store`` binds the ``erasure:test`` gate to this module.
@@ -51,7 +53,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 from sqlalchemy import Engine, select, update
 
-from mia.lake.barrier import publishing
+from mia.lake.barrier import offline, publishing
 from mia.lake.manifest import RETENTION_DIR, ErasureRecord, LakeFile, LakeIndex, Rewrite
 from mia.lake.suppression import (
     add_suppression,
@@ -514,14 +516,15 @@ def purge_user(
 
     if not user_key or not _usable(user_key):
         raise ValueError("the user key is empty")
-    engine = open_state(state_path(data_dir))
-    try:
-        return _erase(
-            data_dir, engine, {user_key}, setting=PURGE_SETTING, always_record=True, clock=clock,
-            new_id=new_id,
-        )  # fmt: skip
-    finally:
-        engine.dispose()
+    with offline(data_dir):  # the service's in-memory caches cannot be erased: it must be stopped
+        engine = open_state(state_path(data_dir))
+        try:
+            return _erase(
+                data_dir, engine, {user_key}, setting=PURGE_SETTING, always_record=True, clock=clock,
+                new_id=new_id,
+            )  # fmt: skip
+        finally:
+            engine.dispose()
 
 
 def reapply_suppression(
@@ -536,17 +539,19 @@ def reapply_suppression(
     """
     from mia.state import open_state, state_path
 
-    hashes = load_suppression(data_dir)
-    if not hashes:
-        return None
-    engine = open_state(state_path(data_dir))
-    try:
-        seeds = recover_ids(data_dir / "lake", hashes)
-        return _erase(
-            data_dir, engine, seeds, setting=RESTORE_SETTING, always_record=False, clock=clock, new_id=new_id
-        )
-    finally:
-        engine.dispose()
+    with offline(data_dir):  # as for a purge: the service must be stopped
+        hashes = load_suppression(data_dir)
+        if not hashes:
+            return None
+        engine = open_state(state_path(data_dir))
+        try:
+            seeds = recover_ids(data_dir / "lake", hashes)
+            return _erase(
+                data_dir, engine, seeds, setting=RESTORE_SETTING, always_record=False, clock=clock,
+                new_id=new_id,
+            )  # fmt: skip
+        finally:
+            engine.dispose()
 
 
 # --- erasure:test binding ----------------------------------------------------------------------------------

@@ -8,15 +8,13 @@ and creates or upgrades ``state.sqlite`` to the head revision (T-05) through the
 (``mia.upgrade``: version check, pre-upgrade backup, migrations, P10.06). Existing files are never touched.
 """
 
-import fcntl
 import logging
-import os
-from collections.abc import Iterator
-from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 
+from mia.lake.barrier import SERVICE_LOCK, offline, serving
+from mia.lake.barrier import ServiceRunningError as ServiceRunningError
 from mia.state import head_revision, open_state, state_path
 from mia.state.setup import mark_master_key_generated
 from mia.vault import LoadedMasterKey, load_master_key
@@ -26,50 +24,12 @@ log = logging.getLogger(__name__)
 LAYOUT: Final = ("lake", "published", "tmp", "repos", "exports", "backups", "logs")
 WAREHOUSE_FILE: Final = "mia.duckdb"
 FOLDER_MODE: Final = 0o700
-SERVICE_LOCK_FILE: Final = "service.lock"
-"""The running service holds an advisory ``flock`` on this empty file, shared, for its whole life;
-``mia restore`` takes it exclusive and is refused while the service runs (P10 review rx)."""
-
-
-class ServiceRunningError(RuntimeError):
-    """The MIA service holds the data folder's service lock."""
-
-
-def _open_service_lock(folder: Path) -> int:
-    folder.mkdir(mode=FOLDER_MODE, parents=True, exist_ok=True)
-    return os.open(folder / SERVICE_LOCK_FILE, os.O_RDWR | os.O_CREAT, 0o600)  # not inherited (PEP 446)
-
-
-@contextmanager
-def service_lock(folder: Path) -> Iterator[None]:
-    """Held shared by the running service from before its startup upgrade until it has stopped. Waits
-    while a restore holds it exclusive, so the service never starts on a half-restored data folder."""
-    fd = _open_service_lock(folder)
-    try:
-        try:
-            fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
-        except BlockingIOError:
-            log.warning("a mia restore is running on %s; the service starts when it has finished", folder)
-            fcntl.flock(fd, fcntl.LOCK_SH)
-        yield
-    finally:
-        os.close(fd)  # closing the descriptor releases the lock
-
-
-@contextmanager
-def service_stopped(folder: Path) -> Iterator[None]:
-    """Hold the service lock exclusive (``mia restore``); ``ServiceRunningError`` while the service runs."""
-    fd = _open_service_lock(folder)
-    try:
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            raise ServiceRunningError(
-                f"the MIA service is running on {folder}: stop the MIA service before a restore"
-            ) from None
-        yield
-    finally:
-        os.close(fd)
+SERVICE_LOCK_FILE: Final = SERVICE_LOCK
+"""The running service holds an advisory ``flock`` on this empty file, shared, for its whole life
+(``service_lock``); ``mia restore`` and ``mia purge`` take it exclusive (``service_stopped``) and are refused
+while the service runs (P10 review rx, P7 review rx). One implementation: ``mia.lake.barrier``."""
+service_lock = serving
+service_stopped = offline
 
 
 @dataclass(frozen=True)

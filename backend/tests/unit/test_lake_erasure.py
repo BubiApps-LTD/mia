@@ -337,3 +337,31 @@ def test_the_other_ids_of_a_record_found_through_a_linked_id_are_erased(tmp_path
     assert "alice" not in text.lower()
     assert "BOB" in text
     assert id_hash("idfv-alice") in load_suppression(tmp_path)
+
+
+def test_a_purge_refuses_while_the_service_runs(folder: Path) -> None:
+    """P7-RX-4: the MCP result pages and the log buffer of a running service are not on disk; a purge
+    (and a restore, which erases again) refuses before anything changes while the service runs."""
+    from fastapi.testclient import TestClient
+
+    from mia.app import create_app
+    from mia.backup import BackupError, create_backup, restore_backup
+    from mia.lake.barrier import ServiceRunningError
+    from mia.lake.erasure import purge_user, reapply_suppression
+
+    archive = create_backup(folder, folder / "backups" / "before.tar").path
+    before = _lake_text(folder)
+    with TestClient(create_app(data_dir=folder)):
+        with pytest.raises(ServiceRunningError, match="stop the MIA service"):
+            purge_user(folder, "user-alice")
+        assert load_suppression(folder) == frozenset()  # refused before anything changed
+        with pytest.raises(BackupError, match="stop the MIA service"):
+            restore_backup(folder, archive)
+        add_suppression(folder, {id_hash("user-alice")})
+        with pytest.raises(ServiceRunningError, match="stop the MIA service"):
+            reapply_suppression(folder)
+    assert _lake_text(folder) == before
+    assert purge_user(folder, "user-alice").rows == 3  # the service is stopped: the purge runs
+    restore_backup(folder, archive)  # the service is stopped: the restore runs and erases her again
+    files = [pq.read_table(p).to_pylist() for p in (folder / "lake").rglob("*.parquet")]
+    assert "alice" not in json.dumps(files, default=str)

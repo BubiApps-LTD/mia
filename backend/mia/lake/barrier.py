@@ -14,11 +14,20 @@ The barrier is an advisory ``flock`` on the data folder itself (its directory de
 created), so it holds across processes (the service and a ``mia backup`` run by ``docker exec``) and across
 threads of one process (each holder opens its own file description). Shared holders never wait for each
 other.
+
+**Service lock** (P7 review rx). The running service holds ``<data dir>/service.lock`` shared for its whole
+life (``serving``); a command that needs the service stopped (``mia purge``, ``mia restore``, which erases
+the suppressed people again) holds it exclusive (``offline``) and refuses at once while a service runs.
+The service's memory holds data no file operation reaches (MCP result pages behind ``sql_page``, the
+panel's log buffer), so an erasure must not run beside it. A service that starts while such a command runs
+waits for it. A separate lock file, not the barrier: a backup runs beside the service.
 """
 
 import errno
 import fcntl
+import logging
 import os
+import threading
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -27,11 +36,19 @@ from typing import Final
 
 DEFAULT_TIMEOUT: Final = 600.0
 """Seconds a backup waits for running commits to finish before it gives up."""
+SERVICE_LOCK: Final = "service.lock"
 _POLL: Final = 0.05
+_offline_depth: dict[Path, int] = {}
+_offline_guard = threading.Lock()
+log = logging.getLogger(__name__)
 
 
 class BarrierTimeoutError(RuntimeError):
     """The exclusive barrier could not be taken in time (a long commit is running)."""
+
+
+class ServiceRunningError(RuntimeError):
+    """The MIA service (or another maintenance command) uses the data folder; nothing was changed."""
 
 
 def _open(data_dir: Path) -> int:
@@ -73,9 +90,75 @@ def exclusive(data_dir: Path, *, timeout: float = DEFAULT_TIMEOUT) -> Iterator[N
         os.close(fd)
 
 
+def _open_service_lock(data_dir: Path) -> int:
+    data_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return os.open(data_dir / SERVICE_LOCK, os.O_RDWR | os.O_CREAT, 0o600)
+
+
+def _try_flock(fd: int, mode: int) -> bool:
+    try:
+        fcntl.flock(fd, mode | fcntl.LOCK_NB)
+    except OSError as exc:
+        if exc.errno not in (errno.EWOULDBLOCK, errno.EAGAIN):
+            raise
+        return False
+    return True
+
+
+@contextmanager
+def serving(data_dir: Path) -> Iterator[None]:
+    """Held shared by the running service; waits while ``mia purge`` or ``mia restore`` runs."""
+    fd = _open_service_lock(data_dir)
+    try:
+        if not _try_flock(fd, fcntl.LOCK_SH):
+            log.warning("a maintenance command (mia purge, mia restore) is running: the service waits for it")
+            fcntl.flock(fd, fcntl.LOCK_SH)
+        yield
+    finally:
+        os.close(fd)  # closing the descriptor releases the lock
+
+
+@contextmanager
+def offline(data_dir: Path) -> Iterator[None]:
+    """Held exclusive by a command that needs the service stopped; ``ServiceRunningError`` at once while a
+    service or another such command holds the data folder. Re-entrant in one process (a restore erases)."""
+    key = data_dir.resolve()
+    with _offline_guard:
+        nested = _offline_depth.get(key, 0) > 0
+        if nested:
+            _offline_depth[key] += 1
+    if nested:
+        try:
+            yield
+        finally:
+            with _offline_guard:
+                _offline_depth[key] -= 1
+        return
+    fd = _open_service_lock(data_dir)
+    try:
+        if not _try_flock(fd, fcntl.LOCK_EX):
+            raise ServiceRunningError(
+                "the MIA service or another mia purge/restore is using this data folder: stop the MIA "
+                "service first (its memory holds query results and log records that an erasure cannot reach)"
+            )
+        with _offline_guard:
+            _offline_depth[key] = 1
+        try:
+            yield
+        finally:
+            with _offline_guard:
+                _offline_depth.pop(key, None)
+    finally:
+        os.close(fd)
+
+
 __all__ = [
     "DEFAULT_TIMEOUT",
+    "SERVICE_LOCK",
     "BarrierTimeoutError",
+    "ServiceRunningError",
     "exclusive",
+    "offline",
     "publishing",
+    "serving",
 ]

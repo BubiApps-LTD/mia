@@ -57,7 +57,7 @@ from mia.demo.generator import VERSION_RULES, write_demo
 from mia.demo.identity import DEFAULT_SEED
 from mia.doctor import run_doctor
 from mia.lake import LakeWriteError
-from mia.lake.barrier import BarrierTimeoutError
+from mia.lake.barrier import BarrierTimeoutError, ServiceRunningError
 from mia.lake.compaction import Compactor, StreamId, VersionRule, release_replaced, rule_from_spec
 from mia.lake.erasure import purge_user
 from mia.mcp import bridge
@@ -211,7 +211,7 @@ def _purge(args: argparse.Namespace) -> int:
         return 1
     try:
         report = purge_user(_folder(args), key)
-    except (WarehouseBusyError, GraphError, CatalogError) as exc:
+    except (ServiceRunningError, WarehouseBusyError, GraphError, CatalogError) as exc:
         print(f"mia purge: {exc}", file=sys.stderr)
         return 1
     print(f"erasure: {report.erasure_id} (logged in meta.retention_log, without the erased ids)")
@@ -254,7 +254,14 @@ def _restore(args: argparse.Namespace) -> int:
         result = restore_backup(
             _folder(args), Path(args.source), lake_from=Path(args.lake) if args.lake else None
         )
-    except (BackupError, BarrierTimeoutError, WarehouseBusyError, GraphError, CatalogError) as exc:
+    except (
+        BackupError,
+        BarrierTimeoutError,
+        ServiceRunningError,
+        WarehouseBusyError,
+        GraphError,
+        CatalogError,
+    ) as exc:
         print(f"mia restore: {exc}", file=sys.stderr)
         return 1
     print(f"restored: {result.archive} (integrity check passed)")
