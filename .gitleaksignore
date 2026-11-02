@@ -25,3 +25,6 @@ ddf907388a535ad75759a1414ad80e1398cbee72:backend/tests/unit/test_revenuecat.py:s
 581cf15ec591202705656947e5dcdfed786df959:backend/tests/fixtures/golden/adjust/raw_report_daily.json:generic-api-key:99
 581cf15ec591202705656947e5dcdfed786df959:backend/tests/fixtures/golden/adjust/raw_report_daily.json:generic-api-key:118
 ad4e18d07fd4052a2cbff113241d6bde813b5dd4:backend/mia/connectors/tenjin/connector.py:generic-api-key:456
+# P12 review r2: synthetic PEM fixture for the live-check credential-file test in commit fc36539;
+# the working tree splits the header so the rule no longer matches.
+fc36539404220768d804a02c6868f357d76a61d2:infra/scripts/test_connector_health_routine.py:private-key:105
