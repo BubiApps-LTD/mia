@@ -18,6 +18,8 @@ join_recipes:
   - "link.attribution_claims.platform = core.ad_campaigns.platform AND link.attribution_claims.campaign_id = core.ad_campaigns.campaign_id"
   - "link.attribution_claims.episode_id = link.acquisition_episodes.episode_id"
   - "link.attribution_claims.user_key = link.user_identity.value_a AND link.attribution_claims.user_id_type = link.user_identity.id_type_a AND link.attribution_claims.account_id = link.user_identity.account_id"
+  - "link.attribution_claims.platform = core.ad_sets.platform AND link.attribution_claims.adset_id = core.ad_sets.adset_id"
+  - "link.attribution_claims.platform = 'apple_ads' AND link.attribution_claims.keyword_id = core.asa_keywords.keyword_id AND link.attribution_claims.adset_id = core.asa_keywords.adgroup_id"
 pitfalls:
   - A claim is what one source says; another source may claim the same user (or episode) for another campaign. Count users or episodes, not claims.
   - platform comes only from ids the source reports (Apple Ads ids of the AdServices claim) or from an exact match of the MMP's own media source identifier (AppsFlyer googleadwords_int, Facebook Ads, Apple Search Ads, tiktokglobal_int; Adjust Apple Search Ads and the Meta network names); otherwise NULL.

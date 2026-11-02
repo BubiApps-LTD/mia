@@ -255,6 +255,8 @@ Daily campaign delivery per country as each ad network reports it: spend in the 
 **Join recipes**
 
 - `core.ad_perf_campaign_country_daily.platform = core.ad_campaigns.platform AND core.ad_perf_campaign_country_daily.campaign_id = core.ad_campaigns.campaign_id`
+- `core.ad_perf_campaign_country_daily.platform = link.campaign_app.platform AND core.ad_perf_campaign_country_daily.campaign_id = link.campaign_app.campaign_id`
+- `core.ad_perf_campaign_country_daily.source_date = core.fx_rates.source_date AND core.ad_perf_campaign_country_daily.currency = core.fx_rates.quote`
 
 **Pitfalls**
 
@@ -297,6 +299,7 @@ Ad revenue (estimated earnings), impressions, clicks and requests as the ad reve
 
 - `core.ad_revenue_daily.project_id = core.projects.project_id`
 - `core.ad_revenue_daily.ad_unit_id = core.project_bindings.selector_value AND core.project_bindings.selector_type = 'ad_unit'`
+- `core.ad_revenue_daily.source_date = core.fx_rates.source_date AND core.ad_revenue_daily.currency = core.fx_rates.quote`
 
 **Pitfalls**
 
@@ -1270,6 +1273,10 @@ Immutable subscription lifecycle events as the revenue provider reports them: Re
 
 - `core.revenue_events.project_id = core.projects.project_id`
 - `core.revenue_events.transaction_id = core.transactions.store_transaction_id AND core.revenue_events.account_id = core.transactions.account_id`
+- `core.revenue_events.provider = 'revenuecat' AND core.revenue_events.user_key = link.attribution_claims.user_key AND core.revenue_events.account_id = link.attribution_claims.account_id AND link.attribution_claims.platform = core.ad_campaigns.platform AND link.attribution_claims.campaign_id = core.ad_campaigns.campaign_id (revenue to the campaign a RevenueCat or AdServices claim names)`
+- `core.revenue_events.provider = 'revenuecat' AND core.revenue_events.user_key = link.user_identity.value_b AND link.user_identity.id_type_b = 'appsflyer_customer_user_id' AND link.user_identity.id_type_a = 'appsflyer_id' AND link.user_identity.value_a = link.attribution_claims.user_key AND link.user_identity.account_id = link.attribution_claims.account_id AND link.attribution_claims.claim_source = 'appsflyer' (holds only when the app sets the AppsFlyer customer user id to the RevenueCat app user id; the repo shows whether it does)`
+- `core.revenue_events.source_date = core.fx_rates.source_date AND core.revenue_events.currency = core.fx_rates.quote`
+- `core.revenue_events.store = 'app_store' AND core.revenue_events.store_app_ref = core.apps.bundle_id (core.apps.package_name for play_store; store_app_ref is set only when the feed reports it)`
 
 **Pitfalls**
 
@@ -1368,6 +1375,7 @@ Daily install counts per store app and country as App Store Connect and Google P
 **Join recipes**
 
 - `core.store_installs_daily.project_id = core.projects.project_id`
+- `core.store_installs_daily.source = link.store_app.source AND core.store_installs_daily.store_app_ref = link.store_app.store_app_ref`
 
 **Pitfalls**
 
@@ -1687,6 +1695,7 @@ Ad revenue and impressions per user as the ad revenue sources report them, per U
 - `core.user_ad_revenue.project_id = core.projects.project_id`
 - `core.user_ad_revenue.ad_unit_id = core.ad_revenue_daily.ad_unit_id AND core.user_ad_revenue.source_date = core.ad_revenue_daily.source_date AND core.ad_revenue_daily.source = 'applovin_max'`
 - `core.user_ad_revenue.ad_unit_id = core.project_bindings.selector_value AND core.project_bindings.selector_type = 'ad_unit'`
+- `core.user_ad_revenue.source_date = core.fx_rates.source_date AND core.user_ad_revenue.currency = core.fx_rates.quote`
 
 **Pitfalls**
 

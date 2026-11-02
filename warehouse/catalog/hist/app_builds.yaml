@@ -10,6 +10,7 @@ sources: [app_store_connect/builds, google_play/releases]
 join_recipes:
   - "hist.app_builds.source = link.store_app.source AND hist.app_builds.store_app_ref = link.store_app.store_app_ref"
   - "hist.app_builds.project_id = core.project_repos.project_id AND core.project_repos.role = 'app'"
+  - "hist.app_builds.version = core.firebase_events.app_version AND hist.app_builds.project_id = core.firebase_events.project_id (one app: also join both to core.apps)"
 pitfalls:
   - "Empty until MIA pulls the source: the stream is declared but no connector pulls it yet (owner decision KR4)."
   - "A version is known from the first snapshot that showed it, so valid_from can be up to a snapshot interval after the real change."

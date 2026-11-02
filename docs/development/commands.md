@@ -1,6 +1,6 @@
 # Commands
 
-> Last updated: 2026-11-02 — P12.06
+> Last updated: 2026-11-02 — P7.07
 
 Every workflow command and gate runs through one entry point: `infra/scripts/gate <command> [args]`. The names are fixed; `AGENTS.md`, `/faz` and CI call exactly these. `docs:check` fails when this table and `infra/scripts/gate` disagree.
 
@@ -16,7 +16,7 @@ Every workflow command and gate runs through one entry point: `infra/scripts/gat
 | `lang:check` | K1/K2 | U-07: no Turkish text outside the exempt paths of ADR-0024; panel UI files (`panel/src/`, `panel/e2e/`, `panel/index.html`) may not contain any accented Latin letter |
 | `spdx:check` | K1/K2 | ADR-0017: every source file (code extensions and shebang scripts, vendored scripts exempt) has `SPDX-License-Identifier: AGPL-3.0-only` in its first 5 lines |
 | `metrics:guard` | K1/K2 | U-01: forbidden metric words (`roas`, `ltv`, `arpu`, `cpi`, `cpa`, `ctr`, `cvr`, `retention`, `churn`, `score`, `signal`, `forecast`, `predicted`…) as word tokens of any identifier in `warehouse/sql/**` and of any table/column name in `warehouse/catalog/**`, plus divisions by a non-literal (`/`, `//`, `divide()`); a name passes only when the catalog marks that table's column `vendor_computed: true` ([gates](gates.md)) |
-| `catalog:check` | K1/K2 | V-02/§8.10: every `warehouse/sql` model has `-- grain:`/`-- keys:` headers and an explicit select list; every `core`/`hist`/`link`/`meta` table has a `warehouse/catalog` file whose description, grain, keys and described columns match the model; only known keys and the closed `additivity`/`pii_class`/`mcp_exposure` values ([gates](gates.md)) |
+| `catalog:check` | K1/K2 | V-02/§8.10: every `warehouse/sql` model has `-- grain:`/`-- keys:` headers and an explicit select list; every `core`/`hist`/`link`/`meta` table has a `warehouse/catalog` file whose description, grain, keys and described columns match the model; only known keys and the closed `additivity`/`pii_class`/`mcp_exposure` values; join recipes name documented keys only, never a formula or fuzzy match ([gates](gates.md)) |
 | `instructions:lint` | K1/K2 | ADR-0009/0011: no rule table, threshold number, ad-control decision or formula in `backend/mia/mcp/instructions.md` and `backend/mia/mcp/prompts/`; instructions required, within 2,500 tokens and under the ten fixed headings ([gates](gates.md)) |
 | `deprecations:check` | K1/K2 | R-01/T-08: `docs/deprecations.yaml` and the connectors' `API_VERSION` constants agree; a version past its shutdown date fails, one within 60 days warns ([gates](gates.md)) |
 | `deps:check` | K1/K2 | T-06/ADR-0003/0007/0017: lock files present and current, frozen installs in the `Dockerfile`, DuckDB from the ADR-0003 approved list, MCP SDK 2.x, no LLM SDK, every installed package AGPL-3.0 compatible ([gates](gates.md)) |

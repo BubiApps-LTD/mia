@@ -13,6 +13,7 @@ join_recipes:
   - "core.user_ad_revenue.project_id = core.projects.project_id"
   - "core.user_ad_revenue.ad_unit_id = core.ad_revenue_daily.ad_unit_id AND core.user_ad_revenue.source_date = core.ad_revenue_daily.source_date AND core.ad_revenue_daily.source = 'applovin_max'"
   - "core.user_ad_revenue.ad_unit_id = core.project_bindings.selector_value AND core.project_bindings.selector_type = 'ad_unit'"
+  - "core.user_ad_revenue.source_date = core.fx_rates.source_date AND core.user_ad_revenue.currency = core.fx_rates.quote"
 pitfalls:
   - "The user-level revenue of a day need not equal the day's revenue in core.ad_revenue_daily: the two MAX reports are estimated separately. Never add the two tables."
   - "advertising_id, idfv and user_id are what the app's SDK sent; any of them can be empty, and an iOS user without tracking consent reports an all-zero IDFA. MIA links no IDs that the source did not report together (V-07)."

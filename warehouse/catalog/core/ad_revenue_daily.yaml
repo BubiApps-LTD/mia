@@ -17,6 +17,7 @@ restatement_window: >-
 join_recipes:
   - "core.ad_revenue_daily.project_id = core.projects.project_id"
   - "core.ad_revenue_daily.ad_unit_id = core.project_bindings.selector_value AND core.project_bindings.selector_type = 'ad_unit'"
+  - "core.ad_revenue_daily.source_date = core.fx_rates.source_date AND core.ad_revenue_daily.currency = core.fx_rates.quote"
 pitfalls:
   - "Filter by source and report first: report max (AppLovin MAX, every network of the MAX mediation) can hold the same revenue as an AdMob report (e.g. network ADMOB_BIDDING); rows of different sources overlap and must never be added."
   - "Filter by report first: report network (AdMob Network only) and report mediation (every ad source, the AdMob Network included) overlap and must never be added."

@@ -173,6 +173,7 @@ App build and release history: App Store Connect builds with their version and r
 
 - `hist.app_builds.source = link.store_app.source AND hist.app_builds.store_app_ref = link.store_app.store_app_ref`
 - `hist.app_builds.project_id = core.project_repos.project_id AND core.project_repos.role = 'app'`
+- `hist.app_builds.version = core.firebase_events.app_version AND hist.app_builds.project_id = core.firebase_events.project_id (one app: also join both to core.apps)`
 
 **Pitfalls**
 

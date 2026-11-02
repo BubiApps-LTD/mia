@@ -22,6 +22,12 @@ Every model in a documented layer (core, hist, link, meta) has a catalog file, a
     (`mia.warehouse.catalog`, P1.07) applies the same rules and loads the files into `meta.datasets` and
     `meta.columns`; at build time it also refuses a built table or column the catalog does not document.
 A catalog file without a model (a table the builder writes from Python) is checked on its own.
+Every join recipe (P7.07, U-01, V-07) names keys only:
+  - every `<layer>.<table>[.<column>]` it names (layer core, hist, link or meta) is a documented table and
+    column, and it names its own table;
+  - it compares keys with `=` (validity intervals may use `<=`, `<`, `>`; `IS NOT DISTINCT FROM`; the
+    only function is `list_contains`); no arithmetic, no other function call, no pattern or fuzzy match
+    (`LIKE`, `ILIKE`, `SIMILAR`, `GLOB`, `~`, regexp). `<placeholder>` and quoted literals are not checked.
 
 Usage: catalog_check.py [--root .]   Exit: 0 clean · 1 violation
 """
@@ -43,6 +49,13 @@ TABLE_KEYS = {'table', 'description', 'grain', 'keys', 'key', 'columns', 'source
 COLUMN_KEYS = {'name', 'description', 'type', 'unit', 'example', 'vendor_computed', 'source_field', 'additivity',
                'pii_class', 'mcp_exposure'}
 _TARGET = re.compile(r'[a-z_][a-z0-9_]*(\.[a-z_][a-z0-9_]*){0,2}')
+_RECIPE_PLACEHOLDER = re.compile(r'<[A-Za-z][^<>=]*>')
+_RECIPE_LITERAL = re.compile(r"'(?:[^']|'')*'")
+_RECIPE_REF = re.compile(r'(?<![\w.])(core|hist|link|meta)\.([a-z_][a-z0-9_]*)(?:\.([a-z_][a-z0-9_]*))?')
+_RECIPE_ARITHMETIC = re.compile(r'[+*/%]|\|\||(?<=\s)-(?=\s)')
+_RECIPE_CALL = re.compile(r'([A-Za-z_][A-Za-z0-9_]*)\(')
+_RECIPE_FUNCTIONS = {'list_contains'}
+_RECIPE_FUZZY = re.compile(r'\b(like|ilike|similar|glob|regexp\w*|levenshtein|jaro\w*|soundex)\b|~', re.I)
 _HEADER = re.compile(r'^\s*--\s*(grain|keys)\s*:\s*(.*?)\s*$', re.I)
 _SCAN = re.compile(r"""
     (?P<comment>--[^\n]*|/\*.*?\*/)
@@ -151,6 +164,32 @@ def column_attribute_problems(spec):
     return out
 
 
+def recipe_problems(table, recipe, documented):
+    """Why one join recipe of `table` is not a keys-only join; `documented` maps table -> column names."""
+    text = _RECIPE_LITERAL.sub("''", _RECIPE_PLACEHOLDER.sub('<>', recipe))
+    out = []
+    named = set()
+    for m in _RECIPE_REF.finditer(text):
+        ref, column = f'{m.group(1)}.{m.group(2)}', m.group(3)
+        named.add(ref)
+        if ref not in documented:
+            out.append(f'names the undocumented table {ref}')
+        elif column and column not in documented[ref]:
+            out.append(f'names {ref}.{column}, which is not a documented column')
+    if table not in named:
+        out.append(f'does not name its own table {table}')
+    if '=' not in text:
+        out.append('compares no key with `=`')
+    if _RECIPE_ARITHMETIC.search(text):
+        out.append('contains arithmetic; a join recipe names keys, never a formula (U-01)')
+    for m in _RECIPE_CALL.finditer(text):
+        if m.group(1).lower() not in _RECIPE_FUNCTIONS:
+            out.append(f'calls `{m.group(1)}`; a join recipe names keys, never a formula (U-01)')
+    if _RECIPE_FUZZY.search(text):
+        out.append('uses a pattern or fuzzy match; joins are exact key equality (V-07)')
+    return out
+
+
 def check(root):
     import yaml
     problems = []
@@ -193,6 +232,15 @@ def check(root):
         for k in keys:
             if cols and k.lower() not in names:
                 problems.append(f'{rel}: key `{k}` is not a documented column of {table}')
+
+    documented = {t: {n.lower() for n, _ in catalog_columns(d)} for t, (_r, d) in catalog.items()}
+    for table, (rel, data) in sorted(catalog.items()):
+        recipes = data.get('join_recipes') or []
+        if not isinstance(recipes, list) or not all(isinstance(r, str) for r in recipes):
+            problems.append(f'{rel}: join_recipes must be a list of strings')
+            continue
+        for recipe in recipes:
+            problems += [f'{rel}: join recipe `{recipe}` {p}' for p in recipe_problems(table, recipe, documented)]
 
     for rel in _walk(root, SQL_DIR, ('.sql',)):
         table = sql_table(rel)
