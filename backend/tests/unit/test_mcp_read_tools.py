@@ -379,6 +379,10 @@ async def test_scope_refusals(site: dict[str, str]) -> None:
         await call(site, "all", "sql_query", project=PUZZLE, sql="SELECT * FROM read_csv('/etc/passwd')")
     )
     assert "as_of" in error(await call(site, "all", "sql_query", project=PUZZLE, sql=sql, as_of="yesterday"))
+    for extreme in ("9999-12-31T23:59:59-05:00", "0001-01-01T00:00:00+05:00"):  # P7.16: no OverflowError
+        assert "as_of must be an ISO 8601" in error(
+            await call(site, "all", "sql_query", project=PUZZLE, sql=sql, as_of=extreme)
+        )
 
 
 # --- sync and history --------------------------------------------------------------------------------------

@@ -288,7 +288,10 @@ def parse_as_of(value: object) -> datetime:
         raise SandboxRejected("as_of", _AS_OF_FORMAT)
     if moment.tzinfo is None:
         moment = moment.replace(tzinfo=UTC)
-    return moment.astimezone(UTC)
+    try:
+        return moment.astimezone(UTC)
+    except OverflowError as exc:  # e.g. 9999-12-31T23:59:59-05:00 is past datetime.max in UTC
+        raise SandboxRejected("as_of", _AS_OF_FORMAT) from exc
 
 
 def compile_query(
@@ -459,7 +462,9 @@ def _projection(relation: str, relations: Relations, policy: Policy) -> list[exp
 
 def _as_of_source(table: str, instant: datetime) -> exp.Table:
     """``core_as_of.<table>(CAST('<instant>' AS TIMESTAMPTZ))``."""
-    literal = exp.cast(exp.Literal.string(instant.strftime("%Y-%m-%d %H:%M:%S.%f+00")), "TIMESTAMPTZ")
+    # The year is padded by hand: strftime("%Y") does not zero-pad years below 1000 on every platform.
+    stamp = f"{instant.year:04d}-{instant.strftime('%m-%d %H:%M:%S.%f')}+00"
+    literal = exp.cast(exp.Literal.string(stamp), "TIMESTAMPTZ")
     call = exp.Anonymous(this=exp.to_identifier(table), expressions=[literal])
     return exp.Table(this=call, db=exp.to_identifier(AS_OF_SCHEMA))
 
