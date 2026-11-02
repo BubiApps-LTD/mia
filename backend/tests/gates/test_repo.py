@@ -482,6 +482,26 @@ def test_log_decodes_non_ascii_file_names_before_scope_and_deny_checks(site: Sit
         r.log(NOTES_PRJ, NOTES, path="café/.env")
 
 
+def test_log_file_names_with_record_separators_cannot_forge_commits_or_drop_files(site: Site) -> None:
+    """A raw name may hold ``\\x1e``/``\\x1f``: it must neither split a commit nor inject a fabricated one."""
+    work = site.remotes[NOTES].work
+    forged = "x\x1e" + "f" * 40 + "\x1f\x1fEvil\x1f2001-01-01T00:00:00+00:00\x1fforged commit"
+    names = ("a\x1eb.txt", forged, "zz.txt")
+    for name in names:
+        (work / name).write_text("plain\n", encoding="utf-8")
+    git("add", "-A", cwd=work)
+    git("commit", "-q", "-m", "separator names", cwd=work)
+    git("push", "-q", "origin", "main", cwd=work)
+    site.sync().sync(NOTES)
+    r = reader(site)
+    commits = r.log(NOTES_PRJ, NOTES, max_commits=50)["commits"]
+    assert "forged commit" not in [c["subject"] for c in commits]
+    top = r.log(NOTES_PRJ, NOTES, max_commits=1)["commits"][0]
+    assert top["subject"] == "separator names"
+    assert top["files"] == sorted(names)
+    assert top["files_total"] == 3
+
+
 # --- MCP contract -------------------------------------------------------------------------------------------
 
 

@@ -563,6 +563,10 @@ class RepoReader:
         count = _bounded(max_commits, DEFAULT_COMMITS, 1, MAX_COMMITS, "max_commits")
         offset = _bounded(skip, 0, 0, 100_000, "skip")
         roots = [r for r in self._roots(clone, rel) if r]
+        # raw names may hold any byte but NUL (S-08): a fixed separator in a name could split a commit or
+        # forge one, so the header marker and field separator carry a per-call random nonce no name predicts
+        nonce = os.urandom(16).hex()
+        mark, sep = f"\x1e{nonce}\x1f", f"\x1f{nonce}\x1f"
         args = [
             "log",
             "--no-renames",
@@ -571,7 +575,7 @@ class RepoReader:
             "--no-textconv",
             "--name-only",
             "-z",  # NUL-framed raw names: no C-quoting of non-ASCII, quotes, tabs or newlines
-            "--format=%x1e%H%x1f%P%x1f%an%x1f%aI%x1f%s",
+            f"--format={mark}%H{sep}%P{sep}%an{sep}%aI{sep}%s",
             f"--max-count={count + 1}",
             f"--skip={offset}",
             "HEAD",
@@ -585,14 +589,12 @@ class RepoReader:
             raise RepoReadError(f"git log failed: {exc}") from exc
         deny = self.deny_list()
         commits: list[dict[str, Any]] = []
-        for chunk in out.split("\x1e")[1:]:
-            # with -z a commit is "<header>\0", then (if it touched files) "\n" and one "<name>\0" per file
-            head, _, rest = chunk.partition("\0")
-            fields = head.split("\x1f")
+
+        def add(head: str, files: list[str]) -> None:
+            fields = head.split(sep)
             if len(fields) != 5:
-                continue
+                return
             sha, parents, author, when, subject = fields
-            files = [f for f in rest.removeprefix("\n").split("\0") if f]
             shown = [
                 f for f in files if (not roots or any(_inside(f, r) for r in roots)) and not deny.denies(f)
             ]
@@ -607,6 +609,22 @@ class RepoReader:
                     "files_total": len(shown),
                 }
             )
+
+        # with -z a commit is "<mark><header>\0", then (if it touched files) "\n" and one "<name>\0" per file;
+        # the stream is read token by token on NUL, the only byte a raw name cannot hold
+        head: str | None = None
+        files: list[str] = []
+        for token in out.split("\0"):
+            if token.startswith(mark):
+                if head is not None:
+                    add(head, files)
+                head, files = token[len(mark) :], []
+            elif head is not None:
+                name = token.removeprefix("\n") if not files else token
+                if name:
+                    files.append(name)
+        if head is not None:
+            add(head, files)
         cut = Cut()
         if len(commits) > count:
             commits = commits[:count]
