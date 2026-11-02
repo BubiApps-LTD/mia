@@ -2,9 +2,9 @@
 -- grain: one row per paywall provider placement, paywall and variant and version as MIA observed it
 -- keys: provider, account_id, app_id, placement_id, paywall_id, variant_id, valid_from
 -- Paywall configuration history (P7.05, SCD2): Superwall and Adapty placements with the paywall, experiment
--- variant and products they show (superwall/paywall_configs, adapty/paywall_configs). Both streams are
--- declared but not pulled yet (owner decision KR4; the pulls are TODO P7.14, Superwall may have no public
--- paywall configuration API), so the table is empty until then.
+-- variant and products they show (superwall/paywall_configs, adapty/paywall_configs; pulled daily since
+-- P7.14, owner decision KR4: Superwall campaigns and paywalls through the REST API V2, Adapty paywalls
+-- through the server-side API, which has no placement or A/B test endpoint).
 -- Every published pull is a full snapshot of the account. A placement, paywall and variant has a version per run of snapshots with
 -- the same content: valid_from is the pulled_at of the first snapshot that showed it, valid_to the pulled_at
 -- of the first snapshot that showed something else or nothing, 'infinity' while current. An unchanged

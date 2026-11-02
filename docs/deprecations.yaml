@@ -54,6 +54,13 @@ apis:
     checked: 2026-10-31
     shutdown: null
     source: https://adapty.io/docs/api-export-analytics/operations/retrieveAnalyticsData
+  - connector: adapty
+    api: Adapty server-side API (paywalls)
+    version: v2
+    owner: maintainer
+    checked: 2026-11-02
+    shutdown: null
+    source: https://adapty.io/docs/api-adapty
   - connector: superwall
     api: Superwall Query API (ClickHouse SQL)
     version: v2
@@ -61,6 +68,13 @@ apis:
     checked: 2026-10-31
     shutdown: null
     source: https://superwall.com/docs/dashboard/guides/query-clickhouse
+  - connector: superwall
+    api: Superwall REST API V2 (campaigns, paywalls)
+    version: v2
+    owner: maintainer
+    checked: 2026-11-02
+    shutdown: null
+    source: https://api.superwall.com/openapi.json
   - connector: app_store_connect
     api: App Store Connect API (Sales and Trends, Finance, customer reviews, apps)
     version: v1

@@ -132,7 +132,7 @@ def test_declaration_is_a_project_level_revenue_source_of_named_applications() -
     assert "api_key" in sw.secret_fields
     assert "appUserId" in sw.personal_fields
     assert "superwall_app" in SELECTOR_TYPES
-    assert set(sw.RAW_SCHEMAS) == {EVENTS, TRANSACTIONS, HOURLY_SUMMARY, HISTORY_START}
+    assert set(sw.RAW_SCHEMAS) == {EVENTS, TRANSACTIONS, HOURLY_SUMMARY, HISTORY_START, "paywall_configs"}
 
 
 def test_streams_are_hourly_with_a_48_hour_reread_and_one_day_statements() -> None:

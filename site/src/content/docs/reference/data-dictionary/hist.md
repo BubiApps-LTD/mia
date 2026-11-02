@@ -301,7 +301,7 @@ RevenueCat offering history: offerings with their packages, products, metadata a
 
 ## hist.paywall_config
 
-Paywall configuration history of Superwall and Adapty: placements with the paywall, experiment variant and products they show, one version per run of equal snapshots. The pulls are a follow-up task (Superwall may have no public paywall configuration API); until then the table is empty.
+Paywall configuration history of Superwall and Adapty: placements with the paywall, experiment variant and products they show, one version per run of equal snapshots. Pulled daily: Superwall campaigns and paywalls (the key needs campaigns:read and paywalls:read), Adapty paywalls (the secret key; no placements or A/B tests, which Adapty's public API does not serve).
 
 - **Grain:** one row per paywall provider placement, paywall and variant and version as MIA observed it
 - **Keys:** `provider`, `account_id`, `app_id`, `placement_id`, `paywall_id`, `variant_id`, `valid_from`
@@ -312,26 +312,29 @@ Paywall configuration history of Superwall and Adapty: placements with the paywa
 **Join recipes**
 
 - `hist.paywall_config.provider = core.paywall_events.provider AND hist.paywall_config.account_id = core.paywall_events.account_id AND hist.paywall_config.placement_id = core.paywall_events.placement_id AND hist.paywall_config.valid_from <= core.paywall_events.occurred_at AND hist.paywall_config.valid_to > core.paywall_events.occurred_at`
+- `hist.paywall_config.provider = 'adapty' AND hist.paywall_config.provider = core.paywall_events.provider AND hist.paywall_config.account_id = core.paywall_events.account_id AND hist.paywall_config.paywall_name = core.paywall_events.paywall_name AND hist.paywall_config.valid_from <= core.paywall_events.occurred_at AND hist.paywall_config.valid_to > core.paywall_events.occurred_at`
 
 **Pitfalls**
 
-- Empty until MIA pulls the source: the stream is declared but no connector pulls it yet (owner decision KR4).
+- Empty for a Superwall application whose key lacks campaigns:read or paywalls:read, and for an Adapty app without the secret key (both streams are optional).
+- Adapty rows are paywalls only: placement_id, experiment_id, variant_id and paywall_revision are NULL because Adapty's public API serves no placements or A/B tests; core.paywall_events names them per visit. Adapty product_ids_json holds Adapty's product ids, not store ids.
+- Superwall: one row per campaign placement and audience variant; a holdout variant has paywall_id NULL, and a paywall no live campaign shows has one row with placement_id NULL. placement_id is the placement's event name; config_json.variant.percentage is the traffic share the user set, not a measured split.
 - A version is known from the first snapshot that showed it, so valid_from can be up to a snapshot interval after the real change.
 - config_json is the provider's configuration JSON as returned; names are user text (untrusted).
 
 | Column | Type | Description | Notes |
 |---|---|---|---|
 | `provider` |  | superwall or adapty. |  |
-| `account_id` |  | The provider account (Superwall organization or Adapty app key) MIA pulled. |  |
+| `account_id` |  | The provider account MIA pulled: the Superwall application id or the Adapty app id. |  |
 | `app_id` |  | The provider's application id. |  |
-| `placement_id` |  | The placement (Superwall placement or event, Adapty placement id). |  |
+| `placement_id` |  | Superwall: the placement's event name; NULL for a paywall no live campaign shows and for every Adapty row. |  |
 | `paywall_id` |  | The paywall the placement shows. |  |
 | `paywall_name` |  | The paywall's name (user text). |  |
-| `paywall_revision` |  | The provider's paywall revision, if it reports one. |  |
-| `experiment_id` |  | The A/B test or campaign the placement runs, if any. |  |
-| `variant_id` |  | The experiment variant that shows this paywall, if any. |  |
-| `product_ids_json` |  | The store product ids the paywall offers, as the provider's JSON list. |  |
-| `config_json` |  | The rest of the provider's paywall and placement configuration as JSON. |  |
+| `paywall_revision` |  | Superwall: the paywall's published version; NULL for Adapty (not reported). |  |
+| `experiment_id` |  | Superwall: the campaign; NULL for Adapty. |  |
+| `variant_id` |  | Superwall: the audience variant that shows this paywall (or none, for a holdout); NULL for Adapty. |  |
+| `product_ids_json` |  | The products the paywall offers as a JSON list: Superwall store product identifiers, Adapty's own product ids. |  |
+| `config_json` |  | The rest of the configuration as canonical JSON: Superwall campaign, placement, audience (targeting rule), variant (type, percentage) and paywall fields; Adapty state, builder flags, products with offers and remote configs. |  |
 | `valid_from` |  | When MIA first saw this version (UTC, the pulled_at of the first snapshot that showed it). |  |
 | `valid_to` |  | When MIA first saw a different version or none (UTC); infinity while current. |  |
 | `project_id` |  | The project from the superwall_app or adapty_app binding; NULL when unassigned. |  |

@@ -130,12 +130,14 @@ def test_declaration_is_a_project_level_revenue_source_per_app() -> None:
         AuthType.API_KEY,
     )
     assert spec.auth.credential_schema["required"] == ["app_id"]
-    assert adapty.egress_domains == {"api-admin.adapty.io", "*.amazonaws.com", "storage.googleapis.com"}
+    assert adapty.egress_domains == {
+        "api-admin.adapty.io", "api.adapty.io", "*.amazonaws.com", "storage.googleapis.com"
+    }  # fmt: skip
     assert API_VERSION == "v1"
     assert f"/api/{API_VERSION}/" in ANALYTICS_URL
     assert {"secret_key", "export_secret"} <= adapty.secret_fields
     assert "adapty_app" in SELECTOR_TYPES
-    assert set(adapty.RAW_SCHEMAS) == {EVENTS, PAYWALL_VISITS, ANALYTICS_STREAM}
+    assert set(adapty.RAW_SCHEMAS) == {EVENTS, PAYWALL_VISITS, ANALYTICS_STREAM, "paywall_configs"}
 
 
 def test_streams_follow_the_declared_rules() -> None:

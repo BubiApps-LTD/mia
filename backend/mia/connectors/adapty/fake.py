@@ -12,6 +12,11 @@ forces ``status`` and, given ``redirect_host``, redirects there.
 ``docs_export_files`` is a bucket of the export's documented columns: a daily events file and paywall
 visits file, and a manual date-range export that repeats some of them (deduplication), carries an unknown
 column (kept in ``extra_columns``) and an IP address (never stored). Every value is synthetic.
+
+``FakeAdaptyServerApi`` (P7.14) answers the server-side API paywall reads ``GET /api/v2/server-side-api/
+paywalls/`` (``page[number]``, ``page[size]`` capped at ``max_page_size`` so paging is exercised,
+``meta.pagination``) and ``GET .../paywalls/{paywall_id}/`` (with ``remote_configs``) in the shapes of
+Adapty's OpenAPI document; ``forbidden`` answers 403. ``world`` routes ``api.adapty.io`` to it.
 """
 
 import csv
@@ -21,9 +26,10 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from typing import Any, Final
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from mia.connectors.adapty.analytics import ANALYTICS_URL, HOST
+from mia.connectors.adapty.paywalls import PAYWALLS_URL, SERVER_HOST
 from mia.connectors.base.http import Request, Response
 from mia.connectors.revenuecat.fake import FakeExportBucket, FakeHosts
 
@@ -240,8 +246,86 @@ class FakeAdaptyApi:
                         {"Content-Type": "application/json"})  # fmt: skip
 
 
-def world(bucket: FakeExportBucket | None = None, api: FakeAdaptyApi | None = None) -> FakeHosts:
-    """One transport for the docs bucket and the docs Analytics API."""
+def _paywall(pid: str, title: str, products: list[dict[str, Any]], **extra: Any) -> dict[str, Any]:
+    return {
+        "title": title, "paywall_id": pid, "use_paywall_builder": True, "use_paywall_builder_legacy": False,
+        "updated_at": "2026-01-05T10:00:00.000000+00:00", "created_at": "2025-12-01T10:00:00.000000+00:00",
+        "state": "live", "is_deleted": False, "web_purchase_url": None, "products": products,
+        "remote_configs": [], "main_screenshot": {"image_id": 1, "url": "https://media.example.invalid/1.jpg"},
+        **extra,
+    }  # fmt: skip
+
+
+def _adapty_product(pid: str, title: str, product_set: str, offer: str | None = None) -> dict[str, Any]:
+    return {"product_id": pid, "title": title, "product_set": product_set,
+            "offer": {"product_offer_id": f"{pid}-offer", "title": offer} if offer else None}  # fmt: skip
+
+
+def docs_paywalls() -> list[dict[str, Any]]:
+    """The docs app's paywalls (detail shape): two live, one archived and one deleted (left out)."""
+    monthly = _adapty_product(
+        "7c1e2a40-0000-4000-8000-000000000001", "Premium Monthly", "monthly", "Free Trial"
+    )
+    annual = _adapty_product("7c1e2a40-0000-4000-8000-000000000002", "Premium Annual", "annual")
+    return [
+        _paywall("pw-0001", "Premium Subscription", [monthly, annual],
+                 remote_configs=[{"locale": "en", "data": '{"title":"Go Premium"}'}],
+                 web_purchase_url="https://example.invalid/purchase"),
+        _paywall("pw-0002", "Onboarding", [annual], use_paywall_builder=False),
+        _paywall("pw-0003", "Black Friday", [annual], state="archived"),
+        _paywall("pw-0004", "Deleted Test", [monthly], state="inactive", is_deleted=True),
+    ]  # fmt: skip
+
+
+@dataclass
+class FakeAdaptyServerApi:
+    """The server-side API paywall reads of one app (see the module doc)."""
+
+    key: str = DOCS_KEY
+    max_page_size: int = 3
+    forbidden: bool = False
+    paywalls: list[dict[str, Any]] = field(default_factory=docs_paywalls)
+    seen: list[str] = field(default_factory=list)
+
+    host: str = SERVER_HOST
+
+    async def __call__(self, request: Request) -> Response:
+        self.seen.append(request.url)
+        if dict(request.headers).get("Authorization") not in (f"Api-Key {self.key}", f"Api-Key {NO_KEY}"):
+            return Response(
+                401, {"errors": ["Invalid API key"], "error_code": "unauthorized", "status_code": 401}
+            )
+        if self.forbidden:
+            return Response(403, {"errors": ["Forbidden"], "error_code": "forbidden", "status_code": 403})
+        url = request.url.split("?", 1)[0]
+        if request.method != "GET" or not url.startswith(PAYWALLS_URL):
+            return Response(404, {"errors": [], "status_code": 404})
+        rest = url.removeprefix(PAYWALLS_URL)
+        if rest:
+            found = [p for p in self.paywalls if f"{p['paywall_id']}/" == rest]
+            if not found:
+                missing = {"errors": [{"source": None, "errors": ["Paywall not found"]}],
+                           "error_code": "paywall_does_not_exist", "status_code": 404}  # fmt: skip
+                return Response(404, missing)
+            return Response(200, json.dumps(found[0]).encode(), {"Content-Type": "application/json"})
+        query = {k: v[-1] for k, v in parse_qs(urlsplit(request.url).query).items()}
+        size = min(int(query.get("page[size]", "20")), self.max_page_size)
+        number = int(query.get("page[number]", "1"))
+        listed = [{k: v for k, v in p.items() if k not in ("remote_configs", "main_screenshot")}
+                  for p in self.paywalls]  # fmt: skip
+        pages = -(-len(listed) // size)
+        body = {"data": listed[(number - 1) * size : number * size],
+                "meta": {"pagination": {"count": len(listed), "page": number, "pages": pages}}}  # fmt: skip
+        return Response(200, json.dumps(body).encode(), {"Content-Type": "application/json"})
+
+
+def world(
+    bucket: FakeExportBucket | None = None,
+    api: FakeAdaptyApi | None = None,
+    server: FakeAdaptyServerApi | None = None,
+) -> FakeHosts:
+    """One transport for the docs bucket, the docs Analytics API and the docs server-side API."""
     bucket = bucket or docs_bucket()
     api = api or FakeAdaptyApi()
-    return FakeHosts({bucket.host: bucket, api.host: api})
+    server = server or FakeAdaptyServerApi()
+    return FakeHosts({bucket.host: bucket, api.host: api, server.host: server})

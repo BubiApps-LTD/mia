@@ -16,7 +16,7 @@ Connect it on the Adapty card of the project's **Sources** tab (or the setup wiz
 | Field | Required | What to enter |
 |---|---|---|
 | Adapty app ID (`app_id`) | yes | The ID of the Adapty app this connection reads (App settings → General). One connection reads one app: Adapty's keys and exports are per app. |
-| Secret API key (optional) (`secret_key`) | no | Only for the optional Analytics Export API: the app's secret key from App settings → General → API keys. It starts with secret_. |
+| Secret API key (optional) (`secret_key`) | no | Only for the optional Analytics Export API and paywall configuration history: the app's secret key from App settings → General → API keys. It starts with secret_. |
 | Export bucket provider (`export_provider`) | no | Where Adapty's daily export arrives: s3 (Amazon S3) or gcs (Google Cloud Storage). Leave empty only when you use the Analytics Export API alone. One of: `s3`, `gcs`. |
 | Export bucket (`export_bucket`) | no | The bucket Adapty writes the export files to. |
 | Folder inside the bucket (optional) (`export_prefix`) | no | The folder you entered in Adapty's export settings, if any. |
@@ -29,13 +29,14 @@ Connect it on the Adapty card of the project's **Sources** tab (or the setup wiz
 1. Open the Adapty dashboard, choose the app and go to Integrations → Amazon S3 or Google Cloud Storage. Turn on the daily export into your own bucket and note the bucket and folder. ([open](https://adapty.io/docs/s3-exports))
 2. Create a key that can only list and read that bucket (an S3 IAM policy with s3:ListBucket and s3:GetObject, or a GCS HMAC key of a Storage Object Viewer) and enter it below. ([open](https://adapty.io/docs/google-cloud-storage))
 3. For history: take a manual date-range export in Adapty into the same bucket. MIA reads every file it finds there and drops duplicate events.
-4. Optional: copy the app's secret API key from App settings → General → API keys for the Analytics Export API. MIA only reads with it. ([open](https://adapty.io/docs/export-analytics-api-authorization))
+4. Optional: copy the app's secret API key from App settings → General → API keys for the Analytics Export API and the paywall configuration history (server-side API). MIA only reads with it. ([open](https://adapty.io/docs/export-analytics-api-authorization))
 
 ## Official setup guides
 
 - <https://adapty.io/docs/s3-exports>
 - <https://adapty.io/docs/google-cloud-storage>
 - <https://adapty.io/docs/export-analytics-api-authorization>
+- <https://adapty.io/docs/api-adapty>
 
 ## Streams
 
@@ -44,6 +45,7 @@ Connect it on the Adapty card of the project's **Sources** tab (or the setup wiz
 | `events` | 0 days | 0 days | not limited |
 | `paywall_visits` | 0 days | 0 days | not limited |
 | `analytics` | 365 days | 30 days | not limited |
+| `paywall_configs` | 0 days | 0 days | not limited |
 
 ## Network access
 
@@ -51,4 +53,5 @@ MIA calls only these hosts for this source (the connector's egress allowlist):
 
 - `*.amazonaws.com`
 - `api-admin.adapty.io`
+- `api.adapty.io`
 - `storage.googleapis.com`
