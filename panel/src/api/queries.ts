@@ -7,6 +7,7 @@ import {
   type AuthStatus,
   type ConnectionDetail,
   type ConnectionSummary,
+  type CvSchemaInfo,
   type DataCatalog,
   type DataFreshness,
   type GitHubConnectionInfo,
@@ -61,6 +62,10 @@ export function projectQueryKey(projectId: string) {
 
 export function projectReposQueryKey(projectId: string) {
   return ["project-repos", projectId] as const;
+}
+
+export function cvSchemasQueryKey(projectId: string) {
+  return ["cv-schemas", projectId] as const;
 }
 
 /** Whether the admin password is set and this browser is signed in; remembers the session's CSRF token. */
@@ -149,6 +154,24 @@ export function useProjectRepos(projectId: string, enabled = true) {
       });
       if (data === undefined)
         throw new Error(errorMessage(error, "The project's repositories are not available."));
+      return data;
+    },
+  });
+}
+
+/** The SKAN conversion value schemas entered for the project's iOS apps (P6.11). */
+export function useCvSchemas(projectId: string) {
+  const client = useApi();
+  return useQuery({
+    queryKey: cvSchemasQueryKey(projectId),
+    queryFn: async (): Promise<CvSchemaInfo[]> => {
+      const { data, error } = await client.GET("/api/projects/{project_id}/cv-schemas", {
+        params: { path: { project_id: projectId } },
+      });
+      if (data === undefined)
+        throw new Error(
+          errorMessage(error, "The project's conversion value schemas are not available."),
+        );
       return data;
     },
   });

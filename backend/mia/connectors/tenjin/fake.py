@@ -5,7 +5,8 @@
 ``FakeTenjinApi`` is a transport for the base client (never a server, no network). It answers the way the
 documented API does (https://api-docs.tenjin.com/reporting-metrics-api):
 
-- ``GET https://api.tenjin.com/v2/reports/spend?…`` and ``/v2/reports/ad_revenue?…``: a JSON:API document
+- ``GET https://api.tenjin.com/v2/reports/spend?…``, ``/v2/reports/ad_revenue?…`` and the SKAN reports
+  ``/v2/reports/{skan_ad_network,sk_ad_network,skan_apple}?…``: a JSON:API document
   ``{"data": [{"id", "type": "report", "attributes"}], "links": {"self", "next"?}, "meta": {...}}`` of the
   rows of ``app_ids`` and the days ``start_date``..``end_date``, grouped by ``group_by`` with the asked
   ``metrics`` (a metric Tenjin does not know is left out), ``page_size`` rows a page at most (and never
@@ -33,8 +34,10 @@ from mia.connectors.tenjin.connector import DOCS_APP, DOCS_OTHER_APP, DOCS_TOKEN
 from mia.connectors.tenjin.reports import (
     AD_REVENUE_METRICS,
     AD_REVENUE_PATH,
+    API_VERSION,
     COHORT_METRICS,
     HOST,
+    SKAN_METRICS,
     SPEND_METRICS,
     SPEND_PATH,
 )
@@ -42,9 +45,21 @@ from mia.connectors.tenjin.reports import (
 JSON: Final = {"Content-Type": "application/json"}
 TEXT: Final = {"Content-Type": "text/plain; charset=utf-8"}
 _ID_KEYS: Final = ("date", "app_id", "campaign_id", "country")
+SKAN_PATHS: Final = tuple(
+    f"/{API_VERSION}/reports/{r}" for r in ("skan_ad_network", "sk_ad_network", "skan_apple")
+)
+_SKAN_KNOWN: Final = frozenset({*SKAN_METRICS, "conversion_value_total", "conversion_value_avg"})
 _KNOWN: Final = {
     SPEND_PATH: frozenset({*SPEND_METRICS, *COHORT_METRICS, "cpi", "ctr"}),
     AD_REVENUE_PATH: frozenset({*AD_REVENUE_METRICS, "ecpm"}),
+    **dict.fromkeys(SKAN_PATHS, _SKAN_KNOWN),
+}
+_SKAN_DIMENSIONS: Final = {
+    "conversion_value": ("conversion_value",),
+    "fidelity_type": ("fidelity_type",),
+    "sk_ad_network": ("sk_ad_network_id",),
+    "sk_campaign": ("sk_campaign_id",),
+    "sk_source_app": ("sk_source_app_id",),
 }
 _NETWORKS: Final = {
     900011: ("Network One", "network_one"),
@@ -98,6 +113,30 @@ def cohort_values(tracked: int, revenue: str) -> dict[str, Any]:
     return values
 
 
+def skan_row(
+    day: str,
+    campaign: str,
+    cv: int | None,
+    fidelity: int,
+    network: str,
+    sk_campaign: str,
+    counts: tuple[int, ...],
+) -> dict[str, Any]:
+    """One SKAN postback fact of the docs sample; ``counts`` follow ``SKAN_METRICS``."""
+    return {
+        "date": day,
+        "campaign_id": campaign,
+        "ad_network_id": _CAMPAIGNS[campaign][1],
+        "conversion_value": cv,
+        "fidelity_type": fidelity,
+        "sk_ad_network_id": network,
+        "sk_campaign_id": sk_campaign,
+        "sk_source_app_id": "1234567890",
+        **dict(zip(SKAN_METRICS, counts, strict=True)),
+        "conversion_value_total": (cv or 0) * counts[0],
+    }
+
+
 def ad_revenue_row(day: str, network: int, country: str, revenue: str, impressions: int) -> dict[str, Any]:
     return {
         "date": day,
@@ -116,6 +155,8 @@ class FakeTenjinAccount:
     spend: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
     """App id → spend facts (``spend_row`` keys plus cohort metrics)."""
     ad_revenue: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
+    skan: dict[str, dict[str, list[dict[str, Any]]]] = field(default_factory=dict)
+    """SKAN report path → app id → postback facts (``skan_row``)."""
     denied: set[tuple[str, str]] = field(default_factory=set)
     """``(app id or *, path)`` the plan does not open to the API: HTTP 403."""
 
@@ -150,7 +191,24 @@ def docs_sample() -> FakeTenjinAccount:
             ],
             DOCS_OTHER_APP: [],
         },
-        denied={(DOCS_OTHER_APP, SPEND_PATH), (DOCS_OTHER_APP, AD_REVENUE_PATH)},
+        skan={
+            SKAN_PATHS[0]: {
+                DOCS_APP: [
+                    skan_row("2026-01-05", spring, 12, 1, "net1.skadnetwork", "17", (5, 4, 1, 2, 2, 0)),
+                    skan_row("2026-01-05", spring, None, 0, "net1.skadnetwork", "17", (3, 3, 0, 0, 0, 0)),
+                    skan_row("2026-01-06", broad, 40, 1, "net2.skadnetwork", "1203", (2, 2, 0, 1, 1, 0)),
+                ],
+                DOCS_OTHER_APP: [],
+            },
+            SKAN_PATHS[1]: {DOCS_APP: [], DOCS_OTHER_APP: []},
+            SKAN_PATHS[2]: {
+                DOCS_APP: [
+                    skan_row("2026-01-05", spring, 12, 1, "net1.skadnetwork", "17", (6, 5, 1, 0, 0, 0))
+                ],
+                DOCS_OTHER_APP: [],
+            },
+        },
+        denied={(DOCS_OTHER_APP, SPEND_PATH), (DOCS_OTHER_APP, AD_REVENUE_PATH), (DOCS_APP, SKAN_PATHS[1])},
     )
 
 
@@ -230,6 +288,22 @@ class FakeTenjinApi:
         return Response(200, json.dumps(body).encode(), JSON)
 
     def _source(self, path: str, app: str, first: date, last: date) -> list[dict[str, Any]]:
+        if path in SKAN_PATHS:
+            if self.account is None:
+                return [
+                    skan_row(
+                        d.isoformat(),
+                        next(iter(_CAMPAIGNS)),
+                        1,
+                        1,
+                        "net1.skadnetwork",
+                        "1",
+                        (1, 1, 0, 0, 0, 0),
+                    )
+                    for d in _days(first, last)
+                ]
+            facts_of = self.account.skan.get(path, {}).get(app, [])
+            return [r for r in facts_of if first <= date.fromisoformat(r["date"]) <= last]
         if self.account is None:
             campaigns = list(_CAMPAIGNS)
             return [
@@ -272,6 +346,11 @@ class FakeTenjinApi:
             if "country" in group_by:
                 attributes["country"] = fact["country"]
                 key.append(fact["country"])
+            for dimension, columns in _SKAN_DIMENSIONS.items():
+                if dimension in group_by:
+                    for column in columns:
+                        attributes[column] = fact.get(column)
+                        key.append(fact.get(column))
             name, platform, bundle, store = _APP_INFO.get(app, ("App", "ios", "com.example.app", "1"))
             attributes.update(app_name=name, platform=platform, bundle_id=bundle, store_id=store)
             group = groups.setdefault(tuple(key), {**attributes, **dict.fromkeys(metrics, 0)})

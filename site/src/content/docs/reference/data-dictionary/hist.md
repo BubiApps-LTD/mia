@@ -15,7 +15,7 @@ Change history: settings, budgets, statuses and schemas over time (valid_from/va
 | [hist.ad_entity_changes](#histad_entity_changes) | one row per changed field of an ad entity, from the platform's change history or between two snapshots |
 | [hist.ad_perf_campaign_country_daily_versions](#histad_perf_campaign_country_daily_versions) | one row per ad platform campaign, source day and country in every complete pull of its account day |
 | [hist.app_builds](#histapp_builds) | one row per store app build or release and version as MIA observed it |
-| [hist.conversion_value_schemas](#histconversion_value_schemas) | one row per app data stream, schema version, postback window and conversion value entry |
+| [hist.conversion_value_schemas](#histconversion_value_schemas) | one row per source, schema unit, schema version, postback window and conversion value entry |
 | [hist.offerings](#histofferings) | one row per RevenueCat offering, package and product and version as MIA observed it |
 | [hist.paywall_config](#histpaywall_config) | one row per paywall provider placement, paywall and variant and version as MIA observed it |
 | [hist.product_prices](#histproduct_prices) | one row per store product price entry and version as MIA observed it |
@@ -205,48 +205,55 @@ App build and release history: App Store Connect builds with their version and r
 
 ## hist.conversion_value_schemas
 
-SKAdNetwork conversion value schemas with their validity range: what a fine or coarse conversion value of an app meant at a given time (P6.08). Source today: the GA4 Admin API schema of every iOS app data stream (C-06 skan_cv_schemas, one snapshot a day); MMP and user-entered schemas follow in P6.11.
+SKAdNetwork conversion value schemas with their validity range: what a fine or coarse conversion value of an app meant at a given time (P6.08). Sources: the GA4 Admin API schema of every iOS app data stream (C-06 skan_cv_schemas, one snapshot a day), the AppsFlyer CV schema API of every iOS app (C-14 cv_schema, one snapshot a day, P6.11) and the schemas the user entered in the panel (core.user_cv_schemas, P6.11). Adjust and Tenjin document no schema API for advertisers.
 
-- **Grain:** one row per app data stream, schema version, postback window and conversion value entry
-- **Keys:** `source`, `property_id`, `data_stream_id`, `schema_version`, `postback_window`, `value_index`
-- **Sources:** `ga4/skan_cv_schemas`
-- **Restatement window:** one snapshot a day; a new version closes the previous one (valid_to)
+- **Grain:** one row per source, schema unit, schema version, postback window and conversion value entry
+- **Keys:** `source`, `property_id`, `data_stream_id`, `app_id`, `schema_version`, `postback_window`, `value_index`
+- **Sources:** `ga4/skan_cv_schemas`, `appsflyer/cv_schema`, `state/cv_schemas`
+- **Restatement window:** one snapshot a day (ga4, appsflyer); user versions change when the user edits them; a new version closes the previous one (valid_to)
 - **Catalog file:** `warehouse/catalog/hist/conversion_value_schemas.yaml`
 
 **Join recipes**
 
 - `hist.conversion_value_schemas.property_id = core.project_bindings.selector_value AND core.project_bindings.selector_type = 'ga4_property'`
+- `hist.conversion_value_schemas.source = 'appsflyer' AND hist.conversion_value_schemas.app_id = core.ad_apple_attribution_daily.app_id AND core.ad_apple_attribution_daily.source = 'appsflyer'`
+- `hist.conversion_value_schemas.source = 'user' AND hist.conversion_value_schemas.app_id = core.apps.app_id`
 - `hist.conversion_value_schemas.fine_value = core.ad_apple_attribution_daily.fine_value AND hist.conversion_value_schemas.postback_window = 1 AND core.ad_apple_attribution_daily.postback_sequence = 0 AND hist.conversion_value_schemas.valid_from <= <the day's start in UTC> AND hist.conversion_value_schemas.valid_to > <the day's start in UTC>`
 
 **Pitfalls**
 
-- GA4 keeps no schema history: a version is known from the first daily snapshot that showed it, so valid_from can be up to a day after the real change. A postback of a day near valid_from may follow either version.
+- Sources overlap: an app may have a GA4, an AppsFlyer and a user-entered schema; only the one that sets the app's values applies, and the user knows which. Never mix versions of different sources.
+- AppsFlyer's CV schema CSV columns are not documented: postback_window, fine_value, coarse_value and display_name (the event) are read by name until P6.10 pins them from a real answer; every other column is in source_fields. A NULL may be a column under another name.
+- User-entered versions hold from the valid_from the user gave until the app's next entered version; display_name is the user's meaning and schema_name their note (untrusted text, S-08).
+- GA4 and AppsFlyer keep no schema history: a version is known from the first daily snapshot that showed it, so valid_from can be up to a day after the real change. A postback of a day near valid_from may follow either version.
 - A postback reports the value the app set on the device, possibly days before it arrived: match the schema valid when the app set it (around the install), not the day of arrival.
 - postback_window 1 entries carry fine_value and coarse_value; windows 2 and 3 carry only coarse_value. event_mappings is GA4's JSON list (eventName, min/max event count and value).
-- An app whose conversion values are set by an MMP or by its own code has no row here, or a GA4 schema with apply_conversion_values FALSE that the app does not use.
+- An app whose conversion values are set by an MMP without a schema API (Adjust, Tenjin) or by its own code has no row here unless the user entered its schema in the panel; a GA4 schema with apply_conversion_values FALSE may be one the app does not use.
 
 | Column | Type | Description | Notes |
 |---|---|---|---|
-| `source` |  | Where the schema comes from: ga4. |  |
-| `property_id` |  | The GA4 property id. |  |
-| `data_stream_id` |  | The GA4 iOS app data stream id. |  |
-| `bundle_id` |  | The iOS bundle id of the data stream's app. | source field iosAppStreamData.bundleId |
-| `schema_version` |  | 1, 2, ...: the stream's schema versions in time order as MIA saw them. |  |
-| `valid_from` |  | When MIA first saw this version (UTC, the snapshot's pulled_at). |  |
-| `valid_to` |  | When MIA first saw a different version or none (UTC); infinity while current. |  |
-| `schema_name` |  | GA4's resource name of the schema. | source field name |
+| `source` |  | Where the schema comes from: ga4, appsflyer or user (entered in the panel). |  |
+| `property_id` |  | The GA4 property id; NULL for other sources. |  |
+| `data_stream_id` |  | The GA4 iOS app data stream id; NULL for other sources. |  |
+| `app_id` |  | appsflyer: the AppsFlyer app ID; user: MIA's app id (core.apps); NULL for ga4. |  |
+| `bundle_id` |  | The iOS bundle id of the app (ga4 data stream, user app); NULL for appsflyer. | source field iosAppStreamData.bundleId |
+| `schema_version` |  | 1, 2, ...: the unit's schema versions in time order (snapshots as MIA saw them; user versions by valid_from). |  |
+| `valid_from` |  | When MIA first saw this version (UTC, the snapshot's pulled_at); user: the start the user entered. |  |
+| `valid_to` |  | When MIA first saw a different version or none (UTC); user: the app's next entered version; infinity while current. |  |
+| `schema_name` |  | GA4's resource name of the schema; user: the user's note (untrusted); NULL for appsflyer. | source field name |
 | `apply_conversion_values` |  | Whether GA4 (the Firebase SDK) sets these conversion values in the app. | source field applyConversionValues |
 | `postback_window` |  | 1, 2 or 3: postbackWindowOne, Two or Three. |  |
 | `window_settings_enabled` |  | Whether the window's settings are enabled (windows 2 and 3). | source field postbackWindowSettingsEnabled |
-| `value_index` |  | Position of the entry in the window's conversionValues list. |  |
-| `display_name` |  | The entry's name in GA4 (user text, untrusted). | source field displayName |
+| `value_index` |  | ga4: position of the entry in the window's conversionValues list; appsflyer: the CSV line; user: the entry's position. |  |
+| `display_name` |  | ga4: the entry's name; appsflyer: the line's event; user: the meaning entered (user text, untrusted). | source field displayName |
 | `fine_value` |  | Fine conversion value 0-63 (window 1 only). | source field fineValue |
 | `coarse_value` |  | Coarse conversion value low, medium or high. | source field coarseValue |
 | `lock_enabled` |  | Whether reaching this value locks the window's postback early. | source field lockEnabled |
-| `event_mappings` |  | The GA4 events and thresholds that set this value, as GA4's JSON list. | source field eventMappings |
-| `project_id` |  | The property's project from the ga4_property binding; NULL when unassigned. |  |
-| `pulled_at` |  | The pulled_at of the snapshot that first showed this version (equals valid_from). |  |
-| `pull_id` |  | The snapshot pull that first showed this version. |  |
+| `event_mappings` |  | The GA4 events and thresholds that set this value, as GA4's JSON list; NULL for other sources. | source field eventMappings |
+| `source_fields` |  | appsflyer: the line's other CSV columns as a JSON object (header → text); NULL for other sources. |  |
+| `project_id` |  | ga4: the property's project (ga4_property binding); appsflyer: the app's mmp_app binding; user: the project it was entered in; NULL when unassigned. |  |
+| `pulled_at` |  | The pulled_at of the snapshot that first showed this version (equals valid_from); user: when it was entered. |  |
+| `pull_id` |  | The snapshot pull that first showed this version; user: the schema version id. |  |
 
 ## hist.offerings
 

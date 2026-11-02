@@ -1,6 +1,6 @@
 # Source catalog
 
-> Last updated: 2026-10-31 — P6.08 · Source: blueprint §10, §10.1, §10.2 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-11-02 — P6.11 · Source: blueprint §10, §10.1, §10.2 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 The information in this section was verified against official documentation on 2026-10-30 (references [§29](../reference/bibliography.md)). The "(SP-xx)" mark indicates a point that could not be verified and will be closed by a spike. Each connector's `connector.yaml` file is generated from this section; changes require an ADR.
 
@@ -21,9 +21,9 @@ The information in this section was verified against official documentation on 2
 | C-11 | [TikTok Ads](tiktok-ads.md) | Ads | Advertiser OAuth → permanent token | Integrated report (campaign, set, ad × country; async report task for large reports), campaign and ad group snapshots, `live_get` since P6.04 | 365 days assumed (SP-11) | 2 days | ✓ | P6 |
 | C-12 | [AdMob](admob.md) | Ad revenue | OAuth (the user's Cloud project) | Network and mediation reports; both → `core.ad_revenue_daily` since P5.04 | SP-13 | 30 days | — | P5 |
 | C-13 | [AppLovin MAX](applovin-max.md) | Ad revenue | Report key | Revenue Reporting → `core.ad_revenue_daily`, User-Level Ad Revenue → `core.user_ad_revenue` since P5.05 | **45 days** (V-06) | 7 days | — | P5 |
-| C-14 | [AppsFlyer](appsflyer.md) | MMP | v2 bearer token | Aggregate (geo-by-date, partners-by-date), raw installs and events (if the plan allows); per-app plan detection, `core.mmp_aggregate_daily`/`mmp_installs`/`mmp_events` since P6.05; SKAN aggregated performance report → `core.ad_apple_attribution_daily` since P6.08 | Aggregate 25 months; raw 31-60/90 days | 14 days | — | P6 |
-| C-15 | [Adjust](adjust.md) | MMP | API token (+ bucket) | Report Service (Parquet); raw data from the user's bucket; per-app plan detection, `core.mmp_aggregate_daily`/`mmp_installs`/`mmp_events` since P6.06 | Earliest answering day, measured (not published, SP-15) | 14 days | — | P6 |
-| C-16 | [Tenjin](tenjin.md) | MMP | API token | Reporting Metrics API `/v2/reports/*`; spend, ad revenue and cohort metrics (`vendor_computed`) per app with plan detection, `core.mmp_aggregate_daily`/`ad_revenue_daily`/`vendor_charts` since P6.07 | Not published, measured (SP-15) | 7 days (cohort 37) | — | P6 |
+| C-14 | [AppsFlyer](appsflyer.md) | MMP | v2 bearer token | Aggregate (geo-by-date, partners-by-date), raw installs and events (if the plan allows); per-app plan detection, `core.mmp_aggregate_daily`/`mmp_installs`/`mmp_events` since P6.05; SKAN aggregated performance report → `core.ad_apple_attribution_daily` since P6.08; CV schema API → `hist.conversion_value_schemas` since P6.11 | Aggregate 25 months; raw 31-60/90 days | 14 days | — | P6 |
+| C-15 | [Adjust](adjust.md) | MMP | API token (+ bucket) | Report Service (Parquet); raw data from the user's bucket; per-app plan detection, `core.mmp_aggregate_daily`/`mmp_installs`/`mmp_events` since P6.06; Report Service `skad_*` counts (names from Filters Data) → `core.ad_apple_attribution_daily` since P6.11 | Earliest answering day, measured (not published, SP-15) | 14 days | — | P6 |
+| C-16 | [Tenjin](tenjin.md) | MMP | API token | Reporting Metrics API `/v2/reports/*`; spend, ad revenue and cohort metrics (`vendor_computed`) per app with plan detection, `core.mmp_aggregate_daily`/`ad_revenue_daily`/`vendor_charts` since P6.07; `skan_ad_network`, `sk_ad_network`, `skan_apple` → `core.ad_apple_attribution_daily` since P6.11 | Not published, measured (SP-15) | 7 days (cohort 37) | — | P6 |
 | C-17 | [ECB FX](ecb-fx.md) | Reference | — | Daily reference rates (`daily_rates` → `core.fx_rates`, P4.02) | Since 1999 | — | — | P4 |
 
 ## Common notes

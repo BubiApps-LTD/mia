@@ -48,16 +48,17 @@ Facts and entities as the sources report them, one shape per kind of data.
 | [core.subscriptions](#coresubscriptions) | one row per provider subscription |
 | [core.transactions](#coretransactions) | one row per provider transaction (its newest observation) |
 | [core.user_ad_revenue](#coreuser_ad_revenue) | one row per ad revenue source account, UTC day, app, ad unit, placement and user as the source reports it |
+| [core.user_cv_schemas](#coreuser_cv_schemas) | one row per entered schema version and entry |
 | [core.vendor_charts](#corevendor_charts) | one row per provider chart, day, measure and segment |
 
 ## core.ad_apple_attribution_daily
 
-Apple attribution postbacks (SKAdNetwork; AdAttributionKit once a source labels it) as each ad network or MMP reports them, per source, account, campaign, day, postback and measure (P6.08). Ad networks: Google Ads (C-08) and Meta Ads (C-09) skan_daily. MMPs: AppsFlyer (C-14) SKAN aggregated performance report and Adjust (C-15) SKAN activities of the cloud storage upload files. A field a source does not report is NULL.
+Apple attribution postbacks (SKAdNetwork; AdAttributionKit once a source labels it) as each ad network or MMP reports them, per source, account, campaign, day, postback and measure (P6.08). Ad networks: Google Ads (C-08) and Meta Ads (C-09) skan_daily. MMPs: AppsFlyer (C-14) SKAN aggregated performance report, Adjust (C-15) SKAN activities of the cloud storage upload files and Report Service skad_* counts (P6.11), and Tenjin (C-16) skan_ad_network, sk_ad_network and skan_apple reports (P6.11). A field a source does not report is NULL.
 
 - **Grain:** one row per source, account, campaign, source day, postback and measure as the source reports it
-- **Keys:** `source`, `account_id`, `campaign_id`, `source_date`, `postback_sequence`, `fine_value`, `coarse_value`, `source_identifier`, `source_app_id`, `winning`, `redownload`, `fidelity_type`, `line_ref`, `measure`
-- **Sources:** `google_ads/skan_daily`, `meta_ads/skan_daily`, `appsflyer/skan_daily`, `adjust/raw_activities`
-- **Restatement window:** AppsFlyer 40 days, Meta 28 days, Google 3 days plus a 90-day reconciliation every 30 days; the newest pull of an account day replaces it in full. Adjust lines are append-only per upload file.
+- **Keys:** `source`, `account_id`, `report`, `campaign_id`, `campaign_name`, `media_source`, `source_date`, `postback_sequence`, `fine_value`, `coarse_value`, `source_identifier`, `sk_ad_network_id`, `source_app_id`, `winning`, `redownload`, `fidelity_type`, `line_ref`, `measure`
+- **Sources:** `google_ads/skan_daily`, `meta_ads/skan_daily`, `appsflyer/skan_daily`, `adjust/raw_activities`, `adjust/skad_daily`, `tenjin/skan_ad_network_daily`, `tenjin/sk_ad_network_daily`, `tenjin/skan_apple_daily`
+- **Restatement window:** AppsFlyer 40 days, Meta 28 days, Google 3 days plus a 90-day reconciliation every 30 days; the newest pull of an account day replaces it in full. Adjust lines are append-only per upload file; Adjust skad and Tenjin re-read 40 days.
 - **Catalog file:** `warehouse/catalog/core/ad_apple_attribution_daily.yaml`
 
 **Join recipes**
@@ -68,20 +69,22 @@ Apple attribution postbacks (SKAdNetwork; AdAttributionKit once a source labels 
 
 **Pitfalls**
 
-- Sources overlap: an ad network and an MMP report the same postbacks, and two MMPs of one app claim the same installs. Never add rows of different sources; compare them side by side.
-- measure names what value_count counts in the source's own words (google_ads sk_ad_network_installs or sk_ad_network_total_conversions, meta_ads Meta's action type, appsflyer a report column such as installs or postbacks, adjust the activity kind sk_install, sk_cv_update or sk_event). Different measures of one row group are different counts; never add them.
-- date_basis says which day source_date is: install (appsflyer, date_type install) or arrival (adjust: the day the postback reached Adjust). google_ads and meta_ads do not state it (NULL); their days are the ad account's time zone days.
+- Sources overlap: an ad network and an MMP report the same postbacks, and two MMPs of one app claim the same installs. Never add rows of different sources, or of different reports of one source (Tenjin's skan_ad_network, sk_ad_network and skan_apple describe the same postbacks; Adjust's skad rows and upload lines too); compare them side by side.
+- measure names what value_count counts in the source's own words (google_ads sk_ad_network_installs or sk_ad_network_total_conversions, meta_ads Meta's action type, appsflyer a report column such as installs or postbacks, adjust the activity kind sk_install, sk_cv_update or sk_event, or for report skad the Report Service metric such as skad_installs, tenjin the postback count of Tenjin's Metric Definitions: conversion_value_count, first_download_count, redownload_count, assists, first_download_assists, redownload_assists; conversion_value_count includes first downloads and redownloads). Different measures of one row group are different counts; never add them.
+- date_basis says which day source_date is: install (appsflyer, date_type install) or arrival (adjust: the day the postback reached Adjust). google_ads, meta_ads, adjust report skad and tenjin do not state it (NULL); ad network days are the ad account's time zone days, MMP days UTC.
 - Postbacks arrive 24 hours to about 35 days after the install, so recent days grow for weeks; AppsFlyer's last 40 days and Meta's last 28 are read again, Google's last 3 and deep 90 every 30 days.
 - framework is skan for every row today: none of the sources documents AdAttributionKit fields (ADR-0030); meta.capabilities lists aak_attribution unavailable per MMP.
 - fine_value exists only in the first postback (postback_sequence 0) and only above Apple's privacy threshold; coarse_value is low, medium or high. NULL means the source reported none or does not report the field.
 - AppsFlyer's SKAN CSV columns are not documented; until P6.10 records a real answer they are read by name and an unknown column stays in raw.appsflyer__skan_daily.extra_columns, so a NULL field may be a column under another name.
 - Adjust rows are single postbacks (value_count 1, line_ref the upload file and line); they exist only when the user's CSV definition holds SKAN activities, and their fields only for the sk_* placeholders it has. Lines of Meta networks keep no campaign name (AMM, M-12).
+- Adjust skad and Tenjin metric names follow the sources (Adjust's are discovered from its Filters Data endpoint at every pull, never pinned); a renamed metric starts a new measure.
 - Campaign names are free text from the networks (untrusted, S-08).
 
 | Column | Type | Description | Notes |
 |---|---|---|---|
-| `source` |  | Connector id that reported the row: google_ads, meta_ads, appsflyer or adjust. |  |
+| `source` |  | Connector id that reported the row: google_ads, meta_ads, appsflyer, adjust or tenjin. |  |
 | `source_kind` |  | ad_network (the network's own SKAN report) or mmp (the MMP's SKAN data). |  |
+| `report` |  | The source report when a source has several: tenjin skan_ad_network, sk_ad_network or skan_apple; adjust skad (Report Service) or NULL (upload lines); NULL for the other sources. |  |
 | `account_id` |  | The ad account id (ad networks), the AppsFlyer app ID or the Adjust app token (MMPs). |  |
 | `app_id` |  | The MMP's app id (AppsFlyer app ID, Adjust app token); NULL for ad network rows (their app comes through the campaign). |  |
 | `campaign_id` |  | The ad network's campaign id; for appsflyer the campaign id AppsFlyer reports; NULL for adjust. |  |
@@ -97,6 +100,7 @@ Apple attribution postbacks (SKAdNetwork; AdAttributionKit once a source labels 
 | `coarse_value` |  | Coarse conversion value low, medium or high; NULL where not reported or below Apple's threshold. | source field coarse_conversion_value |
 | `fine_value` |  | Fine conversion value 0-63 (first postback only); meta_ads skan_conversion_id; NULL where not reported. | source field fine_conversion_value |
 | `source_identifier` |  | The hierarchical source identifier (SKAN 4; 2 to 4 digits) or the SKAN 3 campaign id; meta_ads skan_campaign_id. |  |
+| `sk_ad_network_id` |  | The SKAdNetwork id of the ad network (e.g. xxxx.skadnetwork) when the source reports it (tenjin); NULL otherwise. |  |
 | `source_app_id` |  | The App Store id of the app that showed the ad, when the source reports it. |  |
 | `winning` |  | TRUE for the winning postback, FALSE for a contributing one (google_ads attribution_credit WON/CONTRIBUTED); NULL where not reported. | source field did_win |
 | `redownload` |  | TRUE when Apple marked the install as a redownload (google_ads user_type REINSTALLER); NULL where not reported. |  |
@@ -1724,6 +1728,39 @@ Ad revenue and impressions per user as the ad revenue sources report them, per U
 | `project_id` |  | The ad unit's project from its applovin_max ad_unit binding; NULL when unbound or bound to several projects. |  |
 | `pulled_at` |  | When MIA pulled the row (UTC). |  |
 | `pull_id` |  | The pull the row comes from. |  |
+
+## core.user_cv_schemas
+
+SKAdNetwork conversion value schemas the user entered in the panel for an iOS app of a project (P6.11): one row per entry of each version, with the day the version starts. Copied from the panel on every warehouse run; hist.conversion_value_schemas turns the versions into validity ranges.
+
+- **Grain:** one row per entered schema version and entry
+- **Keys:** `schema_id`, `entry_index`
+- **Sources:** `state/cv_schemas`
+- **Catalog file:** `warehouse/catalog/core/user_cv_schemas.yaml`
+
+**Join recipes**
+
+- `core.user_cv_schemas.app_id = core.apps.app_id`
+- `core.user_cv_schemas.project_id = core.projects.project_id`
+
+**Pitfalls**
+
+- meaning and note are the user's own text (untrusted, S-08).
+- A version holds from valid_from until the app's next entered version; use hist.conversion_value_schemas for the ranges.
+
+| Column | Type | Description | Notes |
+|---|---|---|---|
+| `schema_id` | VARCHAR | Id of the entered schema version. |  |
+| `project_id` | VARCHAR | The project of the app. |  |
+| `app_id` | VARCHAR | MIA's app id of the iOS app (core.apps). |  |
+| `valid_from` | TIMESTAMP WITH TIME ZONE | When the version starts (UTC), as the user entered it. |  |
+| `note` | VARCHAR | The user's label of the version (untrusted text); NULL when none. |  |
+| `entry_index` | BIGINT | Position of the entry in the version (window, fine value, coarse value order). |  |
+| `postback_window` | BIGINT | 1, 2 or 3: the postback window the entry belongs to. |  |
+| `fine_value` | BIGINT | Fine conversion value 0-63 (window 1 only); NULL for a coarse-only entry. |  |
+| `coarse_value` | VARCHAR | Coarse conversion value low, medium or high; NULL when the entry names none. |  |
+| `meaning` | VARCHAR | What the value stands for, in the user's words (untrusted text). |  |
+| `created_at` | TIMESTAMP WITH TIME ZONE | When the version was entered (UTC). |  |
 
 ## core.vendor_charts
 

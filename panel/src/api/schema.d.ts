@@ -1169,6 +1169,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{project_id}/cv-schemas": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Cv Schemas
+         * @description The conversion value schema versions entered for the project's iOS apps, by app and start.
+         */
+        get: operations["listCvSchemas"];
+        put?: never;
+        /**
+         * Add Cv Schema
+         * @description Enter a schema version of an iOS app: from ``valid_from`` (00:00 UTC) until its next version.
+         */
+        post: operations["addCvSchema"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/cv-schemas/{schema_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove Cv Schema
+         * @description Remove an entered schema version (the previous version then holds until the next one).
+         */
+        delete: operations["removeCvSchema"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{project_id}/repos": {
         parameters: {
             query?: never;
@@ -2082,6 +2126,51 @@ export interface components {
             values: {
                 [key: string]: string;
             };
+        };
+        /** CvEntryBody */
+        CvEntryBody: {
+            /** Coarse Value */
+            coarse_value?: ("low" | "medium" | "high") | null;
+            /** Fine Value */
+            fine_value?: number | null;
+            /** Meaning */
+            meaning: string;
+            /**
+             * Postback Window
+             * @enum {integer}
+             */
+            postback_window: 1 | 2 | 3;
+        };
+        /** CvSchemaCreate */
+        CvSchemaCreate: {
+            /** App Id */
+            app_id: string;
+            /** Entries */
+            entries: components["schemas"]["CvEntryBody"][];
+            /** Note */
+            note?: string | null;
+            /**
+             * Valid From
+             * Format: date
+             */
+            valid_from: string;
+        };
+        /** CvSchemaInfo */
+        CvSchemaInfo: {
+            /** App Id */
+            app_id: string;
+            /** Created At */
+            created_at: string;
+            /** Entries */
+            entries: components["schemas"]["CvEntryBody"][];
+            /** Note */
+            note: string | null;
+            /** Schema Id */
+            schema_id: string;
+            /** Valid From */
+            valid_from: string;
+            /** Valid To */
+            valid_to: string | null;
         };
         /** DataCatalog */
         DataCatalog: {
@@ -5072,6 +5161,104 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProjectDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    listCvSchemas: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CvSchemaInfo"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    addCvSchema: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CvSchemaCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CvSchemaInfo"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    removeCvSchema: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                schema_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CvSchemaInfo"][];
                 };
             };
             /** @description Validation Error */

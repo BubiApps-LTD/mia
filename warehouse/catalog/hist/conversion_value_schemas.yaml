@@ -2,38 +2,47 @@
 table: hist.conversion_value_schemas
 description: >-
   SKAdNetwork conversion value schemas with their validity range: what a fine or coarse conversion value of
-  an app meant at a given time (P6.08). Source today: the GA4 Admin API schema of every iOS app data stream
-  (C-06 skan_cv_schemas, one snapshot a day); MMP and user-entered schemas follow in P6.11.
-grain: one row per app data stream, schema version, postback window and conversion value entry
-keys: [source, property_id, data_stream_id, schema_version, postback_window, value_index]
-sources: [ga4/skan_cv_schemas]
+  an app meant at a given time (P6.08). Sources: the GA4 Admin API schema of every iOS app data stream (C-06
+  skan_cv_schemas, one snapshot a day), the AppsFlyer CV schema API of every iOS app (C-14 cv_schema, one
+  snapshot a day, P6.11) and the schemas the user entered in the panel (core.user_cv_schemas, P6.11).
+  Adjust and Tenjin document no schema API for advertisers.
+grain: one row per source, schema unit, schema version, postback window and conversion value entry
+keys: [source, property_id, data_stream_id, app_id, schema_version, postback_window, value_index]
+sources: [ga4/skan_cv_schemas, appsflyer/cv_schema, state/cv_schemas]
 join_recipes:
   - "hist.conversion_value_schemas.property_id = core.project_bindings.selector_value AND core.project_bindings.selector_type = 'ga4_property'"
+  - "hist.conversion_value_schemas.source = 'appsflyer' AND hist.conversion_value_schemas.app_id = core.ad_apple_attribution_daily.app_id AND core.ad_apple_attribution_daily.source = 'appsflyer'"
+  - "hist.conversion_value_schemas.source = 'user' AND hist.conversion_value_schemas.app_id = core.apps.app_id"
   - "hist.conversion_value_schemas.fine_value = core.ad_apple_attribution_daily.fine_value AND hist.conversion_value_schemas.postback_window = 1 AND core.ad_apple_attribution_daily.postback_sequence = 0 AND hist.conversion_value_schemas.valid_from <= <the day's start in UTC> AND hist.conversion_value_schemas.valid_to > <the day's start in UTC>"
 pitfalls:
-  - "GA4 keeps no schema history: a version is known from the first daily snapshot that showed it, so valid_from can be up to a day after the real change. A postback of a day near valid_from may follow either version."
+  - "Sources overlap: an app may have a GA4, an AppsFlyer and a user-entered schema; only the one that sets the app's values applies, and the user knows which. Never mix versions of different sources."
+  - "AppsFlyer's CV schema CSV columns are not documented: postback_window, fine_value, coarse_value and display_name (the event) are read by name until P6.10 pins them from a real answer; every other column is in source_fields. A NULL may be a column under another name."
+  - "User-entered versions hold from the valid_from the user gave until the app's next entered version; display_name is the user's meaning and schema_name their note (untrusted text, S-08)."
+  - "GA4 and AppsFlyer keep no schema history: a version is known from the first daily snapshot that showed it, so valid_from can be up to a day after the real change. A postback of a day near valid_from may follow either version."
   - "A postback reports the value the app set on the device, possibly days before it arrived: match the schema valid when the app set it (around the install), not the day of arrival."
   - "postback_window 1 entries carry fine_value and coarse_value; windows 2 and 3 carry only coarse_value. event_mappings is GA4's JSON list (eventName, min/max event count and value)."
-  - "An app whose conversion values are set by an MMP or by its own code has no row here, or a GA4 schema with apply_conversion_values FALSE that the app does not use."
-restatement_window: one snapshot a day; a new version closes the previous one (valid_to)
+  - "An app whose conversion values are set by an MMP without a schema API (Adjust, Tenjin) or by its own code has no row here unless the user entered its schema in the panel; a GA4 schema with apply_conversion_values FALSE may be one the app does not use."
+restatement_window: one snapshot a day (ga4, appsflyer); user versions change when the user edits them; a new version closes the previous one (valid_to)
 columns:
-  - {name: source, description: "Where the schema comes from: ga4."}
-  - {name: property_id, description: "The GA4 property id."}
-  - {name: data_stream_id, description: "The GA4 iOS app data stream id."}
-  - {name: bundle_id, source_field: iosAppStreamData.bundleId, description: "The iOS bundle id of the data stream's app."}
-  - {name: schema_version, description: "1, 2, ...: the stream's schema versions in time order as MIA saw them."}
-  - {name: valid_from, description: "When MIA first saw this version (UTC, the snapshot's pulled_at)."}
-  - {name: valid_to, description: "When MIA first saw a different version or none (UTC); infinity while current."}
-  - {name: schema_name, source_field: name, description: "GA4's resource name of the schema."}
+  - {name: source, description: "Where the schema comes from: ga4, appsflyer or user (entered in the panel)."}
+  - {name: property_id, description: "The GA4 property id; NULL for other sources."}
+  - {name: data_stream_id, description: "The GA4 iOS app data stream id; NULL for other sources."}
+  - {name: app_id, description: "appsflyer: the AppsFlyer app ID; user: MIA's app id (core.apps); NULL for ga4."}
+  - {name: bundle_id, source_field: iosAppStreamData.bundleId, description: "The iOS bundle id of the app (ga4 data stream, user app); NULL for appsflyer."}
+  - {name: schema_version, description: "1, 2, ...: the unit's schema versions in time order (snapshots as MIA saw them; user versions by valid_from)."}
+  - {name: valid_from, description: "When MIA first saw this version (UTC, the snapshot's pulled_at); user: the start the user entered."}
+  - {name: valid_to, description: "When MIA first saw a different version or none (UTC); user: the app's next entered version; infinity while current."}
+  - {name: schema_name, source_field: name, description: "GA4's resource name of the schema; user: the user's note (untrusted); NULL for appsflyer."}
   - {name: apply_conversion_values, source_field: applyConversionValues, description: "Whether GA4 (the Firebase SDK) sets these conversion values in the app."}
   - {name: postback_window, description: "1, 2 or 3: postbackWindowOne, Two or Three."}
   - {name: window_settings_enabled, source_field: postbackWindowSettingsEnabled, description: "Whether the window's settings are enabled (windows 2 and 3)."}
-  - {name: value_index, description: "Position of the entry in the window's conversionValues list."}
-  - {name: display_name, source_field: displayName, description: "The entry's name in GA4 (user text, untrusted)."}
+  - {name: value_index, description: "ga4: position of the entry in the window's conversionValues list; appsflyer: the CSV line; user: the entry's position."}
+  - {name: display_name, source_field: displayName, description: "ga4: the entry's name; appsflyer: the line's event; user: the meaning entered (user text, untrusted)."}
   - {name: fine_value, source_field: fineValue, description: "Fine conversion value 0-63 (window 1 only)."}
   - {name: coarse_value, source_field: coarseValue, description: "Coarse conversion value low, medium or high."}
   - {name: lock_enabled, source_field: lockEnabled, description: "Whether reaching this value locks the window's postback early."}
-  - {name: event_mappings, source_field: eventMappings, description: "The GA4 events and thresholds that set this value, as GA4's JSON list."}
-  - {name: project_id, description: "The property's project from the ga4_property binding; NULL when unassigned."}
-  - {name: pulled_at, description: "The pulled_at of the snapshot that first showed this version (equals valid_from)."}
-  - {name: pull_id, description: "The snapshot pull that first showed this version."}
+  - {name: event_mappings, source_field: eventMappings, description: "The GA4 events and thresholds that set this value, as GA4's JSON list; NULL for other sources."}
+  - {name: source_fields, description: "appsflyer: the line's other CSV columns as a JSON object (header → text); NULL for other sources."}
+  - {name: project_id, description: "ga4: the property's project (ga4_property binding); appsflyer: the app's mmp_app binding; user: the project it was entered in; NULL when unassigned."}
+  - {name: pulled_at, description: "The pulled_at of the snapshot that first showed this version (equals valid_from); user: when it was entered."}
+  - {name: pull_id, description: "The snapshot pull that first showed this version; user: the schema version id."}

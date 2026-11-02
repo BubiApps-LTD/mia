@@ -1,6 +1,6 @@
 # Panel
 
-> Last updated: 2026-10-31 — P10.06 · Source: blueprint §14.1, §14.2, §14.3 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-11-02 — P6.11 · Source: blueprint §14.1, §14.2, §14.3 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Principles
 
@@ -69,12 +69,13 @@ P2.04, J-03; code in `backend/mia/panel_api/projects.py` and `panel/src/projects
 | `PATCH /api/projects/{id}` | Edit name, aliases, description, currency hint (only the sent fields; `null` clears the optional ones) |
 | `POST /api/projects/{id}/apps` | An iOS app by bundle ID (optional numeric App Store ID) or an Android app by package name. Picked through a connection, it also binds that connection's `store_app` part (App Store ID for iOS, which is then required; package name for Android) |
 | `DELETE /api/projects/{id}/apps/{app_id}` | Removes the app and the `store_app` binding it created |
+| `GET /api/projects/{id}/cv-schemas`, `POST …/cv-schemas`, `DELETE …/cv-schemas/{schema_id}` | P6.11: the SKAN conversion value schemas entered for the project's iOS apps. A version names the app, a start day (00:00 UTC), an optional note and 1-192 entries (postback window 1-3, fine value 0-63 only in window 1 and/or coarse value low/medium/high, a meaning of 1-200 characters); the list gives each version's `valid_to` (the app's next version). 422 for an Android app, an invalid entry or a duplicate value in a window, 409 for a second version on the same start, 404 for another project's app (U-09). Removing an app removes its schemas |
 | `POST /api/projects/{id}/bindings`, `DELETE …/bindings?connection_id&selector_type&selector_value` | Mark or unmark the part of a connection that belongs to the project (`method = manual`). 409 when the part is already bound, a campaign is bound elsewhere, or a `store_app` is registered as another project's app (U-09) |
 
 - **Isolation (U-09):** a store key (bundle ID, package name, App Store ID) belongs to one project (409 for a second registration); another project's project-level connection cannot be bound (422); a campaign stays bound to one project per connection (409; moving it is the Unassigned flow, P2.07).
 - **Errors:** 404 unknown project, app, connection or binding; 409 conflict; 422 invalid input (bundle ID `com.example.app` form, package name Java-identifier segments, App Store ID digits).
 - **Warehouse:** the rows live in `state.sqlite` (`apps`, revision `0009`); the next warehouse run copies them into `core.apps` and `core.project_bindings` ([core tables](../data/core-tables.md)). The demo world registers its apps the same way.
-- **Project page tabs (P2.04):** **Apps** (list, remove, add form: platform, optional store connection, name, bundle ID/package name, App Store ID), **Sources** (bindings table with unbind; bind form: connection, part type, part ID), **Repos** (P8.01, [below](#repos-tab)). Campaigns, Actions and Data tabs arrive with P2.07/P7.01, P9 and P2.08. Tabs follow the WAI-ARIA tabs pattern (arrow keys, Home/End). Name, aliases and description are edited above the tabs.
+- **Project page tabs (P2.04):** **Apps** (list, remove, add form: platform, optional store connection, name, bundle ID/package name, App Store ID), **Sources** (bindings table with unbind; bind form: connection, part type, part ID), **Repos** (P8.01, [below](#repos-tab)), **SKAN schemas** (P6.11: the entered versions per iOS app with their range and entries, Remove, and a form with app, start day, note and one `window, fine value, coarse value, meaning` line per value, checked in the browser before it is sent). The rows live in `state.sqlite` `cv_schemas` (revision `0019`) and reach `core.user_cv_schemas` and `hist.conversion_value_schemas` on the next warehouse run. Campaigns, Actions and Data tabs arrive with P2.07/P7.01, P9 and P2.08. Tabs follow the WAI-ARIA tabs pattern (arrow keys, Home/End). Name, aliases and description are edited above the tabs.
 - Account connections are created on the source cards (P2.06; the Sources tab shows them below the bindings) and managed on the [Connections](#connections) page (P2.05); campaigns are assigned automatically through the app registry (P7.01) and by hand on Unassigned; the user checks a project's campaigns in the Data page's project-scoped preview of `core.ad_campaigns`. The full J-03 path is covered by `scn_app_registry_mapping` (P7.10).
 
 ### Repos tab

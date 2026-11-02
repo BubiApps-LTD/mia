@@ -174,7 +174,7 @@ async def test_plan_detection_disables_skan_when_appsflyer_refuses_it(data_dir: 
     found = await af.detect_access(client(api, af.egress_domains))
     assert {r["checked_stream"]: r["access"] for r in found[DOCS_APP]}[SKAN_DAILY] == "plan_or_permission"
     assert SKAN_DAILY not in {r["checked_stream"] for r in found[DOCS_ANDROID_APP]}
-    assert len(found[DOCS_APP]) == len(DATA_STREAMS)
+    assert len(found[DOCS_APP]) == len(DATA_STREAMS) + 1  # the CV schema of an iOS app (P6.11)
     writer = LakeWriter(data_dir / "lake", clock=Clock())
     await af.pull_stream_to_lake(client(api, af.egress_domains), writer, PLAN_ACCESS, *WINDOW)
     asked = len(api.seen)

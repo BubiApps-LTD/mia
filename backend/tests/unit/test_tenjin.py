@@ -55,8 +55,8 @@ from mia.connectors.tenjin import (
     TenjinConnector,
 )
 from mia.connectors.tenjin.connector import DOCS_APP, DOCS_OTHER_APP, DOCS_TOKEN
-from mia.connectors.tenjin.fake import FakeTenjinApi, docs_sample
-from mia.connectors.tenjin.reports import AD_REVENUE_PATH, SPEND_PATH, page, spend_rows
+from mia.connectors.tenjin.fake import SKAN_PATHS, FakeTenjinApi, docs_sample
+from mia.connectors.tenjin.reports import AD_REVENUE_PATH, SKAN_STREAMS, SPEND_PATH, page, spend_rows
 from mia.lake.writer import LakeWriter
 from mia.state.projects import Binding, Connection, Project, ProjectSnapshot
 from mia.warehouse.catalog import catalog_dir, load_catalog
@@ -92,6 +92,13 @@ class Clock:
     def __call__(self) -> datetime:
         self.now += timedelta(minutes=1)
         return self.now
+
+
+def refused_everything() -> Any:
+    """The docs account with every report refused for the second app."""
+    account = docs_sample()
+    account.denied |= {(DOCS_OTHER_APP, p) for p in SKAN_PATHS}
+    return account
 
 
 def connector(transport: Any = None, credential: dict[str, str] | None = None) -> TenjinConnector:
@@ -130,7 +137,9 @@ def test_declaration_is_a_project_level_mmp_of_named_apps() -> None:
     assert tj.egress_domains == {"api.tenjin.com"}
     assert API_VERSION == "v2"
     assert "api_token" in tj.secret_fields
-    assert set(tj.RAW_SCHEMAS) == {SPEND_DAILY, AD_REVENUE_DAILY, COHORT_DAILY, PLAN_ACCESS, HISTORY_START}
+    assert set(tj.RAW_SCHEMAS) == {
+        SPEND_DAILY, AD_REVENUE_DAILY, COHORT_DAILY, *SKAN_STREAMS, PLAN_ACCESS, HISTORY_START,
+    }  # fmt: skip
     assert {f"tenjin__{s}" for s in tj.RAW_SCHEMAS} <= set(declared_raw_schemas())
     assert "X-Retry-After" in tj.rate_limit.retry_after_headers
 
@@ -296,22 +305,30 @@ async def test_plan_detection_tests_each_app_and_stream_once() -> None:
     tj = connector(api)
     found = await tj.detect_access(client(api))
     assert {app: [(r["checked_stream"], r["access"]) for r in rows] for app, rows in found.items()} == {
-        DOCS_APP: [(SPEND_DAILY, "available"), (AD_REVENUE_DAILY, "available"), (COHORT_DAILY, "available")],
+        DOCS_APP: [
+            (SPEND_DAILY, "available"),
+            (AD_REVENUE_DAILY, "available"),
+            (COHORT_DAILY, "available"),
+            ("skan_ad_network_daily", "available"),
+            ("sk_ad_network_daily", "plan_or_permission"),
+            ("skan_apple_daily", "available"),
+        ],
         DOCS_OTHER_APP: [
             (SPEND_DAILY, "plan_or_permission"),
             (AD_REVENUE_DAILY, "plan_or_permission"),
             (COHORT_DAILY, "plan_or_permission"),
+            ("skan_ad_network_daily", "available"),
+            ("sk_ad_network_daily", "available"),
+            ("skan_apple_daily", "available"),
         ],
     }
+    per_app = [SPEND_PATH, AD_REVENUE_PATH, SPEND_PATH, *SKAN_PATHS]
     assert [(p, a, s) for p, a, s, _ in api.requests] == [
-        (SPEND_PATH, DOCS_APP, "2026-01-07"),
-        (AD_REVENUE_PATH, DOCS_APP, "2026-01-07"),
-        (SPEND_PATH, DOCS_APP, "2026-01-07"),
-        (SPEND_PATH, DOCS_OTHER_APP, "2026-01-07"),
-        (AD_REVENUE_PATH, DOCS_OTHER_APP, "2026-01-07"),
-        (SPEND_PATH, DOCS_OTHER_APP, "2026-01-07"),
+        (path, app, "2026-01-07") for app in (DOCS_APP, DOCS_OTHER_APP) for path in per_app
     ]
-    assert tj.denied == {(DOCS_OTHER_APP, s) for s in (SPEND_DAILY, AD_REVENUE_DAILY, COHORT_DAILY)}
+    assert tj.denied == {(DOCS_OTHER_APP, s) for s in (SPEND_DAILY, AD_REVENUE_DAILY, COHORT_DAILY)} | {
+        (DOCS_APP, "sk_ad_network_daily")
+    }
     assert found[DOCS_OTHER_APP][0]["http_status"] == 403
 
 
@@ -361,10 +378,16 @@ async def test_detection_enables_a_stream_again_after_an_upgrade() -> None:
 async def test_connection_test_names_streams_and_fails_when_nothing_is_readable() -> None:
     check = await connector().test_connection(BOTH)
     assert check.message.startswith("Tenjin token works for 2 app(s).")
-    assert f"{DOCS_APP}: readable spend_daily, ad_revenue_daily, cohort_daily." in check.message
+    assert (
+        f"{DOCS_APP}: readable spend_daily, ad_revenue_daily, cohort_daily, skan_ad_network_daily, "
+        "skan_apple_daily." in check.message
+    )
+    assert f"{DOCS_APP}: refused sk_ad_network_daily" in check.message
     assert f"{DOCS_OTHER_APP}: refused spend_daily, ad_revenue_daily, cohort_daily" in check.message
     with pytest.raises(PermissionMissing, match="every app"):
-        await connector().test_connection({"api_token": DOCS_TOKEN, "app_ids": DOCS_OTHER_APP})
+        await connector(FakeTenjinApi(account=refused_everything())).test_connection(
+            {"api_token": DOCS_TOKEN, "app_ids": DOCS_OTHER_APP}
+        )
     with pytest.raises(AuthError):
         await connector().test_connection({**BOTH, "api_token": "wrong-token-000000000000"})
     parts = await connector().discover(BOTH)
@@ -448,12 +471,18 @@ async def test_models_fill_the_core_tables_of_the_project(data_dir: Path) -> Non
             "SELECT DISTINCT question_type, status, plan FROM meta.capabilities "
             "WHERE source = 'tenjin' AND basis = 'plan_detection' ORDER BY plan"
         ).fetchall()
-        assert capabilities == [
-            ("campaign_cohort_ad_revenue", "vendor_modeled", COHORT_DAILY),
-            ("campaign_cohort_ad_revenue", "unavailable", f"{COHORT_DAILY}:denied"),
-            ("mmp_campaign_attribution", "available", SPEND_DAILY),
-            ("mmp_campaign_attribution", "unavailable", f"{SPEND_DAILY}:denied"),
-        ]
+        assert sorted(capabilities) == sorted(
+            [
+                ("campaign_cohort_ad_revenue", "vendor_modeled", COHORT_DAILY),
+                ("campaign_cohort_ad_revenue", "unavailable", f"{COHORT_DAILY}:denied"),
+                ("mmp_campaign_attribution", "available", SPEND_DAILY),
+                ("mmp_campaign_attribution", "unavailable", f"{SPEND_DAILY}:denied"),
+                ("skan_attribution", "available", "sk_ad_network_daily"),  # the second app
+                ("skan_attribution", "unavailable", "sk_ad_network_daily:denied"),  # MagicWeather
+                ("skan_attribution", "available", "skan_ad_network_daily"),
+                ("skan_attribution", "available", "skan_apple_daily"),
+            ]
+        )
 
 
 async def test_a_newer_pull_replaces_its_app_day(data_dir: Path) -> None:

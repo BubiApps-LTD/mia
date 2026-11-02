@@ -1723,6 +1723,166 @@
         "title": "CredentialReplace",
         "type": "object"
       },
+      "CvEntryBody": {
+        "additionalProperties": false,
+        "properties": {
+          "coarse_value": {
+            "anyOf": [
+              {
+                "enum": [
+                  "low",
+                  "medium",
+                  "high"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Coarse Value"
+          },
+          "fine_value": {
+            "anyOf": [
+              {
+                "maximum": 63.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fine Value"
+          },
+          "meaning": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Meaning",
+            "type": "string"
+          },
+          "postback_window": {
+            "enum": [
+              1,
+              2,
+              3
+            ],
+            "title": "Postback Window",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "postback_window",
+          "meaning"
+        ],
+        "title": "CvEntryBody",
+        "type": "object"
+      },
+      "CvSchemaCreate": {
+        "additionalProperties": false,
+        "properties": {
+          "app_id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "App Id",
+            "type": "string"
+          },
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/CvEntryBody"
+            },
+            "maxItems": 192,
+            "minItems": 1,
+            "title": "Entries",
+            "type": "array"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "valid_from": {
+            "format": "date",
+            "title": "Valid From",
+            "type": "string"
+          }
+        },
+        "required": [
+          "app_id",
+          "valid_from",
+          "entries"
+        ],
+        "title": "CvSchemaCreate",
+        "type": "object"
+      },
+      "CvSchemaInfo": {
+        "additionalProperties": false,
+        "properties": {
+          "app_id": {
+            "title": "App Id",
+            "type": "string"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/CvEntryBody"
+            },
+            "title": "Entries",
+            "type": "array"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "schema_id": {
+            "title": "Schema Id",
+            "type": "string"
+          },
+          "valid_from": {
+            "title": "Valid From",
+            "type": "string"
+          },
+          "valid_to": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Valid To"
+          }
+        },
+        "required": [
+          "schema_id",
+          "app_id",
+          "valid_from",
+          "valid_to",
+          "note",
+          "entries",
+          "created_at"
+        ],
+        "title": "CvSchemaInfo",
+        "type": "object"
+      },
       "DataCatalog": {
         "additionalProperties": false,
         "properties": {
@@ -8028,6 +8188,167 @@
           }
         },
         "summary": "Add Binding",
+        "tags": [
+          "panel",
+          "projects"
+        ]
+      }
+    },
+    "/api/projects/{project_id}/cv-schemas": {
+      "get": {
+        "description": "The conversion value schema versions entered for the project's iOS apps, by app and start.",
+        "operationId": "listCvSchemas",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/CvSchemaInfo"
+                  },
+                  "title": "Response Listcvschemas",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Cv Schemas",
+        "tags": [
+          "panel",
+          "projects"
+        ]
+      },
+      "post": {
+        "description": "Enter a schema version of an iOS app: from ``valid_from`` (00:00 UTC) until its next version.",
+        "operationId": "addCvSchema",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CvSchemaCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/CvSchemaInfo"
+                  },
+                  "title": "Response Addcvschema",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Add Cv Schema",
+        "tags": [
+          "panel",
+          "projects"
+        ]
+      }
+    },
+    "/api/projects/{project_id}/cv-schemas/{schema_id}": {
+      "delete": {
+        "description": "Remove an entered schema version (the previous version then holds until the next one).",
+        "operationId": "removeCvSchema",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "schema_id",
+            "required": true,
+            "schema": {
+              "title": "Schema Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/CvSchemaInfo"
+                  },
+                  "title": "Response Removecvschema",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove Cv Schema",
         "tags": [
           "panel",
           "projects"

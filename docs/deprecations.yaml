@@ -117,6 +117,13 @@ apis:
     checked: 2026-10-31
     shutdown: null
     source: https://dev.appsflyer.com/hc/reference/skan-agg-performance-report-api-get
+  - connector: appsflyer
+    api: AppsFlyer SKAN CV schema API for advertisers (skan-pull-cs-api; P6.11)
+    version: v1
+    owner: maintainer
+    checked: 2026-11-02
+    shutdown: null
+    source: https://dev.appsflyer.com/hc/reference/skan-pull-cs-api-get
   - connector: adjust
     api: Adjust Report Service API (parquet_report, report)
     version: reports-service

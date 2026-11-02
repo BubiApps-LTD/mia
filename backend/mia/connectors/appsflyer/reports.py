@@ -56,6 +56,7 @@ ORGANIC_IN_APP_EVENTS: Final = "organic_in_app_events"
 UNINSTALLS: Final = "uninstalls"
 AD_REVENUE: Final = "ad_revenue"
 SKAN_DAILY: Final = "skan_daily"
+CV_SCHEMA_STREAM: Final = "cv_schema"
 PLAN_ACCESS: Final = "plan_access"
 SKAN_REPORT: Final = "skadnetworks_v3"
 """The report name of ``skan_daily`` (the SKAN aggregated performance report, ``skan.py``)."""
@@ -89,6 +90,8 @@ def report_of(stream: str) -> str:
         return RAW_REPORTS[stream]
     if stream == SKAN_DAILY:
         return SKAN_REPORT
+    if stream == CV_SCHEMA_STREAM:
+        return CV_SCHEMA_STREAM  # the CV schema API (cv_schema.py) has no report name of its own
     raise KeyError(f"appsflyer has no data stream {stream!r}")
 
 

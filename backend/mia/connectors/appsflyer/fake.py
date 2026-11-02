@@ -15,6 +15,8 @@ server, and reaches no network. It answers the way the documented API does:
   &view_type&modeled_conversion_values``: the SKAN aggregated performance report lines of the install days
   ``[start_date, end_date]`` (``SKAN_HEADER``: the reference page names no columns, so these follow the SKAN
   field names of AppsFlyer's Data Locker until P6.10 records a real answer).
+- ``GET https://hq1.appsflyer.com/api/skan-pull-cs-api/v1/conversion-studio-schema/app/{app}``: the app's
+  current CV schema as CSV (``CV_SCHEMA_HEADER``: no columns are documented); 404 for an app without one.
 - ``Authorization: Bearer <token>``: a wrong token is HTTP 401; an app the account does not have is 404; a
   report the account's package does not include (``denied``) is 403.
 
@@ -267,6 +269,17 @@ def raw_line(
     }
 
 
+CV_SCHEMA_HEADER: Final = (
+    "Postback Window", "Fine Conversion Value", "Coarse Conversion Value", "Event Name", "Revenue Range",
+)  # fmt: skip
+"""Assumed CV schema CSV columns (the reference page documents the answer only as text)."""
+CV_SCHEMA_REPORT: Final = "cv_schema"
+
+
+def cv_line(window: str, fine: str, coarse: str, event: str, revenue: str = "") -> dict[str, str]:
+    return dict(zip(CV_SCHEMA_HEADER, (window, fine, coarse, event, revenue), strict=True))
+
+
 @dataclass
 class FakeAppsFlyerAccount:
     token: str = DOCS_TOKEN
@@ -277,6 +290,8 @@ class FakeAppsFlyerAccount:
     """``(app, report)`` → raw lines (``RAW_HEADER`` keys)."""
     skan: dict[str, list[dict[str, str]]] = field(default_factory=dict)
     """app → SKAN report lines (``SKAN_HEADER`` keys)."""
+    cv_schemas: dict[str, list[dict[str, str]]] = field(default_factory=dict)
+    """app → its current CV schema lines (``CV_SCHEMA_HEADER`` keys); an app without an entry answers 404."""
     denied: set[tuple[str, str]] = field(default_factory=set)
     """``(app, report)`` the package does not include: HTTP 403 (SKAN: ``skadnetworks_v3``)."""
 
@@ -347,6 +362,13 @@ def docs_sample() -> FakeAppsFlyerAccount:
             (ios, "ad_revenue_raw"): [],
         },
         skan={ios: skan},
+        cv_schemas={
+            ios: [
+                cv_line("1", "0", "low", "af_app_opened"),
+                cv_line("1", "24", "high", "af_purchase", "0.99-4.99"),
+                cv_line("2", "", "medium", "af_purchase"),
+            ]
+        },
         denied={(android, report) for report in RAW_REPORTS},
     )
 
@@ -355,7 +377,9 @@ def zero_plan() -> FakeAppsFlyerAccount:
     """An account on the free Zero plan: every report of every app is refused."""
     account = docs_sample()
     account.denied = {
-        (app, report) for app in account.apps for report in (*AGG_REPORTS, *RAW_REPORTS, SKAN_REPORT)
+        (app, report)
+        for app in account.apps
+        for report in (*AGG_REPORTS, *RAW_REPORTS, SKAN_REPORT, CV_SCHEMA_REPORT)
     }
     return account
 
@@ -414,6 +438,11 @@ class FakeAppsFlyerApi:
             and segments[5] == "app"
         ):
             return self._skan(segments[6], parts.query)
+        if (
+            segments[1:6] == ["api", "skan-pull-cs-api", "v1", "conversion-studio-schema", "app"]
+            and len(segments) == 7
+        ):
+            return self._cv_schema(segments[6])
         # ['', 'api', 'agg-data'|'raw-data', 'export', 'app', <app>, <report>, 'v5']
         if len(segments) != 8 or segments[1:5] not in (
             ["api", "agg-data", "export", "app"],
@@ -474,6 +503,15 @@ class FakeAppsFlyerApi:
         lines = [] if self.account is None else self.account.skan.get(app, [])
         kept = [line for line in lines if first <= date.fromisoformat(line["Date"]) <= last]
         return _csv(SKAN_HEADER, kept)
+
+    def _cv_schema(self, app: str) -> Response:
+        self.requests.append((app, CV_SCHEMA_REPORT, "", ""))
+        if self.account is not None and (app, CV_SCHEMA_REPORT) in self.account.denied:
+            return Response(403, b"No permission", TEXT)
+        lines = None if self.account is None else self.account.cv_schemas.get(app)
+        if lines is None:
+            return Response(404, b"Not found", TEXT)
+        return _csv(CV_SCHEMA_HEADER, lines)
 
     def _raw(self, app: str, report: str, q: Mapping[str, str]) -> Response:
         start, end = _bound(q["from"], closing=False), _bound(q["to"], closing=True)

@@ -2,7 +2,7 @@
 # C-15 Adjust (docs/connectors/adjust.md): the Report Service (parquet_report) of the app tokens the
 # connection names, with an API token, and the raw CSV files Adjust's cloud storage upload writes to the
 # user's own S3/GCS bucket. Report Service access is detected per app with one test call (plan_access,
-# ADR-0030); an app Adjust refuses (403) is skipped, never failed.
+# ADR-0030); an app Adjust refuses (403) is skipped, never failed. SKAN skad_* counts since P6.11.
 id: adjust
 display_name: Adjust
 category: mmp
@@ -104,6 +104,24 @@ streams:
       attribution_source dynamic, attribution_types click, impression and engaged_ad, and cohort_maturity
       immature (each row keeps them). The last 14 days are read again on every pull. Adjust publishes no
       history depth: history_start records the earliest day that answers and no older day is asked.
+  - name: skad_daily
+    cursor: date_window
+    max_window_days: 31
+    backfill_depth_days: 730
+    restatement_days: 40
+    replacement:
+      mode: replace_scope
+      scope: [account, source_date]
+    schedule:
+      every: 1d
+      publication_lag_days: 0
+    retention_window_days: null
+    caveats: >-
+      Report Service skad_* postback counts per UTC day, app, network and campaign. The metric names are
+      not pinned: the Filters Data endpoint is asked for the skad_* metrics before every pull, and only
+      counts are kept (no money, rate or average). Adjust does not say whether the day is the install or the
+      postback day. Postbacks arrive up to about 35 days after the install, so the last 40 days are read
+      again on every pull.
   - name: raw_activities
     cursor: file_listing
     max_window_days: 1

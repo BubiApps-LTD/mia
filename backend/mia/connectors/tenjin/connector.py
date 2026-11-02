@@ -12,6 +12,9 @@ gives the rows their project.
   cohort metrics of the spend report, ``vendor_computed``); one pull per app and window of at most 31 UTC
   days, every page of ``links.next`` read before the pull is written (V-02); each pull replaces its app
   days in full (``replace_scope``). The last 7 days (cohorts 37) are read again.
+- **SKAN** (P6.11): ``skan_ad_network_daily``, ``sk_ad_network_daily`` and ``skan_apple_daily``, one stream
+  per SKAN report, postback counts per day and postback group (``core.ad_apple_attribution_daily``); the
+  last 40 days are read again (postbacks arrive up to about 35 days after the install).
 - **Plan detection** (ADR-0030): Tenjin publishes no plan-to-API matrix, so access is tested: one one-day
   request per app and data stream (200 → ``available``, 403 → ``plan_or_permission``; 401 and 498, an
   expired token, stop with ``AuthError``). ``plan_access`` keeps the answers and ``meta.capabilities`` turns
@@ -62,6 +65,8 @@ from mia.connectors.tenjin.reports import (
     HISTORY_SCHEMA,
     HISTORY_START,
     PLAN_ACCESS,
+    SKAN_SCHEMA,
+    SKAN_STREAMS,
     SPEND_DAILY,
     SPEND_SCHEMA,
     Row,
@@ -73,6 +78,7 @@ from mia.connectors.tenjin.reports import (
     history_url,
     page,
     probe_url,
+    skan_rows,
     spend_rows,
     stream_url,
     to_batch,
@@ -98,24 +104,75 @@ RAW_SCHEMAS: Final[Mapping[str, pa.Schema]] = {
     SPEND_DAILY: SPEND_SCHEMA,
     AD_REVENUE_DAILY: AD_REVENUE_SCHEMA,
     COHORT_DAILY: COHORT_SCHEMA,
+    **dict.fromkeys(SKAN_STREAMS, SKAN_SCHEMA),
     PLAN_ACCESS: ACCESS_SCHEMA,
     HISTORY_START: HISTORY_SCHEMA,
 }
 """Every declared stream's raw schema; the warehouse stands in an empty view for a stream without pulls."""
 
+
+def _skan(report: str) -> Callable[[Sequence[Mapping[str, object]], str, str], list[Row]]:
+    def rows(records: Sequence[Mapping[str, object]], app: str, where: str) -> list[Row]:
+        return skan_rows(records, app, where, report=report)
+
+    return rows
+
+
 _ROWS: Final[Mapping[str, Callable[[Sequence[Mapping[str, object]], str, str], list[Row]]]] = {
     SPEND_DAILY: spend_rows,
     AD_REVENUE_DAILY: ad_revenue_rows,
     COHORT_DAILY: cohort_rows,
+    **{stream: _skan(report) for stream, report in SKAN_STREAMS.items()},
 }
 _SCHEMAS: Final[Mapping[str, pa.Schema]] = {
     SPEND_DAILY: SPEND_SCHEMA,
     AD_REVENUE_DAILY: AD_REVENUE_SCHEMA,
     COHORT_DAILY: COHORT_SCHEMA,
+    **dict.fromkeys(SKAN_STREAMS, SKAN_SCHEMA),
 }
 
 _EVIDENCE_API: Final = "https://api-docs.tenjin.com/reporting-metrics-api"
 _EVIDENCE_METRICS: Final = "https://api-docs.tenjin.com/metric_definitions"
+_SKAN_SOURCES: Final = {
+    "skan_ad_network": "SKAN postbacks the ad networks reported",
+    "sk_ad_network": "SKAN postbacks the ad networks reported (sk_ad_network report)",
+    "skan_apple": "SKAN postbacks Apple sent to Tenjin",
+}
+
+
+def _skan_capabilities() -> tuple[Mapping[str, str], ...]:
+    entries: list[Mapping[str, str]] = []
+    for stream, report in SKAN_STREAMS.items():
+        entries.append(
+            {
+                "question_type": "skan_attribution",
+                "status": "available",
+                "reason": (
+                    f"Tenjin's {report} report answered for an app of this connection: "
+                    f"{_SKAN_SOURCES[report]}, counted per day, channel, campaign, conversion value, "
+                    "fidelity type, SKAN network, SKAN campaign and source app "
+                    f"(core.ad_apple_attribution_daily, source tenjin, report {report})."
+                ),
+                "evidence": _EVIDENCE_METRICS,
+                "platform": "ios",
+                "plan": stream,
+            }
+        )
+        entries.append(
+            {
+                "question_type": "skan_attribution",
+                "status": "unavailable",
+                "reason": (
+                    f"Tenjin refused the {report} report (403) for an app of this connection: the plan "
+                    "does not include it, or the token's role cannot read the app."
+                ),
+                "evidence": _EVIDENCE_METRICS,
+                "platform": "ios",
+                "plan": f"{stream}:denied",
+            }
+        )
+    return tuple(entries)
+
 
 CAPABILITIES: Final[Sequence[Mapping[str, str]]] = (
     {
@@ -159,6 +216,7 @@ CAPABILITIES: Final[Sequence[Mapping[str, str]]] = (
         "evidence": _EVIDENCE_METRICS,
         "plan": f"{COHORT_DAILY}:denied",
     },
+    *_skan_capabilities(),
     {
         "question_type": "user_level_attribution",
         "status": "unavailable",

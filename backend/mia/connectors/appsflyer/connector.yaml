@@ -194,6 +194,23 @@ streams:
       from a real answer. Postbacks arrive up to about 35 days after the install, so the last 40 days are
       read again and the newest pull of an app day replaces it in full. Android apps have no SKAN data and
       are never asked; a 403 disables the stream (plan_access).
+  - name: cv_schema
+    cursor: full_snapshot
+    max_window_days: 1
+    backfill_depth_days: 0
+    restatement_days: 0
+    replacement:
+      mode: append
+    schedule:
+      every: 24h
+      publication_lag_days: 0
+    retention_window_days: null
+    caveats: >-
+      The SKAN conversion value schema each iOS app has now (the advertiser CV schema API,
+      /api/skan-pull-cs-api/v1): one row per CSV line with the postback window, fine value, coarse value
+      and event read by name (the columns are not documented; P6.10 pins them), the rest in extra_columns.
+      One snapshot a day; an app without a schema (404) gives an empty snapshot. AppsFlyer keeps no schema
+      history, so hist.conversion_value_schemas dates a change at the first snapshot that showed it.
   - name: plan_access
     cursor: full_snapshot
     max_window_days: 1

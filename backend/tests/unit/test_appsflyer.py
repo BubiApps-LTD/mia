@@ -47,6 +47,7 @@ from mia.connectors.appsflyer import (
     AppsFlyerConnector,
 )
 from mia.connectors.appsflyer.connector import DOCS_ANDROID_APP, DOCS_APP, DOCS_TOKEN
+from mia.connectors.appsflyer.cv_schema import CV_SCHEMA
 from mia.connectors.appsflyer.fake import FakeAppsFlyerApi, docs_sample, raw_line, zero_plan
 from mia.connectors.appsflyer.reports import aggregate_rows, raw_url
 from mia.connectors.base import (
@@ -137,7 +138,7 @@ def test_declaration_is_a_project_level_mmp_of_named_apps() -> None:
     assert "api_token" in af.secret_fields
     assert {"AppsFlyer ID", "Customer User ID", "IP"} <= af.personal_fields
     assert "mmp_app" in SELECTOR_TYPES
-    assert set(af.RAW_SCHEMAS) == {*DATA_STREAMS, PLAN_ACCESS}
+    assert set(af.RAW_SCHEMAS) == {*DATA_STREAMS, CV_SCHEMA, PLAN_ACCESS}
     assert {f"appsflyer__{s}" for s in af.RAW_SCHEMAS} <= set(declared_raw_schemas())
 
 
@@ -179,14 +180,14 @@ async def test_plan_detection_tests_each_stream_once_per_app() -> None:
     af = connector(api)
     found = await af.detect_access(client(api))
     assert {app: {r["checked_stream"]: r["access"] for r in rows} for app, rows in found.items()} == {
-        DOCS_APP: dict.fromkeys(DATA_STREAMS, "available"),
+        DOCS_APP: dict.fromkeys((*DATA_STREAMS, CV_SCHEMA), "available"),
         DOCS_ANDROID_APP: {
             AGG_GEO: "available",
             AGG_PARTNERS: "available",
             **dict.fromkeys(RAW_STREAMS, "plan_or_permission"),
         },
     }
-    assert len(api.requests) == 2 * len(DATA_STREAMS) - 1  # SKAN only for the iOS app (P6.08)
+    assert len(api.requests) == 2 * len(DATA_STREAMS)  # SKAN and the CV schema only for the iOS app
     # the smallest calls: one UTC day of an aggregate report, one hour of a raw report
     assert ("id1234567890", "geo_by_date_report", "2026-01-07", "2026-01-07") in api.requests
     assert ("id1234567890", "installs_report", "2026-01-07 00:00", "2026-01-07 01:00") in api.requests
@@ -419,10 +420,11 @@ async def test_models_fill_the_mmp_tables_of_the_project(data_dir: Path) -> None
         ).fetchall()
         assert capabilities == [
             ("mmp_campaign_attribution", "available", "plan_detection", AGG_GEO),
+            ("skan_conversion_value_schema", "available", "plan_detection", CV_SCHEMA),
             ("user_level_attribution", "available", "plan_detection", INSTALLS),
             ("user_level_attribution", "unavailable", "plan_detection", f"{INSTALLS}:denied"),
             ("skan_attribution", "available", "plan_detection", SKAN_DAILY),
-        ]  # the iOS app has raw data and SKAN, the Android app neither
+        ]  # the iOS app has raw data, SKAN and a CV schema, the Android app neither
         exposure = dict(
             conn.execute(
                 "SELECT column_name, mcp_exposure FROM meta.columns WHERE dataset = 'core.mmp_installs'"
@@ -464,7 +466,9 @@ async def test_newest_detection_decides_the_capability(data_dir: Path) -> None:
         assert conn.execute(
             "SELECT DISTINCT plan FROM meta.capabilities "
             "WHERE source = 'appsflyer' AND basis = 'plan_detection' ORDER BY plan"
-        ).fetchall() == [(AGG_GEO,), (f"{INSTALLS}:denied",), (f"{SKAN_DAILY}:denied",)]
+        ).fetchall() == [
+            (AGG_GEO,), (f"{CV_SCHEMA}:denied",), (f"{INSTALLS}:denied",), (f"{SKAN_DAILY}:denied",)
+        ]  # fmt: skip
 
 
 # --- fixture and golden rows -------------------------------------------------------------------------------

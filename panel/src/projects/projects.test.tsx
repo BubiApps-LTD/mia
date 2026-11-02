@@ -9,6 +9,8 @@ import {
   type BindingInfo,
   type ConnectionInfo,
   createApiClient,
+  type CvSchemaCreate,
+  type CvSchemaInfo,
   getCsrfToken,
   type GitHubConnectionInfo,
   type ProjectDetail,
@@ -53,6 +55,7 @@ class FakeProjects {
     },
   ];
   repos = new Map<string, ProjectRepoInfo[]>();
+  schemas = new Map<string, CvSchemaInfo[]>();
 
   add(name: string, aliases: string[] = []): ProjectInfo {
     const project: ProjectInfo = {
@@ -173,6 +176,27 @@ class FakeProjects {
       }
       return json(list);
     }
+    if (parts[3] === "cv-schemas") {
+      let list = this.schemas.get(id) ?? [];
+      if (request.method === "POST") {
+        const v = body as CvSchemaCreate;
+        list = [
+          ...list,
+          {
+            schema_id: `s-${String(list.length + 1)}`,
+            app_id: v.app_id,
+            valid_from: `${v.valid_from}T00:00:00Z`,
+            valid_to: null,
+            note: v.note ?? null,
+            entries: v.entries,
+            created_at: "2026-11-02T12:00:00Z",
+          },
+        ];
+      }
+      if (request.method === "DELETE") list = list.filter((v) => v.schema_id !== parts[4]);
+      this.schemas.set(id, list);
+      return json(list, request.method === "POST" ? 201 : 200);
+    }
     if (parts[3] === "bindings" && request.method === "POST") {
       const b = body as Omit<BindingInfo, "source" | "method">;
       const source =
@@ -261,7 +285,7 @@ describe("projects", () => {
       within(tabs)
         .getAllByRole("tab")
         .map((t) => t.textContent),
-    ).toEqual(["Apps", "Sources", "Repos"]);
+    ).toEqual(["Apps", "Sources", "Repos", "SKAN schemas"]);
     expect(screen.getByRole("tab", { name: "Apps" })).toHaveAttribute("aria-selected", "true");
 
     // Apps: an empty key is caught before the request; then an iOS app by bundle ID
@@ -314,6 +338,41 @@ describe("projects", () => {
     expect(server.requests).toContain("DELETE /api/projects/p-1/repos/acme/mono");
   });
 
+  it("enters and removes a SKAN conversion value schema of an iOS app (P6.11)", async () => {
+    const server = new FakeProjects();
+    server.add("Snap Notes").apps.push({
+      app_id: "a-1",
+      name: "Snap Notes",
+      platform: "ios",
+      bundle_id: "com.example.snap",
+      package_name: null,
+      apple_adam_id: null,
+      connection_id: null,
+    });
+    renderPanel(server, "/projects/p-1");
+    await screen.findByRole("heading", { level: 1, name: "Snap Notes" });
+    fireEvent.click(screen.getByRole("tab", { name: "SKAN schemas" }));
+    expect(await screen.findByText("No schemas entered yet.")).toBeInTheDocument();
+    click("Save the schema");
+    expect(await screen.findByRole("alert")).toHaveTextContent("first day");
+    type("Start day", "2026-01-01");
+    type("Values", "2, 24, high, Purchase");
+    click("Save the schema");
+    expect(await screen.findByRole("alert")).toHaveTextContent("only in window 1");
+    type("Values", "1, 24, high, Purchase 0.99-4.99\n2, , medium, Second session");
+    type("Note", "v3.2");
+    click("Save the schema");
+    const list = await screen.findByRole("list", { name: "Conversion value schemas" });
+    expect(within(list).getByText(/from 2026-01-01/)).toBeInTheDocument();
+    expect(
+      within(list).getByText("Window 1 · fine 24, coarse high: Purchase 0.99-4.99"),
+    ).toBeInTheDocument();
+    expect(within(list).getByText("Window 2 · coarse medium: Second session")).toBeInTheDocument();
+    expect(server.requests).toContain("POST /api/projects/p-1/cv-schemas");
+    click(/Remove the schema of Snap Notes/);
+    expect(await screen.findByText("No schemas entered yet.")).toBeInTheDocument();
+  });
+
   it("edits the name and aliases", async () => {
     const server = new FakeProjects();
     server.add("Snap", ["s"]);
@@ -346,7 +405,7 @@ describe("projects accessibility (P2.10)", () => {
     renderPanel(server, "/projects/p-1");
     await screen.findByRole("heading", { level: 1, name: "Snap Notes" });
     await expectAccessible();
-    for (const tab of ["Sources", "Repos"]) {
+    for (const tab of ["Sources", "Repos", "SKAN schemas"]) {
       fireEvent.click(screen.getByRole("tab", { name: tab }));
       await expectAccessible();
     }

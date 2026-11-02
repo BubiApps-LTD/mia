@@ -2,7 +2,7 @@
 # C-16 Tenjin (docs/connectors/tenjin.md): the Reporting Metrics API (/v2/reports/spend and ad_revenue) of
 # the app ids the connection names, with an access token. Access is detected per app and stream with one
 # test call (plan_access, ADR-0030); a stream Tenjin refuses (403) is skipped, never failed. Cohort metrics
-# are Tenjin's own computation (vendor_computed). SKAN reports follow in P6.08; DataVault is deferred.
+# are Tenjin's own computation (vendor_computed). SKAN reports since P6.11; DataVault is deferred.
 id: tenjin
 display_name: Tenjin
 category: mmp
@@ -98,6 +98,60 @@ streams:
       revenues, pubrev, total_rev, retention and roas after 0, 1, 3, 7, 14 and 30 days, cohort_strategy
       RELATIVE): Tenjin's own computation, stored as reported (vendor_computed). A cohort keeps growing, so
       the last 37 days are read again on every pull.
+  - name: skan_ad_network_daily
+    cursor: date_window
+    max_window_days: 31
+    backfill_depth_days: 730
+    restatement_days: 40
+    replacement:
+      mode: replace_scope
+      scope: [account, source_date]
+    schedule:
+      every: 6h
+      publication_lag_days: 0
+    retention_window_days: null
+    caveats: >-
+      Tenjin's skan_ad_network report: SKAN postbacks the ad networks reported, counted per day, channel, campaign,
+      conversion value, fidelity type, SKAN network id, SKAN campaign id and source app (postback counts
+      and assists from Tenjin's Metric Definitions; sums and averages of conversion values are not asked).
+      Tenjin does not say whether the day is the install or the postback day. Postbacks arrive up to about
+      35 days after the install, so the last 40 days are read again on every pull.
+  - name: sk_ad_network_daily
+    cursor: date_window
+    max_window_days: 31
+    backfill_depth_days: 730
+    restatement_days: 40
+    replacement:
+      mode: replace_scope
+      scope: [account, source_date]
+    schedule:
+      every: 6h
+      publication_lag_days: 0
+    retention_window_days: null
+    caveats: >-
+      Tenjin's sk_ad_network report: SKAN postbacks the ad networks reported (Tenjin's sk_ad_network report), counted per day, channel, campaign,
+      conversion value, fidelity type, SKAN network id, SKAN campaign id and source app (postback counts
+      and assists from Tenjin's Metric Definitions; sums and averages of conversion values are not asked).
+      Tenjin does not say whether the day is the install or the postback day. Postbacks arrive up to about
+      35 days after the install, so the last 40 days are read again on every pull.
+  - name: skan_apple_daily
+    cursor: date_window
+    max_window_days: 31
+    backfill_depth_days: 730
+    restatement_days: 40
+    replacement:
+      mode: replace_scope
+      scope: [account, source_date]
+    schedule:
+      every: 6h
+      publication_lag_days: 0
+    retention_window_days: null
+    caveats: >-
+      Tenjin's skan_apple report: SKAN postbacks Apple sent to Tenjin, counted per day, channel, campaign,
+      conversion value, fidelity type, SKAN network id, SKAN campaign id and source app (postback counts
+      and assists from Tenjin's Metric Definitions; sums and averages of conversion values are not asked).
+      Tenjin does not say whether the day is the install or the postback day. Postbacks arrive up to about
+      35 days after the install, so the last 40 days are read again on every pull.
   - name: plan_access
     cursor: full_snapshot
     max_window_days: 1

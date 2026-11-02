@@ -24,6 +24,9 @@ pull's account and the ``mmp_app`` binding that gives the rows their project.
 - **SKAN** (``skan_daily``, ``skan.py``, P6.08): the SKAN aggregated performance report of each iOS app,
   one request per window of at most 31 install days, one raw row per line and measure; replace_scope per app
   day, the last 40 days read again (postbacks keep arriving for weeks after the install).
+- **CV schema** (``cv_schema``, ``cv_schema.py``, P6.11): the SKAN conversion value schema each iOS app has
+  now (the advertiser CV schema API), one snapshot pull a day (``append``); 404 (no schema) is an empty
+  snapshot. ``hist.conversion_value_schemas`` turns the snapshots into versions.
 - **Errors:** 401 bad token, 403 plan or permission (above), 404 unknown app ID, 429 waits
   (``RateLimited``), 5xx after the client's retries is ``TransientError``.
 """
@@ -38,6 +41,13 @@ from typing import Final
 
 import pyarrow as pa
 
+from mia.connectors.appsflyer.cv_schema import (
+    CV_SCHEMA,
+    CV_SCHEMA_API_VERSION,
+    CV_SCHEMA_SCHEMA,
+    cv_schema_rows,
+    cv_schema_url,
+)
 from mia.connectors.appsflyer.reports import (
     ACCESS_AVAILABLE,
     ACCESS_SCHEMA,
@@ -70,6 +80,7 @@ from mia.connectors.base import (
     ConnectorSpec,
     HttpClient,
     PermissionMissing,
+    RequestRejected,
     Transport,
     load_spec,
     make_client,
@@ -96,6 +107,7 @@ RAW_SCHEMAS: Final[Mapping[str, pa.Schema]] = {
     **dict.fromkeys(AGGREGATE_REPORTS, AGGREGATE_SCHEMA),
     **dict.fromkeys(RAW_REPORTS, RAW_SCHEMA),
     SKAN_DAILY: SKAN_SCHEMA,
+    CV_SCHEMA: CV_SCHEMA_SCHEMA,
     PLAN_ACCESS: ACCESS_SCHEMA,
 }
 """Every declared stream's raw schema; the warehouse stands in an empty view for a stream without pulls."""
@@ -103,6 +115,7 @@ RAW_SCHEMAS: Final[Mapping[str, pa.Schema]] = {
 _EVIDENCE_PLANS: Final = "https://support.appsflyer.com/hc/en-us/articles/115000136303"
 _EVIDENCE_RAW: Final = "https://dev.appsflyer.com/hc/reference/get_app-id-installs-report-v5"
 _EVIDENCE_AMM: Final = "https://support.appsflyer.com/hc/en-us/articles/207033826"
+_EVIDENCE_CV: Final = "https://dev.appsflyer.com/hc/reference/skan-pull-cs-api-get"
 _EVIDENCE_SKAN: Final = "https://dev.appsflyer.com/hc/reference/skan-agg-performance-report-api-get"
 
 CAPABILITIES: Final[Sequence[Mapping[str, str]]] = (
@@ -170,6 +183,29 @@ CAPABILITIES: Final[Sequence[Mapping[str, str]]] = (
         "evidence": _EVIDENCE_SKAN,
         "platform": "ios",
         "plan": f"{SKAN_DAILY}:denied",
+    },
+    {
+        "question_type": "skan_conversion_value_schema",
+        "status": "available",
+        "reason": (
+            "AppsFlyer's CV schema API answered for an iOS app of this connection: the conversion value "
+            "schema the app has now, one snapshot a day (hist.conversion_value_schemas, source appsflyer); "
+            "AppsFlyer keeps no schema history, so versions are dated by the snapshots."
+        ),
+        "evidence": _EVIDENCE_CV,
+        "platform": "ios",
+        "plan": CV_SCHEMA,
+    },
+    {
+        "question_type": "skan_conversion_value_schema",
+        "status": "unavailable",
+        "reason": (
+            "AppsFlyer refused the CV schema API (403) for an iOS app of this connection: the package does "
+            "not include it, or the token's user cannot see the app."
+        ),
+        "evidence": _EVIDENCE_CV,
+        "platform": "ios",
+        "plan": f"{CV_SCHEMA}:denied",
     },
     {
         "question_type": "meta_user_level_attribution",
@@ -316,6 +352,12 @@ class AppsFlyerConnector:
     ) -> int:
         """One stream's test call for ``app``: 200, or 403 when AppsFlyer refuses it (other errors raise)."""
         yesterday = self._now().date() - timedelta(days=1)
+        if stream == CV_SCHEMA:
+            try:
+                await self.cv_schema(client, app, credential)
+            except PermissionMissing:
+                return 403
+            return 200
         if stream == SKAN_DAILY:
             url = skan_url(app, yesterday, yesterday)
         elif stream in AGGREGATE_REPORTS:
@@ -348,8 +390,21 @@ class AppsFlyerConnector:
 
     @staticmethod
     def streams_of(app: str) -> tuple[str, ...]:
-        """The data streams of ``app``: SKAN only for an iOS app."""
-        return tuple(s for s in DATA_STREAMS if s != SKAN_DAILY or is_ios_app(app))
+        """The data streams of ``app``: SKAN and the CV schema only for an iOS app."""
+        ios = (CV_SCHEMA,) if is_ios_app(app) else ()
+        return tuple(s for s in DATA_STREAMS if s != SKAN_DAILY or is_ios_app(app)) + ios
+
+    async def cv_schema(
+        self, client: HttpClient, app: str, credential: Mapping[str, str] | None = None
+    ) -> list[Row]:
+        """The raw ``cv_schema`` rows of ``app``'s current schema; none when AppsFlyer has none (404)."""
+        try:
+            body = await self._csv(client, cv_schema_url(app), credential)
+        except RequestRejected as exc:
+            if exc.status == 404:
+                return []
+            raise
+        return cv_schema_rows(body, app)
 
     async def skan(self, client: HttpClient, app: str, first: date, last: date) -> list[Row]:
         """The raw ``skan_daily`` rows of ``app`` for the install days ``[first, last]``."""
@@ -364,7 +419,9 @@ class AppsFlyerConnector:
             account_id=app,
             window_start=first,
             window_end=last,
-            api_version=SKAN_API_VERSION if stream == SKAN_DAILY else API_VERSION,
+            api_version={SKAN_DAILY: SKAN_API_VERSION, CV_SCHEMA: CV_SCHEMA_API_VERSION}.get(
+                stream, API_VERSION
+            ),
         )
 
     def _write_access(self, writer: LakeWriter, app: str, rows: Sequence[Row]) -> PullRecord:
@@ -395,6 +452,8 @@ class AppsFlyerConnector:
         (T-01)."""
         if stream == PLAN_ACCESS:
             return await self.pull_access_to_lake(client, writer)
+        if stream == CV_SCHEMA:
+            return await self.pull_cv_schemas_to_lake(client, writer)
         if stream not in DATA_STREAMS:
             raise KeyError(f"{SOURCE} has no stream {stream!r}")
         aggregate = stream in AGGREGATE_REPORTS
@@ -416,6 +475,21 @@ class AppsFlyerConnector:
                     break
                 batches = [to_batch(rows, schema)] if rows else []
                 records.append(writer.write_pull(self._meta(stream, app, first, last), schema, batches))
+        return records
+
+    async def pull_cv_schemas_to_lake(self, client: HttpClient, writer: LakeWriter) -> list[PullRecord]:
+        """One ``cv_schema`` snapshot pull per iOS app not refused (an empty one when it has no schema)."""
+        records: list[PullRecord] = []
+        for app in self.app_ids():
+            if (app, CV_SCHEMA) in self.denied or CV_SCHEMA not in self.streams_of(app):
+                continue
+            try:
+                rows = await self.cv_schema(client, app)
+            except PermissionMissing as exc:
+                records.append(self._refused(writer, app, CV_SCHEMA, exc))
+                continue
+            batches = [to_batch(rows, CV_SCHEMA_SCHEMA)] if rows else []
+            records.append(writer.write_pull(self._meta(CV_SCHEMA, app), CV_SCHEMA_SCHEMA, batches))
         return records
 
     async def pull(self, client: HttpClient, start: date, end: date) -> list[tuple[str, str]]:

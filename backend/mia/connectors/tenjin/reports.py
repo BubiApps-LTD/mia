@@ -18,6 +18,10 @@ Every request names its parameters explicitly instead of relying on Tenjin's def
 - ``cohort_daily``: ``/v2/reports/spend`` by ``campaign,country`` with Tenjin's cohort metrics (``_Nd``
   suffix, N days after install): Tenjin's own computation, stored one raw row per metric and kept
   ``vendor_computed`` (ADR-0010).
+- SKAN (P6.11): ``/v2/reports/{skan_ad_network,sk_ad_network,skan_apple}`` (one stream each, postbacks from
+  the ad networks or from Apple) by every postback dimension Tenjin offers (``SKAN_GROUP_BY``) with the
+  postback **counts** of Tenjin's Metric Definitions (``SKAN_METRICS``); one raw row per reported count.
+  Tenjin's sums and averages of conversion values (``*_total``, ``*_avg``) are not asked.
 
 Tenjin's ratios (``cpi``, ``ctr``, ``cvr``, ``ecpm``…) are not asked and nothing is computed (U-01). An
 attribute MIA did not ask for is kept in ``extra_columns``; a row without ``date`` or ``app_id`` is schema
@@ -56,9 +60,18 @@ HISTORY_FROM: Final = date(2014, 1, 1)
 SPEND_DAILY: Final = "spend_daily"
 AD_REVENUE_DAILY: Final = "ad_revenue_daily"
 COHORT_DAILY: Final = "cohort_daily"
+SKAN_AD_NETWORK_DAILY: Final = "skan_ad_network_daily"
+SK_AD_NETWORK_DAILY: Final = "sk_ad_network_daily"
+SKAN_APPLE_DAILY: Final = "skan_apple_daily"
 PLAN_ACCESS: Final = "plan_access"
 HISTORY_START: Final = "history_start"
-DATA_STREAMS: Final = (SPEND_DAILY, AD_REVENUE_DAILY, COHORT_DAILY)
+SKAN_STREAMS: Final[Mapping[str, str]] = {
+    SKAN_AD_NETWORK_DAILY: "skan_ad_network",
+    SK_AD_NETWORK_DAILY: "sk_ad_network",
+    SKAN_APPLE_DAILY: "skan_apple",
+}
+"""SKAN stream → its Reporting Metrics API report (``/v2/reports/<report>``, ADR-0030 SP-17)."""
+DATA_STREAMS: Final = (SPEND_DAILY, AD_REVENUE_DAILY, COHORT_DAILY, *SKAN_STREAMS)
 
 SPEND_GROUP_BY: Final = ("campaign", "country")
 SPEND_METRICS: Final = (
@@ -72,6 +85,16 @@ COHORT_BASES: Final = ("users", "sessions", "revenues", "pubrev", "total_rev", "
 LTV, total LTV, retention rate and ROAS; each with the ``_Nd`` suffix of ``COHORT_DAYS``."""
 COHORT_METRICS: Final = tuple(f"{base}_{n}d" for base in COHORT_BASES for n in COHORT_DAYS)
 _COHORT_MONEY: Final = frozenset({"revenues", "pubrev", "total_rev"})
+
+SKAN_GROUP_BY: Final = (
+    "app", "campaign", "conversion_value", "fidelity_type", "sk_ad_network", "sk_campaign", "sk_source_app",
+)  # fmt: skip
+"""Every postback dimension of the SKAN reports (``sk_campaign`` is allowed only with ``sk_ad_network``)."""
+SKAN_METRICS: Final = (
+    "conversion_value_count", "first_download_count", "redownload_count",
+    "assists", "first_download_assists", "redownload_assists",
+)  # fmt: skip
+"""The postback counts of Tenjin's Metric Definitions (conversion postbacks and assists, did-win false)."""
 
 ACCESS_AVAILABLE: Final = "available"
 ACCESS_DENIED: Final = "plan_or_permission"
@@ -121,9 +144,17 @@ def stream_url(stream: str, app_id: str, first: date, last: date) -> str:
         params = report_params(
             app_id, first, last, AD_REVENUE_GROUP_BY, AD_REVENUE_METRICS, cohort_strategy=False
         )
+    elif stream in SKAN_STREAMS:
+        path = skan_path(stream)
+        params = report_params(app_id, first, last, SKAN_GROUP_BY, SKAN_METRICS, cohort_strategy=False)
     else:
         raise KeyError(f"tenjin has no report stream {stream!r}")
     return f"https://{HOST}{path}?{urlencode(params)}"
+
+
+def skan_path(stream: str) -> str:
+    """The path of a SKAN stream's report."""
+    return f"/{API_VERSION}/reports/{SKAN_STREAMS[stream]}"
 
 
 def probe_url(stream: str, app_id: str, day: date) -> str:
@@ -131,6 +162,9 @@ def probe_url(stream: str, app_id: str, day: date) -> str:
     if stream == AD_REVENUE_DAILY:
         params = report_params(app_id, day, day, ("app",), ("ad_revenue",), cohort_strategy=False)
         return f"https://{HOST}{AD_REVENUE_PATH}?{urlencode(params)}"
+    if stream in SKAN_STREAMS:
+        params = report_params(app_id, day, day, ("app",), ("conversion_value_count",), cohort_strategy=False)
+        return f"https://{HOST}{skan_path(stream)}?{urlencode(params)}"
     metric = "users_1d" if stream == COHORT_DAILY else "tracked_installs"
     params = report_params(app_id, day, day, ("app",), (metric,))
     return f"https://{HOST}{SPEND_PATH}?{urlencode(params)}"
@@ -425,6 +459,74 @@ def cohort_rows(records: Sequence[Mapping[str, object]], app_id: str, where: str
                 }
             )
     return sorted(rows, key=lambda r: (*campaign_key(r), r["metric_index"]))
+
+
+_SKAN_FIELDS: "Final[list[pa.Field[Any]]]" = [
+    pa.field("source_date", pa.date32(), nullable=False),
+    pa.field("source_tz", pa.string(), nullable=False),
+    pa.field("app_id", pa.string(), nullable=False),
+    pa.field("report", pa.string(), nullable=False),
+    pa.field("ad_network_id", pa.int64()),
+    pa.field("ad_network_name", pa.string()),
+    pa.field("campaign_id", pa.string()),
+    pa.field("campaign_name", pa.string()),
+    pa.field("conversion_value", pa.int64()),
+    pa.field("fidelity_type", pa.int64()),
+    pa.field("sk_ad_network_id", pa.string()),
+    pa.field("sk_campaign_id", pa.string()),
+    pa.field("sk_source_app_id", pa.string()),
+    pa.field("measure", pa.string(), nullable=False),
+    pa.field("value", _DECIMAL, nullable=False),
+    pa.field("extra_columns", pa.string()),
+]
+SKAN_SCHEMA: Final[pa.Schema] = pa.schema(_SKAN_FIELDS)
+"""The raw row of a SKAN stream: one postback count of one day and postback group of one app."""
+
+_SKAN_PINNED: Final = frozenset(
+    {"date", "app_id", "ad_network_id", "ad_network_name", "ad_network_short_id", "campaign_id",
+     "campaign_name", "name", "conversion_value", "fidelity_type", "sk_ad_network_id", "sk_campaign_id",
+     "sk_source_app_id", *SKAN_METRICS}
+) | _CAMPAIGN_DESCRIPTIVE  # fmt: skip
+
+
+def skan_rows(records: Sequence[Mapping[str, object]], app_id: str, where: str, *, report: str) -> list[Row]:
+    """The raw rows of one SKAN report answer: one row per reported postback count (an absent or empty
+    count is no row); only rows of ``app_id`` are kept."""
+    rows: list[Row] = []
+    for record in records:
+        if not _of_app(record, app_id, where):
+            continue
+        base = {
+            "source_date": _day(record.get("date"), where),
+            "source_tz": SOURCE_TZ,
+            "app_id": app_id,
+            "report": report,
+            "ad_network_id": _network_id(record.get("ad_network_id"), where),
+            "ad_network_name": _text(record.get("ad_network_name")),
+            "campaign_id": _text(record.get("campaign_id")),
+            "campaign_name": _text(record.get("campaign_name")) or _text(record.get("name")),
+            "conversion_value": _count(record.get("conversion_value"), where, "conversion_value"),
+            "fidelity_type": _count(record.get("fidelity_type"), where, "fidelity_type"),
+            "sk_ad_network_id": _text(record.get("sk_ad_network_id")),
+            "sk_campaign_id": _text(record.get("sk_campaign_id")),
+            "sk_source_app_id": _text(record.get("sk_source_app_id")),
+            "extra_columns": _extra(record, _SKAN_PINNED),
+        }
+        for metric in SKAN_METRICS:
+            value = _amount(record.get(metric), where, metric)
+            if value is not None:
+                rows.append({**base, "measure": metric, "value": value})
+    return sorted(rows, key=_skan_key)
+
+
+def _skan_key(row: Row) -> tuple[Any, ...]:
+    return tuple(
+        "" if row[k] is None else str(row[k])
+        for k in (
+            "source_date", "ad_network_id", "campaign_id", "conversion_value", "fidelity_type",
+            "sk_ad_network_id", "sk_campaign_id", "sk_source_app_id", "measure",
+        )
+    )  # fmt: skip
 
 
 def earliest_date(records: Sequence[Mapping[str, object]], where: str) -> date | None:
