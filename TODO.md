@@ -19,7 +19,7 @@ NOT_STARTED · IN_PROGRESS (at least one task done) · BLOCKED (only manual task
 | P5 | BLOCKED | Connector wave 2 | P5.07 (⏸M04; P5.01–P5.06, P5.08 done, phase recorded) |
 | P6 | IN_PROGRESS | Connector wave 3 | P6.12 (review follow-up; P6.01–P6.08, P6.11 done, phase recorded; P6.09 ⏸M05, P6.10 ⏸M17) |
 | P7 | DONE | Link layer and automatic assignment | — (P7.01–P7.17 done, phase recorded) |
-| P8 | IN_PROGRESS | GitHub integration | P8.05 (review follow-ups P8.05–P8.08) |
+| P8 | IN_PROGRESS | GitHub integration | P8.06 (review follow-up failed in the chain, open for retry; P8.01–P8.05, P8.07, P8.08 done, phase recorded) |
 | P9 | IN_PROGRESS | Approved write engine | P9.13 (review follow-ups P9.13–P9.15; P9.12 ⏸M04) |
 | P10 | IN_PROGRESS | Remote access, OAuth, backup | P10.08 (late review follow-up; P10.07 ⏸M10) |
 | P11 | IN_PROGRESS | Pilot | P11.10 (late review follow-ups P11.10, P11.11; P11.03 ⏸M04,M06,M10; P11.04–P11.09 wait on P11.03) |
