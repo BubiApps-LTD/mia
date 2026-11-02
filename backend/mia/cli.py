@@ -43,10 +43,11 @@ from mia.connectors.base import ConnectorError, Transport
 from mia.connectors.base.recorder import RecordingRefused, record
 from mia.connectors.livecheck import (
     LiveResult,
+    choose,
     default_window,
     health_report,
     healthy,
-    live_check,
+    live_check_factory,
     load_deprecations,
     render_markdown,
 )
@@ -396,7 +397,7 @@ def _dev_live_check(
         print("mia dev live-check: --end is before --start", file=sys.stderr)
         return 1
     try:
-        chosen = [connector_by_id(cid, connectors) for cid in args.connector] or [f() for f in connectors]
+        chosen = choose(args.connector, connectors)
     except KeyError as exc:
         print(f"mia dev live-check: {exc.args[0]}", file=sys.stderr)
         return 1
@@ -409,7 +410,7 @@ def _dev_live_check(
             return 1
 
     async def run_all() -> list[LiveResult]:
-        return [await live_check(c, start, end, transport=transport) for c in chosen]
+        return [await live_check_factory(f, start, end, transport=transport) for f in chosen]
 
     report = health_report(asyncio.run(run_all()), deprecations, today)
     for c in report["connectors"]:

@@ -257,3 +257,41 @@ async def test_revenuecat_live_check_does_not_scan_every_customer(monkeypatch: p
     assert all("contract-user-0" in u for u in customer_calls), customer_calls
     assert not any("starting_after" in u for u in api.seen), "no list is followed past its first page"
     assert len(api.seen) <= 1 + 6 * len(world)
+
+
+def test_cli_reports_a_connector_whose_environment_is_invalid(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A malformed GA4 property or BigQuery dataset fails construction; that connector is a failure of the
+    # report, the others are still checked and the report is still written.
+    from mia.connectors.bigquery_bridge import BigQueryBridgeConnector
+    from mia.connectors.ga4 import Ga4Connector
+
+    monkeypatch.setenv("MIA_LIVE_FAKE_TOKEN", TOKEN)
+    monkeypatch.setenv("MIA_GA4_PROPERTY", "G-ABC123")
+    monkeypatch.setenv("MIA_GA4_SERVICE_ACCOUNT_FILE", str(tmp_path / "sa.json"))
+    monkeypatch.setenv("MIA_BIGQUERY_DATASET", "my_dataset")
+    monkeypatch.delenv("MIA_BIGQUERY_SERVICE_ACCOUNT_FILE", raising=False)
+    out = tmp_path / "h.json"
+    argv = [
+        "dev",
+        "live-check",
+        "--deprecations",
+        "none",
+        "--json",
+        str(out),
+        "--markdown",
+        str(tmp_path / "h.md"),
+    ]
+    factories = [LiveFake, Ga4Connector, BigQueryBridgeConnector]
+    assert main(argv, connectors=factories, transport=OkSource()) == 1
+    report = json.loads(out.read_text(encoding="utf-8"))
+    by_id = {c["connector"]: c for c in report["connectors"]}
+    assert by_id["live_fake"]["status"] == "ok"
+    assert (by_id["ga4"]["status"], by_id["ga4"]["error_kind"]) == ("fail", "AuthError")
+    assert by_id["bigquery_bridge"]["status"] == "not_configured"
+    assert by_id["bigquery_bridge"]["missing_env"] == ["MIA_BIGQUERY_SERVICE_ACCOUNT_FILE"]
+    assert (tmp_path / "h.md").exists()
+    # Naming one connector does not build (and trip over) the others.
+    argv = ["dev", "live-check", "live_fake", "--deprecations", "none", "--json", str(out)]
+    assert main(argv, connectors=factories, transport=OkSource()) == 0

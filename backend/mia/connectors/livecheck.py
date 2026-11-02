@@ -56,6 +56,7 @@ from mia.connectors.google_play.connector import ENV_KEY_FILE as PLAY_KEY_FILE
 from mia.connectors.google_play.connector import ENV_PACKAGE as PLAY_PACKAGE
 from mia.connectors.meta_ads.connector import ENV_ACCOUNT as META_ACCOUNT
 from mia.connectors.meta_ads.connector import ENV_TOKEN as META_TOKEN
+from mia.connectors.registry import ConnectorFactory
 from mia.connectors.revenuecat.connector import SECRET_KEY_ENV as REVENUECAT_KEY
 from mia.connectors.superwall.connector import ENV_APPS as SUPERWALL_APPS
 from mia.connectors.superwall.connector import ENV_KEY as SUPERWALL_KEY
@@ -147,6 +148,68 @@ def _redactor(env: Mapping[str, str]) -> FixtureRedactor:
     return FixtureRedactor(secret_values=[v for k, v in env.items() if k.startswith("MIA_") and v.strip()])
 
 
+def _failure(exc: BaseException, env: Mapping[str, str]) -> tuple[str, str]:
+    """``(error kind, redacted message)`` of a failed check."""
+    kind = type(exc).__name__ if isinstance(exc, ConnectorError) else f"unexpected {type(exc).__name__}"
+    return kind, _redactor(env).text(str(exc))[:MESSAGE_MAX]
+
+
+def factory_id(factory: ConnectorFactory) -> str | None:
+    """The connector id a factory declares as a class attribute, without building the connector."""
+    value = getattr(factory, "id", None)
+    return value if isinstance(value, str) and value else None
+
+
+def choose(ids: Sequence[str], factories: Sequence[ConnectorFactory]) -> list[ConnectorFactory]:
+    """The factories of ``ids`` (all when empty), chosen by id without building any connector: a connector
+    whose environment is invalid fails its own check, not the selection. ``KeyError`` on an unknown id."""
+    if not ids:
+        return list(factories)
+    by_id = {factory_id(f): f for f in factories}
+    unknown = [cid for cid in ids if cid not in by_id]
+    if unknown:
+        known = ", ".join(sorted(cid for cid in by_id if cid is not None)) or "none yet"
+        raise KeyError(f"unknown connector {unknown[0]!r} (known: {known})")
+    return [by_id[cid] for cid in ids]
+
+
+async def live_check_factory(
+    factory: ConnectorFactory,
+    start: date,
+    end: date,
+    *,
+    env: Mapping[str, str] | None = None,
+    transport: Transport | None = None,
+    clock: Callable[[], float] = time.monotonic,
+) -> LiveResult:
+    """Build the connector, then :func:`live_check` it. An unset variable is ``not_configured`` before the
+    connector is built; a connector whose constructor rejects its environment (a malformed GA4 property or
+    BigQuery dataset) is a ``fail`` of that connector alone."""
+    env = os.environ if env is None else env
+    cid = factory_id(factory)
+    versions = api_versions(factory)
+    if cid is not None:
+        missing = missing_env(cid, env)
+        if missing is None:
+            return LiveResult(
+                cid,
+                "not_configured",
+                versions,
+                str(start),
+                str(end),
+                error="no live-check entry for this connector",
+            )
+        if missing:
+            return LiveResult(cid, "not_configured", versions, str(start), str(end), missing_env=missing)
+    try:
+        connector = factory()
+    except Exception as exc:  # a constructor that rejects its environment is a finding too
+        kind, message = _failure(exc, env)
+        name = cid or str(getattr(factory, "__name__", None) or repr(factory))
+        return LiveResult(name, "fail", versions, str(start), str(end), error_kind=kind, error=message)
+    return await live_check(connector, start, end, env=env, transport=transport, clock=clock)
+
+
 async def live_check(
     connector: RecordableConnector,
     start: date,
@@ -180,8 +243,7 @@ async def live_check(
         probe = getattr(connector, "live_probe", None)
         rows = await (probe(client, start, end) if callable(probe) else connector.pull(client, start, end))
     except Exception as exc:  # every failure is a finding of the live check
-        kind = type(exc).__name__ if isinstance(exc, ConnectorError) else f"unexpected {type(exc).__name__}"
-        message = _redactor(env).text(str(exc))[:MESSAGE_MAX]
+        kind, message = _failure(exc, env)
         return result("fail", seconds=round(clock() - began, 3), error_kind=kind, error=message)
     finally:
         if isinstance(inner, HttpxTransport):
