@@ -18,7 +18,7 @@ NOT_STARTED · IN_PROGRESS (at least one task done) · BLOCKED (only manual task
 | P4 | BLOCKED | Connector wave 1 | P4.01 (⏸M04; P4.14, P4.15 ⏸M04) |
 | P5 | BLOCKED | Connector wave 2 | P5.07 (⏸M04; P5.01–P5.06, P5.08 done, phase recorded) |
 | P6 | IN_PROGRESS | Connector wave 3 | P6.12 (review follow-up; P6.01–P6.08, P6.11 done, phase recorded; P6.09 ⏸M05, P6.10 ⏸M17) |
-| P7 | IN_PROGRESS | Link layer and automatic assignment | — (P7.04–P7.08 and P7.11–P7.17 done; phase-end K2 and review pending) |
+| P7 | DONE | Link layer and automatic assignment | — (P7.01–P7.17 done, phase recorded) |
 | P8 | IN_PROGRESS | GitHub integration | P8.05 (review follow-ups P8.05–P8.08) |
 | P9 | IN_PROGRESS | Approved write engine | P9.13 (review follow-ups P9.13–P9.15; P9.12 ⏸M04) |
 | P10 | IN_PROGRESS | Remote access, OAuth, backup | P10.08 (late review follow-up; P10.07 ⏸M10) |
@@ -203,7 +203,7 @@ infra/scripts/gate verify:smoke
 
 ## P7 — Link layer and automatic assignment
 
-- **Durum:** IN_PROGRESS
+- **Durum:** DONE
 - **Bağımlılık:** P4
 - **Amaç:** Cross-source links, automatic campaign → app → project assignment, entity history and as-of queries ([link layer](docs/data/link-layer.md), [hist layer](docs/data/hist-layer.md)).
 
