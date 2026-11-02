@@ -60,23 +60,24 @@ STUB = '''#!/usr/bin/env bash
 json= md=
 while [ $# -gt 0 ]; do case "$1" in --json) json=$2; shift;; --markdown) md=$2; shift;; esac; shift; done
 [ "${STUB_WRITE:-1}" = 1 ] || exit 3
-printf '{"format": "mia-connector-health", "loaded": "%s", "cwd": "%s"}\\n' "${MIA_FAKE_TOKEN:+yes}" "$PWD" > "$json"
+python3 -c 'import json, os, sys; print(json.dumps({"format": "mia-connector-health", "loaded": "yes" if os.environ.get("MIA_FAKE_TOKEN") else "", "cwd": os.getcwd(), "env": {k: v for k, v in os.environ.items() if k.startswith("MIA_") and k.endswith(("_KEY", "_TOKEN", "_ID", "_IDS"))}}))' > "$json"
 echo '# Connector health' > "$md"
 exit "${STUB_EXIT:-0}"
 '''
 
 
-def run_sh(tmp, **env):
+def run_sh(tmp, envtext='MIA_FAKE_TOKEN=canary-value\n', **env):
     stub = os.path.join(tmp, 'stub.sh')
     with open(stub, 'w', encoding='utf-8') as f:
         f.write(STUB)
     os.chmod(stub, 0o755)
     envfile = os.path.join(tmp, 'health.env')
     with open(envfile, 'w', encoding='utf-8') as f:
-        f.write('MIA_FAKE_TOKEN=canary-value\n')
+        f.write(envtext)
     full = {**os.environ, 'MIA_REPO': REPO, 'MIA_HEALTH_ENV': envfile, 'MIA_HEALTH_DIR': os.path.join(tmp, 'out'),
             'MIA_LIVE_CHECK': stub, **env}
-    return subprocess.run(['bash', os.path.join(ROUTINE, 'run.sh')], env=full, capture_output=True, text=True)
+    return subprocess.run(['bash', os.path.join(ROUTINE, 'run.sh')], env=full, capture_output=True, text=True,
+                          cwd=tmp)
 
 
 def test_run_sh_writes_the_report_and_maps_exit_codes():
@@ -99,6 +100,44 @@ def test_run_sh_writes_the_report_and_maps_exit_codes():
         assert run_sh(tmp, STUB_EXIT='1').returncode == 1, 'an unhealthy report must exit 1'
         assert run_sh(tmp, STUB_WRITE='0').returncode == 2, 'no report must exit 2'
         assert run_sh(tmp, MIA_REPO=os.path.join(tmp, 'nope')).returncode == 2
+
+
+PEM = ('-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQg\n'
+       'c2FtcGxlLWtleS1ub3QtcmVhbA==\n-----END PRIVATE KEY-----')
+
+
+def test_run_sh_reads_the_credential_file_as_data():
+    # The Apple Ads key is the .p8 PEM text: pasted under its KEY= line, unquoted, or quoted over several
+    # lines. The file is data: nothing in it runs, every value arrives whole, comments and blanks are skipped.
+    envtext = (
+        '# MIA live-check credentials\n'
+        '# apple_ads\n'
+        'MIA_APPLE_ADS_KEY_ID=ABC123 DEF\n'
+        'MIA_APPLE_ADS_PRIVATE_KEY=\n' + PEM + '\n'
+        '\n'
+        'MIA_TIKTOK_ACCESS_TOKEN="' + PEM.replace('PRIVATE KEY', 'EC KEY') + '"\n'
+        "MIA_FAKE_TOKEN='canary-value'\n"
+        'export MIA_ADJUST_APP_IDS=a1,b2\r\n'
+        'MIA_EVIL_ID=$(touch pwned)`touch pwned2`\n'
+        'MIA_EMPTY_ID=\n'
+    )
+    with tempfile.TemporaryDirectory() as tmp:
+        r = run_sh(tmp, envtext)
+        assert r.returncode == 0, r.stderr
+        assert 'command not found' not in r.stderr, r.stderr
+        assert 'MIGHAgEA' not in r.stdout + r.stderr, 'key material must never be printed'
+        report = json.load(open(os.path.join(tmp, 'out', 'latest.json'), encoding='utf-8'))
+        got = report['env']
+        assert report['loaded'] == 'yes'
+        assert got['MIA_APPLE_ADS_PRIVATE_KEY'] == PEM
+        assert got['MIA_APPLE_ADS_KEY_ID'] == 'ABC123 DEF'
+        assert got['MIA_TIKTOK_ACCESS_TOKEN'] == PEM.replace('PRIVATE KEY', 'EC KEY')
+        assert got['MIA_FAKE_TOKEN'] == 'canary-value'
+        assert got['MIA_ADJUST_APP_IDS'] == 'a1,b2'
+        assert got['MIA_EVIL_ID'] == '$(touch pwned)`touch pwned2`'
+        assert got.get('MIA_EMPTY_ID', '') == ''
+        for name in ('pwned', 'pwned2'):
+            assert not os.path.exists(os.path.join(REPO, name)) and not os.path.exists(os.path.join(tmp, name))
 
 
 GH = '''#!/usr/bin/env python3

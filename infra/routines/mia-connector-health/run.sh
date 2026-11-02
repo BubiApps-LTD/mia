@@ -20,11 +20,50 @@ read -r -a CHECK <<< "${MIA_LIVE_CHECK:-uv run --project backend --frozen mia de
 
 [ -d "$REPO" ] || { echo "run.sh: MIA checkout not found: $REPO" >&2; exit 2; }
 mkdir -p "$OUT"
+# The credential file is data, never run: KEY=value lines (optional `export `, matching quotes stripped).
+# A value continues on the next lines while it is an open quote or an open PEM block, or until a blank or
+# comment line: the Apple Ads .p8 key is pasted under MIA_APPLE_ADS_PRIVATE_KEY=. Nothing of a value is
+# ever printed.
+load_env() {
+  local line name="" value="" n=0 re='^[[:space:]]*(export[[:space:]]+)?([A-Z_][A-Z0-9_]*)=(.*)$'
+  flush() {
+    if [ -n "$name" ]; then
+      local q="${value:0:1}"
+      if [ "${#value}" -ge 2 ] && { [ "$q" = '"' ] || [ "$q" = "'" ]; } && [ "${value: -1}" = "$q" ]; then
+        value="${value:1:${#value}-2}"
+      fi
+      export "$name=$value"
+    fi
+    name="" value=""
+  }
+  open() {  # the current value goes on: an unclosed quote or a PEM block without its END line
+    local q="${value:0:1}"
+    if { [ "$q" = '"' ] || [ "$q" = "'" ]; } && { [ "${#value}" -lt 2 ] || [ "${value: -1}" != "$q" ]; }; then
+      return 0
+    fi
+    [[ "$value" == *"-----BEGIN "* && "$value" != *"-----END "*"-----"* ]]
+  }
+  while IFS= read -r line || [ -n "$line" ]; do
+    n=$((n + 1))
+    line="${line%$'\r'}"
+    if [ -n "$name" ] && open; then
+      value+=$'\n'"$line"
+    elif [[ "$line" =~ $re ]]; then
+      flush
+      name="${BASH_REMATCH[2]}" value="${BASH_REMATCH[3]}"
+    elif [[ "$line" =~ ^[[:space:]]*(#|$) ]]; then
+      flush
+    elif [ -n "$name" ]; then
+      value="${value:+$value$'\n'}$line"
+    else
+      echo "run.sh: $ENV_FILE line $n ignored (not KEY=value)" >&2
+    fi
+  done < "$1"
+  flush
+}
+
 if [ -f "$ENV_FILE" ]; then
-  set -a
-  # shellcheck disable=SC1090
-  . "$ENV_FILE"
-  set +a
+  load_env "$ENV_FILE"
 else
   echo "run.sh: no credential file at $ENV_FILE: only connectors without a credential are checked" >&2
 fi

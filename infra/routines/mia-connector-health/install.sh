@@ -22,6 +22,8 @@ if [ ! -f "$ENV_FILE" ]; then
   mkdir -p "$(dirname "$ENV_FILE")"
   ( umask 077
     echo "# MIA live-check credentials (maintainer's BubiApps accounts). Fill the values; never commit."
+    echo "# run.sh reads this file as data (KEY=value, never executed). Paste a multi-line value such as the"
+    echo "# Apple Ads .p8 key on the lines right under its KEY= line, with no blank line in between."
     (cd "$REPO" && uv run --project backend --frozen python -c \
       'from mia.connectors.livecheck import LIVE_ENV
 for cid, names in LIVE_ENV.items():
