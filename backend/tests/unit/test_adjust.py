@@ -326,6 +326,14 @@ async def test_connection_test_names_apps_and_fails_when_nothing_is_readable() -
     assert "Upload bucket mw-exports (s3) is readable; it holds uploads of these apps." in check.message
     with pytest.raises(AuthError):
         await connector().test_connection({**BOTH, "api_token": "wrong-token-000000000000"})
+    skan_only = docs_sample()  # report_daily refused, Filters Data and skad_daily readable
+    skan_only.report_denied = {DOCS_APP}
+    check = await connector(FakeAdjustApi(account=skan_only)).test_connection(
+        {"api_token": DOCS_TOKEN, "app_tokens": DOCS_APP}
+    )
+    assert f"refused for {DOCS_APP}" in check.message
+    assert f"readable for {DOCS_APP}" in check.message  # the SKAN counts are still ingested
+    assert "No upload bucket is configured" in check.message
     parts = await connector().discover(BOTH)
     assert [(p.selector_type, p.selector_value) for p in parts] == [
         ("mmp_app", DOCS_APP),

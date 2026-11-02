@@ -98,6 +98,8 @@ class FakeAdjustAccount:
     """App tokens whose ``skad_*`` metrics the plan does not open: HTTP 403 for a request asking one."""
     denied: set[str] = field(default_factory=set)
     """App tokens the plan does not open to the Report Service: HTTP 403."""
+    report_denied: set[str] = field(default_factory=set)
+    """App tokens whose non-SKAN report the plan does not open: HTTP 403 for a request without ``skad_*``."""
 
 
 def docs_sample() -> FakeAdjustAccount:
@@ -233,6 +235,12 @@ class FakeAdjustApi:
             self.account is not None
             and app in self.account.skad_denied
             and any(m.startswith("skad_") for m in q["metrics"].split(","))
+        ):
+            return Response(403, b'{"error": "You do not have permission to view this data"}', JSON)
+        if (
+            self.account is not None
+            and app in self.account.report_denied
+            and not any(m.startswith("skad_") for m in q["metrics"].split(","))
         ):
             return Response(403, b'{"error": "You do not have permission to view this data"}', JSON)
         first_text, _, last_text = q["date_period"].partition(":")

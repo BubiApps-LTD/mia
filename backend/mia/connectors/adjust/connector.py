@@ -561,7 +561,7 @@ class AdjustConnector:
 
     async def test_connection(self, credential: Mapping[str, str]) -> ConnectionCheck:
         """The plan test of every app and, with a bucket, one listing page of it. Fails when Adjust refuses
-        the Report Service for every app and no bucket is configured."""
+        both the Report Service and its SKAN counts for every app and no bucket is configured."""
         client = self.client()
         found = await self.detect_access(client, credential)
         readable = [a for a, rows in found.items() if rows[0]["access"] == ACCESS_AVAILABLE]
@@ -582,9 +582,10 @@ class AdjustConnector:
             notes.append("Adjust's Filters Data endpoint offers no skad_* postback count for this token.")
         bucket = self.export_bucket(credential)
         if bucket is None:
-            if not readable:
+            if not readable and not skan:
                 raise PermissionMissing(
-                    "Adjust refused the Report Service for every app and no upload bucket is configured",
+                    "Adjust refused the Report Service and its SKAN counts for every app "
+                    "and no upload bucket is configured",
                     permission=PERMISSION,
                 )
             notes.append("No upload bucket is configured, so no raw installs or events are read.")
