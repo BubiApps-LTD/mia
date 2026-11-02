@@ -17,7 +17,9 @@
   (ripgrep gets an exclusion glob for every pattern and its results are filtered again), left out of the
   tree (counted in ``denied``) and refused as a ``repo_log`` path.
 - **Limits:** files over ``MAX_FILE_BYTES`` are not read; a file with a NUL byte in its first 8 KB is
-  binary and refused; ``repo_read`` returns at most ``MAX_READ_LINES`` lines; tree depth, search results
+  binary and refused; ``repo_read`` returns at most ``MAX_READ_LINES`` lines of at most ``LINE_CHARS``
+  characters each (a longer line is cut, reported with its length and read on with ``start_column``,
+  never silently dropped); tree depth, search results
   and log length are capped; every answer is cut to the caller's token budget (the cut is reported).
 - **No network:** files and folders are read from disk; search runs ripgrep (``mia.repos.ripgrep``); the log
   runs ``git log`` through ``GitRunner`` offline (no transport, no lazy fetch of a missing blob).
@@ -47,6 +49,7 @@ from mia.state.repos import RepoSyncRecord, RepoSyncStore
 
 __all__ = [
     "DENY",
+    "LINE_CHARS",
     "MAX_FILE_BYTES",
     "MAX_READ_LINES",
     "DenyList",
@@ -398,7 +401,14 @@ class RepoReader:
         path: object,
         start_line: int | None = None,
         end_line: int | None = None,
+        *,
+        start_column: int | None = None,
     ) -> dict[str, Any]:
+        """Lines ``start_line``..``end_line``; ``start_column`` (1-based character) applies to the first one.
+
+        Every returned line holds at most ``LINE_CHARS`` characters; ``clipped`` lists ``(line, chars)`` for
+        each line that was cut, ``chars`` being its full length, so the caller can read on by column.
+        """
         clone = self.clone(project_id, repo)
         rel = self._scoped(clone, path, self.deny_list())
         if not rel:
@@ -413,6 +423,7 @@ class RepoReader:
             end = start + MAX_READ_LINES - 1
         if end - start + 1 > MAX_READ_LINES:
             raise RepoReadError(f"at most {MAX_READ_LINES} lines per read; narrow the range")
+        column = _bounded(start_column, 1, 1, MAX_FILE_BYTES, "start_column")
         flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
         try:
             fd = os.open(target, flags)
@@ -437,13 +448,22 @@ class RepoReader:
             all_lines.pop()
         total = len(all_lines)
         chosen = all_lines[start - 1 : end]
+        lines: list[str] = []
+        clipped: list[tuple[int, int]] = []
+        for number, line in enumerate(chosen, start):
+            offset = column - 1 if number == start else 0
+            if len(line) - offset > LINE_CHARS:
+                clipped.append((number, len(line)))
+            lines.append(line[offset : offset + LINE_CHARS])
         return {
             "clone": clone,
             "path": rel,
             "size": info.st_size,
             "total_lines": total,
             "start_line": start,
-            "lines": [_cut_line(line) for line in chosen],
+            "start_column": column,
+            "lines": lines,
+            "clipped": clipped,
         }
 
     # --- repo_search ---------------------------------------------------------------------------------------

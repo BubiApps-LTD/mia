@@ -35,6 +35,7 @@ from mia.mcp.read_tools import READ_ONLY, Budget, Project, UntrustedFields
 from mia.mcp.reader import PORTFOLIO, Caller, ReadError
 from mia.mcp.untrusted import escape, field_mark
 from mia.repos.read import (
+    LINE_CHARS,
     MAX_COMMITS,
     MAX_CONTEXT,
     MAX_READ_LINES,
@@ -137,14 +138,30 @@ class RepoSearch(_Cut):
     lines: list[SearchLine]
 
 
+class ClippedLine(BaseModel):
+    line: int = Field(
+        description="Line number of a line longer than 2,000 characters from where it was read."
+    )
+    chars: int = Field(description="The line's full length in characters.")
+    next_start_column: int = Field(
+        description="Pass with start_line and end_line set to this line to read the next part of it."
+    )
+
+
 class RepoRead(_Cut):
     path: str
     size: int
     total_lines: int
     start_line: int
+    start_column: int = Field(description="The character column of start_line the read began at.")
     end_line: int = Field(description="The last line returned (start_line - 1 when none).")
     next_start_line: int | None = Field(description="Pass as start_line for the rest; null at the end.")
-    lines: list[str] = Field(description="The file's lines from start_line on, without line breaks.")
+    lines: list[str] = Field(
+        description="The file's lines from start_line on, without line breaks, at most 2,000 characters each."
+    )
+    clipped_lines: list[ClippedLine] = Field(
+        description="Returned lines cut at 2,000 characters; empty when every line is whole."
+    )
 
 
 class Commit(BaseModel):
@@ -399,17 +416,35 @@ class RepoToolService:
         start_line: int | None,
         end_line: int | None,
         budget: int | None,
+        start_column: int | None = None,
     ) -> dict[str, Any]:
         (project_id,) = self._project(caller, project)
         room = self._room(budget)
-        found = self._call(self._reader.read, project_id, repo, path, start_line, end_line)
+        found = self._call(
+            self._reader.read, project_id, repo, path, start_line, end_line, start_column=start_column
+        )
         lines, start, total = found["lines"], found["start_line"], found["total_lines"]
+        column = found["start_column"]
         cut = Cut()
         keep = _fit(lines, room)
         if keep < len(lines):
             cut.note(f"cut by the token budget after {keep} lines: continue with start_line={start + keep}")
         kept = lines[:keep]
         end = start + len(kept) - 1
+        clipped = []
+        for number, chars in found["clipped"]:
+            if number > end:
+                continue
+            shown = (column - 1 if number == start else 0) + LINE_CHARS
+            clipped.append({"line": number, "chars": chars, "next_start_column": shown + 1})
+        for item in clipped[:3]:
+            cut.note(
+                f"line {item['line']} has {item['chars']} characters and was cut at {LINE_CHARS}: read the "
+                f"rest with start_line={item['line']}, end_line={item['line']}, "
+                f"start_column={item['next_start_column']}"
+            )
+        if len(clipped) > 3:
+            cut.note(f"{len(clipped) - 3} more lines were cut at {LINE_CHARS} characters: see clipped_lines")
         asked_end = end_line if end_line is not None else None
         more = end < total and (asked_end is None or end < asked_end)
         if more and not cut.truncated and asked_end is None:
@@ -423,9 +458,11 @@ class RepoToolService:
             "size": found["size"],
             "total_lines": total,
             "start_line": start,
+            "start_column": column,
             "end_line": end,
             "next_start_line": end + 1 if more else None,
             "lines": kept,
+            "clipped_lines": clipped,
         }
 
     def repo_log(
@@ -573,9 +610,18 @@ def register_repo_tools(server: MCPServer, service: RepoToolService) -> None:
         end_line: Annotated[
             int | None, Field(default=None, ge=1, description="Last line (inclusive).")
         ] = None,
+        start_column: Annotated[
+            int | None,
+            Field(
+                default=None,
+                ge=1,
+                description="Character column of start_line to begin at (default 1), for the rest of a "
+                "line longer than 2,000 characters (see clipped_lines).",
+            ),
+        ] = None,
         budget: Budget = None,
     ) -> Annotated[CallToolResult, RepoRead]:
-        return await call(service.repo_read, project, repo, path, start_line, end_line, budget)
+        return await call(service.repo_read, project, repo, path, start_line, end_line, budget, start_column)
 
     @tool(
         "repo_log",

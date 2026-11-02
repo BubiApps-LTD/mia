@@ -3872,6 +3872,7 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
 | `path` | string | yes | Repo-relative path of the file, e.g. lib/paywall/view.dart. |
 | `start_line` | integer | no | First line (default 1). |
 | `end_line` | integer | no | Last line (inclusive). |
+| `start_column` | integer | no | Character column of start_line to begin at (default 1), for the rest of a line longer than 2,000 characters (see clipped_lines). |
 | `budget` | integer | no | Token budget of the page: 8000 by default, 20000 at most. |
 
 **Result**
@@ -3888,9 +3889,11 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
 | `size` | integer |  |
 | `total_lines` | integer |  |
 | `start_line` | integer |  |
+| `start_column` | integer | The character column of start_line the read began at. |
 | `end_line` | integer | The last line returned (start_line - 1 when none). |
 | `next_start_line` | integer | Pass as start_line for the rest; null at the end. |
-| `lines` | array of string | The file's lines from start_line on, without line breaks. |
+| `lines` | array of string | The file's lines from start_line on, without line breaks, at most 2,000 characters each. |
+| `clipped_lines` | array of ClippedLine | Returned lines cut at 2,000 characters; empty when every line is whole. |
 
 <details>
 <summary>JSON schemas</summary>
@@ -3942,6 +3945,20 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
         "description": "Last line (inclusive).",
         "title": "End Line"
       },
+      "start_column": {
+        "anyOf": [
+          {
+            "minimum": 1,
+            "type": "integer"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Character column of start_line to begin at (default 1), for the rest of a line longer than 2,000 characters (see clipped_lines).",
+        "title": "Start Column"
+      },
       "budget": {
         "anyOf": [
           {
@@ -3966,6 +3983,32 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
   },
   "outputSchema": {
     "$defs": {
+      "ClippedLine": {
+        "properties": {
+          "line": {
+            "description": "Line number of a line longer than 2,000 characters from where it was read.",
+            "title": "Line",
+            "type": "integer"
+          },
+          "chars": {
+            "description": "The line's full length in characters.",
+            "title": "Chars",
+            "type": "integer"
+          },
+          "next_start_column": {
+            "description": "Pass with start_line and end_line set to this line to read the next part of it.",
+            "title": "Next Start Column",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "line",
+          "chars",
+          "next_start_column"
+        ],
+        "title": "ClippedLine",
+        "type": "object"
+      },
       "UntrustedFields": {
         "description": "Which fields of a JSON result hold source or repo text (S-08).",
         "properties": {
@@ -4035,6 +4078,11 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
         "title": "Start Line",
         "type": "integer"
       },
+      "start_column": {
+        "description": "The character column of start_line the read began at.",
+        "title": "Start Column",
+        "type": "integer"
+      },
       "end_line": {
         "description": "The last line returned (start_line - 1 when none).",
         "title": "End Line",
@@ -4053,11 +4101,19 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
         "title": "Next Start Line"
       },
       "lines": {
-        "description": "The file's lines from start_line on, without line breaks.",
+        "description": "The file's lines from start_line on, without line breaks, at most 2,000 characters each.",
         "items": {
           "type": "string"
         },
         "title": "Lines",
+        "type": "array"
+      },
+      "clipped_lines": {
+        "description": "Returned lines cut at 2,000 characters; empty when every line is whole.",
+        "items": {
+          "$ref": "#/$defs/ClippedLine"
+        },
+        "title": "Clipped Lines",
         "type": "array"
       }
     },
@@ -4071,9 +4127,11 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
       "size",
       "total_lines",
       "start_line",
+      "start_column",
       "end_line",
       "next_start_line",
-      "lines"
+      "lines",
+      "clipped_lines"
     ],
     "title": "RepoRead",
     "type": "object"
