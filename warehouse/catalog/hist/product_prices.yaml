@@ -1,0 +1,41 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+table: hist.product_prices
+description: >-
+  Store price history of in-app purchases and subscriptions: App Store Connect price schedules and Google
+  Play base plan, offer and one-time product regional prices, one version per run of equal snapshots. The
+  pulls and their permissions are follow-up tasks (App Store Connect App Manager role, Play monetization
+  read); until then the table is empty.
+grain: one row per store product price entry and version as MIA observed it
+keys: [source, account_id, store_app_ref, product_id, base_plan_id, offer_id, country, source_start_date, valid_from]
+sources: [app_store_connect/price_schedules, google_play/base_plan_prices]
+join_recipes:
+  - "hist.product_prices.source = link.store_app.source AND hist.product_prices.store_app_ref = link.store_app.store_app_ref"
+  - "hist.product_prices.product_id = core.products.store_product_id AND hist.product_prices.valid_from <= <instant> AND hist.product_prices.valid_to > <instant>"
+pitfalls:
+  - "Empty until MIA pulls the source: the stream is declared but no connector pulls it yet (owner decision KR4)."
+  - "A version is known from the first snapshot that showed it, so valid_from can be up to a snapshot interval after the real change."
+  - "App Store Connect schedules carry their own start and end dates (source_start_date, source_end_date), which may lie in the future; valid_from/valid_to say when MIA saw the schedule entry, not when the price applies."
+  - "Prices are the store's amounts in the country's currency; MIA converts nothing."
+restatement_window: one snapshot per pull; a new version closes the previous one (valid_to)
+columns:
+  - {name: source, description: "The store connector: app_store_connect or google_play."}
+  - {name: account_id, description: "The store account (App Store Connect team or Play developer account)."}
+  - {name: store_app_ref, description: "The store's app key: App Store Apple ID or Play package name."}
+  - {name: product_id, description: "The store product id (App Store product id, Play product id)."}
+  - {name: product_kind, description: "subscription, in_app_purchase or one_time as the store reports the product type."}
+  - {name: base_plan_id, description: "The Play subscription base plan; NULL for App Store and one-time products."}
+  - {name: offer_id, description: "The Play offer the price belongs to; NULL for a base plan price."}
+  - {name: country, description: "The territory (App Store, ISO 3166 alpha-3) or region code (Play, alpha-2) as the store reports it."}
+  - {name: price_point_id, description: "App Store Connect price point id; NULL for Play."}
+  - {name: price, unit: currency, additivity: not_additive, description: "The customer price in currency, as the store reports it."}
+  - {name: proceeds, unit: currency, additivity: not_additive, vendor_computed: true, description: "App Store Connect's proceeds of the price point in currency; NULL for Play."}
+  - {name: currency, description: "ISO 4217 code of price and proceeds."}
+  - {name: source_start_date, description: "The day the store schedules the price to start; NULL when the store gives none."}
+  - {name: source_end_date, description: "The day the store schedules the price to end; NULL when open-ended or not given."}
+  - {name: manual, description: "App Store Connect: whether the price was set manually (not equalized automatically)."}
+  - {name: state, description: "Play: the base plan or offer state (e.g. ACTIVE, INACTIVE)."}
+  - {name: valid_from, description: "When MIA first saw this version (UTC, the pulled_at of the first snapshot that showed it)."}
+  - {name: valid_to, description: "When MIA first saw a different version or none (UTC); infinity while current."}
+  - {name: project_id, description: "The app's project from the store_app binding (link.store_app); NULL when unassigned."}
+  - {name: pulled_at, description: "The pulled_at of the snapshot that first showed this version (equals valid_from)."}
+  - {name: pull_id, description: "The snapshot pull that first showed this version."}

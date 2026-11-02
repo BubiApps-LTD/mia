@@ -1,0 +1,137 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- grain: one row per store product price entry and version as MIA observed it
+-- keys: source, account_id, store_app_ref, product_id, base_plan_id, offer_id, country, source_start_date, valid_from
+-- Store price history (P7.05, SCD2): App Store Connect price schedules of in-app purchases and subscriptions
+-- (app_store_connect/price_schedules) and Google Play base plan, offer and one-time product regional prices
+-- (google_play/base_plan_prices). Both streams are declared but not pulled yet (owner decision KR4; the pulls
+-- and their permissions are TODO P7.11 and P7.12), so the table is empty until then.
+-- Every published pull is a full snapshot of the account. A price entry (store app, product, base plan,
+-- offer, country, the store's own start date) has a version per run of snapshots with the same content:
+-- valid_from is the pulled_at of the first snapshot that showed it, valid_to the pulled_at of the first
+-- snapshot that showed something else or no entry, 'infinity' while current. The store's own schedule
+-- dates stay in source_start_date/source_end_date. An unchanged snapshot reads its rows from data_pull_id
+-- (V-08). project_id comes from the store_app binding (link.store_app, U-09). Prices are the store's own
+-- amounts in their currency (V-04); nothing is converted or computed (U-01).
+WITH pulls AS (
+    SELECT source, stream, account_id, pull_id, data_pull_id, pulled_at
+    FROM raw.published_pulls
+    WHERE
+        (source = 'app_store_connect' AND stream = 'price_schedules')
+        OR (source = 'google_play' AND stream = 'base_plan_prices')
+),
+entries AS (
+    SELECT
+        source, 'price_schedules' AS stream, account_id, pull_id, app_id AS store_app_ref, product_id,
+        product_kind, CAST(NULL AS VARCHAR) AS base_plan_id, CAST(NULL AS VARCHAR) AS offer_id,
+        territory AS country, price_point_id, CAST(customer_price AS DECIMAL(38, 9)) AS price,
+        CAST(proceeds AS DECIMAL(38, 9)) AS proceeds, currency, start_date AS source_start_date,
+        end_date AS source_end_date, manual, CAST(NULL AS VARCHAR) AS state
+    FROM raw.app_store_connect__price_schedules
+    UNION ALL BY NAME
+    SELECT
+        source, 'base_plan_prices' AS stream, account_id, pull_id, package_name AS store_app_ref, product_id,
+        CASE WHEN base_plan_id IS NULL THEN 'one_time' ELSE 'subscription' END AS product_kind, base_plan_id,
+        offer_id, region_code AS country, CAST(NULL AS VARCHAR) AS price_point_id,
+        CAST(price AS DECIMAL(38, 9)) AS price, CAST(NULL AS DECIMAL(38, 9)) AS proceeds, currency,
+        CAST(NULL AS DATE) AS source_start_date, CAST(NULL AS DATE) AS source_end_date,
+        CAST(NULL AS BOOLEAN) AS manual, state
+    FROM raw.google_play__base_plan_prices
+),
+keyed AS (
+    SELECT
+        *,
+        md5(to_json(struct_pack(
+            store_app_ref, product_id, base_plan_id, offer_id, country, source_start_date
+        ))::VARCHAR) AS unit_key,
+        md5(to_json(struct_pack(
+            product_kind, price_point_id, price, proceeds, currency, source_end_date, manual, state
+        ))::VARCHAR) AS content
+    FROM entries
+),
+units AS (
+    SELECT DISTINCT source, stream, account_id, unit_key FROM keyed
+),
+observed AS (
+    -- every snapshot of the account, with the entry's content in it ('' when the snapshot lacks it)
+    SELECT
+        p.source, p.stream, p.account_id, u.unit_key, p.pull_id, p.data_pull_id, p.pulled_at,
+        coalesce((
+            SELECT min(k.content)
+            FROM keyed AS k
+            WHERE k.source = p.source AND k.stream = p.stream AND k.account_id = p.account_id
+                AND k.pull_id = p.data_pull_id AND k.unit_key = u.unit_key
+        ), '') AS content
+    FROM pulls AS p
+    JOIN units AS u ON u.source = p.source AND u.stream = p.stream AND u.account_id = p.account_id
+),
+islands AS (
+    SELECT
+        *,
+        sum(is_start) OVER (
+            PARTITION BY source, stream, account_id, unit_key ORDER BY pulled_at, pull_id
+            ROWS UNBOUNDED PRECEDING
+        ) AS island
+    FROM (
+        SELECT
+            *,
+            CASE WHEN content IS DISTINCT FROM lag(content) OVER (
+                PARTITION BY source, stream, account_id, unit_key ORDER BY pulled_at, pull_id
+            ) THEN 1 ELSE 0 END AS is_start
+        FROM observed
+    )
+),
+versions AS (
+    SELECT
+        source, stream, account_id, unit_key, island, content,
+        arg_min(data_pull_id, pulled_at) AS data_pull_id,
+        arg_min(pull_id, pulled_at) AS first_pull_id,
+        min(pulled_at) AS valid_from
+    FROM islands
+    GROUP BY source, stream, account_id, unit_key, island, content
+),
+bounded AS (
+    SELECT
+        *,
+        coalesce(
+            lead(valid_from) OVER (PARTITION BY source, stream, account_id, unit_key ORDER BY island),
+            CAST('infinity' AS TIMESTAMPTZ)
+        ) AS valid_to
+    FROM versions
+),
+version_rows AS (
+    SELECT
+        b.valid_from, b.valid_to, b.first_pull_id, k.*,
+        row_number() OVER (
+            PARTITION BY b.source, b.stream, b.account_id, b.unit_key, b.island ORDER BY k.content
+        ) AS duplicate
+    FROM bounded AS b
+    JOIN keyed AS k
+        ON k.source = b.source AND k.stream = b.stream AND k.account_id = b.account_id
+        AND k.pull_id = b.data_pull_id AND k.unit_key = b.unit_key AND k.content = b.content
+    WHERE b.content <> ''
+)
+SELECT
+    c.source AS source,
+    c.account_id AS account_id,
+    c.store_app_ref AS store_app_ref,
+    c.product_id AS product_id,
+    c.product_kind AS product_kind,
+    c.base_plan_id AS base_plan_id,
+    c.offer_id AS offer_id,
+    c.country AS country,
+    c.price_point_id AS price_point_id,
+    c.price AS price,
+    c.proceeds AS proceeds,
+    c.currency AS currency,
+    c.source_start_date AS source_start_date,
+    c.source_end_date AS source_end_date,
+    c.manual AS manual,
+    c.state AS state,
+    c.valid_from AS valid_from,
+    c.valid_to AS valid_to,
+    p.project_id AS project_id,
+    c.valid_from AS pulled_at,
+    c.first_pull_id AS pull_id
+FROM version_rows AS c
+LEFT JOIN link.store_app AS p ON p.source = c.source AND p.store_app_ref = c.store_app_ref
+WHERE c.duplicate = 1

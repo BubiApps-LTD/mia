@@ -11,7 +11,196 @@ Change history: settings, budgets, statuses and schemas over time (valid_from/va
 
 | Table | Grain |
 |---|---|
+| [hist.ad_conversions_daily_versions](#histad_conversions_daily_versions) | one row per ad platform campaign, source day, measurement product and action type in every complete pull of its account day |
+| [hist.ad_entity_changes](#histad_entity_changes) | one row per changed field of an ad entity, from the platform's change history or between two snapshots |
+| [hist.ad_perf_campaign_country_daily_versions](#histad_perf_campaign_country_daily_versions) | one row per ad platform campaign, source day and country in every complete pull of its account day |
+| [hist.app_builds](#histapp_builds) | one row per store app build or release and version as MIA observed it |
 | [hist.conversion_value_schemas](#histconversion_value_schemas) | one row per app data stream, schema version, postback window and conversion value entry |
+| [hist.offerings](#histofferings) | one row per RevenueCat offering, package and product and version as MIA observed it |
+| [hist.paywall_config](#histpaywall_config) | one row per paywall provider placement, paywall and variant and version as MIA observed it |
+| [hist.product_prices](#histproduct_prices) | one row per store product price entry and version as MIA observed it |
+
+## hist.ad_conversions_daily_versions
+
+Every pull version of core.ad_conversions_daily: the conversion claims of every complete pull of an ad account day, the replacement rule not applied, with the interval in which each version was the one core showed.
+
+- **Grain:** one row per ad platform campaign, source day, measurement product and action type in every complete pull of its account day
+- **Keys:** `platform`, `campaign_id`, `source_date`, `measurement_product`, `action_type`, `pull_id`
+- **Sources:** `google_ads/conversions_daily`, `meta_ads/conversions_daily`
+- **Restatement window:** 28 days
+- **Catalog file:** `warehouse/catalog/hist/ad_conversions_daily_versions.yaml`
+
+**Join recipes**
+
+- `hist.ad_conversions_daily_versions.platform = core.ad_conversions_daily.platform AND hist.ad_conversions_daily_versions.campaign_id = core.ad_conversions_daily.campaign_id AND hist.ad_conversions_daily_versions.source_date = core.ad_conversions_daily.source_date AND hist.ad_conversions_daily_versions.measurement_product = core.ad_conversions_daily.measurement_product AND hist.ad_conversions_daily_versions.action_type = core.ad_conversions_daily.action_type`
+- `The state at instant T: hist.ad_conversions_daily_versions.valid_from <= T AND hist.ad_conversions_daily_versions.valid_to > T`
+
+**Pitfalls**
+
+- Every pull of a day is here; never add versions of one key to each other, pick one instant or one pull_id.
+- Measurement products overlap and are never added to each other.
+- A version with NULL valid_from never was in core (a stale out-of-order download).
+- The rows with valid_to = infinity are exactly core.ad_conversions_daily.
+
+| Column | Type | Description | Notes |
+|---|---|---|---|
+| `platform` |  | Connector id of the ad network, e.g. google_ads. |  |
+| `account_id` |  | Ad account id as the network reports it. |  |
+| `campaign_id` |  | Campaign id as the network reports it. |  |
+| `source_date` |  | The day the network reports, in source_tz. |  |
+| `source_tz` |  | IANA time zone of the ad account that defines source_date. |  |
+| `measurement_product` |  | The network's measurement product, e.g. observed, modeled, skan or aem; for meta_ads the attribution window (7d_click, ...) or default. |  |
+| `action_type` |  | The conversion action, e.g. install; for google_ads the conversion action id (core.conversion_actions); for meta_ads Meta's action type, e.g. mobile_app_install. |  |
+| `action_name` |  | The conversion action's name as the network reports it (google_ads); NULL otherwise. |  |
+| `action_category` |  | The conversion action's category, e.g. DOWNLOAD or PURCHASE (google_ads); NULL otherwise. |  |
+| `value_count` | DECIMAL(38,9) | Conversions the network attributes to the campaign under this product; fractional under data-driven attribution; NULL where the network reports only a value (meta_ads). | vendor_computed (the source computed it; MIA keeps it raw); additivity overlaps_with:measurement_product |
+| `value_amount` | DECIMAL(38,9) | Conversion value the network attributes under this product, in currency (google_ads conversions_value / all_conversions_value, meta_ads action_values); NULL where the network reports none. | vendor_computed (the source computed it; MIA keeps it raw); additivity overlaps_with:measurement_product |
+| `currency` |  | ISO 4217 currency of value_amount: the ad account currency; NULL without value_amount. |  |
+| `project_id` |  | The campaign's project from link.campaign_app; NULL when unassigned. |  |
+| `source_revision` |  | The source revision of this pull (the newest row revision of the day when the pull has none). |  |
+| `pulled_at` |  | When MIA pulled this version (UTC). |  |
+| `pull_id` |  | The pull this version came from (an unchanged re-pull is its own version with the rows of the pull it repeats). |  |
+| `valid_from` |  | When this version became the one core shows (UTC): the pulled_at at which its pull won the account day; NULL for a version that never won (a stale out-of-order download). |  |
+| `valid_to` |  | When the next winning pull replaced it (UTC); infinity while it is in core; NULL for a version that never won. |  |
+| `retracted_at` |  | For a row whose key is no longer in core: since when it has been absent (UTC), never before its own pull; NULL while the key is in core. |  |
+
+## hist.ad_entity_changes
+
+Field change history of ad campaigns, ad sets / ad groups, ads and keywords: the platforms' own change history (core.ad_change_events) and the differences between MIA's daily entity snapshots, side by side. Answers "when did the budget or bid change, and who changed it". The entity_history MCP tool reads it.
+
+- **Grain:** one row per changed field of an ad entity, from the platform's change history or between two snapshots
+- **Keys:** `platform`, `account_id`, `evidence`, `change_ref`, `entity_type`, `entity_id`, `field`
+- **Sources:** `google_ads/change_events`, `google_ads/campaigns`, `google_ads/ad_groups`, `meta_ads/activities`, `meta_ads/campaigns`, `meta_ads/adsets`, `meta_ads/ads`, `apple_ads/audit_history`, `apple_ads/campaigns`, `apple_ads/adgroups`, `apple_ads/keywords`, `tiktok_ads/campaigns`, `tiktok_ads/adgroups`
+- **Restatement window:** change events follow core.ad_change_events; snapshot diffs are fixed once observed
+- **Catalog file:** `warehouse/catalog/hist/ad_entity_changes.yaml`
+
+**Join recipes**
+
+- `hist.ad_entity_changes.platform = core.ad_campaigns.platform AND hist.ad_entity_changes.campaign_id = core.ad_campaigns.campaign_id`
+- `hist.ad_entity_changes.platform = core.ad_sets.platform AND hist.ad_entity_changes.ad_group_id = core.ad_sets.adset_id`
+- `hist.ad_entity_changes.evidence = 'change_event' AND hist.ad_entity_changes.change_ref = core.ad_change_events.change_event_id AND hist.ad_entity_changes.field IS NOT DISTINCT FROM core.ad_change_events.field AND hist.ad_entity_changes.platform = core.ad_change_events.platform`
+
+**Pitfalls**
+
+- A snapshot_diff row is an interval, not a time: the change happened after changed_after and at or before observed_at (a day apart for daily snapshots). effective_at and the actor are unknown; never present observed_at as the change time.
+- The same change can appear twice, once as change_event (exact time, actor) and once as snapshot_diff (interval), with different field names: Google and Apple name fields their own way and Meta names only an event_type. They are not merged.
+- snapshot_diff values are MIA's snapshot columns as text: Meta and TikTok budgets and bids as amounts (e.g. 75.000000000), Google daily_budget as an amount, JSON columns (config_json, targeting_json) compared as whole documents.
+- Only the typed snapshot columns are compared one by one; a setting without its own column (e.g. TikTok ROAS and deep CPA bids, the Apple Ads CPA goal) shows as a config_json change with the whole old and new document.
+- A field that a newer connector version started to read shows one change from NULL at the first snapshot that carries it.
+- Google keeps change_event for 30 days and Apple Ads its audit history for 6 months; older platform changes are only visible as snapshot diffs from the day MIA started pulling.
+- Changes MIA itself applied through the approved flow are change_event rows with actor_type api; the panel's action log tells them apart (evidence mia_action is not in the warehouse yet).
+- Old and new values and names are the platforms' free text (untrusted, S-08).
+
+| Column | Type | Description | Notes |
+|---|---|---|---|
+| `platform` |  | Connector id of the ad network: google_ads, meta_ads, apple_ads or tiktok_ads. |  |
+| `account_id` |  | The ad account the entity belongs to. |  |
+| `entity_type` |  | campaign, ad_group (Google), adset or ad (Meta), adgroup or keyword (Apple Ads, TikTok ad groups); for change events the platform's changed resource type in lower case (e.g. campaign_budget). |  |
+| `entity_id` |  | The entity's id as the platform reports it; for a Google change event the id after the last '/' of its resource name. |  |
+| `entity_ref` |  | The platform's own reference of the changed resource (Google resource name, Meta or Apple object id); NULL for snapshot diffs. |  |
+| `campaign_id` |  | The campaign the entity belongs to; NULL for an account-level change. |  |
+| `ad_group_id` |  | The ad group or ad set the entity belongs to (its own id for an ad group or ad set), if any. |  |
+| `field` |  | The changed field: the platform's field path or Meta event_type for change events, MIA's snapshot column for snapshot diffs (e.g. daily_budget, status, bid_amount). |  |
+| `old_value` |  | The value before the change as text; NULL when it had none. |  |
+| `new_value` |  | The value after the change as text; NULL when it has none. |  |
+| `operation` |  | CREATE, UPDATE or REMOVE for change events; UPDATE for snapshot diffs. |  |
+| `effective_at` |  | The platform's own change time (UTC); NULL for snapshot diffs. |  |
+| `changed_after` |  | Snapshot diffs: the last observation that still showed old_value (UTC), the start of the interval; NULL for change events. |  |
+| `observed_at` |  | When MIA saw the change (UTC): the first snapshot showing new_value, or the pull that holds the change event. |  |
+| `actor_type` |  | ui, api or automation as the platform reports the client; NULL for snapshot diffs. |  |
+| `actor` |  | The e-mail or name of the person who made the change as the platform reports it; NULL for automated changes and snapshot diffs. | personal data: direct; MCP exposure: hash |
+| `client_type` |  | The platform's client of the change (e.g. GOOGLE_ADS_WEB_CLIENT, Ads Manager); NULL for snapshot diffs. |  |
+| `evidence` |  | change_event (the platform's change history) or snapshot_diff (two MIA snapshots differ). |  |
+| `change_ref` |  | The change event id (change_event) or the pull that first showed the new value (snapshot_diff). |  |
+| `project_id` |  | The campaign's project from link.campaign_app; NULL when unassigned or account-level. |  |
+| `pulled_at` |  | When MIA pulled the row that shows the change (UTC). |  |
+| `pull_id` |  | The pull that shows the change. |  |
+
+## hist.ad_perf_campaign_country_daily_versions
+
+Every pull version of core.ad_perf_campaign_country_daily: the rows of every complete pull of an ad account day, the replacement rule not applied, with the interval in which each version was the one core showed. Answers "what was that day's spend according to the pull of a given time".
+
+- **Grain:** one row per ad platform campaign, source day and country in every complete pull of its account day
+- **Keys:** `platform`, `campaign_id`, `source_date`, `country`, `pull_id`
+- **Sources:** `apple_ads/campaign_country_daily`, `google_ads/campaign_country_daily`, `meta_ads/campaign_country_daily`, `tiktok_ads/campaign_country_daily`
+- **Restatement window:** 28 days
+- **Catalog file:** `warehouse/catalog/hist/ad_perf_campaign_country_daily_versions.yaml`
+
+**Join recipes**
+
+- `hist.ad_perf_campaign_country_daily_versions.platform = core.ad_perf_campaign_country_daily.platform AND hist.ad_perf_campaign_country_daily_versions.campaign_id = core.ad_perf_campaign_country_daily.campaign_id AND hist.ad_perf_campaign_country_daily_versions.source_date = core.ad_perf_campaign_country_daily.source_date AND hist.ad_perf_campaign_country_daily_versions.country IS NOT DISTINCT FROM core.ad_perf_campaign_country_daily.country`
+- `The state at instant T: hist.ad_perf_campaign_country_daily_versions.valid_from <= T AND hist.ad_perf_campaign_country_daily_versions.valid_to > T`
+
+**Pitfalls**
+
+- Every pull of a day is here, so the same campaign day appears once per pull; never add versions of one key to each other, pick one instant (valid_from &lt;= T AND valid_to &gt; T) or one pull_id.
+- A version with NULL valid_from never was in core (a stale out-of-order download of an older source revision).
+- The rows with valid_to = infinity are exactly core.ad_perf_campaign_country_daily.
+- A row whose key disappeared in a restatement keeps its versions here with retracted_at.
+
+| Column | Type | Description | Notes |
+|---|---|---|---|
+| `platform` |  | Connector id of the ad network, e.g. meta_ads. |  |
+| `account_id` |  | Ad account id as the network reports it. |  |
+| `campaign_id` |  | Campaign id as the network reports it. |  |
+| `source_date` |  | The day the network reports, in source_tz. |  |
+| `source_tz` |  | IANA time zone of the ad account that defines source_date. |  |
+| `country` |  | ISO 3166 alpha-2 country code as the network reports it. |  |
+| `spend` |  | Spend in the account currency (currency column), as reported. | unit currency; additivity sum_safe |
+| `currency` |  | ISO 4217 code of spend. |  |
+| `impressions` |  | Impressions as reported. | additivity sum_safe |
+| `clicks` |  | Clicks or taps as reported. | additivity sum_safe |
+| `installs_reported` |  | Installs the network attributes to itself; NULL when suppressed below the network's privacy threshold. | vendor_computed (the source computed it; MIA keeps it raw); additivity overlaps_with:core.store_installs_daily |
+| `project_id` |  | The campaign's project from link.campaign_app; NULL when unassigned. |  |
+| `source_revision` |  | The source revision of this pull (the newest row revision of the day when the pull has none). |  |
+| `pulled_at` |  | When MIA pulled this version (UTC). |  |
+| `pull_id` |  | The pull this version came from (an unchanged re-pull is its own version with the rows of the pull it repeats). |  |
+| `valid_from` |  | When this version became the one core shows (UTC): the pulled_at at which its pull won the account day; NULL for a version that never won (a stale out-of-order download). |  |
+| `valid_to` |  | When the next winning pull replaced it (UTC); infinity while it is in core; NULL for a version that never won. |  |
+| `retracted_at` |  | For a row whose key is no longer in core: since when it has been absent (UTC), never before its own pull; NULL while the key is in core. |  |
+
+## hist.app_builds
+
+App build and release history: App Store Connect builds with their version and release state and Google Play track releases with their version codes, with the repo commit when known, one version per run of equal snapshots. The pulls are follow-up tasks; until then the table is empty.
+
+- **Grain:** one row per store app build or release and version as MIA observed it
+- **Keys:** `source`, `account_id`, `store_app_ref`, `track`, `build`, `valid_from`
+- **Sources:** `app_store_connect/builds`, `google_play/releases`
+- **Restatement window:** one snapshot per pull; a new version closes the previous one (valid_to)
+- **Catalog file:** `warehouse/catalog/hist/app_builds.yaml`
+
+**Join recipes**
+
+- `hist.app_builds.source = link.store_app.source AND hist.app_builds.store_app_ref = link.store_app.store_app_ref`
+- `hist.app_builds.project_id = core.project_repos.project_id AND core.project_repos.role = 'app'`
+
+**Pitfalls**
+
+- Empty until MIA pulls the source: the stream is declared but no connector pulls it yet (owner decision KR4).
+- A version is known from the first snapshot that showed it, so valid_from can be up to a snapshot interval after the real change.
+- repo_commit is NULL unless a repo tag or the build's own metadata names the commit; MIA never guesses it from dates (V-07).
+- A Play version code is listed once per track it was released to.
+
+| Column | Type | Description | Notes |
+|---|---|---|---|
+| `source` |  | The store connector: app_store_connect or google_play. |  |
+| `account_id` |  | The store account. |  |
+| `store_app_ref` |  | The store's app key: App Store Apple ID or Play package name. |  |
+| `platform` |  | The build platform as the store reports it (e.g. IOS, MAC_OS; android for Play). |  |
+| `track` |  | The Play track (production, beta, alpha, internal); NULL for App Store builds. |  |
+| `version` |  | The marketing version (App Store version string, Play version name). |  |
+| `build` |  | The build number (App Store) or version code (Play). |  |
+| `uploaded_at` |  | When the build was uploaded (UTC); NULL for Play. |  |
+| `processing_state` |  | App Store Connect's processing state of the build; NULL for Play. |  |
+| `release_state` |  | The App Store version state or the Play release status as the store reports it. |  |
+| `released_at` |  | When the store released the version (UTC), if it reports it. |  |
+| `user_fraction` |  | Play staged rollout fraction as Play reports it; NULL for a full or App Store release. | additivity not_additive |
+| `repo_commit` |  | The repo commit the build was made from, when a tag or the build names it. |  |
+| `valid_from` |  | When MIA first saw this version (UTC, the pulled_at of the first snapshot that showed it). |  |
+| `valid_to` |  | When MIA first saw a different version or none (UTC); infinity while current. |  |
+| `project_id` |  | The app's project from the store_app binding (link.store_app); NULL when unassigned. |  |
+| `pulled_at` |  | The pulled_at of the snapshot that first showed this version (equals valid_from). |  |
+| `pull_id` |  | The snapshot pull that first showed this version. |  |
 
 ## hist.conversion_value_schemas
 
@@ -55,5 +244,131 @@ SKAdNetwork conversion value schemas with their validity range: what a fine or c
 | `lock_enabled` |  | Whether reaching this value locks the window's postback early. | source field lockEnabled |
 | `event_mappings` |  | The GA4 events and thresholds that set this value, as GA4's JSON list. | source field eventMappings |
 | `project_id` |  | The property's project from the ga4_property binding; NULL when unassigned. |  |
+| `pulled_at` |  | The pulled_at of the snapshot that first showed this version (equals valid_from). |  |
+| `pull_id` |  | The snapshot pull that first showed this version. |  |
+
+## hist.offerings
+
+RevenueCat offering history: offerings with their packages, products, metadata and targeting, one version per run of equal snapshots. The pull and its permission (project configuration read) are a follow-up task; until then the table is empty.
+
+- **Grain:** one row per RevenueCat offering, package and product and version as MIA observed it
+- **Keys:** `provider`, `account_id`, `offering_id`, `package_id`, `product_id`, `valid_from`
+- **Sources:** `revenuecat/offerings`
+- **Restatement window:** one snapshot per pull; a new version closes the previous one (valid_to)
+- **Catalog file:** `warehouse/catalog/hist/offerings.yaml`
+
+**Join recipes**
+
+- `hist.offerings.account_id = core.products.account_id AND hist.offerings.product_id = core.products.product_id`
+- `hist.offerings.offering_lookup_key = core.subscriptions.presented_offering_id AND hist.offerings.valid_from <= <instant> AND hist.offerings.valid_to > <instant>`
+
+**Pitfalls**
+
+- Empty until MIA pulls the source: the stream is declared but no connector pulls it yet (owner decision KR4).
+- A version is known from the first snapshot that showed it, so valid_from can be up to a snapshot interval after the real change.
+- metadata_json and targeting_json are RevenueCat's JSON as returned; names and metadata are user text (untrusted).
+
+| Column | Type | Description | Notes |
+|---|---|---|---|
+| `provider` |  | revenuecat. |  |
+| `account_id` |  | The RevenueCat project id. |  |
+| `offering_id` |  | RevenueCat's offering id. |  |
+| `offering_lookup_key` |  | The offering identifier the app asks for (presented_offering_id elsewhere). |  |
+| `offering_display_name` |  | The offering's display name (user text). |  |
+| `is_current` |  | Whether the offering was the project's current (default) offering. |  |
+| `package_id` |  | RevenueCat's package id. |  |
+| `package_lookup_key` |  | The package identifier, e.g. $rc_annual. |  |
+| `package_position` |  | The package's position in the offering as RevenueCat returns it. |  |
+| `product_id` |  | The RevenueCat product attached to the package. |  |
+| `metadata_json` |  | The offering's metadata JSON as RevenueCat returns it. |  |
+| `targeting_json` |  | The targeting rules that show the offering, as RevenueCat returns them; NULL when untargeted. |  |
+| `valid_from` |  | When MIA first saw this version (UTC, the pulled_at of the first snapshot that showed it). |  |
+| `valid_to` |  | When MIA first saw a different version or none (UTC); infinity while current. |  |
+| `project_id` |  | The project from the rc_project binding; NULL when unassigned. |  |
+| `pulled_at` |  | The pulled_at of the snapshot that first showed this version (equals valid_from). |  |
+| `pull_id` |  | The snapshot pull that first showed this version. |  |
+
+## hist.paywall_config
+
+Paywall configuration history of Superwall and Adapty: placements with the paywall, experiment variant and products they show, one version per run of equal snapshots. The pulls are a follow-up task (Superwall may have no public paywall configuration API); until then the table is empty.
+
+- **Grain:** one row per paywall provider placement, paywall and variant and version as MIA observed it
+- **Keys:** `provider`, `account_id`, `app_id`, `placement_id`, `paywall_id`, `variant_id`, `valid_from`
+- **Sources:** `superwall/paywall_configs`, `adapty/paywall_configs`
+- **Restatement window:** one snapshot per pull; a new version closes the previous one (valid_to)
+- **Catalog file:** `warehouse/catalog/hist/paywall_config.yaml`
+
+**Join recipes**
+
+- `hist.paywall_config.provider = core.paywall_events.provider AND hist.paywall_config.account_id = core.paywall_events.account_id AND hist.paywall_config.placement_id = core.paywall_events.placement_id AND hist.paywall_config.valid_from <= core.paywall_events.occurred_at AND hist.paywall_config.valid_to > core.paywall_events.occurred_at`
+
+**Pitfalls**
+
+- Empty until MIA pulls the source: the stream is declared but no connector pulls it yet (owner decision KR4).
+- A version is known from the first snapshot that showed it, so valid_from can be up to a snapshot interval after the real change.
+- config_json is the provider's configuration JSON as returned; names are user text (untrusted).
+
+| Column | Type | Description | Notes |
+|---|---|---|---|
+| `provider` |  | superwall or adapty. |  |
+| `account_id` |  | The provider account (Superwall organization or Adapty app key) MIA pulled. |  |
+| `app_id` |  | The provider's application id. |  |
+| `placement_id` |  | The placement (Superwall placement or event, Adapty placement id). |  |
+| `paywall_id` |  | The paywall the placement shows. |  |
+| `paywall_name` |  | The paywall's name (user text). |  |
+| `paywall_revision` |  | The provider's paywall revision, if it reports one. |  |
+| `experiment_id` |  | The A/B test or campaign the placement runs, if any. |  |
+| `variant_id` |  | The experiment variant that shows this paywall, if any. |  |
+| `product_ids_json` |  | The store product ids the paywall offers, as the provider's JSON list. |  |
+| `config_json` |  | The rest of the provider's paywall and placement configuration as JSON. |  |
+| `valid_from` |  | When MIA first saw this version (UTC, the pulled_at of the first snapshot that showed it). |  |
+| `valid_to` |  | When MIA first saw a different version or none (UTC); infinity while current. |  |
+| `project_id` |  | The project from the superwall_app or adapty_app binding; NULL when unassigned. |  |
+| `pulled_at` |  | The pulled_at of the snapshot that first showed this version (equals valid_from). |  |
+| `pull_id` |  | The snapshot pull that first showed this version. |  |
+
+## hist.product_prices
+
+Store price history of in-app purchases and subscriptions: App Store Connect price schedules and Google Play base plan, offer and one-time product regional prices, one version per run of equal snapshots. The pulls and their permissions are follow-up tasks (App Store Connect App Manager role, Play monetization read); until then the table is empty.
+
+- **Grain:** one row per store product price entry and version as MIA observed it
+- **Keys:** `source`, `account_id`, `store_app_ref`, `product_id`, `base_plan_id`, `offer_id`, `country`, `source_start_date`, `valid_from`
+- **Sources:** `app_store_connect/price_schedules`, `google_play/base_plan_prices`
+- **Restatement window:** one snapshot per pull; a new version closes the previous one (valid_to)
+- **Catalog file:** `warehouse/catalog/hist/product_prices.yaml`
+
+**Join recipes**
+
+- `hist.product_prices.source = link.store_app.source AND hist.product_prices.store_app_ref = link.store_app.store_app_ref`
+- `hist.product_prices.product_id = core.products.store_product_id AND hist.product_prices.valid_from <= <instant> AND hist.product_prices.valid_to > <instant>`
+
+**Pitfalls**
+
+- Empty until MIA pulls the source: the stream is declared but no connector pulls it yet (owner decision KR4).
+- A version is known from the first snapshot that showed it, so valid_from can be up to a snapshot interval after the real change.
+- App Store Connect schedules carry their own start and end dates (source_start_date, source_end_date), which may lie in the future; valid_from/valid_to say when MIA saw the schedule entry, not when the price applies.
+- Prices are the store's amounts in the country's currency; MIA converts nothing.
+
+| Column | Type | Description | Notes |
+|---|---|---|---|
+| `source` |  | The store connector: app_store_connect or google_play. |  |
+| `account_id` |  | The store account (App Store Connect team or Play developer account). |  |
+| `store_app_ref` |  | The store's app key: App Store Apple ID or Play package name. |  |
+| `product_id` |  | The store product id (App Store product id, Play product id). |  |
+| `product_kind` |  | subscription, in_app_purchase or one_time as the store reports the product type. |  |
+| `base_plan_id` |  | The Play subscription base plan; NULL for App Store and one-time products. |  |
+| `offer_id` |  | The Play offer the price belongs to; NULL for a base plan price. |  |
+| `country` |  | The territory (App Store, ISO 3166 alpha-3) or region code (Play, alpha-2) as the store reports it. |  |
+| `price_point_id` |  | App Store Connect price point id; NULL for Play. |  |
+| `price` |  | The customer price in currency, as the store reports it. | unit currency; additivity not_additive |
+| `proceeds` |  | App Store Connect's proceeds of the price point in currency; NULL for Play. | unit currency; vendor_computed (the source computed it; MIA keeps it raw); additivity not_additive |
+| `currency` |  | ISO 4217 code of price and proceeds. |  |
+| `source_start_date` |  | The day the store schedules the price to start; NULL when the store gives none. |  |
+| `source_end_date` |  | The day the store schedules the price to end; NULL when open-ended or not given. |  |
+| `manual` |  | App Store Connect: whether the price was set manually (not equalized automatically). |  |
+| `state` |  | Play: the base plan or offer state (e.g. ACTIVE, INACTIVE). |  |
+| `valid_from` |  | When MIA first saw this version (UTC, the pulled_at of the first snapshot that showed it). |  |
+| `valid_to` |  | When MIA first saw a different version or none (UTC); infinity while current. |  |
+| `project_id` |  | The app's project from the store_app binding (link.store_app); NULL when unassigned. |  |
 | `pulled_at` |  | The pulled_at of the snapshot that first showed this version (equals valid_from). |  |
 | `pull_id` |  | The snapshot pull that first showed this version. |  |

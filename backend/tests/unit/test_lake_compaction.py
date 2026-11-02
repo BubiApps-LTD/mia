@@ -398,10 +398,24 @@ def test_demo_compaction_keeps_the_warehouse_and_versions_keep_core(demo: Path, 
     assert sum(c.dropped_rows for c in report.compacted) == old.num_rows
     assert report.unruled == ()
     _rebuild(demo, tmp_path / "versions.duckdb")
-    core = [n for n in before if not n.startswith("meta.")] + ["meta.pulls"]
+    versioned = [n for n in before if n.startswith("hist.") and n.endswith("_versions")]
+    core = [n for n in before if not n.startswith("meta.") and n not in versioned] + ["meta.pulls"]
     assert differences(tmp_path / "before.duckdb", tmp_path / "versions.duckdb", core) == dict.fromkeys(
         core, 0
     )
+    # hist.<fact>_versions (P7.05) lose exactly the dropped never-visible versions; every version that was
+    # ever in core keeps its interval (ADR-0026)
+    assert "hist.ad_perf_campaign_country_daily_versions" in versioned
+    visible = [f"(FROM {n} WHERE valid_from IS NOT NULL)" for n in versioned]
+    with duckdb.connect(str(tmp_path / "before.duckdb"), read_only=True) as conn:
+        conn.execute(f"ATTACH '{tmp_path / 'versions.duckdb'}' AS other (READ_ONLY)")
+        for n, v in zip(versioned, visible, strict=True):
+            other = v.replace(f"FROM {n}", f"FROM other.{n}")
+            sql = f"SELECT (SELECT count(*) FROM ({v} EXCEPT ALL {other}))"  # noqa: S608 - fixed names
+            sql += f" + (SELECT count(*) FROM ({other} EXCEPT ALL {v}))"  # noqa: S608 - fixed names
+            assert conn.execute(sql).fetchone() == (0,)
+    dropped = differences(tmp_path / "before.duckdb", tmp_path / "versions.duckdb", versioned)
+    assert dropped["hist.ad_perf_campaign_country_daily_versions"] == old.num_rows
     with duckdb.connect(str(tmp_path / "versions.duckdb"), read_only=True) as conn:
         # unchanged pulls are recorded by content hash: same hash as the pull holding their rows
         unchanged = conn.execute(

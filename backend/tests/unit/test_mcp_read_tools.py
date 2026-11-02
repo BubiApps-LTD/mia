@@ -398,4 +398,5 @@ async def test_sync_status_and_entity_history(site: dict[str, str]) -> None:
     got = ok(history)
     assert text(history).startswith("provenance: hist.ad_entity_changes")
     assert got["rows"] == []
-    assert got["warning"]
+    # hist.ad_entity_changes exists since P7.05: an entity without changes is an empty page, no warning
+    assert not got.get("warning")

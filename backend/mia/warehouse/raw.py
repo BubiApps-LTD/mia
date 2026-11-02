@@ -79,7 +79,8 @@ def declared_raw_schemas() -> dict[str, pa.Schema]:
     The demo's synthetic RevenueCat lifecycle feed (``revenuecat__events``), store install day files
     (``<store>__installs_daily``) and ad network streams (``<network>__campaigns``,
     ``__campaign_country_daily``, ``__conversions_daily``; a connector's own declaration wins) are declared
-    too, so the revenue, store and ad models build without them.
+    too, so the revenue, store and ad models build without them, and so are the configuration snapshot
+    streams no connector pulls yet (``mia.warehouse.config_streams``, P7.05).
     """
     from mia.connectors.registry import raw_schemas  # connectors and the demo load lazily
     from mia.demo.generator import (
@@ -92,8 +93,12 @@ def declared_raw_schemas() -> dict[str, pa.Schema]:
         REVENUE_SOURCE,
     )
     from mia.demo.identity import AD_NETWORKS
+    from mia.warehouse.config_streams import PENDING_RAW_SCHEMAS
 
     return {
+        # configuration snapshot streams no connector pulls yet (P7.05): the hist.* configuration models
+        # build empty until a connector declares the stream itself (its declaration wins)
+        **PENDING_RAW_SCHEMAS,
         # the demo's ad network streams, so the ad models build from the networks a user has connected
         **{f"{n}__campaigns": CAMPAIGNS_SCHEMA for n in AD_NETWORKS},
         **{f"{n}__campaign_country_daily": PERF_SCHEMA for n in AD_NETWORKS},

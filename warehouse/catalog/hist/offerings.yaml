@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+table: hist.offerings
+description: >-
+  RevenueCat offering history: offerings with their packages, products, metadata and targeting, one version
+  per run of equal snapshots. The pull and its permission (project configuration read) are a follow-up task;
+  until then the table is empty.
+grain: one row per RevenueCat offering, package and product and version as MIA observed it
+keys: [provider, account_id, offering_id, package_id, product_id, valid_from]
+sources: [revenuecat/offerings]
+join_recipes:
+  - "hist.offerings.account_id = core.products.account_id AND hist.offerings.product_id = core.products.product_id"
+  - "hist.offerings.offering_lookup_key = core.subscriptions.presented_offering_id AND hist.offerings.valid_from <= <instant> AND hist.offerings.valid_to > <instant>"
+pitfalls:
+  - "Empty until MIA pulls the source: the stream is declared but no connector pulls it yet (owner decision KR4)."
+  - "A version is known from the first snapshot that showed it, so valid_from can be up to a snapshot interval after the real change."
+  - "metadata_json and targeting_json are RevenueCat's JSON as returned; names and metadata are user text (untrusted)."
+restatement_window: one snapshot per pull; a new version closes the previous one (valid_to)
+columns:
+  - {name: provider, description: "revenuecat."}
+  - {name: account_id, description: "The RevenueCat project id."}
+  - {name: offering_id, description: "RevenueCat's offering id."}
+  - {name: offering_lookup_key, description: "The offering identifier the app asks for (presented_offering_id elsewhere)."}
+  - {name: offering_display_name, description: "The offering's display name (user text)."}
+  - {name: is_current, description: "Whether the offering was the project's current (default) offering."}
+  - {name: package_id, description: "RevenueCat's package id."}
+  - {name: package_lookup_key, description: "The package identifier, e.g. $rc_annual."}
+  - {name: package_position, description: "The package's position in the offering as RevenueCat returns it."}
+  - {name: product_id, description: "The RevenueCat product attached to the package."}
+  - {name: metadata_json, description: "The offering's metadata JSON as RevenueCat returns it."}
+  - {name: targeting_json, description: "The targeting rules that show the offering, as RevenueCat returns them; NULL when untargeted."}
+  - {name: valid_from, description: "When MIA first saw this version (UTC, the pulled_at of the first snapshot that showed it)."}
+  - {name: valid_to, description: "When MIA first saw a different version or none (UTC); infinity while current."}
+  - {name: project_id, description: "The project from the rc_project binding; NULL when unassigned."}
+  - {name: pulled_at, description: "The pulled_at of the snapshot that first showed this version (equals valid_from)."}
+  - {name: pull_id, description: "The snapshot pull that first showed this version."}
