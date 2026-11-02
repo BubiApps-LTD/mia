@@ -1,6 +1,6 @@
 # Upgrade and diagnostics
 
-> Last updated: 2026-10-31 — P10.06 · Source: blueprint §16.3, §16.4 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-11-02 — P10 review rx · Source: blueprint §16.3, §16.4 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Upgrade
 
@@ -15,7 +15,7 @@
   4. **Migrations** to the head revision. On a failure `state.sqlite` is put back from the pre-upgrade backup, startup stops, and the error (also logged) names the image to return to (`ghcr.io/bubiapps-ltd/mia:<previous version>`) and the backup for `mia restore`.
   5. `system.version` and `system.last_upgrade` (from, to, revisions, backup name) are recorded; the panel's About shows the last upgrade and the lake format.
 - **Background model rebuild:** every publish records the SHA-256 of the warehouse models that built it (`warehouse.models`). When a started service finds another digest, it rebuilds from the lake in the background (`refresh_warehouse`); the old generation serves until the new one's pointer switch.
-- **Rollback:** stop the container, set the image back to the previous version and start it on the same data folder. If the new version migrated `state.sqlite`, the previous image refuses the newer revision: run `mia restore <the pre-upgrade backup>` with the previous image first (the lake is never changed by an upgrade, so the local backup is enough).
+- **Rollback:** stop the container, set the image back to the previous version and start it on the same data folder. If the new version migrated `state.sqlite`, the previous image refuses the newer revision: run `mia restore <the pre-upgrade backup>` with the previous image first (the lake is never changed by an upgrade, so the local backup is enough). Daily retention (`backup.keep`) never deletes the pre-upgrade backup `system.last_upgrade` names; it becomes an ordinary backup only when a later upgrade records another.
 - **Update check (opt-in, U-05):** off by default (`updates.check`). When on, the service asks once a day (checked hourly) for the newest release: one `GET https://api.github.com/repos/BubiApps-LTD/mia/releases/latest` through the allowlisted base client (`mia.connectors.base.releases`, allowlist `api.github.com`, every redirect hop checked, SSRF policy, body cap), with no version, instance id or credential in the request. The answer (`updates.latest`: newest version, newer or not, release page, or the error) shows on the panel's Settings page. MIA never updates itself.
 - Tests: `tests/scenarios/test_scn_backup_restore_upgrade.py` (J-10), `tests/unit/test_upgrade.py`, `tests/gates/test_egress.py` (update check section).
 

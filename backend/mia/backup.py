@@ -23,7 +23,8 @@ Three kinds:
 
 - **local** (``mia backup`` without ``--out``, and the daily job): ``state.sqlite``, the generation and the
   lake records, without the Parquet files, in ``<data dir>/backups``; the newest ``backup.keep`` (default 7)
-  are kept. Metadata recovery on the same disk.
+  are kept, and besides them the pre-upgrade backup the last upgrade names (the rollback needs it).
+  Metadata recovery on the same disk.
 - **full** (``mia backup --out FILE``): also every listed lake file; restores onto an empty volume.
 - **incremental** (``mia backup --out DIR``, a folder on another disk or a mounted remote: NFS, SSHFS, an
   rclone mount of S3/B2, or a folder the user syncs with rsync): the lake files are copied into
@@ -66,6 +67,7 @@ from mia.lake.suppression import ERASURE_DIR, SUPPRESSION_FILE, add_suppression
 from mia.lake.writer import FILE_MODE, FOLDER_MODE, fsync_dir, sha256_file
 from mia.state.db import STATE_FILE
 from mia.state.generations import PUBLISHED_DIR, generation_file
+from mia.state.settings import LAST_UPGRADE_KEY
 from mia.upgrade import LAKE_FORMAT_FILE, LAKE_FORMAT_VERSION, lake_format
 from mia.warehouse.graph import models_digest
 
@@ -364,11 +366,34 @@ def local_backups(data_dir: Path) -> list[Path]:
     return sorted(found, key=lambda p: (p.stat().st_mtime, p.name), reverse=True)
 
 
+def rollback_backup(data_dir: Path) -> str | None:
+    """The name of the pre-upgrade backup the last upgrade recorded (``system.last_upgrade``): the archive
+    the upgrade rollback restores with the previous image (docs/operations/upgrade-diagnostics.md)."""
+    path = data_dir / STATE_FILE
+    if not path.is_file():
+        return None
+    conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    try:
+        row = conn.execute("SELECT value FROM settings WHERE key = ?", (LAST_UPGRADE_KEY,)).fetchone()
+    except sqlite3.Error:
+        return None
+    finally:
+        conn.close()
+    try:
+        value = json.loads(row[0]) if row is not None and isinstance(row[0], str) else None
+    except ValueError:
+        return None
+    name = value.get("backup") if isinstance(value, dict) else None
+    return name if isinstance(name, str) else None
+
+
 def prune_local(data_dir: Path, keep: int) -> list[Path]:
-    """Delete the local archives beyond the newest ``keep``."""
+    """Delete the local archives beyond the newest ``keep``; the pre-upgrade backup the last upgrade names
+    (``rollback_backup``) is kept besides them, so the documented rollback can still restore it."""
     if keep < 1:
         raise ValueError("keep at least one backup")
-    doomed = local_backups(data_dir)[keep:]
+    protected = rollback_backup(data_dir)
+    doomed = [p for p in local_backups(data_dir)[keep:] if p.name != protected]
     for path in doomed:
         path.unlink(missing_ok=True)
     return doomed
@@ -686,4 +711,5 @@ __all__ = [
     "models_digest",
     "prune_local",
     "restore_backup",
+    "rollback_backup",
 ]

@@ -43,7 +43,8 @@ from mia.mcp.tokens import TokenStore
 from mia.state import open_state, state_path
 from mia.state.generations import GenerationStore
 from mia.state.projects import ProjectStore
-from mia.state.settings import set_backup_keep
+from mia.state.settings import VERSION_KEY, set_backup_keep, set_setting
+from mia.upgrade import prepare_startup
 
 HOLD_WAREHOUSE = (
     "import sys, time, duckdb\n"
@@ -481,3 +482,29 @@ def test_a_service_start_waits_while_a_restore_runs(tmp_path: Path) -> None:
         service_stopped(tmp_path),
     ):
         pass
+
+
+def test_daily_retention_keeps_the_pre_upgrade_backup(folder: Path) -> None:
+    """The upgrade rollback restores the pre-upgrade backup: retention never deletes the one the last
+    upgrade names, even with backup.keep 1."""
+    engine = open_state(state_path(folder))
+    try:
+        set_backup_keep(engine, 1)
+        set_setting(engine, VERSION_KEY, "0.0.0-rc.1")  # the folder was last run by an older version
+    finally:
+        engine.dispose()
+    start = datetime(2026, 10, 1, 3, 0, tzinfo=UTC)
+    report = prepare_startup(folder, clock=_at(start))
+    assert report.backup is not None
+    os.utime(report.backup, (start.timestamp(), start.timestamp()))
+    made = []
+    for day in range(1, 5):
+        moment = start + timedelta(days=day)
+        result = daily_backup(folder, clock=_at(moment))
+        assert result is not None
+        made.append(result.path)
+        os.utime(result.path, (moment.timestamp(), moment.timestamp()))
+    assert local_backups(folder) == [made[-1], report.backup]
+    assert main(["backup", "--data-dir", str(folder)]) == 0  # the manual local backup prunes the same way
+    assert report.backup in local_backups(folder)
+    assert len(local_backups(folder)) == 2
