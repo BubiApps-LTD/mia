@@ -204,3 +204,109 @@ def test_mia_purge_reports_counts_only_and_logs_one_erasure(
     with duckdb.connect(str(folder / "mia.duckdb"), read_only=True) as conn:
         rows = conn.execute("SELECT row_count FROM meta.retention_log ORDER BY deleted_at").fetchall()
     assert rows == [(3,), (0,)]
+
+
+# --- P7 review rx: personal id fields only, JSON payloads, anchor expansion, a stopped service -----------
+
+_ATTR_FIELDS: "list[pa.Field[Any]]" = [
+    pa.field("source_date", pa.date32(), nullable=False),
+    pa.field("user_id", pa.string()),
+    pa.field("campaign_id", pa.string()),
+    pa.field("country", pa.string()),
+    pa.field("name", pa.string()),
+    pa.field("value", pa.string()),
+    pa.field("params", pa.list_(pa.struct([pa.field("key", pa.string()), pa.field("value", pa.string())]))),
+    pa.field("extra_columns", pa.string()),
+]
+ATTR_SCHEMA = pa.schema(_ATTR_FIELDS)
+
+
+def _attr_rows(*rows: dict[str, Any]) -> pa.RecordBatch:
+    return pa.RecordBatch.from_pylist(
+        [{"source_date": date(2026, 1, 5), **r} for r in rows], schema=ATTR_SCHEMA
+    )
+
+
+def test_only_personal_id_fields_match_never_an_equal_value_elsewhere() -> None:
+    """P7-RX-1: an id equal to a campaign id, a country or a custom attribute is not that person's row."""
+    batch = _attr_rows(
+        {"user_id": "123"},  # 0: the person's own id column
+        {"campaign_id": "123", "country": "123"},  # 1: other columns with the same value
+        {"name": "$idfv", "value": "123"},  # 2: an id attribute (a name/value pair)
+        {"name": "$campaign", "value": "123"},  # 3: a non-id attribute with the same value
+        {"params": [{"key": "user_id", "value": "123"}]},  # 4: an id parameter
+        {"params": [{"key": "level", "value": "123"}]},  # 5: a non-id parameter
+        {"extra_columns": '{"Customer User ID": 123}'},  # 6: an id key in a raw JSON payload, as a number
+        {"extra_columns": '{"campaign_id": "123", "note": ["123"]}'},  # 7: non-id keys of a payload
+        {"extra_columns": '{"$idfv": {"value": "123"}}'},  # 8: a RevenueCat attribute object
+    )
+    assert matching_rows(batch, {"123"}) == {0, 2, 4, 6, 8}
+
+
+def test_a_suppressed_id_inside_a_json_payload_is_recognised(tmp_path: Path) -> None:
+    """P7-RX-2: the writer and ``recover_ids`` find a suppressed id inside a JSON string value."""
+    from mia.lake.erasure import recover_ids
+    from mia.lake.suppression import drop_suppressed
+
+    batch = _attr_rows(
+        {"extra_columns": '{"external_user_id": "alice"}'},
+        {"extra_columns": '{"note": "alice"}'},  # not an id field: kept
+        {"campaign_id": "alice"},  # not an id field: kept
+        {"user_id": "bob"},
+    )
+    hashes = {id_hash("alice")}
+    assert drop_suppressed(batch, hashes).to_pylist() == batch.to_pylist()[1:]
+
+    lake = tmp_path / "lake"
+    meta = PullMeta(source="demo", stream="attrs", account_id="acc")
+    LakeWriter(lake, clock=Clock(datetime(2026, 2, 1, tzinfo=UTC))).write_pull(meta, ATTR_SCHEMA, [batch])
+    assert recover_ids(lake, hashes) == {"alice"}
+
+
+def _af_rows(*rows: dict[str, Any]) -> list[dict[str, Any]]:
+    from mia.connectors.appsflyer.reports import RAW_SCHEMA
+
+    t0 = datetime(2026, 1, 5, 10, tzinfo=UTC)
+    base = {"source_date": date(2026, 1, 5), "source_tz": "UTC", "app_id": "id1500000001",
+            "report": "installs_report", "install_time": t0, "event_time": t0, "platform": "ios"}  # fmt: skip
+    return [{f.name: {**base, **r}.get(f.name) for f in RAW_SCHEMA} for r in rows]
+
+
+def _raw_pull(folder: Path, clock: Clock, source: str, stream: str, account: str, rows: list[Any]) -> None:
+    from mia.connectors.appsflyer.reports import RAW_SCHEMA
+    from mia.connectors.revenuecat.connector import SCHEMAS
+
+    schema = RAW_SCHEMA if source == "appsflyer" else SCHEMAS[stream]
+    meta = PullMeta(source=source, stream=stream, account_id=account, api_version="v1",
+                    window_start=date(2026, 1, 5), window_end=date(2026, 1, 5))  # fmt: skip
+    batch = pa.RecordBatch.from_pylist(rows, schema=schema)
+    LakeWriter(folder / "lake", clock=clock).write_pull(meta, schema, [batch])
+
+
+def _lake_text(folder: Path) -> str:
+    return json.dumps(_values(folder / "lake"), default=str)
+
+
+def test_a_purge_keeps_other_peoples_rows_that_share_a_non_personal_value(tmp_path: Path) -> None:
+    """P7-RX-1 end to end: Bob's install whose campaign equals Alice's user key survives her purge and
+    a re-pull of it is not dropped by the suppression list."""
+    from mia.lake.erasure import purge_user
+    from mia.lake.suppression import drop_suppressed
+    from tests.gates.test_erasure import Record
+
+    store = make_store(tmp_path)
+    store.ingest([Record("123", "dev-alice", "ALICE-1"), Record("user-bob", "dev-bob", "123")])
+    purge_user(tmp_path, "123")
+    rows = [(r["customer_user_id"], r["campaign"]) for r in _values(tmp_path / "lake")]
+    assert rows == [("user-bob", "123")]
+    with duckdb.connect(str(tmp_path / "mia.duckdb"), read_only=True) as conn:
+        installs = conn.execute("SELECT customer_user_id, campaign FROM core.mmp_installs").fetchall()
+    assert installs == [("user-bob", "123")]
+
+    from mia.connectors.appsflyer.reports import RAW_SCHEMA
+
+    again = pa.RecordBatch.from_pylist(
+        _af_rows({"appsflyer_id": "dev-bob", "customer_user_id": "user-bob", "campaign": "123"}),
+        schema=RAW_SCHEMA,
+    )
+    assert drop_suppressed(again, load_suppression(tmp_path)).num_rows == 1
