@@ -66,6 +66,8 @@ def _utc(moment: datetime) -> str:
 class Provenance:
     tables: tuple[TableProvenance, ...]
     caveats: tuple[Caveat, ...] = ()
+    as_of: datetime | None = None
+    """``sql_query(as_of=...)``: ``core`` tables were read as they were at this instant (P7.06)."""
 
     def short(self) -> str:
         """``provenance: core.x (pulled 2026-10-30T06:00Z, restated 7 d), ...; 1 caveat`` (bounded length)."""
@@ -82,7 +84,8 @@ class Provenance:
             parts.append(f"+{len(self.tables) - SHORT_TABLES} more")
         tables = ", ".join(parts) if parts else "no tables"
         n = len(self.caveats)
-        return f"provenance: {tables}, {n} caveat{'' if n == 1 else 's'}"
+        instant = "" if self.as_of is None else f"as of {self.as_of.astimezone(UTC).isoformat()}, "
+        return f"provenance: {instant}{tables}, {n} caveat{'' if n == 1 else 's'}"
 
     def footer(self) -> str:
         """The caveat texts as a text footer (empty without caveats)."""
@@ -110,11 +113,15 @@ class Provenance:
                 for t in self.tables
             ],
             "caveats": [{"source": c.source, "text": c.text, "untrusted": True} for c in self.caveats],
+            "as_of": None if self.as_of is None else self.as_of.astimezone(UTC).isoformat(),
         }
 
 
-def build_provenance(relations: Iterable[str], lookup: ProvenanceLookup) -> Provenance:
-    """Provenance for the logical relations a compiled query touches (sorted, caveats deduplicated)."""
+def build_provenance(
+    relations: Iterable[str], lookup: ProvenanceLookup, as_of: datetime | None = None
+) -> Provenance:
+    """Provenance for the logical relations a compiled query touches (sorted, caveats deduplicated);
+    ``as_of`` is the instant an ``as_of`` query read ``core`` at."""
     tables: list[TableProvenance] = []
     caveats: list[Caveat] = []
     for table in sorted(set(relations)):
@@ -129,4 +136,4 @@ def build_provenance(relations: Iterable[str], lookup: ProvenanceLookup) -> Prov
         for c in lookup.caveats(table):
             if c not in caveats:
                 caveats.append(c)
-    return Provenance(tuple(tables), tuple(caveats))
+    return Provenance(tuple(tables), tuple(caveats), as_of)

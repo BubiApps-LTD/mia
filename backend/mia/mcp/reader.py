@@ -43,9 +43,9 @@ from mia import __version__
 from mia.actions.store import pending_counts
 from mia.mcp.budget import Binding, Page, QueryIdDenied, QueryResult, ResultCache, binding_for
 from mia.mcp.provenance import Caveat, Freshness, build_provenance
-from mia.mcp.sandbox.compiler import Relations, Scope, compile_query, resolve_scope
+from mia.mcp.sandbox.compiler import Relations, Scope, compile_query, parse_as_of, resolve_scope
 from mia.mcp.sandbox.exposure import HIDE, Exposure, Policy
-from mia.mcp.sandbox.precheck import DIALECT, SCHEMAS, SandboxRejected, precheck
+from mia.mcp.sandbox.precheck import AS_OF_SCHEMA, DIALECT, SCHEMAS, SandboxRejected, precheck
 from mia.mcp.sandbox.runner import QuerySandbox, Worker
 from mia.mcp.tokens import MiaAccessToken
 from mia.mcp.untrusted import escape, field_mark
@@ -82,6 +82,11 @@ _COLUMNS_SQL: Final = (
     "WHERE database_name = current_database() AND schema_name IN ({schemas}) "
     "ORDER BY schema_name, table_name, column_index"
 )
+_AS_OF_MACROS_SQL: Final = (
+    "SELECT DISTINCT function_name FROM duckdb_functions() WHERE database_name = current_database() "  # noqa: S608 - a fixed schema name
+    f"AND schema_name = '{AS_OF_SCHEMA}' AND function_type = 'table_macro' ORDER BY function_name"
+)
+"""The ``core`` tables the generation has a ``core_as_of`` macro for (``mia.warehouse.asof``, P7.06)."""
 _DATASETS_SQL: Final = (
     "SELECT dataset, layer, description, grain, keys, sources, join_recipes, pitfalls, restatement_window "
     "FROM meta.datasets ORDER BY dataset"
@@ -387,7 +392,11 @@ class ReadService:
             for dataset, entries in catalog_columns.items()
             for c in entries
         )
-        relations = Relations.from_columns({k: [c for c, _ in v] for k, v in columns.items()}, exposure)
+        as_of = [str(r[0]) for r in self._run(_AS_OF_MACROS_SQL, max_rows=MAX_ROWS)[1]]
+        as_of = [t for t in as_of if f"core.{t.lower()}" in columns]
+        relations = Relations.from_columns(
+            {k: [c for c, _ in v] for k, v in columns.items()}, exposure, as_of
+        )
         pulls: list[StreamPulls] = []
         if "meta.pulls" in columns:
             for r in self._run(_PULLS_SQL, max_rows=MAX_ROWS)[1]:
@@ -739,15 +748,17 @@ class ReadService:
 
     def _query(
         self, scope: Scope, sql: str, meta: GenerationMeta, snapshot: ProjectSnapshot, caller: Caller,
-        *, max_rows: int = DEFAULT_MAX_ROWS, timeout: float | None = None,
+        *, max_rows: int = DEFAULT_MAX_ROWS, timeout: float | None = None, as_of: datetime | None = None,
     ) -> QueryResult:  # fmt: skip
         worker = self._worker()
         if worker is None:
             raise ReadError("no warehouse generation has been published yet")
         policy = self._policy(caller)
         try:
-            compiled = compile_query(sql, scope, meta.relations, policy)
-            ran = QuerySandbox(worker).run(compiled.sql, timeout=timeout, max_rows=max_rows)
+            compiled = compile_query(sql, scope, meta.relations, policy, as_of)
+            ran = QuerySandbox(worker).run(
+                compiled.sql, timeout=timeout, max_rows=max_rows, as_of=compiled.as_of is not None
+            )
         except SandboxRejected as exc:
             raise ReadError(policy.redact(f"query rejected: {exc}")) from exc
         except QueryError as exc:
@@ -755,7 +766,7 @@ class ReadService:
         except ValueError as exc:
             raise ReadError(policy.redact(str(exc))) from exc
         lookup = FreshnessLookup(meta, self._scope_sources(caller, snapshot, scope))
-        provenance = build_provenance(compiled.relations, lookup)
+        provenance = build_provenance(compiled.relations, lookup, compiled.as_of)
         return QueryResult.of(ran.columns, ran.rows, provenance, source_truncated=ran.truncated)
 
     def _binding(self, caller: Caller, scope: Scope) -> Binding:
@@ -786,14 +797,18 @@ class ReadService:
     ) -> Page:
         snapshot = self._snapshot()
         scope = self._scope(caller, project, snapshot)
-        if as_of is not None:
-            raise ReadError("as_of is not supported by this version yet; query hist tables directly")
+        try:
+            instant = None if as_of is None else parse_as_of(as_of)
+        except SandboxRejected as exc:
+            raise ReadError(f"query rejected: {exc}") from exc
         rows = DEFAULT_MAX_ROWS if max_rows is None else max_rows
         if isinstance(rows, bool) or not isinstance(rows, int) or not 1 <= rows <= MAX_ROWS:
             raise ReadError(f"max_rows must be between 1 and {MAX_ROWS}")
         text = bind_params(sql, params)
         meta = self._require_meta()
-        result = self._query(scope, text, meta, snapshot, caller, max_rows=rows, timeout=timeout)
+        result = self._query(
+            scope, text, meta, snapshot, caller, max_rows=rows, timeout=timeout, as_of=instant
+        )
         try:
             return self._cache.first_page(self._binding(caller, scope), result, budget)
         except ValueError as exc:

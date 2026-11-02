@@ -378,7 +378,7 @@ async def test_scope_refusals(site: dict[str, str]) -> None:
     assert "rejected" in error(
         await call(site, "all", "sql_query", project=PUZZLE, sql="SELECT * FROM read_csv('/etc/passwd')")
     )
-    assert "as_of" in error(await call(site, "all", "sql_query", project=PUZZLE, sql=sql, as_of="2025-10-01"))
+    assert "as_of" in error(await call(site, "all", "sql_query", project=PUZZLE, sql=sql, as_of="yesterday"))
 
 
 # --- sync and history --------------------------------------------------------------------------------------

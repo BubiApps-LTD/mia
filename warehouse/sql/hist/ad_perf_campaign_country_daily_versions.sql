@@ -154,3 +154,5 @@ SELECT
     v.retracted_at AS retracted_at
 FROM retracted AS v
 LEFT JOIN link.campaign_app AS l ON l.platform = v.source AND l.campaign_id = v.campaign_id
+-- stored by (valid_to, source_date) so zone maps skip superseded versions for a recent as_of (ADR-0026)
+ORDER BY valid_to, source_date

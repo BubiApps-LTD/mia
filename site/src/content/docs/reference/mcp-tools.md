@@ -5140,7 +5140,7 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
 | `sql` | string | yes | One SELECT/WITH/DESCRIBE/SUMMARIZE/EXPLAIN on logical names. |
 | `params` | array of string or integer or number or boolean or object | no | Values for $1.. (list) or $name (object) placeholders. |
 | `max_rows` | integer | no | Rows the worker keeps (default 10000). |
-| `as_of` | string | no | Point in time; not supported yet. |
+| `as_of` | string | no | ISO 8601 instant (UTC if no offset): read core tables as of then. |
 | `budget` | integer | no | Token budget of the page: 8000 by default, 20000 at most. |
 | `timeout_s` | number | no | Timeout: 30 s default, 120 s max. |
 
@@ -5253,7 +5253,7 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
           }
         ],
         "default": null,
-        "description": "Point in time; not supported yet.",
+        "description": "ISO 8601 instant (UTC if no offset): read core tables as of then.",
         "title": "As Of"
       },
       "budget": {

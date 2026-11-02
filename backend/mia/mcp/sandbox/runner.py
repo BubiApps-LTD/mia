@@ -47,8 +47,12 @@ class QuerySandbox:
     def __init__(self, worker: Worker) -> None:
         self._worker = worker
 
-    def run(self, sql: str, *, timeout: float | None = None, max_rows: int = 10_000) -> QueryResult:
-        checked = precheck(sql)
+    def run(
+        self, sql: str, *, timeout: float | None = None, max_rows: int = 10_000, as_of: bool = False
+    ) -> QueryResult:
+        """``as_of``: ``sql`` is a compiled ``as_of`` query, so its ``core_as_of`` macro calls pass the
+        pre-check (P7.06)."""
+        checked = precheck(sql, as_of_macros=as_of)
         seconds = resolve_timeout(timeout)
         try:
             return self._worker.query(

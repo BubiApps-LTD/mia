@@ -28,7 +28,8 @@ first publishes ``core.projects``/``core.connections``/``core.project_bindings``
 derive ``project_id``, and ``meta.pulls``/``meta.retention_log`` from the lake records (P1.15). It refuses
 while another process (the writer) holds the warehouse open (T-01). Given a catalog, it publishes
 ``meta.datasets`` and ``meta.columns`` after the models and fails (keeping the old file) on an undocumented
-table or column.
+table or column. After the models it creates the ``core_as_of.<table>(ts)`` table macros over the ``hist``
+versions (``mia.warehouse.asof``, P7.06), which every published generation copies.
 """
 
 import os
@@ -47,6 +48,7 @@ from mia.lake.replacement import data_pull_id, publishable
 from mia.lake.writer import LakeWriter
 from mia.state.generations import PUBLISHED_DIR
 from mia.state.projects import ProjectSnapshot
+from mia.warehouse.asof import publish_as_of_macros
 from mia.warehouse.builder import RunReport, WarehouseBuilder, quote_identifier
 from mia.warehouse.capabilities import publish_capabilities
 from mia.warehouse.catalog import Catalog, publish_catalog
@@ -276,6 +278,7 @@ def rebuild_warehouse(
                 publish_projects(conn, projects)
             publish_capabilities(conn, projects)
             report = WarehouseBuilder(graph).build(conn)
+            publish_as_of_macros(conn)  # P7.06: core_as_of.<table>(ts) over the hist versions
             if catalog is not None:
                 publish_catalog(conn, catalog)
             conn.execute("CHECKPOINT")
