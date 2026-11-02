@@ -34,6 +34,7 @@ from mia.backup import (
     restore_backup,
 )
 from mia.cli import main
+from mia.datadir import ServiceRunningError, service_lock, service_stopped
 from mia.demo.generator import write_demo
 from mia.lake.barrier import BarrierTimeoutError, exclusive, publishing
 from mia.lake.manifest import LakeIndex
@@ -437,3 +438,46 @@ def test_a_backup_this_version_cannot_open_leaves_the_state_in_place(folder: Pat
     assert (state.stat().st_ino, sha256_file(state)) == before
     assert _tokens(folder) == ["desktop"], "this version still opens the data folder"
     assert not list((folder / "backups").glob(".restore-*"))
+
+
+def test_restore_refuses_while_the_service_runs(folder: Path, tmp_path: Path, master_key_file: Path) -> None:
+    """The running service holds state.sqlite and its published generation, not mia.duckdb: the data
+    folder's service lock refuses the restore."""
+    from fastapi.testclient import TestClient
+
+    from mia.app import create_app
+
+    archive = create_backup(folder, tmp_path / "full.tar").path
+    state = folder / "state.sqlite"
+    with TestClient(create_app(master_key_path=master_key_file, data_dir=folder)) as client:
+        assert client.get("/healthz").status_code == 200
+        inode = state.stat().st_ino
+        with pytest.raises(BackupError, match="stop the MIA service"):
+            restore_backup(folder, archive)
+        assert state.stat().st_ino == inode, "state.sqlite was not replaced under the service"
+        assert main(["restore", str(archive), "--data-dir", str(folder)]) == 1
+    result = restore_backup(folder, archive)  # stopped: the restore runs
+    assert result.generation == _current(folder)
+
+
+def test_a_service_start_waits_while_a_restore_runs(tmp_path: Path) -> None:
+    events: list[str] = []
+
+    def start() -> None:
+        with service_lock(tmp_path):
+            events.append("service started")
+
+    with service_stopped(tmp_path):
+        service = threading.Thread(target=start)
+        service.start()
+        time.sleep(0.2)
+        events.append("restore done")
+    service.join(5)
+    assert events == ["restore done", "service started"]
+    with (  # shared holders never wait for each other; a restore is refused while one holds it
+        service_lock(tmp_path),
+        service_lock(tmp_path),
+        pytest.raises(ServiceRunningError, match="stop the MIA service"),
+        service_stopped(tmp_path),
+    ):
+        pass

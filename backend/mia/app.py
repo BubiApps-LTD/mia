@@ -31,6 +31,7 @@ from mia.actions.recovery import recover
 from mia.backup import daily_backup
 from mia.connectors.base.live import LiveEntity
 from mia.connectors.registry import connector_by_id
+from mia.datadir import service_lock
 from mia.mcp.action_tools import ActionToolService
 from mia.mcp.audit import AuditLog
 from mia.mcp.ga4_tool import Ga4QueryService, refresh_warehouse
@@ -315,6 +316,16 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        # P10 review rx: the service holds the data folder's service lock (shared) from before the startup
+        # upgrade until it has stopped, so `mia restore` (exclusive) is refused while it runs; a start
+        # during a restore waits for the restore to finish.
+        with contextlib.ExitStack() as held:
+            await anyio.to_thread.run_sync(held.enter_context, service_lock(folder))
+            async with serve(app):
+                yield
+
+    @asynccontextmanager
+    async def serve(app: FastAPI) -> AsyncIterator[None]:
         # S-01: load the master key on startup; the key file is generated on first start. A missing,
         # unreadable or malformed key stops startup instead of running without a vault.
         app.state.master_key = load_master_key(key_path)

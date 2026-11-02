@@ -29,7 +29,9 @@ Three kinds:
   rclone mount of S3/B2, or a folder the user syncs with rsync): the lake files are copied into
   ``DIR/lake`` only when missing there (checked by SHA-256), then a local-kind archive goes to ``DIR``.
 
-**Restore** (``restore_backup``; the service must be stopped): the archive is extracted to
+**Restore** (``restore_backup``; the service must be stopped: the restore holds the data folder's service
+lock, ``mia.datadir.service_stopped``, exclusive for its whole run, and the running service holds it
+shared, so a restore is refused while the service runs): the archive is extracted to
 ``<data dir>/backups/.restore-<id>`` and checked (format, every member's SHA-256, ``PRAGMA
 integrity_check`` of ``state.sqlite``, and every live lake file of the union of the backup's and the target
 lake's records present with its recorded SHA-256), and the extracted ``state.sqlite`` is upgraded to this
@@ -57,7 +59,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any, Final, Literal
 
 from mia import __version__
-from mia.datadir import LAYOUT, WAREHOUSE_FILE
+from mia.datadir import LAYOUT, WAREHOUSE_FILE, ServiceRunningError, service_stopped
 from mia.lake.barrier import DEFAULT_TIMEOUT, exclusive
 from mia.lake.manifest import MANIFEST_DIR, RETENTION_DIR, LakeIndex
 from mia.lake.suppression import ERASURE_DIR, SUPPRESSION_FILE, add_suppression
@@ -557,13 +559,21 @@ def restore_backup(
     lake_from: Path | None = None,
     timeout: float = DEFAULT_TIMEOUT,
 ) -> RestoreResult:
-    """``mia restore``: check, then restore (module docstring). The service must be stopped."""
+    """``mia restore``: check, then restore (module docstring). The service must be stopped: the restore
+    holds the data folder's service lock exclusive from its first change to its end."""
+    archive, lake_from = _resolve_source(source, lake_from)
+    try:
+        with service_stopped(data_dir):
+            return _restore_stopped(data_dir, archive, lake_from, timeout)
+    except ServiceRunningError as exc:
+        raise BackupError(str(exc)) from None
+
+
+def _restore_stopped(data_dir: Path, archive: Path, lake_from: Path | None, timeout: float) -> RestoreResult:
     from mia.lake.erasure import reapply_suppression
     from mia.lake.suppression import load_suppression
     from mia.warehouse.integrity import WarehouseState, inspect_warehouse
 
-    archive, lake_from = _resolve_source(source, lake_from)
-    data_dir.mkdir(mode=FOLDER_MODE, parents=True, exist_ok=True)
     for name in LAYOUT:  # a restore onto an empty volume gets the whole layout
         (data_dir / name).mkdir(mode=FOLDER_MODE, exist_ok=True)
     if inspect_warehouse(data_dir / WAREHOUSE_FILE).state is WarehouseState.LOCKED:
