@@ -2,9 +2,9 @@
 table: hist.product_prices
 description: >-
   Store price history of in-app purchases and subscriptions: App Store Connect price schedules and Google
-  Play base plan, offer and one-time product regional prices, one version per run of equal snapshots. The
-  pulls and their permissions are follow-up tasks (App Store Connect App Manager role, Play monetization
-  read); until then the table is empty.
+  Play base plan, offer and one-time product regional prices, one version per run of equal snapshots. App
+  Store Connect price schedules are pulled daily (the key needs the App Manager role); the Play pull and its
+  monetization read permission are a follow-up task, so Play rows are missing until then.
 grain: one row per store product price entry and version as MIA observed it
 keys: [source, account_id, store_app_ref, product_id, base_plan_id, offer_id, country, source_start_date, valid_from]
 sources: [app_store_connect/price_schedules, google_play/base_plan_prices]
@@ -12,7 +12,8 @@ join_recipes:
   - "hist.product_prices.source = link.store_app.source AND hist.product_prices.store_app_ref = link.store_app.store_app_ref"
   - "hist.product_prices.product_id = core.products.store_product_id AND hist.product_prices.valid_from <= <instant> AND hist.product_prices.valid_to > <instant>"
 pitfalls:
-  - "Empty until MIA pulls the source: the stream is declared but no connector pulls it yet (owner decision KR4)."
+  - "Google Play rows are missing until MIA pulls base plan prices (owner decision KR4); App Store Connect rows need a key with the App Manager role."
+  - "App Store Connect lists both manually set and automatically equalized prices (manual = false); a product has one entry per territory and scheduled start."
   - "A version is known from the first snapshot that showed it, so valid_from can be up to a snapshot interval after the real change."
   - "App Store Connect schedules carry their own start and end dates (source_start_date, source_end_date), which may lie in the future; valid_from/valid_to say when MIA saw the schedule entry, not when the price applies."
   - "Prices are the store's amounts in the country's currency; MIA converts nothing."
@@ -22,7 +23,7 @@ columns:
   - {name: account_id, description: "The store account (App Store Connect team or Play developer account)."}
   - {name: store_app_ref, description: "The store's app key: App Store Apple ID or Play package name."}
   - {name: product_id, description: "The store product id (App Store product id, Play product id)."}
-  - {name: product_kind, description: "subscription, in_app_purchase or one_time as the store reports the product type."}
+  - {name: product_kind, description: "The product type: App Store in-app purchase type (CONSUMABLE, NON_CONSUMABLE, NON_RENEWING_SUBSCRIPTION) or AUTO_RENEWABLE_SUBSCRIPTION; Play subscription or one_time."}
   - {name: base_plan_id, description: "The Play subscription base plan; NULL for App Store and one-time products."}
   - {name: offer_id, description: "The Play offer the price belongs to; NULL for a base plan price."}
   - {name: country, description: "The territory (App Store, ISO 3166 alpha-3) or region code (Play, alpha-2) as the store reports it."}

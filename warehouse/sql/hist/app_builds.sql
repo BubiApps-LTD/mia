@@ -3,9 +3,10 @@
 -- keys: source, account_id, store_app_ref, track, build, valid_from
 -- App build and release history (P7.05, SCD2): App Store Connect builds with their app store version and
 -- release state (app_store_connect/builds) and Google Play track releases with their version codes
--- (google_play/releases); repo_commit is the commit the build was made from when a repo tag or the build's
--- own metadata names it. Both streams are declared but not pulled yet (owner decision KR4; the pulls are TODO
--- P7.11 and P7.12), so the table is empty until then.
+-- (google_play/releases); repo_commit is the commit the build was made from when the source names it (App
+-- Store: the Xcode Cloud run's source commit, never matched by version or date, V-07). The App Store Connect
+-- stream is pulled since P7.11; the Play stream is declared but not pulled yet (owner decision KR4, TODO
+-- P7.12), so its rows are missing until then.
 -- Every published pull is a full snapshot of the account. A build (App Store) or track release of a version code (Play) has a version per run of snapshots with
 -- the same content: valid_from is the pulled_at of the first snapshot that showed it, valid_to the pulled_at
 -- of the first snapshot that showed something else or nothing, 'infinity' while current. An unchanged

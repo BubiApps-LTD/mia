@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # C-04 App Store Connect (docs/connectors/app-store-connect.md): Sales & Trends report files, the monthly
-# financial report, Analytics Reports (App Store engagement, App Downloads), customer reviews and the team's
-# app list.
+# financial report, Analytics Reports (App Store engagement, App Downloads), customer reviews, the team's
+# app list, and the price schedules and builds snapshots (P7.11).
 id: app_store_connect
 display_name: App Store Connect
 category: store
@@ -41,14 +41,15 @@ auth:
     - https://developer.apple.com/documentation/appstoreconnectapi/download-sales-and-trends-reports
   notice: >-
     Use a team key. The Sales and Reports role reads sales and subscription reports; the Finance role also
-    reads the monthly financial report; customer reviews need the Customer Support role. A key with Admin
-    is needed once for Analytics Reports setup; you can switch to a narrower key afterwards.
+    reads the monthly financial report; customer reviews need the Customer Support role; in-app purchase
+    and subscription price schedules and builds need the App Manager role. A key with Admin is needed once
+    for Analytics Reports setup; you can switch to a narrower key afterwards.
   steps:
     - text: In App Store Connect open Users and Access → Integrations → App Store Connect API → Team Keys.
       url: https://appstoreconnect.apple.com/access/integrations/api
     - text: >-
-        Generate a key with the Sales and Reports role (add Finance and Customer Support for the financial
-        report and reviews). Note the Issuer ID and the Key ID.
+        Generate a key with the Sales and Reports role (add Finance, Customer Support and App Manager for the
+        financial report, reviews, and price schedules and builds). Note the Issuer ID and the Key ID.
       url: https://developer.apple.com/documentation/appstoreconnectapi/creating-api-keys-for-app-store-connect-api
     - text: Download the .p8 file and paste its whole content here. Apple offers the download only once.
     - text: Copy the vendor number from Payments and Financial Reports.
@@ -233,3 +234,37 @@ streams:
     caveats: >-
       The team's apps (Apple ID, bundle ID, SKU, name) as of the newest list; the SKU links in-app purchase
       sales lines to their app.
+  - name: price_schedules
+    cursor: full_snapshot
+    max_window_days: 1
+    backfill_depth_days: 0
+    restatement_days: 0
+    replacement:
+      mode: append
+    schedule:
+      every: 1d
+      publication_lag_days: 0
+    retention_window_days: null
+    caveats: >-
+      Every price entry of the team's in-app purchases (manual and automatically equalized prices) and
+      auto-renewable subscriptions: territory, price point, customer price and proceeds as Apple states them
+      in the territory's currency, and the entry's own start and end dates. One snapshot a day; Apple keeps
+      no change history, so hist.product_prices dates a change at the first snapshot that showed it. Needs
+      the App Manager role.
+  - name: builds
+    cursor: full_snapshot
+    max_window_days: 1
+    backfill_depth_days: 0
+    restatement_days: 0
+    replacement:
+      mode: append
+    schedule:
+      every: 1d
+      publication_lag_days: 0
+    retention_window_days: null
+    caveats: >-
+      Every build of the team's apps with its build number, version string, platform, upload time,
+      processing state and the state of the App Store version it belongs to. repo_commit is the source
+      commit of the Xcode Cloud run that made the build; a build uploaded from elsewhere names no commit and
+      MIA never guesses one. Apple does not state when a version went live, so released_at stays empty.
+      Needs the App Manager role.

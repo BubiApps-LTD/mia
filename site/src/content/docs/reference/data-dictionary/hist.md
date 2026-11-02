@@ -161,7 +161,7 @@ Every pull version of core.ad_perf_campaign_country_daily: the rows of every com
 
 ## hist.app_builds
 
-App build and release history: App Store Connect builds with their version and release state and Google Play track releases with their version codes, with the repo commit when known, one version per run of equal snapshots. The pulls are follow-up tasks; until then the table is empty.
+App build and release history: App Store Connect builds with their version and release state and Google Play track releases with their version codes, with the repo commit when known, one version per run of equal snapshots. App Store Connect builds are pulled daily (the key needs the App Manager role); the Play pull is a follow-up task, so Play rows are missing until then.
 
 - **Grain:** one row per store app build or release and version as MIA observed it
 - **Keys:** `source`, `account_id`, `store_app_ref`, `track`, `build`, `valid_from`
@@ -177,9 +177,10 @@ App build and release history: App Store Connect builds with their version and r
 
 **Pitfalls**
 
-- Empty until MIA pulls the source: the stream is declared but no connector pulls it yet (owner decision KR4).
+- Google Play rows are missing until MIA pulls track releases (owner decision KR4); App Store Connect rows need a key with the App Manager role.
 - A version is known from the first snapshot that showed it, so valid_from can be up to a snapshot interval after the real change.
-- repo_commit is NULL unless a repo tag or the build's own metadata names the commit; MIA never guesses it from dates (V-07).
+- repo_commit is NULL unless the source names the commit (App Store: the source commit of the Xcode Cloud run that made the build); MIA never guesses it from versions or dates (V-07).
+- App Store Connect does not state when a version went live: released_at is NULL for App Store builds.
 - A Play version code is listed once per track it was released to.
 
 | Column | Type | Description | Notes |
@@ -196,7 +197,7 @@ App build and release history: App Store Connect builds with their version and r
 | `release_state` |  | The App Store version state or the Play release status as the store reports it. |  |
 | `released_at` |  | When the store released the version (UTC), if it reports it. |  |
 | `user_fraction` |  | Play staged rollout fraction as Play reports it; NULL for a full or App Store release. | additivity not_additive |
-| `repo_commit` |  | The repo commit the build was made from, when a tag or the build names it. |  |
+| `repo_commit` |  | The repo commit the build was made from, when the source names it (App Store: the Xcode Cloud run's source commit). |  |
 | `valid_from` |  | When MIA first saw this version (UTC, the pulled_at of the first snapshot that showed it). |  |
 | `valid_to` |  | When MIA first saw a different version or none (UTC); infinity while current. |  |
 | `project_id` |  | The app's project from the store_app binding (link.store_app); NULL when unassigned. |  |
@@ -337,7 +338,7 @@ Paywall configuration history of Superwall and Adapty: placements with the paywa
 
 ## hist.product_prices
 
-Store price history of in-app purchases and subscriptions: App Store Connect price schedules and Google Play base plan, offer and one-time product regional prices, one version per run of equal snapshots. The pulls and their permissions are follow-up tasks (App Store Connect App Manager role, Play monetization read); until then the table is empty.
+Store price history of in-app purchases and subscriptions: App Store Connect price schedules and Google Play base plan, offer and one-time product regional prices, one version per run of equal snapshots. App Store Connect price schedules are pulled daily (the key needs the App Manager role); the Play pull and its monetization read permission are a follow-up task, so Play rows are missing until then.
 
 - **Grain:** one row per store product price entry and version as MIA observed it
 - **Keys:** `source`, `account_id`, `store_app_ref`, `product_id`, `base_plan_id`, `offer_id`, `country`, `source_start_date`, `valid_from`
@@ -352,7 +353,8 @@ Store price history of in-app purchases and subscriptions: App Store Connect pri
 
 **Pitfalls**
 
-- Empty until MIA pulls the source: the stream is declared but no connector pulls it yet (owner decision KR4).
+- Google Play rows are missing until MIA pulls base plan prices (owner decision KR4); App Store Connect rows need a key with the App Manager role.
+- App Store Connect lists both manually set and automatically equalized prices (manual = false); a product has one entry per territory and scheduled start.
 - A version is known from the first snapshot that showed it, so valid_from can be up to a snapshot interval after the real change.
 - App Store Connect schedules carry their own start and end dates (source_start_date, source_end_date), which may lie in the future; valid_from/valid_to say when MIA saw the schedule entry, not when the price applies.
 - Prices are the store's amounts in the country's currency; MIA converts nothing.
@@ -363,7 +365,7 @@ Store price history of in-app purchases and subscriptions: App Store Connect pri
 | `account_id` |  | The store account (App Store Connect team or Play developer account). |  |
 | `store_app_ref` |  | The store's app key: App Store Apple ID or Play package name. |  |
 | `product_id` |  | The store product id (App Store product id, Play product id). |  |
-| `product_kind` |  | subscription, in_app_purchase or one_time as the store reports the product type. |  |
+| `product_kind` |  | The product type: App Store in-app purchase type (CONSUMABLE, NON_CONSUMABLE, NON_RENEWING_SUBSCRIPTION) or AUTO_RENEWABLE_SUBSCRIPTION; Play subscription or one_time. |  |
 | `base_plan_id` |  | The Play subscription base plan; NULL for App Store and one-time products. |  |
 | `offer_id` |  | The Play offer the price belongs to; NULL for a base plan price. |  |
 | `country` |  | The territory (App Store, ISO 3166 alpha-3) or region code (Play, alpha-2) as the store reports it. |  |

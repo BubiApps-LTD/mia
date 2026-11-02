@@ -3,8 +3,9 @@
 -- keys: source, account_id, store_app_ref, product_id, base_plan_id, offer_id, country, source_start_date, valid_from
 -- Store price history (P7.05, SCD2): App Store Connect price schedules of in-app purchases and subscriptions
 -- (app_store_connect/price_schedules) and Google Play base plan, offer and one-time product regional prices
--- (google_play/base_plan_prices). Both streams are declared but not pulled yet (owner decision KR4; the pulls
--- and their permissions are TODO P7.11 and P7.12), so the table is empty until then.
+-- (google_play/base_plan_prices). The App Store Connect stream is pulled since P7.11 (App Manager role); the
+-- Play stream is declared but not pulled yet (owner decision KR4, TODO P7.12), so its rows are missing until
+-- then.
 -- Every published pull is a full snapshot of the account. A price entry (store app, product, base plan,
 -- offer, country, the store's own start date) has a version per run of snapshots with the same content:
 -- valid_from is the pulled_at of the first snapshot that showed it, valid_to the pulled_at of the first

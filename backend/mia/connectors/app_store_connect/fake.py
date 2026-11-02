@@ -26,6 +26,15 @@ pre-signed ``url`` on ``SEGMENT_HOST`` (served without a token; a token sent the
 - Analytics in ``docs_sample()``: MagicWeather has an ONGOING and a snapshot request with the engagement and
   downloads reports (instances processed 2026-01-06 and 2026-01-07, the latter in two segments); PocketSky
   has no request yet.
+- Price schedules and builds (P7.11): ``GET /v1/apps/{id}/inAppPurchasesV2``,
+  ``/v1/inAppPurchasePriceSchedules/{id}/manualPrices`` and ``/automaticPrices``,
+  ``/v1/apps/{id}/subscriptionGroups``,
+  ``/v1/subscriptionGroups/{id}/subscriptions``, ``/v1/subscriptions/{id}/prices`` (price points and
+  territories as ``included``), ``/v1/builds?filter[app]=`` (pre-release and app store versions as
+  ``included``), ``/v1/apps/{id}/ciProduct`` (404 without Xcode Cloud) and ``/v1/ciProducts/{id}/buildRuns``.
+  In ``docs_sample()`` MagicWeather has a non-consumable (one manual, two automatic prices) and a monthly
+  subscription (three prices, one of them scheduled for later) and three builds, two of them made by Xcode
+  Cloud; PocketSky has one build and no product.
 - ``docs_key()`` makes a fresh P-256 key (never committed); ``docs_credential(key)`` is its credential.
 """
 
@@ -126,6 +135,74 @@ class FakeTeam:
     """Request id → its reports (id, name, category)."""
     analytics_instances: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
     """Report id → its instances (id, granularity, processingDate, segments: TSV texts)."""
+    in_app_purchases: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
+    """App id → its in-app purchases (id, productId, inAppPurchaseType, manual and automatic prices)."""
+    subscription_groups: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
+    """App id → its subscription groups (id, subscriptions: id, productId, prices: price entries)."""
+    builds: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
+    """App id → its builds (id, version, uploadedDate, processingState, preRelease, appStoreVersion)."""
+    ci_products: dict[str, dict[str, Any]] = field(default_factory=dict)
+    """App id → its Xcode Cloud product (id, runs: id, commitSha, builds: build ids)."""
+
+
+def price(entry_id: str, territory: str, currency: str, point: str, customer: str, proceeds: str,
+          start: str | None = None, end: str | None = None) -> dict[str, Any]:  # fmt: skip
+    """A price entry of an in-app purchase or subscription with its price point and territory."""
+    return {
+        "id": entry_id, "startDate": start, "endDate": end, "territory": territory, "currency": currency,
+        "point": point, "customerPrice": customer, "proceeds": proceeds,
+    }  # fmt: skip
+
+
+def build(build_id: str, number: str, version: str, uploaded: str, state: str = "VALID",
+          release_state: str | None = None) -> dict[str, Any]:  # fmt: skip
+    """A build with its pre-release version and, when ``release_state`` is given, its app store version."""
+    return {
+        "id": build_id, "version": number, "uploadedDate": uploaded, "processingState": state,
+        "preRelease": {"id": f"pre-{version}", "version": version, "platform": "IOS"},
+        "appStoreVersion": None if release_state is None else {
+            "id": f"asv-{version}", "versionString": version, "platform": "IOS",
+            "appStoreState": release_state, "appVersionState": release_state},
+    }  # fmt: skip
+
+
+def config_sample() -> tuple[dict[str, Any], dict[str, Any], dict[str, Any], dict[str, Any]]:
+    """MagicWeather's and PocketSky's products, prices and builds (``docs_sample``)."""
+    purchases = {
+        "1584931234": [
+            {"id": "6450000001", "productId": "mw_remove_ads", "inAppPurchaseType": "NON_CONSUMABLE",
+             "manual": [price("iap-p1", "USA", "USD", "pp-usa-299", "2.99", "2.54")],
+             "automatic": [price("iap-p2", "DEU", "EUR", "pp-deu-299", "2.99", "2.11"),
+                           price("iap-p3", "TUR", "TRY", "pp-tur-99", "99.99", "70.62")]},
+        ],
+        "1601234567": [],
+    }  # fmt: skip
+    groups = {
+        "1584931234": [
+            {"id": "21034567", "subscriptions": [
+                {"id": "1584939876", "productId": "mw_premium_monthly", "prices": [
+                    price("sp-1", "USA", "USD", "spp-usa-999", "9.99", "6.99", start="2025-06-01"),
+                    price("sp-2", "USA", "USD", "spp-usa-1299", "12.99", "9.09", start="2026-02-01"),
+                    price("sp-3", "DEU", "EUR", "spp-deu-999", "9.99", "7.05")]}]},
+        ],
+    }  # fmt: skip
+    builds = {
+        "1584931234": [
+            build("bld-305", "305", "3.2.0", "2025-12-01T10:00:00-08:00",
+                  release_state="REPLACED_WITH_NEW_VERSION"),
+            build("bld-310", "310", "3.2.1", "2026-01-02T10:00:00-08:00", release_state="READY_FOR_SALE"),
+            build("bld-312", "312", "3.3.0", "2026-01-09T09:30:00-08:00", state="PROCESSING"),
+        ],
+        "1601234567": [build("bld-ps-1", "1", "1.0", "2025-11-20T12:00:00Z", release_state="READY_FOR_SALE")],
+    }  # fmt: skip
+    ci = {
+        "1584931234": {"id": "ci-mw", "runs": [
+            {"id": "run-41", "commitSha": "9fceb02d0ae598e95dc970b74767f19372d61af8", "builds": ["bld-310"]},
+            {"id": "run-44", "commitSha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678", "builds": ["bld-312"]},
+            {"id": "run-45", "commitSha": None, "builds": []},
+        ]},
+    }  # fmt: skip
+    return purchases, groups, builds, ci
 
 
 def download_line(day: str, territory: str, kind: str, counts: str, **cells: str) -> dict[str, str]:
@@ -269,6 +346,7 @@ def docs_sample() -> FakeTeam:
         "Customer Currency": "USD",
     }  # fmt: skip
     requests, reports, instances = analytics_sample()
+    purchases, groups, builds, ci = config_sample()
     footer = "\nTotal_Rows\t1\nTotal_Amount\t782.88\nTotal_Units\t112\n"
     return FakeTeam(
         apps=[
@@ -298,6 +376,10 @@ def docs_sample() -> FakeTeam:
         analytics_requests=requests,
         analytics_reports=reports,
         analytics_instances=instances,
+        in_app_purchases=purchases,
+        subscription_groups=groups,
+        builds=builds,
+        ci_products=ci,
         reviews={
             "1584931234": [
                 {
@@ -469,6 +551,9 @@ class FakeAppStoreConnectApi:
                 for a in (self.team.apps if self.team else [])
             ]
             return self._page(path, q, items, [])
+        config = self._config(path, q)
+        if config is not None:
+            return config
         if path.startswith("/v1/apps/") and path.endswith("/customerReviews"):
             app_id = path.split("/")[3]
             reviews = (self.team.reviews if self.team else {}).get(app_id)
@@ -476,6 +561,112 @@ class FakeAppStoreConnectApi:
                 return _error(404, "NOT_FOUND", "The specified resource does not exist.")
             return self._reviews(path, q, reviews)
         return _error(404, "NOT_FOUND", "The specified resource does not exist.")
+
+    def _config(self, path: str, q: Mapping[str, str]) -> Response | None:
+        """The price schedule and build endpoints (P7.11); ``None`` for any other path."""
+        team = self.team or FakeTeam()
+        parts = path.split("/")
+        missing = _error(404, "NOT_FOUND", "The specified resource does not exist.")
+        if len(parts) == 5 and parts[2] == "apps" and parts[4] == "inAppPurchasesV2":
+            items = [{"type": "inAppPurchases", "id": p["id"], "attributes": {
+                "productId": p["productId"], "inAppPurchaseType": p["inAppPurchaseType"]}}
+                for p in team.in_app_purchases.get(parts[3], [])]  # fmt: skip
+            return self._page(path, q, items, [])
+        if len(parts) == 5 and parts[2] == "inAppPurchasePriceSchedules":
+            purchase = next(
+                (p for a in team.in_app_purchases.values() for p in a if p["id"] == parts[3]), None
+            )
+            if purchase is None or parts[4] not in ("manualPrices", "automaticPrices"):
+                return missing
+            entries = purchase["manual" if parts[4] == "manualPrices" else "automatic"]
+            return self._prices(path, q, entries, "inAppPurchasePrices", "inAppPurchasePricePoint", parts[4])
+        if len(parts) == 5 and parts[2] == "apps" and parts[4] == "subscriptionGroups":
+            items = [{"type": "subscriptionGroups", "id": g["id"], "attributes": {}}
+                     for g in team.subscription_groups.get(parts[3], [])]  # fmt: skip
+            return self._page(path, q, items, [])
+        if len(parts) == 5 and parts[2] == "subscriptionGroups" and parts[4] == "subscriptions":
+            group = next(
+                (g for a in team.subscription_groups.values() for g in a if g["id"] == parts[3]), None
+            )
+            if group is None:
+                return missing
+            items = [{"type": "subscriptions", "id": x["id"], "attributes": {"productId": x["productId"]}}
+                     for x in group["subscriptions"]]  # fmt: skip
+            return self._page(path, q, items, [])
+        if len(parts) == 5 and parts[2] == "subscriptions" and parts[4] == "prices":
+            sub = next((x for a in team.subscription_groups.values() for g in a for x in g["subscriptions"]
+                        if x["id"] == parts[3]), None)  # fmt: skip
+            if sub is None:
+                return missing
+            return self._prices(path, q, sub["prices"], "subscriptionPrices", "subscriptionPricePoint", None)
+        if path == "/v1/builds":
+            if "filter[app]" not in q:
+                return _error(400, "PARAMETER_ERROR.REQUIRED", "filter[app] is required.")
+            return self._builds(path, q, team.builds.get(q["filter[app]"], []))
+        if len(parts) == 5 and parts[2] == "apps" and parts[4] == "ciProduct":
+            product = team.ci_products.get(parts[3])
+            if product is None:
+                return missing
+            return Response(200, {"data": {"type": "ciProducts", "id": product["id"],
+                                           "attributes": {"productType": "APP"}}}, JSON)  # fmt: skip
+        if len(parts) == 5 and parts[2] == "ciProducts" and parts[4] == "buildRuns":
+            product = next((c for c in team.ci_products.values() if c["id"] == parts[3]), None)
+            if product is None:
+                return missing
+            items = []
+            for run in product["runs"]:
+                source = {"commitSha": run["commitSha"], "message": "release"} if run["commitSha"] else None
+                items.append({"type": "ciBuildRuns", "id": run["id"], "attributes": {"sourceCommit": source},
+                              "relationships": {"builds": {"data": [
+                                  {"type": "builds", "id": b} for b in run["builds"]]}}})  # fmt: skip
+            return self._page(path, q, items, [])
+        return None
+
+    def _prices(
+        self, path: str, q: Mapping[str, str], entries: list[dict[str, Any]], kind: str, point: str,
+        relation: str | None,
+    ) -> Response:  # fmt: skip
+        point_type = f"{point}s"
+        items, extra = [], []
+        for e in entries:
+            attributes: dict[str, Any] = {"startDate": e["startDate"], "endDate": e["endDate"]}
+            if relation is not None:
+                attributes["manual"] = relation == "manualPrices"
+            if kind == "subscriptionPrices":
+                attributes = {"startDate": e["startDate"], "preserved": False}
+            items.append({"type": kind, "id": e["id"], "attributes": attributes, "relationships": {
+                point: {"data": {"type": point_type, "id": e["point"]}},
+                "territory": {"data": {"type": "territories", "id": e["territory"]}}}})  # fmt: skip
+            extra.append(
+                {
+                    "type": point_type,
+                    "id": e["point"],
+                    "attributes": {"customerPrice": e["customerPrice"], "proceeds": e["proceeds"]},
+                }
+            )
+            extra.append(
+                {"type": "territories", "id": e["territory"], "attributes": {"currency": e["currency"]}}
+            )
+        return self._page(path, q, items, extra if "include" in q else [])
+
+    def _builds(self, path: str, q: Mapping[str, str], builds: list[dict[str, Any]]) -> Response:
+        items, extra = [], []
+        for b in builds:
+            relationships: dict[str, Any] = {
+                "preReleaseVersion": {"data": {"type": "preReleaseVersions", "id": b["preRelease"]["id"]}},
+                "appStoreVersion": {"data": None},
+            }
+            extra.append({"type": "preReleaseVersions", "id": b["preRelease"]["id"],
+                          "attributes": {k: v for k, v in b["preRelease"].items() if k != "id"}})  # fmt: skip
+            store = b["appStoreVersion"]
+            if store is not None:
+                relationships["appStoreVersion"] = {"data": {"type": "appStoreVersions", "id": store["id"]}}
+                extra.append({"type": "appStoreVersions", "id": store["id"],
+                              "attributes": {k: v for k, v in store.items() if k != "id"}})  # fmt: skip
+            items.append({"type": "builds", "id": b["id"], "attributes": {
+                "version": b["version"], "uploadedDate": b["uploadedDate"],
+                "processingState": b["processingState"]}, "relationships": relationships})  # fmt: skip
+        return self._page(path, q, items, extra if "include" in q else [])
 
     def _instance(self, instance_id: str) -> dict[str, Any] | None:
         for instances in (self.team.analytics_instances if self.team else {}).values():
@@ -569,8 +760,15 @@ class FakeAppStoreConnectApi:
         page = items[offset : offset + limit]
         body: dict[str, Any] = {"data": page, "links": {"self": f"https://{self.host}{path}"}}
         if included:
-            ids = {(r.get("relationships") or {}).get("response", {}).get("data", {}).get("id") for r in page}
-            body["included"] = [i for i in included if i["id"] in ids]
+            # the resources the page's relationships point at, once each
+            refs = set()
+            for r in page:
+                for link in (r.get("relationships") or {}).values():
+                    data = link.get("data")
+                    for d in data if isinstance(data, list) else [data] if data else []:
+                        refs.add((d["type"], d["id"]))
+            unique = {(i["type"], i["id"]): i for i in included if (i["type"], i["id"]) in refs}
+            body["included"] = list(unique.values())
         if offset + limit < len(items):
             host = self.redirect_host or self.host
             nxt = {**q, "cursor": str(offset + limit)}
