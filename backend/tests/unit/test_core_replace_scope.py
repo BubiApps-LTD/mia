@@ -207,6 +207,7 @@ PICKS_NO_WINNER = {
 def _revision_readers() -> list[tuple[str, str, str, str]]:
     """``(source, stream, declared revision, model file)`` for every model reading a stream whose connector
     declares a ``source_revision`` (its raw view, or its pulls in ``raw.published_pulls``)."""
+    from mia.connectors.base import ConnectorSpec
     from mia.connectors.registry import CONNECTORS
 
     root = models_dir()
@@ -214,7 +215,9 @@ def _revision_readers() -> list[tuple[str, str, str, str]]:
     out: list[tuple[str, str, str, str]] = []
     for factory in CONNECTORS:
         connector = factory()
-        for stream in connector.spec.streams:
+        spec = getattr(connector, "spec", None)
+        assert isinstance(spec, ConnectorSpec), connector.id
+        for stream in spec.streams:
             revision = stream.replacement.source_revision
             if revision is None:
                 continue

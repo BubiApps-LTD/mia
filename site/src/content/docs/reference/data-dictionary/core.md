@@ -27,7 +27,7 @@ Facts and entities as the sources report them, one shape per kind of data.
 | [core.conversion_actions](#coreconversion_actions) | one row per ad platform account and conversion action, its newest snapshot |
 | [core.customer_attributes](#corecustomer_attributes) | one row per provider customer and attribute key |
 | [core.customers](#corecustomers) | one row per provider customer |
-| [core.firebase_events](#corefirebase_events) | one row per exported GA4 event of a dataset day (its newest pull) |
+| [core.firebase_events](#corefirebase_events) | one row per exported GA4 event of a dataset day (its winning pull, by newest table revision) |
 | [core.fx_rates](#corefx_rates) | one row per reference day, base and quote currency |
 | [core.ga4_report_rows](#corega4_report_rows) | one row per GA4 property, report definition, day, cohort day offset, dimension combination and metric |
 | [core.google_asset_perf_daily](#coregoogle_asset_perf_daily) | one row per Google Ads ad group, asset, field type and source day, from the winning pull of its account day |
@@ -731,10 +731,10 @@ RevenueCat customers (app user ids) of every connected RevenueCat project as of 
 
 Firebase / GA4 events of the BigQuery export (C-07 deep mode): every event of the export's daily tables events_YYYYMMDD, one row per event, with its parameters and the user's properties as MAPs. Event-level data exactly as GA4 exported it; MIA computes nothing.
 
-- **Grain:** one row per exported GA4 event of a dataset day (its newest pull)
+- **Grain:** one row per exported GA4 event of a dataset day (its winning pull, by newest table revision)
 - **Keys:** `dataset`, `source_date`, `event_ts`, `event_name`, `user_pseudo_id`, `stream_id`, `event_bundle_sequence_id`, `batch_ordering_id`, `batch_page_id`, `batch_event_index`
 - **Sources:** `bigquery_bridge/events`
-- **Restatement window:** The export adds late events to a daily table for up to 3 days, so D-1…D-3 are read again on every pull and the newest pull of a dataset day replaces it in full.
+- **Restatement window:** The export adds late events to a daily table for up to 3 days, so D-1…D-3 are read again on every pull and the pull of the newest table revision (lastModifiedTime, the pull's source_revision; then the newest pull) of a dataset day replaces it in full, so a slower pull of an older table version never wins.
 - **Catalog file:** `warehouse/catalog/core/firebase_events.yaml`
 
 **Join recipes**
