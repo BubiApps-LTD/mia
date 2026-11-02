@@ -235,3 +235,25 @@ def test_tenjin_live_check_needs_the_app_ids() -> None:
 
     assert set(LIVE_ENV["tenjin"]) == {ENV_TOKEN, ENV_APPS}
     assert missing_env("tenjin", {ENV_TOKEN: TOKEN}) == (ENV_APPS,)
+
+
+async def test_revenuecat_live_check_does_not_scan_every_customer(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The full scan reads every customer and three lists per customer; the live check reads one page of
+    # each list and the sub-lists of the first customer only, whatever the size of the customer base.
+    from mia.connectors.revenuecat import RevenueCatConnector
+    from mia.connectors.revenuecat.fake import FakeRevenueCatApi, contract_world
+
+    monkeypatch.setenv("MIA_REVENUECAT_SECRET_KEY", TOKEN)
+    world = contract_world()
+    api = FakeRevenueCatApi(world, page_size=2)
+    env = {"MIA_REVENUECAT_SECRET_KEY": TOKEN}
+    result = await live_check(
+        RevenueCatConnector(), date(2026, 10, 27), date(2026, 10, 29), env=env, transport=api
+    )
+    assert result.status == "ok", result
+    assert result.rows
+    customer_calls = [u for u in api.seen if "/customers/" in u]
+    assert customer_calls, "the first customer's subscriptions, purchases and attributes are read"
+    assert all("contract-user-0" in u for u in customer_calls), customer_calls
+    assert not any("starting_after" in u for u in api.seen), "no list is followed past its first page"
+    assert len(api.seen) <= 1 + 6 * len(world)

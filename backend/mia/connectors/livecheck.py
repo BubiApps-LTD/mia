@@ -156,7 +156,10 @@ async def live_check(
     transport: Transport | None = None,
     clock: Callable[[], float] = time.monotonic,
 ) -> LiveResult:
-    """Pull ``[start, end]`` once from the source; nothing is stored. Errors become a ``fail`` result."""
+    """Pull ``[start, end]`` once from the source; nothing is stored. Errors become a ``fail`` result.
+
+    A connector whose ``pull`` has no window (a full snapshot such as the RevenueCat scan) offers a bounded
+    ``live_probe(client, start, end)`` instead; the live check calls it in place of ``pull``."""
     env = os.environ if env is None else env
     versions = api_versions(connector)
 
@@ -174,7 +177,8 @@ async def live_check(
     client = make_client(connector.egress_domains, inner, rate_limit=rate_limit)
     began = clock()
     try:
-        rows = await connector.pull(client, start, end)
+        probe = getattr(connector, "live_probe", None)
+        rows = await (probe(client, start, end) if callable(probe) else connector.pull(client, start, end))
     except Exception as exc:  # every failure is a finding of the live check
         kind = type(exc).__name__ if isinstance(exc, ConnectorError) else f"unexpected {type(exc).__name__}"
         message = _redactor(env).text(str(exc))[:MESSAGE_MAX]
