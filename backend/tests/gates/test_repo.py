@@ -696,6 +696,28 @@ def test_repo_list_cuts_a_sync_error_that_alone_exceeds_the_budget() -> None:
     assert any("sync error text was cut" in n for n in cut.notes)
 
 
+async def test_repo_list_cuts_a_default_branch_that_alone_exceeds_the_budget(site: Site) -> None:
+    """A valid branch of 255 astral characters is ~3 KB of escaped JSON: more than a 1,000-token page."""
+    branch = "/".join(["\U0001f600" * 60] * 4)
+    store = ProjectStore(site.engine)
+    store.bind_repo(NOTES_PRJ, CONN, "acme/emoji", default_branch=branch, role="shared")
+    git("check-ref-format", "--branch", branch, cwd=site.data)
+    server = server_for(site)
+    pages = await _list_pages(server, {"project": NOTES_PRJ}, 1_000)  # each page fits the budget
+    rows = [row for page in pages for row in page["repos"] if row["repo"] == "acme/emoji"]
+    assert len(rows) == 1
+    assert rows[0]["default_branch"].endswith("...")
+    assert branch.startswith(rows[0]["default_branch"].removesuffix("..."))
+    page = next(p for p in pages if rows[0] in p["repos"])
+    assert page["truncated"]
+    assert any("default branch name was cut" in n for n in page["notes"])
+    whole = (
+        await call(server, EVERYONE, "repo_list", {"project": NOTES_PRJ, "budget": 20_000})
+    ).structured_content
+    assert whole is not None
+    assert [r["default_branch"] for r in whole["repos"] if r["repo"] == "acme/emoji"] == [branch]
+
+
 async def test_refusals_are_one_line_tool_errors(site: Site) -> None:
     server = server_for(site)
     refusals = [

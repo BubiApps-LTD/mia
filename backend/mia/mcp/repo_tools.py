@@ -238,9 +238,9 @@ def _page_repos(
     """The rows from ``repos[first]`` (its paths from ``offset``) that fit ``room`` bytes, and the cursor.
 
     Whole rows are kept while they fit. A first row that does not fit on its own keeps as many paths as fit
-    (its ``error`` text is cut when not even one path does), so every call makes progress unless one path
-    alone is larger than the budget. The cursor is ``(skip, paths_skip)`` of the rest, ``None`` when all
-    was returned.
+    (its ``error`` text, then its ``default_branch``, is cut when not even one path does), so every call
+    makes progress unless one path alone is larger than the budget. The cursor is ``(skip, paths_skip)`` of
+    the rest, ``None`` when all was returned.
     """
     rows: list[dict[str, Any]] = []
     used = 0
@@ -256,15 +256,16 @@ def _page_repos(
             return rows, (i, 0)
         paths: list[str] = row["paths"]
         row["paths"] = []
-        error = row["error"]
         target = room - (_size(paths[0]) if paths else 0)  # leave room for one path, so the cursor moves
-        if error and _size(row) > target:
-            while error and _size({**row, "error": error + "..."}) > target:
-                error = error[: len(error) * 3 // 4]
-            row["error"] = error + "..."
-            cut.note(
-                "the sync error text was cut by the token budget: call with a larger budget for all of it"
-            )
+        # the sync error first, then the default branch (255 astral characters are ~3 KB of escaped JSON)
+        for key, what in (("error", "sync error text"), ("default_branch", "default branch name")):
+            text = row.get(key)
+            if not text or _size(row) <= target:
+                continue
+            while text and _size({**row, key: text + "..."}) > target:
+                text = text[: len(text) * 3 // 4]
+            row[key] = text + "..."
+            cut.note(f"the {what} was cut by the token budget: call with a larger budget for all of it")
         keep = _fit(paths, room - _size(row))
         row["paths"] = paths[:keep]
         rows.append(row)
