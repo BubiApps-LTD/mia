@@ -13,7 +13,7 @@ NOT_STARTED · IN_PROGRESS (at least one task done) · BLOCKED (only manual task
 |---|---|---|---|
 | P0 | BLOCKED | Foundation, gates and desk spikes | P0.13 (⏸M03) |
 | P1 | DONE | Core platform | — |
-| P2 | IN_PROGRESS | Panel shell and setup wizard | — (review follow-ups done; phase-end K2 pending) |
+| P2 | DONE | Panel shell and setup wizard | — |
 | P3 | DONE | MCP core | — (MV-03 open) |
 | P4 | BLOCKED | Connector wave 1 | P4.01 (⏸M04; P4.14, P4.15 ⏸M04) |
 | P5 | IN_PROGRESS | Connector wave 2 | P5.08 (late review follow-up; P5.07 ⏸M04) |
@@ -70,7 +70,7 @@ infra/scripts/gate next --check-budget
 
 ## P2 — Panel shell and setup wizard
 
-- **Durum:** IN_PROGRESS
+- **Durum:** DONE
 - **Bağımlılık:** P1
 - **Amaç:** A panel in which the user completes installation: auth, wizard, projects, connections, unassigned items, data explorer and settings ([panel](docs/panel/panel.md)).
 
