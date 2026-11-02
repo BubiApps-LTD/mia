@@ -34,3 +34,39 @@
 infra/scripts/gate verify:batch
 infra/scripts/gate verify:smoke
 ```
+
+## P3 — MCP core
+
+- **Durum:** IN_PROGRESS
+- **Bağımlılık:** P1
+- **Amaç:** An agent can query the demo data through one authenticated, sandboxed, project-scoped MCP endpoint ([server](../mcp/server.md), [tools](../mcp/tools.md), [sandbox](../mcp/sandbox.md)).
+
+### Tasks
+- [x] **P3.01 — MCP mount.** `MCPServer` on FastAPI (`/mcp`, streamable HTTP, lifespan session manager), `server/discover`, deterministic `tools/list` with `ttlMs`, host validation filled from the public URL. Kritik yol.
+- [x] ⛓P3.01 **P3.02 — Bearer tokens (S-03).** Panel MCP tab: create/revoke, scopes `read`/`propose`, project restriction, hash-only storage, client config snippets; unauthenticated request → 401 in every configuration. Kritik yol.
+- [x] ⛓P3.01 **P3.03 — Server instructions.** `mia/mcp/instructions.md` (English, ≤ 2,500 tokens, the ten headings of [instructions](../mcp/instructions.md)); `instructions:lint` real. Kritik yol.
+- [x] **P3.04 — Query sandbox (S-02).** Worker-side DuckDB settings locked, single-statement pre-check, allowed statement list, rejected file functions, timeout 30 s default / 120 s max; `sandbox:test` with 40+ hostile queries. Kritik yol.
+- [x] ⛓P3.04 **P3.05 — Permission-aware SQL compiler (U-09).** sqlglot (DuckDB dialect) rewrites project-scoped logical names to filtered physical ones; rejects catalog-qualified names, system views, dynamic SQL, non-allowlisted functions; filters mixed raw pulls row-level; portfolio only with permission. Kritik yol.
+- [x] ⛓P3.05 **P3.06 — Provenance and token budget (U-03).** Provenance footer first in every result, compact table text + `structuredContent`, ~8k default / ~20k max tokens, `query_id` paging bound to token + project + permission version; `mcp:budget` real. Kritik yol.
+- [x] ⛓P3.06 **P3.07 — Read tools.** `mia_overview`, `projects_list`, `project_resolve` (fuzzy, returns candidates when ambiguous), `project_overview`, `catalog_list`, `catalog_describe`, `sql_query`, `sql_page`, `sync_status`, `entity_history` with schemas and annotations. Kritik yol.
+- [x] ⛓P3.07 **P3.08 — Resources and prompts.** `mia://catalog`, `mia://caveats`, `mia://projects/{project_id}`; the six method prompts of [instructions](../mcp/instructions.md) passing `instructions:lint` (D-11). Kritik yol.
+- [x] ⛓P3.07 **P3.09 — Exposure policy (S-10).** `pii_class`/`mcp_exposure` applied by the compiler (consistent hash, hide), per-token table allowlist, "disable user-level tables" switch. Kritik yol.
+- [x] ⛓P3.07 **P3.10 — Untrusted data and conformance (S-08).** Free text from sources and repos marked as untrusted data; `mcp:conformance` (deterministic list, valid schemas, annotations, 401, provenance, injection set). Kritik yol.
+- [x] ⛓P3.09 **P3.11 — isolation:test and scn_project_isolation (query side).** Two projects sharing one account connection; escape attempts, cross-token `query_id`, leaks in samples/meta/resources/errors, restricted token asking for portfolio. Kritik yol.
+- [x] ⛓P3.02 **P3.12 — MCP audit.** `mcp_calls` table (no secrets) and the recent-calls view in the panel MCP tab.
+- [x] ⛓P3.02 **P3.13 — mia mcp-stdio.** Local stdio bridge to the HTTP endpoint with the same bearer token, then a `.mcpb` package for Claude Desktop.
+- [x] ⛓P3.07 **P3.14 — scn_install_demo (J-01).** Clean machine, demo mode → first MCP answer in < 5 min; `verify:smoke` calls every read tool.
+- [x] ⛓P3.07 **P3.15 — perf:bench.** Benchmarks for the [performance targets](../operations/performance.md) on synthetic data (20 apps × 2 years): `sql_query` p95, boot time, idle memory, lake file count and open time.
+- [x] ⛓P3.13 **P3.16 — Real client check (K4).** Connect Claude Code, Cursor and Codex CLI to a local demo install; add an MV row with screenshots.
+- [x] ⛓P3.07 **P3.17 — Keep the EXPLAIN, DESCRIBE or SUMMARIZE prefix when `sql_query` binds params.** `bind_params` (`backend/mia/mcp/reader.py:1040`) re-renders only `precheck(sql).tree`, so `EXPLAIN SELECT ... WHERE project_id = $1` with `params=['x']` runs as a plain SELECT and returns rows instead of a plan; `DESCRIBE`/`SUMMARIZE` and `EXPLAIN ANALYZE` lose their keyword too. Keep the statement keyword when binding; test each statement with and without params gives the same kind of result. Kritik yol. Kaynak: P3 faz review.
+- [x] ⛓P3.07 **P3.18 — `Caller.of` fails closed for an unknown token type (U-09).** `Caller.of` (`backend/mia/mcp/reader.py:123`) returns `projects=None` for any token that is not a `MiaAccessToken`, which `resolve_scope` reads as all projects plus the portfolio; a custom `token_verifier` passed to `create_app` that returns a plain SDK `AccessToken` can read every project. Map an unknown token type to no projects (or refuse it); test a plain `AccessToken` is refused for project and portfolio queries. Kritik yol. Kaynak: P3 faz review.
+
+### Kabul kriterleri
+- `scn_install_demo` passes.
+- Real connection with Claude Code, Cursor and Codex CLI (K4, screenshot evidence).
+
+### Doğrulama
+```bash
+infra/scripts/gate verify:batch
+infra/scripts/gate verify:smoke
+```

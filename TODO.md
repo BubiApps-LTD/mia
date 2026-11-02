@@ -14,16 +14,16 @@ NOT_STARTED · IN_PROGRESS (at least one task done) · BLOCKED (only manual task
 | P0 | BLOCKED | Foundation, gates and desk spikes | P0.13 (⏸M03) |
 | P1 | DONE | Core platform | — |
 | P2 | IN_PROGRESS | Panel shell and setup wizard | P2.17 (review follow-ups P2.17, P2.18) |
-| P3 | DONE | MCP core | — (MV-03 open; P3 phase review r0 result pending) |
+| P3 | DONE | MCP core | — (MV-03 open) |
 | P4 | BLOCKED | Connector wave 1 | P4.01 (⏸M04; P4.14, P4.15 ⏸M04) |
-| P5 | BLOCKED | Connector wave 2 | P5.07 (⏸M04; P5 phase review r0 result pending) |
+| P5 | IN_PROGRESS | Connector wave 2 | P5.08 (late review follow-up; P5.07 ⏸M04) |
 | P6 | IN_PROGRESS | Connector wave 3 | P6.11 (P6.09 ⏸M05, P6.10 ⏸M17) |
-| P7 | IN_PROGRESS | Link layer and automatic assignment | P7.11 (P7.04–P7.08 done; P7.11–P7.15 open; review follow-up P7.16 from the KARAR phase review) |
+| P7 | IN_PROGRESS | Link layer and automatic assignment | P7.11 (P7.04–P7.08 done; P7.11–P7.15 open; review follow-ups P7.16 from the KARAR phase review, P7.17 from the late P7 review) |
 | P8 | IN_PROGRESS | GitHub integration | P8.05 (review follow-ups P8.05–P8.08) |
 | P9 | IN_PROGRESS | Approved write engine | P9.13 (review follow-ups P9.13–P9.15; P9.12 ⏸M04) |
-| P10 | BLOCKED | Remote access, OAuth, backup | P10.07 (⏸M10; P10 phase review r0 result pending) |
-| P11 | BLOCKED | Pilot | P11.03 (⏸M04,M06,M10; P11.04–P11.09 wait on P11.03; P11 phase review r0 result pending) |
-| P12 | IN_PROGRESS | Open source launch preparation | P12.11 (review follow-up P12.14; P12.12, P12.13 open; P12.09 K4 fresh-install run failed; P12.07 ⏸M12, P12.08 ⏸M02,M08, P12.10 ⏸M07,M13,M14; P12 phase review r2 result incomplete) |
+| P10 | IN_PROGRESS | Remote access, OAuth, backup | P10.08 (late review follow-up; P10.07 ⏸M10) |
+| P11 | IN_PROGRESS | Pilot | P11.10 (late review follow-ups P11.10, P11.11; P11.03 ⏸M04,M06,M10; P11.04–P11.09 wait on P11.03) |
+| P12 | IN_PROGRESS | Open source launch preparation | P12.11 (review follow-up P12.14; P12.12, P12.13 open; P12.09 ⏸M20 needs a person; P12.07 ⏸M12, P12.08 ⏸M02,M08, P12.10 ⏸M07,M13,M14) |
 
 ## Next task
 `infra/scripts/gate next` (one task) · `gate next --list` (everything an agent can do) · `gate next --summary` · workflow: `/isler` (chain plan), `/faz zincir`
@@ -106,39 +106,7 @@ infra/scripts/gate verify:smoke
 
 ## P3 — MCP core
 
-- **Durum:** IN_PROGRESS
-- **Bağımlılık:** P1
-- **Amaç:** An agent can query the demo data through one authenticated, sandboxed, project-scoped MCP endpoint ([server](docs/mcp/server.md), [tools](docs/mcp/tools.md), [sandbox](docs/mcp/sandbox.md)).
-
-### Tasks
-- [x] **P3.01 — MCP mount.** `MCPServer` on FastAPI (`/mcp`, streamable HTTP, lifespan session manager), `server/discover`, deterministic `tools/list` with `ttlMs`, host validation filled from the public URL. Kritik yol.
-- [x] ⛓P3.01 **P3.02 — Bearer tokens (S-03).** Panel MCP tab: create/revoke, scopes `read`/`propose`, project restriction, hash-only storage, client config snippets; unauthenticated request → 401 in every configuration. Kritik yol.
-- [x] ⛓P3.01 **P3.03 — Server instructions.** `mia/mcp/instructions.md` (English, ≤ 2,500 tokens, the ten headings of [instructions](docs/mcp/instructions.md)); `instructions:lint` real. Kritik yol.
-- [x] **P3.04 — Query sandbox (S-02).** Worker-side DuckDB settings locked, single-statement pre-check, allowed statement list, rejected file functions, timeout 30 s default / 120 s max; `sandbox:test` with 40+ hostile queries. Kritik yol.
-- [x] ⛓P3.04 **P3.05 — Permission-aware SQL compiler (U-09).** sqlglot (DuckDB dialect) rewrites project-scoped logical names to filtered physical ones; rejects catalog-qualified names, system views, dynamic SQL, non-allowlisted functions; filters mixed raw pulls row-level; portfolio only with permission. Kritik yol.
-- [x] ⛓P3.05 **P3.06 — Provenance and token budget (U-03).** Provenance footer first in every result, compact table text + `structuredContent`, ~8k default / ~20k max tokens, `query_id` paging bound to token + project + permission version; `mcp:budget` real. Kritik yol.
-- [x] ⛓P3.06 **P3.07 — Read tools.** `mia_overview`, `projects_list`, `project_resolve` (fuzzy, returns candidates when ambiguous), `project_overview`, `catalog_list`, `catalog_describe`, `sql_query`, `sql_page`, `sync_status`, `entity_history` with schemas and annotations. Kritik yol.
-- [x] ⛓P3.07 **P3.08 — Resources and prompts.** `mia://catalog`, `mia://caveats`, `mia://projects/{project_id}`; the six method prompts of [instructions](docs/mcp/instructions.md) passing `instructions:lint` (D-11). Kritik yol.
-- [x] ⛓P3.07 **P3.09 — Exposure policy (S-10).** `pii_class`/`mcp_exposure` applied by the compiler (consistent hash, hide), per-token table allowlist, "disable user-level tables" switch. Kritik yol.
-- [x] ⛓P3.07 **P3.10 — Untrusted data and conformance (S-08).** Free text from sources and repos marked as untrusted data; `mcp:conformance` (deterministic list, valid schemas, annotations, 401, provenance, injection set). Kritik yol.
-- [x] ⛓P3.09 **P3.11 — isolation:test and scn_project_isolation (query side).** Two projects sharing one account connection; escape attempts, cross-token `query_id`, leaks in samples/meta/resources/errors, restricted token asking for portfolio. Kritik yol.
-- [x] ⛓P3.02 **P3.12 — MCP audit.** `mcp_calls` table (no secrets) and the recent-calls view in the panel MCP tab.
-- [x] ⛓P3.02 **P3.13 — mia mcp-stdio.** Local stdio bridge to the HTTP endpoint with the same bearer token, then a `.mcpb` package for Claude Desktop.
-- [x] ⛓P3.07 **P3.14 — scn_install_demo (J-01).** Clean machine, demo mode → first MCP answer in < 5 min; `verify:smoke` calls every read tool.
-- [x] ⛓P3.07 **P3.15 — perf:bench.** Benchmarks for the [performance targets](docs/operations/performance.md) on synthetic data (20 apps × 2 years): `sql_query` p95, boot time, idle memory, lake file count and open time.
-- [x] ⛓P3.13 **P3.16 — Real client check (K4).** Connect Claude Code, Cursor and Codex CLI to a local demo install; add an MV row with screenshots.
-- [x] ⛓P3.07 **P3.17 — Keep the EXPLAIN, DESCRIBE or SUMMARIZE prefix when `sql_query` binds params.** `bind_params` (`backend/mia/mcp/reader.py:1040`) re-renders only `precheck(sql).tree`, so `EXPLAIN SELECT ... WHERE project_id = $1` with `params=['x']` runs as a plain SELECT and returns rows instead of a plan; `DESCRIBE`/`SUMMARIZE` and `EXPLAIN ANALYZE` lose their keyword too. Keep the statement keyword when binding; test each statement with and without params gives the same kind of result. Kritik yol. Kaynak: P3 faz review.
-- [x] ⛓P3.07 **P3.18 — `Caller.of` fails closed for an unknown token type (U-09).** `Caller.of` (`backend/mia/mcp/reader.py:123`) returns `projects=None` for any token that is not a `MiaAccessToken`, which `resolve_scope` reads as all projects plus the portfolio; a custom `token_verifier` passed to `create_app` that returns a plain SDK `AccessToken` can read every project. Map an unknown token type to no projects (or refuse it); test a plain `AccessToken` is refused for project and portfolio queries. Kritik yol. Kaynak: P3 faz review.
-
-### Kabul kriterleri
-- `scn_install_demo` passes.
-- Real connection with Claude Code, Cursor and Codex CLI (K4, screenshot evidence).
-
-### Doğrulama
-```bash
-infra/scripts/gate verify:batch
-infra/scripts/gate verify:smoke
-```
+- **Durum:** DONE · 18 iş · ayrıntı: [docs/todo/archive.md](docs/todo/archive.md#p3)
 
 ## P4 — Connector wave 1 (critical for the pilot)
 
@@ -191,6 +159,7 @@ infra/scripts/gate verify:smoke
 - [x] **P5.05 — C-13 AppLovin MAX.** Revenue Reporting (45-day window) and User-Level Ad Revenue (CSV, 08:00 UTC) → `core.ad_revenue_daily`, `core.user_ad_revenue`; missed-day recovery test (V-06). Kritik yol.
 - [x] **P5.06 — meta.capabilities.** Source × platform × question type matrix filled from connections and plan detection; `instructions` points agents to it.
 - [ ] ⏸M04 **P5.07 — Account spikes.** SP-04 (GA4 quota budget), SP-05 (BigQuery cost), SP-12 (deep-mode storage and query), SP-13 (AdMob); results → ADR or docs; SP-12 fixes the deep-mode p95 target.
+- [ ] **P5.08 — BigQuery bridge connection test tries the configured extract fallback.** `test_connection` (`backend/mia/connectors/bigquery_bridge/connector.py:737`) calls `read_session` unconditionally and reports `PermissionMissing` when Storage Read answers 403, although a connection with a valid extract bucket and extract permissions pulls through the fallback (`read_day` returned four rows on the fake API with the same credential); when an extract bucket is configured, test the fallback and pass with a warning; regression test. Source: P5 phase review (late review, P5-RX-5).
 
 ### Kabul kriterleri
 - Contract and golden tests pass for every wave-2 connector.
@@ -254,6 +223,7 @@ infra/scripts/gate verify:smoke
 - [ ] ⛓P7.05 **P7.14 — Superwall and Adapty paywall configuration (KR4).** Find out whether Superwall has a public paywall/placement configuration API (if none, document it as not available like Meta install referrer); pull `adapty/paywall_configs` (placements, paywalls, A/B variants) and, if possible, `superwall/paywall_configs`; fixtures; `hist.paywall_config` rows. Kritik yol.
 - [ ] ⛓P7.05 **P7.15 — Versions of the remaining core facts.** `hist.<fact>_versions` with `valid_from`/`valid_to`/`retracted_at` (the P7.05 replay pattern, checked against `mia.lake.replacement.resolve`) for every other `core` fact table (store, revenue, MMP, GA4, ad revenue, Apple Ads and Google asset facts) under its declared rule; the open versions equal `core`. Kritik yol.
 - [ ] ⛓P7.06 **P7.16 — `parse_as_of` rejects out-of-range instants cleanly.** `parse_as_of` (`backend/mia/mcp/sandbox/compiler.py:291`) lets `OverflowError` escape from `moment.astimezone(UTC)` for `as_of="9999-12-31T23:59:59-05:00"` or `"0001-01-01T00:00:00+05:00"`; `ReadService.sql_query` catches only `SandboxRejected`, so the call ends as an unhandled tool exception instead of the clean `as_of must be an ISO 8601 ...` rejection. Catch `OverflowError` (and guard the `strftime` literal at `compiler.py:462` for years below 1000) and raise `SandboxRejected("as_of", _AS_OF_FORMAT)`; test both extreme values give the clean rejection. Kritik yol. Kaynak: KARAR faz review.
+- [ ] **P7.17 — Erasure matches integer identifier leaves.** Arrow integer leaves are never compared with erased ids in `backend/mia/lake/suppression.py`, so a GA4/BigQuery `user_id` event parameter sent as `int_value` (or any integer id column) is not erased; compare integer leaves under personal-id fields as their decimal text, without matching integer metadata siblings (P7 review rx2 rule); regression test on the GA4 export schema. Kritik yol. Source: P7 late review rx2 (preexisting).
 
 ### Kabul kriterleri
 - `scn_app_registry_mapping`, `scn_agent_troas_data_path`, `scn_as_of_query` pass.
@@ -338,6 +308,7 @@ infra/scripts/gate verify:smoke
 - [x] **P10.05 — Backup and restore.** Generation-boundary backup (writer barrier, online `state.sqlite` backup, pinned lake manifest), daily local backups (keep 7), `mia backup` to a remote target, `mia restore` with integrity check and rebuild. Kritik yol.
 - [x] ⛓P10.05 **P10.06 — Upgrade path.** Version check (and the opt-in update check of `updates.check`, P2.09, through an egress allowlist, U-05), automatic pre-backup, migrations, background model rebuild, rollback instructions, `lake_format_version`; `scn_backup_restore_upgrade` (J-10) incl. destroyed volume and crashes between ingestion steps. Kritik yol.
 - [ ] ⏸M10 ⛓P10.03 **P10.07 — Real remote clients (K4).** claude.ai custom connector and ChatGPT developer mode against a public HTTPS install; MV row.
+- [ ] **P10.08 — A panel bearer whose secret starts with `at_` is verified as a panel token.** `OAuthTokenVerifier.verify_token` (`backend/mia/oauth/server.py:625`) sends every `mia_at_…` bearer only to `OAuthStore.verify`; a panel token is `mia_` + `token_urlsafe(32)`, so about 1 in 262,144 begins with `at_` and a valid panel token gets 401. Fall back to the panel verifier when the OAuth store does not know the hash (or give OAuth tokens a prefix panel tokens cannot produce); regression test with a forced `at_` secret. Kritik yol. Source: P10 phase review (late review, P10-RX-5).
 
 ### Kabul kriterleri
 - `scn_oauth_remote_client` and `scn_backup_restore_upgrade` pass.
@@ -365,6 +336,8 @@ infra/scripts/gate verify:smoke
 - [ ] ⛓P11.03 **P11.07 — Write semantics documented.** Validation and read-back meaning per platform × action type in [action catalog](docs/writes/action-catalog.md).
 - [ ] ⛓P11.03 **P11.08 — Friction fixes.** Fix the recorded setup friction (top 3 credential steps get extra automation, R-02) before P12.
 - [ ] ⛓P11.03 **P11.09 — GitHub repos in the pilot.** Bind pilot repos with the M11 PAT and check J-06/J-08 paths on real code.
+- [ ] **P11.10 — eval_agent_pack checks app and country breakdowns on their own.** `evaluate()` (`backend/tests/eval/evaluator.py:238`) never checks Q-01's app breakdowns and checks country amounts only by their sum, so fabricated app values or every amount on an invalid country still pass; compare each app/platform and country row with the known truths; test with a tampered answer. Source: P11 phase review (late review, P11-RX-1).
+- [ ] **P11.11 — eval_agent_pack checks the Q-08 attribution figures.** `evaluate()` (`backend/tests/eval/evaluator.py:284`) never validates `claimed_installs`, `paying_users` and `paying_users_with_claim`, so negative or impossible figures (or a regression that loses every user-to-claim match) pass; compare them with independent expectations from the demo truths; test with a tampered answer. Source: P11 phase review (late review, P11-RX-2).
 
 ### Kabul kriterleri
 - Reconciliation within tolerance; `eval_agent_pack` passes.
@@ -392,7 +365,7 @@ infra/scripts/gate verify:smoke
 - [x] **P12.06 — Brand assets.** Logo, color and typography shared by `site/` and README.
 - [ ] ⏸M12 **P12.07 — mcp_exposure defaults (S-10).** Apply the legal review outcome to exposure defaults and docs.
 - [ ] ⏸M02,M08 ⛓P12.05 **P12.08 — Site deploy.** Deploy getmia.dev with approved logos and the chosen analytics (never product telemetry, U-05).
-- [ ] ⛓P12.01,P12.03 **P12.09 — Fresh-install run (K4).** A new person or a fresh agent completes J-01 from the README on a clean machine without help; MV row.
+- [ ] ⏸M20 ⛓P12.01,P12.03 **P12.09 — Fresh-install run (K4).** A new person or a fresh agent completes J-01 from the README on a clean machine without help; MV row.
 - [ ] ⏸M07,M13,M14 ⛓P12.09 **P12.10 — Go public.** Enable Discussions and the public roadmap, confirm the CLA bot and isolated runner, flip visibility.
 - [ ] **P12.11 — ECB Accept drift (live-check finding).** The P12.02 live check got HTTP 406 from `data-api.ecb.europa.eu` for the pinned `Accept: application/vnd.sdmx.data+csv;version=1.0.0` (`text/csv` answers 200): find the media type the portal serves now, update the T-08 constant, `docs/deprecations.yaml`, fixtures and the connector doc; `mia dev live-check ecb_fx` ok.
 - [ ] **P12.12 — Install the live-check routine (P12.02 follow-up).** After the P12.02 work is merged to `main` (the routine runs `run.sh` from `/home/mahir/Documents/mia`), run `infra/routines/mia-connector-health/install.sh`, `bin/routine-run mia-connector-health --dry-run`, `bin/routine-sync --only mia-connector-health` and commit it through the routines repo's PR flow; one scheduled run writes `~/.local/state/mia-connector-health/latest.md`. Live credentials stay empty until M04/M17. `test_connector_health_routine` checks the installed copy matches.
@@ -432,6 +405,7 @@ infra/scripts/gate verify:smoke
 | M17 | Read access for the P6 account checks: Superwall org API key (`data:read`), Adapty export bucket, Adjust API token, Tenjin access token (a free-plan token answers the per-plan question), AppsFlyer V2 token with SKAN access (trial accounts where BubiApps has none) | Facts the official docs leave open in SP-14, SP-15, SP-17 | P6.10 | OPEN |
 | M18 | Publish a conduct reporting contact on the BubiApps-LTD GitHub organization profile (or give a dedicated address for `CODE_OF_CONDUCT.md`) | Code of Conduct enforcement contact | P12.10 | OPEN |
 | M19 | Install `cosign`, `syft` and arm64 binfmt/QEMU on the runner (with M03), then dispatch the first `release` on a `v*` tag after the version bump and changelog section | First published, signed multi-arch image ([release workflow](docs/product/open-source.md#release-workflow)) | P12.09 | OPEN |
+| M20 | Have a new person (or a fresh agent you start yourself) follow the README on a clean machine through J-01 without help, and record the result as an MV row | K4 fresh-install evidence; the /faz chain cannot judge its own README run | P12.09 | OPEN |
 
 ## Manual verification queue
 
