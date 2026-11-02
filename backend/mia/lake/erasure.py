@@ -8,7 +8,8 @@
    ``mia.duckdb``, T-01, before anything changed). The erased ids are the user key, its RevenueCat aliases
    (``link.user_alias``, relation ``alias``: the same customer; a ``transfer`` is another person and is not
    followed) and the ids ``link.user_identity`` pairs with them: every id reported on one record with
-   one of them, plus the other ids of a record whose own id (side A) was found that way. Nothing beyond the
+   one of them, plus the other ids of a record whose own id (side A) was found that way, on either side of
+   a pair (an AppsFlyer ID RevenueCat reports brings the IDFV AppsFlyer reports with it). Nothing beyond the
    source-reported links is followed: no similar, case-folded or co-located ids (V-07).
 2. **Suppression list.** The ids go, as salted hashes, into ``<data dir>/erasure/suppression.json``
    (``mia.lake.suppression``) before the lake changes: the lake writer drops a re-pulled row that carries
@@ -121,17 +122,18 @@ def linked_ids(warehouse: Path, seeds: Collection[str]) -> set[str]:
                 f"SELECT a, b FROM ({pairs}) WHERE list_contains(?, a) OR list_contains(?, b)",  # noqa: S608
                 [sorted(ids), sorted(ids)],
             ).fetchall()
-            anchors = {a for a, b in rows if b in ids and _usable(a)}
-            found = {v for row in rows for v in row if _usable(v)}
-            if anchors:
-                found |= {
-                    b
-                    for (b,) in conn.execute(
-                        f"SELECT b FROM ({pairs}) WHERE list_contains(?, a)",  # noqa: S608
-                        [sorted(anchors)],
-                    ).fetchall()
-                    if _usable(b)
-                }
+            found = ids | {v for row in rows for v in row if _usable(v)}
+            # Every id found on either side may be the own id (side A) of another record: its other ids
+            # are the same person's and are expanded now, before the purge deletes the linking records
+            # (P7 review rx: an AppsFlyer ID found through RevenueCat brings its IDFV).
+            found |= {
+                b
+                for (b,) in conn.execute(
+                    f"SELECT b FROM ({pairs}) WHERE list_contains(?, a)",  # noqa: S608
+                    [sorted(found)],
+                ).fetchall()
+                if _usable(b)
+            }
             ids |= found
             aliases()
     return ids

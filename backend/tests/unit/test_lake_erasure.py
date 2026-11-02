@@ -310,3 +310,30 @@ def test_a_purge_keeps_other_peoples_rows_that_share_a_non_personal_value(tmp_pa
         schema=RAW_SCHEMA,
     )
     assert drop_suppressed(again, load_suppression(tmp_path)).num_rows == 1
+
+
+def test_the_other_ids_of_a_record_found_through_a_linked_id_are_erased(tmp_path: Path) -> None:
+    """P7-RX-3: RevenueCat reports alice with her AppsFlyer ID; AppsFlyer reports that ID with an IDFV and
+    no customer user id. The IDFV is Alice's too: a row identified only by it is erased and suppressed."""
+    from mia.lake.erasure import purge_user
+
+    make_store(tmp_path)
+    clock = Clock(datetime(2026, 1, 9, tzinfo=UTC))
+    attribute = {"customer_id": "user-alice", "name": "$appsflyerId", "value": "af-alice",
+                 "updated_at": datetime(2026, 1, 5, 10, tzinfo=UTC)}  # fmt: skip
+    _raw_pull(tmp_path, clock, "revenuecat", "customer_attributes", "proj-erasure", [attribute])
+    installs = _af_rows(
+        {"appsflyer_id": "af-alice", "idfv": "idfv-alice", "campaign": "ALICE-AF"},
+        {"idfv": "idfv-alice", "campaign": "ALICE-IDFV-ONLY"},  # identified only by the IDFV
+        {"appsflyer_id": "af-bob", "customer_user_id": "user-bob", "idfv": "idfv-bob", "campaign": "BOB"},
+    )
+    _raw_pull(tmp_path, clock, "appsflyer", "installs", "id1500000001", installs)
+    assert main(["rebuild-warehouse", "--data-dir", str(tmp_path)]) == 0
+    assert linked_ids(tmp_path / "mia.duckdb", {"user-alice"}) == {"user-alice", "af-alice", "idfv-alice"}
+
+    report = purge_user(tmp_path, "user-alice")
+    assert report.ids == 3
+    text = _lake_text(tmp_path)
+    assert "alice" not in text.lower()
+    assert "BOB" in text
+    assert id_hash("idfv-alice") in load_suppression(tmp_path)
