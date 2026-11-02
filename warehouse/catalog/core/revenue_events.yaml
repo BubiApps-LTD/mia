@@ -2,37 +2,44 @@
 table: core.revenue_events
 description: >-
   Immutable subscription lifecycle events as the revenue provider reports them: RevenueCat webhook events,
-  the purchase and refund events of the Scheduled Data Exports transactions, and the demo's lifecycle feed.
+  the purchase and refund events of the Scheduled Data Exports transactions, the events of the Adapty
+  cloud export (one row per event, duplicates of overlapping export files dropped), and the demo's
+  lifecycle feed.
 grain: one row per revenue provider event
 keys: [provider, account_id, event_id]
-sources: [revenuecat/events, revenuecat/transactions, revenuecat/webhook_events]
+sources: [revenuecat/events, revenuecat/transactions, revenuecat/webhook_events, adapty/events]
 join_recipes:
   - "core.revenue_events.project_id = core.projects.project_id"
   - "core.revenue_events.transaction_id = core.transactions.store_transaction_id AND core.revenue_events.account_id = core.transactions.account_id"
+  - "core.revenue_events.provider = 'revenuecat' AND core.revenue_events.user_key = link.attribution_claims.user_key AND core.revenue_events.account_id = link.attribution_claims.account_id AND link.attribution_claims.platform = core.ad_campaigns.platform AND link.attribution_claims.campaign_id = core.ad_campaigns.campaign_id (revenue to the campaign a RevenueCat or AdServices claim names)"
+  - "core.revenue_events.provider = 'revenuecat' AND core.revenue_events.user_key = link.user_identity.value_b AND link.user_identity.id_type_b = 'appsflyer_customer_user_id' AND link.user_identity.id_type_a = 'appsflyer_id' AND link.user_identity.value_a = link.attribution_claims.user_key AND link.user_identity.account_id = link.attribution_claims.account_id AND link.attribution_claims.claim_source = 'appsflyer' (holds only when the app sets the AppsFlyer customer user id to the RevenueCat app user id; the repo shows whether it does)"
+  - "core.revenue_events.source_date = core.fx_rates.source_date AND core.revenue_events.currency = core.fx_rates.quote"
+  - "core.revenue_events.store = 'app_store' AND core.revenue_events.store_app_ref = core.apps.bundle_id (core.apps.package_name for play_store; store_app_ref is set only when the feed reports it)"
 pitfalls:
-  - "Read amount_semantics before adding amounts: signed_price refunds are negative, refunded_purchase_price refunds are positive amounts to subtract."
+  - "Read amount_semantics before adding amounts: signed_price refunds are negative, refunded_purchase_price refunds are positive amounts to subtract, as_reported amounts carry the sign the provider exported."
+  - "The same purchase can appear from RevenueCat and Adapty when an app uses both; provider tells the feeds apart and they are not summed together."
   - Events overlap with core.transactions (the export events are built from the same rows); they are not summed together.
   - A refund is a separate event, often weeks or months after the purchase.
   - Amounts are in the purchase currency; currencies differ by country and MIA converts nothing.
   - The same bundle id can name the iOS and the Android app; store tells them apart.
   - user_key is missing for some events; such events still belong to their app and project.
 columns:
-  - {name: provider, description: "Connector id of the revenue provider, e.g. revenuecat."}
-  - {name: account_id, description: The provider project the event belongs to.}
-  - {name: event_id, description: "The provider's event id; export events are export:<store transaction id>:purchase or :refund."}
+  - {name: provider, description: "Connector id of the revenue provider: revenuecat or adapty."}
+  - {name: account_id, description: "The provider project (RevenueCat) or app (Adapty) the event belongs to."}
+  - {name: event_id, description: "The provider's event id; RevenueCat export events are export:<store transaction id>:purchase or :refund; Adapty events are the profile_event_id or h:<hash> of profile, type, time and transaction."}
   - {name: event_type, description: "trial_start, trial_convert, initial_purchase, renewal, cancellation, uncancellation, expiration, billing_issue, refund, product_change, non_renewing_purchase or other."}
-  - {name: raw_event_type, description: "The provider's own event type (e.g. INITIAL_PURCHASE); NULL for export events."}
+  - {name: raw_event_type, description: "The provider's own event type (e.g. INITIAL_PURCHASE, subscription_renewed); NULL for RevenueCat export events."}
   - {name: occurred_at, description: When the event happened (UTC).}
   - {name: source_date, description: The UTC day of occurred_at.}
-  - {name: user_key, pii_class: pseudonymous_id, description: "The provider's app user id; NULL when the provider did not report one."}
+  - {name: user_key, pii_class: pseudonymous_id, description: "The provider's app user id (Adapty: profile_id); NULL when the provider did not report one."}
   - {name: store_app_ref, description: "The store app key (bundle id or package name) of the purchase, when reported."}
   - {name: store, description: "The store of the purchase, e.g. app_store or play_store."}
   - {name: product_id, description: The store product id.}
   - {name: environment, description: "production or sandbox, when reported."}
   - {name: price, unit: currency, additivity: "overlaps_with:core.transactions", description: "Amount in the purchase currency as reported; its sign follows amount_semantics."}
   - {name: currency, description: ISO 4217 code of price.}
-  - {name: price_usd, type: "DECIMAL(38,9)", unit: currency, additivity: "overlaps_with:core.transactions", vendor_computed: true, description: "RevenueCat's own USD conversion of the amount, when reported."}
-  - {name: amount_semantics, description: "How to read price: signed_price (refunds negative), purchase_price (the amount paid) or refunded_purchase_price (the paid amount that was refunded, positive)."}
+  - {name: price_usd, type: "DECIMAL(38,9)", unit: currency, additivity: "overlaps_with:core.transactions", vendor_computed: true, description: "The provider's own USD conversion of the amount (RevenueCat price_in_usd, Adapty revenue_usd), when reported."}
+  - {name: amount_semantics, description: "How to read price: signed_price (refunds negative), purchase_price (the amount paid) refunded_purchase_price (the paid amount that was refunded, positive) or as_reported (Adapty revenue_local with the sign it was exported with)."}
   - {name: country, description: ISO 3166 alpha-2 country code of the customer as reported.}
   - {name: renewal_number, description: "1 for the first purchase, then counts the renewals, as reported."}
   - {name: period_type, description: "TRIAL, INTRO, NORMAL or PROMOTIONAL, as reported by the webhook."}
@@ -40,6 +47,6 @@ columns:
   - {name: original_transaction_id, pii_class: pseudonymous_id, description: "The store transaction id that started the subscription."}
   - {name: observation_source, description: "The feed: webhook, export or lifecycle (demo)."}
   - {name: first_seen_at, description: "When the provider first saw the customer (UTC), when reported."}
-  - {name: project_id, description: "The project from the provider project's rc_project binding."}
+  - {name: project_id, description: "The project from the rc_project (RevenueCat) or adapty_app (Adapty) binding."}
   - {name: pulled_at, description: When MIA pulled the event (UTC).}
   - {name: pull_id, description: The pull the event came from.}

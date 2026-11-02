@@ -102,6 +102,19 @@ CASES: dict[str, Case] = {
         retracted=frozenset(),
         as_of=t(2),
     ),
+    # ADR-0026 (P7.06): as_of for the other two rules
+    "as_of_keyed": Case(
+        "keyed_upsert",
+        (pull("p1", 1, 1, {"a": "1", "b": "2"}), pull("p2", 2, 3, {"a": "3"})),
+        core=rows(("a", "1"), ("b", "2")),
+        as_of=t(2),
+    ),
+    "as_of_append": Case(
+        "append",
+        (pull("p1", 1, 1, {"e1": "x"}), pull("p2", 2, 3, {"e2": "y"})),
+        core=rows(("e1", "x")),
+        as_of=t(2),
+    ),
     "scopes_are_independent": Case(
         "replace_scope",
         (pull("p1", 1, 1, {"a": "1"}), pull("p2", 2, 2, {"a": "7"}, scope="a1|d2")),
@@ -197,7 +210,7 @@ def test_real_resolver_satisfies_every_case() -> None:
                 "empty_scope",
             },
         ),
-        (ignores_as_of, {"as_of"}),
+        (ignores_as_of, {"as_of", "as_of_keyed", "as_of_append"}),
     ],
 )
 def test_cases_fail_on_a_broken_resolver(probe: Resolve, caught: set[str]) -> None:

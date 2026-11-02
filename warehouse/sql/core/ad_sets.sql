@@ -8,6 +8,8 @@
 -- Apple Ads ad groups (C-10, P4.12): bid strategy, default bid (bid_amount) and Search Match as Apple
 -- reports them, amounts in their currency (Apple's acquisition goal stays in config); Apple keeps no budget
 -- on an ad group.
+-- TikTok Ads ad groups (C-11, P6.04): budget by budget_mode, bid type and bid_price (bid_amount), optimization
+-- goal and event, billing event and the promoted app_id; the other bids and the location ids stay in config.
 WITH snapshots AS (
     SELECT
         source, account_id, adset_id, campaign_id, adset_name, status, effective_status, daily_budget,
@@ -21,6 +23,13 @@ WITH snapshots AS (
         serving_status AS effective_status, default_bid AS bid_amount, currency, bid_strategy,
         search_match, targeting_json, config_json, pulled_at, pull_id
     FROM raw.apple_ads__adgroups
+    UNION ALL BY NAME
+    SELECT
+        source, account_id, adgroup_id AS adset_id, campaign_id, adgroup_name AS adset_name, status,
+        secondary_status AS effective_status, daily_budget, lifetime_budget, bid_amount, currency,
+        bid_type AS bid_strategy, optimization_goal, optimization_event, billing_event, promoted_app_ref,
+        config_json, pulled_at, pull_id
+    FROM raw.tiktok_ads__adgroups
 ),
 newest AS (
     SELECT *

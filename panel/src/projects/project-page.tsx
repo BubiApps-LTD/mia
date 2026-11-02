@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { splitList } from "@/lib/utils";
 import { AppsEditor } from "@/projects/apps-editor";
+import { ReposEditor } from "@/projects/repos-editor";
 import { useProjectUpdate } from "@/projects/shared";
 import { SourcesEditor } from "@/projects/sources-editor";
 import { SourceCards } from "@/sources/source-cards";
@@ -107,12 +108,7 @@ function ProjectView({ detail }: { detail: ProjectDetail }) {
               </section>
             </div>
           ) : null}
-          {tab === "Repos" ? (
-            <p className="text-muted-foreground">
-              Repositories are connected through the GitHub integration, which is not available yet.
-              This tab will list the project&apos;s repositories once it is.
-            </p>
-          ) : null}
+          {tab === "Repos" ? <ReposEditor projectId={detail.project.project_id} /> : null}
         </div>
       </div>
     </section>

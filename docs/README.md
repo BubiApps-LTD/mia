@@ -1,6 +1,6 @@
 # Documentation map
 
-> Last updated: 2026-10-30 — P0.01
+> Last updated: 2026-11-01 — P11.01
 
 If you are asking …, read … . Every file traces back to a section of the frozen blueprint ([blueprint map](reference/blueprint-map.md)).
 
@@ -13,6 +13,7 @@ If you are asking …, read … . Every file traces back to a section of the fro
 | How do projects, connections and bindings isolate data? | [product/project-isolation.md](product/project-isolation.md) |
 | What are the end-to-end user journeys (J-01…J-12)? | [product/user-journeys.md](product/user-journeys.md) |
 | Which questions must the data answer (Q-01…Q-08)? | [product/core-questions.md](product/core-questions.md) |
+| Which apps are proposed for the P11 pilot? | [product/pilot-apps.md](product/pilot-apps.md) |
 | What is in and out of v1? | [product/scope.md](product/scope.md) |
 | Market and competitors? | [product/market.md](product/market.md) |
 | Governance, versioning, release; site and launch? | [product/open-source.md](product/open-source.md), [product/launch.md](product/launch.md) |
@@ -23,7 +24,7 @@ If you are asking …, read … . Every file traces back to a section of the fro
 | Rules, trust boundaries, ADR index, deferred decisions | [../ARCHITECTURE.md](../ARCHITECTURE.md) |
 | Every invariant (U, T, V, S) and how it is enforced | [architecture/invariants.md](architecture/invariants.md) |
 | Components, processes, data flows, ports, data volume | [architecture/overview.md](architecture/overview.md) |
-| Decisions and their reasons | [architecture/adr/](architecture/adr/0001-product-name-mia.md) (0001–0028) |
+| Decisions and their reasons | [architecture/adr/](architecture/adr/0001-product-name-mia.md) (0001–0031) |
 | Storage choice, layers, retention | [data/storage.md](data/storage.md) |
 | `core` tables and common columns | [data/core-tables.md](data/core-tables.md) |
 | `hist`, `link`, `meta` layers; catalog | [data/hist-layer.md](data/hist-layer.md), [data/link-layer.md](data/link-layer.md), [data/meta-layer.md](data/meta-layer.md), [data/catalog.md](data/catalog.md) |
@@ -55,6 +56,7 @@ If you are asking …, read … . Every file traces back to a section of the fro
 | Threats and mitigations | [security/threat-model.md](security/threat-model.md) |
 | Master key, rotation, encryption | [security/secrets.md](security/secrets.md) |
 | Image, compose, install, hardware | [operations/deployment.md](operations/deployment.md) |
+| Remote access over HTTPS: Caddy, Cloudflare Tunnel, Tailscale Funnel | [operations/remote-access.md](operations/remote-access.md) |
 | Backup and restore; upgrade and diagnostics | [operations/backup-restore.md](operations/backup-restore.md), [operations/upgrade-diagnostics.md](operations/upgrade-diagnostics.md) |
 | Performance targets | [operations/performance.md](operations/performance.md) |
 

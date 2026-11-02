@@ -1,0 +1,64 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+name: Bug report
+description: Something in MIA does not work as documented.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. **Never paste a secret** (API key, token, master key, password) or customer data here.
+        A security problem goes through private reporting instead: see SECURITY.md.
+  - type: input
+    id: version
+    attributes:
+      label: MIA version
+      description: Image tag or commit.
+      placeholder: ghcr.io/bubiapps-ltd/mia:0.1.0
+    validations:
+      required: true
+  - type: dropdown
+    id: environment
+    attributes:
+      label: Environment
+      options:
+        - Linux server or VPS
+        - macOS (Docker Desktop or OrbStack)
+        - Windows (WSL2)
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you did, what you expected and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. ...
+        2. ...
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: mia doctor report
+      description: Output of `docker exec mia-mia-1 mia doctor`. It is redacted, but read it before pasting.
+      render: text
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant log lines
+      description: "`docker compose logs mia`; remove anything secret or personal."
+      render: text
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checks
+      options:
+        - label: I removed every secret and every piece of customer data from this report.
+          required: true

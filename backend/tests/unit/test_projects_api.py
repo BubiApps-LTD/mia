@@ -229,6 +229,44 @@ def test_source_bindings(client: TestClient, store: ProjectStore) -> None:
     assert client.delete(bindings, params=query, headers=_headers(client)).status_code == 404
 
 
+def test_a_store_app_of_another_projects_app_cannot_be_bound(client: TestClient, store: ProjectStore) -> None:
+    """P2.13 (U-09): a manual ``store_app`` binding never takes a store key another project registered."""
+    pa = _post(client, "/api/projects", {"name": "A"}).json()["project"]["project_id"]
+    pb = _post(client, "/api/projects", {"name": "B"}).json()["project"]["project_id"]
+    store.add_connection("asc", source="app_store_connect", level="account", display_name="ASC")
+    store.add_connection("gp", source="google_play", level="account", display_name="Play")
+    ios = {
+        "platform": "ios",
+        "name": "Snap",
+        "bundle_id": "com.a.snap",
+        "apple_adam_id": "6450000001",
+        "connection_id": "asc",
+    }
+    assert _post(client, f"/api/projects/{pa}/apps", ios).status_code == 201
+    android = {"platform": "android", "name": "Snap", "package_name": "com.a.snap"}
+    assert _post(client, f"/api/projects/{pa}/apps", android).status_code == 201
+    before = client.get(f"/api/projects/{pa}").json()["bindings"]
+
+    other = f"/api/projects/{pb}/bindings"
+    for body in (
+        {"connection_id": "asc", "selector_type": "store_app", "selector_value": "6450000001"},
+        {"connection_id": "gp", "selector_type": "store_app", "selector_value": "com.a.snap"},
+    ):
+        refused = _post(client, other, body)
+        assert refused.status_code == 409, body
+        assert pa in refused.json()["detail"]
+    # A keeps its scope; B got nothing
+    assert client.get(f"/api/projects/{pa}").json()["bindings"] == before
+    assert client.get(f"/api/projects/{pb}").json()["bindings"] == []
+    assert all(b.project_id == pa for b in store.snapshot().bindings)
+
+    # the owning project may still bind its own key on another connection, and a free key binds anywhere
+    own = {"connection_id": "gp", "selector_type": "store_app", "selector_value": "com.a.snap"}
+    assert _post(client, f"/api/projects/{pa}/bindings", own).status_code == 201
+    free = {"connection_id": "asc", "selector_type": "store_app", "selector_value": "6450000002"}
+    assert _post(client, other, free).status_code == 201
+
+
 def test_the_api_selector_types_match_the_store() -> None:
     assert typing.get_args(SelectorType) == SELECTOR_TYPES
 

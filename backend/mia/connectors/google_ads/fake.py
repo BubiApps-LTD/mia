@@ -19,7 +19,16 @@ server, and reaches no network. It answers the way the documented APIs do:
 
 ``FROM change_event`` follows Google's rules: the ``change_event.change_date_time`` bounds (``>=`` and
 ``<``, local account times), ``ORDER BY change_event.change_date_time`` and ``LIMIT``. The ``live_get`` reads
-(an App campaign or ad group by id, a campaign's LOCATION criteria) answer only the selected fields.
+(an App campaign, ad group or ad by id, a campaign's LOCATION criteria) answer only the selected fields; an
+ad group or ad row carries its campaign's fields.
+
+Writes (P9.06): ``POST /v26/customers/{id}/<resource>:mutate`` (``campaigns``, ``campaignBudgets``,
+``adGroups``, ``adGroupAds``, ``campaignCriteria``) with ``update`` + ``updateMask`` (or ``create``/``remove``
+criteria) changes the account's rows atomically:
+one bad operation is HTTP 400 ``GoogleAdsFailure`` and nothing changes. ``manual_only`` campaigns answer
+``OPERATION_NOT_PERMITTED_FOR_CAMPAIGN_TYPE``; ``mutate_failure`` forces an answer without applying,
+``answer_after_apply`` applies and then answers that status (a lost or failed response). Every mutate body is
+kept in ``mutations``.
 
 ``docs_sample()`` is the committed fixture's account (``fixture_origin: docs``). Without an account the
 campaign-country query serves two rows a day (``connector:contract``). ``redirect_host`` answers
@@ -27,6 +36,7 @@ campaign-country query serves two rows a day (``connector:contract``). ``redirec
 """
 
 import base64
+import copy
 import hashlib
 import json
 import re
@@ -69,9 +79,22 @@ _CHANGE_BOUNDS: Final = re.compile(
     r"change_event\.change_date_time >= '([^']+)' AND change_event\.change_date_time < '([^']+)'"
 )
 _LIMIT: Final = re.compile(r" LIMIT (\d+)\Z")
-_BY_ID: Final = re.compile(r"\b(campaign|ad_group)\.id = (\d+)")
+_BY_ID: Final = re.compile(r"\b(campaign|ad_group|ad_group_ad\.ad)\.id = (\d+)")
+_MUTATE: Final = re.compile(
+    rf"/{API_VERSION}/customers/(\d+)/(campaigns|campaignBudgets|adGroups|adGroupAds|campaignCriteria):mutate"
+)
 CHANGE_EVENTS: Final = "change_events"
 CAMPAIGN_CRITERIA: Final = "campaign_criteria"
+AD_GROUP_ADS: Final = "ad_group_ads"
+CAMPAIGN_MASKS: Final = frozenset(
+    {
+        "status",
+        "target_cpa.target_cpa_micros",
+        "maximize_conversions.target_cpa_micros",
+        "target_roas.target_roas",
+        "maximize_conversion_value.target_roas",
+    }
+)
 
 
 def _camel(name: str) -> str:
@@ -225,6 +248,10 @@ def docs_sample() -> FakeAccount:
             {"campaign.id": "222", "ad_group.id": "5002", "ad_group.name": "Android group",
              "ad_group.status": "ENABLED", "ad_group.type": "UNKNOWN"},
         ],
+        AD_GROUP_ADS: [
+            {"campaign.id": "111", "ad_group.id": "5001", "ad_group_ad.ad.id": "7001",
+             "ad_group_ad.status": "ENABLED"},
+        ],
         CONVERSION_ACTIONS.name: [
             {"conversion_action.id": "901", "conversion_action.name": "Android installs (Google Play)",
              "conversion_action.status": "ENABLED", "conversion_action.type": "GOOGLE_PLAY_DOWNLOAD",
@@ -361,6 +388,13 @@ class FakeGoogleAdsApi:
     queries: list[str] = field(default_factory=list)
     issued: set[str] = field(default_factory=set)
     grants: list[dict[str, str]] = field(default_factory=list)
+    manual_only: frozenset[str] = frozenset()
+    """Campaign IDs Google does not let the API change (a legacy App campaign)."""
+    mutate_failure: tuple[int, str] | None = None
+    """(HTTP status, error code) answered to every mutate, nothing applied."""
+    answer_after_apply: int | None = None
+    """Apply the mutate, then answer this HTTP status (the response is lost to the caller)."""
+    mutations: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
 
     @staticmethod
     def window_of(url: str) -> tuple[str, str] | None:
@@ -395,17 +429,17 @@ class FakeGoogleAdsApi:
                 f"customers/{m}" for m in self.managers
             ]
             return Response(200, {"resourceNames": sorted(names)}, JSON)
+        mutate = _MUTATE.fullmatch(parts.path)
+        if mutate is not None and request.method == "POST":
+            return self._mutate(mutate.group(1), mutate.group(2), headers, request.content)
         match = re.fullmatch(rf"{prefix}/(\d+)/googleAds:searchStream", parts.path)
         if match is None or request.method != "POST":
             return _error(404, "NOT_FOUND", "Not Found")
         if self.redirect_host is not None:
             return Response(307, b"", {"Location": f"https://{self.redirect_host}{parts.path}"})
         customer = match.group(1)
-        login = headers.get("login-customer-id")
         account = self.account(customer)
-        managed = any(customer in reached for reached in self.managers.values())
-        via_manager = login is not None and customer in self.managers.get(login, set())
-        if customer in self.forbidden or (self.accounts and account is None) or (managed and not via_manager):
+        if not self._allowed(customer, headers):
             return _error(403, "PERMISSION_DENIED", "The caller does not have permission")
         query = str(json.loads(request.content or b"{}").get("query", ""))
         self.queries.append(query)
@@ -416,6 +450,44 @@ class FakeGoogleAdsApi:
             for i in range(0, len(results), BATCH)
         ] or [{"requestId": request_id}]
         return Response(200, json.dumps(batches).encode("utf-8"), JSON)
+
+    def _allowed(self, customer: str, headers: Mapping[str, str]) -> bool:
+        login = headers.get("login-customer-id")
+        managed = any(customer in reached for reached in self.managers.values())
+        via_manager = login is not None and customer in self.managers.get(login, set())
+        missing = bool(self.accounts) and self.account(customer) is None
+        return customer not in self.forbidden and not missing and (not managed or via_manager)
+
+    # --- mutate (P9.06) ---
+
+    def _mutate(
+        self, customer: str, service: str, headers: Mapping[str, str], content: bytes | None
+    ) -> Response:
+        if not self._allowed(customer, headers):
+            return _error(403, "PERMISSION_DENIED", "The caller does not have permission")
+        body = json.loads(content or b"{}")
+        self.mutations.append((service, body))
+        if self.mutate_failure is not None:
+            status, code = self.mutate_failure
+            return _failure(status, code, "forced by the fake")
+        account = self.account(customer)
+        if account is None:
+            return _failure(400, "INVALID_CUSTOMER_ID", "no such account in the fake")
+        rows = copy.deepcopy(account.rows)
+        results: list[dict[str, str]] = []
+        try:
+            for operation in body.get("operations") or []:
+                results.append({"resourceName": _apply(rows, customer, service, operation, self.manual_only)})
+        except _Refused as exc:
+            return _failure(400, exc.code, exc.message)
+        if not results:
+            return _failure(400, "REQUIRED_FIELD_MISSING", "operations is empty")
+        account.rows = rows
+        if self.answer_after_apply is not None:
+            return Response(
+                self.answer_after_apply, b"upstream connect error", {"Content-Type": "text/plain"}
+            )
+        return Response(200, {"results": results}, JSON)
 
     # --- GAQL ---
 
@@ -441,9 +513,16 @@ class FakeGoogleAdsApi:
         live = _BY_ID.search(query)
         if account is not None and resource == "campaign_criterion":
             return self._live(account.flat(CAMPAIGN_CRITERIA), "campaign.id", query, fields)
-        if account is not None and live is not None and resource in ("campaign", "ad_group"):
-            entities = CAMPAIGNS.name if resource == "campaign" else AD_GROUPS.name
-            return self._live(account.flat(entities), f"{resource}.id", query, fields)
+        if account is not None and live is not None and resource in ("campaign", "ad_group", "ad_group_ad"):
+            entities = {"campaign": CAMPAIGNS.name, "ad_group": AD_GROUPS.name}.get(resource, AD_GROUP_ADS)
+            key = "ad_group_ad.ad.id" if resource == "ad_group_ad" else f"{resource}.id"
+            rows = account.flat(entities)
+            if resource != "campaign":
+                campaigns = {r["campaign.id"]: r for r in account.flat(CAMPAIGNS.name)}
+                rows = [{**campaigns.get(r["campaign.id"], {}), **r} for r in rows]
+                if resource == "ad_group_ad":
+                    rows = [r for r in rows if r.get("ad_group_ad.status") != "REMOVED"]
+            return self._live(rows, key, query, fields)
         stream = next((s for s in STREAMS if s.fields == fields and s.resource == resource), None)
         if stream is None:
             return []
@@ -516,6 +595,135 @@ class FakeGoogleAdsApi:
         token = f"ya29.fake-access-{len(self.issued) + 1}"
         self.issued.add(token)
         return {"access_token": token, "expires_in": 3599, "token_type": "Bearer"}
+
+
+class _Refused(Exception):  # noqa: N818 - a fake's validation outcome
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code, self.message = code, message
+
+
+def _failure(status: int, code: str, message: str) -> Response:
+    """Google's ``GoogleAdsFailure`` answer; the code's error family is a stand-in name."""
+    detail = {
+        "@type": f"type.googleapis.com/google.ads.googleads.{API_VERSION}.errors.GoogleAdsFailure",
+        "errors": [{"errorCode": {"fakeError": code}, "message": message}],
+        "requestId": "fake-mutate",
+    }
+    error = {"code": status, "message": "Request contains an invalid argument.", "status": "INVALID_ARGUMENT"}
+    return Response(status, {"error": {**error, "details": [detail]}}, JSON)
+
+
+def _value(update: Mapping[str, Any], mask: str) -> Any:
+    node: Any = update
+    for part in mask.split("."):
+        if not isinstance(node, Mapping) or _camel(part) not in node:
+            raise _Refused("FIELD_MASK_MISSING", f"the update has no {mask}")
+        node = node[_camel(part)]
+    return node
+
+
+def _apply(
+    rows: dict[str, list[dict[str, Any]]],
+    customer: str,
+    service: str,
+    operation: Mapping[str, Any],
+    manual_only: frozenset[str],
+) -> str:
+    """Apply one mutate operation to ``rows``; ``_Refused`` (nothing kept) on any invalid one."""
+    base = f"customers/{customer}"
+
+    def campaign_row(campaign: str) -> dict[str, Any]:
+        found = next((r for r in rows.get(CAMPAIGNS.name, []) if r["campaign.id"] == campaign), None)
+        if found is None:
+            raise _Refused("RESOURCE_NOT_FOUND", f"campaign {campaign} not found")
+        if campaign in manual_only:
+            raise _Refused(
+                "OPERATION_NOT_PERMITTED_FOR_CAMPAIGN_TYPE",
+                "Operation is not permitted for this campaign type.",
+            )
+        return found
+
+    if service == "campaignCriteria":
+        if "create" in operation:
+            created = operation["create"]
+            campaign = str(created.get("campaign", "")).rsplit("/", 1)[-1]
+            campaign_row(campaign)
+            geo = str((created.get("location") or {}).get("geoTargetConstant", ""))
+            if geo not in COUNTRY_CONSTANTS:
+                raise _Refused(
+                    "INVALID_GEO_TARGET_CONSTANT", f"{geo or '(none)'} is not a geo target constant"
+                )
+            criterion = geo.rsplit("/", 1)[-1]
+            criteria = rows.setdefault(CAMPAIGN_CRITERIA, [])
+            if any(
+                c["campaign.id"] == campaign and c["campaign_criterion.criterion_id"] == criterion
+                for c in criteria
+            ):
+                raise _Refused("DUPLICATE_CRITERION", f"{geo} is already a criterion of campaign {campaign}")
+            criteria.append({"campaign.id": campaign, "campaign_criterion.criterion_id": criterion,
+                             "campaign_criterion.location.geo_target_constant": geo})  # fmt: skip
+            return f"{base}/campaignCriteria/{campaign}~{criterion}"
+        removed = str(operation.get("remove", ""))
+        found_id = re.fullmatch(rf"{base}/campaignCriteria/(\d+)~(\d+)", removed)
+        if found_id is None:
+            raise _Refused("INVALID_RESOURCE_NAME", f"{removed or '(none)'} is not a campaign criterion")
+        campaign_row(found_id.group(1))
+        criteria = rows.get(CAMPAIGN_CRITERIA, [])
+        keep = [
+            c
+            for c in criteria
+            if (c["campaign.id"], c["campaign_criterion.criterion_id"]) != found_id.groups()
+        ]
+        if len(keep) == len(criteria):
+            raise _Refused("RESOURCE_NOT_FOUND", f"{removed} not found")
+        rows[CAMPAIGN_CRITERIA] = keep
+        return removed
+    update, mask = operation.get("update") or {}, str(operation.get("updateMask", ""))
+    resource = str(update.get("resourceName", ""))
+    value = _value(update, mask)
+    if service == "campaigns":
+        found_id = re.fullmatch(rf"{base}/campaigns/(\d+)", resource)
+        if found_id is None or mask not in CAMPAIGN_MASKS:
+            raise _Refused("INVALID_UPDATE", f"{resource} {mask}")
+        row = campaign_row(found_id.group(1))
+        strategy = mask.split(".", 1)[0].upper()
+        if mask != "status" and strategy != row.get("campaign.bidding_strategy_type"):
+            raise _Refused(
+                "BIDDING_STRATEGY_TYPE_MISMATCH", f"{mask} does not belong to the campaign's strategy"
+            )
+        row[f"campaign.{mask}"] = value
+        return resource
+    if service == "campaignBudgets":
+        users = [r for r in rows.get(CAMPAIGNS.name, []) if r.get("campaign.campaign_budget") == resource]
+        if not users or mask != "amount_micros":
+            raise _Refused("INVALID_UPDATE", f"{resource} {mask}")
+        for row in users:
+            campaign_row(row["campaign.id"])
+            row["campaign_budget.amount_micros"] = str(value)
+        return resource
+    if service == "adGroups":
+        found_id = re.fullmatch(rf"{base}/adGroups/(\d+)", resource)
+        group: dict[str, Any] | None = next(
+            (r for r in rows.get(AD_GROUPS.name, []) if found_id and r["ad_group.id"] == found_id.group(1)),
+            None,
+        )
+        if group is None or mask != "status":
+            raise _Refused("INVALID_UPDATE", f"{resource} {mask}")
+        campaign_row(group["campaign.id"])
+        group["ad_group.status"] = value
+        return resource
+    found_id = re.fullmatch(rf"{base}/adGroupAds/(\d+)~(\d+)", resource)
+    ad: dict[str, Any] | None = next(
+        (r for r in rows.get(AD_GROUP_ADS, [])
+         if found_id and (r["ad_group.id"], r["ad_group_ad.ad.id"]) == found_id.groups()),
+        None,
+    )  # fmt: skip
+    if ad is None or mask != "status":
+        raise _Refused("INVALID_UPDATE", f"{resource} {mask}")
+    campaign_row(ad["campaign.id"])
+    ad["ad_group_ad.status"] = value
+    return resource
 
 
 def _moment(row: Mapping[str, Any]) -> datetime:

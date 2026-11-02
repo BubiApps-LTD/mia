@@ -10,8 +10,9 @@ Steps 1-2 (welcome, admin password, optional TOTP) use ``/api/auth/*``. This rou
 - ``POST /api/setup/mode``: "demo" starts loading the demo data set in the background (the same steps as
   ``mia demo`` + ``mia rebuild-warehouse``; this process is the writer, T-01); "connect" asks for a project.
 - ``POST /api/setup/project``: the first project in connect mode (name and aliases).
-- ``POST /api/setup/agent-token``: a read token for all projects with the client snippets, shown once.
 - ``POST /api/setup/complete``: the wizard is done.
+
+Step 8 (connect your agent) creates its token through the MCP tab's ``POST /api/mcp/tokens`` (P2.12).
 """
 
 import logging
@@ -27,11 +28,9 @@ from sqlalchemy import Engine
 from mia.datadir import WAREHOUSE_FILE
 from mia.demo.generator import write_demo
 from mia.lake.compaction import release_replaced
-from mia.mcp.tokens import TokenError, TokenStore, client_snippets, endpoint_url
 from mia.panel_api.auth import require_session
 from mia.state.generations import GenerationStore
 from mia.state.projects import ProjectModelError, ProjectStore
-from mia.state.settings import public_url
 from mia.state.setup import (
     claim_master_key_download,
     mark_completed,
@@ -157,21 +156,6 @@ class ModeChoice(_Body):
 class FirstProject(_Body):
     name: str = Field(min_length=1, max_length=200)
     aliases: list[str] = Field(default_factory=list, max_length=50)
-
-
-class AgentTokenRequest(_Body):
-    name: str = Field(default="setup wizard", min_length=1, max_length=100)
-
-
-class AgentToken(_Body):
-    """Shown once: only the token's hash is stored."""
-
-    token_id: str
-    name: str
-    token: str
-    endpoint: str
-    public_url: str | None
-    snippets: dict[str, str]
 
 
 # --- helpers ---------------------------------------------------------------------------------------------
@@ -304,28 +288,6 @@ async def create_first_project(body: FirstProject, request: Request) -> SetupSta
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from None
     set_project(engine, project_id)
     return _state(request)
-
-
-@router.post("/agent-token", operation_id="createSetupAgentToken", status_code=status.HTTP_201_CREATED)
-async def create_agent_token(body: AgentTokenRequest, request: Request, response: Response) -> AgentToken:
-    """A read token for all projects and the ready-to-paste client configuration, shown once."""
-    _require_open(_state(request))
-    engine = _engine(request)
-    try:
-        issued = TokenStore(engine).create(body.name, scopes=["read"])
-    except TokenError as exc:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from None
-    response.headers["Cache-Control"] = "no-store"
-    configured = public_url(engine)
-    url = endpoint_url(configured)
-    return AgentToken(
-        token_id=issued.info.token_id,
-        name=issued.info.name,
-        token=issued.token,
-        endpoint=url,
-        public_url=configured,
-        snippets=dict(client_snippets(url, issued.token)),
-    )
 
 
 @router.post("/complete", operation_id="completeSetup")

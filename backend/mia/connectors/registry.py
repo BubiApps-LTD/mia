@@ -11,14 +11,24 @@ from collections.abc import Callable, Mapping, Sequence
 
 import pyarrow as pa
 
+from mia.connectors.adapty import AdaptyConnector
+from mia.connectors.adjust import AdjustConnector
+from mia.connectors.admob import AdMobConnector
 from mia.connectors.app_store_connect import AppStoreConnectConnector
 from mia.connectors.apple_ads import AppleAdsConnector
+from mia.connectors.applovin_max import AppLovinMaxConnector
+from mia.connectors.appsflyer import AppsFlyerConnector
 from mia.connectors.base.recorder import RecordableConnector
+from mia.connectors.bigquery_bridge import BigQueryBridgeConnector
 from mia.connectors.ecb_fx import EcbFxConnector
+from mia.connectors.ga4 import Ga4Connector
 from mia.connectors.google_ads import GoogleAdsConnector
 from mia.connectors.google_play import GooglePlayConnector
 from mia.connectors.meta_ads import MetaAdsConnector
 from mia.connectors.revenuecat import RevenueCatConnector
+from mia.connectors.superwall import SuperwallConnector
+from mia.connectors.tenjin import TenjinConnector
+from mia.connectors.tiktok_ads import TikTokAdsConnector
 
 ConnectorFactory = Callable[[], RecordableConnector]
 
@@ -30,6 +40,16 @@ CONNECTORS: Sequence[ConnectorFactory] = (
     GoogleAdsConnector,
     MetaAdsConnector,
     AppleAdsConnector,
+    Ga4Connector,
+    BigQueryBridgeConnector,
+    AdMobConnector,
+    AppLovinMaxConnector,
+    AdaptyConnector,
+    SuperwallConnector,
+    TikTokAdsConnector,
+    AppsFlyerConnector,
+    AdjustConnector,
+    TenjinConnector,
 )
 
 

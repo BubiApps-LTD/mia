@@ -12,6 +12,7 @@ is the read-only probe used by ``mia doctor`` (P1.14). ``generations`` publishes
 """
 
 from mia.warehouse.builder import ALL, RunReport, WarehouseBuilder
+from mia.warehouse.capabilities import publish_capabilities
 from mia.warehouse.catalog import (
     Catalog,
     CatalogColumn,
@@ -51,6 +52,7 @@ __all__ = [
     "load_catalog",
     "load_models",
     "parse_model",
+    "publish_capabilities",
     "publish_catalog",
     "publish_lake_meta",
     "publish_projects",

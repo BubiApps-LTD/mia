@@ -18,7 +18,7 @@ from mia.scheduler.model import (
     chunks_newest_first,
 )
 from mia.scheduler.queue import GapRecord, JobQueue
-from mia.scheduler.runner import Handler, RetryLater, Scheduler, StopJob, backoff
+from mia.scheduler.runner import Handler, Planner, RetryLater, Scheduler, StopJob, backoff
 
 __all__ = [
     "BucketPolicy",
@@ -30,6 +30,7 @@ __all__ = [
     "JobKind",
     "JobQueue",
     "JobStatus",
+    "Planner",
     "Priority",
     "RetryLater",
     "ScanResult",

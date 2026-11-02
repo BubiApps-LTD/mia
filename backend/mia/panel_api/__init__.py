@@ -14,15 +14,20 @@ from pydantic import BaseModel, ConfigDict
 
 from mia import __version__
 from mia.panel_api import (
+    actions,
+    agents,
     auth,
     connections,
     data,
+    github,
+    oauth_clients,
     projects,
     settings,
     setup,
     sources,
     unassigned,
     user_oauth,
+    write_credentials,
 )
 
 __all__ = ["API_PREFIX", "SystemInfo", "router", "validation_error"]
@@ -66,6 +71,16 @@ router.include_router(unassigned.router)
 router.include_router(data.router)
 # P2.09: the Settings page (public URL, backups, retention, security, update check, logs, about).
 router.include_router(settings.router)
+# P2.12: the MCP tab (tokens: create, list, revoke; recent calls); wizard step 8 uses the same routes.
+router.include_router(agents.router)
+# P10.02: the MCP tab's OAuth section (pre-registered clients, the DCR switch, live grants).
+router.include_router(oauth_clients.router)
+# P8.01: GitHub connections (fine-grained PATs) and the project ↔ repo binding; wizard step 7 uses them.
+router.include_router(github.router)
+# P9.04: the Actions page (review, approve with re-authentication, approve all, undo, guardrail settings).
+router.include_router(actions.router)
+# P9.05 (D-13): "Enable writes" per ad network connection (a separate write credential).
+router.include_router(write_credentials.router)
 
 
 async def validation_error(request: Request, exc: Exception) -> JSONResponse:

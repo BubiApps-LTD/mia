@@ -26,6 +26,7 @@ from mia.state.projects import ProjectModelError, ProjectSnapshot, ProjectStore
 from mia.warehouse import (
     ALL,
     WarehouseBuilder,
+    attach_lake,
     build_graph,
     catalog_dir,
     load_catalog,
@@ -35,6 +36,7 @@ from mia.warehouse import (
     rebuild_warehouse,
 )
 from mia.warehouse.graph import models_dir
+from mia.warehouse.raw import declared_raw_schemas
 from tests.unit.test_warehouse_builder import D1, D2, FIELDS, Clock, pull
 
 # A fact model of the shape every ad model will have: raw rows, project_id from link.campaign_app.
@@ -52,6 +54,22 @@ SELECT d.source_date, d.campaign_id, d.value, l.project_id
 FROM days AS d
 LEFT JOIN link.campaign_app AS l ON l.platform = 'ads' AND l.campaign_id = d.campaign_id
 """
+
+
+LINK_STREAMS = (
+    "apple_ads__campaigns",
+    "google_ads__campaigns",
+    "meta_ads__campaigns",
+    "meta_ads__adsets",
+    "tiktok_ads__campaigns",
+    "tiktok_ads__apps",
+)
+
+
+def link_inputs() -> dict[str, pa.Schema]:
+    """The declared raw streams link.campaign_app reads (P7.01), as empty stand-ins."""
+    declared = declared_raw_schemas()
+    return {name: declared[name] for name in LINK_STREAMS}
 
 
 class Ticks:
@@ -191,6 +209,7 @@ def test_publish_writes_the_core_tables_without_credentials(tmp_path: Path) -> N
         "core.connections": ALL,
         "core.project_bindings": ALL,
         "core.apps": ALL,
+        "core.project_repos": ALL,
     }
     assert conn.execute("SELECT project_id, name, aliases FROM core.projects ORDER BY 1").fetchall() == [
         ("p1", "Twitter Video Downloader", ["tw", "twitter indirici"]),
@@ -236,6 +255,7 @@ def test_campaign_app_prefers_manual_bindings_and_isolates_conflicts(tmp_path: P
     s.assign_campaign("ads-2", "c1", "p2", method="auto")  # auto vs auto in another project: conflict
     s.assign_campaign("ads-2", "c2", "p1", method="manual")  # manual beats auto
     conn = duckdb.connect(":memory:")
+    attach_lake(conn, tmp_path / "lake", link_inputs())
     publish_projects(conn, s.snapshot())
     WarehouseBuilder(load_models(models_dir())).build(conn)
     assert conn.execute(
@@ -251,8 +271,9 @@ def test_rebinding_moves_history_to_the_new_project(tmp_path: Path) -> None:
     lake = lake_with_history(tmp_path)
     target = tmp_path / "mia.duckdb"
     builder = fact_graph()
-    # no stand-ins for declared connector streams: only the models over this lake's streams are built
-    rebuild_warehouse(lake, target, builder.graph, None, s.snapshot(), declared={})
+    # stand-ins only for the campaign streams link.campaign_app reads: only the models over this lake's
+    # streams are built
+    rebuild_warehouse(lake, target, builder.graph, None, s.snapshot(), declared=link_inputs())
     with duckdb.connect(str(target)) as conn:
         assert by_project(conn) == [
             ("c1", D1, "p1"),
@@ -269,7 +290,8 @@ def test_rebinding_moves_history_to_the_new_project(tmp_path: Path) -> None:
         changes = publish_projects(conn, s.snapshot())
         assert changes == {"core.project_bindings": ALL}
         report = builder.run(conn, changes)
-        assert set(report.rebuilt) == {"link.campaign_app", "core.campaign_days"}
+        # core.ad_campaigns builds over the campaign stand-ins and follows link.campaign_app too
+        assert set(report.rebuilt) == {"link.campaign_app", "core.campaign_days", "core.ad_campaigns"}
         moved = by_project(conn)
         assert moved == [
             ("c1", D1, "p2"),

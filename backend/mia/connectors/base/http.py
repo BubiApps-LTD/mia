@@ -53,7 +53,10 @@ UNPACED = RateLimitSpec(
 )
 MAX_REDIRECTS = 5
 # Headers that carry a credential; they are dropped when a redirect leaves the origin.
-CREDENTIAL_HEADERS = frozenset({"authorization", "proxy-authorization", "cookie", "x-api-key", "api-key"})
+CREDENTIAL_HEADERS = frozenset(
+    {"authorization", "proxy-authorization", "cookie", "x-api-key", "api-key", "access-token"}
+)
+"""Dropped when a redirect leaves the origin (``Access-Token``: TikTok API for Business, P6.04)."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -62,6 +65,9 @@ class Request:
     url: str
     headers: Mapping[str, str] = field(default_factory=dict)
     content: bytes | None = None
+    once: bool = False
+    """A write (``HttpClient.send_once``): the transport may move to the next address only when the
+    connection was never made; once the request may have reached the source it is not sent again."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,6 +90,10 @@ Transport = Callable[[Request], Awaitable[ResponseLike]]
 
 class TransportFailure(Exception):  # noqa: N818 - a transport outcome, mapped to TransientError
     """The transport could not complete the exchange (timeout, refused or reset connection)."""
+
+
+class ResponseTooLarge(TransportFailure):
+    """The answer's body is longer than the transport's ``max_body`` (the rest is never read)."""
 
 
 def host_allowed(host: str, egress_domains: frozenset[str]) -> bool:
@@ -183,6 +193,30 @@ class HttpClient:
             raise BadResponse(f"response from {_origin(url)[1]} is not a JSON object")
         return decoded
 
+    async def send_once(
+        self, method: str, url: str, *, headers: Mapping[str, str] | None = None, content: bytes | None = None
+    ) -> Response:
+        """Send one request exactly once, for a write (docs/writes/approval-engine.md): egress checked and
+        paced like every request, but never retried, never redirected and never mapped to an error kind.
+
+        Every answer is returned as is (the caller decides what a status means for the write); a transport
+        failure after the connection may have been made is :class:`TransientError`, an outcome that is not
+        known."""
+        request = Request(method.upper(), url, dict(headers or {}), content, once=True)
+        self.check_egress(request.url)
+        await self.bucket.acquire()
+        try:
+            raw = await self._transport(request)
+        except SsrfRejectedError as exc:
+            raise EgressRefused(str(exc)) from exc
+        except TransportFailure as exc:
+            raise TransientError(f"transport failure ({exc}); the request may have been sent") from exc
+        response = Response(
+            status=raw.status, body=raw.body, headers=dict(getattr(raw, "headers", None) or {})
+        )
+        self._record_quota(response.headers)
+        return response
+
     def _redirect(self, previous: Request, status: int, location: str) -> Request:
         target = urljoin(previous.url, location)
         self.check_egress(target)
@@ -264,7 +298,10 @@ def system_resolve(host: str) -> Sequence[str]:
 
 
 class HttpxTransport:
-    """Sends one request over httpx to the SSRF-checked addresses of its host (no redirects, no env proxy)."""
+    """Sends one request over httpx to the SSRF-checked addresses of its host (no redirects, no env proxy).
+
+    With ``max_body`` the body is streamed and the exchange ends with ``ResponseTooLarge`` as soon as it
+    grows past that many bytes (the restricted fetcher, ``mia.connectors.base.fetch``)."""
 
     def __init__(
         self,
@@ -272,9 +309,11 @@ class HttpxTransport:
         timeout: float = 60.0,
         *,
         client: httpx.AsyncClient | None = None,
+        max_body: int | None = None,
     ) -> None:
         self._resolve = resolve
         self._client = client or httpx.AsyncClient(follow_redirects=False, trust_env=False, timeout=timeout)
+        self._max_body = max_body
 
     async def aclose(self) -> None:
         await self._client.aclose()
@@ -292,18 +331,41 @@ class HttpxTransport:
             pinned = urlunsplit(("https", f"{literal}:{checked.port}", parts.path, parts.query, ""))
             headers = {**request.headers, "Host": parts.netloc.rsplit("@", 1)[-1]}
             try:
-                answer = await self._client.request(
-                    request.method,
-                    pinned,
-                    headers=headers,
-                    content=request.content,
-                    extensions={"sni_hostname": checked.host},
-                )
+                if self._max_body is None:
+                    answer = await self._client.request(
+                        request.method,
+                        pinned,
+                        headers=headers,
+                        content=request.content,
+                        extensions={"sni_hostname": checked.host},
+                    )
+                    return Response(
+                        status=answer.status_code, body=answer.content, headers=dict(answer.headers)
+                    )
+                return await self._limited(request, pinned, headers, checked.host, self._max_body)
             except httpx.TransportError as exc:
+                if request.once and not isinstance(exc, httpx.ConnectError | httpx.ConnectTimeout):
+                    raise TransportFailure(type(exc).__name__) from exc
                 last = exc
                 continue
-            return Response(status=answer.status_code, body=answer.content, headers=dict(answer.headers))
         raise TransportFailure(type(last).__name__ if last else "no address")
+
+    async def _limited(
+        self, request: Request, pinned: str, headers: Mapping[str, str], host: str, limit: int
+    ) -> Response:
+        async with self._client.stream(
+            request.method,
+            pinned,
+            headers=headers,
+            content=request.content,
+            extensions={"sni_hostname": host},
+        ) as answer:
+            body = bytearray()
+            async for chunk in answer.aiter_bytes():
+                body.extend(chunk)
+                if len(body) > limit:
+                    raise ResponseTooLarge(f"the answer is longer than {limit} bytes")
+            return Response(status=answer.status_code, body=bytes(body), headers=dict(answer.headers))
 
 
 def make_client(

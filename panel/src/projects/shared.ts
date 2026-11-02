@@ -14,6 +14,8 @@ export const SELECTOR_LABELS: Record<BindingCreate["selector_type"], string> = {
   ad_account: "Ad account",
   campaign: "Campaign",
   rc_project: "RevenueCat project",
+  adapty_app: "Adapty app",
+  superwall_app: "Superwall application",
   ga4_property: "GA4 property",
   bq_dataset: "BigQuery dataset",
   ad_unit: "Ad unit",

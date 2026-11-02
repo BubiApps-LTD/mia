@@ -1,11 +1,30 @@
 # C-02 Adapty
 
-> Last updated: 2026-10-30 — P0.01 · Source: blueprint §10.4 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P6.02 · Source: blueprint §10.4 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 - **Main path:** Daily (04:00 UTC) CSV export to the user's S3 or GCS bucket. Events of the previous UTC day + a separate paywall visits table.
   - Columns: `profile_id`, `customer_user_id`, `event_type`, `event_datetime`, transaction IDs, revenue/proceeds/net/tax in USD and local currency, `attribution_*`, paywall and A/B fields, IDFA/IDFV.
   - Deduplication uses `profile_event_id` or the transaction ID.
   - History: a manual date-range export is taken from the Adapty dashboard; MIA ingests every file it finds in the bucket.
-  - Plan requirement (SP-15).
+  - Plan requirement: none for the standard export (SP-15, below).
 - **Analytics Export API** (optional, vendor): `POST /api/v1/client-api/metrics/{analytics|cohort|conversion|funnel|ltv|retention}`, key per app, 2 requests/s per app → `core.vendor_charts`.
 - **The server API has no bulk list.** A REST scan is therefore not possible.
+
+## Spike outcome (SP-15, P6.01)
+
+Sources (read 2026-10-31): https://adapty.io/docs/s3-exports , https://adapty.io/docs/google-cloud-storage , https://adapty.io/pricing/ . Decision: [ADR-0030](../architecture/adr/0030-p6-desk-spikes-superwall-mmp-plan-access-skan.md).
+
+- **Plan:** the pricing page lists "server-side API, webhooks, integrations and cloud data export" among the features of every plan; only "custom data exports" are an Enterprise add-on. MIA implements no plan gate; a missing bucket means the stream is not configured.
+- **Export facts:** every 24 h at 04:00 UTC, the previous UTC day, `.csv`, into the bucket and folder the user sets (nested paths allowed); a separate paywall visits file; manual exports cover Date A 00:00:00 to Date B 23:59:59 UTC; the "Exclude Historical Events" option drops events before the SDK install. Converted currency rates are fixed at transaction time. The file naming and retention are not documented.
+- **Schema:** "this structure may grow over time"; C-02 (P6.02) reads columns by name and keeps unknown columns in raw.
+
+## Implementation (P6.02)
+
+Code: `backend/mia/connectors/adapty/` (`connector.yaml`, `export.py`, `analytics.py`, `fake.py`). Tests: `backend/tests/unit/test_adapty.py`.
+
+- **Connection:** project level, one Adapty app per connection (keys and exports are per app). Credential: `app_id` (required; the account of every pull and the `adapty_app` binding), the read-only bucket key (`export_provider` `s3`/`gcs`, `export_bucket`, `export_prefix`, `export_region`, `export_access_id`, `export_secret`) and the optional `secret_key`. The connection test lists the bucket (a missing right fails it) and asks one chart (a 403 is reported as optional).
+- **Export streams** `events` and `paywall_visits` (`file_listing`, `append`): every `.csv` (or gzip) file under the prefix not read yet is one pull; the bucket is read with C-01's S3 SigV4 / GCS HMAC reader. File names are undocumented, so the kind comes from the header (`event_type` → events, `paywall_showed_at` → paywall visits). Columns are read by name; unknown columns go to `extra_columns` (JSON); `ip_address` is not stored. A wrong bucket key stops the connection (main path).
+- **Deduplication:** raw keeps every copy; `event_key` is `profile_event_id` when present (the current column list does not show it), else `h:` + a SHA-256 of profile, event type, event time and transaction id (`event_key_basis`); paywall visits use a hash of profile, showing time, placement and paywall revision. `core.revenue_events` and `core.paywall_events` keep the first pulled copy per key.
+- **Event mapping** to the common enum: `trial_started` → trial_start, `trial_converted` → trial_convert, `subscription_started` → initial_purchase, `subscription_renewed` → renewal, `*_renewal_cancelled` → cancellation, `*_renewal_reactivated` → uncancellation, `*_expired` → expiration, `billing_issue_detected`/`entered_grace_period` → billing_issue, `*_refunded` → refund, `non_subscription_purchase` → non_renewing_purchase, everything else `other`; the Adapty type stays in `raw_event_type`. Amount: `revenue_local` + `currency` with the exported sign (`amount_semantics` `as_reported`), `revenue_usd` as Adapty's own USD.
+- **Analytics stream** `analytics` (`date_window` ≤ 31 days, `replace_scope` by app day, 30-day restatement): every documented `chart_id` by UTC day (`Adapty-Tz: UTC`, `period_unit: day`, `date_type: purchase_date`), one pull per window written only after all charts were read → `core.vendor_charts` (`vendor_computed`). The point shape inside a metric is undocumented: every point is kept as `item_json`; `date`/`period`, `value` and `segment` are read when present. The real shape is checked on an account in P6.10.
+- **Rate limit:** 1.8 requests a second (2 per app, shared by every key; a 429 has no `Retry-After`).

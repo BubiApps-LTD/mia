@@ -1,0 +1,42 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+table: link.acquisition_episodes
+description: >-
+  The install, reinstall, re-attribution and first-open events the sources report for their users: AppsFlyer
+  raw installs and organic installs lines, Adjust install, reinstall and reattribution lines, GA4 first_open
+  and first_visit events. Attribution claims carry the episode_id of the event they attribute, so a user with
+  several claims is counted once per episode, not once per claim. Built only from the source's own rows (V-07).
+grain: one row per acquisition event a source reports for one of its users (install, reinstall, re-attribution, first open)
+keys: [episode_id]
+sources:
+  - core.mmp_installs
+  - core.firebase_events
+  - core.apps
+join_recipes:
+  - "link.acquisition_episodes.episode_id = link.attribution_claims.episode_id"
+  - "link.acquisition_episodes.user_key = core.mmp_installs.appsflyer_id AND link.acquisition_episodes.account_id = core.mmp_installs.app_id AND link.acquisition_episodes.install_at = core.mmp_installs.installed_at"
+  - "link.acquisition_episodes.user_key = link.user_identity.value_a AND link.acquisition_episodes.user_id_type = link.user_identity.id_type_a AND link.acquisition_episodes.account_id = link.user_identity.account_id"
+pitfalls:
+  - An episode is one source's report; AppsFlyer, Adjust and GA4 can each report the same install of the same device under their own user id. MIA does not merge them.
+  - is_primary_attribution and reengagement_window are AppsFlyer's own fields; Adjust and GA4 rows leave them NULL.
+  - A GA4 user id is reset on reinstall, so a reinstall appears as a new user's first_open.
+  - RevenueCat (revenuecat_attr, asa_adservices) reports no install event, so its claims have no episode.
+columns:
+  - {name: episode_id, description: "Deterministic id of the episode: a hash of the source, account, user, conversion type and reported times."}
+  - {name: episode_source, description: "The source that reports the event: appsflyer, adjust or ga4."}
+  - {name: account_id, description: "The source account: the AppsFlyer app id, the Adjust app token or the GA4 export dataset."}
+  - {name: app_ref, description: "The app as the source reports it (AppsFlyer app id, Adjust app token, GA4 app store id)."}
+  - {name: app_id, description: "The registered app whose store key equals app_ref exactly within the project, else NULL."}
+  - {name: user_id_type, description: "The id type of user_key: appsflyer_id, adjust_adid, firebase_app_instance_id or ga4_client_id."}
+  - {name: user_key, pii_class: pseudonymous_id, description: "The source's own user id (AppsFlyer ID, Adjust adid, GA4 user_pseudo_id)."}
+  - {name: conversion_type, description: "As reported: AppsFlyer conversion type (install, reinstall, ...), Adjust activity kind (install, reinstall, reattribution, reattribution_reinstall) or the GA4 event name (first_open, first_visit)."}
+  - {name: install_at, description: "The install (or re-attribution, first open) time the source reports (UTC)."}
+  - {name: touch_at, description: "The attributed touch time the MMP reports (UTC), else NULL."}
+  - {name: touch_type, description: "The attributed touch type as reported (click or impression), else NULL."}
+  - {name: is_retargeting, description: "True when the MMP reports a retargeting (re-engagement) conversion."}
+  - {name: is_primary_attribution, description: "AppsFlyer's primary attribution flag: false while another touch's re-engagement window is open."}
+  - {name: reengagement_window, description: "The re-engagement window AppsFlyer reports for the conversion (e.g. 30d)."}
+  - {name: source_date, description: "The day of the report the event comes from."}
+  - {name: source_tz, description: "The time zone of source_date."}
+  - {name: project_id, description: "The project from the source's own binding (mmp_app or the GA4 dataset binding)."}
+  - {name: pulled_at, description: "When MIA pulled the report the event comes from (UTC)."}
+  - {name: pull_id, description: "The pull the event comes from (the raw evidence)."}

@@ -5,7 +5,8 @@
 A request for an existing file under the build folder gets that file; any other GET of a client route (a path
 whose last segment has no dot) gets ``index.html`` so the router can render it. Reserved prefixes never fall
 back to the SPA: ``/api`` stays the API's (unknown endpoints are JSON 404) and ``/mcp`` stays exact (no
-``/mcp/`` or ``/mcp/mcp``, ADR-0027 amendment). Paths are resolved inside the build folder only.
+``/mcp/`` or ``/mcp/mcp``, ADR-0027 amendment). Paths are resolved inside the build folder only; a path
+that cannot be resolved (an embedded NUL byte) is a 404.
 """
 
 import os
@@ -30,7 +31,10 @@ def panel_dir() -> Path | None:
 
 
 def _inside(root: Path, relative: str) -> Path | None:
-    candidate = (root / relative).resolve()
+    try:
+        candidate = (root / relative).resolve()
+    except (OSError, ValueError):  # e.g. an embedded NUL byte: not a path inside the root
+        return None
     if candidate != root and root not in candidate.parents:
         return None
     return candidate if candidate.is_file() else None
@@ -47,8 +51,8 @@ def mount_spa(app: FastAPI, folder: Path) -> None:
 
     async def spa(path: str) -> Response:
         first = path.split("/", 1)[0]
-        if first in _RESERVED:
-            raise HTTPException(status_code=404)
+        if first in _RESERVED or "\x00" in path:
+            raise HTTPException(status_code=404)  # a NUL byte can name neither a file nor a client route
         if path:
             found = _inside(root, path)
             if found is not None:

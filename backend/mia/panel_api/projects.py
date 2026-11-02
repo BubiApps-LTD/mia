@@ -44,6 +44,8 @@ SelectorType = Literal[
     "ad_account",
     "campaign",
     "rc_project",
+    "adapty_app",
+    "superwall_app",
     "ga4_property",
     "bq_dataset",
     "ad_unit",

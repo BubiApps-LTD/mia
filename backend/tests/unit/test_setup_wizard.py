@@ -116,25 +116,26 @@ def test_wizard_end_to_end_in_demo_mode(fresh: TestClient, new_key_path: Path, d
     assert {p.project_id for p in ProjectStore(engine).snapshot().projects} == DEMO_PROJECTS
     assert GenerationStore(engine).current() is not None
 
-    # 8. connect your agent: a read token for all projects, shown once with the client snippets
-    issued = _post(fresh, "/api/setup/agent-token", {"name": "my laptop"})
+    # 8. connect your agent: the MCP tab's token flow (P2.12), shown once with the client snippets
+    issued = _post(fresh, "/api/mcp/tokens", {"name": "my laptop", "scopes": ["read"], "projects": None})
     assert issued.status_code == 201
     assert issued.headers["cache-control"] == "no-store"
     token = issued.json()
     assert token["endpoint"].endswith("/mcp")
+    assert token["info"]["projects"] is None
     assert set(token["snippets"]) == {"claude_code", "cursor", "codex", "gemini_cli"}
     assert all(token["token"] in snippet for name, snippet in token["snippets"].items() if name != "codex")
     verified = TokenStore(engine).verify(token["token"])
     assert verified is not None
     assert verified.scopes == ["read"]
-    assert [t.token_id for t in TokenStore(engine).list()] == [token["token_id"]]
+    assert [t.token_id for t in TokenStore(engine).list()] == [token["info"]["token_id"]]
 
     # 9. done
     done = _post(fresh, "/api/setup/complete").json()
     assert done["completed"] is True
     assert done["completed_at"] is not None
     assert _post(fresh, "/api/setup/mode", {"mode": "demo"}).status_code == 409
-    assert _post(fresh, "/api/setup/agent-token", {}).status_code == 409
+    assert fresh.post("/api/setup/agent-token", json={}, headers=_csrf(fresh)).status_code == 404
 
 
 def test_a_supplied_master_key_is_never_offered(data_dir: Path) -> None:

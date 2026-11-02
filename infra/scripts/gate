@@ -32,6 +32,8 @@ case "$name" in
                     exec uv run pytest -q tests/gates/test_secrets.py "$@" ;;
   egress:test)      cd backend || exit 1
                     exec uv run pytest -q tests/gates/test_egress.py "$@" ;;
+  oauth:test)       cd backend || exit 1
+                    exec uv run pytest -q tests/gates/test_oauth.py "$@" ;;
   ssrf:test)        cd backend || exit 1
                     exec uv run pytest -q tests/gates/test_ssrf.py "$@" ;;
   replacement:test) cd backend || exit 1
@@ -44,6 +46,8 @@ case "$name" in
                     exec uv run pytest -q tests/gates/test_mcp_budget.py "$@" ;;
   mcp:conformance)  cd backend || exit 1
                     exec uv run pytest -q tests/gates/test_mcp_conformance.py "$@" ;;
+  repo:test)        cd backend || exit 1
+                    exec uv run pytest -q tests/gates/test_repo.py "$@" ;;
   isolation:test)   cd backend || exit 1
                     exec uv run pytest -q tests/gates/test_isolation.py "$@" ;;
   panel:security)   cd backend || exit 1
@@ -59,6 +63,7 @@ case "$name" in
   ci:guard)         exec python3 infra/scripts/ci_guard.py "$@" ;;
   container:check)  exec python3 infra/scripts/container_check.py "$@" ;;
   image:size)       exec python3 infra/scripts/image_size.py "$@" ;;
+  site:check)       exec python3 infra/scripts/site_check.py "$@" ;;
   gates:test)       fail=0
                     for t in infra/scripts/test_*.py; do python3 "$t" || fail=1; done
                     exit $fail ;;

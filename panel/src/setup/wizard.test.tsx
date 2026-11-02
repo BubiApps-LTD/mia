@@ -31,6 +31,7 @@ class FakePanel {
   projectId: string | null = null;
   completed = false;
   tokens = 0;
+  tokenRequests: unknown[] = [];
   apps: { platform: "ios" | "android"; name: string; bundle_id?: string; package_name?: string }[] =
     [];
   csrfMissing: string[] = [];
@@ -41,6 +42,22 @@ class FakePanel {
     owner_project_id: string;
     status: string;
     credential_set: boolean;
+  }[] = [];
+  github: {
+    connection_id: string;
+    display_name: string;
+    status: string;
+    expires_at: string | null;
+    credential_set: boolean;
+  }[] = [];
+  repos: {
+    repo: string;
+    connection_id: string;
+    connection_name: string;
+    default_branch: string;
+    paths: string[];
+    role: "app" | "backend" | "shared";
+    created_at: string;
   }[] = [];
 
   project() {
@@ -185,15 +202,73 @@ class FakePanel {
         return json({ ok: true, message: "Reached 1 project.", error: null, status: "active" });
       case "GET /api/projects/p-abc":
         return json(this.project());
+      case "GET /api/projects/p-abc/repos":
+        return json(this.repos);
+      case "GET /api/github/connections":
+        return json(this.github);
+      case "POST /api/github/connections":
+        expect(body).toEqual({ token: "github_pat_11ACME_synthetic", display_name: null });
+        this.github.push({
+          connection_id: "github-1",
+          display_name: "GitHub (octo-owner)",
+          status: "active",
+          expires_at: "2027-01-31T00:00:00Z",
+          credential_set: true,
+        });
+        return json(this.github[0], 201);
+      case "GET /api/github/connections/github-1/repos":
+        return json([
+          {
+            full_name: "acme/notes-ios",
+            default_branch: "main",
+            private: true,
+            archived: false,
+            projects: [],
+          },
+        ]);
+      case "POST /api/projects/p-abc/repos":
+        expect(body).toEqual({
+          connection_id: "github-1",
+          repo: "acme/notes-ios",
+          role: "app",
+          paths: ["apps/ios"],
+        });
+        this.repos.push({
+          repo: "acme/notes-ios",
+          connection_id: "github-1",
+          connection_name: "GitHub (octo-owner)",
+          default_branch: "main",
+          paths: ["apps/ios"],
+          role: "app",
+          created_at: "2026-10-31T12:04:00Z",
+        });
+        return json(this.repos, 201);
       case "POST /api/projects/p-abc/apps":
         this.apps.push(body as FakePanel["apps"][number]);
         return json(this.project(), 201);
-      case "POST /api/setup/agent-token":
+      case "GET /api/mcp":
+        return json({
+          endpoint: "http://127.0.0.1:8080/mcp",
+          public_url: null,
+          tokens: [],
+          projects: [{ project_id: "p-abc", name: "Snap Notes" }],
+        });
+      case "POST /api/mcp/tokens":
         this.tokens += 1;
+        this.tokenRequests.push(body);
         return json(
           {
-            token_id: "tok_1",
-            name: "setup wizard",
+            info: {
+              token_id: "tok_1",
+              name: "setup wizard",
+              scopes: ["read"],
+              projects: null,
+              tables: null,
+              user_level_tables: true,
+              created_at: "2026-10-31T09:00:00Z",
+              revoked_at: null,
+              active: true,
+            },
             token: "mia_secret_token",
             endpoint: "http://127.0.0.1:8080/mcp",
             public_url: null,
@@ -334,8 +409,13 @@ describe("setup wizard", () => {
     expect(progress.querySelector('[aria-current="step"]')).toHaveTextContent(
       "8. Connect your agent",
     );
+    // the same token flow as the MCP tab (P2.12): name, scopes, all or selected projects
+    expect(await screen.findByLabelText("Token name")).toHaveValue("setup wizard");
     click("Create a token");
     await screen.findByText(/shown only now/);
+    expect(panel.tokenRequests).toEqual([
+      { name: "setup wizard", scopes: ["read"], projects: null, user_level_tables: true },
+    ]);
     for (const label of ["Claude Code", "Cursor", "Codex", "Gemini CLI"]) {
       expect(screen.getByRole("heading", { level: 4, name: label })).toBeInTheDocument();
     }
@@ -413,8 +493,24 @@ describe("setup wizard", () => {
     expect(await screen.findByText(/Connection works\. Reached 1 project\./)).toBeInTheDocument();
     click("Continue");
 
+    // step 7: the same editor as the project's Repos tab; skippable until a repository is added
     await step("GitHub");
-    click("Skip for now");
+    expect(await screen.findByText("No GitHub token is connected yet.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Skip for now" })).toBeInTheDocument();
+    type("Token", "github_pat_11ACME_synthetic");
+    click("Connect the token");
+    const tokens = await screen.findByRole("list", { name: "GitHub tokens" });
+    expect(tokens).toHaveTextContent("GitHub (octo-owner) · expires 2027-01-31");
+    expect(screen.getByLabelText("Token")).toHaveValue("");
+    click("List the token's repositories");
+    expect(await screen.findByText("The token reads 1 repository.")).toBeInTheDocument();
+    expect(screen.getByLabelText("Repository")).toHaveValue("acme/notes-ios");
+    type("Paths", "apps/ios");
+    click("Add the repository");
+    const table = await screen.findByRole("table", { name: "Repositories of this project" });
+    expect(within(table).getByText("acme/notes-ios")).toBeInTheDocument();
+    expect(within(table).getByText("apps/ios")).toBeInTheDocument();
+    click("Continue");
     await step("Connect your agent");
     click("Finish setup");
     await step("Done");

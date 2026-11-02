@@ -1,0 +1,137 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# C-02 Adapty (docs/connectors/adapty.md): the daily S3/GCS CSV export of one Adapty app (events and
+# paywall visits, manual date-range exports included) and the optional Analytics Export API.
+id: adapty
+display_name: Adapty
+category: revenue
+connection_level: project
+api_version: v1
+auth:
+  type: api_key
+  credential_schema:
+    type: object
+    required: [app_id]
+    properties:
+      app_id:
+        type: string
+        title: Adapty app ID
+        description: >-
+          The ID of the Adapty app this connection reads (App settings → General). One connection reads one
+          app: Adapty's keys and exports are per app.
+        pattern: "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+      secret_key:
+        type: string
+        title: Secret API key (optional)
+        description: >-
+          Only for the optional Analytics Export API: the app's secret key from App settings → General →
+          API keys. It starts with secret_.
+        pattern: "^secret_[A-Za-z0-9._-]{8,}$"
+        format: password
+      export_provider:
+        type: string
+        title: Export bucket provider
+        description: >-
+          Where Adapty's daily export arrives: s3 (Amazon S3) or gcs (Google Cloud Storage). Leave empty
+          only when you use the Analytics Export API alone.
+        enum: [s3, gcs]
+      export_bucket:
+        type: string
+        title: Export bucket
+        description: The bucket Adapty writes the export files to.
+      export_prefix:
+        type: string
+        title: Folder inside the bucket (optional)
+        description: The folder you entered in Adapty's export settings, if any.
+      export_region:
+        type: string
+        title: S3 region
+        description: The AWS region of an S3 bucket, e.g. us-east-1. Not used for GCS.
+      export_access_id:
+        type: string
+        title: Read-only access key id (S3) or HMAC access id (GCS)
+        description: A key that can only list and read the export bucket.
+      export_secret:
+        type: string
+        title: Read-only secret
+        description: The secret of that key.
+        format: password
+  guides:
+    - https://adapty.io/docs/s3-exports
+    - https://adapty.io/docs/google-cloud-storage
+    - https://adapty.io/docs/export-analytics-api-authorization
+  steps:
+    - text: >-
+        Open the Adapty dashboard, choose the app and go to Integrations → Amazon S3 or Google Cloud
+        Storage. Turn on the daily export into your own bucket and note the bucket and folder.
+      url: https://adapty.io/docs/s3-exports
+    - text: >-
+        Create a key that can only list and read that bucket (an S3 IAM policy with s3:ListBucket and
+        s3:GetObject, or a GCS HMAC key of a Storage Object Viewer) and enter it below.
+      url: https://adapty.io/docs/google-cloud-storage
+    - text: >-
+        For history: take a manual date-range export in Adapty into the same bucket. MIA reads every file it
+        finds there and drops duplicate events.
+    - text: >-
+        Optional: copy the app's secret API key from App settings → General → API keys for the Analytics
+        Export API. MIA only reads with it.
+      url: https://adapty.io/docs/export-analytics-api-authorization
+egress_domains:
+  - api-admin.adapty.io
+  # the user's own export bucket (read only): S3, GCS (S3-compatible XML API)
+  - "*.amazonaws.com"
+  - storage.googleapis.com
+rate_limit:
+  # Analytics Export: 2 requests a second per app, shared by every key of the app; a 429 has no Retry-After.
+  requests_per_second: 1.8
+  requests_per_hour: 6000
+  quota_headers: []
+  retry_after_headers: [Retry-After]
+  max_inline_wait_seconds: 60
+streams:
+  - name: events
+    cursor: file_listing
+    max_window_days: 1
+    backfill_depth_days: 0
+    restatement_days: 0
+    replacement:
+      mode: append
+    schedule:
+      every: 6h
+      publication_lag_days: 0
+    retention_window_days: null
+    caveats: >-
+      Adapty writes the previous UTC day's events every day at 04:00 UTC; a manual date-range export of the
+      dashboard lands in the same bucket and is read like any other file. Overlapping files repeat events:
+      raw keeps every copy and the models keep one row per profile_event_id (or, without it, per profile,
+      event type, time and transaction). Amounts are Adapty's own USD and local figures; the export
+      "structure may grow", so columns are read by name and unknown ones are kept in extra_columns.
+  - name: paywall_visits
+    cursor: file_listing
+    max_window_days: 1
+    backfill_depth_days: 0
+    restatement_days: 0
+    replacement:
+      mode: append
+    schedule:
+      every: 6h
+      publication_lag_days: 0
+    retention_window_days: null
+    caveats: >-
+      The separate paywall visits file of the daily export (one row per paywall shown). Overlapping files
+      repeat visits; the models keep one row per profile, time, placement and paywall revision.
+  - name: analytics
+    cursor: date_window
+    max_window_days: 31
+    backfill_depth_days: 365
+    restatement_days: 30
+    replacement:
+      mode: replace_scope
+      scope: [account, source_date]
+    schedule:
+      every: 1d
+      publication_lag_days: 0
+    retention_window_days: null
+    caveats: >-
+      Optional, needs the secret key. Adapty's own chart values (vendor_computed) by UTC day; Adapty
+      recomputes recent days, so the last 30 days are pulled again. 2 requests a second per app. The shape
+      of a chart's data points is not documented: raw keeps every point as reported in item_json.

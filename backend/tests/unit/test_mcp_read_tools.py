@@ -37,8 +37,10 @@ from mcp.types import CallToolResult
 
 from mia.app import create_app
 from mia.demo.generator import write_demo
+from mia.mcp.action_tools import ACTIONS_TOOLS
 from mia.mcp.read_tools import READ_TOOLS
-from mia.mcp.reader import match_score
+from mia.mcp.reader import bind_params, match_score
+from mia.mcp.repo_tools import REPO_TOOLS
 from mia.mcp.server import MCP_PATH
 from mia.mcp.tokens import TokenStore
 from mia.mcp.tools import forbidden_tool_names, tool_names
@@ -139,18 +141,22 @@ async def test_the_ten_read_tools_are_listed_with_schemas_and_read_only_hints(si
     async with http, Client(streamable_http_client(site["url"], http_client=http)) as client:
         tools = (await client.list_tools()).tools
     names = [t.name for t in tools]
-    assert names == sorted(READ_TOOLS)
-    assert sorted(tool_names()) == sorted(READ_TOOLS)
+    assert names == sorted(tool_names())  # the read tools, source_query_ga4 (P5.02) and sync_request (P8.02)
+    assert set(READ_TOOLS) <= set(names)
+    assert sorted(tool_names()) == sorted(
+        [*READ_TOOLS, "source_query_ga4", "sync_request", *REPO_TOOLS, *ACTIONS_TOOLS]
+    )
     assert forbidden_tool_names(names) == []
     for t in tools:
         assert t.input_schema["type"] == "object", t.name
         assert t.output_schema is not None, t.name
         assert t.output_schema["type"] == "object", t.name
         assert t.annotations is not None, t.name
-        assert t.annotations.read_only_hint is True, t.name
+        writes_state = t.name in ("sync_request", "actions_propose", "actions_cancel")
+        assert t.annotations.read_only_hint is (not writes_state), t.name
         assert t.annotations.destructive_hint is False, t.name
         assert t.description, t.name
-        if t.name in DATA_TOOLS:
+        if t.name in (*DATA_TOOLS, "source_query_ga4", "sync_request", *REPO_TOOLS, *ACTIONS_TOOLS):
             assert "project" in t.input_schema.get("required", []), t.name
     schema = next(t for t in tools if t.name == "sql_query").output_schema
     assert schema is not None
@@ -274,6 +280,20 @@ async def test_sql_query_is_project_scoped_with_provenance_first(site: dict[str,
     assert {r[0] for r in ok(everything)["rows"]} >= {PUZZLE, HABIT}
 
 
+async def test_public_reference_data_shows_its_freshness_in_every_project_scope(site: dict[str, str]) -> None:
+    """The ECB rates belong to no project (a global relation): a project-restricted token still gets their
+    last pull in the provenance, without seeing any other project's source (U-03, U-09; P11.02)."""
+    sql = "SELECT count(*) AS n FROM core.fx_rates"
+    for who, project in (("puzzle", PUZZLE), ("all", HABIT)):
+        page = ok(await call(site, who, "sql_query", project=project, sql=sql))
+        assert page["rows"][0][0] > 0
+        (fx,) = page["provenance"]["tables"]
+        assert fx["table"] == "core.fx_rates"
+        assert fx["last_pull"] is not None
+    tables = ok(await call(site, "puzzle", "catalog_list"))["tables"]
+    assert next(t for t in tables if t["table"] == "core.fx_rates")["last_pull"] is not None
+
+
 async def test_params_are_bound_as_literals(site: dict[str, str]) -> None:
     sql = "SELECT $1 AS a, $2 AS b, $1 AS c"
     got = ok(await call(site, "all", "sql_query", project=PUZZLE, sql=sql, params=["x'; DROP", 3]))
@@ -286,6 +306,34 @@ async def test_params_are_bound_as_literals(site: dict[str, str]) -> None:
         await call(site, "all", "sql_query", project=PUZZLE, sql="SELECT $2", params=["a"])
     )
     assert "placeholders" in error(await call(site, "all", "sql_query", project=PUZZLE, sql="SELECT $1"))
+
+
+@pytest.mark.parametrize("head", ["EXPLAIN", "EXPLAIN ANALYZE", "DESCRIBE", "SUMMARIZE"])
+def test_bind_params_keeps_the_statement_keyword(head: str) -> None:
+    sql = f"{head} SELECT campaign_id FROM {AD_TABLE} WHERE project_id = $1"  # noqa: S608 - fixed name
+    bound = bind_params(sql, [PUZZLE])
+    assert bound.startswith(f"{head} SELECT ")
+    assert f"'{PUZZLE}'" in bound
+    assert bind_params(f"{head.lower()} SELECT $p AS a", {"p": 1}).startswith(f"{head} SELECT ")
+    assert bind_params(f"{head} SELECT 1 AS a", None) == f"{head} SELECT 1 AS a"
+
+
+async def test_explain_describe_summarize_give_the_same_kind_of_result_with_params(
+    site: dict[str, str],
+) -> None:
+    where = f"FROM {AD_TABLE} WHERE project_id"
+    for head in ("EXPLAIN", "EXPLAIN ANALYZE", "DESCRIBE", "SUMMARIZE"):
+        plain, bound = await _with(
+            site,
+            "all",
+            [
+                ("sql_query", {"project": PUZZLE, "sql": f"{head} SELECT campaign_id {where} = '{PUZZLE}'"}),
+                ("sql_query", {"project": PUZZLE, "sql": f"{head} SELECT campaign_id {where} = $1",
+                               "params": [PUZZLE]}),
+            ],
+        )  # fmt: skip
+        assert ok(bound)["columns"] == ok(plain)["columns"], head
+        assert ok(bound)["columns"] != ["campaign_id"], head  # a plan or a column summary, not the rows
 
 
 async def test_large_results_page_by_query_id_bound_to_token_and_project(site: dict[str, str]) -> None:
@@ -330,7 +378,7 @@ async def test_scope_refusals(site: dict[str, str]) -> None:
     assert "rejected" in error(
         await call(site, "all", "sql_query", project=PUZZLE, sql="SELECT * FROM read_csv('/etc/passwd')")
     )
-    assert "as_of" in error(await call(site, "all", "sql_query", project=PUZZLE, sql=sql, as_of="2025-10-01"))
+    assert "as_of" in error(await call(site, "all", "sql_query", project=PUZZLE, sql=sql, as_of="yesterday"))
 
 
 # --- sync and history --------------------------------------------------------------------------------------
@@ -350,4 +398,5 @@ async def test_sync_status_and_entity_history(site: dict[str, str]) -> None:
     got = ok(history)
     assert text(history).startswith("provenance: hist.ad_entity_changes")
     assert got["rows"] == []
-    assert got["warning"]
+    # hist.ad_entity_changes exists since P7.05: an entity without changes is an empty page, no warning
+    assert not got.get("warning")

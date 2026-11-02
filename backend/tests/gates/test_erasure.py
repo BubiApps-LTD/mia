@@ -9,8 +9,8 @@ leaves one ``meta.retention_log`` entry that does not contain the erased content
 stays untouched.
 
 The checks run against a reference store and must catch a purge that only rewrites the lake, a purge that
-keeps no suppression list and a purge that ignores identity links. P7.09 creates
-``mia.lake.erasure.make_store`` (``make_store(data_dir) -> Store``); from then on the checks run against it.
+keeps no suppression list and a purge that ignores identity links. Since P7.09 they also run against
+``mia.lake.erasure.make_store`` (``make_store(data_dir) -> Store``), a real data folder.
 """
 
 import copy
@@ -181,7 +181,7 @@ def test_reference_store_erases_everywhere(tmp_path: Path) -> None:
 def test_real_store_erases_everywhere(tmp_path: Path) -> None:
     make_store = real_impl("mia.lake.erasure", "make_store", "erasure:test")
     if make_store is None:
-        return  # P7.09 builds mia purge; from then on the checks run against it
+        return  # unreachable since P7.09 (mia.lake.erasure exists); kept for the hook's contract
     assert violations(make_store, tmp_path) == []
 
 

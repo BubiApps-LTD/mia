@@ -1,0 +1,120 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# C-03 Superwall (docs/connectors/superwall.md): the Query API (read-only ClickHouse SQL) of the
+# organization's applications the connection names.
+id: superwall
+display_name: Superwall
+category: revenue
+connection_level: project
+api_version: v2
+auth:
+  type: api_key
+  credential_schema:
+    type: object
+    required: [organization_id, api_key, application_ids]
+    properties:
+      organization_id:
+        type: string
+        title: Organization ID
+        description: The ID of your Superwall organization (Settings → Organization), as it appears in the API path.
+        pattern: "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$"
+      api_key:
+        type: string
+        title: Organization API key
+        description: >-
+          An organization API key with the data:read scope. MIA sends only read-only SELECT and DESCRIBE
+          statements with it.
+        format: password
+      application_ids:
+        type: string
+        title: Application IDs
+        description: >-
+          The Superwall application IDs of this project's apps (iOS and Android are separate applications),
+          separated by commas. The key sees the whole organization; MIA reads only these applications.
+        pattern: "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}([ ,]+[A-Za-z0-9][A-Za-z0-9_-]{0,63})*$"
+  guides:
+    - https://superwall.com/docs/dashboard/guides/query-clickhouse
+  steps:
+    - text: >-
+        In the Superwall dashboard, open the organization settings and create an organization API key with
+        the data:read scope. Copy the key and the organization ID.
+      url: https://superwall.com/docs/dashboard/guides/query-clickhouse
+    - text: >-
+        Note the application ID of each app of this project (iOS and Android separately) and enter them
+        below, separated by commas.
+egress_domains:
+  - api.superwall.com
+rate_limit:
+  # Superwall publishes no request rate (a 429 means "retry later"); each query may use 4 threads, 300 s,
+  # 20 GB read and 8 GB memory. A conservative pace with backoff.
+  requests_per_second: 1
+  requests_per_hour: 1200
+  quota_headers: []
+  retry_after_headers: [Retry-After]
+  max_inline_wait_seconds: 60
+streams:
+  - name: events
+    cursor: date_window
+    max_window_days: 1
+    backfill_depth_days: 730
+    restatement_days: 2
+    replacement:
+      mode: replace_scope
+      scope: [account, source_date]
+    schedule:
+      every: 1h
+      publication_lag_days: 0
+    retention_window_days: null
+    caveats: >-
+      Superwall's raw SDK events (sw.events_rep) per application and UTC day: name, time, user, sandbox flag
+      and the properties as JSON text. Pulled every hour with the last 48 hours read again; the newest pull
+      of a day replaces it, and events are deduplicated by a hash of application, user, name, time and
+      properties (the guide names no event id column). Superwall publishes no retention period: the
+      earliest available row is measured and recorded in history_start.
+  - name: transactions
+    cursor: date_window
+    max_window_days: 1
+    backfill_depth_days: 730
+    restatement_days: 2
+    replacement:
+      mode: replace_scope
+      scope: [account, source_date]
+    schedule:
+      every: 1h
+      publication_lag_days: 0
+    retention_window_days: null
+    caveats: >-
+      Superwall's revenue and attribution events by event time (open_revenue.attributed_events_by_ts_rep,
+      read with FINAL so only the latest version of each row is kept). Price, store, source and integration
+      as reported; every other column stays in extra_columns. The same purchase can also come from another
+      revenue source (integration names it). Kept in raw until a real answer pins the columns (P6.10).
+  - name: hourly_summary
+    cursor: date_window
+    max_window_days: 1
+    backfill_depth_days: 730
+    restatement_days: 2
+    replacement:
+      mode: replace_scope
+      scope: [account, source_date]
+    schedule:
+      every: 1h
+      publication_lag_days: 0
+    retention_window_days: null
+    caveats: >-
+      Superwall's own hourly event aggregates (sw.events_hr_agg, read with FINAL and finalized by
+      ClickHouse): vendor computed values, one row per hour, dimension set and value column. MIA adds nothing
+      up; the column names are Superwall's.
+  - name: history_start
+    cursor: full_snapshot
+    max_window_days: 1
+    backfill_depth_days: 0
+    restatement_days: 0
+    replacement:
+      mode: replace_scope
+      scope: [account]
+    schedule:
+      every: 1d
+      publication_lag_days: 0
+    retention_window_days: null
+    caveats: >-
+      The earliest available row of each table per application, measured at connection and before every
+      backfill because Superwall publishes no retention period; older data is never requested.

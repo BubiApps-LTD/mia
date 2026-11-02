@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+table: hist.paywall_config
+description: >-
+  Paywall configuration history of Superwall and Adapty: placements with the paywall, experiment variant and
+  products they show, one version per run of equal snapshots. The pulls are a follow-up task (Superwall may
+  have no public paywall configuration API); until then the table is empty.
+grain: one row per paywall provider placement, paywall and variant and version as MIA observed it
+keys: [provider, account_id, app_id, placement_id, paywall_id, variant_id, valid_from]
+sources: [superwall/paywall_configs, adapty/paywall_configs]
+join_recipes:
+  - "hist.paywall_config.provider = core.paywall_events.provider AND hist.paywall_config.account_id = core.paywall_events.account_id AND hist.paywall_config.placement_id = core.paywall_events.placement_id AND hist.paywall_config.valid_from <= core.paywall_events.occurred_at AND hist.paywall_config.valid_to > core.paywall_events.occurred_at"
+pitfalls:
+  - "Empty until MIA pulls the source: the stream is declared but no connector pulls it yet (owner decision KR4)."
+  - "A version is known from the first snapshot that showed it, so valid_from can be up to a snapshot interval after the real change."
+  - "config_json is the provider's configuration JSON as returned; names are user text (untrusted)."
+restatement_window: one snapshot per pull; a new version closes the previous one (valid_to)
+columns:
+  - {name: provider, description: "superwall or adapty."}
+  - {name: account_id, description: "The provider account (Superwall organization or Adapty app key) MIA pulled."}
+  - {name: app_id, description: "The provider's application id."}
+  - {name: placement_id, description: "The placement (Superwall placement or event, Adapty placement id)."}
+  - {name: paywall_id, description: "The paywall the placement shows."}
+  - {name: paywall_name, description: "The paywall's name (user text)."}
+  - {name: paywall_revision, description: "The provider's paywall revision, if it reports one."}
+  - {name: experiment_id, description: "The A/B test or campaign the placement runs, if any."}
+  - {name: variant_id, description: "The experiment variant that shows this paywall, if any."}
+  - {name: product_ids_json, description: "The store product ids the paywall offers, as the provider's JSON list."}
+  - {name: config_json, description: "The rest of the provider's paywall and placement configuration as JSON."}
+  - {name: valid_from, description: "When MIA first saw this version (UTC, the pulled_at of the first snapshot that showed it)."}
+  - {name: valid_to, description: "When MIA first saw a different version or none (UTC); infinity while current."}
+  - {name: project_id, description: "The project from the superwall_app or adapty_app binding; NULL when unassigned."}
+  - {name: pulled_at, description: "The pulled_at of the snapshot that first showed this version (equals valid_from)."}
+  - {name: pull_id, description: "The snapshot pull that first showed this version."}

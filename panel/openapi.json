@@ -19,6 +19,21 @@
             ],
             "title": "Generation"
           },
+          "lake_format_version": {
+            "title": "Lake Format Version",
+            "type": "integer"
+          },
+          "last_upgrade": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Upgrade"
+          },
           "license": {
             "title": "License",
             "type": "string"
@@ -61,24 +76,131 @@
           "data_dir",
           "state_revision",
           "generation",
-          "published_at"
+          "published_at",
+          "lake_format_version"
         ],
         "title": "AboutInfo",
         "type": "object"
       },
-      "AgentToken": {
+      "AccountInfo": {
         "additionalProperties": false,
-        "description": "Shown once: only the token's hash is stored.",
         "properties": {
-          "endpoint": {
-            "title": "Endpoint",
+          "connection_id": {
+            "title": "Connection Id",
             "type": "string"
           },
-          "name": {
-            "title": "Name",
+          "daily_budget_increase_limit": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BudgetAmount"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "connection_id",
+          "display_name",
+          "daily_budget_increase_limit"
+        ],
+        "title": "AccountInfo",
+        "type": "object"
+      },
+      "AccountLimitRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "amount": {
+            "anyOf": [
+              {
+                "maxLength": 40,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amount"
+          },
+          "connection_id": {
+            "maxLength": 200,
+            "title": "Connection Id",
             "type": "string"
           },
-          "public_url": {
+          "currency": {
+            "anyOf": [
+              {
+                "maxLength": 3,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Currency"
+          }
+        },
+        "required": [
+          "connection_id"
+        ],
+        "title": "AccountLimitRequest",
+        "type": "object"
+      },
+      "ActionBrief": {
+        "additionalProperties": false,
+        "properties": {
+          "action_id": {
+            "title": "Action Id",
+            "type": "string"
+          },
+          "action_type": {
+            "title": "Action Type",
+            "type": "string"
+          },
+          "entity": {
+            "title": "Entity",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "action_id",
+          "source",
+          "entity",
+          "action_type",
+          "status"
+        ],
+        "title": "ActionBrief",
+        "type": "object"
+      },
+      "ActionEvent": {
+        "additionalProperties": false,
+        "properties": {
+          "action_id": {
+            "title": "Action Id",
+            "type": "string"
+          },
+          "actor": {
+            "title": "Actor",
+            "type": "string"
+          },
+          "at": {
+            "title": "At",
+            "type": "string"
+          },
+          "detail": {
             "anyOf": [
               {
                 "type": "string"
@@ -87,47 +209,275 @@
                 "type": "null"
               }
             ],
-            "title": "Public Url"
+            "title": "Detail"
           },
-          "snippets": {
-            "additionalProperties": {
-              "type": "string"
-            },
-            "title": "Snippets",
-            "type": "object"
+          "from_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "From Status"
           },
-          "token": {
-            "title": "Token",
-            "type": "string"
-          },
-          "token_id": {
-            "title": "Token Id",
+          "to_status": {
+            "title": "To Status",
             "type": "string"
           }
         },
         "required": [
-          "token_id",
-          "name",
-          "token",
-          "endpoint",
-          "public_url",
-          "snippets"
+          "action_id",
+          "at",
+          "from_status",
+          "to_status",
+          "actor",
+          "detail"
         ],
-        "title": "AgentToken",
+        "title": "ActionEvent",
         "type": "object"
       },
-      "AgentTokenRequest": {
+      "ActionOutcome": {
         "additionalProperties": false,
         "properties": {
-          "name": {
-            "default": "setup wizard",
-            "maxLength": 100,
-            "minLength": 1,
-            "title": "Name",
+          "action_id": {
+            "title": "Action Id",
+            "type": "string"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "status": {
+            "title": "Status",
             "type": "string"
           }
         },
-        "title": "AgentTokenRequest",
+        "required": [
+          "action_id",
+          "status",
+          "detail"
+        ],
+        "title": "ActionOutcome",
+        "type": "object"
+      },
+      "ActionReview": {
+        "additionalProperties": false,
+        "properties": {
+          "action_id": {
+            "title": "Action Id",
+            "type": "string"
+          },
+          "action_type": {
+            "title": "Action Type",
+            "type": "string"
+          },
+          "approve_all_eligible": {
+            "title": "Approve All Eligible",
+            "type": "boolean"
+          },
+          "before": {
+            "additionalProperties": true,
+            "title": "Before",
+            "type": "object"
+          },
+          "campaign_id": {
+            "title": "Campaign Id",
+            "type": "string"
+          },
+          "connection_id": {
+            "title": "Connection Id",
+            "type": "string"
+          },
+          "connection_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Connection Name"
+          },
+          "diff": {
+            "items": {
+              "$ref": "#/components/schemas/DiffRow"
+            },
+            "title": "Diff",
+            "type": "array"
+          },
+          "entity": {
+            "title": "Entity",
+            "type": "string"
+          },
+          "entity_kind": {
+            "title": "Entity Kind",
+            "type": "string"
+          },
+          "guardrails": {
+            "items": {
+              "$ref": "#/components/schemas/GuardrailCheck"
+            },
+            "title": "Guardrails",
+            "type": "array"
+          },
+          "inverse": {
+            "additionalProperties": true,
+            "title": "Inverse",
+            "type": "object"
+          },
+          "live_read_at": {
+            "title": "Live Read At",
+            "type": "string"
+          },
+          "manual_link": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Manual Link"
+          },
+          "params": {
+            "additionalProperties": true,
+            "title": "Params",
+            "type": "object"
+          },
+          "platform_notes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Platform Notes",
+            "type": "array"
+          },
+          "reauthentication_required": {
+            "title": "Reauthentication Required",
+            "type": "boolean"
+          },
+          "seq": {
+            "title": "Seq",
+            "type": "integer"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "undo_available": {
+            "title": "Undo Available",
+            "type": "boolean"
+          },
+          "updated_at": {
+            "title": "Updated At",
+            "type": "string"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "action_id",
+          "seq",
+          "source",
+          "connection_id",
+          "connection_name",
+          "entity",
+          "entity_kind",
+          "campaign_id",
+          "action_type",
+          "params",
+          "status",
+          "updated_at",
+          "diff",
+          "before",
+          "inverse",
+          "warnings",
+          "live_read_at",
+          "guardrails",
+          "reauthentication_required",
+          "approve_all_eligible",
+          "undo_available",
+          "platform_notes"
+        ],
+        "title": "ActionReview",
+        "type": "object"
+      },
+      "ActionToggle": {
+        "additionalProperties": false,
+        "properties": {
+          "action_type": {
+            "title": "Action Type",
+            "type": "string"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "entity_kinds": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Entity Kinds",
+            "type": "array"
+          },
+          "supported": {
+            "title": "Supported",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "action_type",
+          "entity_kinds",
+          "description",
+          "supported",
+          "enabled"
+        ],
+        "title": "ActionToggle",
+        "type": "object"
+      },
+      "ActionsList": {
+        "additionalProperties": false,
+        "properties": {
+          "pending_approval": {
+            "title": "Pending Approval",
+            "type": "integer"
+          },
+          "proposals": {
+            "items": {
+              "$ref": "#/components/schemas/ProposalListItem"
+            },
+            "title": "Proposals",
+            "type": "array"
+          }
+        },
+        "required": [
+          "proposals",
+          "pending_approval"
+        ],
+        "title": "ActionsList",
         "type": "object"
       },
       "AppCreate": {
@@ -277,6 +627,78 @@
           "connection_id"
         ],
         "title": "AppInfo",
+        "type": "object"
+      },
+      "ApproveAllRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "action_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 10,
+            "minItems": 1,
+            "title": "Action Ids",
+            "type": "array"
+          },
+          "seen": {
+            "title": "Seen",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "action_ids",
+          "seen"
+        ],
+        "title": "ApproveAllRequest",
+        "type": "object"
+      },
+      "ApproveAllResult": {
+        "additionalProperties": false,
+        "properties": {
+          "outcomes": {
+            "items": {
+              "$ref": "#/components/schemas/ActionOutcome"
+            },
+            "title": "Outcomes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "outcomes"
+        ],
+        "title": "ApproveAllResult",
+        "type": "object"
+      },
+      "ApproveRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "password": {
+            "anyOf": [
+              {
+                "maxLength": 1024,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Password"
+          },
+          "totp_code": {
+            "anyOf": [
+              {
+                "maxLength": 16,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Totp Code"
+          }
+        },
+        "title": "ApproveRequest",
         "type": "object"
       },
       "AssignRequest": {
@@ -472,6 +894,8 @@
               "ad_account",
               "campaign",
               "rc_project",
+              "adapty_app",
+              "superwall_app",
               "ga4_property",
               "bq_dataset",
               "ad_unit",
@@ -532,6 +956,25 @@
           "method"
         ],
         "title": "BindingInfo",
+        "type": "object"
+      },
+      "BudgetAmount": {
+        "additionalProperties": false,
+        "properties": {
+          "amount": {
+            "title": "Amount",
+            "type": "string"
+          },
+          "currency": {
+            "title": "Currency",
+            "type": "string"
+          }
+        },
+        "required": [
+          "amount",
+          "currency"
+        ],
+        "title": "BudgetAmount",
         "type": "object"
       },
       "CardConnection": {
@@ -687,6 +1130,81 @@
           "in_generation"
         ],
         "title": "CatalogTable",
+        "type": "object"
+      },
+      "CeilingInfo": {
+        "additionalProperties": false,
+        "properties": {
+          "amount": {
+            "title": "Amount",
+            "type": "string"
+          },
+          "connection_id": {
+            "title": "Connection Id",
+            "type": "string"
+          },
+          "currency": {
+            "title": "Currency",
+            "type": "string"
+          },
+          "entity": {
+            "title": "Entity",
+            "type": "string"
+          }
+        },
+        "required": [
+          "connection_id",
+          "entity",
+          "amount",
+          "currency"
+        ],
+        "title": "CeilingInfo",
+        "type": "object"
+      },
+      "CeilingRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "amount": {
+            "anyOf": [
+              {
+                "maxLength": 40,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amount"
+          },
+          "connection_id": {
+            "maxLength": 200,
+            "title": "Connection Id",
+            "type": "string"
+          },
+          "currency": {
+            "anyOf": [
+              {
+                "maxLength": 3,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Currency"
+          },
+          "entity": {
+            "maxLength": 300,
+            "minLength": 3,
+            "title": "Entity",
+            "type": "string"
+          }
+        },
+        "required": [
+          "connection_id",
+          "entity"
+        ],
+        "title": "CeilingRequest",
         "type": "object"
       },
       "ColumnInfo": {
@@ -1055,6 +1573,14 @@
           "streams_total": {
             "title": "Streams Total",
             "type": "integer"
+          },
+          "writes_available": {
+            "title": "Writes Available",
+            "type": "boolean"
+          },
+          "writes_enabled": {
+            "title": "Writes Enabled",
+            "type": "boolean"
           }
         },
         "required": [
@@ -1066,6 +1592,8 @@
           "status",
           "expires_at",
           "credential_set",
+          "writes_available",
+          "writes_enabled",
           "projects",
           "streams_on",
           "streams_total"
@@ -1323,6 +1851,28 @@
         "title": "DemoState",
         "type": "object"
       },
+      "DiffRow": {
+        "additionalProperties": false,
+        "properties": {
+          "after": {
+            "title": "After"
+          },
+          "before": {
+            "title": "Before"
+          },
+          "field": {
+            "title": "Field",
+            "type": "string"
+          }
+        },
+        "required": [
+          "field",
+          "before",
+          "after"
+        ],
+        "title": "DiffRow",
+        "type": "object"
+      },
       "DiscoveredPartInfo": {
         "additionalProperties": false,
         "properties": {
@@ -1402,6 +1952,32 @@
           "error"
         ],
         "title": "DiscoveryResult",
+        "type": "object"
+      },
+      "EnablementRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "action_type": {
+            "maxLength": 40,
+            "title": "Action Type",
+            "type": "string"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "platform": {
+            "maxLength": 40,
+            "title": "Platform",
+            "type": "string"
+          }
+        },
+        "required": [
+          "platform",
+          "action_type",
+          "enabled"
+        ],
+        "title": "EnablementRequest",
         "type": "object"
       },
       "ErrorInfo": {
@@ -1527,6 +2103,177 @@
         "title": "GapRecord",
         "type": "object"
       },
+      "GitHubConnect": {
+        "additionalProperties": false,
+        "properties": {
+          "display_name": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "token": {
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token"
+        ],
+        "title": "GitHubConnect",
+        "type": "object"
+      },
+      "GitHubConnectionInfo": {
+        "additionalProperties": false,
+        "description": "A GitHub connection without its token (U-08).",
+        "properties": {
+          "connection_id": {
+            "title": "Connection Id",
+            "type": "string"
+          },
+          "credential_set": {
+            "title": "Credential Set",
+            "type": "boolean"
+          },
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "connection_id",
+          "display_name",
+          "status",
+          "expires_at",
+          "credential_set"
+        ],
+        "title": "GitHubConnectionInfo",
+        "type": "object"
+      },
+      "GitHubRepoInfo": {
+        "additionalProperties": false,
+        "properties": {
+          "archived": {
+            "title": "Archived",
+            "type": "boolean"
+          },
+          "default_branch": {
+            "title": "Default Branch",
+            "type": "string"
+          },
+          "full_name": {
+            "title": "Full Name",
+            "type": "string"
+          },
+          "private": {
+            "title": "Private",
+            "type": "boolean"
+          },
+          "projects": {
+            "items": {
+              "$ref": "#/components/schemas/GitHubRepoProject"
+            },
+            "title": "Projects",
+            "type": "array"
+          }
+        },
+        "required": [
+          "full_name",
+          "default_branch",
+          "private",
+          "archived",
+          "projects"
+        ],
+        "title": "GitHubRepoInfo",
+        "type": "object"
+      },
+      "GitHubRepoProject": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "project_id": {
+            "title": "Project Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project_id",
+          "name"
+        ],
+        "title": "GitHubRepoProject",
+        "type": "object"
+      },
+      "GitHubTokenRenew": {
+        "additionalProperties": false,
+        "properties": {
+          "token": {
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token"
+        ],
+        "title": "GitHubTokenRenew",
+        "type": "object"
+      },
+      "GuardrailCheck": {
+        "additionalProperties": false,
+        "properties": {
+          "limit": {
+            "title": "Limit",
+            "type": "string"
+          },
+          "result": {
+            "title": "Result",
+            "type": "string"
+          },
+          "rule": {
+            "title": "Rule",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "rule",
+          "limit",
+          "value",
+          "result"
+        ],
+        "title": "GuardrailCheck",
+        "type": "object"
+      },
       "GuideStepInfo": {
         "additionalProperties": false,
         "properties": {
@@ -1564,6 +2311,65 @@
           }
         },
         "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "LimitInfo": {
+        "additionalProperties": false,
+        "properties": {
+          "default": {
+            "title": "Default",
+            "type": "integer"
+          },
+          "max": {
+            "title": "Max",
+            "type": "integer"
+          },
+          "min": {
+            "title": "Min",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "percent": {
+            "title": "Percent",
+            "type": "boolean"
+          },
+          "value": {
+            "title": "Value",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "value",
+          "default",
+          "min",
+          "max",
+          "percent"
+        ],
+        "title": "LimitInfo",
+        "type": "object"
+      },
+      "LimitRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "maxLength": 60,
+            "title": "Name",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "value"
+        ],
+        "title": "LimitRequest",
         "type": "object"
       },
       "LogList": {
@@ -1744,6 +2550,382 @@
         "title": "MasterKeyState",
         "type": "object"
       },
+      "MasterSwitchRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "on": {
+            "title": "On",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "on"
+        ],
+        "title": "MasterSwitchRequest",
+        "type": "object"
+      },
+      "McpCall": {
+        "additionalProperties": false,
+        "properties": {
+          "arguments": {
+            "title": "Arguments",
+            "type": "string"
+          },
+          "call_id": {
+            "title": "Call Id",
+            "type": "integer"
+          },
+          "called_at": {
+            "title": "Called At",
+            "type": "string"
+          },
+          "duration_ms": {
+            "title": "Duration Ms",
+            "type": "integer"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "row_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Row Count"
+          },
+          "token_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token Id"
+          },
+          "token_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token Name"
+          },
+          "tool": {
+            "title": "Tool",
+            "type": "string"
+          }
+        },
+        "required": [
+          "call_id",
+          "called_at",
+          "token_id",
+          "token_name",
+          "tool",
+          "arguments",
+          "duration_ms",
+          "row_count",
+          "error"
+        ],
+        "title": "McpCall",
+        "type": "object"
+      },
+      "McpCalls": {
+        "additionalProperties": false,
+        "properties": {
+          "calls": {
+            "items": {
+              "$ref": "#/components/schemas/McpCall"
+            },
+            "title": "Calls",
+            "type": "array"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "calls",
+          "limit"
+        ],
+        "title": "McpCalls",
+        "type": "object"
+      },
+      "McpIssuedToken": {
+        "additionalProperties": false,
+        "description": "Shown once: only the token's hash is stored.",
+        "properties": {
+          "endpoint": {
+            "title": "Endpoint",
+            "type": "string"
+          },
+          "info": {
+            "$ref": "#/components/schemas/McpTokenInfo"
+          },
+          "public_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Public Url"
+          },
+          "snippets": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Snippets",
+            "type": "object"
+          },
+          "token": {
+            "title": "Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "info",
+          "token",
+          "endpoint",
+          "public_url",
+          "snippets"
+        ],
+        "title": "McpIssuedToken",
+        "type": "object"
+      },
+      "McpProjectChoice": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "project_id": {
+            "title": "Project Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project_id",
+          "name"
+        ],
+        "title": "McpProjectChoice",
+        "type": "object"
+      },
+      "McpTab": {
+        "additionalProperties": false,
+        "properties": {
+          "endpoint": {
+            "title": "Endpoint",
+            "type": "string"
+          },
+          "projects": {
+            "items": {
+              "$ref": "#/components/schemas/McpProjectChoice"
+            },
+            "title": "Projects",
+            "type": "array"
+          },
+          "public_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Public Url"
+          },
+          "tokens": {
+            "items": {
+              "$ref": "#/components/schemas/McpTokenInfo"
+            },
+            "title": "Tokens",
+            "type": "array"
+          }
+        },
+        "required": [
+          "endpoint",
+          "public_url",
+          "tokens",
+          "projects"
+        ],
+        "title": "McpTab",
+        "type": "object"
+      },
+      "McpTokenInfo": {
+        "additionalProperties": false,
+        "description": "A token as the panel lists it: never the token, never its hash.",
+        "properties": {
+          "active": {
+            "title": "Active",
+            "type": "boolean"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "projects": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Projects"
+          },
+          "revoked_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revoked At"
+          },
+          "scopes": {
+            "items": {
+              "enum": [
+                "read",
+                "propose"
+              ],
+              "type": "string"
+            },
+            "title": "Scopes",
+            "type": "array"
+          },
+          "tables": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tables"
+          },
+          "token_id": {
+            "title": "Token Id",
+            "type": "string"
+          },
+          "user_level_tables": {
+            "title": "User Level Tables",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "token_id",
+          "name",
+          "scopes",
+          "projects",
+          "tables",
+          "user_level_tables",
+          "created_at",
+          "revoked_at",
+          "active"
+        ],
+        "title": "McpTokenInfo",
+        "type": "object"
+      },
+      "McpTokenRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "projects": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 500,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Projects"
+          },
+          "scopes": {
+            "items": {
+              "enum": [
+                "read",
+                "propose"
+              ],
+              "type": "string"
+            },
+            "maxItems": 2,
+            "minItems": 1,
+            "title": "Scopes",
+            "type": "array"
+          },
+          "tables": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 500,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tables"
+          },
+          "user_level_tables": {
+            "default": true,
+            "title": "User Level Tables",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "McpTokenRequest",
+        "type": "object"
+      },
       "ModeChoice": {
         "additionalProperties": false,
         "properties": {
@@ -1760,6 +2942,101 @@
           "mode"
         ],
         "title": "ModeChoice",
+        "type": "object"
+      },
+      "OAuthClientInfo": {
+        "additionalProperties": false,
+        "description": "A stored client: never its secret or the secret's hash.",
+        "properties": {
+          "active": {
+            "title": "Active",
+            "type": "boolean"
+          },
+          "client_id": {
+            "title": "Client Id",
+            "type": "string"
+          },
+          "confidential": {
+            "title": "Confidential",
+            "type": "boolean"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "registered",
+              "dynamic"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "redirect_uris": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Redirect Uris",
+            "type": "array"
+          },
+          "revoked_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revoked At"
+          }
+        },
+        "required": [
+          "client_id",
+          "kind",
+          "name",
+          "redirect_uris",
+          "confidential",
+          "created_at",
+          "revoked_at",
+          "active"
+        ],
+        "title": "OAuthClientInfo",
+        "type": "object"
+      },
+      "OAuthClientRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "confidential": {
+            "default": false,
+            "title": "Confidential",
+            "type": "boolean"
+          },
+          "name": {
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "redirect_uris": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 10,
+            "minItems": 1,
+            "title": "Redirect Uris",
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "redirect_uris"
+        ],
+        "title": "OAuthClientRequest",
         "type": "object"
       },
       "OAuthComplete": {
@@ -1815,9 +3092,141 @@
         "title": "OAuthCompleteResult",
         "type": "object"
       },
+      "OAuthDcrUpdate": {
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "title": "OAuthDcrUpdate",
+        "type": "object"
+      },
+      "OAuthGrantInfo": {
+        "additionalProperties": false,
+        "properties": {
+          "client_id": {
+            "title": "Client Id",
+            "type": "string"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "grant_id": {
+            "title": "Grant Id",
+            "type": "string"
+          },
+          "scopes": {
+            "items": {
+              "enum": [
+                "read",
+                "propose"
+              ],
+              "type": "string"
+            },
+            "title": "Scopes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "grant_id",
+          "client_id",
+          "scopes",
+          "created_at"
+        ],
+        "title": "OAuthGrantInfo",
+        "type": "object"
+      },
+      "OAuthIssuedClient": {
+        "additionalProperties": false,
+        "description": "Answered once: ``client_secret`` is never shown again.",
+        "properties": {
+          "client": {
+            "$ref": "#/components/schemas/OAuthClientInfo"
+          },
+          "client_secret": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Client Secret"
+          }
+        },
+        "required": [
+          "client",
+          "client_secret"
+        ],
+        "title": "OAuthIssuedClient",
+        "type": "object"
+      },
+      "OAuthSection": {
+        "additionalProperties": false,
+        "properties": {
+          "clients": {
+            "items": {
+              "$ref": "#/components/schemas/OAuthClientInfo"
+            },
+            "title": "Clients",
+            "type": "array"
+          },
+          "dcr_enabled": {
+            "title": "Dcr Enabled",
+            "type": "boolean"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "grants": {
+            "items": {
+              "$ref": "#/components/schemas/OAuthGrantInfo"
+            },
+            "title": "Grants",
+            "type": "array"
+          },
+          "issuer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Issuer"
+          }
+        },
+        "required": [
+          "enabled",
+          "issuer",
+          "dcr_enabled",
+          "clients",
+          "grants"
+        ],
+        "title": "OAuthSection",
+        "type": "object"
+      },
       "OAuthStart": {
         "additionalProperties": false,
         "properties": {
+          "purpose": {
+            "default": "read",
+            "enum": [
+              "read",
+              "write"
+            ],
+            "title": "Purpose",
+            "type": "string"
+          },
           "redirect_uri": {
             "maxLength": 500,
             "minLength": 1,
@@ -1894,6 +3303,44 @@
           "password"
         ],
         "title": "PasswordSetup",
+        "type": "object"
+      },
+      "PlatformSettings": {
+        "additionalProperties": false,
+        "properties": {
+          "accounts": {
+            "items": {
+              "$ref": "#/components/schemas/AccountInfo"
+            },
+            "title": "Accounts",
+            "type": "array"
+          },
+          "actions": {
+            "items": {
+              "$ref": "#/components/schemas/ActionToggle"
+            },
+            "title": "Actions",
+            "type": "array"
+          },
+          "constraints": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Constraints",
+            "type": "array"
+          },
+          "platform": {
+            "title": "Platform",
+            "type": "string"
+          }
+        },
+        "required": [
+          "platform",
+          "constraints",
+          "actions",
+          "accounts"
+        ],
+        "title": "PlatformSettings",
         "type": "object"
       },
       "ProjectChoice": {
@@ -2056,6 +3503,137 @@
         "title": "ProjectInfo",
         "type": "object"
       },
+      "ProjectRepoCreate": {
+        "additionalProperties": false,
+        "properties": {
+          "connection_id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Connection Id",
+            "type": "string"
+          },
+          "paths": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50,
+            "title": "Paths",
+            "type": "array"
+          },
+          "repo": {
+            "maxLength": 200,
+            "minLength": 3,
+            "title": "Repo",
+            "type": "string"
+          },
+          "role": {
+            "enum": [
+              "app",
+              "backend",
+              "shared"
+            ],
+            "title": "Role",
+            "type": "string"
+          }
+        },
+        "required": [
+          "connection_id",
+          "repo",
+          "role"
+        ],
+        "title": "ProjectRepoCreate",
+        "type": "object"
+      },
+      "ProjectRepoInfo": {
+        "additionalProperties": false,
+        "properties": {
+          "connection_id": {
+            "title": "Connection Id",
+            "type": "string"
+          },
+          "connection_name": {
+            "title": "Connection Name",
+            "type": "string"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "default_branch": {
+            "title": "Default Branch",
+            "type": "string"
+          },
+          "paths": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Paths",
+            "type": "array"
+          },
+          "repo": {
+            "title": "Repo",
+            "type": "string"
+          },
+          "role": {
+            "enum": [
+              "app",
+              "backend",
+              "shared"
+            ],
+            "title": "Role",
+            "type": "string"
+          }
+        },
+        "required": [
+          "repo",
+          "connection_id",
+          "connection_name",
+          "default_branch",
+          "paths",
+          "role",
+          "created_at"
+        ],
+        "title": "ProjectRepoInfo",
+        "type": "object"
+      },
+      "ProjectRepoUpdate": {
+        "additionalProperties": false,
+        "properties": {
+          "paths": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 50,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paths"
+          },
+          "role": {
+            "anyOf": [
+              {
+                "enum": [
+                  "app",
+                  "backend",
+                  "shared"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Role"
+          }
+        },
+        "title": "ProjectRepoUpdate",
+        "type": "object"
+      },
       "ProjectUpdate": {
         "additionalProperties": false,
         "description": "Only the fields sent change; ``null`` clears the description or the currency hint.",
@@ -2114,6 +3692,138 @@
           }
         },
         "title": "ProjectUpdate",
+        "type": "object"
+      },
+      "ProposalListItem": {
+        "additionalProperties": false,
+        "properties": {
+          "actions": {
+            "items": {
+              "$ref": "#/components/schemas/ActionBrief"
+            },
+            "title": "Actions",
+            "type": "array"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "expires_at": {
+            "title": "Expires At",
+            "type": "string"
+          },
+          "project_id": {
+            "title": "Project Id",
+            "type": "string"
+          },
+          "project_name": {
+            "title": "Project Name",
+            "type": "string"
+          },
+          "proposal_id": {
+            "title": "Proposal Id",
+            "type": "string"
+          },
+          "statuses": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Statuses",
+            "type": "object"
+          }
+        },
+        "required": [
+          "proposal_id",
+          "project_id",
+          "project_name",
+          "created_at",
+          "expires_at",
+          "statuses",
+          "actions"
+        ],
+        "title": "ProposalListItem",
+        "type": "object"
+      },
+      "ProposalReview": {
+        "additionalProperties": false,
+        "properties": {
+          "actions": {
+            "items": {
+              "$ref": "#/components/schemas/ActionReview"
+            },
+            "title": "Actions",
+            "type": "array"
+          },
+          "approve_all_max": {
+            "title": "Approve All Max",
+            "type": "integer"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/ActionEvent"
+            },
+            "title": "Events",
+            "type": "array"
+          },
+          "evidence": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Evidence",
+            "type": "array"
+          },
+          "expires_at": {
+            "title": "Expires At",
+            "type": "string"
+          },
+          "notice": {
+            "title": "Notice",
+            "type": "string"
+          },
+          "project_id": {
+            "title": "Project Id",
+            "type": "string"
+          },
+          "project_name": {
+            "title": "Project Name",
+            "type": "string"
+          },
+          "proposal_id": {
+            "title": "Proposal Id",
+            "type": "string"
+          },
+          "rationale": {
+            "title": "Rationale",
+            "type": "string"
+          },
+          "statuses": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Statuses",
+            "type": "object"
+          }
+        },
+        "required": [
+          "proposal_id",
+          "project_id",
+          "project_name",
+          "created_at",
+          "expires_at",
+          "statuses",
+          "rationale",
+          "evidence",
+          "actions",
+          "events",
+          "notice",
+          "approve_all_max"
+        ],
+        "title": "ProposalReview",
         "type": "object"
       },
       "PublicUrlSettings": {
@@ -2228,6 +3938,71 @@
         "title": "QueryRows",
         "type": "object"
       },
+      "ReadDenyInfo": {
+        "additionalProperties": false,
+        "properties": {
+          "built_in": {
+            "description": "Always denied: environment files, keys, certificates.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Built In",
+            "type": "array"
+          },
+          "extra": {
+            "description": "The owner's additions (a name glob, or a path glob with '/').",
+            "items": {
+              "type": "string"
+            },
+            "title": "Extra",
+            "type": "array"
+          }
+        },
+        "required": [
+          "built_in",
+          "extra"
+        ],
+        "title": "ReadDenyInfo",
+        "type": "object"
+      },
+      "ReadDenyUpdate": {
+        "additionalProperties": false,
+        "properties": {
+          "extra": {
+            "items": {
+              "maxLength": 200,
+              "type": "string"
+            },
+            "maxItems": 100,
+            "title": "Extra",
+            "type": "array"
+          }
+        },
+        "required": [
+          "extra"
+        ],
+        "title": "ReadDenyUpdate",
+        "type": "object"
+      },
+      "RejectRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "title": "RejectRequest",
+        "type": "object"
+      },
       "RetentionSettings": {
         "additionalProperties": false,
         "properties": {
@@ -2335,6 +4110,35 @@
           "current"
         ],
         "title": "SessionInfo",
+        "type": "object"
+      },
+      "SettingEvent": {
+        "additionalProperties": false,
+        "properties": {
+          "actor": {
+            "title": "Actor",
+            "type": "string"
+          },
+          "at": {
+            "title": "At",
+            "type": "string"
+          },
+          "setting": {
+            "title": "Setting",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "at",
+          "actor",
+          "setting",
+          "value"
+        ],
+        "title": "SettingEvent",
         "type": "object"
       },
       "SettingsState": {
@@ -3065,10 +4869,26 @@
             ],
             "title": "Name"
           },
+          "promoted_app_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Promoted App Ref"
+          },
           "reason": {
             "enum": [
               "unbound",
-              "conflict"
+              "conflict",
+              "no_app",
+              "unmatched",
+              "unsupported",
+              "candidate",
+              "ambiguous"
             ],
             "title": "Reason",
             "type": "string"
@@ -3087,6 +4907,28 @@
               }
             ],
             "title": "Status"
+          },
+          "suggested_app_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Suggested App Id"
+          },
+          "suggested_project_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Suggested Project Id"
           },
           "value": {
             "title": "Value",
@@ -3177,12 +5019,86 @@
         "title": "UnassignedList",
         "type": "object"
       },
+      "UndoResult": {
+        "additionalProperties": false,
+        "properties": {
+          "proposal_id": {
+            "title": "Proposal Id",
+            "type": "string"
+          },
+          "replayed": {
+            "title": "Replayed",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "proposal_id",
+          "replayed"
+        ],
+        "title": "UndoResult",
+        "type": "object"
+      },
       "UpdateCheckSettings": {
         "additionalProperties": false,
         "properties": {
+          "checked_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checked At"
+          },
           "enabled": {
             "title": "Enabled",
             "type": "boolean"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "latest_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Version"
+          },
+          "newer": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Newer"
+          },
+          "release_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Release Url"
           }
         },
         "required": [
@@ -3244,6 +5160,80 @@
         ],
         "title": "ValidationError",
         "type": "object"
+      },
+      "WriteSettings": {
+        "additionalProperties": false,
+        "properties": {
+          "ceilings": {
+            "items": {
+              "$ref": "#/components/schemas/CeilingInfo"
+            },
+            "title": "Ceilings",
+            "type": "array"
+          },
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/SettingEvent"
+            },
+            "title": "Events",
+            "type": "array"
+          },
+          "limits": {
+            "items": {
+              "$ref": "#/components/schemas/LimitInfo"
+            },
+            "title": "Limits",
+            "type": "array"
+          },
+          "master_switch": {
+            "title": "Master Switch",
+            "type": "boolean"
+          },
+          "notice": {
+            "title": "Notice",
+            "type": "string"
+          },
+          "platforms": {
+            "items": {
+              "$ref": "#/components/schemas/PlatformSettings"
+            },
+            "title": "Platforms",
+            "type": "array"
+          },
+          "reauthentication": {
+            "title": "Reauthentication",
+            "type": "string"
+          }
+        },
+        "required": [
+          "master_switch",
+          "platforms",
+          "limits",
+          "ceilings",
+          "events",
+          "reauthentication",
+          "notice"
+        ],
+        "title": "WriteSettings",
+        "type": "object"
+      },
+      "WritesEnable": {
+        "additionalProperties": false,
+        "properties": {
+          "values": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "maxProperties": 50,
+            "title": "Values",
+            "type": "object"
+          }
+        },
+        "required": [
+          "values"
+        ],
+        "title": "WritesEnable",
+        "type": "object"
       }
     }
   },
@@ -3253,6 +5243,714 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/actions": {
+      "get": {
+        "description": "Open proposals (an action waiting for approval, execution, reconciliation or manual work) or all.",
+        "operationId": "listActions",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "view",
+            "required": false,
+            "schema": {
+              "default": "open",
+              "enum": [
+                "open",
+                "history"
+              ],
+              "title": "View",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "project",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Project"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionsList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Actions",
+        "tags": [
+          "panel",
+          "actions"
+        ]
+      }
+    },
+    "/api/actions/proposals/{proposal_id}": {
+      "get": {
+        "description": "One proposal for review: per action the platform diff, guardrails and warnings; then the rationale.",
+        "operationId": "getProposalReview",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "proposal_id",
+            "required": true,
+            "schema": {
+              "title": "Proposal Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProposalReview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Proposal",
+        "tags": [
+          "panel",
+          "actions"
+        ]
+      }
+    },
+    "/api/actions/proposals/{proposal_id}/approve-all": {
+      "post": {
+        "description": "Approve the listed low-risk actions of a proposal, one approval record each, then execute them.",
+        "operationId": "approveAllActions",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "proposal_id",
+            "required": true,
+            "schema": {
+              "title": "Proposal Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApproveAllRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApproveAllResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Approve All",
+        "tags": [
+          "panel",
+          "actions"
+        ]
+      }
+    },
+    "/api/actions/settings": {
+      "get": {
+        "description": "Master switch, enablement, limits, budget ceilings and account limits, with recent changes.",
+        "operationId": "getWriteSettings",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WriteSettings"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Settings",
+        "tags": [
+          "panel",
+          "actions"
+        ]
+      }
+    },
+    "/api/actions/settings/account-limit": {
+      "put": {
+        "description": "Set (or clear with ``amount: null``) an account's total daily budget increase limit.",
+        "operationId": "setAccountIncreaseLimit",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccountLimitRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WriteSettings"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Account Limit",
+        "tags": [
+          "panel",
+          "actions"
+        ]
+      }
+    },
+    "/api/actions/settings/budget-ceiling": {
+      "put": {
+        "description": "Set (or clear with ``amount: null``) an entity's absolute daily budget ceiling.",
+        "operationId": "setBudgetCeiling",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CeilingRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WriteSettings"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Budget Ceiling",
+        "tags": [
+          "panel",
+          "actions"
+        ]
+      }
+    },
+    "/api/actions/settings/enablement": {
+      "put": {
+        "description": "Enable or disable one action type on one platform.",
+        "operationId": "setWriteEnablement",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EnablementRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WriteSettings"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Enablement",
+        "tags": [
+          "panel",
+          "actions"
+        ]
+      }
+    },
+    "/api/actions/settings/limits": {
+      "put": {
+        "description": "Change one numeric guardrail limit within its range.",
+        "operationId": "setWriteLimit",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LimitRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WriteSettings"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Limit",
+        "tags": [
+          "panel",
+          "actions"
+        ]
+      }
+    },
+    "/api/actions/settings/master-switch": {
+      "put": {
+        "description": "Turn every ad-account write on or off (the kill switch; off by default).",
+        "operationId": "setWriteMasterSwitch",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MasterSwitchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WriteSettings"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Master Switch",
+        "tags": [
+          "panel",
+          "actions"
+        ]
+      }
+    },
+    "/api/actions/{action_id}/approve": {
+      "post": {
+        "description": "Approve one action and execute it; a high-risk action needs the password or a TOTP code.",
+        "operationId": "approveAction",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "action_id",
+            "required": true,
+            "schema": {
+              "title": "Action Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApproveRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionOutcome"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Approve Action",
+        "tags": [
+          "panel",
+          "actions"
+        ]
+      }
+    },
+    "/api/actions/{action_id}/dismiss-manual": {
+      "post": {
+        "description": "Close a manual step the user will not apply in the platform UI (``cancelled``).",
+        "operationId": "dismissManualAction",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "action_id",
+            "required": true,
+            "schema": {
+              "title": "Action Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RejectRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionOutcome"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Dismiss Manual",
+        "tags": [
+          "panel",
+          "actions"
+        ]
+      }
+    },
+    "/api/actions/{action_id}/execute": {
+      "post": {
+        "description": "Execute an approved action whose earlier execution was refused before its approval was used.",
+        "operationId": "executeApprovedAction",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "action_id",
+            "required": true,
+            "schema": {
+              "title": "Action Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionOutcome"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Execute Action",
+        "tags": [
+          "panel",
+          "actions"
+        ]
+      }
+    },
+    "/api/actions/{action_id}/reject": {
+      "post": {
+        "description": "Reject one pending action.",
+        "operationId": "rejectAction",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "action_id",
+            "required": true,
+            "schema": {
+              "title": "Action Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RejectRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionOutcome"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Reject Action",
+        "tags": [
+          "panel",
+          "actions"
+        ]
+      }
+    },
+    "/api/actions/{action_id}/undo": {
+      "post": {
+        "description": "Propose the stored inverse of an applied action as a new proposal (the same approval flow).",
+        "operationId": "undoAction",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "action_id",
+            "required": true,
+            "schema": {
+              "title": "Action Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UndoResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Undo Action",
+        "tags": [
+          "panel",
+          "actions"
+        ]
+      }
+    },
+    "/api/actions/{action_id}/verify-manual": {
+      "post": {
+        "description": "Read back a change the user applied in the platform UI; ``applied`` when every changed field holds.",
+        "operationId": "verifyManualAction",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "action_id",
+            "required": true,
+            "schema": {
+              "title": "Action Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionOutcome"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Verify Manual",
+        "tags": [
+          "panel",
+          "actions"
+        ]
+      }
+    },
     "/api/auth/login": {
       "post": {
         "description": "Password (and TOTP code when enabled) -> a new session cookie. Rate-limited per client (429).",
@@ -3944,6 +6642,106 @@
         ]
       }
     },
+    "/api/connections/{connection_id}/writes": {
+      "delete": {
+        "description": "Delete the write credential: the connection is read-only again and no approved action is sent.",
+        "operationId": "disableConnectionWrites",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connection_id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "minLength": 1,
+              "title": "Connection Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Disable Writes",
+        "tags": [
+          "panel",
+          "connections"
+        ]
+      },
+      "put": {
+        "description": "Save a separate, tested write credential; until then the connection is read-only (D-13).",
+        "operationId": "enableConnectionWrites",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connection_id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "minLength": 1,
+              "title": "Connection Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WritesEnable"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Enable Writes",
+        "tags": [
+          "panel",
+          "connections"
+        ]
+      }
+    },
     "/api/data/catalog": {
       "get": {
         "description": "The tables of the published generation with their description, sources and freshness.",
@@ -4170,6 +6968,615 @@
         "tags": [
           "panel",
           "data"
+        ]
+      }
+    },
+    "/api/github/connections": {
+      "get": {
+        "description": "Every GitHub connection with its token's expiry, in connection id order.",
+        "operationId": "listGitHubConnections",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/GitHubConnectionInfo"
+                  },
+                  "title": "Response Listgithubconnections",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Github Connections",
+        "tags": [
+          "panel",
+          "github"
+        ]
+      },
+      "post": {
+        "description": "Test the token on GitHub, then save it (sealed in the vault, never shown again).",
+        "operationId": "createGitHubConnection",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GitHubConnect"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitHubConnectionInfo"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Github Connection",
+        "tags": [
+          "panel",
+          "github"
+        ]
+      }
+    },
+    "/api/github/connections/{connection_id}/repos": {
+      "get": {
+        "description": "The repositories the connection's token can read, each with the projects it is bound to.",
+        "operationId": "listGitHubRepos",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connection_id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "minLength": 1,
+              "title": "Connection Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/GitHubRepoInfo"
+                  },
+                  "title": "Response Listgithubrepos",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Github Repos",
+        "tags": [
+          "panel",
+          "github"
+        ]
+      }
+    },
+    "/api/github/connections/{connection_id}/token": {
+      "put": {
+        "description": "Replace the connection's token with a tested new one; its expiry follows the new token.",
+        "operationId": "renewGitHubToken",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connection_id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "minLength": 1,
+              "title": "Connection Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GitHubTokenRenew"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitHubConnectionInfo"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Renew Github Token",
+        "tags": [
+          "panel",
+          "github"
+        ]
+      }
+    },
+    "/api/github/read-deny": {
+      "get": {
+        "description": "The repo read deny list the repo tools apply: built-in patterns plus the owner's additions.",
+        "operationId": "getRepoReadDeny",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReadDenyInfo"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Repo Read Deny",
+        "tags": [
+          "panel",
+          "github"
+        ]
+      },
+      "put": {
+        "description": "Replace the owner's additions to the deny list (the built-in list stays).",
+        "operationId": "setRepoReadDeny",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReadDenyUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReadDenyInfo"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Repo Read Deny",
+        "tags": [
+          "panel",
+          "github"
+        ]
+      }
+    },
+    "/api/mcp": {
+      "get": {
+        "description": "The endpoint, every token (never the token itself) and the projects a token can be limited to.",
+        "operationId": "getMcpTab",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpTab"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Mcp Tab",
+        "tags": [
+          "panel",
+          "mcp"
+        ]
+      }
+    },
+    "/api/mcp/calls": {
+      "get": {
+        "description": "The recent MCP tool calls, newest first, optionally of one token.",
+        "operationId": "listMcpCalls",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "token_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Token Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpCalls"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Mcp Calls",
+        "tags": [
+          "panel",
+          "mcp"
+        ]
+      }
+    },
+    "/api/mcp/oauth": {
+      "get": {
+        "description": "OAuth status, the DCR switch, the stored clients and the live grants.",
+        "operationId": "getOAuthSection",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthSection"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Oauth Section",
+        "tags": [
+          "panel",
+          "mcp"
+        ]
+      }
+    },
+    "/api/mcp/oauth/clients": {
+      "post": {
+        "description": "Pre-register a client; a confidential client's secret is shown once.",
+        "operationId": "createOAuthClient",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OAuthClientRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthIssuedClient"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Oauth Client",
+        "tags": [
+          "panel",
+          "mcp"
+        ]
+      }
+    },
+    "/api/mcp/oauth/clients/{client_id}/revoke": {
+      "post": {
+        "description": "Revoke a stored client (idempotent) and every grant it holds.",
+        "operationId": "revokeOAuthClient",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "client_id",
+            "required": true,
+            "schema": {
+              "title": "Client Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthSection"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Revoke Oauth Client",
+        "tags": [
+          "panel",
+          "mcp"
+        ]
+      }
+    },
+    "/api/mcp/oauth/dcr": {
+      "put": {
+        "description": "Turn Dynamic Client Registration (RFC 7591) on or off; off by default.",
+        "operationId": "setOAuthDcr",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OAuthDcrUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthSection"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Oauth Dcr",
+        "tags": [
+          "panel",
+          "mcp"
+        ]
+      }
+    },
+    "/api/mcp/oauth/grants/{grant_id}/revoke": {
+      "post": {
+        "description": "Revoke one live grant; its tokens stop working on the next request.",
+        "operationId": "revokeOAuthGrant",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "grant_id",
+            "required": true,
+            "schema": {
+              "title": "Grant Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthSection"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Revoke Oauth Grant",
+        "tags": [
+          "panel",
+          "mcp"
+        ]
+      }
+    },
+    "/api/mcp/tokens": {
+      "post": {
+        "description": "Issue a token; the token and the ready-to-paste client configuration are shown once.",
+        "operationId": "createMcpToken",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/McpTokenRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpIssuedToken"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Mcp Token",
+        "tags": [
+          "panel",
+          "mcp"
+        ]
+      }
+    },
+    "/api/mcp/tokens/{token_id}/revoke": {
+      "post": {
+        "description": "Revoke a token (idempotent); the next MCP request with it gets 401.",
+        "operationId": "revokeMcpToken",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "token_id",
+            "required": true,
+            "schema": {
+              "title": "Token Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpTab"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Revoke Mcp Token",
+        "tags": [
+          "panel",
+          "mcp"
         ]
       }
     },
@@ -4522,6 +7929,8 @@
                 "ad_account",
                 "campaign",
                 "rc_project",
+                "adapty_app",
+                "superwall_app",
                 "ga4_property",
                 "bq_dataset",
                 "ad_unit",
@@ -4622,6 +8031,266 @@
         "tags": [
           "panel",
           "projects"
+        ]
+      }
+    },
+    "/api/projects/{project_id}/repos": {
+      "get": {
+        "description": "The project's repositories, in name order.",
+        "operationId": "listProjectRepos",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "minLength": 1,
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ProjectRepoInfo"
+                  },
+                  "title": "Response Listprojectrepos",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Project Repos",
+        "tags": [
+          "panel",
+          "github"
+        ]
+      },
+      "post": {
+        "description": "Bind a repository the connection's token can read, with its role and monorepo paths.",
+        "operationId": "addProjectRepo",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "minLength": 1,
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProjectRepoCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ProjectRepoInfo"
+                  },
+                  "title": "Response Addprojectrepo",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Add Project Repo",
+        "tags": [
+          "panel",
+          "github"
+        ]
+      }
+    },
+    "/api/projects/{project_id}/repos/{owner}/{name}": {
+      "delete": {
+        "description": "Unbind the repository from the project.",
+        "operationId": "removeProjectRepo",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "minLength": 1,
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "owner",
+            "required": true,
+            "schema": {
+              "maxLength": 39,
+              "minLength": 1,
+              "title": "Owner",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "maxLength": 100,
+              "minLength": 1,
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ProjectRepoInfo"
+                  },
+                  "title": "Response Removeprojectrepo",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove Project Repo",
+        "tags": [
+          "panel",
+          "github"
+        ]
+      },
+      "patch": {
+        "description": "Change the repository's role or its monorepo paths.",
+        "operationId": "updateProjectRepo",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "minLength": 1,
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "owner",
+            "required": true,
+            "schema": {
+              "maxLength": 39,
+              "minLength": 1,
+              "title": "Owner",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "maxLength": 100,
+              "minLength": 1,
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProjectRepoUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ProjectRepoInfo"
+                  },
+                  "title": "Response Updateprojectrepo",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Project Repo",
+        "tags": [
+          "panel",
+          "github"
         ]
       }
     },
@@ -4901,49 +8570,6 @@
           }
         },
         "summary": "Get Setup State",
-        "tags": [
-          "panel",
-          "setup"
-        ]
-      }
-    },
-    "/api/setup/agent-token": {
-      "post": {
-        "description": "A read token for all projects and the ready-to-paste client configuration, shown once.",
-        "operationId": "createSetupAgentToken",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/AgentTokenRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AgentToken"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Create Agent Token",
         "tags": [
           "panel",
           "setup"

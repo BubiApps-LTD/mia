@@ -15,6 +15,12 @@ An **app** (P2.04, J-03) is one iOS or Android app of a project, entered by bund
 through a connection; picking it through a connection also binds that connection's ``store_app`` part to
 the project. A store key belongs to one project only.
 
+A **repo** (P8.01) is one GitHub repository of a project (its app, its backend, a shared package), read
+through one account-level ``github`` connection (a fine-grained PAT). ``paths`` lists the monorepo subpaths
+that belong to the project (empty = the whole repository) and ``role`` says what the repository is. The
+binding also records the connection's ``repo`` part in ``project_bindings``, so the connection counts as
+the project's. The same repository may serve several projects (a shared package), once per project.
+
 Connection rows hold no secret: the credential lives in the vault (U-08). ``snapshot`` returns every row
 in a fixed order, which is what the writer copies into the warehouse (``mia.warehouse.projects``).
 """
@@ -27,11 +33,11 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Final
 
-from sqlalchemy import ColumnElement, Engine, Table, and_, delete, insert, or_, select, update
+from sqlalchemy import ColumnElement, Engine, Table, and_, delete, func, insert, or_, select, update
 from sqlalchemy import Connection as SAConnection
 from sqlalchemy.exc import IntegrityError
 
-from mia.state.schema import apps, connections, project_bindings, projects
+from mia.state.schema import apps, connections, project_bindings, project_repos, projects
 
 LEVELS: Final = ("account", "project")
 SELECTOR_TYPES: Final = (
@@ -39,6 +45,8 @@ SELECTOR_TYPES: Final = (
     "ad_account",
     "campaign",
     "rc_project",
+    "adapty_app",
+    "superwall_app",
     "ga4_property",
     "bq_dataset",
     "ad_unit",
@@ -49,6 +57,10 @@ ASSIGNABLE: Final = ("campaign", "store_app", "ad_unit")
 """The parts the Unassigned page assigns to a project with one click (P2.07)."""
 METHODS: Final = ("auto", "manual")
 PLATFORMS: Final = ("ios", "android")
+REPO_ROLES: Final = ("app", "backend", "shared")
+REPO_SOURCE: Final = "github"
+"""The connector id of a repo connection (an account-level fine-grained PAT, P8.01)."""
+MAX_REPO_PATHS: Final = 50
 
 _ID: Final = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 _SOURCE: Final = re.compile(r"[a-z][a-z0-9_]*")
@@ -57,6 +69,9 @@ _BUNDLE_ID: Final = re.compile(r"[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+")
 _PACKAGE_NAME: Final = re.compile(r"[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+")
 _ADAM_ID: Final = re.compile(r"[1-9][0-9]{0,19}")
 _KEY_MAX: Final = 255
+_REPO: Final = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9._-]{1,100}")
+_PATH_PART: Final = re.compile(r"[^\x00-\x1f\x7f\\]{1,255}")
+_PATH_MAX: Final = 1024
 
 
 class ProjectModelError(ValueError):
@@ -118,11 +133,25 @@ class App:
 
 
 @dataclass(frozen=True)
+class ProjectRepo:
+    project_id: str
+    repo: str
+    """``owner/name`` as GitHub reports it."""
+    connection_id: str
+    default_branch: str
+    paths: tuple[str, ...]
+    """Monorepo subpaths that belong to the project (repo-relative, POSIX); empty = the whole repository."""
+    role: str
+    created_at: datetime
+
+
+@dataclass(frozen=True)
 class ProjectSnapshot:
     projects: tuple[Project, ...] = ()
     connections: tuple[Connection, ...] = ()
     bindings: tuple[Binding, ...] = ()
     apps: tuple[App, ...] = ()
+    repos: tuple[ProjectRepo, ...] = ()
 
     def project(self, project_id: str) -> Project | None:
         return next((p for p in self.projects if p.project_id == project_id), None)
@@ -361,6 +390,111 @@ class ProjectStore:
         if result.rowcount == 0:
             raise ProjectNotFoundError(f"connection {connection_id} does not exist")
 
+    def renew_connection(self, connection_id: str, *, status: str, expires_at: datetime | None) -> None:
+        """A replaced credential was tested: record its status and its expiry (``None`` = none reported)."""
+        values = {
+            "status": _label(status, "the connection status"),
+            "expires_at": _iso(expires_at) if expires_at is not None else None,
+        }
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                update(connections).where(connections.c.connection_id == connection_id).values(values)
+            )
+        if result.rowcount == 0:
+            raise ProjectNotFoundError(f"connection {connection_id} does not exist")
+
+    # --- repos --------------------------------------------------------------------------------------------
+
+    def bind_repo(
+        self,
+        project_id: str,
+        connection_id: str,
+        repo: str,
+        *,
+        default_branch: str,
+        role: str,
+        paths: Iterable[str] = (),
+    ) -> None:
+        """Bind GitHub ``repo`` (``owner/name``) to ``project_id`` through the connection ``connection_id``.
+
+        The connection must be an account-level ``github`` connection; a repository is bound once per project
+        (compared without case, as GitHub does). The connection's ``repo`` part is bound to the project too.
+        """
+        name = _repo(repo)
+        values = {
+            "project_id": project_id,
+            "repo": name,
+            "connection_id": connection_id,
+            "default_branch": _branch(default_branch),
+            "paths": json.dumps(normalize_repo_paths(paths)),
+            "role": _role(role),
+            "created_at": _iso(self._clock()),
+        }
+        r = project_repos.c
+        with self._engine.begin() as conn:
+            self._check_repo_connection(conn, project_id, connection_id)
+            taken = conn.execute(
+                select(r.repo).where(r.project_id == project_id, func.lower(r.repo) == name.lower())
+            ).first()
+            if taken is not None:
+                raise ProjectConflictError(f"repository {taken.repo} is already bound to this project")
+            conn.execute(insert(project_repos).values(values))
+            b = project_bindings.c
+            present = conn.execute(
+                select(b.project_id).where(
+                    b.project_id == project_id,
+                    b.connection_id == connection_id,
+                    b.selector_type == "repo",
+                    b.selector_value == name,
+                )
+            ).first()
+            if present is None:
+                conn.execute(
+                    insert(project_bindings).values(
+                        self._binding(project_id, connection_id, "repo", name, "manual")
+                    )
+                )
+
+    def update_repo(
+        self,
+        project_id: str,
+        repo: str,
+        *,
+        role: str | None = None,
+        paths: Iterable[str] | None = None,
+    ) -> None:
+        """Change the role or the monorepo paths of a bound repository."""
+        values: dict[str, str] = {}
+        if role is not None:
+            values["role"] = _role(role)
+        if paths is not None:
+            values["paths"] = json.dumps(normalize_repo_paths(paths))
+        r = project_repos.c
+        with self._engine.begin() as conn:
+            name = self._bound_repo(conn, project_id, repo)
+            if values:
+                conn.execute(
+                    update(project_repos).where(r.project_id == project_id, r.repo == name).values(values)
+                )
+
+    def unbind_repo(self, project_id: str, repo: str) -> None:
+        """Remove the repository from the project, with the connection's ``repo`` part it bound."""
+        r, b = project_repos.c, project_bindings.c
+        with self._engine.begin() as conn:
+            name = self._bound_repo(conn, project_id, repo)
+            row = conn.execute(
+                select(r.connection_id).where(r.project_id == project_id, r.repo == name)
+            ).one()
+            conn.execute(delete(project_repos).where(r.project_id == project_id, r.repo == name))
+            conn.execute(
+                delete(project_bindings).where(
+                    b.project_id == project_id,
+                    b.connection_id == row.connection_id,
+                    b.selector_type == "repo",
+                    b.selector_value == name,
+                )
+            )
+
     # --- bindings -----------------------------------------------------------------------------------------
 
     def bind(
@@ -372,10 +506,16 @@ class ProjectStore:
         *,
         method: str = "manual",
     ) -> None:
-        """Give ``project_id`` one part of a connection; a campaign already bound elsewhere is refused."""
+        """Give ``project_id`` one part of a connection; a campaign already bound elsewhere is refused.
+
+        A ``store_app`` registered as an app of another project is refused too (U-09, P2.13): the store key
+        belongs to that project, and a second binding would turn the part into a conflict.
+        """
         values = self._binding(project_id, connection_id, selector_type, selector_value, method)
         with self._engine.begin() as conn:
             self._check_owner(conn, project_id, connection_id)
+            if selector_type == "store_app":
+                self._refuse_foreign_app(conn, project_id, values["selector_value"])
             try:
                 conn.execute(insert(project_bindings).values(values))
             except IntegrityError as exc:
@@ -408,19 +548,11 @@ class ProjectStore:
         _check(selector_type in ASSIGNABLE, f"selector_type must be one of {', '.join(ASSIGNABLE)}")
         values = self._binding(project_id, connection_id, selector_type, selector_value, "manual")
         value = values["selector_value"]
-        b, c, a = project_bindings.c, connections.c, apps.c
+        b, c = project_bindings.c, connections.c
         with self._engine.begin() as conn:
             self._check_owner(conn, project_id, connection_id)
             if selector_type == "store_app":
-                owner = conn.execute(
-                    select(a.project_id).where(
-                        a.project_id != project_id, or_(a.apple_adam_id == value, a.package_name == value)
-                    )
-                ).first()
-                if owner is not None:
-                    raise ProjectConflictError(
-                        f"store app {value} is registered as an app of project {owner.project_id}"
-                    )
+                self._refuse_foreign_app(conn, project_id, value)
             source = select(c.source).where(c.connection_id == connection_id).scalar_subquery()
             same_source = select(c.connection_id).where(c.source == source)
             conn.execute(
@@ -438,7 +570,12 @@ class ProjectStore:
         return result.rowcount > 0
 
     def unbind(self, project_id: str, connection_id: str, selector_type: str, selector_value: str) -> bool:
-        c = project_bindings.c
+        """Remove one binding; a GitHub ``repo`` part takes the project's repository registration with it.
+
+        ``project_repos`` is what repo sync and the repo read tools authorize from (P8.02, P8.03), so
+        unbinding the mirrored ``repo`` part in the Sources tab revokes the repository like ``unbind_repo``.
+        """
+        c, r = project_bindings.c, project_repos.c
         with self._engine.begin() as conn:
             result = conn.execute(
                 delete(project_bindings).where(
@@ -448,6 +585,14 @@ class ProjectStore:
                     c.selector_value == selector_value,
                 )
             )
+            if selector_type == "repo" and result.rowcount > 0:
+                conn.execute(
+                    delete(project_repos).where(
+                        r.project_id == project_id,
+                        r.connection_id == connection_id,
+                        func.lower(r.repo) == selector_value.lower(),
+                    )
+                )
         return result.rowcount > 0
 
     # --- reading ------------------------------------------------------------------------------------------
@@ -464,6 +609,9 @@ class ProjectStore:
                 .order_by(b.project_id, b.connection_id, b.selector_type, b.selector_value)
             ).all()
             app_rows = conn.execute(select(apps).order_by(apps.c.project_id, apps.c.app_id)).all()
+            repo_rows = conn.execute(
+                select(project_repos).order_by(project_repos.c.project_id, project_repos.c.repo)
+            ).all()
         return ProjectSnapshot(
             projects=tuple(
                 Project(
@@ -513,6 +661,18 @@ class ProjectStore:
                 )
                 for r in app_rows
             ),
+            repos=tuple(
+                ProjectRepo(
+                    project_id=r.project_id,
+                    repo=r.repo,
+                    connection_id=r.connection_id,
+                    default_branch=r.default_branch,
+                    paths=tuple(json.loads(r.paths)),
+                    role=r.role,
+                    created_at=_when(r.created_at),
+                )
+                for r in repo_rows
+            ),
         )
 
     # -------------------------------------------------------------------------------------------------------
@@ -552,6 +712,44 @@ class ProjectStore:
             _check(
                 row.owner_project_id == project_id,
                 f"connection {connection_id} belongs to another project and cannot be bound to {project_id}",
+            )
+
+    @staticmethod
+    def _check_repo_connection(conn: SAConnection, project_id: str, connection_id: str) -> None:
+        c = connections.c
+        row = conn.execute(select(c.source, c.level).where(c.connection_id == connection_id)).one_or_none()
+        if row is None:
+            raise ProjectNotFoundError(f"connection {connection_id} does not exist")
+        ProjectStore._require_project(conn, project_id)
+        _check(
+            row.source == REPO_SOURCE and row.level == "account",
+            f"connection {connection_id} is not a GitHub connection; repositories are read through one",
+        )
+
+    @staticmethod
+    def _bound_repo(conn: SAConnection, project_id: str, repo: str) -> str:
+        """The stored name of ``repo`` in ``project_id`` (compared without case); 404 when it is not bound."""
+        r = project_repos.c
+        ProjectStore._require_project(conn, project_id)
+        row = conn.execute(
+            select(r.repo).where(r.project_id == project_id, func.lower(r.repo) == repo.strip().lower())
+        ).first()
+        if row is None:
+            raise ProjectNotFoundError(f"repository {repo} is not bound to project {project_id}")
+        return str(row.repo)
+
+    @staticmethod
+    def _refuse_foreign_app(conn: SAConnection, project_id: str, store_key: str) -> None:
+        """A store key registered as an app of another project stays that project's (U-09)."""
+        a = apps.c
+        owner = conn.execute(
+            select(a.project_id).where(
+                a.project_id != project_id, or_(a.apple_adam_id == store_key, a.package_name == store_key)
+            )
+        ).first()
+        if owner is not None:
+            raise ProjectConflictError(
+                f"store app {store_key} is registered as an app of project {owner.project_id}"
             )
 
     @staticmethod
@@ -606,3 +804,58 @@ def _store_key(value: str | None, pattern: re.Pattern[str], what: str) -> str:
     _check(bool(text), f"{what} must not be empty")
     _check(len(text) <= _KEY_MAX and pattern.fullmatch(text) is not None, f"{what} is not valid: {text[:80]}")
     return text
+
+
+def _repo(value: str) -> str:
+    text = value.strip() if isinstance(value, str) else ""
+    name = text.partition("/")[2]
+    _check(
+        _REPO.fullmatch(text) is not None and name not in {".", ".."} and not name.endswith(".git"),
+        f"the repository must be owner/name as on GitHub: {text[:120]}",
+    )
+    return text
+
+
+def _branch(value: str) -> str:
+    text = value.strip() if isinstance(value, str) else ""
+    _check(
+        bool(text)
+        and len(text) <= _KEY_MAX
+        and not any(ch.isspace() or ch in "~^:?*[\\" or ord(ch) < 0x20 for ch in text)
+        and ".." not in text
+        and not text.startswith(("-", "/"))
+        and not text.endswith(("/", ".lock", ".")),
+        f"the default branch is not a valid branch name: {text[:80]}",
+    )
+    return text
+
+
+def _role(value: str) -> str:
+    _check(value in REPO_ROLES, f"role must be one of {', '.join(REPO_ROLES)}")
+    return value
+
+
+def normalize_repo_paths(paths: Iterable[str]) -> list[str]:
+    """Monorepo subpaths as sorted, unique, repo-relative POSIX paths without a trailing slash.
+
+    ``apps/ios/`` and ``./apps/ios`` become ``apps/ios``; an absolute path, a ``..`` segment, a backslash or a
+    control character is refused, so a subpath can never point outside the repository (S-04). ``.`` or an
+    empty entry means nothing (the whole repository is the empty list).
+    """
+    out: set[str] = set()
+    for raw in paths:
+        _check(isinstance(raw, str), "a path must be a string")
+        text = raw.strip()
+        _check(len(text) <= _PATH_MAX, "a path is too long")
+        _check(not text.startswith("/"), f"a path is relative to the repository root: {text[:80]}")
+        parts = [p for p in text.split("/") if p not in ("", ".")]
+        for part in parts:
+            _check(part != "..", f"a path cannot leave the repository: {text[:80]}")
+            _check(
+                _PATH_PART.fullmatch(part) is not None,
+                f"a path has a backslash or a control character: {text[:80]}",
+            )
+        if parts:
+            out.add("/".join(parts))
+    _check(len(out) <= MAX_REPO_PATHS, f"at most {MAX_REPO_PATHS} paths per repository")
+    return sorted(out)

@@ -82,9 +82,16 @@ def test_catalog(root):
     fails(cat, CATALOG.replace(spend, spend[:-2] + ', pii-class: direct}\n'), 'unknown key `pii-class`')
     fails(cat, CATALOG.replace(spend, spend[:-2] + ', vendor_computed: "yes"}\n'), '`vendor_computed` must be')
     fails(cat, CATALOG + 'caveat: typo of pitfalls\n', 'unknown key `caveat`')
+    # P7.07: join recipes name documented keys only, never a formula or a fuzzy match
+    recipe = 'join_recipes: ["core.ad_spend.{} = core.ad_spend.campaign_id"]\n'
+    fails(cat, CATALOG + recipe.format('ad_id'), 'core.ad_spend.ad_id, which is not a documented column')
+    fails(cat, CATALOG + 'join_recipes: ["core.ad_spend.spend / core.ad_spend.campaign_id"]\n', 'arithmetic')
+    fails(cat, CATALOG + 'join_recipes: ["core.ad_spend.campaign_id LIKE link.x.y"]\n', 'fuzzy')
+    fails(cat, CATALOG + 'join_recipes: ["core.ad_spend.campaign_id LIKE link.x.y"]\n', 'undocumented table link.x')
     ok = CATALOG.replace(spend, spend[:-2] + ', additivity: "overlaps_with:core.transactions", pii_class: none,'
                          ' mcp_exposure: show, vendor_computed: false}\n')
-    write(root, cat, ok + 'sources: [meta_ads/insights]\npitfalls: [Spend restates for 28 days]\n')
+    write(root, cat, ok + 'sources: [meta_ads/insights]\npitfalls: [Spend restates for 28 days]\n'
+          + recipe.format('source_date'))
     assert catalog_check.check(root) == [], catalog_check.check(root)
     write(root, cat, CATALOG)
     write(root, 'warehouse/sql/link/claims.sql', '-- grain: claim\n-- keys: claim_id\nSELECT claim_id FROM raw.c\n')

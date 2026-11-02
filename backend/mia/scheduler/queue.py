@@ -117,12 +117,19 @@ class JobQueue:
 
     # --- dispatch --------------------------------------------------------------------------------------
 
-    def ready(self, now: datetime, limit: int = 200, *, exclude_sources: Collection[str] = ()) -> list[Job]:
+    def ready(
+        self,
+        now: datetime,
+        limit: int = 200,
+        *,
+        exclude_sources: Collection[str] = (),
+        kinds: Collection[JobKind] | None = None,
+    ) -> list[Job]:
         """Queued jobs whose time has come, in dispatch order, leaving out ``exclude_sources``.
 
         Priority first; within a priority the newest window first (backfill runs newest → oldest), then
         the order of arrival. The dispatcher excludes sources whose bucket is closed, so a long queue of a
-        paused source cannot fill the page and hide other sources' jobs.
+        paused source cannot fill the page and hide other sources' jobs. ``kinds`` keeps only those kinds.
         """
         query = (
             select(jobs)
@@ -130,6 +137,7 @@ class JobQueue:
                 jobs.c.status == JobStatus.QUEUED.value,
                 jobs.c.not_before <= to_text(now),
                 jobs.c.source_id.not_in(list(exclude_sources)),
+                *([jobs.c.kind.in_([k.value for k in kinds])] if kinds is not None else []),
             )
             .order_by(
                 jobs.c.priority,
@@ -178,12 +186,18 @@ class JobQueue:
         with self._engine.begin() as conn:
             conn.execute(update(jobs).where(jobs.c.job_id == job_id).values(**values))
 
-    def recover(self) -> int:
-        """After a crash, jobs left ``running`` go back to the queue (they are idempotent, T-02)."""
+    def recover(self, kinds: Collection[JobKind] | None = None) -> int:
+        """After a crash, jobs left ``running`` go back to the queue (they are idempotent, T-02).
+
+        ``kinds`` limits this to the kinds the recovering scheduler runs.
+        """
         with self._engine.begin() as conn:
             result = conn.execute(
                 update(jobs)
-                .where(jobs.c.status == JobStatus.RUNNING.value)
+                .where(
+                    jobs.c.status == JobStatus.RUNNING.value,
+                    *([jobs.c.kind.in_([k.value for k in kinds])] if kinds is not None else []),
+                )
                 .values(status=JobStatus.QUEUED.value, started_at=None)
             )
         return int(result.rowcount)
@@ -201,6 +215,14 @@ class JobQueue:
             query = query.where(jobs.c.status == status.value)
         with self._engine.connect() as conn:
             return [_job(r) for r in conn.execute(query)]
+
+    def active(self, kind: JobKind, source_id: str, stream: str) -> Job | None:
+        """The queued or running job of ``kind`` for the stream without a window, if there is one."""
+        key = dedupe_key(kind, source_id, stream, None, None)
+        query = select(jobs).where(jobs.c.dedupe_key == key, jobs.c.status.in_(_ACTIVE))
+        with self._engine.connect() as conn:
+            row = conn.execute(query).first()
+        return None if row is None else _job(row)
 
     def error_of(self, job_id: int) -> str | None:
         with self._engine.connect() as conn:

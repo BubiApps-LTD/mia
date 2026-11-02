@@ -1,0 +1,88 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# C-13 AppLovin MAX (docs/connectors/applovin-max.md): Revenue Reporting and User-Level Ad Revenue of one
+# AppLovin account with its Report Key. Both APIs serve only the last 45 days (V-06).
+id: applovin_max
+display_name: AppLovin MAX
+category: ad_revenue
+connection_level: account
+api_version: max
+auth:
+  type: api_key
+  credential_schema:
+    type: object
+    required: [report_key]
+    properties:
+      report_key:
+        type: string
+        title: Report Key
+        description: >-
+          The Report Key of your AppLovin account (AppLovin dashboard → Account → Keys). It reads the MAX
+          Revenue Reporting and User-Level Ad Revenue APIs.
+        pattern: "^[A-Za-z0-9_-]{16,128}$"
+        format: password
+      account_name:
+        type: string
+        title: Account name (optional)
+        description: >-
+          A short name for this AppLovin account, kept with every row (letters, digits, - and _). Give each
+          AppLovin account a different name when you connect several; default max.
+        pattern: "^[a-z0-9][a-z0-9_-]{0,39}$"
+  guides:
+    - https://support.applovin.com/en/max/reporting-apis/revenue-reporting-api/
+    - https://support.applovin.com/en/max/reporting-apis/user-level-ad-revenue-api/
+  notice: >-
+    AppLovin keeps MAX report data for 45 days only. MIA reads it every day and fills a missed day while
+    AppLovin still has it; a day older than 45 days that was never read is lost for good (meta.gaps).
+  steps:
+    - text: In the AppLovin dashboard open Account → Keys and copy the Report Key.
+      url: https://dash.applovin.com/o/account#keys
+    - text: Enter the Report Key here (and a name for the account when you connect more than one) and save.
+egress_domains:
+  - r.applovin.com
+  - applovin-externalreports.s3.amazonaws.com
+rate_limit:
+  # AppLovin publishes no request quota for the reporting APIs: a conservative pace.
+  requests_per_second: 1
+  requests_per_hour: 600
+  retry_after_headers: [Retry-After]
+  max_inline_wait_seconds: 60
+streams:
+  - name: revenue_daily
+    cursor: date_window
+    max_window_days: 45
+    backfill_depth_days: 45
+    restatement_days: 7
+    replacement:
+      mode: replace_scope
+      scope: [account, source_date]
+    schedule:
+      every: 6h
+      publication_lag_days: 1
+      publication_time: "09:00"
+      publication_tz: UTC
+    retention_window_days: 45
+    caveats: >-
+      MAX Revenue Reporting per UTC day, app (package name or bundle ID), platform, country, ad format,
+      network and MAX ad unit: impressions, estimated revenue in USD and AppLovin's own eCPM (as reported,
+      never computed by MIA). Estimated revenue settles over the following days: the last 7 days are read
+      again on every pull and the newest pull of a day replaces it in full. AppLovin serves only the last 45
+      days; a day never read in that time is a permanent gap (meta.gaps).
+  - name: user_revenue_daily
+    cursor: date_window
+    max_window_days: 1
+    backfill_depth_days: 45
+    restatement_days: 0
+    replacement:
+      mode: replace_scope
+      scope: [account, source_date]
+    schedule:
+      every: 6h
+      publication_lag_days: 1
+      publication_time: "08:00"
+      publication_tz: UTC
+    retention_window_days: 45
+    caveats: >-
+      MAX User-Level Ad Revenue (aggregated: one row per user and ad unit) per UTC day for every app with
+      revenue that day: IDFA or GAID, IDFV, the app's own user ID, placement, impressions and revenue in USD.
+      A day is ready at 08:00 UTC the next day and AppLovin keeps it 45 days; a day never read in that time
+      is a permanent gap (meta.gaps). The device and user IDs are personal data (hashed for agents).

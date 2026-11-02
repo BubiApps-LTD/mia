@@ -454,7 +454,8 @@ async def test_redirect_within_the_origin_keeps_credentials() -> None:
 async def test_redirect_to_another_allowed_host_drops_credentials() -> None:
     api = Scripted(Response(307, {}, {"Location": "https://eu.reports.example.com/f.csv"}), ok())
     await client_for(api).get(
-        "https://api.example.com/report", headers={"Authorization": "Bearer t", "Accept": "*/*"}
+        "https://api.example.com/report",
+        headers={"Authorization": "Bearer t", "Access-Token": "tiktok", "Accept": "*/*"},
     )
     assert api.seen[1].url == "https://eu.reports.example.com/f.csv"
     assert api.seen[1].headers == {"Accept": "*/*"}

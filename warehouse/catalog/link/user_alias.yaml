@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+table: link.user_alias
+description: >-
+  App user ids a revenue provider itself reports as belonging together: RevenueCat aliases (webhook
+  original_app_user_id, app_user_id and aliases; export original and last seen alias), transfers (webhook
+  TRANSFER events) and subscriptions found under a customer that another customer originally bought (REST
+  scan). One row per pair, relation and evidence source, with the first and last time it was reported.
+  Nothing is inferred and links are not chained (V-07).
+grain: one row per provider customer, linked app user id, relation and evidence source
+keys: [provider, account_id, user_key, alias_key, relation, evidence_source]
+sources:
+  - revenuecat/webhook_events
+  - core.transactions
+  - core.subscriptions
+  - core.project_bindings
+join_recipes:
+  - "link.user_alias.alias_key = core.revenue_events.user_key AND link.user_alias.account_id = core.revenue_events.account_id"
+  - "link.user_alias.user_key = core.customers.user_key AND link.user_alias.account_id = core.customers.account_id"
+pitfalls:
+  - A pair appears once per relation and evidence source; the same two ids reported by the webhook and the export are two rows.
+  - A user with several aliases has several rows; MIA does not merge them into groups, and a chain A-B, B-C does not make A-C.
+  - original_purchaser rows say only that a subscription moved between customers; RevenueCat does not say whether by alias merge or transfer.
+  - Alias and transfer evidence from webhooks exists only when MIA has a public URL and the webhook is set up.
+columns:
+  - {name: provider, description: "Connector id of the revenue provider: revenuecat."}
+  - {name: account_id, description: "The RevenueCat project id."}
+  - {name: user_key, pii_class: pseudonymous_id, description: "The customer the link belongs to: the original app user id (alias), the receiving app user id (transfer) or the customer the scan found the subscription under (original_purchaser)."}
+  - {name: alias_key, pii_class: pseudonymous_id, description: "The other app user id: an alias of user_key, the id purchases were transferred from, or the original purchaser."}
+  - {name: relation, description: "alias (the provider merged alias_key into user_key), transfer (a TRANSFER event moved purchases from alias_key to user_key) or original_purchaser (a subscription user_key holds was originally bought by alias_key)."}
+  - {name: merged_into, pii_class: pseudonymous_id, description: "For alias rows the customer alias_key resolves to (user_key); NULL for transfers and original purchasers."}
+  - {name: evidence_source, description: "Where the provider reported the link: revenuecat_webhook, revenuecat_export or revenuecat_rest_subscription."}
+  - {name: evidence_ref, pii_class: pseudonymous_id, description: "One record that reports it: the first webhook event id, store transaction id or subscription id in sort order."}
+  - {name: first_seen_at, description: "The earliest time a record reporting the link carries (event time, transaction update or purchase time, subscription start; UTC)."}
+  - {name: last_seen_at, description: "The latest such time (UTC)."}
+  - {name: project_id, description: "The project from the RevenueCat project's rc_project binding."}

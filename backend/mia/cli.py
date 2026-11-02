@@ -5,36 +5,61 @@
 Commands: ``init`` and ``doctor`` (P1.14), ``rotate-key`` (P1.02), ``rebuild-warehouse`` (P1.06: builds
 ``mia.duckdb`` from the raw lake from scratch, with the catalog in ``meta.datasets``/``meta.columns`` since
 P1.07 and the project model of ``state.sqlite`` since P1.08) and ``dev record`` (P1.12, a developer tool
-that records a redacted connector fixture). ``demo`` (P1.13) writes the synthetic demo world into the lake and
-the project model, plus the seeded known-truths file; ``backup``, ``restore``,
-``reset-password`` arrive with their tasks. ``compact`` (P1.15) merges the files of closed lake months into
-one file per month; ``--versions`` also drops never-visible versions. ``mcp-token create|list|revoke``
-(P3.02) manages MCP bearer tokens like the panel MCP tab: ``create`` prints the token and the client
-snippets once, only the hash is stored. ``mcp-calls`` (P3.12) prints the recent MCP calls of the audit
-(``mcp_calls``) like the panel MCP tab, newest first. ``mcp-stdio`` (P3.13) is the stdio bridge to the MCP
-endpoint for stdio-only clients (token from ``MIA_MCP_TOKEN``, ``docker exec -i``), and ``mcp-bundle`` writes
-the ``.mcpb`` package for Claude Desktop. Output names key ids and paths only,
-never key
-material or a credential value.
+that records a redacted connector fixture). ``dev live-check`` (P12.02, R-01) pulls one short window per
+connector from the real API with the maintainer's credential, stores nothing and writes the
+``connector-health`` report (JSON and Markdown) with the ``docs/deprecations.yaml`` dates
+(``mia.connectors.livecheck``). ``dev site-reference`` (P12.05) writes the generated pages of the getmia.dev
+site (data dictionary, MCP tool reference, source guides, client snippets; ``mia.sitegen``); ``--check``
+only compares and exits 1 on drift. ``demo`` (P1.13) writes the synthetic demo world into the lake
+and the project model, plus the seeded known-truths file; ``reset-password`` arrives with its task.
+``backup`` (P10.05) takes a generation-boundary backup: without ``--out`` a local one in ``<data
+dir>/backups`` (the newest ``backup.keep`` are kept), ``--out FILE`` a full archive with the lake, ``--out
+DIR`` an incremental lake copy plus an archive in that folder; ``restore`` checks a backup and restores it,
+rebuilding the warehouse when the generation is unusable (``mia.backup``). ``compact`` (P1.15) merges the
+files of closed lake months into one file per month; ``--versions`` also drops never-visible versions.
+``mcp-token create|list|revoke`` (P3.02) manages MCP bearer tokens like the panel MCP tab: ``create`` prints
+the token and the client snippets once, only the hash is stored. ``mcp-calls`` (P3.12) prints the recent MCP
+calls of the audit (``mcp_calls``) like the panel MCP tab, newest first. ``mcp-stdio`` (P3.13) is the stdio
+bridge to the MCP endpoint for stdio-only clients (token from ``MIA_MCP_TOKEN``, ``docker exec -i``), and
+``mcp-bundle`` writes the ``.mcpb`` package for Claude Desktop. ``purge --user-key`` (P7.09) erases one
+person's records from the lake, the warehouse, the generations, caches, logs and the MCP audit, following
+the identity links, and keeps the ids on the suppression list (``mia.lake.erasure``); ``--user-key -`` reads
+the key from stdin so it stays out of the shell history; the output holds counts only. Output names key ids
+and paths only, never key material or a credential value.
 """
 
 import argparse
 import asyncio
+import json
 import os
 import sys
 from collections.abc import Sequence
-from datetime import date
+from datetime import UTC, date, datetime
 from pathlib import Path
 
+from mia import sitegen
+from mia.backup import BackupError, create_backup, prune_local, restore_backup
 from mia.connectors.base import ConnectorError, Transport
 from mia.connectors.base.recorder import RecordingRefused, record
+from mia.connectors.livecheck import (
+    LiveResult,
+    choose,
+    default_window,
+    health_report,
+    healthy,
+    live_check_factory,
+    load_deprecations,
+    render_markdown,
+)
 from mia.connectors.registry import CONNECTORS, ConnectorFactory, connector_by_id
 from mia.datadir import WAREHOUSE_FILE, init_data_dir
 from mia.demo.generator import VERSION_RULES, write_demo
 from mia.demo.identity import DEFAULT_SEED
 from mia.doctor import run_doctor
 from mia.lake import LakeWriteError
+from mia.lake.barrier import BarrierTimeoutError, ServiceRunningError
 from mia.lake.compaction import Compactor, StreamId, VersionRule, release_replaced, rule_from_spec
+from mia.lake.erasure import purge_user
 from mia.mcp import bridge
 from mia.mcp.audit import RECENT_DEFAULT, RECENT_MAX, AuditLog
 from mia.mcp.mcpb import build_mcpb
@@ -42,7 +67,7 @@ from mia.mcp.tokens import TokenError, TokenStore, client_snippets, endpoint_url
 from mia.state import MigrationError, SqliteRecordStore, data_dir, open_state, state_path
 from mia.state.generations import GenerationStore
 from mia.state.projects import ProjectModelError, ProjectStore
-from mia.state.settings import public_url
+from mia.state.settings import backup_keep, public_url
 from mia.vault import MasterKeyError, RecordStore, VaultError, master_key_path
 from mia.vault.rotate import rotate_key
 from mia.warehouse.catalog import CatalogError, catalog_dir, load_catalog
@@ -179,6 +204,80 @@ def _compact(args: argparse.Namespace, connectors: Sequence[ConnectorFactory]) -
     return 0
 
 
+def _purge(args: argparse.Namespace) -> int:
+    key = sys.stdin.readline().strip() if args.user_key == "-" else args.user_key
+    if not key:
+        print("mia purge: the user key is empty", file=sys.stderr)
+        return 1
+    try:
+        report = purge_user(_folder(args), key)
+    except (ServiceRunningError, WarehouseBusyError, GraphError, CatalogError) as exc:
+        print(f"mia purge: {exc}", file=sys.stderr)
+        return 1
+    print(f"erasure: {report.erasure_id} (logged in meta.retention_log, without the erased ids)")
+    print(f"ids erased (the user key and its linked ids): {report.ids}")
+    print(f"lake rows erased: {report.rows}, lake files rewritten or deleted: {report.files}")
+    print(f"logs, exports and MCP audit entries scrubbed: {report.texts_scrubbed}")
+    print("the ids are on the suppression list: a re-pull or a restored backup does not bring them back")
+    return 0
+
+
+def _backup(args: argparse.Namespace) -> int:
+    folder = _folder(args)
+    try:
+        result = create_backup(folder, Path(args.out) if args.out else None)
+    except (BackupError, BarrierTimeoutError) as exc:
+        print(f"mia backup: {exc}", file=sys.stderr)
+        return 1
+    print(f"backup: {result.path} ({result.kind}, {result.size_bytes} bytes)")
+    print(f"generation: {result.generation if result.generation is not None else 'none published yet'}")
+    print(f"live lake files listed: {result.lake_files}")
+    if result.kind == "local" and args.out is None:
+        engine = open_state(state_path(folder))
+        try:
+            keep = backup_keep(engine)
+        finally:
+            engine.dispose()
+        pruned = prune_local(folder, keep)
+        print(f"local backups kept: {keep} (deleted now: {len(pruned)})")
+        print("a local backup does not hold the lake: use --out on another disk for a full recovery")
+    elif result.kind == "local":
+        mirror = Path(args.out) / "lake"
+        print(f"lake files copied to {mirror}: {result.copied_lake_files} (the rest were there)")
+    if result.master_key_ids:
+        print(f"the credentials need the master key {', '.join(result.master_key_ids)} (not in the backup)")
+    return 0
+
+
+def _restore(args: argparse.Namespace) -> int:
+    try:
+        result = restore_backup(
+            _folder(args), Path(args.source), lake_from=Path(args.lake) if args.lake else None
+        )
+    except (
+        BackupError,
+        BarrierTimeoutError,
+        ServiceRunningError,
+        WarehouseBusyError,
+        GraphError,
+        CatalogError,
+    ) as exc:
+        print(f"mia restore: {exc}", file=sys.stderr)
+        return 1
+    print(f"restored: {result.archive} (integrity check passed)")
+    print(f"lake files added: {result.lake_files_added}")
+    if result.rebuilt:
+        print("warehouse rebuilt from the lake and published")
+    else:
+        print(f"generation restored: {result.generation} (the MCP server answers from it)")
+    print(f"rows erased again from the suppression list: {result.suppressed_again}")
+    for note in result.notes:
+        print(f"note: {note}")
+    if result.master_key_ids:
+        print(f"the credentials need the master key {', '.join(result.master_key_ids)}")
+    return 0
+
+
 def _rotate_key(args: argparse.Namespace, store: RecordStore) -> int:
     key_path = Path(args.key_file) if args.key_file else master_key_path()
     staged = Path(args.new_key_file) if args.new_key_file else None
@@ -293,6 +392,48 @@ def _dev_record(
     return 0
 
 
+def _dev_live_check(
+    args: argparse.Namespace, connectors: Sequence[ConnectorFactory], transport: Transport | None
+) -> int:
+    today = date.fromisoformat(args.today) if args.today else datetime.now(UTC).date()
+    start, end = default_window(today)
+    if args.start:
+        start = date.fromisoformat(args.start)
+        end = date.fromisoformat(args.end or args.start)
+    if end < start:
+        print("mia dev live-check: --end is before --start", file=sys.stderr)
+        return 1
+    try:
+        chosen = choose(args.connector, connectors)
+    except KeyError as exc:
+        print(f"mia dev live-check: {exc.args[0]}", file=sys.stderr)
+        return 1
+    deprecations = None
+    if args.deprecations != "none":
+        try:
+            deprecations = load_deprecations(Path(args.deprecations))
+        except (OSError, ValueError) as exc:
+            print(f"mia dev live-check: deprecations not read: {exc}", file=sys.stderr)
+            return 1
+
+    async def run_all() -> list[LiveResult]:
+        return [await live_check_factory(f, start, end, transport=transport) for f in chosen]
+
+    report = health_report(asyncio.run(run_all()), deprecations, today)
+    for c in report["connectors"]:
+        detail = c["error_kind"] or ("unset " + ",".join(c["missing_env"]) if c["missing_env"] else "")
+        print(f"{c['status']:<15} {c['connector']:<20} {detail}".rstrip())
+    for m in report["maintenance"]:
+        print(f"MAINTENANCE {m['title']} ({m['days_left']} days)")
+    if args.json:
+        Path(args.json).parent.mkdir(parents=True, exist_ok=True)
+        Path(args.json).write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    if args.markdown:
+        Path(args.markdown).parent.mkdir(parents=True, exist_ok=True)
+        Path(args.markdown).write_text(render_markdown(report), encoding="utf-8")
+    return 0 if healthy(report) else 1
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="mia", description="MIA maintenance commands.")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -325,6 +466,28 @@ def _parser() -> argparse.ArgumentParser:
         action="store_true",
         help="also drop versions that were never visible at any as_of instant (stale out-of-order pulls)",
     )
+    purge = commands.add_parser(
+        "purge", help="erase every record of one person, following the identity links (V-01 exception)"
+    )
+    purge.add_argument("--data-dir", help=data_help)
+    purge.add_argument(
+        "--user-key", required=True, help="the person's user key (a RevenueCat app user id...); - reads stdin"
+    )
+    backup = commands.add_parser(
+        "backup", help="back up state.sqlite, the published generation and the lake at a generation boundary"
+    )
+    backup.add_argument("--data-dir", help=data_help)
+    backup.add_argument(
+        "--out",
+        help="a new archive file (full, with the lake) or an existing folder on another disk or a mounted "
+        "remote (incremental lake copy); default: a local backup in <data dir>/backups without the lake",
+    )
+    restore = commands.add_parser(
+        "restore", help="check a backup and restore it (stop the service first); rebuilds when needed"
+    )
+    restore.add_argument("source", help="a backup archive, or a folder written by mia backup --out DIR")
+    restore.add_argument("--data-dir", help=data_help)
+    restore.add_argument("--lake", help="the folder holding the backup's lake files (incremental backups)")
     rotate = commands.add_parser(
         "rotate-key", help="re-wrap every stored data key with a new master key (S-01)"
     )
@@ -415,7 +578,44 @@ def _parser() -> argparse.ArgumentParser:
     rec.add_argument(
         "--out", help="fixture file (default: tests/fixtures/connectors/<connector>/<start>_<end>.json)"
     )
+    live = dev_commands.add_parser(
+        "live-check",
+        help="pull one short window per connector from the real API (stores nothing) and write the "
+        "connector-health report (R-01)",
+    )
+    live.add_argument("connector", nargs="*", help="connector ids (default: every connector)")
+    live.add_argument("--start", help="first day of the window (default: 3 days ending 2 days ago)")
+    live.add_argument("--end", help="last day of the window (YYYY-MM-DD, default: --start)")
+    live.add_argument("--today", help="the report day (YYYY-MM-DD, default: today in UTC)")
+    live.add_argument(
+        "--deprecations",
+        default="docs/deprecations.yaml",
+        help="deprecation register to join (default: docs/deprecations.yaml; 'none' skips it)",
+    )
+    live.add_argument("--json", help="write the connector-health report as JSON to this file")
+    live.add_argument("--markdown", help="write the connector-health report as Markdown to this file")
+    site = dev_commands.add_parser(
+        "site-reference",
+        help="write the generated getmia.dev pages (data dictionary, MCP tool reference, source guides)",
+    )
+    site.add_argument("--out", help="site docs folder (default: site/src/content/docs of the source tree)")
+    site.add_argument("--check", action="store_true", help="only compare; exit 1 when a page is out of date")
     return parser
+
+
+def _dev_site_reference(args: argparse.Namespace, connectors: Sequence[ConnectorFactory]) -> int:
+    root = Path(args.out) if args.out else sitegen.SITE_DOCS
+    pages = sitegen.generate(connectors=connectors)
+    if args.check:
+        problems = sitegen.diff(pages, root)
+        for problem in problems:
+            print(f"site-reference: {problem}", file=sys.stderr)
+        if problems:
+            print("site-reference: run `uv run mia dev site-reference` in backend/", file=sys.stderr)
+        return 1 if problems else 0
+    changed = sitegen.write(pages, root)
+    print(f"site-reference: {len(pages)} pages, {len(changed)} changed in {root}")
+    return 0
 
 
 def main(
@@ -429,6 +629,10 @@ def main(
     try:
         if args.command == "dev" and args.dev_command == "record":
             return _dev_record(args, connectors, transport)
+        if args.command == "dev" and args.dev_command == "live-check":
+            return _dev_live_check(args, connectors, transport)
+        if args.command == "dev" and args.dev_command == "site-reference":
+            return _dev_site_reference(args, connectors)
         if args.command == "init":
             return _init(args)
         if args.command == "doctor":
@@ -439,6 +643,12 @@ def main(
             return _rebuild_warehouse(args)
         if args.command == "compact":
             return _compact(args, connectors)
+        if args.command == "purge":
+            return _purge(args)
+        if args.command == "backup":
+            return _backup(args)
+        if args.command == "restore":
+            return _restore(args)
         if args.command == "mcp-token":
             return _mcp_token(args)
         if args.command == "mcp-calls":

@@ -36,6 +36,12 @@ A filtered view alone is not a security boundary, so every agent query is compil
    where a ``hash`` column is ``sha256(<installation key> || CAST(<column> AS VARCHAR)) AS <column>`` (NULL
    stays NULL) and a ``hide`` column is left out. ``EXPLAIN`` of a query that hashes is refused so the
    plan never shows the key.
+7. ``as_of`` (P7.06, ADR-0026): every ``core.<table>`` is read from ``core_as_of.<table>(TIMESTAMPTZ
+   '<as_of>')``, the generation's table macro over the ``hist`` versions whose validity interval contains
+   that instant (``mia.warehouse.asof``), inside the same filtered and projected subquery as above. A
+   ``core`` table without versions is refused (its past cannot be told); ``raw``, ``hist``, ``link`` and
+   ``meta`` relations are read as they are. The agent never names the macros (the pre-check rejects the
+   schema); no session state is used.
 
 The result is the regenerated text of the rewritten tree (``Compiled.sql``); the worker never sees the
 agent's own text. ``Compiled.relations`` lists the logical relations the query touches (provenance, P3.06).
@@ -44,6 +50,7 @@ agent's own text. ``Compiled.relations`` lists the logical relations the query t
 import re
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field
+from datetime import UTC, date, datetime
 from enum import StrEnum
 from typing import Final
 
@@ -51,7 +58,7 @@ import sqlglot
 from sqlglot import exp
 
 from mia.mcp.sandbox.exposure import HASH, HIDE, SHOW, Exposure, Policy
-from mia.mcp.sandbox.precheck import DIALECT, SCHEMAS, Checked, SandboxRejected, precheck
+from mia.mcp.sandbox.precheck import AS_OF_SCHEMA, DIALECT, SCHEMAS, Checked, SandboxRejected, precheck
 
 PROJECT_COLUMN: Final = "project_id"
 GLOBAL_RELATIONS: Final = frozenset({"meta.datasets", "meta.columns", "core.fx_rates"})
@@ -175,12 +182,18 @@ class Relations:
     rules: Mapping[str, Rule]
     columns: Mapping[str, tuple[str, ...]] = field(default_factory=dict)  # relation -> columns in order
     exposure: Exposure = field(default_factory=Exposure)
+    as_of: frozenset[str] = frozenset()
+    """``core.<table>`` relations the generation has a ``core_as_of.<table>`` macro for."""
 
     @classmethod
     def from_columns(
-        cls, tables: Mapping[str, Iterable[str]], exposure: Exposure | None = None
+        cls,
+        tables: Mapping[str, Iterable[str]],
+        exposure: Exposure | None = None,
+        as_of: Iterable[str] = (),
     ) -> "Relations":
-        """Build the rules from ``{"<schema>.<table>": [column, ...]}`` of the generation."""
+        """Build the rules from ``{"<schema>.<table>": [column, ...]}`` of the generation; ``as_of`` names the
+        ``core`` tables (bare table names) that have an ``as_of`` macro."""
         rules: dict[str, Rule] = {}
         ordered: dict[str, tuple[str, ...]] = {}
         for relation, columns in tables.items():
@@ -190,7 +203,13 @@ class Relations:
                 raise ValueError(f"not a generation relation: {relation}")
             ordered[name] = tuple(columns)
             rules[name] = rule_for(name, ordered[name])
-        return cls(rules, ordered, exposure or Exposure())
+        macros: set[str] = set()
+        for table in as_of:
+            name = f"core.{table.lower()}"
+            if not _IDENT.match(table) or name not in rules:
+                raise ValueError(f"an as_of macro without its core table: {table}")
+            macros.add(name)
+        return cls(rules, ordered, exposure or Exposure(), frozenset(macros))
 
     def get(self, relation: str) -> Rule | None:
         return self.rules.get(relation.lower())
@@ -243,26 +262,60 @@ class Compiled:
     scope: Scope
     relations: tuple[str, ...]  # logical relations touched, sorted
     hashed: bool = False  # a hash projection is in ``sql`` (the text holds the installation key)
+    as_of: datetime | None = None  # the instant ``core`` was read at (UTC)
 
 
-def compile_query(sql: str, scope: Scope, relations: Relations, policy: Policy | None = None) -> Compiled:
+_AS_OF_FORMAT: Final = "as_of must be an ISO 8601 date or date-time, e.g. 2026-01-15T00:00Z"
+
+
+def parse_as_of(value: object) -> datetime:
+    """The ``as_of`` instant: an ISO 8601 date or date-time; without an offset it is UTC (V-03).
+
+    A date is its start in UTC. The literal the compiler writes is built from the parsed value, never from
+    the agent's text.
+    """
+    if isinstance(value, datetime):
+        moment = value
+    elif isinstance(value, date):
+        moment = datetime(value.year, value.month, value.day, tzinfo=UTC)
+    elif isinstance(value, str) and 0 < len(value.strip()) <= 64:
+        text = value.strip()
+        try:
+            moment = datetime.fromisoformat(text[:-1] + "+00:00" if text.endswith(("Z", "z")) else text)
+        except ValueError as exc:
+            raise SandboxRejected("as_of", _AS_OF_FORMAT) from exc
+    else:
+        raise SandboxRejected("as_of", _AS_OF_FORMAT)
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=UTC)
+    return moment.astimezone(UTC)
+
+
+def compile_query(
+    sql: str,
+    scope: Scope,
+    relations: Relations,
+    policy: Policy | None = None,
+    as_of: datetime | None = None,
+) -> Compiled:
     """Pre-check ``sql``, resolve its relations and functions, and rewrite it for ``scope`` and ``policy``.
 
     ``policy=None`` is a token with every table and no hash key: a relation with a ``hash`` column then
-    cannot be read.
+    cannot be read. ``as_of`` (from ``parse_as_of``) reads every ``core`` table as it was at that instant.
     """
+    instant = None if as_of is None else parse_as_of(as_of)
     checked = precheck(sql)
     tree = checked.tree.copy()
     head = _head(checked)
     if isinstance(tree, exp.Table):  # DESCRIBE/SUMMARIZE <table>: statistics of the filtered rows only
         tree = exp.select("*").from_(tree)
     _check_functions(tree)
-    touched, hashed = _rewrite_relations(tree, scope, relations, policy or Policy())
+    touched, hashed = _rewrite_relations(tree, scope, relations, policy or Policy(), instant)
     if hashed and checked.kind == "EXPLAIN":
         raise SandboxRejected("exposure", "EXPLAIN is not available for queries over hashed columns (S-10)")
     body = tree.sql(dialect=DIALECT, comments=False)
     sql_text = f"{head} {body}" if head else body
-    return Compiled(checked.kind, sql_text, scope, tuple(sorted(touched)), hashed)
+    return Compiled(checked.kind, sql_text, scope, tuple(sorted(touched)), hashed, instant)
 
 
 # --- statement head --------------------------------------------------------------------------------------
@@ -404,8 +457,15 @@ def _projection(relation: str, relations: Relations, policy: Policy) -> list[exp
     return out
 
 
+def _as_of_source(table: str, instant: datetime) -> exp.Table:
+    """``core_as_of.<table>(CAST('<instant>' AS TIMESTAMPTZ))``."""
+    literal = exp.cast(exp.Literal.string(instant.strftime("%Y-%m-%d %H:%M:%S.%f+00")), "TIMESTAMPTZ")
+    call = exp.Anonymous(this=exp.to_identifier(table), expressions=[literal])
+    return exp.Table(this=call, db=exp.to_identifier(AS_OF_SCHEMA))
+
+
 def _rewrite_relations(
-    tree: exp.Expr, scope: Scope, relations: Relations, policy: Policy
+    tree: exp.Expr, scope: Scope, relations: Relations, policy: Policy, as_of: datetime | None = None
 ) -> tuple[set[str], bool]:
     touched: set[str] = set()
     hashed = False
@@ -438,13 +498,22 @@ def _rewrite_relations(
         touched.add(relation)
         condition = _filter(relation, rule, scope)
         projection = _projection(relation, relations, policy)
-        if condition is None and projection is None:
+        source: exp.Table = exp.table_(name, db=schema)
+        if as_of is not None and schema == "core":
+            if relation not in relations.as_of:
+                raise SandboxRejected(
+                    "as_of",
+                    f"{relation} has no version history, so as_of cannot read its past; "
+                    "query it without as_of or use the hist tables",
+                )
+            source = _as_of_source(name, as_of)
+        elif condition is None and projection is None:
             continue
         if projection is not None:
             hashed = hashed or any(isinstance(p, exp.Alias) for p in projection)
-            inner = exp.select(*projection).from_(exp.table_(name, db=schema))
+            inner = exp.select(*projection).from_(source)
         else:
-            inner = exp.select("*").from_(exp.table_(name, db=schema))
+            inner = exp.select("*").from_(source)
         if condition is not None:
             inner = inner.where(condition)
         alias = table.args.get("alias")

@@ -1,0 +1,442 @@
+{
+ "connector": "admob",
+ "exchanges": [
+  {
+   "request": {
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "[REDACTED]"
+    },
+    "method": "GET",
+    "url": "https://admob.googleapis.com/v1/accounts/pub-1234567890123456"
+   },
+   "response": {
+    "headers": {
+     "Content-Type": "application/json; charset=UTF-8"
+    },
+    "json": {
+     "currencyCode": "USD",
+     "name": "accounts/pub-1234567890123456",
+     "publisherId": "pub-1234567890123456",
+     "reportingTimeZone": "America/Los_Angeles"
+    },
+    "status": 200
+   }
+  },
+  {
+   "request": {
+    "body": {
+     "json": {
+      "reportSpec": {
+       "dateRange": {
+        "endDate": {
+         "day": 7,
+         "month": 1,
+         "year": 2026
+        },
+        "startDate": {
+         "day": 5,
+         "month": 1,
+         "year": 2026
+        }
+       },
+       "dimensions": [
+        "DATE",
+        "APP",
+        "AD_UNIT",
+        "COUNTRY",
+        "FORMAT",
+        "PLATFORM"
+       ],
+       "maxReportRows": 100000,
+       "metrics": [
+        "ESTIMATED_EARNINGS",
+        "IMPRESSIONS",
+        "CLICKS",
+        "AD_REQUESTS",
+        "MATCHED_REQUESTS"
+       ],
+       "sortConditions": [
+        {
+         "dimension": "DATE",
+         "order": "ASCENDING"
+        },
+        {
+         "dimension": "APP",
+         "order": "ASCENDING"
+        },
+        {
+         "dimension": "AD_UNIT",
+         "order": "ASCENDING"
+        },
+        {
+         "dimension": "COUNTRY",
+         "order": "ASCENDING"
+        },
+        {
+         "dimension": "FORMAT",
+         "order": "ASCENDING"
+        },
+        {
+         "dimension": "PLATFORM",
+         "order": "ASCENDING"
+        }
+       ]
+      }
+     }
+    },
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "[REDACTED]",
+     "Content-Type": "application/json"
+    },
+    "method": "POST",
+    "url": "https://admob.googleapis.com/v1/accounts/pub-1234567890123456/networkReport:generate"
+   },
+   "response": {
+    "headers": {
+     "Content-Type": "application/json; charset=UTF-8"
+    },
+    "json": [
+     {
+      "header": {
+       "dateRange": {
+        "endDate": {
+         "day": 7,
+         "month": 1,
+         "year": 2026
+        },
+        "startDate": {
+         "day": 5,
+         "month": 1,
+         "year": 2026
+        }
+       },
+       "localizationSettings": {
+        "currencyCode": "USD",
+        "languageCode": "en-US"
+       }
+      }
+     },
+     {
+      "row": {
+       "dimensionValues": {
+        "AD_UNIT": {
+         "displayLabel": "Home banner",
+         "value": "ca-app-pub-1234567890123456/1000000001"
+        },
+        "APP": {
+         "displayLabel": "MagicWeather",
+         "value": "ca-app-pub-1234567890123456~1111111111"
+        },
+        "COUNTRY": {
+         "value": "TR"
+        },
+        "DATE": {
+         "value": "20260105"
+        },
+        "FORMAT": {
+         "value": "BANNER"
+        },
+        "PLATFORM": {
+         "value": "Android"
+        }
+       },
+       "metricValues": {
+        "AD_REQUESTS": {
+         "integerValue": "1000"
+        },
+        "CLICKS": {
+         "integerValue": "4"
+        },
+        "ESTIMATED_EARNINGS": {
+         "microsValue": "1250000"
+        },
+        "IMPRESSIONS": {
+         "integerValue": "900"
+        },
+        "MATCHED_REQUESTS": {
+         "integerValue": "950"
+        }
+       }
+      }
+     },
+     {
+      "row": {
+       "dimensionValues": {
+        "AD_UNIT": {
+         "displayLabel": "Extra forecast",
+         "value": "ca-app-pub-1234567890123456/1000000002"
+        },
+        "APP": {
+         "displayLabel": "MagicWeather",
+         "value": "ca-app-pub-1234567890123456~1111111111"
+        },
+        "COUNTRY": {
+         "value": "TR"
+        },
+        "DATE": {
+         "value": "20260105"
+        },
+        "FORMAT": {
+         "value": "REWARDED"
+        },
+        "PLATFORM": {
+         "value": "Android"
+        }
+       },
+       "metricValues": {
+        "AD_REQUESTS": {
+         "integerValue": "130"
+        },
+        "CLICKS": {
+         "integerValue": "2"
+        },
+        "ESTIMATED_EARNINGS": {
+         "microsValue": "3400000"
+        },
+        "IMPRESSIONS": {
+         "integerValue": "120"
+        },
+        "MATCHED_REQUESTS": {
+         "integerValue": "125"
+        }
+       }
+      }
+     },
+     {
+      "row": {
+       "dimensionValues": {
+        "AD_UNIT": {
+         "displayLabel": "Between screens",
+         "value": "ca-app-pub-1234567890123456/2000000001"
+        },
+        "APP": {
+         "displayLabel": "MagicWeather iOS",
+         "value": "ca-app-pub-1234567890123456~2222222222"
+        },
+        "COUNTRY": {
+         "value": "US"
+        },
+        "DATE": {
+         "value": "20260105"
+        },
+        "FORMAT": {
+         "value": "INTERSTITIAL"
+        },
+        "PLATFORM": {
+         "value": "iOS"
+        }
+       },
+       "metricValues": {
+        "AD_REQUESTS": {
+         "integerValue": "240"
+        },
+        "CLICKS": {
+         "integerValue": "6"
+        },
+        "ESTIMATED_EARNINGS": {
+         "microsValue": "5120000"
+        },
+        "IMPRESSIONS": {
+         "integerValue": "210"
+        },
+        "MATCHED_REQUESTS": {
+         "integerValue": "230"
+        }
+       }
+      }
+     },
+     {
+      "row": {
+       "dimensionValues": {
+        "AD_UNIT": {
+         "displayLabel": "Sky banner",
+         "value": "ca-app-pub-1234567890123456/3000000001"
+        },
+        "APP": {
+         "displayLabel": "PocketSky",
+         "value": "ca-app-pub-1234567890123456~3333333333"
+        },
+        "COUNTRY": {
+         "value": "DE"
+        },
+        "DATE": {
+         "value": "20260105"
+        },
+        "FORMAT": {
+         "value": "BANNER"
+        },
+        "PLATFORM": {
+         "value": "Android"
+        }
+       },
+       "metricValues": {
+        "AD_REQUESTS": {
+         "integerValue": "320"
+        },
+        "CLICKS": {
+         "integerValue": "1"
+        },
+        "ESTIMATED_EARNINGS": {
+         "microsValue": "410000"
+        },
+        "IMPRESSIONS": {
+         "integerValue": "300"
+        },
+        "MATCHED_REQUESTS": {
+         "integerValue": "310"
+        }
+       }
+      }
+     },
+     {
+      "row": {
+       "dimensionValues": {
+        "AD_UNIT": {
+         "displayLabel": "Home banner",
+         "value": "ca-app-pub-1234567890123456/1000000001"
+        },
+        "APP": {
+         "displayLabel": "MagicWeather",
+         "value": "ca-app-pub-1234567890123456~1111111111"
+        },
+        "COUNTRY": {
+         "value": "TR"
+        },
+        "DATE": {
+         "value": "20260106"
+        },
+        "FORMAT": {
+         "value": "BANNER"
+        },
+        "PLATFORM": {
+         "value": "Android"
+        }
+       },
+       "metricValues": {
+        "AD_REQUESTS": {
+         "integerValue": "900"
+        },
+        "CLICKS": {
+         "integerValue": "3"
+        },
+        "ESTIMATED_EARNINGS": {
+         "microsValue": "1100000"
+        },
+        "IMPRESSIONS": {
+         "integerValue": "850"
+        },
+        "MATCHED_REQUESTS": {
+         "integerValue": "880"
+        }
+       }
+      }
+     },
+     {
+      "row": {
+       "dimensionValues": {
+        "AD_UNIT": {
+         "displayLabel": "Between screens",
+         "value": "ca-app-pub-1234567890123456/2000000001"
+        },
+        "APP": {
+         "displayLabel": "MagicWeather iOS",
+         "value": "ca-app-pub-1234567890123456~2222222222"
+        },
+        "COUNTRY": {
+         "value": "US"
+        },
+        "DATE": {
+         "value": "20260106"
+        },
+        "FORMAT": {
+         "value": "INTERSTITIAL"
+        },
+        "PLATFORM": {
+         "value": "iOS"
+        }
+       },
+       "metricValues": {
+        "AD_REQUESTS": {
+         "integerValue": "220"
+        },
+        "CLICKS": {
+         "integerValue": "5"
+        },
+        "ESTIMATED_EARNINGS": {
+         "microsValue": "4800000"
+        },
+        "IMPRESSIONS": {
+         "integerValue": "190"
+        },
+        "MATCHED_REQUESTS": {
+         "integerValue": "205"
+        }
+       }
+      }
+     },
+     {
+      "row": {
+       "dimensionValues": {
+        "AD_UNIT": {
+         "displayLabel": "Home banner",
+         "value": "ca-app-pub-1234567890123456/1000000001"
+        },
+        "APP": {
+         "displayLabel": "MagicWeather",
+         "value": "ca-app-pub-1234567890123456~1111111111"
+        },
+        "COUNTRY": {
+         "value": "TR"
+        },
+        "DATE": {
+         "value": "20260107"
+        },
+        "FORMAT": {
+         "value": "BANNER"
+        },
+        "PLATFORM": {
+         "value": "Android"
+        }
+       },
+       "metricValues": {
+        "AD_REQUESTS": {
+         "integerValue": "870"
+        },
+        "CLICKS": {
+         "integerValue": "2"
+        },
+        "ESTIMATED_EARNINGS": {
+         "microsValue": "980000"
+        },
+        "IMPRESSIONS": {
+         "integerValue": "800"
+        },
+        "MATCHED_REQUESTS": {
+         "integerValue": "840"
+        }
+       }
+      }
+     },
+     {
+      "footer": {
+       "matchingRowCount": "7",
+       "warnings": [
+        {
+         "description": "Some data is delayed.",
+         "type": "DATA_DELAYED"
+        }
+       ]
+      }
+     }
+    ],
+    "status": 200
+   }
+  }
+ ],
+ "fixture_origin": "docs",
+ "format": "mia-connector-fixture",
+ "redacted": true,
+ "version": 1
+}

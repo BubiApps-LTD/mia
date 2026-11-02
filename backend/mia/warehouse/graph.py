@@ -21,6 +21,7 @@ outside the keys and a nondeterministic function (``now()``, ``random()``, ``uui
 load time, so every model is a pure function of its inputs (T-04).
 """
 
+import hashlib
 import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
@@ -184,3 +185,14 @@ _SOURCE_TREE: Final = Path(__file__).resolve().parents[3] / "warehouse" / "sql"
 def models_dir() -> Path:
     """The packaged models when installed with them, else ``warehouse/sql`` of the source tree."""
     return _PACKAGED if _PACKAGED.is_dir() else _SOURCE_TREE
+
+
+def models_digest(root: Path | None = None) -> str:
+    """SHA-256 over the model files: which model version built a generation (P10.05 backups record it and
+    P10.06 rebuilds the warehouse in the background when an upgrade changed it)."""
+    folder = root if root is not None else models_dir()
+    digest = hashlib.sha256()
+    for path in sorted(p for p in folder.rglob("*.sql") if p.is_file()):
+        digest.update(path.relative_to(folder).as_posix().encode() + b"\x00")
+        digest.update(path.read_bytes())
+    return digest.hexdigest()

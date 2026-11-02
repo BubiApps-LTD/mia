@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+blank_issues_enabled: false
+contact_links:
+  - name: Questions and ideas
+    url: https://github.com/BubiApps-LTD/mia/discussions
+    about: Ask and share in GitHub Discussions (Q&A, Ideas, Show and tell).
+  - name: Security vulnerability
+    url: https://github.com/BubiApps-LTD/mia/security/advisories/new
+    about: Report privately, never in a public issue (SECURITY.md).

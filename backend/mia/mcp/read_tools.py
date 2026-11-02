@@ -372,7 +372,11 @@ def register_read_tools(server: MCPServer, service: ReadService) -> None:
             int | None, Field(default=None, description="Rows the worker keeps (default 10000).")
         ] = None,
         as_of: Annotated[
-            str | None, Field(default=None, description="Point in time; not supported yet.")
+            str | None,
+            Field(
+                default=None,
+                description="ISO 8601 instant (UTC if no offset): read core tables as of then.",
+            ),
         ] = None,
         budget: Budget = None,
         timeout_s: Annotated[

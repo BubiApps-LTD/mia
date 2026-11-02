@@ -28,7 +28,8 @@ first publishes ``core.projects``/``core.connections``/``core.project_bindings``
 derive ``project_id``, and ``meta.pulls``/``meta.retention_log`` from the lake records (P1.15). It refuses
 while another process (the writer) holds the warehouse open (T-01). Given a catalog, it publishes
 ``meta.datasets`` and ``meta.columns`` after the models and fails (keeping the old file) on an undocumented
-table or column.
+table or column. After the models it creates the ``core_as_of.<table>(ts)`` table macros over the ``hist``
+versions (``mia.warehouse.asof``, P7.06), which every published generation copies.
 """
 
 import os
@@ -47,11 +48,14 @@ from mia.lake.replacement import data_pull_id, publishable
 from mia.lake.writer import LakeWriter
 from mia.state.generations import PUBLISHED_DIR
 from mia.state.projects import ProjectSnapshot
+from mia.warehouse.asof import publish_as_of_macros
 from mia.warehouse.builder import RunReport, WarehouseBuilder, quote_identifier
+from mia.warehouse.capabilities import publish_capabilities
 from mia.warehouse.catalog import Catalog, publish_catalog
 from mia.warehouse.graph import ModelGraph
 from mia.warehouse.lakemeta import publish_lake_meta
 from mia.warehouse.projects import publish_projects
+from mia.warehouse.reportdefs import publish_report_defs
 
 _PARQUET_LITERAL: Final = re.compile(r"'((?:[^']|'')*\.parquet)'")
 
@@ -77,7 +81,8 @@ def declared_raw_schemas() -> dict[str, pa.Schema]:
     The demo's synthetic RevenueCat lifecycle feed (``revenuecat__events``), store install day files
     (``<store>__installs_daily``) and ad network streams (``<network>__campaigns``,
     ``__campaign_country_daily``, ``__conversions_daily``; a connector's own declaration wins) are declared
-    too, so the revenue, store and ad models build without them.
+    too, so the revenue, store and ad models build without them, and so are the configuration snapshot
+    streams no connector pulls yet (``mia.warehouse.config_streams``, P7.05).
     """
     from mia.connectors.registry import raw_schemas  # connectors and the demo load lazily
     from mia.demo.generator import (
@@ -90,8 +95,12 @@ def declared_raw_schemas() -> dict[str, pa.Schema]:
         REVENUE_SOURCE,
     )
     from mia.demo.identity import AD_NETWORKS
+    from mia.warehouse.config_streams import PENDING_RAW_SCHEMAS
 
     return {
+        # configuration snapshot streams no connector pulls yet (P7.05): the hist.* configuration models
+        # build empty until a connector declares the stream itself (its declaration wins)
+        **PENDING_RAW_SCHEMAS,
         # the demo's ad network streams, so the ad models build from the networks a user has connected
         **{f"{n}__campaigns": CAMPAIGNS_SCHEMA for n in AD_NETWORKS},
         **{f"{n}__campaign_country_daily": PERF_SCHEMA for n in AD_NETWORKS},
@@ -118,6 +127,12 @@ def _duckdb_type(kind: pa.DataType) -> str:
         return "BIGINT"
     if pa.types.is_floating(kind):
         return "DOUBLE"
+    # nested columns (the GA4 BigQuery export, P5.03): repeated fields and records
+    if pa.types.is_list(kind) or pa.types.is_large_list(kind):
+        return f"{_duckdb_type(kind.value_type)}[]"
+    if pa.types.is_struct(kind):
+        fields = ", ".join(f"{quote_identifier(f.name)} {_duckdb_type(f.type)}" for f in kind)
+        return f"STRUCT({fields})"
     raise ValueError(f"no stand-in column type for {kind}")
 
 
@@ -238,7 +253,8 @@ def rebuild_warehouse(
     """Build ``target`` from the lake from scratch; the old file is replaced only on success.
 
     ``projects`` (the project model of ``state.sqlite``) is published before the models run, so every
-    ``project_id`` is derived from the current bindings (U-09). ``declared`` streams without a pull get
+    ``project_id`` is derived from the current bindings (U-09); ``meta.capabilities`` is written from it
+    (an empty table without projects). ``declared`` streams without a pull get
     empty stand-in views (default: ``declared_raw_schemas()``).
     """
     if target.exists():
@@ -257,9 +273,12 @@ def rebuild_warehouse(
         with duckdb.connect(str(tmp)) as conn:
             views = attach_lake(conn, lake, declared)
             publish_lake_meta(conn, lake)
+            publish_report_defs(conn)
             if projects is not None:
                 publish_projects(conn, projects)
+            publish_capabilities(conn, projects)
             report = WarehouseBuilder(graph).build(conn)
+            publish_as_of_macros(conn)  # P7.06: core_as_of.<table>(ts) over the hist versions
             if catalog is not None:
                 publish_catalog(conn, catalog)
             conn.execute("CHECKPOINT")

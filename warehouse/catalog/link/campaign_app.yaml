@@ -1,19 +1,39 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 table: link.campaign_app
 description: >-
-  Campaign to project link built from campaign bindings. Fact tables join it on platform and campaign_id
-  to get project_id, so re-binding a campaign moves its whole history to the new project.
-grain: one row per ad platform campaign with a campaign binding
+  Campaign to app to project link. Every campaign an ad network reported is assigned automatically through
+  the key the network itself reports for the promoted app (Google Ads app_id, Meta store URL, Apple Ads
+  promotedObjectId of an APPSTORE_APP campaign, TikTok app_id through the advertiser's app list), compared
+  by exact equality with the store keys of the app registry; a manual binding in the panel overrides it.
+  Fact tables join it on platform and campaign_id to get project_id, so re-assigning a campaign moves its
+  whole history to the new project.
+grain: one row per ad platform campaign that a network reported or a campaign binding names
 keys: [platform, campaign_id]
-sources: [core.project_bindings]
-join_recipes: ["<ad fact>.platform = link.campaign_app.platform AND <ad fact>.campaign_id = link.campaign_app.campaign_id"]
+sources:
+  - core.project_bindings
+  - core.apps
+  - apple_ads/campaigns
+  - google_ads/campaigns
+  - meta_ads/campaigns
+  - meta_ads/adsets
+  - tiktok_ads/campaigns
+  - tiktok_ads/apps
+join_recipes:
+  - "<ad fact>.platform = link.campaign_app.platform AND <ad fact>.campaign_id = link.campaign_app.campaign_id"
+  - "link.campaign_app.app_id = core.apps.app_id"
 pitfalls:
-  - A campaign without a row here is unassigned and belongs to no project.
-  - A manual binding overrides automatic ones; a campaign still bound to two projects has status conflict and no project.
+  - A campaign with project_id NULL belongs to no project; status says why (no_app, unmatched, unsupported or conflict).
+  - A manual binding overrides the automatic assignment; a campaign still bound to two projects has status conflict and no project.
+  - The match is exact on the store key the network reports; an app missing from the registry (or registered without its App Store ID) leaves its campaigns unmatched, never matched by name.
+  - A Meta campaign without its own promoted_object takes the store URL of its ad sets only when they all report the same one.
 columns:
   - {name: platform, type: VARCHAR, description: "Connector id of the ad platform, e.g. meta_ads."}
   - {name: campaign_id, type: VARCHAR, description: Campaign id as the platform reports it.}
-  - {name: app_id, type: VARCHAR, description: "MIA's app id of the promoted app; NULL until the app registry links campaigns to apps."}
-  - {name: project_id, type: VARCHAR, description: "The campaign's project; NULL when the bindings conflict."}
-  - {name: method, type: VARCHAR, description: "auto or manual: how the winning binding was made."}
-  - {name: status, type: VARCHAR, description: "assigned (one project) or conflict (bound to several projects)."}
+  - {name: account_id, type: VARCHAR, description: "Ad account id of the campaign's newest snapshot; NULL for a campaign only a binding names."}
+  - {name: promoted_app_ref, type: VARCHAR, description: "The network's own key for the promoted app as reported: Google Ads app_id, Meta store URL, Apple Ads promotedObjectId (Adam ID), TikTok app_id; NULL when the campaign reports none."}
+  - {name: store_key_type, type: VARCHAR, description: "What store_key is: adam_id (App Store ID), package_name (Google Play), bundle_id (iOS bundle ID) or any (Google Ads without app_store: an App Store ID or a package name)."}
+  - {name: store_key, type: VARCHAR, description: "The store key the reported app key stands for, compared by exact equality with core.apps; NULL when there is none."}
+  - {name: app_id, type: VARCHAR, description: "MIA's app id of the promoted app (core.apps) when it belongs to the campaign's project; NULL otherwise."}
+  - {name: project_id, type: VARCHAR, description: "The campaign's project; NULL when it has none (see status)."}
+  - {name: method, type: VARCHAR, description: "auto (automatic match or an automatic binding) or manual (assigned in the panel); NULL without a project candidate."}
+  - {name: status, type: VARCHAR, description: "assigned (one project), conflict (bound to several projects), unmatched (the store key belongs to no registered app), no_app (the campaign reports no app, e.g. web traffic) or unsupported (a promotion type MIA cannot map, e.g. an Apple Maps brand or another store's URL)."}

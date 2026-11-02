@@ -9,6 +9,8 @@ keys: [platform, campaign_id, source_date, country]
 sources: [apple_ads/campaign_country_daily, google_ads/campaign_country_daily, meta_ads/campaign_country_daily, tiktok_ads/campaign_country_daily]
 join_recipes:
   - "core.ad_perf_campaign_country_daily.platform = core.ad_campaigns.platform AND core.ad_perf_campaign_country_daily.campaign_id = core.ad_campaigns.campaign_id"
+  - "core.ad_perf_campaign_country_daily.platform = link.campaign_app.platform AND core.ad_perf_campaign_country_daily.campaign_id = link.campaign_app.campaign_id"
+  - "core.ad_perf_campaign_country_daily.source_date = core.fx_rates.source_date AND core.ad_perf_campaign_country_daily.currency = core.fx_rates.quote"
 pitfalls:
   - source_date is the day in the ad account's time zone (source_tz), which differs between accounts and from store days.
   - Spend is in the account currency; accounts use different currencies and MIA converts nothing.

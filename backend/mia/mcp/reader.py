@@ -40,11 +40,12 @@ from sqlalchemy import Engine, select
 from sqlglot import exp
 
 from mia import __version__
+from mia.actions.store import pending_counts
 from mia.mcp.budget import Binding, Page, QueryIdDenied, QueryResult, ResultCache, binding_for
 from mia.mcp.provenance import Caveat, Freshness, build_provenance
-from mia.mcp.sandbox.compiler import Relations, Scope, compile_query, resolve_scope
+from mia.mcp.sandbox.compiler import Relations, Scope, compile_query, parse_as_of, resolve_scope
 from mia.mcp.sandbox.exposure import HIDE, Exposure, Policy
-from mia.mcp.sandbox.precheck import DIALECT, SCHEMAS, SandboxRejected, precheck
+from mia.mcp.sandbox.precheck import AS_OF_SCHEMA, DIALECT, SCHEMAS, SandboxRejected, precheck
 from mia.mcp.sandbox.runner import QuerySandbox, Worker
 from mia.mcp.tokens import MiaAccessToken
 from mia.mcp.untrusted import escape, field_mark
@@ -68,6 +69,9 @@ RESOLVE_MARGIN: Final = 0.15
 """How far the best match must lead the next project to be resolved; closer matches are ambiguous."""
 CANDIDATE_AT: Final = 0.3
 APP_SELECTORS: Final = ("store_app", "mmp_app")
+PUBLIC_SOURCES: Final = frozenset({"ecb_fx"})
+"""Public reference sources (the ECB rates of ``core.fx_rates``, a ``GLOBAL_RELATIONS`` table): no account
+and no project data, so every scope sees their freshness (U-03; found by ``eval_agent_pack``, P11.02)."""
 STATE_SOURCES: Final = ("state/", "lake/", "warehouse/", "core.", "link.", "meta.", "hist.")
 """``sources`` entries that name MIA's own inputs rather than a pulled ``<source>/<stream>``."""
 ENTITY_HISTORY: Final = "hist.ad_entity_changes"
@@ -78,6 +82,11 @@ _COLUMNS_SQL: Final = (
     "WHERE database_name = current_database() AND schema_name IN ({schemas}) "
     "ORDER BY schema_name, table_name, column_index"
 )
+_AS_OF_MACROS_SQL: Final = (
+    "SELECT DISTINCT function_name FROM duckdb_functions() WHERE database_name = current_database() "  # noqa: S608 - a fixed schema name
+    f"AND schema_name = '{AS_OF_SCHEMA}' AND function_type = 'table_macro' ORDER BY function_name"
+)
+"""The ``core`` tables the generation has a ``core_as_of`` macro for (``mia.warehouse.asof``, P7.06)."""
 _DATASETS_SQL: Final = (
     "SELECT dataset, layer, description, grain, keys, sources, join_recipes, pitfalls, restatement_window "
     "FROM meta.datasets ORDER BY dataset"
@@ -121,7 +130,9 @@ class Caller:
             projects = None if token.projects is None else tuple(token.projects)
             tables = None if token.tables is None else tuple(token.tables)
             return cls(token.token_id, tuple(token.scopes), projects, tables, token.user_level_tables)
-        return cls(token.client_id or "", tuple(token.scopes), None)
+        # Any other token type (a custom ``token_verifier`` returning a plain SDK token) carries no
+        # restriction we can trust: fail closed with no project, no portfolio and no table (U-09).
+        return cls(token.client_id or "", tuple(token.scopes), (), (), False)
 
     def require_read(self) -> None:
         if READ_SCOPE not in self.scopes:
@@ -232,7 +243,8 @@ class FreshnessLookup:
         self._meta = meta
         self._last: dict[tuple[str, str], datetime] = {}
         for p in meta.pulls:
-            if p.last_complete is not None and (sources is None or p.source in sources):
+            visible = sources is None or p.source in sources or p.source in PUBLIC_SOURCES
+            if p.last_complete is not None and visible:
                 self._last[(p.source, p.stream)] = p.last_complete
 
     def _dataset(self, table: str) -> Dataset | None:
@@ -380,7 +392,11 @@ class ReadService:
             for dataset, entries in catalog_columns.items()
             for c in entries
         )
-        relations = Relations.from_columns({k: [c for c, _ in v] for k, v in columns.items()}, exposure)
+        as_of = [str(r[0]) for r in self._run(_AS_OF_MACROS_SQL, max_rows=MAX_ROWS)[1]]
+        as_of = [t for t in as_of if f"core.{t.lower()}" in columns]
+        relations = Relations.from_columns(
+            {k: [c for c, _ in v] for k, v in columns.items()}, exposure, as_of
+        )
         pulls: list[StreamPulls] = []
         if "meta.pulls" in columns:
             for r in self._run(_PULLS_SQL, max_rows=MAX_ROWS)[1]:
@@ -487,7 +503,9 @@ class ReadService:
             "warnings": warnings,
             "failed_jobs": state["failed"],
             "open_gaps": state["open_gaps"],
-            "pending_proposals": 0,
+            "pending_proposals": sum(
+                pending_counts(self._engine(), None if caller.projects is None else ids, now).values()
+            ),
             "generation": None
             if generation is None
             else {"n": generation.n, "published_at": _iso(generation.published_at)},
@@ -600,7 +618,7 @@ class ReadService:
             "connections": connections,
             "campaigns": _count(b.source for b in bindings if b.selector_type == "campaign"),
             "repos": [b.selector_value for b in bindings if b.selector_type == "repo"],
-            "pending_proposals": 0,
+            "pending_proposals": pending_counts(self._engine(), [pid], now).get(pid, 0),
             "warnings": self._warnings(connections, state),
         }
 
@@ -730,15 +748,17 @@ class ReadService:
 
     def _query(
         self, scope: Scope, sql: str, meta: GenerationMeta, snapshot: ProjectSnapshot, caller: Caller,
-        *, max_rows: int = DEFAULT_MAX_ROWS, timeout: float | None = None,
+        *, max_rows: int = DEFAULT_MAX_ROWS, timeout: float | None = None, as_of: datetime | None = None,
     ) -> QueryResult:  # fmt: skip
         worker = self._worker()
         if worker is None:
             raise ReadError("no warehouse generation has been published yet")
         policy = self._policy(caller)
         try:
-            compiled = compile_query(sql, scope, meta.relations, policy)
-            ran = QuerySandbox(worker).run(compiled.sql, timeout=timeout, max_rows=max_rows)
+            compiled = compile_query(sql, scope, meta.relations, policy, as_of)
+            ran = QuerySandbox(worker).run(
+                compiled.sql, timeout=timeout, max_rows=max_rows, as_of=compiled.as_of is not None
+            )
         except SandboxRejected as exc:
             raise ReadError(policy.redact(f"query rejected: {exc}")) from exc
         except QueryError as exc:
@@ -746,7 +766,7 @@ class ReadService:
         except ValueError as exc:
             raise ReadError(policy.redact(str(exc))) from exc
         lookup = FreshnessLookup(meta, self._scope_sources(caller, snapshot, scope))
-        provenance = build_provenance(compiled.relations, lookup)
+        provenance = build_provenance(compiled.relations, lookup, compiled.as_of)
         return QueryResult.of(ran.columns, ran.rows, provenance, source_truncated=ran.truncated)
 
     def _binding(self, caller: Caller, scope: Scope) -> Binding:
@@ -755,6 +775,13 @@ class ReadService:
         meta = self.generation_meta()
         exposure = "" if meta is None else meta.relations.exposure.digest()
         return binding_for(caller.access_token(), scope, self._policy(caller).digest(), exposure)
+
+    def access_digest(self, caller: Caller) -> str:
+        """The caller's table access and the generation's exposure policy as one digest: a snapshot read
+        under one digest (a saved evidence result) is shown only to a caller with the same digest (S-10)."""
+        meta = self.generation_meta()
+        exposure = "" if meta is None else meta.relations.exposure.digest()
+        return f"{self._policy(caller).digest()}:{exposure}"
 
     def sql_query(
         self,
@@ -770,14 +797,67 @@ class ReadService:
     ) -> Page:
         snapshot = self._snapshot()
         scope = self._scope(caller, project, snapshot)
-        if as_of is not None:
-            raise ReadError("as_of is not supported by this version yet; query hist tables directly")
+        try:
+            instant = None if as_of is None else parse_as_of(as_of)
+        except SandboxRejected as exc:
+            raise ReadError(f"query rejected: {exc}") from exc
         rows = DEFAULT_MAX_ROWS if max_rows is None else max_rows
         if isinstance(rows, bool) or not isinstance(rows, int) or not 1 <= rows <= MAX_ROWS:
             raise ReadError(f"max_rows must be between 1 and {MAX_ROWS}")
         text = bind_params(sql, params)
         meta = self._require_meta()
-        result = self._query(scope, text, meta, snapshot, caller, max_rows=rows, timeout=timeout)
+        result = self._query(
+            scope, text, meta, snapshot, caller, max_rows=rows, timeout=timeout, as_of=instant
+        )
+        try:
+            return self._cache.first_page(self._binding(caller, scope), result, budget)
+        except ValueError as exc:
+            raise ReadError(str(exc)) from exc
+
+    def campaign_assignment(self, platform: str, campaign_id: str) -> str | None:
+        """The project the published ``link.campaign_app`` assigns a campaign to (status ``assigned``);
+        ``None`` when it assigns none or no generation has the link yet. MIA's own lookup, not agent SQL
+        (the write proposals' binding check, U-09)."""
+        sql = (
+            "SELECT project_id FROM link.campaign_app WHERE platform = "  # noqa: S608 - parser-built literals
+            f"{_quote(platform)} AND campaign_id = {_quote(campaign_id)} "
+            "AND status = 'assigned' AND project_id IS NOT NULL"
+        )
+        try:
+            _, rows = self._run(sql, max_rows=2)
+        except ReadError:
+            return None
+        projects = {str(r[0]) for r in rows}
+        return projects.pop() if len(projects) == 1 else None
+
+    def project_scope(self, caller: Caller, project: str) -> str:
+        """The one project a tool that reaches a source API runs for; ``portfolio`` is refused (U-09)."""
+        if project == PORTFOLIO:
+            caller.require_read()
+            raise ReadError("this tool runs for one project: give a project ID, not 'portfolio'")
+        scope = self._scope(caller, project)
+        if scope.project is None:  # pragma: no cover - _scope gives a project for a project ID
+            raise ReadError("unknown project; use project_resolve or projects_list")
+        return str(scope.project)
+
+    def rows_page(
+        self,
+        caller: Caller,
+        project: str,
+        relation: str,
+        columns: Sequence[str],
+        rows: Sequence[Sequence[object]],
+        budget: int | None = None,
+    ) -> Page:
+        """A page of rows MIA built itself (not agent SQL), with the provenance of ``relation`` in the
+        project's scope, paged by ``query_id`` like ``sql_query`` (U-03)."""
+        snapshot = self._snapshot()
+        scope = self._scope(caller, project, snapshot)
+        meta = self._require_meta()
+        lookup = FreshnessLookup(meta, self._scope_sources(caller, snapshot, scope))
+        result = QueryResult.of(
+            tuple(columns), [tuple(r) for r in rows], build_provenance([relation], lookup)
+        )
         try:
             return self._cache.first_page(self._binding(caller, scope), result, budget)
         except ValueError as exc:
@@ -929,25 +1009,28 @@ class ReadService:
                 (sid, stream), {"next_due": None, "jobs": {}, "last_error": None, "gaps": {}}
             )
 
-        failed = 0
         open_gaps = 0
-        failing: set[tuple[str, str]] = set()  # streams whose most recent finished job failed
+        # streams whose most recent finished job failed, with their failed jobs since the last done job:
+        # a later successful job clears the stream's failure state and last_error (J-09). "Later" is
+        # completion order (finished_at, then job_id), not enqueue order: the scheduler runs by priority
+        failing: dict[tuple[str, str], int] = {}
         with self._engine().connect() as conn:
             for r in conn.execute(select(stream_schedule)).all():
                 if visible(r.source_id):
                     entry(r.source_id, r.stream)["next_due"] = r.next_due
-            for r in conn.execute(select(jobs).order_by(jobs.c.job_id)).all():
+            completion = select(jobs).order_by(jobs.c.finished_at.nulls_first(), jobs.c.job_id)
+            for r in conn.execute(completion).all():
                 if not visible(r.source_id):
                     continue
                 e = entry(r.source_id, r.stream)
                 key = f"{r.kind}_{r.status}"
                 e["jobs"][key] = e["jobs"].get(key, 0) + 1
                 if r.status == "failed":
-                    failed += 1
                     e["last_error"] = None if r.error is None else escape(str(r.error))
-                    failing.add((r.source_id, r.stream))
+                    failing[(r.source_id, r.stream)] = failing.get((r.source_id, r.stream), 0) + 1
                 elif r.status == "done":
-                    failing.discard((r.source_id, r.stream))
+                    e["last_error"] = None
+                    failing.pop((r.source_id, r.stream), None)
             for r in conn.execute(select(gaps).order_by(gaps.c.source_date)).all():
                 if not visible(r.source_id):
                     continue
@@ -957,10 +1040,10 @@ class ReadService:
                     open_gaps += 1
         return {
             "streams": streams if detail else {},
-            "failed": failed,
+            "failed": sum(failing.values()),
             "open_gaps": open_gaps,
             "all": streams,
-            "failing": failing,
+            "failing": set(failing),
         }
 
     @staticmethod
@@ -1067,13 +1150,17 @@ def _query_error(exc: QueryError) -> str:
 
 
 def bind_params(sql: str, params: Sequence[object] | Mapping[str, object] | None) -> str:
-    """Replace ``$1``/``$name`` placeholders with literals built by the parser (never string formatting)."""
+    """Replace ``$1``/``$name`` placeholders with literals built by the parser (never string formatting).
+
+    The statement keyword (``EXPLAIN [ANALYZE]``, ``DESCRIBE``, ``SUMMARIZE``) is kept in front of the
+    re-rendered query, so a bound statement returns the same kind of result as an unbound one."""
     if not isinstance(sql, str) or not sql.strip():
         raise ReadError("sql is required")
     try:
-        tree = precheck(sql).tree.copy()
+        checked = precheck(sql)
     except SandboxRejected as exc:
         raise ReadError(f"query rejected: {exc}") from exc
+    tree = checked.tree.copy()
     holders = list(tree.find_all(exp.Placeholder))
     if not holders:
         if params:
@@ -1094,7 +1181,8 @@ def bind_params(sql: str, params: Sequence[object] | Mapping[str, object] | None
                 raise ReadError(f"no value for ${key}")
             value = params[int(str(key)) - 1]
         holder.replace(_literal(value))
-    return tree.sql(dialect=DIALECT)
+    body = tree.sql(dialect=DIALECT)
+    return f"{checked.head} {body}" if checked.head else body
 
 
 def dumps(data: Mapping[str, Any]) -> str:

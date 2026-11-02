@@ -9,7 +9,8 @@ rebuild from the lake yields the same rows (U-04, T-04):
   (no file; ``content_hash`` equals that of ``same_as``), and truncated pulls (``complete = false``, never
   published). Duration, errors and warnings arrive with the connector runs.
 - ``meta.retention_log``: one row per retention deletion (the V-01 exception): setting, months, counts;
-  never the deleted content. Erasure entries (P7.09) join the same table.
+  never the deleted content. A personal data erasure (P7.09, ``mia purge``) is one row too, reason
+  ``erasure``: no months kept, source, stream or account (it spans every source), and never the erased ids.
 """
 
 from pathlib import Path
@@ -32,8 +33,8 @@ _DDL: Final = {
     status VARCHAR NOT NULL, same_as VARCHAR, file_count INTEGER NOT NULL)""",
     RETENTION_LOG: """CREATE OR REPLACE TABLE meta.retention_log (
     retention_id VARCHAR NOT NULL, deleted_at TIMESTAMPTZ NOT NULL, reason VARCHAR NOT NULL,
-    setting VARCHAR NOT NULL, months_kept INTEGER NOT NULL, source VARCHAR NOT NULL, stream VARCHAR NOT NULL,
-    account_id VARCHAR NOT NULL, months VARCHAR[] NOT NULL, file_count INTEGER NOT NULL,
+    setting VARCHAR NOT NULL, months_kept INTEGER, source VARCHAR, stream VARCHAR,
+    account_id VARCHAR, months VARCHAR[] NOT NULL, file_count INTEGER NOT NULL,
     row_count BIGINT NOT NULL, byte_count BIGINT NOT NULL)""",
 }
 
@@ -76,6 +77,23 @@ def _rows(index: LakeIndex) -> dict[str, list[tuple[object, ...]]]:
                 e.bytes,
             )
             for e in index.retentions
+        ]
+        + [
+            (
+                e.erasure_id,
+                e.at,
+                "erasure",
+                e.setting,
+                None,
+                None,
+                None,
+                None,
+                list(e.months),
+                len(e.rewrites) + len(e.deleted),
+                e.rows,
+                e.bytes,
+            )
+            for e in index.erasures
         ],
     }
 

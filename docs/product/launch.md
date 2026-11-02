@@ -1,6 +1,6 @@
 # getmia.dev and launch
 
-> Last updated: 2026-10-30 — P0.01 · Source: blueprint §21.1, §21.2 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-11-02 — P12.06 · Source: blueprint §21.1, §21.2 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Site
 
@@ -25,7 +25,13 @@
   - Backup and upgrade
   - Connector development
   - FAQ: "Why doesn't it compute metrics?"
+- **As built (P12.05):** `site/` is Astro 7 + Starlight (exact pins, pnpm via `packageManager`, `pnpm-lock.yaml` committed; `pnpm build` runs with Astro's own build telemetry off). The landing is `site/src/content/docs/index.mdx` (splash template) with the eight blocks above in order; block 4 is a text transcript of a demo-data session until a real recording replaces it (P12.13) and block 5 lists source names as text until the logo guidelines are approved (M-08, P12.08); the star button is a plain link (no third-party widget). Hand-written pages: install (Docker, VPS, macOS, Windows), remote access, write actions and guardrails, backup and upgrade, connector development, FAQ. **Generated pages** come from `mia dev site-reference` (`backend/mia/sitegen.py`): the data dictionary per layer from `warehouse/catalog`, the MCP tool reference from the `tools/list` schemas (plus prompts and resources), a credential guide per shipped source from its `connector.yaml` (fields, console steps, official guides, streams, egress hosts) and the client snippets the panel prints (`client_snippets`, placeholder token); each page says it is generated, and `--check` fails on drift or a stale page. The build copies `deploy/install.sh` to `/install.sh` and validates every internal link and anchor (`starlight-links-validator`). Gate: `site:check` ([commands](../development/commands.md)); tests `infra/scripts/test_site.py`, `backend/tests/unit/test_sitegen.py`. Hosting and the deploy are P12.08 (M-02).
 - **Analytics:** The site may use a cookieless, privacy-friendly counter (e.g. Plausible or Cloudflare Web Analytics). This decision is made in M-02. **It is not product telemetry** (U-05).
+
+## Brand
+
+- **As built (P12.06):** one set of brand assets in [`docs/assets/brand/`](../assets/brand/), shared by `site/` and the README. **Logo:** `mia-mark.svg` (an "M" stroke on a violet rounded square; the favicon), `mia-logo.svg` (mark + wordmark for light backgrounds) and `mia-logo-dark.svg` (wordmark in paper for dark backgrounds). The wordmark is drawn as strokes, not `<text>`, so it renders the same without any font; the SVGs load nothing. **Color and typography:** `brand.css` holds the tokens: neutrals `--mia-ink`/`--mia-paper` (plus muted and raised shades), the violet accent scale `--mia-accent-100…950` (500 fills the mark, 600 is text on light, 300 is text on dark), signal red/amber/green for state only, and the system font stacks `--mia-font-sans`/`--mia-font-mono` (no web font is downloaded, so the site loads nothing from another host, U-05). Text color pairs meet WCAG AA (4.5:1).
+- **Where they are used:** the README shows `mia-logo.svg` / `mia-logo-dark.svg` through `<picture>` by color scheme, and its install animation (`docs/assets/readme-install.svg`) uses only palette colors and the token monospace stack. The site uses byte-identical copies (`site/src/assets/mia-logo*.svg` as the Starlight logo, `site/public/favicon.svg` = the mark, `site/src/styles/brand.css` loaded before `custom.css`); `custom.css` maps Starlight's accent and font variables to the tokens and has no raw color. To change the brand, edit `docs/assets/brand/` and copy the files over; `site:check` fails on a differing copy (`BRAND_COPIES` in `infra/scripts/site_check.py`). Test: `infra/scripts/test_brand.py`. A trademark search for the name and logo is M-09; source logos on the landing wait for M-08.
 
 ## Launch sequence (undated)
 

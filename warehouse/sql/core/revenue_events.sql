@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
 -- grain: one row per revenue provider event
 -- keys: provider, account_id, event_id
--- Immutable subscription lifecycle events, from three RevenueCat feeds (C-01):
+-- Immutable subscription lifecycle events, from three RevenueCat feeds (C-01) and the Adapty export (C-02):
 -- - lifecycle: the demo's synthetic event feed, every event of every complete pull once; a refund is a
 --   negative price (amount_semantics signed_price);
 -- - export: each newest Scheduled Data Exports transaction is a purchase event at purchased_at
@@ -10,7 +10,11 @@
 --   reported (amount_semantics refunded_purchase_price, a positive amount);
 -- - webhook: RevenueCat's own events, one row per event id (deliveries are at least once); a purchase or
 --   refund event of a transaction the export reports is dropped, so the two feeds never double count.
--- Amounts are as reported (V-04, U-01); project_id comes from the rc_project binding (U-09).
+-- - adapty: the events of the Adapty cloud export (daily files and manual range exports overlap), one row
+--   per event_key (profile_event_id, else a hash of profile, type, time and transaction), the first copy
+--   pulled; Adapty's event type is mapped to the common enum and kept in raw_event_type; the amount is
+--   revenue_local with its sign as exported (amount_semantics as_reported), revenue_usd is Adapty's own.
+-- Amounts are as reported (V-04, U-01); project_id comes from the rc_project or adapty_app binding (U-09).
 WITH lifecycle AS (
     SELECT
         source AS provider, account_id, event_id, event_type, event_type AS raw_event_type, occurred_at,
@@ -110,20 +114,57 @@ webhook_events AS (
             )
     )
 ),
+adapty AS (
+    SELECT *
+    FROM raw.adapty__events
+    QUALIFY row_number() OVER (PARTITION BY account_id, event_key ORDER BY pulled_at, pull_id) = 1
+),
+adapty_events AS (
+    SELECT
+        'adapty' AS provider, account_id, event_key AS event_id,
+        CASE event_type
+            WHEN 'trial_started' THEN 'trial_start'
+            WHEN 'trial_converted' THEN 'trial_convert'
+            WHEN 'subscription_started' THEN 'initial_purchase'
+            WHEN 'subscription_renewed' THEN 'renewal'
+            WHEN 'subscription_renewal_cancelled' THEN 'cancellation'
+            WHEN 'trial_renewal_cancelled' THEN 'cancellation'
+            WHEN 'subscription_renewal_reactivated' THEN 'uncancellation'
+            WHEN 'trial_renewal_reactivated' THEN 'uncancellation'
+            WHEN 'subscription_expired' THEN 'expiration'
+            WHEN 'trial_expired' THEN 'expiration'
+            WHEN 'billing_issue_detected' THEN 'billing_issue'
+            WHEN 'entered_grace_period' THEN 'billing_issue'
+            WHEN 'subscription_refunded' THEN 'refund'
+            WHEN 'non_subscription_purchase_refunded' THEN 'refund'
+            WHEN 'non_subscription_purchase' THEN 'non_renewing_purchase'
+            ELSE 'other'
+        END AS event_type,
+        event_type AS raw_event_type, event_datetime AS occurred_at, source_date, profile_id AS user_key,
+        CAST(NULL AS VARCHAR) AS store_app_ref, store, product_id, lower(environment) AS environment,
+        revenue_local AS price, currency, revenue_usd AS price_usd, store_country AS country,
+        CAST(NULL AS BIGINT) AS renewal_number, CAST(NULL AS VARCHAR) AS period_type, transaction_id,
+        original_transaction_id, 'as_reported' AS amount_semantics, 'export' AS observation_source,
+        CAST(NULL AS TIMESTAMPTZ) AS first_seen_at, pulled_at, pull_id
+    FROM adapty
+),
 events AS (
     SELECT * FROM lifecycle
     UNION ALL BY NAME
     SELECT * FROM export_events
     UNION ALL BY NAME
     SELECT * FROM webhook_events
+    UNION ALL BY NAME
+    SELECT * FROM adapty_events
 ),
-rc_projects AS (
+bound AS (
     SELECT
         source,
         selector_value AS account_id,
         CASE WHEN min(project_id) = max(project_id) THEN min(project_id) END AS project_id
     FROM core.project_bindings
-    WHERE selector_type = 'rc_project'
+    WHERE (source = 'revenuecat' AND selector_type = 'rc_project')
+        OR (source = 'adapty' AND selector_type = 'adapty_app')
     GROUP BY source, selector_value
 )
 SELECT
@@ -154,4 +195,4 @@ SELECT
     e.pulled_at AS pulled_at,
     e.pull_id AS pull_id
 FROM events AS e
-LEFT JOIN rc_projects AS p ON p.source = e.provider AND p.account_id = e.account_id
+LEFT JOIN bound AS p ON p.source = e.provider AND p.account_id = e.account_id

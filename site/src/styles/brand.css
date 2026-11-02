@@ -1,0 +1,30 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+/* MIA brand tokens (P12.06, docs/product/launch.md#brand). The one source for color and typography: the site
+   loads a byte-identical copy (site/src/styles/brand.css, checked by site:check) and the README SVGs use these
+   hex values. Fonts are system stacks: nothing is downloaded (no third-party font, U-05). */
+:root {
+  /* Neutrals: ink is the dark ground and light-ground text, paper the light ground and dark-ground text. */
+  --mia-ink: #0f172a;
+  --mia-ink-raised: #1e293b;
+  --mia-muted: #64748b;
+  --mia-muted-light: #94a3b8;
+  --mia-mist: #e2e8f0;
+  --mia-paper: #f8fafc;
+
+  /* Accent (violet): 500 fills the mark, 600 is text/links on light, 300 is text/links on dark. */
+  --mia-accent-100: #e6e3ff;
+  --mia-accent-300: #b4abff;
+  --mia-accent-500: #6d5efc;
+  --mia-accent-600: #4c3fe0;
+  --mia-accent-900: #241a7a;
+  --mia-accent-950: #1c1650;
+
+  /* Signals: state only (terminal dots, ok/failed), never decoration. */
+  --mia-signal-red: #ef4444;
+  --mia-signal-amber: #f59e0b;
+  --mia-signal-green: #22c55e;
+
+  /* Typography. */
+  --mia-font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --mia-font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+}

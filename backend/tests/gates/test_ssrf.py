@@ -5,14 +5,26 @@
 An attack corpus (private, loopback, link-local and metadata addresses, numeric host tricks, IPv6
 embeddings, DNS answers that mix in a private address, redirects into the private network) runs against
 ``mia.net.ssrf``; every entry must be rejected and a set of public URLs must still pass. The same corpus is
-proven to catch a naive prefix-based checker. P10.02 runs this corpus against the CIMD fetcher and signed
-report download URLs as well.
+proven to catch a naive prefix-based checker.
+
+P10.02 runs the same corpus end to end through the two network paths that take an outside URL, over the real
+``HttpxTransport`` with a recording fake network under it (nothing hostile may reach it):
+
+- the restricted CIMD fetcher (``mia.connectors.base.fetch``): every hostile URL is refused, a redirect is
+  never followed (hostile or not), only ``Accept`` is sent, the connection goes to the checked address;
+- signed report download URLs (the connector client, e.g. App Store Connect report segments): every hostile
+  URL and every hostile redirect hop is refused, and a credential is dropped when a redirect leaves the host.
 """
 
 from collections.abc import Callable, Sequence
 
+import anyio
+import httpx
 import pytest
 
+from mia.connectors.base.errors import EgressRefused
+from mia.connectors.base.fetch import FetchRefused, RestrictedFetcher
+from mia.connectors.base.http import HttpClient, HttpxTransport
 from mia.net.ssrf import CheckedUrl, SsrfRejectedError, check_redirect, check_url
 
 PUBLIC = "93.184.215.14"
@@ -166,3 +178,117 @@ def naive_checker(url: str, resolve: Callable[[str], Sequence[str]]) -> CheckedU
 def test_corpus_fails_on_a_naive_checker() -> None:
     missed = escapes(naive_checker, HOSTILE_URLS)
     assert {"metadata_ip", "decimal_host", "v6_mapped", "dns_rebinding_mixed", "http_scheme"} <= set(missed)
+
+
+# --- P10.02: the corpus through the CIMD fetcher and download URLs ------------------------------------------
+
+DOCUMENT = b'{"client_id": "https://api.example.com/client.json", "redirect_uris": []}'
+
+
+class Network:
+    """The fake network under the real transport: records every request that would have left the host."""
+
+    def __init__(self, answer: Callable[[httpx.Request], httpx.Response] | None = None) -> None:
+        self.seen: list[httpx.Request] = []
+        self._answer = answer or (
+            lambda _r: httpx.Response(200, content=DOCUMENT, headers={"Content-Type": "application/json"})
+        )
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        self.seen.append(request)
+        return self._answer(request)
+
+    def transport(self, **kwargs: int) -> HttpxTransport:
+        client = httpx.AsyncClient(
+            transport=httpx.MockTransport(self), follow_redirects=False, trust_env=False
+        )
+        return HttpxTransport(fake_resolve, client=client, **kwargs)
+
+
+def fetch(fetcher: RestrictedFetcher, url: str) -> dict[str, object]:
+    async def run() -> dict[str, object]:
+        return await fetcher.get_json(url)
+
+    return anyio.run(run)
+
+
+@pytest.mark.parametrize("name", sorted(HOSTILE_URLS))
+def test_cimd_fetcher_refuses_every_hostile_url(name: str) -> None:
+    network = Network()
+    with pytest.raises(FetchRefused):
+        fetch(RestrictedFetcher(network.transport(max_body=5120)), HOSTILE_URLS[name])
+    assert network.seen == []
+
+
+def test_cimd_fetcher_connects_only_to_the_checked_address() -> None:
+    network = Network()
+    assert fetch(RestrictedFetcher(network.transport(max_body=5120)), "https://api.example.com/client.json")
+    (request,) = network.seen
+    assert request.url.host == PUBLIC  # pinned to the address that was checked (no second lookup)
+    assert request.headers["host"] == "api.example.com"
+    assert request.method == "GET"
+    sent = {k.lower() for k in request.headers} - {"host", "accept-encoding", "connection", "user-agent"}
+    assert sent == {"accept"}  # no credential, cookie or other header
+
+
+@pytest.mark.parametrize("location", sorted({*HOSTILE_REDIRECTS.values(), "https://api.example.com/next"}))
+def test_cimd_fetcher_never_follows_a_redirect(location: str) -> None:
+    network = Network(lambda _r: httpx.Response(302, headers={"Location": location}))
+    with pytest.raises(FetchRefused, match="redirect"):
+        fetch(RestrictedFetcher(network.transport(max_body=5120)), "https://api.example.com/client.json")
+    assert len(network.seen) == 1
+
+
+def test_cimd_fetcher_rejects_other_ports_and_oversized_documents() -> None:
+    network = Network(lambda _r: httpx.Response(200, content=b"{" + b" " * 6000 + b"}"))
+    fetcher = RestrictedFetcher(network.transport(max_body=5120))
+    with pytest.raises(FetchRefused, match="port"):
+        fetch(fetcher, "https://cdn.example.net:8443/client.json")
+    with pytest.raises(FetchRefused, match="longer than"):
+        fetch(fetcher, "https://api.example.com/client.json")
+
+
+DOWNLOAD_DOMAINS = frozenset({"*.example.com", "*.example.net", "api.example.com"})
+
+
+def download(client: HttpClient, url: str, **headers: str) -> object:
+    async def run() -> object:
+        return await client.request("GET", url, headers=headers)
+
+    return anyio.run(run)
+
+
+@pytest.mark.parametrize("name", sorted(HOSTILE_URLS))
+def test_download_urls_refuse_every_hostile_url(name: str) -> None:
+    network = Network()
+    client = HttpClient(DOWNLOAD_DOMAINS, network.transport())
+    with pytest.raises(EgressRefused):
+        download(client, HOSTILE_URLS[name])
+    assert network.seen == []
+
+
+@pytest.mark.parametrize("name", sorted(HOSTILE_REDIRECTS))
+def test_download_redirects_into_hostile_targets_are_refused(name: str) -> None:
+    def answer(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(302, headers={"Location": HOSTILE_REDIRECTS[name]})
+
+    network = Network(answer)
+    client = HttpClient(DOWNLOAD_DOMAINS, network.transport())
+    with pytest.raises(EgressRefused):
+        download(client, "https://api.example.com/report.csv.gz", Authorization="Bearer t")
+    assert len(network.seen) == 1  # the hostile hop was never requested
+
+
+def test_download_redirect_to_another_host_drops_the_credential() -> None:
+    def answer(request: httpx.Request) -> httpx.Response:
+        if request.headers["host"] == "api.example.com":
+            return httpx.Response(302, headers={"Location": "https://cdn.example.net/segment.gz"})
+        return httpx.Response(200, content=b"data")
+
+    network = Network(answer)
+    client = HttpClient(DOWNLOAD_DOMAINS, network.transport())
+    download(client, "https://api.example.com/report", Authorization="Bearer secret-token")
+    first, second = network.seen
+    assert first.headers["authorization"] == "Bearer secret-token"
+    assert second.headers["host"] == "cdn.example.net"
+    assert "authorization" not in second.headers

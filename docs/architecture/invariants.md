@@ -1,6 +1,6 @@
 # Invariants
 
-> Last updated: 2026-10-30 — P0.05 · Source: blueprint §22, §6.3, §7.7, §8.3, §15.2 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P10.04 · Source: blueprint §22, §6.3, §7.7, §8.3, §15.2 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Invariants index
 
@@ -29,7 +29,7 @@
 | U-02 | Nothing is written to any ad account without a human approval that is recorded in the panel and given per action. MCP has no approval tool. | `writes:guard` (the executor can only be called from the approval service; static import check) + scenario test |
 | U-03 | Every result given to the agent carries provenance: tables used, last pull time, restatement window, source caveats. | `mcp:conformance` (output schema) |
 | U-04 | Raw data is never modified or deleted (except under the retention policy). The normalized layer can always be rebuilt from raw. | `warehouse:rebuild` test |
-| U-05 | There is no telemetry and no "phone home". Every outbound HTTP request passes through the domain allowlist that the connector declares. Update checks are off by default and opt-in. | `egress:test` |
+| U-05 | There is no telemetry and no "phone home". Every outbound HTTP request passes through the domain allowlist that the connector declares. Update checks are off by default and opt-in. OAuth Client ID Metadata Documents are the one fetch outside a connector allowlist, through the restricted fetcher ([ADR-0031](adr/0031-cimd-restricted-fetcher-outside-the-connector-allowlist.md)). | `egress:test` |
 | U-06 | The installation runs with a single container and a single data folder. No additional service (database server, queue) is required. | `verify:smoke` (in a clean environment) |
 | U-07 | The panel and MCP language is English; all text in the repo is English. | `lang:check` (scan for Turkish characters in docs and UI strings) |
 | U-08 | Once the user's credentials are saved, they are never shown in plain text again, neither in the panel nor in MCP. | Scenario test + S-01 |
@@ -58,7 +58,7 @@
 | V-04 | Money: amounts are stored as `DECIMAL(38,9)` + `currency` (ISO 4217), in the currency the source provides. If the source also provides the USD equivalent, it is kept in a separate column (`*_usd`) and marked `vendor_reported`. MIA does not convert currencies; it provides `core.fx_rates`. | `metrics:guard` + schema test |
 | V-05 | The source's privacy and thresholding warnings (GA4 `subjectToThresholding`/`samplingMetadatas`, Apple's <5 user threshold, AppsFlyer row limit warning) are stored at the row or pull level and are visible in the catalog. | `connector:contract` |
 | V-06 | Sources with short retention (MAX 45 days, AppsFlyer raw 31-60 days, ASC Analytics ~35 days, BigQuery sandbox 60 days, Google Ads `change_event` 30 days, Apple Ads change history 6 months, Meta `activities`) are pulled at least daily. A missed day is retried automatically before the window closes; if the window closes, the day is written to `meta.gaps` as a permanent gap. | Scheduler test + `meta.gaps` |
-| V-07 | Identity matching (link) is done only from keys that the sources report themselves. No probabilistic (fingerprint) matching is done. | Review + test |
+| V-07 | Identity matching (link) is done only from keys that the sources report themselves. No probabilistic (fingerprint) matching is done. | Review + test (`backend/tests/unit/test_identity_links.py`, P7.03) |
 | V-08 | The number of lake files is bounded: one file per pull, month partitions, compaction on by default, no file for an unchanged pull. | `perf:bench` (file count and open time) |
 
 ## Security invariants
@@ -75,4 +75,4 @@
 | S-08 | Free text from source data (reviews, campaign names, event parameters) **and repo content** (code comments, README, file contents) is marked as "untrusted data" in tool output. The instructions warn the agent not to follow commands in these texts. In the panel, the proposal rationale appears as plain text, below the before/after diff read from the platform, and separately from it. | `mcp:conformance` (including the injection set with repo content) |
 | S-10 | Personal and restricted data: each column has a `pii_class` and an `mcp_exposure` (`show` / consistent `hash` / `hide`) value. Defaults: advertising IDs (IDFA/GAID) and direct identifiers are `hash`; fields whose contract restricts onward sharing (e.g. Meta AMM row-level data) are `hide` until M-12 is resolved. There is a per-token table allowlist and a "turn off user-level tables" switch. The hash is consistent; the agent can do joins. | `isolation:test` + `secrets:test` extension |
 | S-11 | All network paths are inventoried: connector HTTP, gRPC (BigQuery Storage), git subprocesses, OAuth/CIMD metadata fetches, signed report download URLs. Every redirect and every resolved address is validated; private and link-local addresses are blocked; credentials are not forwarded on a redirect to a different host. A separate, restricted fetcher is used for CIMD (SSRF). | `egress:test` + `ssrf:test` |
-| S-09 | HTTPS is mandatory for remote access. The panel does not accept a public URL over HTTP. | Configuration validation |
+| S-09 | HTTPS is mandatory for remote access. The panel does not accept a public URL over HTTP. | Configuration validation (`test_settings_api.py`); `container:check` keeps the `public` profile's Caddy HTTPS-only ([remote access](../operations/remote-access.md)) |

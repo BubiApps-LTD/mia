@@ -7,6 +7,7 @@ is ``HttpOnly``, ``SameSite=Strict`` and ``Secure`` on HTTPS; optional TOTP. Run
 import base64
 import sqlite3
 from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -16,6 +17,7 @@ from fastapi.testclient import TestClient
 
 from mia.app import create_app
 from mia.panel_api.auth import PUBLIC_ROUTES
+from mia.panel_api.proxy import TRUSTED_PROXIES_ENV, trusted_proxies
 from mia.panel_api.security import (
     CLIENT_FAILURES,
     CSRF_HEADER,
@@ -300,6 +302,83 @@ def test_rate_limiter_is_per_client_with_a_global_cap() -> None:
     ticks[0] = 61
     assert limiter.retry_after("a") == 0
     assert limiter.retry_after("d") == 0
+
+
+# --- rate limit behind the TLS reverse proxy (P2.15, S-09) ------------------------------------------------
+
+PROXY = "10.0.0.1"  # the reverse proxy (or the Docker gateway in front of it) as MIA sees it
+
+
+@contextmanager
+def _behind_proxy(clock: Clock, trusted: str | None, peer: str = PROXY) -> Iterator[TestClient]:
+    with TestClient(create_app(trusted_proxies=trusted), client=(peer, 50000)) as client:
+        _attach(client, clock)
+        assert client.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        client.cookies.clear()
+        yield client
+
+
+def _login_from(client: TestClient, visitor: str, password: str) -> int:
+    response = client.post(
+        "/api/auth/login", json={"password": password}, headers={"X-Forwarded-For": visitor}
+    )
+    client.cookies.clear()
+    return response.status_code
+
+
+def test_trusted_proxy_gives_each_visitor_its_own_bucket(clock: Clock) -> None:
+    with _behind_proxy(clock, PROXY) as client:
+        for _ in range(CLIENT_FAILURES):
+            assert _login_from(client, "203.0.113.5", "wrong password!!") == 401
+        assert _login_from(client, "203.0.113.5", PASSWORD) == 429
+        # Another visitor behind the same proxy is not locked out by the first one's failures.
+        assert _login_from(client, "203.0.113.6", PASSWORD) == 200
+
+
+def test_trusted_proxy_scheme_marks_the_cookie_secure(clock: Clock) -> None:
+    with _behind_proxy(clock, "10.0.0.0/8") as client:
+        response = client.post(
+            "/api/auth/login",
+            json={"password": PASSWORD},
+            headers={"X-Forwarded-For": "203.0.113.5", "X-Forwarded-Proto": "https"},
+        )
+        assert response.status_code == 200
+        assert "secure" in response.headers["set-cookie"].lower()
+
+
+@pytest.mark.parametrize(
+    ("trusted", "peer"),
+    [(None, PROXY), ("10.0.0.1", "10.0.0.9")],
+    ids=["no-trusted-proxy", "peer-not-trusted"],
+)
+def test_untrusted_forwarded_for_is_ignored(
+    clock: Clock, monkeypatch: pytest.MonkeyPatch, trusted: str | None, peer: str
+) -> None:
+    monkeypatch.delenv(TRUSTED_PROXIES_ENV, raising=False)
+    with _behind_proxy(clock, trusted, peer) as client:
+        for n in range(CLIENT_FAILURES):
+            assert _login_from(client, f"203.0.113.{n}", "wrong password!!") == 401
+        # A forged X-Forwarded-For does not buy a fresh bucket: the peer address is the key.
+        assert _login_from(client, "198.51.100.7", PASSWORD) == 429
+
+
+def test_trusted_proxies_come_from_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(TRUSTED_PROXIES_ENV, " 172.17.0.1, fd00::/8 ,")
+    assert trusted_proxies() == ["172.17.0.1", "fd00::/8"]
+    monkeypatch.setenv(TRUSTED_PROXIES_ENV, "")
+    assert trusted_proxies() == []
+
+
+@pytest.mark.parametrize("value", ["*", "proxy.local", "10.0.0.1/40"])
+def test_malformed_trusted_proxy_stops_startup(value: str) -> None:
+    with pytest.raises(ValueError, match=TRUSTED_PROXIES_ENV):
+        create_app(trusted_proxies=value)
+
+
+def test_image_leaves_forwarded_headers_to_the_setting() -> None:
+    dockerfile = (Path(__file__).resolve().parents[3] / "Dockerfile").read_text(encoding="utf-8")
+    cmd = next(line for line in dockerfile.splitlines() if line.startswith("CMD"))
+    assert "--no-proxy-headers" in cmd  # uvicorn's own default would trust 127.0.0.1
 
 
 # --- CSRF ------------------------------------------------------------------------------------------------

@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+table: core.project_repos
+description: >-
+  The GitHub repositories of each project (its app, its backend, a shared package), as the user bound them
+  in the panel, with the monorepo subpaths that belong to the project. Copied from the panel on every
+  warehouse run. The repository content is read with the repo tools, never from this table.
+grain: one row per project and repository
+keys: [project_id, repo]
+sources: [state/project_repos]
+join_recipes:
+  - "core.project_repos.project_id = core.projects.project_id"
+  - "core.project_repos.connection_id = core.connections.connection_id"
+pitfalls:
+  - The same repository may be bound to several projects (a shared package); each project has its own row.
+  - An empty paths list means the whole repository belongs to the project.
+columns:
+  - {name: project_id, type: VARCHAR, description: The project the repository belongs to.}
+  - {name: repo, type: VARCHAR, description: "The repository as owner/name, as GitHub reports it."}
+  - {name: default_branch, type: VARCHAR, description: The repository's default branch as GitHub reported it when it was bound.}
+  - name: paths
+    type: VARCHAR[]
+    description: "Monorepo subpaths of the project, relative to the repository root (e.g. apps/ios); empty for the whole repository."
+  - {name: role, type: VARCHAR, description: "What the repository is for the project: app, backend or shared."}
+  - {name: connection_id, type: VARCHAR, description: The GitHub connection (a fine-grained access token) the repository is read through.}
+  - {name: created_at, type: TIMESTAMP WITH TIME ZONE, description: When the repository was bound (UTC).}

@@ -1,0 +1,104 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# C-12 AdMob (docs/connectors/admob.md): the network and mediation reports of one AdMob publisher account
+# with the user's own OAuth client (loopback/PKCE sign-in, refresh token; no service account, SP-13).
+id: admob
+display_name: AdMob
+category: ad_revenue
+connection_level: account
+api_version: v1
+auth:
+  type: oauth2_user
+  credential_schema:
+    type: object
+    required: [client_id, client_secret]
+    properties:
+      client_id:
+        type: string
+        title: OAuth client ID
+        description: >-
+          The client ID of the OAuth client you created in your own Google Cloud project (type Desktop app
+          for a local MIA, Web application with the redirect URI <public URL>/oauth/callback for a remote one).
+        pattern: "^[0-9A-Za-z._-]+\\.apps\\.googleusercontent\\.com$"
+      client_secret:
+        type: string
+        title: OAuth client secret
+        description: The client secret of the same OAuth client.
+        writeOnly: true
+      publisher_id:
+        type: string
+        title: AdMob publisher ID (optional)
+        description: >-
+          Only when the signed-in Google user reaches several AdMob accounts: the one to read, e.g.
+          pub-1234567890123456 (AdMob → Settings → Account information).
+        pattern: "^pub-[0-9]{1,20}$"
+      refresh_token:
+        type: string
+        title: Refresh token (optional)
+        description: >-
+          Filled by "Sign in with Google" after you save the connection. Paste one only when the browser
+          cannot reach MIA's address.
+        writeOnly: true
+  guides:
+    - https://developers.google.com/admob/api/v1/getting-started
+    - https://developers.google.com/admob/api/v1/how-tos/authorizing
+  notice: >-
+    AdMob accepts only a signed-in Google user (no service account). Set the OAuth consent screen of your
+    Google Cloud project to "In production" (the unverified-app warning is expected for your own app); in
+    "Testing" status Google expires the refresh token after 7 days. AdMob reports have no campaign or
+    install cohort dimension, so ad revenue by campaign does not come from this source.
+  steps:
+    - text: In your Google Cloud project enable the AdMob API.
+      url: https://console.cloud.google.com/apis/library/admob.googleapis.com
+    - text: Configure the OAuth consent screen (External, your own e-mail as a user) and set its publishing status to "In production".
+      url: https://console.cloud.google.com/auth/audience
+    - text: Create an OAuth client ID (Desktop app for a local MIA; Web application with <public URL>/oauth/callback as redirect URI for a remote one).
+      url: https://console.cloud.google.com/auth/clients
+    - text: Enter the client ID and the client secret here and save, then use "Sign in with Google" with a Google user that can see the AdMob account's reports.
+egress_domains:
+  - admob.googleapis.com
+  - oauth2.googleapis.com
+rate_limit:
+  requests_per_second: 1
+  requests_per_hour: 300
+  retry_after_headers: [Retry-After]
+  max_inline_wait_seconds: 60
+streams:
+  - name: network_daily
+    cursor: date_window
+    max_window_days: 31
+    backfill_depth_days: 1095
+    restatement_days: 30
+    replacement:
+      mode: replace_scope
+      scope: [account, source_date]
+    schedule:
+      every: 6h
+      publication_lag_days: 0
+    retention_window_days: null
+    caveats: >-
+      AdMob Network results (networkReport) per day, app, ad unit, country, format and platform: estimated
+      earnings (micros / 10^6, in the account's reporting currency), impressions, clicks, ad requests and
+      matched requests. Days are the AdMob account's reporting time zone days (source_tz, usually
+      America/Los_Angeles). Estimated earnings are finalized later: the last 30 days are read again on
+      every pull and the newest pull of an account day replaces it in full. No user, campaign or install
+      cohort dimension: ad revenue by campaign does not come from this source. AdMob's report warnings
+      (e.g. DATA_DELAYED) are kept on every row.
+  - name: mediation_daily
+    cursor: date_window
+    max_window_days: 31
+    backfill_depth_days: 1095
+    restatement_days: 30
+    replacement:
+      mode: replace_scope
+      scope: [account, source_date]
+    schedule:
+      every: 6h
+      publication_lag_days: 0
+    retention_window_days: null
+    caveats: >-
+      Mediation results (mediationReport) per day, app, ad unit, ad source, country, format and platform:
+      estimated earnings (micros / 10^6, in the account's reporting currency; third-party ad sources report
+      AdMob's estimate), impressions, clicks, ad requests and matched requests. The AdMob Network appears
+      here as one ad source too, so network_daily and mediation_daily overlap and are never added. Days
+      are the account's reporting time zone days (source_tz); the last 30 days are read again on every pull
+      and the newest pull of an account day replaces it in full. No campaign or install cohort dimension.

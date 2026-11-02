@@ -91,6 +91,8 @@ CHARTS_STREAM: Final = "charts"
 PERMISSION_EXPORT: Final = "export bucket: list and read objects"
 PAGE_LIMIT: Final = 100
 """Items asked per list page."""
+PROBE_LIMIT: Final = 20
+"""Items the live check (``live_probe``) asks per list: one page, never followed."""
 SECRET_KEY_ENV: Final = "MIA_REVENUECAT_SECRET_KEY"  # noqa: S105 - a variable name, not a secret
 """Where ``mia dev record revenuecat`` (no connection) reads the key; pass it with ``--secret-env`` too."""
 _NO_KEY: Final = "no-key-configured"
@@ -581,6 +583,51 @@ class RevenueCatConnector:
                     rows.append(("", f"{stream}:{project_id}:{ident}"))
         return rows
 
+    async def live_probe(self, client: HttpClient, start: date, end: date) -> list[tuple[str, str]]:
+        """A bounded read of every stream for ``mia dev live-check`` (R-01): never the full customer scan.
+
+        Per project: the first page of customers, apps and products (``PROBE_LIMIT`` items each) and the
+        first page of the first customer's subscriptions, purchases and attributes. Every item is parsed, so
+        a changed answer shape fails here as it would fail the scan. ``start``/``end`` are ignored.
+        """
+        key = self._key()
+        rows: list[tuple[str, str]] = []
+        for project_id, _name in await self.projects(client, key):
+            p = f"/projects/{quote(project_id, safe='')}"
+            customers = [
+                parse_customer(item)
+                for item in await self._first_page(
+                    client, key, f"{p}/customers", PERMISSION_CUSTOMERS, limit=PROBE_LIMIT
+                )
+            ]
+            found: Snapshot = {stream: [] for stream in STREAMS}
+            found["customers"] = customers
+            if customers:
+                cid = str(customers[0]["customer_id"])
+                c = f"{p}/customers/{quote(cid, safe='')}"
+                for stream, path, permission, parse in (
+                    ("subscriptions", "/subscriptions", PERMISSION_SUBSCRIPTIONS, parse_subscription),
+                    ("purchases", "/purchases", PERMISSION_PURCHASES, parse_purchase),
+                    ("customer_attributes", "/attributes", PERMISSION_CUSTOMERS, parse_attribute),
+                ):
+                    page = await self._first_page(client, key, f"{c}{path}", permission, limit=PROBE_LIMIT)
+                    found[stream] = [parse(item, cid) for item in page]
+            app_types: dict[str, str] = {}
+            for item in await self._first_page(client, key, f"{p}/apps", PERMISSION_APPS, limit=PROBE_LIMIT):
+                app = _object(item, "app", "app")
+                app_id, app_type = _text(app, "id", "app", required=True), _text(app, "type", "app")
+                if app_id is not None and app_type is not None:
+                    app_types[app_id] = app_type
+            products = await self._first_page(
+                client, key, f"{p}/products", PERMISSION_PRODUCTS, limit=PROBE_LIMIT
+            )
+            found["products"] = [parse_product(item, app_types) for item in products]
+            for stream in STREAMS:
+                for row in found[stream]:
+                    ident = "/".join(str(row[k]) for k in _KEYS[stream])
+                    rows.append(("", f"{stream}:{project_id}:{ident}"))
+        return rows
+
     async def pull_to_lake(self, client: HttpClient, writer: LakeWriter, project_id: str) -> list[PullRecord]:
         """Scan ``project_id`` and write one full-snapshot pull per stream (V-02, V-08).
 
@@ -750,8 +797,10 @@ class RevenueCatConnector:
             notes += " Charts are readable."
         return notes
 
-    async def _first_page(self, client: HttpClient, key: str, path: str, permission: str) -> list[object]:
-        pages = self._pages(client, key, path, permission, limit=1)
+    async def _first_page(
+        self, client: HttpClient, key: str, path: str, permission: str, *, limit: int = 1
+    ) -> list[object]:
+        pages = self._pages(client, key, path, permission, limit=limit)
         try:
             return await anext(pages, [])
         finally:

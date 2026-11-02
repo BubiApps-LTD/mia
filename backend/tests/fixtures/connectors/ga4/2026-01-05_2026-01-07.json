@@ -1,0 +1,265 @@
+{
+ "connector": "ga4",
+ "exchanges": [
+  {
+   "request": {
+    "body": {
+     "json": {
+      "dateRanges": [
+       {
+        "endDate": "2026-01-07",
+        "startDate": "2026-01-05"
+       }
+      ],
+      "dimensions": [
+       {
+        "name": "date"
+       },
+       {
+        "name": "eventName"
+       },
+       {
+        "name": "platform"
+       },
+       {
+        "name": "appVersion"
+       }
+      ],
+      "keepEmptyRows": false,
+      "limit": "250000",
+      "metrics": [
+       {
+        "name": "eventCount"
+       },
+       {
+        "name": "activeUsers"
+       }
+      ],
+      "offset": "0",
+      "orderBys": [
+       {
+        "dimension": {
+         "dimensionName": "date"
+        }
+       },
+       {
+        "dimension": {
+         "dimensionName": "eventName"
+        }
+       },
+       {
+        "dimension": {
+         "dimensionName": "platform"
+        }
+       },
+       {
+        "dimension": {
+         "dimensionName": "appVersion"
+        }
+       }
+      ],
+      "returnPropertyQuota": true
+     }
+    },
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "[REDACTED]",
+     "Content-Type": "application/json"
+    },
+    "method": "POST",
+    "url": "https://analyticsdata.googleapis.com/v1beta/properties/312345678:runReport"
+   },
+   "response": {
+    "headers": {
+     "Content-Type": "application/json; charset=UTF-8"
+    },
+    "json": {
+     "dimensionHeaders": [
+      {
+       "name": "date"
+      },
+      {
+       "name": "eventName"
+      },
+      {
+       "name": "platform"
+      },
+      {
+       "name": "appVersion"
+      }
+     ],
+     "kind": "analyticsData#runReport",
+     "metadata": {
+      "currencyCode": "TRY",
+      "dataLossFromOtherRow": true,
+      "timeZone": "Europe/Istanbul"
+     },
+     "metricHeaders": [
+      {
+       "name": "eventCount",
+       "type": "TYPE_INTEGER"
+      },
+      {
+       "name": "activeUsers",
+       "type": "TYPE_INTEGER"
+      }
+     ],
+     "propertyQuota": {
+      "concurrentRequests": {
+       "consumed": 0,
+       "remaining": 10
+      },
+      "potentiallyThresholdedRequestsPerHour": {
+       "consumed": 0,
+       "remaining": 120
+      },
+      "serverErrorsPerProjectPerHour": {
+       "consumed": 0,
+       "remaining": 10
+      },
+      "tokensPerDay": {
+       "consumed": 10,
+       "remaining": 199990
+      },
+      "tokensPerHour": {
+       "consumed": 10,
+       "remaining": 39990
+      },
+      "tokensPerProjectPerHour": {
+       "consumed": 10,
+       "remaining": 13990
+      }
+     },
+     "rowCount": 5,
+     "rows": [
+      {
+       "dimensionValues": [
+        {
+         "value": "20260105"
+        },
+        {
+         "value": "first_open"
+        },
+        {
+         "value": "Android"
+        },
+        {
+         "value": "3.2.1"
+        }
+       ],
+       "metricValues": [
+        {
+         "value": "14"
+        },
+        {
+         "value": "14"
+        }
+       ]
+      },
+      {
+       "dimensionValues": [
+        {
+         "value": "20260105"
+        },
+        {
+         "value": "session_start"
+        },
+        {
+         "value": "Android"
+        },
+        {
+         "value": "3.2.1"
+        }
+       ],
+       "metricValues": [
+        {
+         "value": "120"
+        },
+        {
+         "value": "61"
+        }
+       ]
+      },
+      {
+       "dimensionValues": [
+        {
+         "value": "20260105"
+        },
+        {
+         "value": "session_start"
+        },
+        {
+         "value": "iOS"
+        },
+        {
+         "value": "3.2.0"
+        }
+       ],
+       "metricValues": [
+        {
+         "value": "88"
+        },
+        {
+         "value": "40"
+        }
+       ]
+      },
+      {
+       "dimensionValues": [
+        {
+         "value": "20260106"
+        },
+        {
+         "value": "session_start"
+        },
+        {
+         "value": "Android"
+        },
+        {
+         "value": "3.2.1"
+        }
+       ],
+       "metricValues": [
+        {
+         "value": "131"
+        },
+        {
+         "value": "66"
+        }
+       ]
+      },
+      {
+       "dimensionValues": [
+        {
+         "value": "20260107"
+        },
+        {
+         "value": "(other)"
+        },
+        {
+         "value": "Android"
+        },
+        {
+         "value": "3.2.1"
+        }
+       ],
+       "metricValues": [
+        {
+         "value": "9"
+        },
+        {
+         "value": "4"
+        }
+       ]
+      }
+     ]
+    },
+    "status": 200
+   }
+  }
+ ],
+ "fixture_origin": "docs",
+ "format": "mia-connector-fixture",
+ "redacted": true,
+ "version": 1
+}

@@ -1,0 +1,134 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Acceptance test for P12.03: deploy/install.sh, the one-command installer of docs/operations/deployment.md.
+
+It runs the real script under POSIX `sh` (it is piped from curl) with a fake `docker` on PATH and the compose
+file fetched from this checkout over file://. Checks: it stops with a clear message without Docker, without a
+reachable daemon or without Compose v2; it creates the install folder, a 32-byte master key with mode 0400,
+the compose file and Caddyfile identical to deploy/; it pulls the image, hands the key to uid 10001, starts
+the stack with --wait and prints the panel URL; a second run keeps the existing key; it stays short and
+shellcheck-clean; the README and the deployment doc point at it. Run: python3 this file"""
+import os
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.abspath(os.path.join(HERE, '../..'))
+SCRIPT = os.path.join(REPO, 'deploy', 'install.sh')
+
+FAKE_DOCKER = r'''#!/bin/sh
+echo "$*" >> "$FAKE_DOCKER_LOG"
+case "$1" in
+  info) [ "${FAKE_NO_DAEMON:-}" = 1 ] && exit 1; exit 0 ;;
+  compose)
+    if [ "$2" = version ]; then [ "${FAKE_NO_COMPOSE:-}" = 1 ] && exit 1; echo "Docker Compose version v2.40.0"; fi
+    exit 0 ;;
+esac
+exit 0
+'''
+
+
+def run(home, *, docker=True, env_extra=None):
+    bindir = os.path.join(home, 'bin')
+    os.makedirs(bindir, exist_ok=True)
+    for tool in ('curl', 'head', 'chmod', 'mkdir', 'cat', 'mv', 'rm', 'dirname', 'wc', 'tr', 'id', 'cmp'):
+        path = shutil.which(tool)
+        if path and not os.path.exists(os.path.join(bindir, tool)):
+            os.symlink(path, os.path.join(bindir, tool))
+    fake = os.path.join(bindir, 'docker')
+    if docker:
+        with open(fake, 'w') as f:
+            f.write(FAKE_DOCKER)
+        os.chmod(fake, 0o755)
+    elif os.path.exists(fake):
+        os.remove(fake)
+    env = {'HOME': home, 'PATH': bindir, 'FAKE_DOCKER_LOG': os.path.join(home, 'docker.log'),
+           'MIA_BASE_URL': 'file://' + os.path.join(REPO, 'deploy')}
+    env.update(env_extra or {})
+    return subprocess.run(['/bin/sh', SCRIPT], env=env, capture_output=True, text=True, timeout=60)
+
+
+def docker_calls(home):
+    path = os.path.join(home, 'docker.log')
+    return open(path).read().splitlines() if os.path.exists(path) else []
+
+
+def test_refuses_without_docker_daemon_or_compose_v2():
+    with tempfile.TemporaryDirectory() as home:
+        r = run(home, docker=False)
+        assert r.returncode != 0 and 'Docker' in r.stderr, (r.returncode, r.stderr)
+        assert not os.path.exists(os.path.join(home, 'mia')), 'created the folder although Docker is missing'
+    with tempfile.TemporaryDirectory() as home:
+        r = run(home, env_extra={'FAKE_NO_DAEMON': '1'})
+        assert r.returncode != 0 and 'daemon' in r.stderr, (r.returncode, r.stderr)
+    with tempfile.TemporaryDirectory() as home:
+        r = run(home, env_extra={'FAKE_NO_COMPOSE': '1'})
+        assert r.returncode != 0 and 'Compose v2' in r.stderr, (r.returncode, r.stderr)
+        assert not any(c.startswith('compose up') for c in docker_calls(home))
+
+
+def test_installs_key_compose_and_starts():
+    with tempfile.TemporaryDirectory() as home:
+        r = run(home)
+        assert r.returncode == 0, r.stdout + r.stderr
+        d = os.path.join(home, 'mia')
+        key = os.path.join(d, 'mia_master_key')
+        assert os.path.getsize(key) == 32, 'master key is not 32 bytes'
+        assert stat.S_IMODE(os.stat(key).st_mode) == 0o400, oct(os.stat(key).st_mode)
+        for name in ('compose.yaml', 'Caddyfile'):
+            want = open(os.path.join(REPO, 'deploy', name), 'rb').read()
+            assert open(os.path.join(d, name), 'rb').read() == want, f'{name} differs from deploy/{name}'
+        calls = docker_calls(home)
+        pull = next(i for i, c in enumerate(calls) if c.startswith('compose') and ' pull' in c)
+        chown = next(i for i, c in enumerate(calls) if c.startswith('run ') and '--entrypoint chown' in c
+                     and c.endswith('10001:10001 /install/mia_master_key'))
+        up = next(i for i, c in enumerate(calls) if c.startswith('compose') and ' up ' in c + ' ')
+        assert pull < chown < up, calls
+        assert '--wait' in calls[up] and '--no-build' in calls[up] and '-d' in calls[up].split(), calls[up]
+        assert f'--project-directory {d}' in calls[up], calls[up]
+        assert 'http://127.0.0.1:8790' in r.stdout, r.stdout
+        assert 'back up' in r.stdout.lower(), 'no backup warning for the master key'
+
+
+def test_rerun_keeps_the_existing_key_and_honours_mia_dir():
+    with tempfile.TemporaryDirectory() as home:
+        target = os.path.join(home, 'srv', 'mia')
+        assert run(home, env_extra={'MIA_DIR': target}).returncode == 0
+        key = os.path.join(target, 'mia_master_key')
+        first = open(key, 'rb').read()
+        r = run(home, env_extra={'MIA_DIR': target})
+        assert r.returncode == 0, r.stdout + r.stderr
+        assert open(key, 'rb').read() == first, 'a second run replaced the master key'
+        assert 'existing master key' in r.stdout.lower(), r.stdout
+        assert not os.path.exists(os.path.join(home, 'mia')), 'MIA_DIR was ignored'
+
+
+def test_short_readable_and_documented():
+    text = open(SCRIPT, encoding='utf-8').read()
+    assert text.startswith('#!/bin/sh\n'), 'install.sh must be POSIX sh (curl ... | sh)'
+    assert 'SPDX-License-Identifier: AGPL-3.0-only' in text
+    assert len(text.splitlines()) <= 120, 'install.sh is no longer short'
+    assert 'set -eu' in text
+    if shutil.which('shellcheck'):
+        r = subprocess.run(['shellcheck', '-s', 'sh', SCRIPT], capture_output=True, text=True)
+        assert r.returncode == 0, r.stdout
+    readme = open(os.path.join(REPO, 'README.md'), encoding='utf-8').read()
+    assert 'deploy/install.sh' in readme, 'README does not point at deploy/install.sh'
+    deploy = open(os.path.join(REPO, 'docs/operations/deployment.md'), encoding='utf-8').read()
+    assert 'deploy/install.sh' in deploy, 'deployment doc does not point at deploy/install.sh'
+
+
+if __name__ == '__main__':
+    tests = [v for k, v in sorted(globals().items()) if k.startswith('test_') and callable(v)]
+    failed = 0
+    for t in tests:
+        try:
+            t()
+            print(f'PASS {t.__name__}')
+        except (AssertionError, StopIteration, subprocess.CalledProcessError, OSError) as e:
+            failed += 1
+            print(f'FAIL {t.__name__}: {e!r}')
+    sys.exit(1 if failed else 0)

@@ -1,0 +1,132 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# C-16 Tenjin (docs/connectors/tenjin.md): the Reporting Metrics API (/v2/reports/spend and ad_revenue) of
+# the app ids the connection names, with an access token. Access is detected per app and stream with one
+# test call (plan_access, ADR-0030); a stream Tenjin refuses (403) is skipped, never failed. Cohort metrics
+# are Tenjin's own computation (vendor_computed). SKAN reports follow in P6.08; DataVault is deferred.
+id: tenjin
+display_name: Tenjin
+category: mmp
+connection_level: project
+api_version: v2
+auth:
+  type: api_key
+  credential_schema:
+    type: object
+    required: [api_token, app_ids]
+    properties:
+      api_token:
+        type: string
+        title: Access token
+        description: >-
+          A Tenjin access token with the "Reporting Metrics API" permission (Tenjin → Access Tokens). MIA only
+          reads reports with it.
+        pattern: "^[A-Za-z0-9._-]{16,4096}$"
+        format: password
+      app_ids:
+        type: string
+        title: App ids
+        description: >-
+          The Tenjin app ids of this project's apps, separated by commas (Tenjin → Apps, e.g.
+          5ca0d40e-a595-430d-bb99-e188ee10d291).
+        pattern: "^[0-9A-Fa-f-]{36}([ ,]+[0-9A-Fa-f-]{36})*$"
+  guides:
+    - https://api-docs.tenjin.com/reporting-metrics-api
+    - https://api-docs.tenjin.com/metric_definitions
+  notice: >-
+    MIA tests Reporting Metrics API access per app and report and reads only what your Tenjin plan allows;
+    the rest is listed as unavailable. Cohort values (retention, LTV, ROAS) are Tenjin's own computation.
+  steps:
+    - text: In Tenjin open Access Tokens and create a token with the "Reporting Metrics API" permission.
+      url: https://api-docs.tenjin.com/reporting-metrics-api
+    - text: Enter the token and the Tenjin app ids of this project's apps.
+egress_domains:
+  - api.tenjin.com
+rate_limit:
+  # Tenjin allows 100 report requests a minute per token (429 with X-Retry-After); MIA stays below it.
+  requests_per_second: 1
+  requests_per_hour: 5400
+  retry_after_headers: [X-Retry-After, Retry-After]
+  max_inline_wait_seconds: 60
+streams:
+  - name: spend_daily
+    cursor: date_window
+    max_window_days: 31
+    backfill_depth_days: 730
+    restatement_days: 7
+    replacement:
+      mode: replace_scope
+      scope: [account, source_date]
+    schedule:
+      every: 3h
+      publication_lag_days: 0
+    retention_window_days: null
+    caveats: >-
+      The spend report per UTC day, campaign and country (each campaign names its app and channel): spend in
+      USD, impressions, clicks and installs as the ad network reports them and tracked impressions, clicks
+      and installs as Tenjin attributes them, asked with cohort_strategy RELATIVE. Tenjin refreshes spend
+      every 2-3 hours; the last 7 days are read again on every pull. Tenjin publishes no history depth:
+      history_start records the earliest day with tracked installs and no older day is asked.
+  - name: ad_revenue_daily
+    cursor: date_window
+    max_window_days: 31
+    backfill_depth_days: 730
+    restatement_days: 7
+    replacement:
+      mode: replace_scope
+      scope: [account, source_date]
+    schedule:
+      every: 3h
+      publication_lag_days: 0
+    retention_window_days: null
+    caveats: >-
+      The ad revenue report per UTC day, channel and country: ad revenue in USD, impressions and clicks as
+      Tenjin received them from the ad networks. The last 7 days are read again on every pull.
+  - name: cohort_daily
+    cursor: date_window
+    max_window_days: 31
+    backfill_depth_days: 730
+    restatement_days: 37
+    replacement:
+      mode: replace_scope
+      scope: [account, source_date]
+    schedule:
+      every: 6h
+      publication_lag_days: 0
+    retention_window_days: null
+    caveats: >-
+      Tenjin's cohort metrics of the spend report per install day, campaign and country (users, sessions,
+      revenues, pubrev, total_rev, retention and roas after 0, 1, 3, 7, 14 and 30 days, cohort_strategy
+      RELATIVE): Tenjin's own computation, stored as reported (vendor_computed). A cohort keeps growing, so
+      the last 37 days are read again on every pull.
+  - name: plan_access
+    cursor: full_snapshot
+    max_window_days: 1
+    backfill_depth_days: 0
+    restatement_days: 0
+    replacement:
+      mode: append
+    schedule:
+      every: 1d
+      publication_lag_days: 0
+    retention_window_days: null
+    caveats: >-
+      The answers of one small test call per app and report stream (ADR-0030): available, or
+      plan_or_permission when Tenjin refused it with 403 (the plan has no Reporting Metrics API access, or
+      the token's role cannot read the app). A data pull refused with 403 adds a row too. The newest row of
+      an app and stream decides; apps are tested again every day, so an upgraded plan is picked up without a
+      new connection.
+  - name: history_start
+    cursor: full_snapshot
+    max_window_days: 1
+    backfill_depth_days: 0
+    restatement_days: 0
+    replacement:
+      mode: append
+    schedule:
+      every: 7d
+      publication_lag_days: 0
+    retention_window_days: null
+    caveats: >-
+      Tenjin publishes no history depth: per app, tracked installs per month since 2014-01-01 (blank months
+      left out), then per day of the earliest month, record the earliest day with data (NULL when none).
+      Backfill never asks before it.

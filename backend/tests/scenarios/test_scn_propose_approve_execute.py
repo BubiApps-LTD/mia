@@ -1,0 +1,596 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+
+"""scn_propose_approve_execute (J-05), per platform with its fake API: Google Ads (P9.06), Meta (P9.07),
+Apple Ads (P9.08), TikTok (P9.09).
+
+P9.11 completes the journey: every platform with write specs has one here (checked below), and for each,
+through the real proposal and approval services:
+
+- every (action type, entity kind) the catalog allows on the platform goes propose → approve → execute →
+  read-back ``applied``, and its inverse (undo, a new proposal) brings the live state back;
+- a change on the platform after the proposal is ``stale`` and nothing is sent;
+- a guardrail violation is refused at proposal time, and a guardrail tightened after the approval (master
+  switch off) refuses the execution with nothing sent;
+- partial success: a read-back where only some touched fields hold is ``partially_applied``, and a plan
+  whose second action the platform refuses ends with one action applied and one failed;
+- a lost response is ``unknown``, never sent again and settled by reconciliation.
+
+Meta adds its fixed platform rules: the fifth budget change of an ad set within an hour is refused, and a
+legacy Advantage+ campaign is ``manual_required`` with nothing sent, and once the user applied it in Ads
+Manager through the direct link the read-back verifies it as ``applied`` (P9.10). Apple Ads adds keywords: an
+added keyword or negative keyword is paused by its undo (the catalog has no keyword delete), and a bulk add
+Apple refuses in part is ``partially_applied``. TikTok adds its CBO rule (the budget on the campaign under
+CBO, else on the ad group; the other level is refused with nothing sent), every bid field and ``roas_bid``
+within 0.01-10.
+"""
+
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from mia.actions.catalog import ACTION_TYPES, entity_kinds
+from mia.actions.platforms import WRITE_SPECS
+from mia.actions.proposals import ActionInput, ProposalError
+from mia.actions.store import ProposalStore
+from mia.connectors.apple_ads.fake import ADGROUP_IOS, ADGROUP_SKY, KEYWORD_WEATHER
+from mia.connectors.apple_ads.fake import CAMPAIGN_IOS as APPLE_CAMPAIGN
+from mia.connectors.meta_ads.fake import ADSET_ANDROID, ADSET_SKY, CAMPAIGN_ANDROID, CAMPAIGN_IOS
+from mia.connectors.tiktok_ads.fake import AD_IOS as TIKTOK_AD
+from mia.connectors.tiktok_ads.fake import ADGROUP_ANDROID as TIKTOK_CBO_ADGROUP
+from mia.connectors.tiktok_ads.fake import ADGROUP_IOS as TIKTOK_ADGROUP
+from mia.connectors.tiktok_ads.fake import ADGROUP_WEB as TIKTOK_WEB_ADGROUP
+from mia.connectors.tiktok_ads.fake import CAMPAIGN_ANDROID as TIKTOK_ANDROID
+from mia.connectors.tiktok_ads.fake import CAMPAIGN_IOS as TIKTOK_IOS
+from tests.unit import test_apple_ads_writes as apple
+from tests.unit import test_meta_ads_writes as meta
+from tests.unit import test_tiktok_ads_writes as tiktok
+from tests.unit.test_google_ads_writes import PROJECT, PROPOSER, SOURCE, Site, campaign, google_ads_site
+
+EVERY_ACTION: list[ActionInput] = [
+    ActionInput(SOURCE, "campaign/111", "set_status", {"status": "paused"}),
+    ActionInput(SOURCE, "ad_group/5001", "set_status", {"status": "paused"}),
+    ActionInput(SOURCE, "ad/7001", "set_status", {"status": "paused"}),
+    ActionInput(SOURCE, "campaign/111", "set_daily_budget", {"amount": "60", "currency": "USD"}),
+    ActionInput(SOURCE, "campaign/111", "set_bid_target", {"field": "target_cpa", "value": "2.75"}),
+    ActionInput(SOURCE, "campaign/222", "set_bid_target", {"field": "target_roas", "value": "2.8"}),
+    ActionInput(SOURCE, "campaign/222", "targeting_countries", {"add": ["GB"], "remove": ["US"]}),
+]
+
+
+@pytest.fixture
+def site(tmp_path: Path) -> Iterator[Site]:
+    with google_ads_site(tmp_path) as built:
+        yield built
+
+
+def status(site: Site, action_id: str) -> str:
+    record = ProposalStore(site.engine).action(action_id)
+    assert record is not None
+    return record.status
+
+
+def test_the_journey_covers_every_action_type_the_platform_writes() -> None:
+    allowed = {(a, kind) for a in ACTION_TYPES for kind in entity_kinds(a, SOURCE)}
+    covered = {(a.action_type, a.entity.split("/")[0]) for a in EVERY_ACTION}
+    assert covered == allowed
+    assert {a for a, _ in allowed} == {a for s, a in WRITE_SPECS if s == SOURCE}
+
+
+@pytest.mark.parametrize("action", EVERY_ACTION, ids=lambda a: f"{a.action_type}-{a.entity}")
+async def test_each_action_is_applied_read_back_and_undone(site: Site, action: ActionInput) -> None:
+    before = (await site.connector().live_get(action.entity)).fields
+    planned, outcome, detail = await site.run(action)
+    assert outcome == "applied", detail
+    assert status(site, planned["action_id"]) == "applied"
+    assert len(site.api.mutations) == 1
+    changed = (await site.connector().live_get(action.entity)).fields
+    assert changed != before
+    undo, outcome, detail = await site.run(site.undo(planned))
+    assert outcome == "applied", detail
+    assert status(site, undo["action_id"]) == "applied"
+    after_undo = (await site.connector().live_get(action.entity)).fields
+    touched = {d["field"] for d in planned["diff"]}
+    assert {k: after_undo.get(k) for k in touched} == {k: before.get(k) for k in touched}
+
+
+async def test_a_platform_change_after_the_proposal_is_stale_and_nothing_is_sent(site: Site) -> None:
+    planned = await site.propose(EVERY_ACTION[0])
+    approval = site.approvals.approve(planned["action_id"], session_id="sess", reauthenticated=True)
+    campaign(site.api, "111")["campaign.status"] = "PAUSED"  # paused in the Google Ads UI meanwhile
+    outcome = await site.approvals.execute(approval)
+    assert outcome.status == "stale"
+    assert site.api.mutations == []
+
+
+async def test_guardrail_violations_send_nothing(site: Site) -> None:
+    over = ActionInput(SOURCE, "campaign/111", "set_daily_budget", {"amount": "70", "currency": "USD"})
+    with pytest.raises(ProposalError, match="30%"):
+        await site.propose(over)
+    planned = await site.propose(EVERY_ACTION[3])
+    approval = site.approvals.approve(planned["action_id"], session_id="sess", reauthenticated=True)
+    site.proposals.guardrails().set_master_switch(False, actor="test")  # switched off after the approval
+    outcome = await site.approvals.execute(approval)
+    assert outcome.status == "failed"
+    assert "master switch" in (outcome.detail or "")
+    assert site.api.mutations == []
+
+
+async def test_a_read_back_with_only_some_touched_fields_is_partially_applied(site: Site) -> None:
+    def strategy_changed_on_the_platform() -> None:
+        campaign(site.api, "111")["campaign.bidding_strategy_type"] = "TARGET_ROAS"
+
+    site.after_send.append(strategy_changed_on_the_platform)
+    planned, outcome, detail = await site.run(EVERY_ACTION[4])
+    assert outcome == "partially_applied", detail
+    assert "not applied bidding_strategy_type" in (detail or "")
+    assert status(site, planned["action_id"]) == "partially_applied"
+    assert len(site.api.mutations) == 1
+
+
+async def test_a_plan_with_a_refused_action_ends_partly_applied(site: Site) -> None:
+    proposal = await site.proposals.propose(
+        PROPOSER, PROJECT, [EVERY_ACTION[1], EVERY_ACTION[5]], "Pause the ad group and lift the tROAS."
+    )
+    first, second = (a["action_id"] for a in proposal["actions"])
+    results: dict[str, Any] = {}
+    for action_id in (first, second):
+        approval = site.approvals.approve(action_id, session_id="sess", reauthenticated=True)
+        if action_id == second:
+            site.api.mutate_failure = (400, "INVALID_FIELD_VALUE")
+        results[action_id] = (await site.approvals.execute(approval)).status
+    assert results == {first: "applied", second: "failed"}
+    assert (status(site, first), status(site, second)) == ("applied", "failed")
+    assert campaign(site.api, "222")["campaign.target_roas.target_roas"] == 2.5
+
+
+async def test_a_lost_response_is_unknown_never_resent_and_reconciled(site: Site) -> None:
+    site.api.answer_after_apply = 503
+    planned, outcome, _ = await site.run(EVERY_ACTION[0])
+    assert outcome == "unknown"
+    [settled] = await site.approvals.reconcile()
+    assert (settled.action_id, settled.status) == (planned["action_id"], "reconciled_applied")
+    assert len(site.api.mutations) == 1
+
+
+# --- Meta (P9.07) -------------------------------------------------------------------------------------------
+
+META = meta.SOURCE
+EVERY_META_ACTION: list[ActionInput] = [
+    meta.act(f"campaign/{CAMPAIGN_ANDROID}", "set_status", status="paused"),
+    meta.act(f"adset/{ADSET_ANDROID}", "set_status", status="paused"),
+    meta.act(f"ad/{meta.AD_ANDROID}", "set_status", status="paused"),
+    meta.act(f"campaign/{meta.CAMPAIGN_CBO}", "set_daily_budget", amount="90", currency="USD"),
+    meta.act(f"adset/{ADSET_ANDROID}", "set_daily_budget", amount="30", currency="USD"),
+    meta.act(f"adset/{ADSET_ANDROID}", "set_bid_target", field="bid_amount", value="1.7"),
+    meta.act(f"adset/{ADSET_SKY}", "set_bid_target", field="roas_average_floor", value="1.6"),
+    meta.act(f"adset/{ADSET_ANDROID}", "targeting_countries", add=["GB"], remove=["US"]),
+]
+
+
+@pytest.fixture
+def meta_site(tmp_path: Path) -> Iterator[meta.Site]:
+    with meta.meta_ads_site(tmp_path) as built:
+        yield built
+
+
+def meta_status(site: meta.Site, action_id: str) -> str:
+    record = ProposalStore(site.engine).action(action_id)
+    assert record is not None
+    return record.status
+
+
+def test_the_meta_journey_covers_every_action_type_meta_writes() -> None:
+    allowed = {(a, kind) for a in ACTION_TYPES for kind in entity_kinds(a, META)}
+    covered = {(a.action_type, a.entity.split("/")[0]) for a in EVERY_META_ACTION}
+    assert covered == allowed
+    assert {a for a, _ in allowed} == {a for s, a in WRITE_SPECS if s == META}
+
+
+@pytest.mark.parametrize("action", EVERY_META_ACTION, ids=lambda a: f"{a.action_type}-{a.entity}")
+async def test_each_meta_action_is_applied_read_back_and_undone(
+    meta_site: meta.Site, action: ActionInput
+) -> None:
+    site = meta_site
+    before = (await site.connector().live_get(action.entity)).fields
+    planned, outcome, detail = await site.run(action)
+    assert outcome == "applied", detail
+    assert meta_status(site, planned["action_id"]) == "applied"
+    assert len(site.api.updates) == 1
+    changed = (await site.connector().live_get(action.entity)).fields
+    assert changed != before
+    undo, outcome, detail = await site.run(site.undo(planned))
+    assert outcome == "applied", detail
+    assert meta_status(site, undo["action_id"]) == "applied"
+    after_undo = (await site.connector().live_get(action.entity)).fields
+    touched = {d["field"] for d in planned["diff"]}
+    assert {k: after_undo.get(k) for k in touched} == {k: before.get(k) for k in touched}
+
+
+async def test_a_meta_change_after_the_proposal_is_stale_and_nothing_is_sent(meta_site: meta.Site) -> None:
+    site = meta_site
+    planned = await site.propose(EVERY_META_ACTION[0])
+    approval = site.approvals.approve(planned["action_id"], session_id="sess", reauthenticated=True)
+    site.obj(CAMPAIGN_ANDROID)["status"] = "PAUSED"  # paused in Ads Manager meanwhile
+    outcome = await site.approvals.execute(approval)
+    assert outcome.status == "stale"
+    assert site.api.updates == []
+
+
+async def test_meta_guardrail_violations_send_nothing(meta_site: meta.Site) -> None:
+    site = meta_site
+    over = meta.act(f"adset/{ADSET_ANDROID}", "set_daily_budget", amount="40", currency="USD")
+    with pytest.raises(ProposalError, match="30%"):
+        await site.propose(over)
+    planned = await site.propose(EVERY_META_ACTION[4])
+    approval = site.approvals.approve(planned["action_id"], session_id="sess", reauthenticated=True)
+    site.proposals.guardrails().set_master_switch(False, actor="test")  # switched off after the approval
+    outcome = await site.approvals.execute(approval)
+    assert outcome.status == "failed"
+    assert "master switch" in (outcome.detail or "")
+    assert site.api.updates == []
+
+
+async def test_the_fifth_budget_change_of_an_ad_set_within_an_hour_is_refused(meta_site: meta.Site) -> None:
+    site = meta_site
+    entity = f"adset/{ADSET_ANDROID}"
+    for amount in ("30", "25.5", "30", "25.5"):
+        _, outcome, detail = await site.run(
+            meta.act(entity, "set_daily_budget", amount=amount, currency="USD")
+        )
+        assert outcome == "applied", detail
+    with pytest.raises(ProposalError, match="4 budget changes per ad set per hour"):
+        await site.propose(meta.act(entity, "set_daily_budget", amount="30", currency="USD"))
+    assert len(site.api.updates) == 4
+
+
+async def test_a_legacy_advantage_plus_campaign_is_manual_required_with_nothing_sent(
+    meta_site: meta.Site,
+) -> None:
+    site = meta_site
+    planned, outcome, _ = await site.run(meta.act(f"campaign/{CAMPAIGN_IOS}", "set_status", status="paused"))
+    assert outcome == "manual_required"
+    assert meta_status(site, planned["action_id"]) == "manual_required"
+    assert site.api.updates == []
+    # P9.10: the user applies it in Ads Manager through the direct link; MIA verifies by reading back.
+    action_id = planned["action_id"]
+    link = await site.approvals.manual_link(action_id)
+    assert link is not None
+    assert link.startswith("https://adsmanager.facebook.com/adsmanager/manage/campaigns?act=")
+    assert f"selected_campaign_ids={CAMPAIGN_IOS}" in link
+    not_yet = await site.approvals.verify_manual(action_id, session_id="sess")
+    assert not_yet.status == "manual_required"
+    site.obj(CAMPAIGN_IOS)["status"] = "PAUSED"  # changed by the user in Ads Manager
+    verified = await site.approvals.verify_manual(action_id, session_id="sess")
+    assert verified.status == "applied", verified.detail
+    assert meta_status(site, action_id) == "applied"
+    assert site.api.updates == []  # MIA never sent the change
+
+
+async def test_a_meta_read_back_with_only_some_fields_is_partially_applied(meta_site: meta.Site) -> None:
+    site = meta_site
+
+    def currency_changed_on_the_platform() -> None:  # the minor units hold, the amount does not
+        site.api.accounts[0].currency = "JPY"
+
+    site.after_send.append(currency_changed_on_the_platform)
+    _, outcome, detail = await site.run(EVERY_META_ACTION[4])
+    assert outcome == "partially_applied", detail
+    assert "not applied daily_budget" in (detail or "")
+    assert len(site.api.updates) == 1
+
+
+async def test_a_meta_plan_with_a_refused_action_ends_partly_applied(meta_site: meta.Site) -> None:
+    site = meta_site
+    proposal = await site.proposals.propose(
+        PROPOSER, PROJECT, [EVERY_META_ACTION[2], EVERY_META_ACTION[6]], "Pause the ad and lift the floor."
+    )
+    first, second = (a["action_id"] for a in proposal["actions"])
+    results: dict[str, Any] = {}
+    for action_id in (first, second):
+        approval = site.approvals.approve(action_id, session_id="sess", reauthenticated=True)
+        if action_id == second:
+            site.api.write_failure = (400, 100, None, "(#100) Invalid parameter")
+        results[action_id] = (await site.approvals.execute(approval)).status
+    assert results == {first: "applied", second: "failed"}
+    assert site.obj(ADSET_SKY)["bid_constraints"] == {"roas_average_floor": 15000}
+
+
+async def test_a_meta_lost_response_is_unknown_never_resent_and_reconciled(meta_site: meta.Site) -> None:
+    site = meta_site
+    site.api.answer_after_apply = 503
+    planned, outcome, _ = await site.run(EVERY_META_ACTION[0])
+    assert outcome == "unknown"
+    [settled] = await site.approvals.reconcile()
+    assert (settled.action_id, settled.status) == (planned["action_id"], "reconciled_applied")
+    assert len(site.api.updates) == 1
+
+
+# --- Apple Ads (P9.08) --------------------------------------------------------------------------------------
+
+APPLE = apple.SOURCE
+RADAR = [{"text": "radar", "match_type": "EXACT"}]
+EVERY_APPLE_ACTION: list[ActionInput] = [
+    apple.act(f"campaign/{APPLE_CAMPAIGN}", "set_status", status="paused"),
+    apple.act(f"adgroup/{ADGROUP_IOS}", "set_status", status="paused"),
+    apple.act(f"keyword/{KEYWORD_WEATHER}", "set_status", status="paused"),
+    apple.act(f"campaign/{APPLE_CAMPAIGN}", "set_daily_budget", amount="60", currency="USD"),
+    apple.act(f"adgroup/{ADGROUP_IOS}", "set_bid_target", field="bid", value="1.80"),
+    apple.act(f"keyword/{KEYWORD_WEATHER}", "set_bid_target", field="bid", value="2.50"),
+    apple.act(f"campaign/{APPLE_CAMPAIGN}", "targeting_countries", add=["GB"], remove=["TR"]),
+    apple.act(f"adgroup/{ADGROUP_IOS}", "keywords_add", keywords=apple.NEW_KEYWORDS),
+    apple.act(f"campaign/{APPLE_CAMPAIGN}", "negative_keywords_add", keywords=RADAR),
+    apple.act(f"adgroup/{ADGROUP_IOS}", "negative_keywords_add", keywords=RADAR),
+]
+ADDS = ("keywords_add", "negative_keywords_add")
+
+
+@pytest.fixture
+def apple_site(tmp_path: Path) -> Iterator[apple.Site]:
+    with apple.apple_ads_site(tmp_path) as built:
+        yield built
+
+
+def apple_status(site: apple.Site, action_id: str) -> str:
+    record = ProposalStore(site.engine).action(action_id)
+    assert record is not None
+    return record.status
+
+
+def test_the_apple_journey_covers_every_action_type_apple_ads_writes() -> None:
+    allowed = {(a, kind) for a in ACTION_TYPES for kind in entity_kinds(a, APPLE)}
+    covered = {(a.action_type, a.entity.split("/")[0]) for a in EVERY_APPLE_ACTION}
+    assert covered == allowed
+    assert {a for a, _ in allowed} == {a for s, a in WRITE_SPECS if s == APPLE}
+
+
+@pytest.mark.parametrize("action", EVERY_APPLE_ACTION, ids=lambda a: f"{a.action_type}-{a.entity}")
+async def test_each_apple_action_is_applied_read_back_and_undone(
+    apple_site: apple.Site, action: ActionInput
+) -> None:
+    site = apple_site
+    before = await site.fields(action.entity)
+    planned, outcome, detail = await site.run(action)
+    assert outcome == "applied", detail
+    assert apple_status(site, planned["action_id"]) == "applied"
+    assert len(site.api.writes) == 1
+    assert await site.fields(action.entity) != before
+    undo, outcome, detail = await site.run(site.undo(planned))
+    assert outcome == "applied", detail
+    assert apple_status(site, undo["action_id"]) == "applied"
+    after_undo = await site.fields(action.entity)
+    touched = {d["field"] for d in planned["diff"]}
+    if action.action_type in ADDS:  # an added keyword is paused by its undo: no keyword delete in the catalog
+        assert all(
+            (v["status"] if isinstance(v, dict) else v) == "PAUSED" for v in (after_undo[k] for k in touched)
+        )
+    else:
+        assert {k: after_undo.get(k) for k in touched} == {k: before.get(k) for k in touched}
+
+
+async def test_an_apple_change_after_the_proposal_is_stale_and_nothing_is_sent(
+    apple_site: apple.Site,
+) -> None:
+    site = apple_site
+    planned = await site.propose(EVERY_APPLE_ACTION[1])
+    approval = site.approvals.approve(planned["action_id"], session_id="sess", reauthenticated=True)
+    site.obj("adgroups", ADGROUP_IOS)["status"] = "PAUSED"  # paused in Apple Ads meanwhile
+    outcome = await site.approvals.execute(approval)
+    assert outcome.status == "stale"
+    assert site.api.writes == []
+
+
+async def test_apple_guardrail_violations_send_nothing(apple_site: apple.Site) -> None:
+    site = apple_site
+    with pytest.raises(ProposalError, match="25%"):
+        await site.propose(apple.act(f"adgroup/{ADGROUP_IOS}", "set_bid_target", field="bid", value="2.50"))
+    planned = await site.propose(EVERY_APPLE_ACTION[3])
+    approval = site.approvals.approve(planned["action_id"], session_id="sess", reauthenticated=True)
+    site.proposals.guardrails().set_enabled(APPLE, "set_daily_budget", False, actor="test")
+    outcome = await site.approvals.execute(approval)
+    assert outcome.status == "failed"
+    assert site.api.writes == []
+
+
+async def test_an_apple_bulk_add_refused_in_part_is_partially_applied(apple_site: apple.Site) -> None:
+    site = apple_site
+    site.api.refuse_texts = frozenset({"rain alert"})
+    _, outcome, detail = await site.run(EVERY_APPLE_ACTION[7])
+    assert outcome == "partially_applied", detail
+    assert len(site.api.writes) == 1
+
+
+async def test_an_apple_plan_with_a_refused_action_ends_partly_applied(apple_site: apple.Site) -> None:
+    site = apple_site
+    proposal = await site.proposals.propose(
+        PROPOSER, PROJECT, [EVERY_APPLE_ACTION[2], EVERY_APPLE_ACTION[4]], "Pause a keyword, raise the bid."
+    )
+    first, second = (a["action_id"] for a in proposal["actions"])
+    results: dict[str, Any] = {}
+    for action_id in (first, second):
+        approval = site.approvals.approve(action_id, session_id="sess", reauthenticated=True)
+        if action_id == second:
+            site.api.write_failure = (400, "INVALID_ATTRIBUTE", "Invalid bid")
+        results[action_id] = (await site.approvals.execute(approval)).status
+    assert results == {first: "applied", second: "failed"}
+    assert site.obj("keywords", KEYWORD_WEATHER)["status"] == "PAUSED"
+    assert site.obj("adgroups", ADGROUP_IOS)["defaultBidAmount"]["amount"] == "1.50"
+
+
+async def test_an_apple_lost_response_is_unknown_never_resent_and_reconciled(apple_site: apple.Site) -> None:
+    site = apple_site
+    site.api.answer_after_apply = 503
+    planned, outcome, _ = await site.run(EVERY_APPLE_ACTION[0])
+    assert outcome == "unknown"
+    [settled] = await site.approvals.reconcile()
+    assert (settled.action_id, settled.status) == (planned["action_id"], "reconciled_applied")
+    assert len(site.api.writes) == 1
+    assert site.obj("adgroups", ADGROUP_SKY)["status"] == "PAUSED"
+
+
+# --- TikTok (P9.09) -----------------------------------------------------------------------------------------
+
+TIKTOK = tiktok.SOURCE
+EVERY_TIKTOK_ACTION: list[ActionInput] = [
+    tiktok.act(f"campaign/{TIKTOK_ANDROID}", "set_status", status="paused"),
+    tiktok.act(f"adgroup/{TIKTOK_ADGROUP}", "set_status", status="paused"),
+    tiktok.act(f"ad/{TIKTOK_AD}", "set_status", status="paused"),
+    tiktok.act(f"campaign/{TIKTOK_ANDROID}", "set_daily_budget", amount="90", currency="USD"),
+    tiktok.act(f"adgroup/{TIKTOK_ADGROUP}", "set_daily_budget", amount="50", currency="USD"),
+    tiktok.act(f"adgroup/{TIKTOK_ADGROUP}", "set_bid_target", field="conversion_bid_price", value="2.6"),
+    tiktok.act(f"adgroup/{tiktok.ADGROUP_DEEP}", "set_bid_target", field="deep_cpa_bid", value="10.5"),
+    tiktok.act(f"adgroup/{TIKTOK_WEB_ADGROUP}", "set_bid_target", field="bid_price", value="0.9"),
+    tiktok.act(f"adgroup/{TIKTOK_CBO_ADGROUP}", "set_bid_target", field="roas_bid", value="1.4"),
+    tiktok.act(f"adgroup/{TIKTOK_ADGROUP}", "targeting_countries", add=["GB"], remove=["TR"]),
+]
+
+
+@pytest.fixture
+def tiktok_site(tmp_path: Path) -> Iterator[tiktok.Site]:
+    with tiktok.tiktok_ads_site(tmp_path) as built:
+        yield built
+
+
+def tiktok_status(site: tiktok.Site, action_id: str) -> str:
+    record = ProposalStore(site.engine).action(action_id)
+    assert record is not None
+    return record.status
+
+
+def test_the_tiktok_journey_covers_every_action_type_tiktok_writes() -> None:
+    allowed = {(a, kind) for a in ACTION_TYPES for kind in entity_kinds(a, TIKTOK)}
+    covered = {(a.action_type, a.entity.split("/")[0]) for a in EVERY_TIKTOK_ACTION}
+    assert covered == allowed
+    assert {a for a, _ in allowed} == {a for s, a in WRITE_SPECS if s == TIKTOK}
+    fields = {a.params["field"] for a in EVERY_TIKTOK_ACTION if a.action_type == "set_bid_target"}
+    assert fields == {"bid_price", "conversion_bid_price", "deep_cpa_bid", "roas_bid"}
+
+
+@pytest.mark.parametrize("action", EVERY_TIKTOK_ACTION, ids=lambda a: f"{a.action_type}-{a.entity}")
+async def test_each_tiktok_action_is_applied_read_back_and_undone(
+    tiktok_site: tiktok.Site, action: ActionInput
+) -> None:
+    site = tiktok_site
+    before = (await site.connector().live_get(action.entity)).fields
+    planned, outcome, detail = await site.run(action)
+    assert outcome == "applied", detail
+    assert tiktok_status(site, planned["action_id"]) == "applied"
+    assert len(site.api.updates) == 1
+    assert (await site.connector().live_get(action.entity)).fields != before
+    undo, outcome, detail = await site.run(site.undo(planned))
+    assert outcome == "applied", detail
+    assert tiktok_status(site, undo["action_id"]) == "applied"
+    after_undo = (await site.connector().live_get(action.entity)).fields
+    touched = {d["field"] for d in planned["diff"]}
+    assert {k: after_undo.get(k) for k in touched} == {k: before.get(k) for k in touched}
+
+
+async def test_a_tiktok_change_after_the_proposal_is_stale_and_nothing_is_sent(
+    tiktok_site: tiktok.Site,
+) -> None:
+    site = tiktok_site
+    planned = await site.propose(EVERY_TIKTOK_ACTION[0])
+    approval = site.approvals.approve(planned["action_id"], session_id="sess", reauthenticated=True)
+    site.obj("campaign", TIKTOK_ANDROID)["operation_status"] = "DISABLE"  # paused in Ads Manager meanwhile
+    outcome = await site.approvals.execute(approval)
+    assert outcome.status == "stale"
+    assert site.api.updates == []
+
+
+async def test_tiktok_guardrail_violations_send_nothing(tiktok_site: tiktok.Site) -> None:
+    site = tiktok_site
+    over = tiktok.act(f"adgroup/{TIKTOK_ADGROUP}", "set_daily_budget", amount="60", currency="USD")
+    with pytest.raises(ProposalError, match="30%"):
+        await site.propose(over)
+    planned = await site.propose(EVERY_TIKTOK_ACTION[4])
+    approval = site.approvals.approve(planned["action_id"], session_id="sess", reauthenticated=True)
+    site.proposals.guardrails().set_master_switch(False, actor="test")  # switched off after the approval
+    outcome = await site.approvals.execute(approval)
+    assert outcome.status == "failed"
+    assert "master switch" in (outcome.detail or "")
+    assert site.api.updates == []
+
+
+async def test_the_tiktok_cbo_rule_refuses_the_other_level_with_nothing_sent(
+    tiktok_site: tiktok.Site,
+) -> None:
+    site = tiktok_site
+    with pytest.raises(ProposalError, match="CBO"):
+        await site.propose(
+            tiktok.act(f"adgroup/{TIKTOK_CBO_ADGROUP}", "set_daily_budget", amount="30", currency="USD")
+        )
+    with pytest.raises(ProposalError, match="CBO"):
+        await site.propose(
+            tiktok.act(f"campaign/{TIKTOK_IOS}", "set_daily_budget", amount="30", currency="USD")
+        )
+    with pytest.raises(ProposalError, match=r"0\.01 and 10"):
+        await site.propose(
+            tiktok.act(f"adgroup/{TIKTOK_CBO_ADGROUP}", "set_bid_target", field="roas_bid", value="12")
+        )
+    assert site.api.updates == []
+
+
+async def test_a_tiktok_read_back_with_only_some_fields_is_partially_applied(
+    tiktok_site: tiktok.Site,
+) -> None:
+    site = tiktok_site
+
+    def region_withdrawn_on_the_platform() -> None:  # the location id holds, the country no longer maps
+        site.api.regions = [r for r in site.api.regions if r["region_code"] != "GB"]
+
+    site.after_send.append(region_withdrawn_on_the_platform)
+    _, outcome, detail = await site.run(EVERY_TIKTOK_ACTION[9])
+    assert outcome == "partially_applied", detail
+    assert "not applied countries" in (detail or "")
+    assert len(site.api.updates) == 1
+
+
+async def test_a_tiktok_plan_with_a_refused_action_ends_partly_applied(tiktok_site: tiktok.Site) -> None:
+    site = tiktok_site
+    proposal = await site.proposals.propose(
+        PROPOSER,
+        PROJECT,
+        [EVERY_TIKTOK_ACTION[2], EVERY_TIKTOK_ACTION[8]],
+        "Pause the ad, raise the ROAS bid.",
+    )
+    first, second = (a["action_id"] for a in proposal["actions"])
+    results: dict[str, Any] = {}
+    for action_id in (first, second):
+        approval = site.approvals.approve(action_id, session_id="sess", reauthenticated=True)
+        if action_id == second:
+            site.api.write_failure = (40002, "roas_bid is invalid.")
+        results[action_id] = (await site.approvals.execute(approval)).status
+    assert results == {first: "applied", second: "failed"}
+    assert site.obj("ad", TIKTOK_AD)["operation_status"] == "DISABLE"
+    assert site.obj("adgroup", TIKTOK_CBO_ADGROUP)["roas_bid"] == 1.2
+
+
+async def test_a_tiktok_lost_response_is_unknown_never_resent_and_reconciled(
+    tiktok_site: tiktok.Site,
+) -> None:
+    site = tiktok_site
+    site.api.answer_after_apply = 503
+    planned, outcome, _ = await site.run(EVERY_TIKTOK_ACTION[0])
+    assert outcome == "unknown"
+    [settled] = await site.approvals.reconcile()
+    assert (settled.action_id, settled.status) == (planned["action_id"], "reconciled_applied")
+    assert len(site.api.updates) == 1
+
+
+# --- every platform (P9.11) ---------------------------------------------------------------------------------
+
+JOURNEYS: dict[str, list[ActionInput]] = {
+    SOURCE: EVERY_ACTION,
+    META: EVERY_META_ACTION,
+    APPLE: EVERY_APPLE_ACTION,
+    TIKTOK: EVERY_TIKTOK_ACTION,
+}
+
+
+def test_every_platform_that_writes_has_a_complete_journey() -> None:
+    assert set(JOURNEYS) == {s for s, _ in WRITE_SPECS}
+    for source, actions in JOURNEYS.items():
+        assert {a.source for a in actions} == {source}
+        covered = {(a.action_type, a.entity.split("/")[0]) for a in actions}
+        assert covered == {(a, kind) for a in ACTION_TYPES for kind in entity_kinds(a, source)}, source

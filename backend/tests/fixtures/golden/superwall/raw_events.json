@@ -1,0 +1,86 @@
+[
+ {
+  "app_user_id": "pii:80e3d950c54d",
+  "application_id": "4021",
+  "event_key": "h:6ee47936ac9575ab68d021800fa96e9c",
+  "extra_columns": "{\"sdkVersion\": \"4.0.0\"}",
+  "is_sandbox": false,
+  "name": "paywall_open",
+  "props": "{\"$presented_by_event_name\": \"onboarding_done\"}",
+  "source_date": "2026-01-09",
+  "source_tz": "UTC",
+  "ts": "2026-01-09T10:00:00+00:00"
+ },
+ {
+  "app_user_id": "pii:80e3d950c54d",
+  "application_id": "4021",
+  "event_key": "h:5a9881eee78684648dc7739cde97424f",
+  "extra_columns": "{\"sdkVersion\": \"4.0.0\"}",
+  "is_sandbox": false,
+  "name": "paywall_close",
+  "props": "{\"$presented_by_event_name\": \"onboarding_done\"}",
+  "source_date": "2026-01-09",
+  "source_tz": "UTC",
+  "ts": "2026-01-09T10:01:00+00:00"
+ },
+ {
+  "app_user_id": "pii:80e3d950c54d",
+  "application_id": "4021",
+  "event_key": "h:e33bc5b93f69d62ade995ec5fb550acd",
+  "extra_columns": "{\"sdkVersion\": \"4.0.0\"}",
+  "is_sandbox": false,
+  "name": "transaction_complete",
+  "props": "{\"product_id\": \"weekly_pro\"}",
+  "source_date": "2026-01-09",
+  "source_tz": "UTC",
+  "ts": "2026-01-09T10:01:30+00:00"
+ },
+ {
+  "app_user_id": "pii:2c6587566369",
+  "application_id": "4021",
+  "event_key": "h:0b28f54827139af89f100da88c4f4c82",
+  "extra_columns": "{\"sdkVersion\": \"4.0.0\"}",
+  "is_sandbox": false,
+  "name": "user_attributes",
+  "props": "{\"plan\": \"free\"}",
+  "source_date": "2026-01-09",
+  "source_tz": "UTC",
+  "ts": "2026-01-09T12:00:00+00:00"
+ },
+ {
+  "app_user_id": "pii:c269dbd87acd",
+  "application_id": "4021",
+  "event_key": "h:3fcbbbeb877a2856c0dc0d1cadaf621c",
+  "extra_columns": "{\"sdkVersion\": \"4.0.0\"}",
+  "is_sandbox": true,
+  "name": "paywall_open",
+  "props": "{\"$presented_by_event_name\": \"onboarding_done\"}",
+  "source_date": "2026-01-10",
+  "source_tz": "UTC",
+  "ts": "2026-01-10T08:00:00+00:00"
+ },
+ {
+  "app_user_id": "pii:2c6587566369",
+  "application_id": "4021",
+  "event_key": "h:a183a6d23ab4c422b99445327562624e",
+  "extra_columns": "{\"sdkVersion\": \"4.0.0\"}",
+  "is_sandbox": false,
+  "name": "paywall_decline",
+  "props": "{\"$presented_by_event_name\": \"settings_opened\"}",
+  "source_date": "2026-01-10",
+  "source_tz": "UTC",
+  "ts": "2026-01-10T09:30:00+00:00"
+ },
+ {
+  "app_user_id": "pii:2c6587566369",
+  "application_id": "4021",
+  "event_key": "h:a183a6d23ab4c422b99445327562624e",
+  "extra_columns": "{\"sdkVersion\": \"4.0.0\"}",
+  "is_sandbox": false,
+  "name": "paywall_decline",
+  "props": "{\"$presented_by_event_name\": \"settings_opened\"}",
+  "source_date": "2026-01-10",
+  "source_tz": "UTC",
+  "ts": "2026-01-10T09:30:00+00:00"
+ }
+]

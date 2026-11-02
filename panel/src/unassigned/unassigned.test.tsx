@@ -97,6 +97,9 @@ class FakeUnassigned {
       this.campaigns = this.campaigns.map((c) =>
         c.value === change.value ? { ...c, assigned_project_id: change.project_id } : c,
       );
+      this.storeApps = this.storeApps.map((a) =>
+        a.value === change.value ? { ...a, assigned_project_id: change.project_id } : a,
+      );
       return json(this.list());
     }
     if (url.pathname === "/api/projects") return json([]);
@@ -190,6 +193,85 @@ describe("unassigned", () => {
     });
     fireEvent.click(within(row).getByRole("button", { name: "Assign Spring promo" }));
     expect(await within(row).findByRole("alert")).toHaveTextContent("belongs to another project");
+  });
+
+  it("says why the automatic assignment left a campaign out (P7.01)", async () => {
+    const server = new FakeUnassigned();
+    server.campaigns = [
+      item({ value: "1", name: "Site", reason: "no_app" }),
+      item({
+        value: "2",
+        name: "Other app",
+        reason: "unmatched",
+        promoted_app_ref: "com.example.other",
+      }),
+      item({
+        value: "3",
+        name: "Maps brand",
+        reason: "unsupported",
+        promoted_app_ref: "8800000001",
+      }),
+    ];
+    renderPanel(server);
+    const campaigns = await screen.findByRole("list", { name: "Campaigns" });
+    const rows = within(campaigns).getAllByRole("listitem");
+    expect(rows[0]).toHaveTextContent("It promotes no app");
+    expect(rows[0]).not.toHaveTextContent("Promoted app as reported");
+    expect(rows[1]).toHaveTextContent("not registered in any project");
+    expect(rows[1]).toHaveTextContent("Promoted app as reported: com.example.other");
+    expect(rows[2]).toHaveTextContent("cannot assign this promotion type automatically");
+  });
+
+  it("suggests a discovered store app's project and confirms it with one click (P7.02)", async () => {
+    const server = new FakeUnassigned();
+    server.storeApps = [
+      item({
+        kind: "store_app",
+        source: "app_store_connect",
+        account_id: "vendor-1",
+        value: "1500000001",
+        name: "Snap Notes",
+        status: null,
+        reason: "candidate",
+        suggested_project_id: "p-snap",
+        suggested_app_id: "a-snap-ios",
+        connections: [{ connection_id: "conn-asc", display_name: "App Store Connect" }],
+      }),
+      item({
+        kind: "store_app",
+        source: "google_play",
+        account_id: "dev-1",
+        value: "com.example.other",
+        name: null,
+        status: null,
+        reason: "unmatched",
+        connections: [{ connection_id: "conn-play", display_name: "Play" }],
+      }),
+    ];
+    renderPanel(server);
+    const apps = await screen.findByRole("list", { name: "Store apps" });
+    const rows = within(apps).getAllByRole("listitem");
+    const candidate = rows[0] as HTMLElement;
+    expect(candidate).toHaveTextContent("Snap Notes (1500000001)");
+    expect(candidate).toHaveTextContent("A registered app of Snap Notes has the store key");
+    expect(rows[1]).toHaveTextContent("No registered app has its store key");
+    expect(within(rows[1] as HTMLElement).getByRole("button", { name: /^Assign / })).toBeVisible();
+
+    fireEvent.click(
+      within(candidate).getByRole("button", { name: "Confirm Snap Notes (1500000001)" }),
+    );
+    await within(candidate).findByText(/Assigned to Snap Notes/);
+    expect(server.requests).toEqual([
+      {
+        path: "/api/unassigned/assign",
+        body: {
+          kind: "store_app",
+          connection_id: "conn-asc",
+          value: "1500000001",
+          project_id: "p-snap",
+        },
+      },
+    ]);
   });
 
   it("says when nothing has reached the warehouse yet", async () => {

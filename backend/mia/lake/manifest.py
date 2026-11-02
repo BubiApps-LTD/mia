@@ -12,15 +12,20 @@ Three kinds of write-once JSON records describe the lake; a Parquet file is visi
   of never-visible versions when it was run with ``versions`` (``thinned`` names the pulls that lost rows).
 - **Retention** (``_retention/retention=<at>-<uuid>.json``, P1.15): files deleted under the user's retention
   policy, the V-01 exception; the record holds names and counts, never content (``meta.retention_log``).
+- **Erasure** (``_retention/erasure=<at>-<uuid>.json``, P7.09): a personal data erasure (``mia purge``), the
+  other V-01 exception. Each affected live file is replaced by a new file without the erased rows
+  (``erase=<at>-<uuid>-<n>.parquet`` in the same month folder; none when no row is left) and deleted; files no
+  record keeps live that held erased rows are deleted. Names and counts only, never content.
 
 ``LakeIndex`` derives the live files: the files of every pull and every compaction, minus the files a later
-compaction replaced and the files a retention record removed. Pull records are never rewritten, so a pull
-whose month was compacted still lists its original paths; readers go through the index.
+compaction replaced and the files a retention record removed; a file an erasure rewrote stands for its
+replacement. Pull records are never rewritten, so a pull whose month was compacted or erased still lists its
+original paths; readers go through the index.
 """
 
 import json
-from collections.abc import Iterable
-from dataclasses import dataclass, field
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Final, Literal
@@ -165,7 +170,7 @@ class RetentionRecord:
     retention_id: str
     at: datetime
     reason: str
-    """``retention``: the user's retention setting (erasure records arrive with P7.09)."""
+    """``retention``: the user's retention setting (erasures are ``ErasureRecord``)."""
     setting: str
     months_kept: int
     source: str
@@ -210,6 +215,88 @@ class RetentionRecord:
         )
 
 
+@dataclass(frozen=True)
+class Rewrite:
+    """One lake file an erasure replaced."""
+
+    replaced: str
+    """Lake-relative path of the file that held erased rows (deleted)."""
+    file: LakeFile | None
+    """The new file with the remaining rows; None when no row was left."""
+    source: str
+    stream: str
+    account_id: str
+    pull_ids: tuple[str, ...]
+    """The pulls whose rows the replaced file held: they lost rows and are never an ``unchanged`` baseline."""
+    rows_removed: int
+
+    def to_json(self) -> dict[str, Any]:
+        return {
+            "replaced": self.replaced,
+            "file": self.file.__dict__ if self.file else None,
+            "source": self.source,
+            "stream": self.stream,
+            "account_id": self.account_id,
+            "pull_ids": list(self.pull_ids),
+            "rows_removed": self.rows_removed,
+        }
+
+    @classmethod
+    def from_json(cls, data: dict[str, Any]) -> "Rewrite":
+        return cls(
+            replaced=data["replaced"],
+            file=LakeFile(**data["file"]) if data["file"] else None,
+            source=data["source"],
+            stream=data["stream"],
+            account_id=data["account_id"],
+            pull_ids=tuple(data["pull_ids"]),
+            rows_removed=data["rows_removed"],
+        )
+
+
+@dataclass(frozen=True)
+class ErasureRecord:
+    """One personal data erasure (V-01 exception): the files it rewrote or deleted and counts, no content."""
+
+    erasure_id: str
+    at: datetime
+    setting: str
+    """What triggered it: ``mia purge --user-key`` or the suppression list after a restore."""
+    rewrites: tuple[Rewrite, ...]
+    deleted: tuple[str, ...]
+    """Files no record keeps live (a compaction replaced them) that held erased rows; deleted."""
+    months: tuple[str, ...]
+    rows: int
+    """Rows erased from live files."""
+    bytes: int
+    """Bytes of the replaced and deleted files."""
+
+    def to_json(self) -> dict[str, Any]:
+        return {
+            "erasure_id": self.erasure_id,
+            "at": self.at.isoformat(),
+            "setting": self.setting,
+            "rewrites": [w.to_json() for w in self.rewrites],
+            "deleted": list(self.deleted),
+            "months": list(self.months),
+            "rows": self.rows,
+            "bytes": self.bytes,
+        }
+
+    @classmethod
+    def from_json(cls, data: dict[str, Any]) -> "ErasureRecord":
+        return cls(
+            erasure_id=data["erasure_id"],
+            at=datetime.fromisoformat(data["at"]),
+            setting=data["setting"],
+            rewrites=tuple(Rewrite.from_json(w) for w in data["rewrites"]),
+            deleted=tuple(data["deleted"]),
+            months=tuple(data["months"]),
+            rows=data["rows"],
+            bytes=data["bytes"],
+        )
+
+
 def _load(root: Path, pattern: str) -> list[dict[str, Any]]:
     if not root.is_dir():
         return []
@@ -226,6 +313,8 @@ class LakeIndex:
     compactions: tuple[CompactionRecord, ...] = field(default=())
     """Oldest first, by (``compacted_at``, ``compaction_id``)."""
     retentions: tuple[RetentionRecord, ...] = field(default=())
+    erasures: tuple[ErasureRecord, ...] = field(default=())
+    """Oldest first, by (``at``, ``erasure_id``)."""
 
     @classmethod
     def read(cls, lake: Path) -> "LakeIndex":
@@ -242,7 +331,11 @@ class LakeIndex:
             (RetentionRecord.from_json(d) for d in _load(lake / RETENTION_DIR, "retention=*.json")),
             key=lambda r: (r.at, r.retention_id),
         )
-        return cls(lake, tuple(pulls), tuple(compactions), tuple(retentions))
+        erasures = sorted(
+            (ErasureRecord.from_json(d) for d in _load(lake / RETENTION_DIR, "erasure=*.json")),
+            key=lambda e: (e.at, e.erasure_id),
+        )
+        return cls(lake, tuple(pulls), tuple(compactions), tuple(retentions), tuple(erasures))
 
     def superseded(self) -> frozenset[str]:
         """Paths a compaction replaced (their rows live on in the compaction file)."""
@@ -255,34 +348,70 @@ class LakeIndex:
     def _gone(self) -> frozenset[str]:
         return self.superseded() | self.removed()
 
+    def rewritten(self) -> Mapping[str, LakeFile | None]:
+        """Path an erasure replaced -> its replacement (None: no row was left)."""
+        return {w.replaced: w.file for e in self.erasures for w in e.rewrites}
+
+    @staticmethod
+    def _current(f: LakeFile, rewritten: Mapping[str, LakeFile | None]) -> LakeFile | None:
+        """``f`` after every erasure that rewrote it."""
+        current: LakeFile | None = f
+        seen: set[str] = set()
+        while current is not None and current.path in rewritten and current.path not in seen:
+            seen.add(current.path)
+            current = rewritten[current.path]
+        return current
+
+    def _live(
+        self, f: LakeFile, gone: frozenset[str], rewritten: Mapping[str, LakeFile | None]
+    ) -> LakeFile | None:
+        if f.path in gone:
+            return None
+        current = self._current(f, rewritten)
+        return current if current is not None and current.path not in gone else None
+
     def live_pull_files(self, record: PullRecord) -> tuple[LakeFile, ...]:
-        gone = self._gone()
-        return tuple(f for f in record.files if f.path not in gone)
+        gone, rewritten = self._gone(), self.rewritten()
+        return tuple(g for f in record.files if (g := self._live(f, gone, rewritten)) is not None)
 
     def live_compactions(self) -> tuple[CompactionRecord, ...]:
-        gone = self._gone()
-        return tuple(c for c in self.compactions if c.file.path not in gone)
+        """Live compactions; ``file`` is the erasure replacement when an erasure rewrote it."""
+        gone, rewritten = self._gone(), self.rewritten()
+        out = []
+        for c in self.compactions:
+            g = self._live(c.file, gone, rewritten)
+            if g is not None:
+                out.append(c if g is c.file else replace(c, file=g))
+        return tuple(out)
 
     def live_files(self) -> tuple[LakeFile, ...]:
         """Every Parquet file of the lake that a record lists and nothing replaced or removed."""
-        gone = self._gone()
-        files = [f for r in self.pulls for f in r.files if f.path not in gone]
-        files += [c.file for c in self.compactions if c.file.path not in gone]
+        files = [f for r in self.pulls for f in self.live_pull_files(r)]
+        files += [c.file for c in self.live_compactions()]
         return tuple(sorted(files, key=lambda f: f.path))
 
     def listed_paths(self) -> frozenset[str]:
         """Every Parquet path any record names, live or not (a sweep may delete the dead ones)."""
         return frozenset(
-            [f.path for r in self.pulls for f in r.files] + [c.file.path for c in self.compactions]
+            [f.path for r in self.pulls for f in r.files]
+            + [c.file.path for c in self.compactions]
+            + [w.file.path for e in self.erasures for w in e.rewrites if w.file is not None]
         )
 
     def lost_rows(self) -> frozenset[str]:
-        """Pulls whose rows are no longer all in the lake (retention, or thinned by ``versions``)."""
+        """Pulls whose rows are no longer all in the lake (retention, erasure, or thinned by ``versions``)."""
         removed = self.removed()
+        rewritten = self.rewritten()
+
+        def gone(f: LakeFile) -> bool:
+            current = self._current(f, rewritten)
+            return f.path in removed or (current is not None and current.path in removed)
+
         lost = {p for c in self.compactions for p in c.thinned}
-        lost |= {r.pull_id for r in self.pulls if any(f.path in removed for f in r.files)}
+        lost |= {p for e in self.erasures for w in e.rewrites if w.rows_removed for p in w.pull_ids}
+        lost |= {r.pull_id for r in self.pulls if any(gone(f) for f in r.files)}
         for c in self.compactions:
-            if c.file.path in removed:
+            if gone(c.file):
                 lost |= set(c.pull_ids)
         return frozenset(lost)
 
@@ -307,9 +436,11 @@ __all__ = [
     "MANIFEST_DIR",
     "RETENTION_DIR",
     "CompactionRecord",
+    "ErasureRecord",
     "LakeFile",
     "LakeIndex",
     "PullRecord",
     "RetentionRecord",
+    "Rewrite",
     "Status",
 ]

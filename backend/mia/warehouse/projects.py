@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 """The project model in the warehouse (U-09, ADR-0021): ``core.projects``, ``core.connections``,
-``core.project_bindings`` and ``core.apps`` (the app registry, P2.04).
+``core.project_bindings``, ``core.apps`` (the app registry, P2.04) and ``core.project_repos`` (P8.01).
 
 The writer copies the rows of ``state.sqlite`` (``mia.state.projects``) into these tables before it
 runs the models; ``state.sqlite`` itself is never attached to DuckDB (S-02) and ``core.connections`` has
@@ -25,7 +25,8 @@ PROJECTS: Final = "core.projects"
 CONNECTIONS: Final = "core.connections"
 BINDINGS: Final = "core.project_bindings"
 APPS: Final = "core.apps"
-TABLES: Final = (PROJECTS, CONNECTIONS, BINDINGS, APPS)
+REPOS: Final = "core.project_repos"
+TABLES: Final = (PROJECTS, CONNECTIONS, BINDINGS, APPS, REPOS)
 
 _DDL: Final = {
     PROJECTS: """CREATE OR REPLACE TABLE core.projects (
@@ -40,6 +41,10 @@ _DDL: Final = {
     APPS: """CREATE OR REPLACE TABLE core.apps (
     app_id VARCHAR NOT NULL, project_id VARCHAR NOT NULL, name VARCHAR NOT NULL, platform VARCHAR NOT NULL,
     bundle_id VARCHAR, package_name VARCHAR, apple_adam_id VARCHAR, created_at TIMESTAMPTZ NOT NULL)""",
+    REPOS: """CREATE OR REPLACE TABLE core.project_repos (
+    project_id VARCHAR NOT NULL, repo VARCHAR NOT NULL, default_branch VARCHAR NOT NULL,
+    paths VARCHAR[] NOT NULL, role VARCHAR NOT NULL, connection_id VARCHAR NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL)""",
 }
 
 
@@ -84,6 +89,18 @@ def _rows(snapshot: ProjectSnapshot) -> dict[str, list[tuple[object, ...]]]:
                 a.created_at,
             )
             for a in snapshot.apps
+        ],
+        REPOS: [
+            (
+                r.project_id,
+                r.repo,
+                r.default_branch,
+                list(r.paths),
+                r.role,
+                r.connection_id,
+                r.created_at,
+            )
+            for r in snapshot.repos
         ],
     }
 

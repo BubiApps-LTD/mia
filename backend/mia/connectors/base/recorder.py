@@ -86,6 +86,15 @@ SECRET_FIELDS: Final = frozenset(
         "cookie",
     }
 )
+NUMERIC_STATUS_FIELDS: Final = frozenset({"code"})
+"""Secret keys whose JSON *integer* value is a status, not a credential: an OAuth authorization ``code`` is
+always a string, while TikTok's answer envelope carries ``"code": 0`` (P6.04). Strings stay redacted."""
+
+
+def _status_number(key: str, value: Any) -> bool:
+    return key in NUMERIC_STATUS_FIELDS and isinstance(value, int) and not isinstance(value, bool)
+
+
 PERSONAL_FIELDS: Final = frozenset(
     {
         "email",
@@ -226,7 +235,9 @@ class FixtureRedactor:
             out: dict[str, Any] = {}
             for k, v in value.items():
                 key = str(k)
-                if _norm(key) in self._secret and not isinstance(v, Mapping):
+                if _status_number(_norm(key), v):
+                    out[key] = v
+                elif _norm(key) in self._secret and not isinstance(v, Mapping):
                     out[key] = self._leaves(v, lambda x: REDACTED if x not in (None, "") else x)
                 elif _norm(key) in self._personal and not isinstance(v, Mapping):
                     out[key] = self._leaves(v, self.pseudonym)
@@ -370,7 +381,9 @@ def _walk_json(
         for k, v in value.items():
             here = f"{path}.{k}"
             name = _norm(str(k))
-            if name in secret and any(x not in (None, "", REDACTED) for x in _scalars(v)):
+            if _status_number(name, v):
+                pass
+            elif name in secret and any(x not in (None, "", REDACTED) for x in _scalars(v)):
                 found.append(f"{here}: secret field not redacted")
             elif name in personal and any(x is not None and not PSEUDONYM.match(str(x)) for x in _scalars(v)):
                 found.append(f"{here}: personal field not pseudonymised")
@@ -480,26 +493,44 @@ class ReplayTransport:
     """Serves a fixture: each request gets the recorded response of the same method and redacted URL.
 
     Equal requests are answered in recording order and then repeat the last answer, so a connector can
-    pull the same window twice (idempotency). An unrecorded request raises ``LookupError``.
+    pull the same window twice (idempotency). Requests to one URL that differ only by their body (a POST
+    API that takes its query in the body) are told apart by the redacted body when a recorded body equals
+    it; otherwise the URL alone decides. An unrecorded request raises ``LookupError``.
     """
 
     def __init__(self, document: Mapping[str, Any]) -> None:
         self._redactor = FixtureRedactor(salt=b"replay")
         self._answers: dict[tuple[str, str], list[Mapping[str, Any]]] = {}
+        self._by_body: dict[tuple[str, str, str], list[Mapping[str, Any]]] = {}
         for exchange in document["exchanges"]:
             key = (exchange["request"]["method"], self._redactor.match_url(exchange["request"]["url"]))
             self._answers.setdefault(key, []).append(exchange["response"])
-        self._served: dict[tuple[str, str], int] = {}
+            if "body" in exchange["request"]:
+                body = json.dumps(exchange["request"]["body"], sort_keys=True)
+                self._by_body.setdefault((*key, body), []).append(exchange["response"])
+        self._served: dict[tuple[str, ...], int] = {}
         self.seen: list[str] = []
+
+    def _body_key(self, request: Request, key: tuple[str, str]) -> tuple[str, str, str] | None:
+        if not request.content:
+            return None
+        try:
+            body = json.dumps(self._redactor.body(request.content, request.headers), sort_keys=True)
+        except RecordingRefused:
+            return None
+        found = (*key, body)
+        return found if found in self._by_body else None
 
     async def __call__(self, request: Request) -> Response:
         self.seen.append(request.url)
         key = (request.method.upper(), self._redactor.match_url(request.url))
-        answers = self._answers.get(key)
+        by_body = self._body_key(request, key)
+        answers = self._by_body[by_body] if by_body is not None else self._answers.get(key)
         if not answers:
             raise LookupError(f"no recorded exchange for {key[0]} {key[1]}")
-        n = self._served.get(key, 0)
-        self._served[key] = n + 1
+        counter: tuple[str, ...] = by_body if by_body is not None else key
+        n = self._served.get(counter, 0)
+        self._served[counter] = n + 1
         recorded = answers[min(n, len(answers) - 1)]
         stored: Any = recorded["json"] if "json" in recorded else str(recorded.get("text", "")).encode()
         # a JSON object is served decoded; anything else (a top-level JSON array, text) as bytes

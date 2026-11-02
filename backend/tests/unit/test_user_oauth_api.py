@@ -159,3 +159,37 @@ def test_the_public_url_callback_is_accepted(client: TestClient) -> None:
 
 def test_a_source_without_user_oauth_cannot_start(client: TestClient) -> None:
     assert _start(client, "missing").status_code == 404
+
+
+def test_tiktok_sign_in_trades_the_auth_code_for_the_permanent_token(data_dir: Path) -> None:
+    """P6.04: TikTok's advertiser authorization through the same routes; the token is sealed, never shown."""
+    from mia.connectors.tiktok_ads import TikTokAdsConnector
+    from mia.connectors.tiktok_ads.fake import GOOD_AUTH_CODE, FakeTikTokApi
+    from mia.connectors.tiktok_ads.fake import docs_credential as tiktok_credential
+    from mia.connectors.tiktok_ads.fake import docs_sample as tiktok_sample
+
+    api = FakeTikTokApi(advertisers=[tiktok_sample()], token="tiktok-permanent-token-0001")  # noqa: S106
+    app = create_app()
+    app.state.source_connectors = {"tiktok_ads": TikTokAdsConnector(transport=api)}
+    with TestClient(app) as c:
+        assert c.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        values = {k: v for k, v in tiktok_credential().items() if k != "access_token"}
+        created = _post(
+            c, "/api/sources/tiktok_ads/connections", {"display_name": "TikTok", "values": values}
+        )
+        assert created.status_code == 201, created.text
+        assert created.json()["user_oauth"] is True
+        connection_id = str(created.json()["connection"]["connection_id"])
+        assert (
+            "Sign in with TikTok"
+            in _post(c, f"/api/connections/{connection_id}/test").json()["error"]["reason"]
+        )
+        url = _start(c, connection_id).json()["authorization_url"]
+        assert url.startswith("https://business-api.tiktok.com/portal/auth?")
+        state = parse_qs(urlsplit(url).query)["state"][0]
+        done = _post(c, "/api/oauth/complete", {"state": state, "code": GOOD_AUTH_CODE})
+        assert done.json() == {"ok": True, "connection_id": connection_id, "error": None}
+        assert api.token not in c.get(f"/api/connections/{connection_id}").text  # U-08
+        tested = _post(c, f"/api/connections/{connection_id}/test").json()
+        assert tested["ok"] is True, tested
+        assert tested["message"].startswith("Advertiser MagicWeather TikTok")

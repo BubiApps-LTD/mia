@@ -51,6 +51,8 @@ FORBIDDEN_STATEMENTS: Final = (
 )  # fmt: skip
 
 SCHEMAS: Final = frozenset({"raw", "core", "hist", "link", "meta"})
+AS_OF_SCHEMA: Final = "core_as_of"
+"""The ``as_of`` table macros (``mia.warehouse.asof``, P7.06): never in agent text, only in compiled text."""
 """The schemas of a published generation (docs/mcp/sandbox.md)."""
 
 TABLE_FUNCTIONS: Final = frozenset({"unnest", "generate_series", "range"})
@@ -100,10 +102,16 @@ class Checked:
     kind: str  # one of ALLOWED_STATEMENTS
     sql: str  # the regenerated text the worker runs
     tree: exp.Expr  # the parsed query (for DESCRIBE/SUMMARIZE of a table: the table)
+    head: str = ""  # the statement keyword before ``tree`` ("EXPLAIN ANALYZE", "DESCRIBE" …); "" for a query
 
 
-def precheck(sql: str) -> Checked:
-    """Check one agent query; raise ``SandboxRejected`` unless it is a single allowed read statement."""
+def precheck(sql: str, *, as_of_macros: bool = False) -> Checked:
+    """Check one agent query; raise ``SandboxRejected`` unless it is a single allowed read statement.
+
+    ``as_of_macros`` is for the compiler's own output only (``QuerySandbox.run`` of a compiled ``as_of``
+    query): it also lets through ``core_as_of.<table>(CAST('<instant>' AS TIMESTAMPTZ))`` and nothing else
+    of that schema. Agent text is always checked without it.
+    """
     if not isinstance(sql, str) or not sql.strip():
         raise SandboxRejected("empty", "the query is empty")
     if len(sql) > MAX_SQL_CHARS:
@@ -111,7 +119,7 @@ def precheck(sql: str) -> Checked:
     prefix = _PREFIX.match(sql)
     if prefix is None:
         tree = _parse_query(sql)
-        _check_tree(tree)
+        _check_tree(tree, as_of_macros)
         kind = "WITH" if tree.args.get("with_") or tree.args.get("with") else "SELECT"
         return Checked(kind, tree.sql(dialect=DIALECT, comments=False), tree)
     head = " ".join(prefix.group(1).upper().split())
@@ -119,11 +127,11 @@ def precheck(sql: str) -> Checked:
     kind = head.split()[0]
     if kind in {"DESCRIBE", "SUMMARIZE"} and not _looks_like_query(rest):
         table = _parse_table(rest)
-        _check_tree(table)
-        return Checked(kind, f"{head} {table.sql(dialect=DIALECT, comments=False)}", table)
+        _check_tree(table, as_of_macros)
+        return Checked(kind, f"{head} {table.sql(dialect=DIALECT, comments=False)}", table, head)
     tree = _parse_query(rest)
-    _check_tree(tree)
-    return Checked(kind, f"{head} {tree.sql(dialect=DIALECT, comments=False)}", tree)
+    _check_tree(tree, as_of_macros)
+    return Checked(kind, f"{head} {tree.sql(dialect=DIALECT, comments=False)}", tree, head)
 
 
 # --- parsing ---------------------------------------------------------------------------------------------
@@ -193,7 +201,7 @@ def _short(exc: Exception) -> str:
 # --- the tree walk ---------------------------------------------------------------------------------------
 
 
-def _check_tree(tree: exp.Expr) -> None:
+def _check_tree(tree: exp.Expr, as_of_macros: bool = False) -> None:
     ctes = {cte.alias_or_name.lower() for cte in tree.find_all(exp.CTE)}
     generated = 1.0
     for node in tree.walk():
@@ -202,7 +210,7 @@ def _check_tree(tree: exp.Expr) -> None:
         if isinstance(node, exp.With) and node.args.get("recursive"):
             raise SandboxRejected("recursive_cte", "recursive CTEs are not allowed")
         if isinstance(node, exp.Table):
-            _check_relation(node, ctes)
+            _check_relation(node, ctes, as_of_macros)
         if isinstance(node, exp.Func):
             _check_function(node)
             if isinstance(node, exp.GenerateSeries):
@@ -241,9 +249,29 @@ def _check_function(node: exp.Func) -> None:
         _size_arg(args[1] if len(args) > 1 else None, next(iter(names)))
 
 
-def _check_relation(table: exp.Table, ctes: set[str]) -> None:
+def _is_as_of_macro(table: exp.Table) -> bool:
+    """``core_as_of.<table>(CAST('<string>' AS TIMESTAMPTZ))`` exactly, as the compiler writes it."""
+    db, source = table.args.get("db"), table.this
+    if table.args.get("catalog") is not None or not isinstance(db, exp.Identifier):
+        return False
+    if str(db.this).lower() != AS_OF_SCHEMA or not isinstance(source, exp.Anonymous):
+        return False
+    if not _IDENT.match(str(source.name)) or len(source.expressions) != 1:
+        return False
+    arg = source.expressions[0]
+    return (
+        isinstance(arg, exp.Cast)
+        and isinstance(arg.this, exp.Literal)
+        and arg.this.is_string
+        and arg.to.is_type(exp.DataType.Type.TIMESTAMPTZ)
+    )
+
+
+def _check_relation(table: exp.Table, ctes: set[str], as_of_macros: bool = False) -> None:
     source = table.this
     if isinstance(source, exp.Func):
+        if as_of_macros and _is_as_of_macro(table):
+            return
         names = _function_names(source)
         if table.args.get("db") or table.args.get("catalog") or not names & TABLE_FUNCTIONS:
             raise SandboxRejected("function", f"table function {min(names)} is not allowed")

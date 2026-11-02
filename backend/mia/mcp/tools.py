@@ -20,8 +20,23 @@ TOOLS: tuple[str, ...] = (
     "sql_page",
     "sync_status",
     "entity_history",
+    "source_query_ga4",
+    "sync_request",
+    "repo_list",
+    "repo_tree",
+    "repo_search",
+    "repo_read",
+    "repo_log",
+    "actions_capabilities",
+    "actions_list",
+    "actions_get",
+    "actions_propose",
+    "actions_cancel",
 )
-"""Registered tool names; the read tools (P3.07) match ``mia.mcp.read_tools.READ_TOOLS``."""
+"""Registered tool names: the read tools (P3.07, ``mia.mcp.read_tools.READ_TOOLS``),
+``source_query_ga4`` (P5.02, ``mia.mcp.ga4_tool``), ``sync_request`` (P8.02, ``mia.mcp.sync_tool``) and the
+repo tools (P8.03, ``mia.mcp.repo_tools.REPO_TOOLS``) and the proposal tools (P9.01,
+``mia.mcp.action_tools.ACTIONS_TOOLS``)."""
 
 FORBIDDEN_WORDS = frozenset(
     {

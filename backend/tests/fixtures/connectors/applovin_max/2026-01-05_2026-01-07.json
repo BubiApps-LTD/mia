@@ -1,0 +1,142 @@
+{
+ "connector": "applovin_max",
+ "exchanges": [
+  {
+   "request": {
+    "headers": {
+     "Accept": "application/json"
+    },
+    "method": "GET",
+    "url": "https://r.applovin.com/maxReport?api_key=[REDACTED]&start=2026-01-05&end=2026-01-07&columns=day,application,package_name,platform,country,ad_format,network,max_ad_unit_id,max_ad_unit,impressions,estimated_revenue,ecpm&format=json&sort_day=ASC&sort_package_name=ASC&sort_platform=ASC&sort_max_ad_unit_id=ASC&sort_network=ASC&sort_country=ASC&sort_ad_format=ASC&limit=10000&offset=0"
+   },
+   "response": {
+    "headers": {
+     "Content-Type": "application/json; charset=utf-8"
+    },
+    "json": {
+     "code": 200,
+     "count": 8,
+     "results": [
+      {
+       "ad_format": "BANNER",
+       "application": "MagicWeather",
+       "country": "tr",
+       "day": "2026-01-05",
+       "ecpm": "1.388889",
+       "estimated_revenue": "1.250000",
+       "impressions": "900",
+       "max_ad_unit": "Home banner",
+       "max_ad_unit_id": "a1b2c3d4e5f60001",
+       "network": "APPLOVIN_EXCHANGE",
+       "package_name": "com.example.magicweather",
+       "platform": "android"
+      },
+      {
+       "ad_format": "REWARD",
+       "application": "MagicWeather",
+       "country": "tr",
+       "day": "2026-01-05",
+       "ecpm": "28.333333",
+       "estimated_revenue": "3.400000",
+       "impressions": "120",
+       "max_ad_unit": "Extra forecast",
+       "max_ad_unit_id": "a1b2c3d4e5f60002",
+       "network": "APPLOVIN_EXCHANGE",
+       "package_name": "com.example.magicweather",
+       "platform": "android"
+      },
+      {
+       "ad_format": "REWARD",
+       "application": "MagicWeather",
+       "country": "tr",
+       "day": "2026-01-05",
+       "ecpm": "25.625000",
+       "estimated_revenue": "2.050000",
+       "impressions": "80",
+       "max_ad_unit": "Extra forecast",
+       "max_ad_unit_id": "a1b2c3d4e5f60002",
+       "network": "FACEBOOK_NETWORK",
+       "package_name": "com.example.magicweather",
+       "platform": "android"
+      },
+      {
+       "ad_format": "INTER",
+       "application": "MagicWeather iOS",
+       "country": "us",
+       "day": "2026-01-05",
+       "ecpm": "24.380952",
+       "estimated_revenue": "5.120000",
+       "impressions": "210",
+       "max_ad_unit": "Between screens",
+       "max_ad_unit_id": "a1b2c3d4e5f60003",
+       "network": "ADMOB_BIDDING",
+       "package_name": "com.example.magicweather.ios",
+       "platform": "ios"
+      },
+      {
+       "ad_format": "BANNER",
+       "application": "PocketSky",
+       "country": "de",
+       "day": "2026-01-05",
+       "ecpm": "1.366667",
+       "estimated_revenue": "0.410000",
+       "impressions": "300",
+       "max_ad_unit": "Sky banner",
+       "max_ad_unit_id": "a1b2c3d4e5f60004",
+       "network": "APPLOVIN_EXCHANGE",
+       "package_name": "com.example.pocketsky",
+       "platform": "android"
+      },
+      {
+       "ad_format": "BANNER",
+       "application": "MagicWeather",
+       "country": "tr",
+       "day": "2026-01-06",
+       "ecpm": "1.294118",
+       "estimated_revenue": "1.100000",
+       "impressions": "850",
+       "max_ad_unit": "Home banner",
+       "max_ad_unit_id": "a1b2c3d4e5f60001",
+       "network": "APPLOVIN_EXCHANGE",
+       "package_name": "com.example.magicweather",
+       "platform": "android"
+      },
+      {
+       "ad_format": "INTER",
+       "application": "MagicWeather iOS",
+       "country": "us",
+       "day": "2026-01-06",
+       "ecpm": "25.263158",
+       "estimated_revenue": "4.800000",
+       "impressions": "190",
+       "max_ad_unit": "Between screens",
+       "max_ad_unit_id": "a1b2c3d4e5f60003",
+       "network": "ADMOB_BIDDING",
+       "package_name": "com.example.magicweather.ios",
+       "platform": "ios"
+      },
+      {
+       "ad_format": "BANNER",
+       "application": "MagicWeather",
+       "country": "tr",
+       "day": "2026-01-07",
+       "ecpm": "1.225000",
+       "estimated_revenue": "0.980000",
+       "impressions": "800",
+       "max_ad_unit": "Home banner",
+       "max_ad_unit_id": "a1b2c3d4e5f60001",
+       "network": "APPLOVIN_EXCHANGE",
+       "package_name": "com.example.magicweather",
+       "platform": "android"
+      }
+     ]
+    },
+    "status": 200
+   }
+  }
+ ],
+ "fixture_origin": "docs",
+ "format": "mia-connector-fixture",
+ "redacted": true,
+ "version": 1
+}

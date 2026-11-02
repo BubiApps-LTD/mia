@@ -8,10 +8,13 @@ import {
 } from "@tanstack/react-router";
 
 import {
+  ActionsRoute,
   ConnectionRoute,
   ConnectionsRoute,
   DataRoute,
+  McpRoute,
   OAuthCallbackRoute,
+  ProposalRoute,
   SettingsRoute,
   UnassignedRoute,
 } from "@/routes/connections";
@@ -87,6 +90,29 @@ const settingsRoute = createRoute({
   component: SettingsRoute,
 });
 
+// The MCP tab lives at /agents: /mcp itself is the MCP endpoint and never reaches the SPA (ADR-0027).
+const mcpRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/agents",
+  component: McpRoute,
+});
+
+const actionsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/actions",
+  component: ActionsRoute,
+});
+
+// The review page an agent's proposal links to (actions_propose answers with this panel URL).
+const proposalRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/actions/$proposalId",
+  component: function ProposalRouteComponent() {
+    const { proposalId } = proposalRoute.useParams();
+    return <ProposalRoute proposalId={proposalId} />;
+  },
+});
+
 const oauthCallbackRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/oauth/callback",
@@ -103,6 +129,9 @@ const routeTree = rootRoute.addChildren([
   unassignedRoute,
   dataRoute,
   settingsRoute,
+  mcpRoute,
+  actionsRoute,
+  proposalRoute,
   oauthCallbackRoute,
 ]);
 

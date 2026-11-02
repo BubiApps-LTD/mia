@@ -9,8 +9,14 @@ Two checks, each proven to turn red on a planted violation:
    The real tree is checked by ``lint-imports``; here the same contracts run against a throwaway package
    tree that contains a forbidden import, and must fail.
 2. The MCP tool list contains no approve/execute tool.
+3. Inside ``mia.actions.approval`` the executor is used only by ``ApprovalService.execute`` (P9.03), which
+   runs after the signed, single-use approval was verified and consumed.
+4. D-13 (P9.05): the write credential record is named only where it belongs: stored by the panel's
+   "Enable writes" step (``write_credentials``, the OAuth write sign-in), read only by the app's dispatcher,
+   checked by the state helper; the gate harnesses that stand in for the step are listed by name.
 """
 
+import ast
 import json
 import subprocess
 import sys
@@ -120,3 +126,111 @@ def test_tool_check_fails_on_a_planted_tool(name: str) -> None:
 @pytest.mark.parametrize("name", ["actions_propose", "actions_cancel", "actions_capabilities", "actions_get"])
 def test_tool_check_allows_proposal_tools(name: str) -> None:
     assert forbidden_tool_names([name]) == []
+
+
+# --- 3. the executor is called only from ApprovalService.execute (P9.03) -----------------------------------
+
+APPROVAL_MODULE = BACKEND / "mia" / "actions" / "approval.py"
+
+
+def executor_uses_outside_execute(source: str) -> list[str]:
+    """Places in the approval module that use ``executor`` outside ``ApprovalService.execute``."""
+    tree = ast.parse(source)
+    allowed: set[int] = set()
+    for top in tree.body:
+        if isinstance(top, ast.ClassDef) and top.name == "ApprovalService":
+            for item in top.body:
+                if isinstance(item, ast.AsyncFunctionDef | ast.FunctionDef) and item.name == "execute":
+                    allowed |= {id(n) for n in ast.walk(item)}
+    found: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name) and node.id == "executor" and id(node) not in allowed:
+            found.append(f"line {node.lineno}")
+        if isinstance(node, ast.Attribute) and node.attr == "executor" and id(node) not in allowed:
+            found.append(f"line {node.lineno}")
+        if isinstance(node, ast.ImportFrom) and node.module == "mia.actions.executor":
+            found.append(f"line {node.lineno}: imports names from the executor")
+    return found
+
+
+def test_the_executor_is_used_only_by_approval_service_execute() -> None:
+    source = APPROVAL_MODULE.read_text(encoding="utf-8")
+    assert "executor.execute(" in source
+    assert executor_uses_outside_execute(source) == []
+
+
+@pytest.mark.parametrize(
+    "planted",
+    [
+        "def shortcut(d, r):\n    return executor.execute(d, r)\n",
+        "class ApprovalService:\n    async def run_now(self, d, r):\n"
+        "        return await executor.execute(d, r)\n",
+        "from mia.actions.executor import execute\n",
+        "RUN = executor\n",
+    ],
+)
+def test_executor_check_fails_on_a_planted_caller(planted: str) -> None:
+    source = APPROVAL_MODULE.read_text(encoding="utf-8") + "\n\n" + planted
+    assert executor_uses_outside_execute(source) != []
+
+
+# --- 4. the write credential: stored only by "Enable writes", read only by the dispatcher (D-13) -----------
+
+MIA_PACKAGE = BACKEND / "mia"
+WRITE_RECORD_NAME = "write_credential_record_id"
+WRITE_RECORD_USERS = {
+    "mia.state.connections": "defines the record and the writes_enabled check",
+    "mia.panel_api.write_credentials": "the Enable/Disable writes step stores and deletes it",
+    "mia.panel_api.user_oauth": "the OAuth write sign-in stores its token there",
+    "mia.panel_api.connections": "shows whether writes are enabled, never the value",
+    "mia.app": "the dispatcher reads it to send an approved write",
+    "mia.actions.recovery": "the writes:recovery harness enables writes for its fake connection",
+    "mia.mcp.scope": "the isolation fixture site enables writes for its fake shared account",
+}
+
+
+def write_record_users(modules: dict[str, str]) -> set[str]:
+    """Modules (dotted name -> source) that name the write credential record."""
+    found: set[str] = set()
+    for dotted, source in modules.items():
+        for node in ast.walk(ast.parse(source)):
+            if (isinstance(node, ast.Name) and node.id == WRITE_RECORD_NAME) or (
+                isinstance(node, ast.Attribute) and node.attr == WRITE_RECORD_NAME
+            ):
+                found.add(dotted)
+            if isinstance(node, ast.alias) and node.name == WRITE_RECORD_NAME:
+                found.add(dotted)
+            if (
+                isinstance(node, ast.Constant)
+                and isinstance(node.value, str)
+                and "connection_write." in node.value
+            ):
+                found.add(dotted)
+    return found
+
+
+def _mia_modules() -> dict[str, str]:
+    out = {}
+    for path in sorted(MIA_PACKAGE.rglob("*.py")):
+        dotted = ".".join(path.relative_to(BACKEND).with_suffix("").parts)
+        out[dotted.removesuffix(".__init__")] = path.read_text(encoding="utf-8")
+    return out
+
+
+def test_the_write_credential_is_named_only_by_its_owners() -> None:
+    users = write_record_users(_mia_modules())
+    assert {"mia.panel_api.write_credentials", "mia.app"} <= users
+    assert users <= set(WRITE_RECORD_USERS), sorted(users - set(WRITE_RECORD_USERS))
+
+
+@pytest.mark.parametrize(
+    ("module", "planted"),
+    [
+        ("mia.mcp.action_tools", "from mia.state.connections import write_credential_record_id\n"),
+        ("mia.actions.proposals", "import mia.state.connections as c\nX = c.write_credential_record_id\n"),
+        ("mia.connectors.meta_ads.connector", "RECORD = 'connection_write.conn-1'\n"),
+    ],
+)
+def test_write_credential_check_fails_on_a_planted_user(module: str, planted: str) -> None:
+    modules = {**_mia_modules(), module: planted}
+    assert module in write_record_users(modules) - set(WRITE_RECORD_USERS)

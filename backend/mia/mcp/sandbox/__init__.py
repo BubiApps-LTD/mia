@@ -13,7 +13,7 @@
 - ``compile_query`` (``mia.mcp.sandbox.compiler``, P3.05) is the permission-aware compiler on top of the
   pre-check: it resolves every relation and function against the allowlists and rewrites logical names
   into project-filtered physical ones (U-09); ``resolve_scope`` gives the portfolio only to a token for
-  all projects. The ``as_of`` rewrite arrives with P7.06.
+  all projects. With ``as_of`` (P7.06) it reads every ``core`` table from its ``core_as_of`` macro.
 - ``Exposure``/``Policy`` (``mia.mcp.sandbox.exposure``, P3.09, S-10): ``mcp_exposure`` per column (consistent
   hash, hide), the per-token table allowlist and the "user-level tables" switch, applied by the compiler.
 """
@@ -27,6 +27,7 @@ from mia.mcp.sandbox.compiler import (
     Scope,
     ScopeDenied,
     compile_query,
+    parse_as_of,
     resolve_scope,
 )
 from mia.mcp.sandbox.exposure import Exposure, Policy
@@ -64,6 +65,7 @@ __all__ = [
     "Scope",
     "ScopeDenied",
     "compile_query",
+    "parse_as_of",
     "precheck",
     "resolve_scope",
     "resolve_timeout",

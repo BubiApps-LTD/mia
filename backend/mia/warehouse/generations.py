@@ -20,12 +20,16 @@ pointer names them or a query worker still has them open (``in_use``).
 import os
 import threading
 from collections.abc import Callable, Collection
+from contextlib import ExitStack
 from pathlib import Path
 from typing import Final
 
 import duckdb
 
+from mia.lake.barrier import publishing
 from mia.state.generations import PUBLISHED_DIR, Generation, GenerationStore, generation_file
+from mia.state.settings import MODELS_DIGEST_KEY, set_setting
+from mia.warehouse.graph import models_digest
 
 KEEP: Final = 2
 
@@ -100,17 +104,18 @@ class GenerationPublisher:
 
     def prune(self) -> list[Generation]:
         """Delete generations beyond the newest ``keep``, except the current one and those in use."""
-        current = self._store.current()
         busy = {Path(p).resolve() for p in self._in_use()}
         deleted = []
-        for generation in self._store.live()[self._keep :]:
-            path = generation.path(self._data_dir)
-            if (current is not None and generation.n == current.n) or path.resolve() in busy:
-                continue
-            path.unlink(missing_ok=True)
-            path.with_name(path.name + ".wal").unlink(missing_ok=True)
-            self._store.mark_pruned(generation.n)
-            deleted.append(generation)
+        with publishing(self._data_dir):  # P10.05: a backup snapshot pins the current generation first
+            current = self._store.current()
+            for generation in self._store.live()[self._keep :]:
+                path = generation.path(self._data_dir)
+                if (current is not None and generation.n == current.n) or path.resolve() in busy:
+                    continue
+                path.unlink(missing_ok=True)
+                path.with_name(path.name + ".wal").unlink(missing_ok=True)
+                self._store.mark_pruned(generation.n)
+                deleted.append(generation)
         return deleted
 
     # -------------------------------------------------------------------------------------------------------
@@ -128,6 +133,7 @@ class GenerationPublisher:
         for leftover in leftovers:
             leftover.unlink(missing_ok=True)
         cur = self._conn.cursor()
+        guard = ExitStack()  # P10.05: the rename and the pointer switch land on one side of a backup snapshot
         try:
             row = cur.execute("SELECT current_database()").fetchone()
             if row is None:  # pragma: no cover - current_database() always returns a row
@@ -140,15 +146,18 @@ class GenerationPublisher:
             finally:
                 cur.execute(f"DETACH {alias}")
             _fsync(partial)
+            guard.enter_context(publishing(self._data_dir))
             os.replace(partial, final)
             _fsync(self.published)
         except BaseException:
+            guard.close()
             for leftover in leftovers:
                 leftover.unlink(missing_ok=True)
             raise
         finally:
             cur.close()
-        generation = self._store.record_and_switch(n, final.stat().st_size)
+        with guard:
+            generation = self._store.record_and_switch(n, final.stat().st_size)
         self.publishes += 1
         return generation
 
@@ -164,4 +173,7 @@ def publish_warehouse(warehouse: Path, data_dir: Path, store: GenerationStore) -
         generation = GenerationPublisher(conn, data_dir, store).publish()
     if generation is None:  # pragma: no cover - a fresh publisher never coalesces
         raise RuntimeError("the publish was coalesced into another publish")
+    # P10.06: the model version this generation was built with; a startup after an upgrade that changed
+    # the models rebuilds in the background (mia.upgrade.models_changed).
+    set_setting(store.engine, MODELS_DIGEST_KEY, models_digest())
     return generation

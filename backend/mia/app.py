@@ -3,11 +3,19 @@
 """FastAPI application factory: the panel API under ``/api`` (P2.01), the MCP endpoint at ``/mcp`` (P3.01,
 ADR-0027) and the built panel SPA for every other GET (P2.01, ADR-0005)."""
 
+import asyncio
+import contextlib
+import json
+import logging
+import secrets
 import threading
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import datetime, timedelta
 from pathlib import Path
+from typing import Final
 
+import anyio.to_thread
 from fastapi import FastAPI
 from fastapi.exceptions import RequestValidationError
 from mcp.server.auth.provider import TokenVerifier
@@ -15,26 +23,66 @@ from sqlalchemy import Engine
 from starlette.routing import Route
 
 from mia import __version__
+from mia.actions.approval import KEY_BYTES as APPROVAL_KEY_BYTES
+from mia.actions.approval import ApprovalService
+from mia.actions.dispatch import DispatchRejectedError, DispatchRequest
+from mia.actions.proposals import ProposalService
+from mia.actions.recovery import recover
+from mia.backup import daily_backup
+from mia.connectors.base.live import LiveEntity
+from mia.connectors.registry import connector_by_id
+from mia.datadir import service_lock
+from mia.mcp.action_tools import ActionToolService
 from mia.mcp.audit import AuditLog
+from mia.mcp.ga4_tool import Ga4QueryService, refresh_warehouse
 from mia.mcp.reader import ReadService, generation_path
+from mia.mcp.repo_tools import RepoToolService
 from mia.mcp.server import MCP_PATH, apply_public_url, build_server, mount_app
+from mia.mcp.sync_tool import SyncRequestService
 from mia.mcp.tokens import StateTokenVerifier
+from mia.oauth.registry import client_lookup
+from mia.oauth.server import OAuthTokenVerifier, protect_mcp
+from mia.oauth.server import router as oauth_router
 from mia.panel_api import router as panel_router
 from mia.panel_api import validation_error
 from mia.panel_api.logs import LogBuffer
+from mia.panel_api.proxy import parse_trusted_proxies, trust_proxies
+from mia.panel_api.proxy import trusted_proxies as configured_trusted_proxies
 from mia.panel_api.security import LoginRateLimiter, PanelAuth
 from mia.panel_api.setup import DemoLoader
 from mia.panel_api.spa import mount_spa
 from mia.panel_api.spa import panel_dir as configured_panel_dir
+from mia.repos import REPO_BUCKET, RepoSync
+from mia.repos.read import RepoReader
+from mia.scheduler import JobKind, JobQueue, Scheduler
 from mia.state import data_dir as configured_data_dir
 from mia.state import open_state, state_path
-from mia.state.settings import public_url
+from mia.state.connections import credential_record_id, write_credential_record_id
+from mia.state.records import SqliteRecordStore
+from mia.state.settings import public_url, read_deny
 from mia.state.setup import mark_master_key_generated
 from mia.supervisor import QueryWorkerSupervisor
-from mia.vault import MASTER_KEY_PATH_ENV, install_log_redaction, load_master_key
+from mia.upgrade import check_for_update, models_changed, prepare_startup
+from mia.vault import MASTER_KEY_PATH_ENV, REDACTOR, Vault, install_log_redaction, load_master_key
 from mia.vault import master_key_path as configured_master_key_path
 
-__all__ = ["MASTER_KEY_PATH_ENV", "create_app"]
+__all__ = ["MASTER_KEY_PATH_ENV", "RUN_SCHEDULER", "create_app"]
+
+log = logging.getLogger(__name__)
+
+RUN_SCHEDULER = True
+"""Whether ``create_app()`` runs the in-process scheduler by default; the test suite switches it off so no
+test reaches github.com, and a test of the wiring passes ``scheduler=True``."""
+SCHEDULER_POLL: Final = timedelta(seconds=30)
+RECONCILE_EVERY: Final = timedelta(minutes=5)
+BACKUP_CHECK_EVERY: Final = timedelta(hours=1)
+"""How often the scheduler checks whether the daily local backup is due (P10.05)."""
+UPDATE_CHECK_EVERY: Final = timedelta(hours=24)
+"""How often the opt-in update check asks for the newest release while it is on (P10.06, U-05); the
+service looks every ``BACKUP_CHECK_EVERY`` whether the last answer is that old."""
+"""How often actions of unknown outcome are reconciled with a live read (P9.03); also once on startup."""
+APPROVAL_KEY_RECORD: Final = "writes.approval_key"
+SCHEDULER_STOP_WAIT: Final = 30.0  # seconds a stopping app waits for running jobs (T-02: the rest re-run)
 
 
 def create_app(
@@ -43,18 +91,30 @@ def create_app(
     data_dir: Path | None = None,
     token_verifier: TokenVerifier | None = None,
     panel_dir: Path | None = None,
+    trusted_proxies: str | None = None,
+    scheduler: bool | None = None,
 ) -> FastAPI:
     """Build the MIA ASGI application; ``data_dir`` defaults to ``$MIA_DATA_DIR`` or ``/data``.
 
     ``token_verifier`` checks MCP bearer tokens (S-03); the default checks the panel-issued tokens hashed in
     ``state.sqlite`` (P3.02) and admits nothing before the state is open. ``panel_dir`` is the built SPA
     (default ``$MIA_PANEL_DIR``); without one only the API, ``/healthz`` and ``/mcp`` are served.
+    ``trusted_proxies`` (default ``$MIA_TRUSTED_PROXIES``, empty) lists the reverse proxies whose forwarded
+    client address and scheme are honoured (P2.15); a malformed entry stops startup. ``scheduler`` (default
+    ``RUN_SCHEDULER``) runs the in-process scheduler (ADR-0004) with the hourly repo syncs (P8.02).
     """
     install_log_redaction()  # S-01: every log record of the process is scrubbed of known secrets
+    proxies = (
+        parse_trusted_proxies(trusted_proxies)
+        if trusted_proxies is not None
+        else configured_trusted_proxies()
+    )
     key_path = master_key_path if master_key_path is not None else configured_master_key_path()
     app_state: dict[str, Engine] = {}
-    verifier = (
-        token_verifier if token_verifier is not None else StateTokenVerifier(lambda: app_state.get("engine"))
+    # P10.01: OAuth access tokens (bound to the public URL's /mcp resource) next to the panel bearer tokens.
+    verifier = OAuthTokenVerifier(
+        token_verifier if token_verifier is not None else StateTokenVerifier(lambda: app_state.get("engine")),
+        lambda: app_state.get("engine"),
     )
     folder = data_dir if data_dir is not None else configured_data_dir()
     workers: dict[str, QueryWorkerSupervisor] = {}
@@ -83,14 +143,195 @@ def create_app(
         engine = app_state.get("engine")
         return AuditLog(engine) if engine is not None else None
 
-    mcp_server = build_server(verifier, reader, audit)
-    mcp_app = mount_app(mcp_server)
+    def sealed_values(record: str) -> dict[str, str]:
+        engine, loaded = app_state.get("engine"), getattr(app_ref.get("app"), "state", None)
+        key = getattr(loaded, "master_key", None)
+        if engine is None or key is None:
+            raise LookupError("MIA is starting")
+        vault = Vault(key.key, SqliteRecordStore(engine))
+        if not vault.exists(record):
+            raise LookupError(record)
+        values = json.loads(vault.get(record).reveal())
+        out = {str(k): str(v) for k, v in values.items()} if isinstance(values, dict) else {}
+        for value in out.values():
+            REDACTOR.register(value)
+        return out
+
+    def credential(connection_id: str) -> dict[str, str]:
+        # A connection's read credential for source_query_ga4 (P5.02), repo sync (P8.02) and the live reads
+        # of the write engine; never returned (U-08, S-01).
+        return sealed_values(credential_record_id(connection_id))
+
+    def write_credential(connection_id: str) -> dict[str, str]:
+        # D-13 (P9.05): only the dispatcher sends a write, and only with the connection's separate write
+        # credential, saved by the panel's "Enable writes" step; without it nothing is sent.
+        return sealed_values(write_credential_record_id(connection_id))
+
+    app_ref: dict[str, FastAPI] = {}
+    ga4 = Ga4QueryService(
+        lambda: app_state.get("engine"),
+        reader,
+        folder / "lake",
+        credential,
+        lambda engine: refresh_warehouse(folder, engine),
+    )
+    # P8.02: repo sync into <data>/repos; sync_request runs one repository's sync now. The token comes from
+    # the GitHub connection's vault record (U-08) and reaches git only through its scrubbed environment.
+    repo_sync = RepoSync(lambda: app_state.get("engine"), folder / "repos", credential)
+
+    # P8.03: the repo read tools over those clones; the owner's deny list additions come from settings.
+    def deny_extra() -> list[str]:
+        engine = app_state.get("engine")
+        return read_deny(engine) if engine is not None else []
+
+    run_scheduler = RUN_SCHEDULER if scheduler is None else scheduler
+
+    def plan_repo_syncs(queue: JobQueue, now: datetime) -> int:
+        # A failing tick (state busy, unreadable clone folder) is logged; the next tick plans again.
+        try:
+            return repo_sync.plan(queue, now)
+        except Exception:
+            log.exception("planning the repo syncs failed")
+            return 0
+
+    async def run_scheduler_loop(running: Scheduler, stop: asyncio.Event) -> None:
+        while not stop.is_set():
+            try:
+                await running.run(stop, poll=SCHEDULER_POLL)
+            except Exception:
+                log.exception("the scheduler stopped on an error; restarting")
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(stop.wait(), SCHEDULER_POLL.total_seconds())
+
+    repo_reader = RepoReader(repo_sync, deny=deny_extra)
+
+    # P9.01: write proposals read the entity's live state through its connection's connector (the
+    # credential stays in the vault, U-08) and check the campaign's project in the published link.
+    async def live_read(connection_id: str, source: str, entity: str) -> LiveEntity:
+        values = await anyio.to_thread.run_sync(credential, connection_id)
+        connector = type(connector_by_id(source))(values)  # type: ignore[call-arg]
+        result: LiveEntity = await connector.live_get(entity)  # type: ignore[attr-defined]
+        return result
+
+    def panel_base() -> str | None:
+        engine = app_state.get("engine")
+        return public_url(engine) if engine is not None else None
+
+    proposals = ProposalService(
+        lambda: app_state.get("engine"), live_read, reader.campaign_assignment, panel_base=panel_base
+    )
+
+    # P9.03: approved actions are sent through the connector's ``apply_write`` (the platform write tasks
+    # P9.06-P9.09 add it); the approval HMAC key is a vault record created on first use (S-01).
+    async def dispatch(request: DispatchRequest) -> None:
+        try:
+            values = await anyio.to_thread.run_sync(write_credential, request.connection_id)
+        except LookupError:
+            raise DispatchRejectedError("writes are not enabled for this connection") from None
+        connector = type(connector_by_id(request.source))(values)  # type: ignore[call-arg]
+        apply_write = getattr(connector, "apply_write", None)
+        if apply_write is None:
+            raise DispatchRejectedError(f"{request.source} has no write support in this version")
+        await apply_write(request)
+
+    approval_key_lock = threading.Lock()
+
+    def approval_key() -> bytes:
+        engine, loaded = app_state.get("engine"), getattr(app_ref.get("app"), "state", None)
+        key = getattr(loaded, "master_key", None)
+        if engine is None or key is None:
+            raise LookupError("MIA is starting")
+        vault = Vault(key.key, SqliteRecordStore(engine))
+        with approval_key_lock:
+            if not vault.exists(APPROVAL_KEY_RECORD):
+                vault.put(APPROVAL_KEY_RECORD, secrets.token_hex(APPROVAL_KEY_BYTES))
+            return bytes.fromhex(vault.get(APPROVAL_KEY_RECORD).reveal())
+
+    # P9.10: a manual_required action links to its entity in the platform UI; the account ID comes from
+    # the connection's read credential (never shown itself, U-08).
+    async def ui_link(connection_id: str, source: str, entity: str, campaign_id: str) -> str | None:
+        values = await anyio.to_thread.run_sync(credential, connection_id)
+        connector = type(connector_by_id(source))(values)  # type: ignore[call-arg]
+        link = getattr(connector, "ui_link", None)
+        found = None if link is None else link(entity, campaign_id)
+        return found if isinstance(found, str) else None
+
+    approvals = ApprovalService(
+        lambda: app_state.get("engine"),
+        live_read,
+        reader.campaign_assignment,
+        dispatch,
+        approval_key,
+        ui_link=ui_link,
+    )
+
+    async def backup_loop(stop: asyncio.Event) -> None:
+        # P10.05: a local backup when the newest in <data dir>/backups is a day old; keeps backup.keep.
+        while not stop.is_set():
+            try:
+                await anyio.to_thread.run_sync(daily_backup, folder)
+            except Exception:
+                log.exception("the daily backup failed; it is tried again within the hour")
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(stop.wait(), BACKUP_CHECK_EVERY.total_seconds())
+
+    async def update_check_loop(engine: Engine, stop: asyncio.Event) -> None:
+        # P10.06: off by default; with updates.check off no request is made (U-05). One request a day.
+        while not stop.is_set():
+            try:
+                await check_for_update(engine, every=UPDATE_CHECK_EVERY)
+            except Exception:
+                log.exception("the update check failed; it is tried again within the hour")
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(stop.wait(), BACKUP_CHECK_EVERY.total_seconds())
+
+    async def model_rebuild(engine: Engine) -> None:
+        # P10.06: the models changed with the upgrade; the old generation keeps serving until the rebuilt
+        # one is published (the pointer switch is atomic, ADR-0022).
+        try:
+            n = await anyio.to_thread.run_sync(refresh_warehouse, folder, engine)
+            log.info("the warehouse was rebuilt with this version's models: generation %s", n)
+        except Exception:
+            log.exception("the background rebuild after the upgrade failed; the old generation keeps serving")
+
+    async def reconcile_loop(stop: asyncio.Event) -> None:
+        # S-05: on startup and then periodically, actions whose outcome is unknown are settled by a live
+        # read; nothing is sent again.
+        while not stop.is_set():
+            await recover(approvals)
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(stop.wait(), RECONCILE_EVERY.total_seconds())
+
+    mcp_server = build_server(
+        verifier,
+        reader,
+        audit,
+        ga4,
+        SyncRequestService(repo_sync),
+        RepoToolService(repo_reader),
+        ActionToolService(proposals, reader),
+    )
+    # P10.01: a 401 from /mcp names the RFC 9728 metadata once the public HTTPS URL is set.
+    mcp_app = protect_mcp(mount_app(mcp_server), lambda: app_state.get("engine"))
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        # P10 review rx: the service holds the data folder's service lock (shared) from before the startup
+        # upgrade until it has stopped, so `mia restore` (exclusive) is refused while it runs; a start
+        # during a restore waits for the restore to finish.
+        with contextlib.ExitStack() as held:
+            await anyio.to_thread.run_sync(held.enter_context, service_lock(folder))
+            async with serve(app):
+                yield
+
+    @asynccontextmanager
+    async def serve(app: FastAPI) -> AsyncIterator[None]:
         # S-01: load the master key on startup; the key file is generated on first start. A missing,
         # unreadable or malformed key stops startup instead of running without a vault.
         app.state.master_key = load_master_key(key_path)
+        # P10.06: version check, pre-upgrade backup, lake format and migrations before the state opens; a
+        # failed migration puts state.sqlite back and stops startup with the rollback instructions.
+        app.state.upgrade = await anyio.to_thread.run_sync(prepare_startup, folder)
         # T-05: state.sqlite is created or upgraded to the head revision before serving; a database
         # written by a newer version stops startup (no downgrade).
         app.state.state_engine = open_state(state_path(data_dir))
@@ -103,8 +344,31 @@ def create_app(
             app.state.state_engine, app.state.master_key.key, limiter=login_limiter
         )
         app.state.demo_loader = demo_loader
+        app.state.approvals = approvals  # the panel's Actions page (P9.04) approves and executes through it
+        app.state.proposals = proposals  # ... and reviews, undoes (a new proposal) and sets the guardrails
         # P2.09: the Settings page shows the newest records of this process (already redacted, S-01).
         log_buffer.install()
+        stop = asyncio.Event()
+        loop_task: asyncio.Task[None] | None = None
+        backup_task: asyncio.Task[None] | None = None
+        update_task: asyncio.Task[None] | None = None
+        rebuild_task: asyncio.Task[None] | None = None
+        if run_scheduler:
+            # ADR-0004: the scheduler runs in this process. It runs only the kinds it has a handler for: the
+            # repo syncs (P8.02: first clone, hourly fetch, removal of clones no project binds any more).
+            repo_scheduler = Scheduler(
+                JobQueue(app.state.state_engine),
+                {JobKind.REPO_SYNC: repo_sync.handle},
+                planners=[plan_repo_syncs],
+                default_bucket=REPO_BUCKET,
+                only_handled=True,
+            )
+            loop_task = asyncio.create_task(run_scheduler_loop(repo_scheduler, stop))
+            backup_task = asyncio.create_task(backup_loop(stop))
+            update_task = asyncio.create_task(update_check_loop(app.state.state_engine, stop))
+            if models_changed(app.state.state_engine):
+                rebuild_task = asyncio.create_task(model_rebuild(app.state.state_engine))
+        reconcile_task = asyncio.create_task(reconcile_loop(stop))
         try:
             # Host/Origin validation admits the configured public URL next to the loopback hosts.
             apply_public_url(mcp_server, public_url(app.state.state_engine))
@@ -112,6 +376,17 @@ def create_app(
             async with mcp_server.session_manager.run():
                 yield
         finally:
+            stop.set()
+            with contextlib.suppress(TimeoutError, asyncio.CancelledError):
+                await asyncio.wait_for(reconcile_task, SCHEDULER_STOP_WAIT)
+            if loop_task is not None:
+                # Jobs still running after the wait go back to the queue on the next start (T-02).
+                with contextlib.suppress(TimeoutError, asyncio.CancelledError):
+                    await asyncio.wait_for(loop_task, SCHEDULER_STOP_WAIT)
+            for task in (backup_task, update_task, rebuild_task):
+                if task is not None:
+                    with contextlib.suppress(TimeoutError, asyncio.CancelledError):
+                        await asyncio.wait_for(task, SCHEDULER_STOP_WAIT)
             log_buffer.uninstall()
             demo_loader.join()  # a demo load started by the wizard finishes before the state closes
             app_state.pop("engine", None)
@@ -125,16 +400,21 @@ def create_app(
     app = FastAPI(
         title="MIA", version=__version__, lifespan=lifespan, openapi_url=None, docs_url=None, redoc_url=None
     )
+    app_ref["app"] = app
     app.state.mcp_server = mcp_server
     # P2.07: the panel's fixed warehouse reads (Unassigned) go through the same query worker (T-01).
     app.state.query_worker = worker
     # P2.08: the Data page reads through the MCP read service: the same compiler and sandbox (S-02, U-09).
     app.state.read_service = reader
+    app.state.repo_sync = repo_sync
     # P2.09: the Settings page (backups folder, about, logs).
     app.state.data_dir = folder
     app.state.log_buffer = log_buffer
     # U-08: a rejected request body is described, never echoed (a credential sent in a wrong shape).
     app.add_exception_handler(RequestValidationError, validation_error)
+    # S-06/S-09: behind the TLS reverse proxy the login rate limit keys on the forwarded client address, and
+    # only when the direct peer is a configured trusted proxy (P2.15).
+    trust_proxies(app, proxies)
 
     @app.get("/healthz", include_in_schema=False)
     async def healthz() -> dict[str, str]:
@@ -143,6 +423,11 @@ def create_app(
     # The MCP app is routed for the exact path /mcp only (no /mcp/mcp, no /mcp/ redirect; ADR-0027 amendment):
     # its bearer middleware wraps only the MCP route, and routes added later and unknown paths stay FastAPI's.
     app.include_router(panel_router)
+    # P10.01: the OAuth 2.1 authorization server (metadata, /oauth/authorize, /oauth/token, opt-in DCR);
+    # clients come from the lookup in app.state.oauth_clients (P10.02: CIMD through the restricted fetcher,
+    # then the clients registered in the panel or through DCR).
+    app.state.oauth_clients = client_lookup(lambda: app_state.get("engine"))
+    app.include_router(oauth_router)
     app.router.routes.append(Route(MCP_PATH, endpoint=mcp_app))
     spa = panel_dir if panel_dir is not None else configured_panel_dir()
     if spa is not None:

@@ -3,21 +3,30 @@
 import { useQuery } from "@tanstack/react-query";
 
 import {
+  type ActionsList,
   type AuthStatus,
   type ConnectionDetail,
   type ConnectionSummary,
   type DataCatalog,
   type DataFreshness,
+  type GitHubConnectionInfo,
   type ProjectDetail,
   type ProjectInfo,
+  type ProjectRepoInfo,
+  type ProposalReview,
+  type ReadDenyInfo,
   type SetupState,
   type SourceCard,
   type TableDetail,
   type LogList,
+  type McpCalls,
+  type McpTab,
+  type OAuthSection,
   type QueryRows,
   type SessionInfo,
   type SettingsState,
   type UnassignedList,
+  type WriteSettings,
   setCsrfToken,
 } from "@/api/client";
 import { errorMessage, useApi } from "@/api/context";
@@ -30,7 +39,17 @@ export const SOURCES_QUERY_KEY = ["sources"] as const;
 export const UNASSIGNED_QUERY_KEY = ["unassigned"] as const;
 export const DATA_QUERY_KEY = ["data"] as const;
 export const SETTINGS_QUERY_KEY = ["settings"] as const;
+export const READ_DENY_QUERY_KEY = ["repo-read-deny"] as const;
 export const SESSIONS_QUERY_KEY = ["auth-sessions"] as const;
+export const MCP_QUERY_KEY = ["mcp"] as const;
+export const OAUTH_QUERY_KEY = ["mcp-oauth"] as const;
+export const GITHUB_QUERY_KEY = ["github-connections"] as const;
+export const ACTIONS_QUERY_KEY = ["actions"] as const;
+export const WRITE_SETTINGS_QUERY_KEY = ["actions", "settings"] as const;
+
+export function proposalQueryKey(proposalId: string) {
+  return ["actions", "proposal", proposalId] as const;
+}
 
 export function connectionQueryKey(connectionId: string) {
   return ["connections", connectionId] as const;
@@ -38,6 +57,10 @@ export function connectionQueryKey(connectionId: string) {
 
 export function projectQueryKey(projectId: string) {
   return ["projects", projectId] as const;
+}
+
+export function projectReposQueryKey(projectId: string) {
+  return ["project-repos", projectId] as const;
 }
 
 /** Whether the admin password is set and this browser is signed in; remembers the session's CSRF token. */
@@ -95,6 +118,37 @@ export function useProject(projectId: string) {
         params: { path: { project_id: projectId } },
       });
       if (data === undefined) throw new Error(errorMessage(error, "The project is not available."));
+      return data;
+    },
+  });
+}
+
+/** The GitHub connections (fine-grained access tokens) with their expiry; never a token (P8.01). */
+export function useGitHubConnections() {
+  const client = useApi();
+  return useQuery({
+    queryKey: GITHUB_QUERY_KEY,
+    queryFn: async (): Promise<GitHubConnectionInfo[]> => {
+      const { data, error } = await client.GET("/api/github/connections");
+      if (data === undefined)
+        throw new Error(errorMessage(error, "The GitHub connections are not available."));
+      return data;
+    },
+  });
+}
+
+/** The project's repositories with their role and monorepo paths (P8.01). */
+export function useProjectRepos(projectId: string, enabled = true) {
+  const client = useApi();
+  return useQuery({
+    queryKey: projectReposQueryKey(projectId),
+    enabled,
+    queryFn: async (): Promise<ProjectRepoInfo[]> => {
+      const { data, error } = await client.GET("/api/projects/{project_id}/repos", {
+        params: { path: { project_id: projectId } },
+      });
+      if (data === undefined)
+        throw new Error(errorMessage(error, "The project's repositories are not available."));
       return data;
     },
   });
@@ -263,6 +317,108 @@ export function useSessions() {
       const { data, error } = await client.GET("/api/auth/sessions");
       if (data === undefined)
         throw new Error(errorMessage(error, "The sessions are not available."));
+      return data;
+    },
+  });
+}
+
+/** The MCP tab: the endpoint, every token (never the token itself) and the projects a token can be limited to. */
+export function useMcpTab() {
+  const client = useApi();
+  return useQuery({
+    queryKey: MCP_QUERY_KEY,
+    queryFn: async (): Promise<McpTab> => {
+      const { data, error } = await client.GET("/api/mcp");
+      if (data === undefined) throw new Error(errorMessage(error, "The MCP tab is not available."));
+      return data;
+    },
+  });
+}
+
+/** The MCP tab's OAuth section: status, the DCR switch, stored clients (never a secret) and live grants. */
+export function useOAuthSection() {
+  const client = useApi();
+  return useQuery({
+    queryKey: OAUTH_QUERY_KEY,
+    queryFn: async (): Promise<OAuthSection> => {
+      const { data, error } = await client.GET("/api/mcp/oauth");
+      if (data === undefined)
+        throw new Error(errorMessage(error, "The OAuth settings are not available."));
+      return data;
+    },
+  });
+}
+
+/** The recent MCP tool calls, newest first; `tokenId` narrows them to one token. */
+export function useMcpCalls(tokenId: string) {
+  const client = useApi();
+  return useQuery({
+    queryKey: [...MCP_QUERY_KEY, "calls", tokenId] as const,
+    placeholderData: (previous) => previous, // keep the table while another token's calls load
+    queryFn: async (): Promise<McpCalls> => {
+      const { data, error } = await client.GET("/api/mcp/calls", {
+        params: { query: tokenId === "" ? {} : { token_id: tokenId } },
+      });
+      if (data === undefined)
+        throw new Error(errorMessage(error, "The recent calls are not available."));
+      return data;
+    },
+  });
+}
+
+/** The repo read deny list the repo tools apply: built-in patterns plus the owner's additions (P8.03). */
+export function useRepoReadDeny() {
+  const client = useApi();
+  return useQuery({
+    queryKey: READ_DENY_QUERY_KEY,
+    queryFn: async (): Promise<ReadDenyInfo> => {
+      const { data, error } = await client.GET("/api/github/read-deny");
+      if (data === undefined)
+        throw new Error(errorMessage(error, "The repo read deny list is not available."));
+      return data;
+    },
+  });
+}
+
+/** Proposals of every project: the open ones (waiting for the owner or an outcome) or the whole history. */
+export function useActions(view: "open" | "history") {
+  const client = useApi();
+  return useQuery({
+    queryKey: [...ACTIONS_QUERY_KEY, "list", view] as const,
+    queryFn: async (): Promise<ActionsList> => {
+      const { data, error } = await client.GET("/api/actions", { params: { query: { view } } });
+      if (data === undefined)
+        throw new Error(errorMessage(error, "The proposals are not available."));
+      return data;
+    },
+  });
+}
+
+/** One proposal for review: the platform diff, guardrails, rationale, evidence and audit trail. */
+export function useProposalReview(proposalId: string) {
+  const client = useApi();
+  return useQuery({
+    queryKey: proposalQueryKey(proposalId),
+    queryFn: async (): Promise<ProposalReview> => {
+      const { data, error } = await client.GET("/api/actions/proposals/{proposal_id}", {
+        params: { path: { proposal_id: proposalId } },
+      });
+      if (data === undefined)
+        throw new Error(errorMessage(error, "The proposal is not available."));
+      return data;
+    },
+  });
+}
+
+/** The write master switch, enablement, limits, budget ceilings and account limits. */
+export function useWriteSettings() {
+  const client = useApi();
+  return useQuery({
+    queryKey: WRITE_SETTINGS_QUERY_KEY,
+    queryFn: async (): Promise<WriteSettings> => {
+      const { data, error } = await client.GET("/api/actions/settings");
+      if (data === undefined)
+        throw new Error(errorMessage(error, "The write settings are not available."));
       return data;
     },
   });

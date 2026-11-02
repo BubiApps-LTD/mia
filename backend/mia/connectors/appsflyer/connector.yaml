@@ -1,0 +1,212 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# C-14 AppsFlyer (docs/connectors/appsflyer.md): the Aggregate and Raw Data Pull APIs of the apps the
+# connection names, with a V2 API token. Which streams the account's package can read is detected per app
+# with one test call (plan_access, ADR-0030); a stream AppsFlyer refuses (403) is skipped, never failed.
+id: appsflyer
+display_name: AppsFlyer
+category: mmp
+connection_level: project
+api_version: v5
+auth:
+  type: api_key
+  credential_schema:
+    type: object
+    required: [api_token, app_ids]
+    properties:
+      api_token:
+        type: string
+        title: API token (V2)
+        description: >-
+          An AppsFlyer API token V2 (Security center → API tokens). Tokens created before 2026-03-10 were
+          revoked by AppsFlyer; create a new one. MIA only reads reports with it.
+        pattern: "^[A-Za-z0-9._-]{20,4096}$"
+        format: password
+      app_ids:
+        type: string
+        title: App IDs
+        description: >-
+          The AppsFlyer app IDs of this project's apps, separated by commas: id followed by the App Store ID
+          for iOS (id123456789), the package name for Android (com.example.app).
+        pattern: "^[A-Za-z0-9_.]{3,128}([ ,]+[A-Za-z0-9_.]{3,128})*$"
+  guides:
+    - https://support.appsflyer.com/hc/en-us/articles/207034366
+    - https://dev.appsflyer.com/hc/reference/get_app-id-installs-report-v5
+  notice: >-
+    AppsFlyer's free Zero plan does not measure attribution, and raw data reports need a package that
+    includes them. MIA tests each report per app and reads only the ones your package allows; the others are
+    listed as unavailable.
+  steps:
+    - text: In AppsFlyer open Security center → API tokens and create (or copy) a V2 API token.
+      url: https://support.appsflyer.com/hc/en-us/articles/207034366
+    - text: Enter the token and the app IDs of this project's apps (iOS id123456789, Android package name).
+egress_domains:
+  - hq1.appsflyer.com
+rate_limit:
+  # AppsFlyer counts calls per app and report per day (aggregate: 24 for a range of 3 days or more; raw
+  # data: 24 for installs, 12 for in-app events). A slow pace; a 429 waits for the next window.
+  requests_per_second: 0.5
+  requests_per_hour: 300
+  retry_after_headers: [Retry-After]
+  max_inline_wait_seconds: 60
+streams:
+  - name: agg_geo_by_date
+    cursor: date_window
+    max_window_days: 31
+    backfill_depth_days: 760
+    restatement_days: 14
+    replacement:
+      mode: replace_scope
+      scope: [account, source_date]
+    schedule:
+      every: 6h
+      publication_lag_days: 0
+    retention_window_days: 760
+    caveats: >-
+      Aggregate Pull API geo_by_date_report per UTC day, country, agency, media source and campaign:
+      impressions, clicks, installs, sessions, loyal users, total revenue and total cost in USD as AppsFlyer
+      reports them. Cost is present only for user acquisition campaigns of partners that send cost.
+      AppsFlyer's ratios (CTR, conversion rate, ROI, ARPU, average eCPI) and the per-event columns stay in
+      extra_columns. The last 14 days are read again on every pull; history goes back 25 months.
+  - name: agg_partners_by_date
+    cursor: date_window
+    max_window_days: 31
+    backfill_depth_days: 760
+    restatement_days: 14
+    replacement:
+      mode: replace_scope
+      scope: [account, source_date]
+    schedule:
+      every: 6h
+      publication_lag_days: 0
+    retention_window_days: 760
+    caveats: >-
+      Aggregate Pull API partners_by_date_report per UTC day, agency, media source and campaign (no country):
+      the same counts as agg_geo_by_date, summed by AppsFlyer over countries. Never add the two reports.
+  - name: installs
+    cursor: date_window
+    max_window_days: 1
+    backfill_depth_days: 60
+    restatement_days: 1
+    replacement:
+      mode: replace_scope
+      scope: [account, source_date]
+    schedule:
+      every: 1d
+      publication_lag_days: 0
+    retention_window_days: 90
+    caveats: >-
+      Raw Data Pull API installs_report: one line per non-organic install (attributed touch, media source,
+      campaign, device IDs). Needs a package with raw data; a 403 disables the stream (plan_access). One
+      request per UTC day with at most 1,000,000 lines; a day that reaches the limit is read again hour by
+      hour. AppsFlyer serves 60 days of installs within the last 90 days; a missed day is retried before then.
+  - name: organic_installs
+    cursor: date_window
+    max_window_days: 1
+    backfill_depth_days: 60
+    restatement_days: 1
+    replacement:
+      mode: replace_scope
+      scope: [account, source_date]
+    schedule:
+      every: 1d
+      publication_lag_days: 0
+    retention_window_days: 90
+    caveats: >-
+      Raw Data Pull API organic_installs_report: one line per organic install. Same limits as installs.
+  - name: in_app_events
+    cursor: date_window
+    max_window_days: 1
+    backfill_depth_days: 31
+    restatement_days: 1
+    replacement:
+      mode: replace_scope
+      scope: [account, source_date]
+    schedule:
+      every: 1d
+      publication_lag_days: 0
+    retention_window_days: 31
+    caveats: >-
+      Raw Data Pull API in_app_events_report: one line per non-organic in-app event with its revenue as
+      the SDK sent it. AppsFlyer serves events for 31 days only; a day never read in that time is a
+      permanent gap (meta.gaps).
+  - name: organic_in_app_events
+    cursor: date_window
+    max_window_days: 1
+    backfill_depth_days: 31
+    restatement_days: 1
+    replacement:
+      mode: replace_scope
+      scope: [account, source_date]
+    schedule:
+      every: 1d
+      publication_lag_days: 0
+    retention_window_days: 31
+    caveats: >-
+      Raw Data Pull API organic_in_app_events_report: one line per organic in-app event. Same limits as
+      in_app_events.
+  - name: uninstalls
+    cursor: date_window
+    max_window_days: 1
+    backfill_depth_days: 31
+    restatement_days: 1
+    replacement:
+      mode: replace_scope
+      scope: [account, source_date]
+    schedule:
+      every: 1d
+      publication_lag_days: 0
+    retention_window_days: 31
+    caveats: >-
+      Raw Data Pull API uninstall_events_report: one line per uninstall AppsFlyer measured for a
+      non-organic user, on the day AppsFlyer detected it. Read like in_app_events.
+  - name: ad_revenue
+    cursor: date_window
+    max_window_days: 1
+    backfill_depth_days: 31
+    restatement_days: 1
+    replacement:
+      mode: replace_scope
+      scope: [account, source_date]
+    schedule:
+      every: 1d
+      publication_lag_days: 0
+    retention_window_days: 31
+    caveats: >-
+      Raw Data Pull API ad_revenue_raw: one line per ad revenue event of attributed users as the mediation
+      SDK reported it to AppsFlyer. Needs the ad revenue product; a 403 disables the stream.
+  - name: skan_daily
+    cursor: date_window
+    max_window_days: 31
+    backfill_depth_days: 760
+    restatement_days: 40
+    replacement:
+      mode: replace_scope
+      scope: [account, source_date]
+    schedule:
+      every: 1d
+      publication_lag_days: 0
+    retention_window_days: 760
+    caveats: >-
+      SKAN aggregated performance report (/api/skadnetworks/v3, SKAN 4; SKAN 4 fields are empty for SKAN 3
+      postbacks) of each iOS app per install day (date_type install), media source, campaign and postback
+      dimensions, view_type unified, modeled_conversion_values false. One raw row per line and measure as
+      AppsFlyer counted it. The CSV columns are not documented and are read by name until P6.10 pins them
+      from a real answer. Postbacks arrive up to about 35 days after the install, so the last 40 days are
+      read again and the newest pull of an app day replaces it in full. Android apps have no SKAN data and
+      are never asked; a 403 disables the stream (plan_access).
+  - name: plan_access
+    cursor: full_snapshot
+    max_window_days: 1
+    backfill_depth_days: 0
+    restatement_days: 0
+    replacement:
+      mode: append
+    schedule:
+      every: 1d
+      publication_lag_days: 0
+    retention_window_days: null
+    caveats: >-
+      The answer of one small test call per app and stream (ADR-0030): available, or plan_or_permission when
+      AppsFlyer refused it with 403 (the package does not include it, or the token's user lacks access). A
+      data pull refused with 403 adds a row too. The newest row of an app and stream decides; streams are
+      tested again every day, so an upgraded package is picked up without a new connection.

@@ -1,9 +1,9 @@
 # Environments and local setup
 
-> Last updated: 2026-10-30 — P0.05 · Source: blueprint §18.5 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-11-01 — P12.02 · Source: blueprint §18.5 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 - **Development:** `make dev`. Backend `uvicorn --reload`, panel `vite`, demo data. No credentials needed.
-- **Live check:** `mia dev live-check` with the developer's own credentials (local, manual).
+- **Live check:** `mia dev live-check` with the developer's own credentials (local, manual; the maintainer routine runs it twice a week, [testing](../connectors/testing.md)).
 - **Pilot (P11):** A real installation on BubiApps' own server (M-04).
 
 ## Current state (2026-10-30)

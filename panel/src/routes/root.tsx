@@ -2,6 +2,7 @@
 
 import { Outlet } from "@tanstack/react-router";
 
+import { SignOutButton } from "@/components/sign-out-button";
 import { ThemeSelect } from "@/theme/theme-select";
 
 export function RootLayout() {
@@ -14,8 +15,9 @@ export function RootLayout() {
       >
         Skip to main content
       </a>
-      <header className="mx-auto flex max-w-5xl justify-end px-6 pt-4">
+      <header className="mx-auto flex max-w-5xl items-center justify-end gap-4 px-6 pt-4">
         <ThemeSelect />
+        <SignOutButton />
       </header>
       <main id="main" tabIndex={-1} className="mx-auto max-w-5xl p-6 focus:outline-none">
         <Outlet />

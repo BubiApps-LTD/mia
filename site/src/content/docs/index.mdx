@@ -1,0 +1,129 @@
+---
+title: MIA
+description: All your app growth data. One MCP. Your server. A self-hosted, open source data layer for mobile app developers and their AI agents.
+template: splash
+hero:
+  tagline: MIA pulls your ad, revenue, store, analytics and code data into one versioned store on your own server and gives it to any AI agent through one MCP server.
+  actions:
+    - text: Install
+      link: /install/
+      icon: right-arrow
+    - text: Star on GitHub
+      link: https://github.com/BubiApps-LTD/mia
+      icon: github
+      variant: secondary
+---
+
+import { Badge, Card, CardGrid, Steps } from "@astrojs/starlight/components";
+
+<div class="badges">
+  <Badge text="self-hosted" variant="success" size="large" />
+  <Badge text="open source (AGPL-3.0)" variant="note" size="large" />
+  <Badge text="MCP" variant="tip" size="large" />
+</div>
+
+```bash
+curl -fsSL https://getmia.download/install.sh | sh
+```
+
+The installer is short; [read it first](https://github.com/BubiApps-LTD/mia/blob/main/deploy/install.sh). It checks Docker, creates `~/mia`, generates your master key, starts MIA and prints the panel address.
+
+## The problem
+
+Your growth data lives in ten dashboards: ad networks, RevenueCat, App Store Connect, Google Play, Firebase, AdMob, your MMP. Each shows its own slice in its own time zone and currency. Your AI agent sees none of them, and certainly not all of them together with the code of the app.
+
+## How it works
+
+```text frame="none"
+ Ad networks ─┐                ┌──────────── MIA (one container, your server) ─────────────┐
+ Revenue ─────┤                │                                                            │
+ Stores ──────┼── read-only ──►│  Connectors ─► raw lake (Parquet, write-once)              │
+ Analytics ───┤                │                     │                                      │
+ Ad revenue ──┤                │                     ▼                                      │
+ MMPs ────────┘                │  DuckDB warehouse (core · hist · link · meta) + catalog    │
+ GitHub repos ────────────────►│  Repo sync (read-only clones)                              │
+                               │                     │                                      │
+ Your agent ◄──── MCP ─────────┤  MCP server: SQL sandbox, provenance, proposals            │
+ You ◄─────────── panel ───────┤  Panel: sources, projects, tokens, approvals               │
+ Ad networks ◄── approved ─────┤  Write engine: only what you approve, one action at a time │
+                               └────────────────────────────────────────────────────────────┘
+```
+
+MIA **does not compute metrics**. It keeps complete, historical, provenance-tagged data as the sources report it; your agent does the analysis. Every answer the agent gets says which tables and pulls it came from and what to watch out for.
+
+## Talk to your agent
+
+What a Claude Code session against the demo data (three synthetic apps, twelve months) looks like:
+
+```text title="claude"
+> Which Puzzle Pals campaigns lost installs last month, and did anything change on them?
+
+● mia · project_resolve  "Puzzle Pals" → prj-puzzle-pals
+● mia · catalog_describe  core.ad_perf_campaign_country_daily
+● mia · sql_query  installs and spend per campaign, last two months
+● mia · entity_history  budget and status changes of the campaigns that dropped
+
+  (the agent compares the two months itself, then lines up each drop with the
+   budget, bid and status changes in the history, and answers with the tables it used)
+
+> Propose restoring the budget on the first one.
+
+● mia · actions_propose  set_daily_budget on campaign/…  → waiting for your approval in the panel
+```
+
+## Sources
+
+<CardGrid>
+  <Card title="Ads" icon="rocket">Google Ads, Meta Ads, Apple Ads, TikTok Ads</Card>
+  <Card title="Revenue" icon="star">RevenueCat, Adapty, Superwall</Card>
+  <Card title="Stores" icon="laptop">App Store Connect, Google Play</Card>
+  <Card title="Analytics" icon="information">Firebase / GA4, Firebase / BigQuery export</Card>
+  <Card title="Ad revenue" icon="approve-check">AdMob, AppLovin MAX</Card>
+  <Card title="Attribution (MMPs)" icon="puzzle">AppsFlyer, Adjust, Tenjin</Card>
+</CardGrid>
+
+Plus ECB exchange rates and your GitHub repositories. Each source has a [credential guide](/sources/).
+
+## Security
+
+<CardGrid>
+  <Card title="Your data stays with you" icon="seti:lock">
+    MIA runs on your server in one container with one data folder. Credentials are encrypted with a master
+    key only you hold, and a saved credential is never shown again.
+  </Card>
+  <Card title="No telemetry" icon="warning">
+    MIA sends nothing home. Every outbound call goes only to the source's own API hosts, listed per
+    source.
+  </Card>
+  <Card title="Approved writes only" icon="approve-check-circle">
+    Your agent can propose ad changes. MIA applies each one only after you approve it in the panel,
+    within your guardrails, and reads the result back. The master switch is off by default.
+  </Card>
+  <Card title="Project isolation" icon="setting">
+    Ask about one app and the agent sees only that project's data, errors and proposals.
+  </Card>
+</CardGrid>
+
+## Install in three steps
+
+You need Docker with Compose v2 and 2 vCPU, 2 GB RAM, 10 GB disk. The demo data needs no account.
+
+<Steps>
+
+1. **Create the master key** and get the compose file (the installer above does both).
+
+2. **Start MIA:** `docker compose up -d --wait`. The panel and the MCP server listen on `127.0.0.1:8790`.
+
+3. **Open the panel**, try the demo data or connect a source, then create a token and paste the command for your agent:
+
+   ```bash
+   claude mcp add --transport http mia http://127.0.0.1:8790/mcp --header "Authorization: Bearer mia_…"
+   ```
+
+</Steps>
+
+Details: [installation](/install/) · [connecting agents](/connect-agents/) · [remote access](/remote-access/).
+
+## Open source
+
+MIA is AGPL-3.0 and built in the open. [Star it on GitHub](https://github.com/BubiApps-LTD/mia), read the [FAQ](/faq/), or [add a connector](/connector-development/).

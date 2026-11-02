@@ -1,0 +1,221 @@
+{
+ "connector": "tenjin",
+ "exchanges": [
+  {
+   "request": {
+    "headers": {
+     "Authorization": "[REDACTED]"
+    },
+    "method": "GET",
+    "url": "https://api.tenjin.com/v2/reports/spend?app_ids=5ca0d40e-a595-430d-bb99-e188ee10d291&start_date=2026-01-05&end_date=2026-01-07&granularity=daily&group_by=campaign,country&metrics=spend,impressions,clicks,installs,tracked_impressions,tracked_clicks,tracked_installs&per_page=1000&page=1&cohort_strategy=RELATIVE"
+   },
+   "response": {
+    "headers": {
+     "Content-Type": "application/json"
+    },
+    "json": {
+     "data": [
+      {
+       "attributes": {
+        "ad_network_id": 0,
+        "ad_network_name": "Organic",
+        "app_id": "5ca0d40e-a595-430d-bb99-e188ee10d291",
+        "app_name": "MagicWeather",
+        "bundle_id": "com.example.magicweather",
+        "campaign_id": "00000000-0000-4000-8000-000000000000",
+        "clicks": 0,
+        "country": "TR",
+        "date": "2026-01-05",
+        "icon_url": "",
+        "impressions": 0,
+        "installs": 0,
+        "name": "Organic",
+        "platform": "ios",
+        "spend": 0.0,
+        "store_id": "2000000001",
+        "tracked_clicks": 0,
+        "tracked_impressions": 0,
+        "tracked_installs": 30
+       },
+       "id": "2026-01-05,5ca0d40e-a595-430d-bb99-e188ee10d291,00000000-0000-4000-8000-000000000000,TR",
+       "type": "report"
+      },
+      {
+       "attributes": {
+        "ad_network_id": 900011,
+        "ad_network_name": "Network One",
+        "app_id": "5ca0d40e-a595-430d-bb99-e188ee10d291",
+        "app_name": "MagicWeather",
+        "bundle_id": "com.example.magicweather",
+        "campaign_id": "751bed7c-9433-4108-88f5-50cba7ad8ce6",
+        "clicks": 72,
+        "country": "TR",
+        "date": "2026-01-05",
+        "icon_url": "",
+        "impressions": 1440,
+        "installs": 12,
+        "name": "Spring Launch",
+        "platform": "ios",
+        "spend": 15.0,
+        "store_id": "2000000001",
+        "tracked_clicks": 60,
+        "tracked_impressions": 1320,
+        "tracked_installs": 11
+       },
+       "id": "2026-01-05,5ca0d40e-a595-430d-bb99-e188ee10d291,751bed7c-9433-4108-88f5-50cba7ad8ce6,TR",
+       "type": "report"
+      },
+      {
+       "attributes": {
+        "ad_network_id": 900011,
+        "ad_network_name": "Network One",
+        "app_id": "5ca0d40e-a595-430d-bb99-e188ee10d291",
+        "app_name": "MagicWeather",
+        "bundle_id": "com.example.magicweather",
+        "campaign_id": "751bed7c-9433-4108-88f5-50cba7ad8ce6",
+        "clicks": 24,
+        "country": "US",
+        "date": "2026-01-05",
+        "icon_url": "",
+        "impressions": 480,
+        "installs": 4,
+        "name": "Spring Launch",
+        "platform": "ios",
+        "spend": 8.4,
+        "store_id": "2000000001",
+        "tracked_clicks": 20,
+        "tracked_impressions": 440,
+        "tracked_installs": 4
+       },
+       "id": "2026-01-05,5ca0d40e-a595-430d-bb99-e188ee10d291,751bed7c-9433-4108-88f5-50cba7ad8ce6,US",
+       "type": "report"
+      },
+      {
+       "attributes": {
+        "ad_network_id": 900012,
+        "ad_network_name": "Network Two",
+        "app_id": "5ca0d40e-a595-430d-bb99-e188ee10d291",
+        "app_name": "MagicWeather",
+        "bundle_id": "com.example.magicweather",
+        "campaign_id": "a1f0c3d2-5b4e-4a69-8d7c-2e1f0a9b8c7d",
+        "clicks": 42,
+        "country": "TR",
+        "date": "2026-01-05",
+        "icon_url": "",
+        "impressions": 840,
+        "installs": 7,
+        "name": "Broad iOS",
+        "platform": "ios",
+        "spend": 6.3,
+        "store_id": "2000000001",
+        "tracked_clicks": 35,
+        "tracked_impressions": 770,
+        "tracked_installs": 6
+       },
+       "id": "2026-01-05,5ca0d40e-a595-430d-bb99-e188ee10d291,a1f0c3d2-5b4e-4a69-8d7c-2e1f0a9b8c7d,TR",
+       "type": "report"
+      },
+      {
+       "attributes": {
+        "ad_network_id": 0,
+        "ad_network_name": "Organic",
+        "app_id": "5ca0d40e-a595-430d-bb99-e188ee10d291",
+        "app_name": "MagicWeather",
+        "bundle_id": "com.example.magicweather",
+        "campaign_id": "00000000-0000-4000-8000-000000000000",
+        "clicks": 0,
+        "country": "TR",
+        "date": "2026-01-06",
+        "icon_url": "",
+        "impressions": 0,
+        "installs": 0,
+        "name": "Organic",
+        "platform": "ios",
+        "spend": 0.0,
+        "store_id": "2000000001",
+        "tracked_clicks": 0,
+        "tracked_impressions": 0,
+        "tracked_installs": 28
+       },
+       "id": "2026-01-06,5ca0d40e-a595-430d-bb99-e188ee10d291,00000000-0000-4000-8000-000000000000,TR",
+       "type": "report"
+      },
+      {
+       "attributes": {
+        "ad_network_id": 900011,
+        "ad_network_name": "Network One",
+        "app_id": "5ca0d40e-a595-430d-bb99-e188ee10d291",
+        "app_name": "MagicWeather",
+        "bundle_id": "com.example.magicweather",
+        "campaign_id": "751bed7c-9433-4108-88f5-50cba7ad8ce6",
+        "clicks": 60,
+        "country": "TR",
+        "date": "2026-01-06",
+        "icon_url": "",
+        "impressions": 1200,
+        "installs": 10,
+        "name": "Spring Launch",
+        "platform": "ios",
+        "spend": 13.1,
+        "store_id": "2000000001",
+        "tracked_clicks": 50,
+        "tracked_impressions": 1100,
+        "tracked_installs": 9
+       },
+       "id": "2026-01-06,5ca0d40e-a595-430d-bb99-e188ee10d291,751bed7c-9433-4108-88f5-50cba7ad8ce6,TR",
+       "type": "report"
+      },
+      {
+       "attributes": {
+        "ad_network_id": 900011,
+        "ad_network_name": "Network One",
+        "app_id": "5ca0d40e-a595-430d-bb99-e188ee10d291",
+        "app_name": "MagicWeather",
+        "bundle_id": "com.example.magicweather",
+        "campaign_id": "751bed7c-9433-4108-88f5-50cba7ad8ce6",
+        "clicks": 54,
+        "country": "TR",
+        "date": "2026-01-07",
+        "icon_url": "",
+        "impressions": 1080,
+        "installs": 9,
+        "name": "Spring Launch",
+        "platform": "ios",
+        "spend": 11.7,
+        "store_id": "2000000001",
+        "tracked_clicks": 45,
+        "tracked_impressions": 990,
+        "tracked_installs": 9
+       },
+       "id": "2026-01-07,5ca0d40e-a595-430d-bb99-e188ee10d291,751bed7c-9433-4108-88f5-50cba7ad8ce6,TR",
+       "type": "report"
+      }
+     ],
+     "links": {
+      "self": "https://api.tenjin.com/v2/reports/spend?app_ids=5ca0d40e-a595-430d-bb99-e188ee10d291&start_date=2026-01-05&end_date=2026-01-07&granularity=daily&group_by=campaign%2Ccountry&metrics=spend%2Cimpressions%2Cclicks%2Cinstalls%2Ctracked_impressions%2Ctracked_clicks%2Ctracked_installs&per_page=1000&page=1&cohort_strategy=RELATIVE"
+     },
+     "meta": {
+      "count": 7,
+      "end_date": "2026-01-07",
+      "metrics": [
+       "spend",
+       "impressions",
+       "clicks",
+       "installs",
+       "tracked_impressions",
+       "tracked_clicks",
+       "tracked_installs"
+      ],
+      "per_page": 1000,
+      "start_date": "2026-01-05"
+     }
+    },
+    "status": 200
+   }
+  }
+ ],
+ "fixture_origin": "docs",
+ "format": "mia-connector-fixture",
+ "redacted": true,
+ "version": 1
+}

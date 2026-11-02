@@ -47,6 +47,20 @@ apis:
     checked: 2026-10-31
     shutdown: null
     source: https://www.revenuecat.com/docs/integrations/webhooks
+  - connector: adapty
+    api: Adapty Analytics Export API (client-api metrics)
+    version: v1
+    owner: maintainer
+    checked: 2026-10-31
+    shutdown: null
+    source: https://adapty.io/docs/api-export-analytics/operations/retrieveAnalyticsData
+  - connector: superwall
+    api: Superwall Query API (ClickHouse SQL)
+    version: v2
+    owner: maintainer
+    checked: 2026-10-31
+    shutdown: null
+    source: https://superwall.com/docs/dashboard/guides/query-clickhouse
   - connector: app_store_connect
     api: App Store Connect API (Sales and Trends, Finance, customer reviews, apps)
     version: v1
@@ -89,6 +103,41 @@ apis:
     checked: 2026-10-31
     shutdown: null
     source: https://developers.facebook.com/docs/graph-api/changelog/versions
+  - connector: appsflyer
+    api: AppsFlyer Pull API (Aggregate and Raw Data reports)
+    version: v5
+    owner: maintainer
+    checked: 2026-10-31
+    shutdown: null
+    source: https://dev.appsflyer.com/hc/reference/get_app-id-installs-report-v5
+  - connector: appsflyer
+    api: AppsFlyer SKAN aggregated performance report (skadnetworks, SKAN 4; P6.08)
+    version: v3
+    owner: maintainer
+    checked: 2026-10-31
+    shutdown: null
+    source: https://dev.appsflyer.com/hc/reference/skan-agg-performance-report-api-get
+  - connector: adjust
+    api: Adjust Report Service API (parquet_report, report)
+    version: reports-service
+    owner: maintainer
+    checked: 2026-10-31
+    shutdown: null
+    source: https://dev.adjust.com/en/api/rs-api/parquet
+  - connector: tenjin
+    api: Tenjin Reporting Metrics API (/v2/reports)
+    version: v2
+    owner: maintainer
+    checked: 2026-10-31
+    shutdown: null
+    source: https://api-docs.tenjin.com/reporting-metrics-api
+  - connector: tiktok_ads
+    api: TikTok API for Business (Marketing API)
+    version: v1.3
+    owner: maintainer
+    checked: 2026-10-31
+    shutdown: null
+    source: https://business-api.tiktok.com/portal/docs/marketing-api/v1.3
   - connector: apple_ads
     api: Apple Ads Platform API 1.0 (reports, insights, campaigns, audit history; replaces Campaign Management API v5, which shuts down 2027-01-26 and is not used)
     version: v1
@@ -96,3 +145,80 @@ apis:
     checked: 2026-10-31
     shutdown: null
     source: https://developer.apple.com/documentation/apple_ads
+  - connector: ga4
+    api: Google Analytics Data API (runReport)
+    version: v1beta
+    owner: maintainer
+    checked: 2026-10-31
+    shutdown: null
+    source: https://developers.google.com/analytics/devguides/reporting/data/v1/changelog
+  - connector: ga4
+    api: Google Analytics Data API runFunnelReport (source_query_ga4; alpha, R-11)
+    version: v1alpha
+    owner: maintainer
+    checked: 2026-10-31
+    shutdown: null
+    source: https://developers.google.com/analytics/devguides/reporting/data/v1/rest/v1alpha/properties/runFunnelReport
+  - connector: ga4
+    api: Google Analytics Admin API (account summaries, the property list)
+    version: v1beta
+    owner: maintainer
+    checked: 2026-10-31
+    shutdown: null
+    source: https://developers.google.com/analytics/devguides/config/admin/v1/changelog
+  - connector: ga4
+    api: Google Analytics Admin API data streams and SKAdNetwork conversion value schema (alpha only; P6.08)
+    version: v1alpha
+    owner: maintainer
+    checked: 2026-10-31
+    shutdown: null
+    source: https://developers.google.com/analytics/devguides/config/admin/v1/rest/v1alpha/properties.dataStreams.sKAdNetworkConversionValueSchema
+  - connector: bigquery_bridge
+    api: BigQuery Storage Read API (read sessions, ReadRows over the REST mapping; ADR-0029)
+    version: v1
+    owner: maintainer
+    checked: 2026-10-31
+    shutdown: null
+    source: https://cloud.google.com/bigquery/docs/reference/storage/rest
+  - connector: bigquery_bridge
+    api: BigQuery API (projects, datasets, tables, extract jobs)
+    version: v2
+    owner: maintainer
+    checked: 2026-10-31
+    shutdown: null
+    source: https://cloud.google.com/bigquery/docs/reference/rest
+  - connector: bigquery_bridge
+    api: Cloud Storage JSON API (the extract fallback's files)
+    version: v1
+    owner: maintainer
+    checked: 2026-10-31
+    shutdown: null
+    source: https://cloud.google.com/storage/docs/json_api
+  - connector: bigquery_bridge
+    api: Google Analytics Admin API (the property's time zone)
+    version: v1beta
+    owner: maintainer
+    checked: 2026-10-31
+    shutdown: null
+    source: https://developers.google.com/analytics/devguides/config/admin/v1/changelog
+  - connector: admob
+    api: AdMob API (accounts, apps, ad units, network and mediation reports)
+    version: v1
+    owner: maintainer
+    checked: 2026-10-31
+    shutdown: null
+    source: https://developers.google.com/admob/api/release-notes
+  - connector: applovin_max
+    api: AppLovin MAX Revenue Reporting and User-Level Ad Revenue APIs (no version number; the max endpoint family)
+    version: max
+    owner: maintainer
+    checked: 2026-10-31
+    shutdown: null
+    source: https://support.applovin.com/en/max/reporting-apis/revenue-reporting-api/
+  - connector: github
+    api: GitHub REST API
+    version: 2022-11-28
+    owner: maintainer
+    checked: 2026-10-31
+    shutdown: null
+    source: https://docs.github.com/en/rest/about-the-rest-api/api-versions

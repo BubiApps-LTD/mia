@@ -16,6 +16,7 @@ from sqlalchemy import (
     MetaData,
     Table,
     Text,
+    UniqueConstraint,
     text,
 )
 
@@ -172,6 +173,49 @@ apps = Table(
     ),
 )
 
+# --- project repos (revision 0012, P8.01) ----------------------------------------------------------------
+# A project's GitHub repositories (app, backend, shared package), each read through one account-level GitHub
+# connection (a fine-grained PAT); ``paths`` lists monorepo subpaths (JSON list, empty = the whole repo).
+# The writer copies the rows into core.project_repos on every warehouse run.
+
+project_repos = Table(
+    "project_repos",
+    metadata,
+    Column("project_id", Text, ForeignKey("projects.project_id", ondelete="RESTRICT"), primary_key=True),
+    Column("repo", Text, primary_key=True),  # owner/name as GitHub reports it
+    Column(
+        "connection_id", Text, ForeignKey("connections.connection_id", ondelete="RESTRICT"), nullable=False
+    ),
+    Column("default_branch", Text, nullable=False),
+    Column("paths", Text, nullable=False),  # JSON list of repo-relative POSIX paths
+    Column("role", Text, nullable=False),  # app / backend / shared
+    Column("created_at", Text, nullable=False),  # ISO 8601 UTC
+    CheckConstraint("role IN ('app', 'backend', 'shared')", name="ck_project_repos_role"),
+    Index("ix_project_repos_connection_id", "connection_id"),
+)
+
+# --- repo sync (revision 0013, P8.02) ------------------------------------------------------------------
+# One row per local shallow clone under <data>/repos/<owner>/<name> (keyed by the canonical owner/name, so
+# projects that bind the same repository share one clone): its history depth for repo_log and the outcome
+# of the last sync. Error text comes from git and is untrusted (S-08).
+
+repo_syncs = Table(
+    "repo_syncs",
+    metadata,
+    Column("repo", Text, primary_key=True),  # owner/name as GitHub reports it
+    Column("log_depth", Integer, nullable=False, server_default=text("500")),  # commits kept for repo_log
+    Column("status", Text, nullable=False, server_default=text("'never'")),  # never / ok / failed
+    Column("connection_id", Text),  # the GitHub connection whose token the last sync used
+    Column("branch", Text),  # the default branch checked out
+    Column("head_commit", Text),  # the commit checked out by the last successful sync
+    Column("commits", Integer),  # commits of history the clone holds after the last successful sync
+    Column("synced_at", Text),  # ISO 8601 UTC of the last successful sync
+    Column("attempted_at", Text),  # ISO 8601 UTC of the last attempt
+    Column("error", Text),  # the last failure (git output, redacted); NULL after a success
+    CheckConstraint("status IN ('never', 'ok', 'failed')", name="ck_repo_syncs_status"),
+    CheckConstraint("log_depth BETWEEN 1 AND 10000", name="ck_repo_syncs_log_depth"),
+)
+
 # --- connection streams (revision 0010, P2.05) ----------------------------------------------------------
 # What the owner changed on the Connections page for one stream of one connection: switched off, or pulled
 # less often than the connector declares. No row = the declaration applies (on, declared schedule).
@@ -190,6 +234,38 @@ connection_streams = Table(
     CheckConstraint(
         "every_seconds IS NULL OR every_seconds > 0", name="ck_connection_streams_every_positive"
     ),
+)
+
+# --- source_query_ga4 (revision 0011, P5.02) -----------------------------------------------------------
+# Agent-defined GA4 reports a project saved (optionally on the daily schedule) and the GA4 quota tokens the
+# tool spent per property, from each answer's ``propertyQuota`` (its own budget per Pacific day and hour).
+
+ga4_saved_reports = Table(
+    "ga4_saved_reports",
+    metadata,
+    Column("project_id", Text, ForeignKey("projects.project_id", ondelete="RESTRICT"), primary_key=True),
+    Column("property_id", Text, primary_key=True),
+    Column("report_def_id", Text, primary_key=True),  # agent_<digest of the definition>
+    Column("kind", Text, nullable=False),  # report / funnel
+    Column("title", Text, nullable=False),
+    Column("definition_json", Text, nullable=False),  # canonical JSON (mia.connectors.ga4.custom)
+    Column("scheduled", Integer, nullable=False),  # 1 = pulled with the agent_reports stream
+    Column("created_by", Text),  # MCP token ID (never the token)
+    Column("created_at", Text, nullable=False),  # ISO 8601 UTC
+    Column("updated_at", Text, nullable=False),  # ISO 8601 UTC
+    CheckConstraint("kind IN ('report', 'funnel')", name="ck_ga4_saved_reports_kind"),
+    CheckConstraint("scheduled IN (0, 1)", name="ck_ga4_saved_reports_scheduled_bool"),
+)
+
+ga4_tool_usage = Table(
+    "ga4_tool_usage",
+    metadata,
+    Column("usage_id", Integer, primary_key=True, autoincrement=True),
+    Column("property_id", Text, nullable=False),
+    Column("used_at", Text, nullable=False),  # ISO 8601 UTC
+    Column("tokens", Integer, nullable=False),  # propertyQuota.tokensPerDay.consumed of one answer
+    CheckConstraint("tokens >= 0", name="ck_ga4_tool_usage_tokens"),
+    Index("ix_ga4_tool_usage_property", "property_id", "used_at"),
 )
 
 # --- published generations (revision 0004, P1.09, T-01) ------------------------------------------------
@@ -286,4 +362,249 @@ panel_sessions = Table(
     Column("revoked_at", Text),  # ISO 8601 UTC; set once, a revoked session never authenticates again
     Column("user_agent", Text),  # shown in the session list (truncated)
     Index("ux_panel_sessions_token_hash", "token_hash", unique=True),
+)
+
+# --- write proposals (revision 0014, P9.01, U-02, S-05) --------------------------------------------------
+# A proposal is one agent plan: one or more actions on ad entities of one project, each approved or rejected
+# separately in the panel. Every action keeps its payload (params, the live state read at proposal time, the
+# expected state after it and its inverse) unchanged for life; only ``status`` moves along the state machine
+# (mia.actions.state_machine), and every move is one row of the append-only ``action_events`` log. Triggers
+# refuse deleting a proposal or an action, changing an action's payload and changing or deleting an event.
+
+ACTION_STATUSES = (
+    "pending_approval",
+    "approved",
+    "dispatching",
+    "applied",
+    "failed",
+    "partially_applied",
+    "unknown",
+    "reconciled_applied",
+    "reconciled_failed",
+    "reconciled_partially_applied",
+    "stale",
+    "expired",
+    "rejected",
+    "cancelled",
+    "manual_required",
+)
+
+action_proposals = Table(
+    "action_proposals",
+    metadata,
+    Column("proposal_id", Text, primary_key=True),
+    Column("project_id", Text, ForeignKey("projects.project_id", ondelete="RESTRICT"), nullable=False),
+    Column("token_id", Text, nullable=False),  # the MCP token that proposed it
+    Column("idempotency_key", Text),  # the agent's key: the same key returns the same proposal
+    Column("rationale", Text, nullable=False),  # agent text, shown as plain text below the diff (S-08)
+    Column("evidence", Text, nullable=False),  # JSON: evidence queries and their result snapshots
+    Column("created_at", Text, nullable=False),  # ISO 8601 UTC
+    Column("expires_at", Text, nullable=False),  # ISO 8601 UTC; pending actions expire then
+    Index("ix_action_proposals_project_id", "project_id", "created_at"),
+    Index(
+        "ux_action_proposals_idempotency",
+        "token_id",
+        "project_id",
+        "idempotency_key",
+        unique=True,
+        sqlite_where=text("idempotency_key IS NOT NULL"),
+    ),
+)
+
+proposal_actions = Table(
+    "proposal_actions",
+    metadata,
+    Column("action_id", Text, primary_key=True),
+    Column(
+        "proposal_id", Text, ForeignKey("action_proposals.proposal_id", ondelete="RESTRICT"), nullable=False
+    ),
+    Column("seq", Integer, nullable=False),  # position in the plan, from 1
+    Column("project_id", Text, ForeignKey("projects.project_id", ondelete="RESTRICT"), nullable=False),
+    Column(
+        "connection_id", Text, ForeignKey("connections.connection_id", ondelete="RESTRICT"), nullable=False
+    ),
+    Column("source", Text, nullable=False),  # connector id: google_ads / meta_ads / apple_ads / tiktok_ads
+    Column("entity", Text, nullable=False),  # <kind>/<id> as the connector's live_get takes it
+    Column("entity_kind", Text, nullable=False),
+    Column("campaign_id", Text, nullable=False),  # the campaign whose project binding was checked (U-09)
+    Column("action_type", Text, nullable=False),  # set_status / set_daily_budget / ... (action catalog)
+    Column("params", Text, nullable=False),  # JSON
+    Column("before_state", Text, nullable=False),  # JSON: the touched live fields at proposal time
+    Column("after_state", Text, nullable=False),  # JSON: the expected values after the action
+    Column("inverse", Text, nullable=False),  # JSON: {action_type, params} restoring before_state
+    Column("warnings", Text, nullable=False),  # JSON list of platform warnings
+    Column("live_read_at", Text, nullable=False),  # ISO 8601 UTC of the live read
+    Column("payload_digest", Text, nullable=False),  # hex SHA-256 the approval is bound to (P9.03)
+    Column("status", Text, nullable=False),
+    Column("updated_at", Text, nullable=False),  # ISO 8601 UTC of the last status change
+    # revision 0015 (P9.02): the guardrail checks at proposal time (JSON list), the daily budget increase
+    # the action reserves against its account limit (decimal text) in ``budget_currency``, and whether its
+    # approval needs re-authentication; fixed like the payload.
+    Column("guardrails", Text, nullable=False, server_default="[]"),
+    Column("budget_increase", Text),
+    Column("budget_currency", Text),
+    Column("reauth_required", Integer, nullable=False, server_default="0"),
+    CheckConstraint(
+        "status IN (" + ", ".join(f"'{s}'" for s in ACTION_STATUSES) + ")", name="ck_proposal_actions_status"
+    ),
+    UniqueConstraint("proposal_id", "seq", name="uq_proposal_actions_seq"),
+    Index("ix_proposal_actions_entity", "source", "connection_id", "entity", "status"),
+    Index("ix_proposal_actions_status", "project_id", "status"),
+)
+
+action_events = Table(
+    "action_events",
+    metadata,
+    Column("event_id", Integer, primary_key=True, autoincrement=True),
+    Column("action_id", Text, ForeignKey("proposal_actions.action_id", ondelete="RESTRICT"), nullable=False),
+    Column("at", Text, nullable=False),  # ISO 8601 UTC
+    Column("from_status", Text),  # NULL for the proposal itself
+    Column("to_status", Text, nullable=False),
+    Column("actor", Text, nullable=False),  # token:<id> / panel:<session> / system
+    Column("detail", Text),
+    Index("ix_action_events_action_id", "action_id", "event_id"),
+)
+
+# --- write guardrails (revision 0015, P9.02, S-05) --------------------------------------------------------
+# The master switch, enablement and numeric limits are ``settings`` keys ``writes.*``
+# (mia.actions.guardrails).
+# Per-entity daily budget ceilings (scope ``entity``) and per-account daily increase limits (scope
+# ``account``, entity '') live here; every guardrail setting change is one append-only event.
+
+write_budget_limits = Table(
+    "write_budget_limits",
+    metadata,
+    Column(
+        "connection_id",
+        Text,
+        ForeignKey("connections.connection_id", ondelete="CASCADE"),
+        primary_key=True,
+    ),
+    Column("scope", Text, primary_key=True),  # entity | account
+    Column("entity", Text, primary_key=True),  # <kind>/<id>; '' for the account limit
+    Column("amount", Text, nullable=False),  # decimal text in whole currency units
+    Column("currency", Text, nullable=False),  # ISO 4217
+    Column("updated_at", Text, nullable=False),  # ISO 8601 UTC
+    CheckConstraint("scope IN ('entity', 'account')", name="ck_write_budget_limits_scope"),
+    CheckConstraint("(scope = 'account') = (entity = '')", name="ck_write_budget_limits_entity"),
+)
+
+write_setting_events = Table(
+    "write_setting_events",
+    metadata,
+    Column("event_id", Integer, primary_key=True, autoincrement=True),
+    Column("at", Text, nullable=False),  # ISO 8601 UTC
+    Column("actor", Text, nullable=False),  # panel:<session> / cli / system
+    Column("setting", Text, nullable=False),  # e.g. writes.master_switch, budget_ceiling:<conn>:<entity>
+    Column("value", Text, nullable=False),  # JSON of the new value (null = cleared)
+)
+
+# --- approvals and dispatch intents (revision 0016, P9.03, U-02, S-05) -----------------------------------
+# One HMAC-signed, single-use approval per action, bound to its payload digest; only ``consumed_at`` is set,
+# once. The dispatch intent is written before the platform API is called; while ``released_at`` is NULL it
+# is the entity's lock (one unreleased dispatch per entity). Triggers refuse deleting either and any other
+# change.
+
+action_approvals = Table(
+    "action_approvals",
+    metadata,
+    Column("approval_id", Text, primary_key=True),
+    Column(
+        "action_id",
+        Text,
+        ForeignKey("proposal_actions.action_id", ondelete="RESTRICT"),
+        nullable=False,
+        unique=True,
+    ),
+    Column("payload_digest", Text, nullable=False),  # the action's digest the approval is bound to
+    Column("session_id", Text, nullable=False),  # the panel session that approved it
+    Column("approved_at", Text, nullable=False),  # ISO 8601 UTC
+    Column("reauthenticated", Integer, nullable=False),  # 1 = password or TOTP confirmed for this approval
+    Column("signature", Text, nullable=False),  # hex HMAC-SHA256 over the fields above
+    Column("consumed_at", Text),  # ISO 8601 UTC of the one execution it allowed
+)
+
+action_dispatches = Table(
+    "action_dispatches",
+    metadata,
+    Column(
+        "action_id", Text, ForeignKey("proposal_actions.action_id", ondelete="RESTRICT"), primary_key=True
+    ),
+    Column(
+        "approval_id", Text, ForeignKey("action_approvals.approval_id", ondelete="RESTRICT"), nullable=False
+    ),
+    Column("source", Text, nullable=False),
+    Column("connection_id", Text, nullable=False),
+    Column("entity", Text, nullable=False),
+    Column("idempotency_key", Text, nullable=False),  # sent to platforms that support one
+    Column("intent_at", Text, nullable=False),  # ISO 8601 UTC, written before the API call
+    Column("released_at", Text),  # ISO 8601 UTC once the outcome is known; NULL = the entity is locked
+    Column("outcome", Text),  # the action's status when released
+    Index(
+        "ux_action_dispatches_entity_lock",
+        "source",
+        "connection_id",
+        "entity",
+        unique=True,
+        sqlite_where=text("released_at IS NULL"),
+    ),
+)
+
+# --- OAuth 2.1 authorization server (revision 0017, P10.01, S-03) ---------------------------------------
+# Only SHA-256 hashes of codes and tokens are stored (U-08). A code is single-use; a grant is what the owner
+# allowed one client; a replayed code or rotated refresh token revokes the grant.
+
+oauth_grants = Table(
+    "oauth_grants",
+    metadata,
+    Column("grant_id", Text, primary_key=True),
+    Column("client_id", Text, nullable=False),
+    Column("scopes", Text, nullable=False),  # JSON list, subset of read/propose
+    Column("resource", Text, nullable=False),  # RFC 8707 resource the tokens are bound to
+    Column("created_at", Text, nullable=False),  # ISO 8601 UTC
+    Column("revoked_at", Text),  # ISO 8601 UTC; a revoked grant's tokens never authenticate again
+)
+
+oauth_codes = Table(
+    "oauth_codes",
+    metadata,
+    Column("code_hash", Text, primary_key=True),  # hex SHA-256 of the authorization code
+    Column("client_id", Text, nullable=False),
+    Column("redirect_uri", Text, nullable=False),
+    Column("code_challenge", Text, nullable=False),  # PKCE S256 challenge
+    Column("scopes", Text, nullable=False),  # JSON list
+    Column("resource", Text, nullable=False),
+    Column("created_at", Text, nullable=False),
+    Column("expires_at", Text, nullable=False),
+    Column("used_at", Text),  # set once, on the exchange
+    Column("grant_id", Text, ForeignKey("oauth_grants.grant_id", ondelete="RESTRICT")),
+)
+
+oauth_tokens = Table(
+    "oauth_tokens",
+    metadata,
+    Column("token_hash", Text, primary_key=True),  # hex SHA-256 of the access or refresh token
+    Column("grant_id", Text, ForeignKey("oauth_grants.grant_id", ondelete="RESTRICT"), nullable=False),
+    Column("kind", Text, nullable=False),  # access / refresh
+    Column("created_at", Text, nullable=False),
+    Column("expires_at", Text, nullable=False),
+    Column("used_at", Text),  # a refresh token's rotation time; reuse after it revokes the grant
+    CheckConstraint("kind IN ('access', 'refresh')", name="ck_oauth_tokens_kind"),
+    Index("ix_oauth_tokens_grant_id", "grant_id"),
+)
+
+# Revision 0018 (P10.02): clients registered in the panel or, when the opt-in DCR endpoint is on, through RFC
+# 7591. A CIMD client (an https client_id) is never stored. Only the SHA-256 of a client secret (U-08).
+
+oauth_clients = Table(
+    "oauth_clients",
+    metadata,
+    Column("client_id", Text, primary_key=True),
+    Column("kind", Text, nullable=False),  # registered / dynamic
+    Column("name", Text, nullable=False),
+    Column("redirect_uris", Text, nullable=False),  # JSON list, exact match
+    Column("secret_hash", Text),  # NULL = public client (PKCE only)
+    Column("created_at", Text, nullable=False),  # ISO 8601 UTC
+    Column("revoked_at", Text),  # ISO 8601 UTC; a revoked client's grants are revoked with it
+    CheckConstraint("kind IN ('registered', 'dynamic')", name="ck_oauth_clients_kind"),
 )

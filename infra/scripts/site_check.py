@@ -1,0 +1,111 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-only
+"""site:check (P12.05): the getmia.dev site builds and its generated pages match the code.
+
+1. `mia dev site-reference --check` (backend): the data dictionary, MCP tool reference, source guides and
+   client snippets under site/src/content/docs equal what the catalog, the tool schemas and connector.yaml
+   give today.
+2. `pnpm build` in site/ (installs from the lockfile first when node_modules is missing). The build fails on
+   a broken internal link or anchor (starlight-links-validator).
+3. The brand assets (P12.06): the site's logo, favicon and token copies equal docs/assets/brand/.
+4. The built site: every required page exists, no script or stylesheet is loaded from another host (no
+   analytics, U-05; the site counter is M-02) and dist/install.sh equals deploy/install.sh.
+
+Usage: site_check.py [--no-build]   Exit: 0 clean · 1 problem
+"""
+import argparse
+import os
+import re
+import shutil
+import subprocess
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.abspath(os.path.join(HERE, '../..'))
+SITE = os.path.join(REPO, 'site')
+REQUIRED = ['index.html', 'install/index.html', 'install/vps/index.html', 'install/macos/index.html',
+            'install/windows/index.html', 'remote-access/index.html', 'connect-agents/index.html',
+            'sources/index.html', 'reference/data-dictionary/index.html', 'reference/mcp-tools/index.html',
+            'writes/index.html', 'backup-upgrade/index.html', 'connector-development/index.html',
+            'faq/index.html']
+# Site copy -> canonical brand asset (docs/product/launch.md, Brand). Edit the canonical file, then copy.
+BRAND_COPIES = {
+    'site/src/assets/mia-logo.svg': 'docs/assets/brand/mia-logo.svg',
+    'site/src/assets/mia-logo-dark.svg': 'docs/assets/brand/mia-logo-dark.svg',
+    'site/public/favicon.svg': 'docs/assets/brand/mia-mark.svg',
+    'site/src/styles/brand.css': 'docs/assets/brand/brand.css',
+}
+EXTERNAL = re.compile(r'<(?:script|link|iframe|img)\b[^>]*\b(?:src|href)=["\'](?:https?:)?//', re.I)
+
+
+def brand_problems(root):
+    problems = []
+    for copy, source in BRAND_COPIES.items():
+        a, b = os.path.join(root, copy), os.path.join(root, source)
+        if not os.path.isfile(a) or not os.path.isfile(b):
+            problems.append(f'{copy}: missing (or its source {source})')
+        elif open(a, 'rb').read() != open(b, 'rb').read():
+            problems.append(f'{copy}: differs from {source} (copy the canonical brand asset)')
+    return problems
+
+
+def dist_problems(dist):
+    problems = [f'{page}: not built' for page in REQUIRED if not os.path.isfile(os.path.join(dist, page))]
+    for base, _, files in os.walk(dist):
+        for f in files:
+            if not f.endswith('.html'):
+                continue
+            path = os.path.join(base, f)
+            for tag in EXTERNAL.findall(open(path, encoding='utf-8').read()):
+                if 'rel="sitemap"' in tag or 'rel="canonical"' in tag or 'rel="alternate"' in tag:
+                    continue
+                problems.append(f'{os.path.relpath(path, dist)}: loads a third-party resource ({tag[:60]})')
+    script = os.path.join(dist, 'install.sh')
+    expected = open(os.path.join(REPO, 'deploy/install.sh'), 'rb').read()
+    if not os.path.isfile(script) or open(script, 'rb').read() != expected:
+        problems.append('install.sh: missing or different from deploy/install.sh')
+    return problems
+
+
+def run(cmd, cwd, env=None):
+    r = subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True)
+    if r.returncode != 0:
+        print(r.stdout[-4000:], r.stderr[-4000:], sep='\n', file=sys.stderr)
+    return r.returncode == 0
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--no-build', action='store_true', help='only the generated-pages check')
+    args = ap.parse_args()
+    if not run(['uv', 'run', 'mia', 'dev', 'site-reference', '--check'], os.path.join(REPO, 'backend')):
+        print('FAIL site reference pages out of date (run `uv run mia dev site-reference` in backend/)')
+        return 1
+    brand = brand_problems(REPO)
+    for p in brand:
+        print(f'FAIL {p}')
+    if brand:
+        return 1
+    if args.no_build:
+        print('OK site reference pages (build skipped)')
+        return 0
+    pnpm = ['pnpm'] if shutil.which('pnpm') else ['corepack', 'pnpm']
+    env = dict(os.environ, COREPACK_ENABLE_DOWNLOAD_PROMPT='0', ASTRO_TELEMETRY_DISABLED='1')
+    if not os.path.isdir(os.path.join(SITE, 'node_modules')) and not run(
+            pnpm + ['install', '--frozen-lockfile'], SITE, env):
+        print('FAIL site install')
+        return 1
+    if not run(pnpm + ['-s', 'build'], SITE, env):
+        print('FAIL site build')
+        return 1
+    problems = dist_problems(os.path.join(SITE, 'dist'))
+    for p in problems:
+        print(f'FAIL {p}')
+    if not problems:
+        print(f'OK site: reference pages current, brand assets shared, build clean, {len(REQUIRED)} required pages, '
+              'no third-party load')
+    return 1 if problems else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

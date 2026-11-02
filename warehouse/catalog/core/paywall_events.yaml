@@ -1,0 +1,37 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+table: core.paywall_events
+description: >-
+  Paywall events as the revenue provider reports them: the paywall visits of the Adapty cloud export, one
+  paywall_view per visit (duplicates of overlapping export files dropped), and the paywall open, close and
+  decline SDK events of Superwall's raw events table (sandbox events left in raw).
+grain: one row per paywall event of a revenue provider
+keys: [provider, account_id, event_id]
+sources: [adapty/paywall_visits, superwall/events]
+join_recipes:
+  - "core.paywall_events.project_id = core.projects.project_id"
+  - "core.paywall_events.user_key = core.revenue_events.user_key AND core.paywall_events.provider = core.revenue_events.provider AND core.paywall_events.account_id = core.revenue_events.account_id"
+pitfalls:
+  - A row is one paywall shown, not one user; the same user sees a paywall many times.
+  - Purchases are not in this table; join core.revenue_events of the same provider and user_key.
+  - The paywall revision and A/B test revision change when the paywall is edited; compare revisions, not only names.
+  - "Superwall rows carry the placement only: paywall, experiment, store and country stay in raw.superwall__events (props, extra_columns) because the Superwall guide does not document those fields."
+  - Adapty and Superwall rows of the same app describe the same screens through two SDKs; provider tells them apart.
+columns:
+  - {name: provider, description: "Connector id of the provider: adapty or superwall."}
+  - {name: account_id, description: "The Adapty app id or the Superwall application id."}
+  - {name: event_id, description: "h:<hash>: Adapty of profile, showing time, placement and paywall revision; Superwall of application, user, event name, time and properties."}
+  - {name: event_type, description: "paywall_view (Adapty visit, Superwall paywall_open), paywall_close or paywall_decline (Superwall)."}
+  - {name: occurred_at, source_field: paywall_showed_at, description: When the paywall was shown (UTC).}
+  - {name: source_date, description: The UTC day of occurred_at.}
+  - {name: user_key, pii_class: pseudonymous_id, source_field: profile_id, description: "Adapty's profile id or Superwall's appUserId."}
+  - {name: store, description: "The store of the app, e.g. app_store or play_store; NULL for Superwall."}
+  - {name: placement_id, source_field: developer_id, description: "The placement id the developer gave the paywall's place in the app (Superwall: the $presented_by_event_name property)."}
+  - {name: paywall_name, description: "The paywall's name in Adapty; NULL for Superwall."}
+  - {name: paywall_revision, description: "The paywall's revision in Adapty; NULL for Superwall."}
+  - {name: experiment_name, source_field: ab_test_name, description: "The A/B test the paywall belonged to, when any."}
+  - {name: experiment_revision, source_field: ab_test_revision, description: "The A/B test revision, when any."}
+  - {name: country, source_field: profile_country, description: ISO 3166 alpha-2 country of the profile as reported.}
+  - {name: installed_at, source_field: install_date, description: When Adapty first saw the app installed for the profile (UTC).}
+  - {name: project_id, description: "The project from the adapty_app or superwall_app binding."}
+  - {name: pulled_at, description: When MIA pulled the visit (UTC).}
+  - {name: pull_id, description: The pull the visit came from.}

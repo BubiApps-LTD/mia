@@ -1,6 +1,6 @@
 # Technology stack and repo structure
 
-> Last updated: 2026-10-31 — P2.01 · Source: blueprint §18.1, §18.2 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-11-02 — P12.05 · Source: blueprint §18.1, §18.2 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Stack (D-05)
 
@@ -13,7 +13,7 @@
 | SQL parsing | `sqlglot` (DuckDB dialect, pinned exact version) | Query sandbox pre-check and permission-aware compiler ([sandbox](../mcp/sandbox.md)) |
 | Time zones for DuckDB results | `pytz` | DuckDB's Python client needs it to return `TIMESTAMPTZ` values from the query worker (P3.07) |
 | State | SQLite (WAL) + SQLAlchemy Core + Alembic | Small and robust; migrations |
-| HTTP | `httpx` (async) | Uniform client; allowlist wrapper (U-05). Official SDKs only where the protocol requires them: BigQuery Storage Read API (`google-cloud-bigquery-storage`). |
+| HTTP | `httpx` (async) | Uniform client; allowlist wrapper (U-05). Official SDKs only where the protocol requires them; the BigQuery Storage Read API uses its REST mapping through the same client ([ADR-0029](../architecture/adr/0029-bigquery-storage-read-over-rest.md)). |
 | Encryption | `cryptography` (AESGCM), `argon2-cffi` | S-01, S-06 |
 | Scheduler | In-process asyncio + `state.sqlite` job table | No extra service (U-06) |
 | Panel | React 19 + Vite + TypeScript (strict) + Tailwind + shadcn/ui + TanStack Router/Query | Static build; served by FastAPI |
@@ -21,7 +21,7 @@
 | Test | pytest, pytest-asyncio, hypothesis (normalization models), Playwright (panel E2E), MCP SDK client (end-to-end tool tests) | [§19](verification.md) |
 | Lint and format | ruff, mypy (strict), import-linter (T-07); eslint, prettier, tsc | |
 | Packaging | Multi-stage Dockerfile (panel build → Python wheel → distroless-like runtime image); buildx multi-arch | < 600 MB ([ADR-0028](../architecture/adr/0028-pyarrow-and-600-mb-image-limit.md)) |
-| Documentation site | Astro Starlight (getmia.dev) | Static; `site/` in the repo |
+| Documentation site | Astro Starlight (getmia.dev) | Static; `site/` in the repo; Astro 7.4.1 + Starlight 0.42.8 pinned exactly (Astro 7.4.2+ needs Node >= 22.23.4), pnpm via `packageManager`; generated reference pages from `mia dev site-reference` ([launch](../product/launch.md#site)) |
 
 ## Backend toolchain
 

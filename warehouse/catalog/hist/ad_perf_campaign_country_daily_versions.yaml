@@ -1,0 +1,40 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+table: hist.ad_perf_campaign_country_daily_versions
+description: >-
+  Every pull version of core.ad_perf_campaign_country_daily: the rows of every complete pull of an ad account
+  day, the replacement rule not applied, with the interval in which each version was the one core showed.
+  Answers "what was that day's spend according to the pull of a given time".
+grain: one row per ad platform campaign, source day and country in every complete pull of its account day
+keys: [platform, campaign_id, source_date, country, pull_id]
+sources: [apple_ads/campaign_country_daily, google_ads/campaign_country_daily, meta_ads/campaign_country_daily, tiktok_ads/campaign_country_daily]
+join_recipes:
+  - "hist.ad_perf_campaign_country_daily_versions.platform = core.ad_perf_campaign_country_daily.platform AND hist.ad_perf_campaign_country_daily_versions.campaign_id = core.ad_perf_campaign_country_daily.campaign_id AND hist.ad_perf_campaign_country_daily_versions.source_date = core.ad_perf_campaign_country_daily.source_date AND hist.ad_perf_campaign_country_daily_versions.country IS NOT DISTINCT FROM core.ad_perf_campaign_country_daily.country"
+  - "The state at instant T: hist.ad_perf_campaign_country_daily_versions.valid_from <= T AND hist.ad_perf_campaign_country_daily_versions.valid_to > T"
+pitfalls:
+  - Every pull of a day is here, so the same campaign day appears once per pull; never add versions of one key to each other, pick one instant (valid_from <= T AND valid_to > T) or one pull_id.
+  - A version with NULL valid_from never was in core (a stale out-of-order download of an older source revision).
+  - "The rows with valid_to = infinity are exactly core.ad_perf_campaign_country_daily."
+  - A row whose key disappeared in a restatement keeps its versions here with retracted_at.
+restatement_window: 28 days
+columns:
+  - {name: platform, description: "Connector id of the ad network, e.g. meta_ads."}
+  - {name: account_id, description: Ad account id as the network reports it.}
+  - {name: campaign_id, description: Campaign id as the network reports it.}
+  - {name: source_date, description: "The day the network reports, in source_tz."}
+  - {name: source_tz, description: IANA time zone of the ad account that defines source_date.}
+  - {name: country, description: ISO 3166 alpha-2 country code as the network reports it.}
+  - {name: spend, unit: currency, additivity: sum_safe, description: "Spend in the account currency (currency column), as reported."}
+  - {name: currency, description: ISO 4217 code of spend.}
+  - {name: impressions, additivity: sum_safe, description: Impressions as reported.}
+  - {name: clicks, additivity: sum_safe, description: Clicks or taps as reported.}
+  - name: installs_reported
+    additivity: "overlaps_with:core.store_installs_daily"
+    vendor_computed: true
+    description: "Installs the network attributes to itself; NULL when suppressed below the network's privacy threshold."
+  - {name: project_id, description: "The campaign's project from link.campaign_app; NULL when unassigned."}
+  - {name: source_revision, description: The source revision of this pull (the newest row revision of the day when the pull has none).}
+  - {name: pulled_at, description: When MIA pulled this version (UTC).}
+  - {name: pull_id, description: The pull this version came from (an unchanged re-pull is its own version with the rows of the pull it repeats).}
+  - {name: valid_from, description: "When this version became the one core shows (UTC): the pulled_at at which its pull won the account day; NULL for a version that never won (a stale out-of-order download)."}
+  - {name: valid_to, description: "When the next winning pull replaced it (UTC); infinity while it is in core; NULL for a version that never won."}
+  - {name: retracted_at, description: "For a row whose key is no longer in core: since when it has been absent (UTC), never before its own pull; NULL while the key is in core."}

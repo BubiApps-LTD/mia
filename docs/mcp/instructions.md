@@ -1,6 +1,6 @@
 # MCP server instructions, prompts and resources
 
-> Last updated: 2026-10-31 — P3.08 · Source: blueprint §11.3, §11.6 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P5.06 · Source: blueprint §11.3, §11.6 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Server instructions (`instructions`)
 
@@ -11,7 +11,7 @@ The instruction text in the `server/discover` response lives in the `mia/mcp/ins
 3. **Provenance discipline:** In your answer, state the tables you used, the last pull time and the `meta.caveats` warnings.
 4. **Time and money:** `source_date`/`source_tz` differences; currencies may be mixed, convert them yourself with `core.fx_rates`.
 5. **Restatement and maturity:** The last N days can change at the source (`meta.streams.restatement_days`). Revenue of new cohorts has not accumulated yet; state this explicitly when you draw conclusions.
-6. **Attribution and capabilities:** `link.attribution_claims` can contain multiple claims for one user; MIA does not arbitrate. Before you answer a question, check `meta.capabilities`: which question type (aggregate / per user / none) can be answered with which source. If the data does not support a question, say so explicitly; do not present an observation as causation.
+6. **Attribution and capabilities:** `link.attribution_claims` can contain multiple claims for one user; MIA does not arbitrate. Before you answer a question, check `meta.capabilities`: which question type (aggregate / per user / none) can be answered with which source. If the data does not support a question, say so explicitly; do not present an observation as causation. (As built, P5.06: the section names the table's columns and statuses; see [meta layer](../data/meta-layer.md#metacapabilities-as-built-p506).)
 7. **Matching problems:** If identity or attribution matching is weak, show the reason in the data, inspect the app's connected repo (`repo_*`), research the relevant platform's **current official documentation**, and give the user current, actionable instructions to fix their setup. MIA has no fixed recipe document.
 8. **Writes:** First read the current state with `live_entity_get`. Respect the `actions_capabilities` limits. Attach the rationale and evidence queries with `actions_propose`. Approval is given only by a human, in the panel; do not ask for approval, do not simulate approval.
 9. **Code:** For a funnel or paywall question, inspect the code of the relevant screen with `repo_search`/`repo_read`; give file and line references.

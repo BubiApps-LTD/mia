@@ -4,20 +4,32 @@
 
 ``init_data_dir`` is idempotent: it creates the missing folders of the layout in
 docs/architecture/overview.md (mode ``0700``), loads the master key or generates it on first start (S-01)
-and creates or upgrades ``state.sqlite`` to the head revision (T-05). Existing files are never touched.
+and creates or upgrades ``state.sqlite`` to the head revision (T-05) through the upgrade path
+(``mia.upgrade``: version check, pre-upgrade backup, migrations, P10.06). Existing files are never touched.
 """
 
+import logging
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 
+from mia.lake.barrier import SERVICE_LOCK, offline, serving
+from mia.lake.barrier import ServiceRunningError as ServiceRunningError
 from mia.state import head_revision, open_state, state_path
 from mia.state.setup import mark_master_key_generated
 from mia.vault import LoadedMasterKey, load_master_key
 
+log = logging.getLogger(__name__)
+
 LAYOUT: Final = ("lake", "published", "tmp", "repos", "exports", "backups", "logs")
 WAREHOUSE_FILE: Final = "mia.duckdb"
 FOLDER_MODE: Final = 0o700
+SERVICE_LOCK_FILE: Final = SERVICE_LOCK
+"""The running service holds an advisory ``flock`` on this empty file, shared, for its whole life
+(``service_lock``); ``mia restore`` and ``mia purge`` take it exclusive (``service_stopped``) and are refused
+while the service runs (P10 review rx, P7 review rx). One implementation: ``mia.lake.barrier``."""
+service_lock = serving
+service_stopped = offline
 
 
 @dataclass(frozen=True)
@@ -38,6 +50,10 @@ def init_data_dir(folder: Path, key_path: Path) -> InitResult:
             path.mkdir(mode=FOLDER_MODE)
             created.append(name)
     master = load_master_key(key_path)
+    # P10.06: the version check, the pre-upgrade backup and the migrations run here as at service startup.
+    from mia.upgrade import prepare_startup
+
+    prepare_startup(folder)
     engine = open_state(state_path(folder))
     try:
         if master.generated:

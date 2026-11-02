@@ -3,7 +3,8 @@
 """Connections page endpoints (P2.05, docs/panel/panel.md#connections). Every route needs a session.
 
 - ``GET /api/connections``: every connection with the projects it is bound to, whether a credential is
-  saved, its token expiry and how many of its streams are on.
+  saved, whether writes are enabled (a separate write credential, D-13; ``write_credentials``), its token
+  expiry and how many of its streams are on.
 - ``GET /api/connections/{id}``: one connection with its bindings, the credential form's fields, its
   streams (on/off, declared and effective schedule, restatement window, history depth, backfill progress,
   last success) and its most recent errors.
@@ -27,13 +28,19 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Request, status
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import Engine
 
+from mia.actions.catalog import PLATFORMS
 from mia.connectors.base.card import CardConnector
 from mia.connectors.base.spec import AuthType, ConnectorSpec, StreamSpec
 from mia.connectors.registry import CONNECTORS
 from mia.panel_api.auth import require_session
 from mia.panel_api.forms import CredentialField, credential_fields, validate_credential
 from mia.state import SqliteRecordStore
-from mia.state.connections import ConnectionStreamStore, StreamSetting, credential_record_id
+from mia.state.connections import (
+    ConnectionStreamStore,
+    StreamSetting,
+    credential_record_id,
+    write_credential_record_id,
+)
 from mia.state.projects import (
     Connection,
     ProjectModelError,
@@ -85,6 +92,10 @@ class ConnectionSummary(_Body):
     expires_at: str | None
     """When the credential or token stops working (ISO 8601 UTC), if the source has an expiry."""
     credential_set: bool
+    writes_available: bool
+    """The source has write actions (an ad network): the connection page offers "Enable writes"."""
+    writes_enabled: bool
+    """A separate write credential is saved ("Enable writes" completed, D-13); never the credential."""
     projects: list[ConnectionProject]
     streams_on: int
     streams_total: int
@@ -245,6 +256,8 @@ def _summary(
         status=c.status,
         expires_at=_iso(c.expires_at),
         credential_set=vault.exists(credential_record_id(c.connection_id)),
+        writes_available=c.source in PLATFORMS,
+        writes_enabled=c.source in PLATFORMS and vault.exists(write_credential_record_id(c.connection_id)),
         projects=[
             ConnectionProject(project_id=pid, name=names.get(pid, pid), parts=count)
             for pid, count in sorted(parts.items())

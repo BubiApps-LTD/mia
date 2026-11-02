@@ -1,0 +1,798 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+
+"""Personal data erasure, ``mia purge --user-key`` (P7.09; the V-01 exception, ADR-0023).
+
+``purge_user`` removes every record of one person from the data folder:
+
+1. **Identity.** The warehouse is rebuilt from the lake (this also refuses while the writer holds
+   ``mia.duckdb``, T-01, before anything changed). The erased ids are the user key, its RevenueCat aliases
+   (``link.user_alias``, relation ``alias``: the same customer; a ``transfer`` is another person and is not
+   followed) and the ids ``link.user_identity`` pairs with them: every id reported on one record with
+   one of them, plus the other ids of a record whose own id (side A) was found that way, on either side of
+   a pair (an AppsFlyer ID RevenueCat reports brings the IDFV AppsFlyer reports with it). Nothing beyond the
+   source-reported links is followed: no similar, case-folded or co-located ids (V-07).
+2. **Suppression list.** The ids go, as salted hashes, into ``<data dir>/erasure/suppression.json``
+   (``mia.lake.suppression``) before the lake changes: the lake writer drops a re-pulled row that carries
+   one, and ``reapply_suppression`` erases them again after a restore of an older backup.
+3. **Lake.** Every live file with a row that holds one of the ids (at any depth, exactly or as a JSON
+   string) is rewritten without those rows as a new file listed by an erasure record
+   (``_retention/erasure=…json``, ``mia.lake.manifest.ErasureRecord``), committed before the old files are
+   deleted. Files no record keeps live (a compaction replaced them) that hold such a row are deleted.
+4. **Derived data.** The warehouse is rebuilt from the rewritten lake and published as a new generation;
+   every older generation is deleted. ``meta.retention_log`` gets one ``erasure`` row: counts and months,
+   never an id or erased content.
+5. **Caches, evidence and logs.** Everything under ``tmp/`` (query spill files and caches) is deleted. The
+   text surfaces, the files under ``logs/`` and ``exports/`` and the MCP call audit (``mcp_calls``, the
+   agent's arguments and the evidence it was shown) and the saved write proposals (``action_proposals``: the
+   rationale and the evidence snapshots, P9.01), get every erased id
+   and every value found only in erased rows (at least ``MIN_DERIVED`` characters) replaced by ``[erased]``;
+   a word whose hash is on the suppression list is replaced too. ``state.sqlite`` is updated with
+   ``secure_delete``. In-memory caches (MCP result pages, the panel log buffer) belong to the service
+   process: ``purge_user`` and ``reapply_suppression`` hold the service lock exclusive
+   (``mia.lake.barrier.offline``) and refuse before anything changed while the service runs, so those
+   caches are gone already and a service started meanwhile waits until the erasure is complete.
+
+The same key in two sources is treated as the same person: the purge errs on erasing more. A request that
+finds nothing is still logged. ``make_store`` binds the ``erasure:test`` gate to this module.
+"""
+
+import json
+import os
+import re
+import shutil
+import uuid
+from collections.abc import Callable, Collection, Iterable
+from contextlib import ExitStack
+from dataclasses import dataclass, field
+from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Final
+
+import duckdb
+import pyarrow as pa
+import pyarrow.parquet as pq
+from sqlalchemy import Engine, select, update
+
+from mia.lake.barrier import offline, publishing
+from mia.lake.manifest import RETENTION_DIR, ErasureRecord, LakeFile, LakeIndex, Rewrite
+from mia.lake.suppression import (
+    add_suppression,
+    hashed_values,
+    id_hash,
+    load_suppression,
+    matching_rows,
+    row_values,
+)
+from mia.lake.writer import COMPRESSION, LakeWriter, commit_file, fsync_dir, sha256_file
+
+if TYPE_CHECKING:
+    from mia.state.generations import GenerationStore
+
+PURGE_SETTING: Final = "mia purge --user-key"
+RESTORE_SETTING: Final = "erasure suppression list"
+SCRUBBED: Final = "[erased]"
+MIN_DERIVED: Final = 6
+"""Values found only in erased rows are scrubbed from text when at least this long (ids, payloads)."""
+TEXT_FOLDERS: Final = ("logs", "exports")
+CACHE_FOLDER: Final = "tmp"
+_STAMP: Final = "%Y%m%dT%H%M%S%fZ"
+_TOKEN: Final = re.compile(r"[^\s,;'\"()\[\]{}<>=|]+")
+_ALIAS_ROUNDS: Final = 50
+
+
+# --- identity ----------------------------------------------------------------------------------------------
+
+
+def _usable(value: object) -> bool:
+    return isinstance(value, str) and value.strip("0-") != ""  # the all-zero ad id is no identity
+
+
+def _relations(conn: duckdb.DuckDBPyConnection) -> set[str]:
+    rows = conn.execute("SELECT table_schema || '.' || table_name FROM information_schema.tables").fetchall()
+    return {r[0] for r in rows}
+
+
+def linked_ids(warehouse: Path, seeds: Collection[str]) -> set[str]:
+    """``seeds`` plus the ids the identity links tie to them (see the module docstring)."""
+    ids = {s for s in seeds if _usable(s)}
+    if not ids or not warehouse.exists():
+        return ids
+    with duckdb.connect(str(warehouse), read_only=True) as conn:
+        known = _relations(conn)
+
+        def aliases() -> None:
+            if "link.user_alias" not in known:
+                return
+            for _ in range(_ALIAS_ROUNDS):
+                rows = conn.execute(
+                    "SELECT user_key, alias_key FROM link.user_alias WHERE relation = 'alias'"
+                    " AND (list_contains(?, user_key) OR list_contains(?, alias_key))",
+                    [sorted(ids), sorted(ids)],
+                ).fetchall()
+                found = {v for row in rows for v in row if _usable(v)} - ids
+                if not found:
+                    return
+                ids.update(found)
+
+        aliases()
+        if "link.user_identity" in known:
+            pairs = (
+                "SELECT coalesce(value_a, ad_value_a) AS a,"
+                " coalesce(value_b, personal_value_b, ad_value_b) AS b FROM link.user_identity"
+            )
+            rows = conn.execute(
+                f"SELECT a, b FROM ({pairs}) WHERE list_contains(?, a) OR list_contains(?, b)",  # noqa: S608
+                [sorted(ids), sorted(ids)],
+            ).fetchall()
+            found = ids | {v for row in rows for v in row if _usable(v)}
+            # Every id found on either side may be the own id (side A) of another record: its other ids
+            # are the same person's and are expanded now, before the purge deletes the linking records
+            # (P7 review rx: an AppsFlyer ID found through RevenueCat brings its IDFV).
+            found |= {
+                b
+                for (b,) in conn.execute(
+                    f"SELECT b FROM ({pairs}) WHERE list_contains(?, a)",  # noqa: S608
+                    [sorted(found)],
+                ).fetchall()
+                if _usable(b)
+            }
+            ids |= found
+            aliases()
+    return ids
+
+
+# --- lake ---------------------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class LakeErasure:
+    record: ErasureRecord | None
+    """None when nothing was erased and no record was asked for."""
+    texts: frozenset[str] = field(default=frozenset())
+    """The values to scrub from text surfaces: the ids and the values found only in erased rows."""
+
+
+def _commit_json(folder: Path, name: str, data: dict[str, Any]) -> None:
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    final = folder / f"{name}.json"
+    tmp = folder / f".{final.name}.tmp"
+    tmp.write_text(json.dumps(data, sort_keys=True), encoding="utf-8")
+    try:
+        commit_file(tmp, final)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
+def _month_of(path: Path) -> str | None:
+    for part in path.parts:
+        if part.startswith("month="):
+            return part.removeprefix("month=")
+    return None
+
+
+def erase_lake(
+    lake: Path,
+    ids: Collection[str],
+    *,
+    setting: str,
+    always_record: bool,
+    clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+    new_id: Callable[[], str] = lambda: str(uuid.uuid4()),
+) -> LakeErasure:
+    """Rewrite the lake without the rows that hold one of ``ids``; one erasure record (V-01 exception)."""
+    index = LakeIndex.read(lake)
+    items: list[tuple[LakeFile, str, str, str, tuple[str, ...]]] = []
+    for r in index.pulls:
+        items += [(f, r.source, r.stream, r.account_id, (r.pull_id,)) for f in index.live_pull_files(r)]
+    items += [(c.file, c.source, c.stream, c.account_id, c.pull_ids) for c in index.live_compactions()]
+    live = {f.path for f, *_ in items}
+    now = clock().astimezone(UTC)
+    erasure_id = new_id()
+    stamp = now.strftime(_STAMP)
+    erased_values: set[str] = set()
+    kept_values: set[str] = set()
+    rewrites: list[Rewrite] = []
+    deleted: list[str] = []
+    doomed: list[Path] = []
+    written: list[Path] = []
+    months: set[str] = set()
+    rows = size = 0
+    guard = ExitStack()  # P10.05: the record and its deletions land on one side of a backup snapshot
+    try:
+        for f, source, stream, account, pull_ids in sorted(items, key=lambda i: i[0].path):
+            path = f.absolute(lake)
+            if not path.exists():
+                continue
+            table = pq.read_table(path)
+            hit = matching_rows(table, ids)
+            if not hit:
+                continue
+            erased_values |= row_values(table, hit)
+            kept_values |= row_values(table, set(range(table.num_rows)) - hit)
+            kept = table.filter(pa.array([i not in hit for i in range(table.num_rows)]))
+            replacement = None
+            if kept.num_rows:
+                final = path.parent / f"erase={stamp}-{erasure_id}-{len(written):04d}.parquet"
+                tmp = final.with_name(f".{final.name}.tmp")
+                pq.write_table(kept, tmp, compression=COMPRESSION)
+                commit_file(tmp, final)
+                written.append(final)
+                replacement = LakeFile(
+                    path=final.relative_to(lake).as_posix(),
+                    month=f.month,
+                    rows=kept.num_rows,
+                    bytes=final.stat().st_size,
+                    sha256=sha256_file(final),
+                )
+            rewrites.append(Rewrite(f.path, replacement, source, stream, account, pull_ids, len(hit)))
+            doomed.append(path)
+            months.add(f.month)
+            rows += len(hit)
+            size += f.bytes
+        fresh = {p.resolve() for p in written}
+        for path in sorted(lake.rglob("*.parquet")) if lake.is_dir() else []:
+            rel = path.relative_to(lake).as_posix()
+            if rel in live or path.resolve() in fresh:
+                continue
+            table = pq.read_table(path)
+            hit = matching_rows(table, ids)
+            if hit:
+                erased_values |= row_values(table, hit)
+                deleted.append(rel)
+                doomed.append(path)
+                size += path.stat().st_size
+                month = _month_of(path.relative_to(lake))
+                if month:
+                    months.add(month)
+        record = None
+        if rewrites or deleted or always_record:
+            record = ErasureRecord(
+                erasure_id=erasure_id,
+                at=now,
+                setting=setting,
+                rewrites=tuple(rewrites),
+                deleted=tuple(deleted),
+                months=tuple(sorted(months)),
+                rows=rows,
+                bytes=size,
+            )
+            guard.enter_context(publishing(lake.parent))
+            _commit_json(lake / RETENTION_DIR, f"erasure={stamp}-{erasure_id}", record.to_json())
+    except BaseException:
+        guard.close()
+        for path in written:  # never listed: not part of the lake
+            path.unlink(missing_ok=True)
+        raise
+    with guard:
+        for path in doomed:
+            path.unlink(missing_ok=True)
+        for folder in sorted({p.parent for p in doomed}):
+            fsync_dir(folder)
+    derived = {v for v in erased_values - kept_values if len(v) >= MIN_DERIVED}
+    return LakeErasure(record, frozenset({*ids, *derived}))
+
+
+def recover_ids(lake: Path, hashes: Collection[str]) -> set[str]:
+    """The values in the lake whose hash is suppressed: the erased ids a restored lake holds again."""
+    found: set[str] = set()
+    if not hashes or not lake.is_dir():
+        return found
+    for path in sorted(lake.rglob("*.parquet")):
+        found |= hashed_values(pq.read_table(path), hashes)
+    return found
+
+
+# --- text surfaces -----------------------------------------------------------------------------------------
+
+
+def scrub_text(text: str, marks: Collection[str], hashes: Collection[str] = ()) -> str:
+    """``text`` with every mark (as a whole id) and every suppressed word replaced by ``[erased]``."""
+    wanted = sorted((m for m in marks if m), key=len, reverse=True)
+    if wanted:
+        pattern = re.compile(
+            r"(?<![A-Za-z0-9_\-])(?:" + "|".join(re.escape(m) for m in wanted) + r")(?![A-Za-z0-9_\-])"
+        )
+        text = pattern.sub(SCRUBBED, text)
+    if hashes:
+        suppressed = set(hashes)
+
+        def word(m: re.Match[str]) -> str:
+            token = m.group(0)
+            if id_hash(token) in suppressed or id_hash(token.strip(":.!?")) in suppressed:
+                return SCRUBBED
+            return token
+
+        text = _TOKEN.sub(word, text)
+    return text
+
+
+def _scrub_files(folder: Path, marks: Collection[str], hashes: Collection[str]) -> int:
+    changed = 0
+    if not folder.is_dir():
+        return changed
+    for path in sorted(p for p in folder.rglob("*") if p.is_file()):
+        try:
+            text = path.read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            continue  # not a text file: MIA writes text logs and exports only
+        clean = scrub_text(text, marks, hashes)
+        if clean == text:
+            continue
+        tmp = path.with_name(f".{path.name}.erasure.tmp")
+        tmp.write_text(clean, encoding="utf-8")
+        os.chmod(tmp, path.stat().st_mode & 0o777)
+        os.replace(tmp, path)
+        changed += 1
+    return changed
+
+
+def _scrub_audit(engine: Engine, marks: Collection[str], hashes: Collection[str]) -> int:
+    from mia.state.schema import mcp_calls
+
+    changed = 0
+    with engine.begin() as conn:
+        conn.exec_driver_sql("PRAGMA secure_delete = ON")
+        rows = conn.execute(select(mcp_calls.c.call_id, mcp_calls.c.arguments, mcp_calls.c.error)).fetchall()
+        for call_id, arguments, error in rows:
+            clean_args = scrub_text(arguments, marks, hashes)
+            clean_error = None if error is None else scrub_text(error, marks, hashes)
+            if clean_args != arguments or clean_error != error:
+                conn.execute(
+                    update(mcp_calls)
+                    .where(mcp_calls.c.call_id == call_id)
+                    .values(arguments=clean_args, error=clean_error)
+                )
+                changed += 1
+    with engine.connect() as conn:
+        conn.exec_driver_sql("PRAGMA wal_checkpoint(TRUNCATE)")
+    return changed
+
+
+def _scrub_json(value: Any, marks: Collection[str], hashes: Collection[str]) -> Any:
+    """``value`` (parsed JSON) with every string scrubbed; keys and structure stay."""
+    if isinstance(value, str):
+        return scrub_text(value, marks, hashes)
+    if isinstance(value, list):
+        return [_scrub_json(v, marks, hashes) for v in value]
+    if isinstance(value, dict):
+        return {k: _scrub_json(v, marks, hashes) for k, v in value.items()}
+    return value
+
+
+def _scrub_proposals(engine: Engine, marks: Collection[str], hashes: Collection[str]) -> int:
+    """Scrub the saved write proposals: the agent's rationale and the evidence snapshots (P9.01). Each
+    evidence string is scrubbed inside the parsed JSON, so the record stays valid JSON; the payload of the
+    proposed actions is the approval's signed record and holds platform entities, not personal data."""
+    from mia.actions.store import dumps
+    from mia.state.schema import action_proposals
+
+    changed = 0
+    with engine.begin() as conn:
+        conn.exec_driver_sql("PRAGMA secure_delete = ON")
+        query = select(
+            action_proposals.c.proposal_id, action_proposals.c.rationale, action_proposals.c.evidence
+        )
+        for proposal_id, rationale, evidence in conn.execute(query).fetchall():
+            clean_rationale = scrub_text(rationale, marks, hashes)
+            try:
+                parsed = json.loads(evidence)
+            except ValueError:  # not JSON: scrub it as text
+                clean_evidence = scrub_text(evidence, marks, hashes)
+            else:
+                scrubbed = _scrub_json(parsed, marks, hashes)
+                clean_evidence = evidence if scrubbed == parsed else dumps(scrubbed)
+            if clean_rationale != rationale or clean_evidence != evidence:
+                conn.execute(
+                    update(action_proposals)
+                    .where(action_proposals.c.proposal_id == proposal_id)
+                    .values(rationale=clean_rationale, evidence=clean_evidence)
+                )
+                changed += 1
+    with engine.connect() as conn:
+        conn.exec_driver_sql("PRAGMA wal_checkpoint(TRUNCATE)")
+    return changed
+
+
+def clear_cache(data_dir: Path) -> None:
+    """Delete everything under ``tmp/``: spill files and caches, all regenerable."""
+    folder = data_dir / CACHE_FOLDER
+    if not folder.is_dir():
+        return
+    for child in folder.iterdir():
+        if child.is_dir() and not child.is_symlink():
+            shutil.rmtree(child)
+        else:
+            child.unlink(missing_ok=True)
+
+
+def scrub_surfaces(data_dir: Path, engine: Engine, marks: Collection[str], hashes: Collection[str]) -> int:
+    """Clear the caches and scrub logs, exports, the MCP audit and the saved proposals' rationale and
+    evidence; returns the number of changed items."""
+    clear_cache(data_dir)
+    changed = sum(_scrub_files(data_dir / name, marks, hashes) for name in TEXT_FOLDERS)
+    return changed + _scrub_audit(engine, marks, hashes) + _scrub_proposals(engine, marks, hashes)
+
+
+# --- warehouse ----------------------------------------------------------------------------------------------
+
+
+def _rebuild(data_dir: Path, engine: Engine) -> Path:
+    from mia.datadir import WAREHOUSE_FILE
+    from mia.state.projects import ProjectStore
+    from mia.warehouse.catalog import catalog_dir, load_catalog
+    from mia.warehouse.graph import load_models, models_dir
+    from mia.warehouse.raw import rebuild_warehouse
+
+    result = rebuild_warehouse(
+        data_dir / "lake",
+        data_dir / WAREHOUSE_FILE,
+        load_models(models_dir()),
+        load_catalog(catalog_dir()),
+        ProjectStore(engine).snapshot(),
+    )
+    return result.path
+
+
+def _republish(data_dir: Path, engine: Engine, warehouse: Path) -> None:
+    """Publish the rebuilt warehouse and delete every other generation: they hold the erased rows."""
+    from mia.state.generations import GenerationStore
+    from mia.warehouse.generations import publish_warehouse
+
+    store = GenerationStore(engine)
+    current = publish_warehouse(warehouse, data_dir, store)
+    keep = current.path(data_dir).resolve()
+    with publishing(data_dir):
+        _drop_generations(data_dir, store, current.n, keep)
+
+
+def _drop_generations(data_dir: Path, store: "GenerationStore", current: int, keep: Path) -> None:
+    from mia.state.generations import PUBLISHED_DIR
+
+    for generation in store.live():
+        if generation.n != current:
+            path = generation.path(data_dir)
+            path.unlink(missing_ok=True)
+            path.with_name(path.name + ".wal").unlink(missing_ok=True)
+            store.mark_pruned(generation.n)
+    published = data_dir / PUBLISHED_DIR
+    for path in published.iterdir() if published.is_dir() else []:
+        if path.is_file() and path.resolve() != keep:
+            path.unlink(missing_ok=True)
+
+
+# --- entry points -------------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class PurgeReport:
+    erasure_id: str | None
+    ids: int
+    """Number of erased ids (the user key and its linked ids); the ids themselves are never reported."""
+    rows: int
+    files: int
+    texts_scrubbed: int
+
+
+def _erase(
+    data_dir: Path,
+    engine: Engine,
+    seeds: Collection[str],
+    *,
+    setting: str,
+    always_record: bool,
+    clock: Callable[[], datetime],
+    new_id: Callable[[], str],
+) -> PurgeReport:
+    from mia.datadir import WAREHOUSE_FILE
+
+    lake = data_dir / "lake"
+    _rebuild(data_dir, engine)  # fresh identity links; refuses while the writer holds mia.duckdb (T-01)
+    ids = linked_ids(data_dir / WAREHOUSE_FILE, seeds)
+    hashes = add_suppression(data_dir, {id_hash(i) for i in ids}) if ids else load_suppression(data_dir)
+    erased = erase_lake(lake, ids, setting=setting, always_record=always_record, clock=clock, new_id=new_id)
+    LakeWriter(lake).sweep()
+    _republish(data_dir, engine, _rebuild(data_dir, engine))
+    scrubbed = scrub_surfaces(data_dir, engine, erased.texts, hashes)
+    record = erased.record
+    return PurgeReport(
+        erasure_id=record.erasure_id if record else None,
+        ids=len(ids),
+        rows=record.rows if record else 0,
+        files=len(record.rewrites) + len(record.deleted) if record else 0,
+        texts_scrubbed=scrubbed,
+    )
+
+
+def purge_user(
+    data_dir: Path,
+    user_key: str,
+    *,
+    clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+    new_id: Callable[[], str] = lambda: str(uuid.uuid4()),
+) -> PurgeReport:
+    """``mia purge --user-key``: erase every record of ``user_key`` and its linked ids (module docstring)."""
+    from mia.state import open_state, state_path
+
+    if not user_key or not _usable(user_key):
+        raise ValueError("the user key is empty")
+    with offline(data_dir):  # the service's in-memory caches cannot be erased: it must be stopped
+        engine = open_state(state_path(data_dir))
+        try:
+            return _erase(
+                data_dir, engine, {user_key}, setting=PURGE_SETTING, always_record=True, clock=clock,
+                new_id=new_id,
+            )  # fmt: skip
+        finally:
+            engine.dispose()
+
+
+def reapply_suppression(
+    data_dir: Path,
+    *,
+    clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+    new_id: Callable[[], str] = lambda: str(uuid.uuid4()),
+) -> PurgeReport | None:
+    """Erase the suppressed ids again after a restore ("suppress on restore"); None without a list.
+
+    The restore (P10.05) keeps the union of the current list and the backup's list, then calls this.
+    """
+    from mia.state import open_state, state_path
+
+    with offline(data_dir):  # as for a purge: the service must be stopped
+        hashes = load_suppression(data_dir)
+        if not hashes:
+            return None
+        engine = open_state(state_path(data_dir))
+        try:
+            seeds = recover_ids(data_dir / "lake", hashes)
+            return _erase(
+                data_dir, engine, seeds, setting=RESTORE_SETTING, always_record=False, clock=clock,
+                new_id=new_id,
+            )  # fmt: skip
+        finally:
+            engine.dispose()
+
+
+# --- erasure:test binding ----------------------------------------------------------------------------------
+
+_PROJECT: Final = "prj-erasure"
+_AF_APP: Final = "id1500000001"
+_RC_PROJECT: Final = "proj-erasure"
+_DAY: Final = date(2026, 1, 5)
+_T0: Final = datetime(2026, 1, 5, 10, 0, tzinfo=UTC)
+
+
+class _Clock:
+    def __init__(self) -> None:
+        self.now = datetime(2026, 1, 8, 6, 0, tzinfo=UTC)
+
+    def __call__(self) -> datetime:
+        self.now += timedelta(seconds=1)
+        return self.now
+
+
+class DataFolderStore:
+    """The ``erasure:test`` store over a real data folder.
+
+    A record is an AppsFlyer raw install (``appsflyer_id`` = the device, ``customer_user_id`` = the user key,
+    ``campaign`` = the payload); a link is a RevenueCat ``$idfv`` customer attribute, so both reach
+    ``link.user_identity`` through the real models. Cache entries are files under ``tmp/``, log lines go to
+    ``logs/mia.log`` and evidence is both an MCP audit row (``mcp_calls``) and a saved write proposal
+    (``action_proposals``: the rationale and an evidence snapshot row, P9.01). A backup
+    is a full ``mia backup`` archive and a restore is ``mia restore`` (P10.05).
+    """
+
+    def __init__(self, data_dir: Path) -> None:
+        from mia.state import open_state, state_path
+        from mia.state.projects import ProjectStore
+
+        self.data_dir = data_dir
+        for name in ("lake", "published", "tmp", "logs", "exports", "backups"):
+            (data_dir / name).mkdir(mode=0o700, parents=True, exist_ok=True)
+        self._clock = _Clock()
+        self._backups = 0
+        engine = open_state(state_path(data_dir))
+        try:
+            store = ProjectStore(engine)
+            store.create_project("Erasure", project_id=_PROJECT)
+            store.add_app(_PROJECT, platform="ios", name="Erasure", bundle_id="com.example.erasure",
+                          apple_adam_id="1500000001", app_id="app-erasure-ios")  # fmt: skip
+            store.add_connection("conn-af", source="appsflyer", level="account", display_name="AF")
+            store.bind(_PROJECT, "conn-af", "mmp_app", _AF_APP)
+            store.add_connection(
+                "conn-rc", source="revenuecat", level="project", display_name="RC", owner_project_id=_PROJECT
+            )
+            store.bind(_PROJECT, "conn-rc", "rc_project", _RC_PROJECT)
+        finally:
+            engine.dispose()
+
+    def _engine(self) -> Engine:
+        from mia.state import open_state, state_path
+
+        return open_state(state_path(self.data_dir))
+
+    def _pull(
+        self, source: str, stream: str, account: str, schema: pa.Schema, rows: list[dict[str, Any]]
+    ) -> None:
+        from mia.lake.writer import PullMeta
+
+        meta = PullMeta(source=source, stream=stream, account_id=account, api_version="v1",
+                        window_start=_DAY, window_end=_DAY)  # fmt: skip
+        filled = [{f.name: r.get(f.name) for f in schema} for r in rows]
+        writer = LakeWriter(self.data_dir / "lake", clock=self._clock)
+        writer.write_pull(meta, schema, [pa.RecordBatch.from_pylist(filled, schema=schema)])
+
+    def _build(self) -> None:
+        engine = self._engine()
+        try:
+            _republish(self.data_dir, engine, _rebuild(self.data_dir, engine))
+        finally:
+            engine.dispose()
+
+    def ingest(self, records: Iterable[Any]) -> None:
+        from mia.connectors.appsflyer.reports import RAW_SCHEMA
+
+        base = {
+            "source_date": _DAY,
+            "source_tz": "UTC",
+            "app_id": _AF_APP,
+            "report": "installs_report",
+            "install_time": _T0,
+            "event_time": _T0,
+            "platform": "ios",
+            "media_source": "googleadwords_int",
+        }
+        rows = [
+            {**base, "appsflyer_id": r.device_id, "customer_user_id": r.user_key, "campaign": r.payload}
+            for r in records
+        ]
+        self._pull("appsflyer", "installs", _AF_APP, RAW_SCHEMA, rows)
+        self._build()
+
+    def link(self, user_key: str, device_id: str) -> None:
+        from mia.connectors.revenuecat.connector import SCHEMAS
+
+        row = {"customer_id": user_key, "name": "$idfv", "value": device_id, "updated_at": _T0}
+        self._pull("revenuecat", "customer_attributes", _RC_PROJECT, SCHEMAS["customer_attributes"], [row])
+
+    def remember(self, place: str, text: str) -> None:
+        if place == "cache":
+            folder = self.data_dir / CACHE_FOLDER / "query"
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / f"result-{len(list(folder.iterdir()))}.txt").write_text(text, encoding="utf-8")
+        elif place == "logs":
+            with (self.data_dir / "logs" / "mia.log").open("a", encoding="utf-8") as fh:
+                fh.write(text + "\n")
+        elif place == "evidence":
+            from mia.mcp.audit import AuditLog
+
+            engine = self._engine()
+            try:
+                audit = AuditLog(engine)
+                audit.record(tool="sql", arguments={"evidence": text}, token_id=None, duration_ms=1)
+                self._propose(engine, text)
+            finally:
+                engine.dispose()
+        else:
+            raise ValueError(f"unknown place {place!r}")
+
+    def _propose(self, engine: Engine, text: str) -> None:
+        from mia.state.schema import action_proposals
+
+        snapshot = [{"label": "evidence", "sql": "SELECT 1", "columns": ["value"], "rows": [[text]]}]
+        with engine.begin() as conn:
+            n = len(conn.execute(select(action_proposals.c.proposal_id)).fetchall())
+            conn.execute(
+                action_proposals.insert().values(
+                    proposal_id=f"prop_erasure_{n}", project_id=_PROJECT, token_id="tok-erasure",  # noqa: S106 - a token ID, not a secret
+                    rationale=f"why: {text}", evidence=json.dumps(snapshot), created_at=_T0.isoformat(),
+                    expires_at=_T0.isoformat(),
+                )
+            )  # fmt: skip
+
+    def purge(self, user_key: str) -> None:
+        purge_user(self.data_dir, user_key)
+
+    def backup(self) -> object:
+        """A full ``mia backup --out FILE`` archive (P10.05)."""
+        from mia.backup import create_backup
+
+        self._backups += 1
+        return create_backup(self.data_dir, self.data_dir / "backups" / f"backup-{self._backups}.tar").path
+
+    def restore(self, backup: object) -> None:
+        """``mia restore``: the suppression list becomes the union, then ``reapply_suppression`` runs."""
+        from mia.backup import restore_backup
+
+        if not isinstance(backup, Path):
+            raise TypeError("a backup of this store is an archive file")
+        restore_backup(self.data_dir, backup)
+
+    # -- what the gate inspects ------------------------------------------------------------------------------
+
+    def _files_text(self, folder: Path) -> list[str]:
+        out = []
+        for path in sorted(p for p in folder.rglob("*") if p.is_file()) if folder.is_dir() else []:
+            if path.suffix == ".parquet":
+                out += [json.dumps(r, default=str) for r in pq.read_table(path).to_pylist()]
+            else:
+                out.append(path.read_text(encoding="utf-8", errors="replace"))
+        return out
+
+    def _database_text(self, path: Path) -> list[str]:
+        out = []
+        with duckdb.connect(str(path), read_only=True) as conn:
+            relations = conn.execute(
+                "SELECT table_schema, table_name FROM information_schema.tables"
+                " WHERE table_catalog = current_database()"
+            ).fetchall()
+            for schema, name in relations:
+                rows = conn.execute(f'SELECT * FROM "{schema}"."{name}"').fetchall()  # noqa: S608 - catalog names
+                out += [f"{schema}.{name}: {row}" for row in rows]
+        return out
+
+    def surfaces(self) -> dict[str, list[str]]:
+        from mia.datadir import WAREHOUSE_FILE
+
+        core: list[str] = []
+        databases = [self.data_dir / WAREHOUSE_FILE, *sorted((self.data_dir / "published").glob("*.duckdb"))]
+        for db in databases:
+            if db.exists():
+                core += self._database_text(db)
+        engine = self._engine()
+        try:
+            from mia.state.schema import action_proposals, mcp_calls
+
+            with engine.connect() as conn:
+                calls = conn.execute(select(mcp_calls.c.arguments, mcp_calls.c.error)).fetchall()
+                proposals = conn.execute(
+                    select(action_proposals.c.rationale, action_proposals.c.evidence)
+                ).fetchall()
+            evidence = [f"{a} {e or ''}" for a, e in calls] + [f"{r} {e}" for r, e in proposals]
+        finally:
+            engine.dispose()
+        return {
+            "lake": self._files_text(self.data_dir / "lake"),
+            "core": core,
+            "cache": self._files_text(self.data_dir / CACHE_FOLDER),
+            "evidence": evidence,
+            "logs": self._files_text(self.data_dir / "logs") + self._files_text(self.data_dir / "exports"),
+            "retention_log": self.retention_log(),
+        }
+
+    def retention_log(self) -> list[str]:
+        from mia.datadir import WAREHOUSE_FILE
+
+        path = self.data_dir / WAREHOUSE_FILE
+        if not path.exists():
+            return []
+        with duckdb.connect(str(path), read_only=True) as conn:
+            sql = "SELECT * FROM meta.retention_log ORDER BY deleted_at, retention_id"
+            rows = conn.execute(sql).fetchall()
+        return [str(r) for r in rows]
+
+
+def make_store(data_dir: Path) -> DataFolderStore:
+    """The ``erasure:test`` entry point: a real data folder under ``data_dir``."""
+    return DataFolderStore(data_dir)
+
+
+__all__ = [
+    "MIN_DERIVED",
+    "PURGE_SETTING",
+    "RESTORE_SETTING",
+    "SCRUBBED",
+    "DataFolderStore",
+    "LakeErasure",
+    "PurgeReport",
+    "clear_cache",
+    "erase_lake",
+    "linked_ids",
+    "make_store",
+    "purge_user",
+    "reapply_suppression",
+    "recover_ids",
+    "scrub_surfaces",
+    "scrub_text",
+]

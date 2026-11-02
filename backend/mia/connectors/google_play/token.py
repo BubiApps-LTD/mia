@@ -78,14 +78,15 @@ def load_service_account(text: str) -> ServiceAccountKey:
     return ServiceAccountKey(email, key, key_id if isinstance(key_id, str) and key_id else None)
 
 
-def sign_assertion(account: ServiceAccountKey, issued_at: datetime) -> str:
-    """The RS256 JWT the token endpoint trades for an access token."""
+def sign_assertion(account: ServiceAccountKey, issued_at: datetime, scopes: tuple[str, ...] = SCOPES) -> str:
+    """The RS256 JWT the token endpoint trades for an access token (``scopes``: Play's read scopes unless
+    another Google connector, such as GA4, names its own)."""
     header: dict[str, Any] = {"alg": "RS256", "typ": "JWT"}
     if account.key_id:
         header["kid"] = account.key_id
     claims = {
         "iss": account.client_email,
-        "scope": " ".join(SCOPES),
+        "scope": " ".join(scopes),
         "aud": TOKEN_URL,
         "iat": int(issued_at.timestamp()),
         "exp": int((issued_at + ASSERTION_LIFETIME).timestamp()),
@@ -108,6 +109,8 @@ class AccessTokens:
     account: ServiceAccountKey | None
     now: Callable[[], datetime]
     static: str | None = None
+    scopes: tuple[str, ...] = SCOPES
+    """The read scopes the assertion asks for (GA4 asks ``analytics.readonly`` only)."""
     _token: str | None = None
     _expires: datetime | None = None
 
@@ -123,7 +126,9 @@ class AccessTokens:
     async def _trade(self, client: HttpClient, moment: datetime) -> tuple[str, datetime]:
         if self.account is None:
             raise AuthError("no service account key")
-        body = urlencode({"grant_type": GRANT_TYPE, "assertion": sign_assertion(self.account, moment)})
+        body = urlencode(
+            {"grant_type": GRANT_TYPE, "assertion": sign_assertion(self.account, moment, self.scopes)}
+        )
         try:
             response = await client.request(
                 "POST",

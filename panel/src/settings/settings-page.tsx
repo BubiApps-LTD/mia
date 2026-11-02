@@ -9,8 +9,10 @@ import { errorMessage, useApi } from "@/api/context";
 import {
   AUTH_QUERY_KEY,
   SESSIONS_QUERY_KEY,
+  READ_DENY_QUERY_KEY,
   SETTINGS_QUERY_KEY,
   useLogs,
+  useRepoReadDeny,
   useSessions,
   useSettings,
 } from "@/api/queries";
@@ -74,6 +76,7 @@ export function SettingsPage() {
           <RetentionSection state={settings.data} />
           <SecuritySection state={settings.data} />
           <UpdateCheckSection state={settings.data} />
+          <RepoReadDenySection />
           <LogsSection />
           <AboutSection state={settings.data} />
         </>
@@ -593,10 +596,111 @@ function UpdateCheckSection({ state }: { state: SettingsState }) {
         Check for new MIA versions
       </label>
       <p className="text-sm text-muted-foreground">
-        Off by default. MIA sends no telemetry; with the check off it makes no request for it.
+        Off by default. MIA sends no telemetry; with the check off it makes no request for it. When
+        on, it asks api.github.com for the newest release once a day.
       </p>
+      <UpdateCheckAnswer check={state.update_check} />
       {error === null ? null : <ErrorText>{error}</ErrorText>}
     </Section>
+  );
+}
+
+function UpdateCheckAnswer({ check }: { check: SettingsState["update_check"] }) {
+  if (!check.enabled || !check.checked_at) return null;
+  const checked = `checked ${formatUtc(check.checked_at)}`;
+  if (check.error) {
+    return (
+      <p className="text-sm text-muted-foreground">
+        Last check failed ({check.error}), {checked}.
+      </p>
+    );
+  }
+  if (!check.latest_version) return null;
+  return (
+    <p className="text-sm">
+      {check.newer
+        ? `MIA ${check.latest_version} is available`
+        : `This is the newest version (${check.latest_version})`}
+      , {checked}.
+      {check.newer && check.release_url ? (
+        <>
+          {" "}
+          <a className="underline" href={check.release_url} rel="noreferrer" target="_blank">
+            Release notes
+          </a>
+        </>
+      ) : null}
+    </p>
+  );
+}
+
+// --- repo read deny list (P8.03) -----------------------------------------------------------------------
+
+function RepoReadDenySection() {
+  const deny = useRepoReadDeny();
+  return (
+    <Section title="Repo read deny list">
+      <p className="text-sm">
+        Agents never read, search or list these files in connected repositories. The built-in list
+        covers environment files, keys, certificates and keystores; add your own patterns below.
+      </p>
+      {deny.isError ? <ErrorText>{deny.error.message}</ErrorText> : null}
+      {deny.data === undefined ? null : (
+        <ReadDenyForm built={deny.data.built_in} extra={deny.data.extra} />
+      )}
+    </Section>
+  );
+}
+
+function ReadDenyForm({ built, extra }: { built: string[]; extra: string[] }) {
+  const client = useApi();
+  const queryClient = useQueryClient();
+  const [text, setText] = useState(extra.join("\n"));
+  const [saved, setSaved] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  async function save(event: SyntheticEvent) {
+    event.preventDefault();
+    setSaved(null);
+    setError(null);
+    const patterns = text
+      .split("\n")
+      .map((line) => line.trim())
+      .filter((line) => line !== "");
+    const { data, error: failure } = await client.PUT("/api/github/read-deny", {
+      body: { extra: patterns },
+    });
+    if (data === undefined) setError(errorMessage(failure, "The deny list was not saved."));
+    else {
+      queryClient.setQueryData(READ_DENY_QUERY_KEY, data);
+      setText(data.extra.join("\n"));
+      setSaved("Deny list saved.");
+    }
+  }
+
+  return (
+    <>
+      <p className="text-sm text-muted-foreground">
+        Built in: <span className="font-mono break-all">{built.join(" ")}</span>
+      </p>
+      <form className="space-y-2" onSubmit={(event) => void save(event)}>
+        <Field label="Your patterns, one per line (a name such as *.secret, or a path such as config/prod/*)">
+          {(id) => (
+            <textarea
+              id={id}
+              rows={4}
+              className="w-full rounded-md border border-border bg-background p-2 font-mono text-sm"
+              value={text}
+              onChange={(event) => {
+                setText(event.target.value);
+              }}
+            />
+          )}
+        </Field>
+        <Button type="submit">Save</Button>
+      </form>
+      <Outcome saved={saved} error={error} />
+    </>
   );
 }
 
@@ -670,6 +774,10 @@ function AboutSection({ state }: { state: SettingsState }) {
         <dd className="font-mono break-all">{about.data_dir}</dd>
         <dt className="text-muted-foreground">State schema</dt>
         <dd className="font-mono">{about.state_revision ?? "not created"}</dd>
+        <dt className="text-muted-foreground">Lake format</dt>
+        <dd className="font-mono">{String(about.lake_format_version)}</dd>
+        <dt className="text-muted-foreground">Last upgrade</dt>
+        <dd>{about.last_upgrade ?? "none"}</dd>
         <dt className="text-muted-foreground">Warehouse</dt>
         <dd>
           {about.generation === null || about.published_at === null

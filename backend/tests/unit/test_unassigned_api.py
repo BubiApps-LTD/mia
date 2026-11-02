@@ -106,10 +106,11 @@ def test_unassigned_campaigns_are_listed_and_assigned_with_one_click(
     body = demo.get("/api/unassigned").json()
     assert body["generation"] is not None
     assert {p["project_id"] for p in body["projects"]} >= {PUZZLE, RECIPES}
-    # the demo's web traffic campaigns promote no app: they belong to no project
+    # the demo's web traffic campaigns promote no app: they belong to no project (no_app, P7.01)
     campaigns = body["campaigns"]
     assert sorted(c["source"] for c in campaigns) == ["google_ads", "meta_ads"]
-    assert all(c["name"] == "Website traffic" and c["reason"] == "unbound" for c in campaigns)
+    assert all(c["name"] == "Website traffic" and c["reason"] == "no_app" for c in campaigns)
+    assert all(c["promoted_app_ref"] is None for c in campaigns)
     assert all(c["assigned_project_id"] is None for c in campaigns)
     google = next(c for c in campaigns if c["source"] == "google_ads")
     assert google["account_id"]
@@ -184,7 +185,7 @@ def test_unassigned_store_apps_are_listed_and_assigned(demo: TestClient, data_di
 
     apps = demo.get("/api/unassigned").json()["store_apps"]
     assert [(a["source"], a["value"], a["reason"]) for a in apps] == [
-        ("google_play", app.package_name, "unbound")
+        ("google_play", app.package_name, "unmatched")  # no registered app has it (P7.02)
     ]
     assert [c["connection_id"] for c in apps[0]["connections"]] == [app.connection_id]
 

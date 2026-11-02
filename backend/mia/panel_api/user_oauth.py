@@ -15,6 +15,11 @@ in the connection's credential; the refresh token comes from a browser sign-in:
   refresh token, and the token joins the sealed credential (never shown again, U-08). The connection's
   status becomes ``untested`` until the next test.
 
+**Enable writes (P9.05, D-13):** ``oauth/start`` with ``purpose: "write"`` (an ad network of the action
+catalog only) runs the same sign-in for a user that may change the account; its token is sealed as the
+separate write record ``connection_write.<id>`` (the OAuth client fields copied from the read credential)
+and the read credential and the connection's status stay as they were.
+
 The session cookie is ``SameSite=Strict``, so the provider's redirect lands on the panel's callback page (no
 API call), and the page's same-site request carries the session and the CSRF token as usual.
 """
@@ -25,12 +30,13 @@ import secrets
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Annotated, Final
+from typing import Annotated, Final, Literal
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Request, status
 from pydantic import BaseModel, ConfigDict, Field
 
+from mia.actions.catalog import PLATFORMS
 from mia.connectors.base.card import UserOAuthConnector, readable_error
 from mia.connectors.base.errors import ConnectorError, TransientError
 from mia.connectors.base.pkce import pkce_pair
@@ -38,7 +44,7 @@ from mia.connectors.base.spec import AuthType
 from mia.panel_api.auth import require_session
 from mia.panel_api.connections import source_connectors, state_engine, vault_of
 from mia.panel_api.sources import CALL_TIMEOUT_SECONDS, CardError
-from mia.state.connections import credential_record_id
+from mia.state.connections import credential_record_id, write_credential_record_id
 from mia.state.projects import ProjectStore
 from mia.state.settings import public_url
 from mia.vault import REDACTOR, Secret
@@ -59,6 +65,8 @@ class _Body(BaseModel):
 class OAuthStart(_Body):
     redirect_uri: str = Field(min_length=1, max_length=500)
     """The panel's callback page: ``<origin>/oauth/callback``."""
+    purpose: Literal["read", "write"] = "read"
+    """``write``: the "Enable writes" sign-in; its token becomes the separate write credential (D-13)."""
 
 
 class OAuthStartResult(_Body):
@@ -83,6 +91,7 @@ class Pending:
     verifier: str
     redirect_uri: str
     expires: float
+    purpose: Literal["read", "write"] = "read"
 
 
 def _pending(request: Request) -> dict[str, Pending]:
@@ -159,6 +168,8 @@ async def start_sign_in(connection_id: ConnectionId, body: OAuthStart, request: 
     if connection is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"connection {connection_id} does not exist")
     connector = _connector(request, connection.source)
+    if body.purpose == "write" and connection.source not in PLATFORMS:
+        raise HTTPException(status.HTTP_409_CONFLICT, f"{connection.source} has no write actions")
     redirect = check_redirect_uri(body.redirect_uri, public_url(state_engine(request)))
     credential = _credential(request, connection_id)
     verifier, challenge = pkce_pair()
@@ -173,7 +184,7 @@ async def start_sign_in(connection_id: ConnectionId, body: OAuthStart, request: 
         del pending[key]
     while len(pending) >= MAX_PENDING:
         del pending[min(pending, key=lambda k: pending[k].expires)]
-    pending[state] = Pending(connection_id, verifier, redirect, now + PENDING_TTL)
+    pending[state] = Pending(connection_id, verifier, redirect, now + PENDING_TTL, body.purpose)
     return OAuthStartResult(authorization_url=url)
 
 
@@ -207,6 +218,13 @@ async def complete_sign_in(body: OAuthComplete, request: Request) -> OAuthComple
         for value in fields.values():
             REDACTOR.register(value)
         merged = {**credential, **{str(k): str(v) for k, v in fields.items()}}
+        if pending.purpose == "write":
+            # D-13: the write sign-in's token is the separate write credential; the read side is untouched.
+            vault_of(request).put(
+                write_credential_record_id(connection.connection_id),
+                Secret(json.dumps(merged, sort_keys=True)),
+            )
+            return OAuthCompleteResult(ok=True, connection_id=connection.connection_id, error=None)
         vault_of(request).put(
             credential_record_id(connection.connection_id), Secret(json.dumps(merged, sort_keys=True))
         )

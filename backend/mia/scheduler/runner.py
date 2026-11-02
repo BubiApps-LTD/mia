@@ -2,8 +2,9 @@
 
 """The in-process asyncio scheduler (ADR-0004, U-06).
 
-Each tick queues due streams, the daily gap scan and, when a handler for it is registered, the daily lake
-maintenance (compaction and retention, P1.15), then starts ready jobs in queue order while each
+Each tick queues due streams, the daily gap scan, when a handler for it is registered, the daily lake
+maintenance (compaction and retention, P1.15) and whatever the registered planners find due (the hourly
+repo syncs, P8.02), then starts ready jobs in queue order while each
 source's bucket allows it. Handlers are the connectors' pull entry points (P1.11); they must be
 idempotent (T-02) because a crash puts running jobs back in the queue.
 
@@ -41,6 +42,8 @@ log = logging.getLogger(__name__)
 
 Handler = Callable[[Job], Awaitable[None]]
 Held = Callable[[str], bool]
+Planner = Callable[[JobQueue, datetime], int]
+"""Queues its own due jobs on every tick and returns how many it queued (e.g. hourly repo syncs, P8.02)."""
 
 MAX_ATTEMPTS = 5  # transient errors: exponential backoff + jitter, at most 5 attempts (blueprint §9.3)
 BACKOFF_BASE = timedelta(seconds=30)
@@ -74,7 +77,12 @@ class Scheduler:
         backoff_base: timedelta = BACKOFF_BASE,
         clock: Clock = utc_now,
         held: Held | None = None,
+        planners: Sequence[Planner] = (),
+        only_handled: bool = False,
     ) -> None:
+        """``only_handled`` dispatches and recovers only the kinds in ``handlers`` (the app's scheduler, which
+        runs the repo syncs, P8.02): other queued jobs wait for the process that handles them instead of
+        failing with "no handler"."""
         if JobKind.GAP_SCAN in handlers:
             raise ValueError("the gap scan is built in")
         self.queue = queue
@@ -92,6 +100,8 @@ class Scheduler:
         self._recovered = False
         self._held = held
         self._holding: set[str] = set()  # plan sources held at the last tick
+        self._planners = list(planners)
+        self._kinds: frozenset[JobKind] | None = frozenset(self._handlers) if only_handled else None
 
     # --- planning --------------------------------------------------------------------------------------
 
@@ -135,6 +145,8 @@ class Scheduler:
             )
             tomorrow = datetime.combine(now.date() + GAP_SCAN_EVERY, datetime.min.time(), tzinfo=now.tzinfo)
             self.queue.set_next_due(INTERNAL_SOURCE, LAKE_MAINTENANCE_STREAM, tomorrow)
+        for planner in self._planners:
+            queued += planner(self.queue, now)
         return queued
 
     def _is_held(self, source_id: str) -> bool:
@@ -167,7 +179,7 @@ class Scheduler:
     def dispatch(self) -> int:
         """Start every ready job the concurrency limit and the source buckets allow."""
         if not self._recovered:
-            self.queue.recover()
+            self.queue.recover(self._kinds)
             self._recovered = True
         now = self._clock()
         started = 0
@@ -175,7 +187,7 @@ class Scheduler:
         held: dict[str, bool] = {}  # asked once per dispatch
         while len(self._tasks) < self._max_concurrency:
             progressed = False
-            batch = self.queue.ready(now, exclude_sources=closed)
+            batch = self.queue.ready(now, exclude_sources=closed, kinds=self._kinds)
             for job in batch:
                 if len(self._tasks) >= self._max_concurrency:
                     break

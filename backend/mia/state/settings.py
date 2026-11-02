@@ -13,6 +13,12 @@
   the panel's Settings page (P2.09), read by the backup job (P10.05).
 - ``updates.check`` (bool, default ``false``): the opt-in update check (P2.09); off by default, and with it
   off MIA makes no request for it (U-05).
+- ``updates.latest``, ``system.version``, ``system.last_upgrade``, ``warehouse.models``: written by MIA
+  itself (P10.06 upgrade path), never by the panel.
+- ``oauth.dcr`` (bool, default ``false``): OAuth Dynamic Client Registration (RFC 7591, P10.02) at
+  ``/oauth/register``; off by default (CIMD and pre-registration are the registration paths, ADR-0018).
+- ``repos.read_deny`` (list of glob patterns, default empty): the owner's additions to the repo read deny list
+  (P8.03, S-04). They extend the built-in list in ``mia.repos.read``; they can never remove an entry from it.
 
 Values are JSON text; an absent key means the default.
 """
@@ -91,6 +97,15 @@ def set_backup_keep(engine: Engine, keep: int) -> None:
 
 
 UPDATE_CHECK_KEY: Final = "updates.check"
+UPDATE_LATEST_KEY: Final = "updates.latest"
+"""The last answer of the update check (P10.06): ``{"version", "url", "newer", "checked_at"}`` or
+``{"error", "checked_at"}``."""
+VERSION_KEY: Final = "system.version"
+"""The MIA version that last finished a startup on this data folder (P10.06 upgrade path)."""
+LAST_UPGRADE_KEY: Final = "system.last_upgrade"
+"""The last version change at startup: from, to, revisions, the pre-upgrade backup (P10.06)."""
+MODELS_DIGEST_KEY: Final = "warehouse.models"
+"""SHA-256 of the warehouse models that built the newest published generation (P10.06)."""
 
 
 def update_check_enabled(engine: Engine) -> bool:
@@ -102,6 +117,20 @@ def set_update_check_enabled(engine: Engine, enabled: bool) -> None:
     if not isinstance(enabled, bool):
         raise SettingError(f"{UPDATE_CHECK_KEY} must be true or false, got {enabled!r}")
     set_setting(engine, UPDATE_CHECK_KEY, enabled)
+
+
+OAUTH_DCR_KEY: Final = "oauth.dcr"
+
+
+def oauth_dcr_enabled(engine: Engine) -> bool:
+    """Dynamic Client Registration (RFC 7591) is an opt-in for compatibility; off unless turned on."""
+    return get_setting(engine, OAUTH_DCR_KEY) is True
+
+
+def set_oauth_dcr_enabled(engine: Engine, enabled: bool) -> None:
+    if not isinstance(enabled, bool):
+        raise SettingError(f"{OAUTH_DCR_KEY} must be true or false, got {enabled!r}")
+    set_setting(engine, OAUTH_DCR_KEY, enabled)
 
 
 def _months(value: Any) -> int:
@@ -183,3 +212,44 @@ def mcp_hash_key(engine: Engine) -> str:
     with engine.begin() as conn:
         conn.execute(stmt.on_conflict_do_nothing(index_elements=[settings.c.key]))
     return mcp_hash_key(engine)
+
+
+# P8.03 (S-04): the owner's additions to the repo read deny list. A pattern without "/" matches a file or
+# folder name at any depth, one with "/" the repo-relative path; matching ignores case.
+READ_DENY_KEY: Final = "repos.read_deny"
+MAX_READ_DENY: Final = 100
+MAX_READ_DENY_CHARS: Final = 200
+
+
+def normalize_read_deny(patterns: object) -> list[str]:
+    """Sorted, unique, non-empty glob patterns without control characters, ``..`` or a leading ``/``."""
+    if not isinstance(patterns, list | tuple):
+        raise SettingError(f"{READ_DENY_KEY} must be a list of glob patterns")
+    out: set[str] = set()
+    for raw in patterns:
+        if not isinstance(raw, str):
+            raise SettingError(f"{READ_DENY_KEY} entries must be text")
+        text = raw.strip().strip("/") if raw.strip() != "/" else ""
+        if not text:
+            continue
+        if len(text) > MAX_READ_DENY_CHARS or any(ord(ch) < 32 or ord(ch) == 127 for ch in text):
+            raise SettingError(
+                f"{READ_DENY_KEY} entries are at most {MAX_READ_DENY_CHARS} printable characters"
+            )
+        if "\\" in text or ".." in text.split("/"):
+            raise SettingError(f"{READ_DENY_KEY} entries use / as separator and no '..'")
+        out.add(text)
+    if len(out) > MAX_READ_DENY:
+        raise SettingError(f"at most {MAX_READ_DENY} {READ_DENY_KEY} entries")
+    return sorted(out)
+
+
+def read_deny(engine: Engine) -> list[str]:
+    value = get_setting(engine, READ_DENY_KEY)
+    return [] if value is None else normalize_read_deny(value)
+
+
+def set_read_deny(engine: Engine, patterns: object) -> list[str]:
+    value = normalize_read_deny(patterns)
+    set_setting(engine, READ_DENY_KEY, value)
+    return value

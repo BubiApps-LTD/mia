@@ -1,36 +1,42 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 table: core.vendor_charts
 description: >-
-  RevenueCat Charts values as RevenueCat computed them (optional C-01 stream), one row per chart, day,
-  measure and segment. Always vendor_computed: MIA stores them as reported and computes nothing.
+  RevenueCat Charts (optional C-01 stream), Adapty Analytics Export (optional C-02 stream) and Superwall
+  hourly summaries (C-03, sw.events_hr_agg) and Tenjin cohort metrics (C-16, spend_cohort) values as the
+  provider computed them, one row per chart, day,
+  measure and segment. Always vendor_computed: MIA stores
+  them as reported and computes nothing.
 grain: one row per provider chart, day, measure and segment
 keys: [provider, account_id, chart_name, source_date, measure_index, segment_index]
-sources: [revenuecat/charts]
+sources: [revenuecat/charts, adapty/analytics, superwall/hourly_summary, tenjin/cohort_daily]
 join_recipes:
   - "core.vendor_charts.project_id = core.projects.project_id"
 pitfalls:
-  - The values are RevenueCat's own calculations with RevenueCat's definitions; they do not equal sums over core.transactions or core.revenue_events.
+  - The values are the provider's own calculations with its definitions; they do not equal sums over core.transactions or core.revenue_events.
+  - RevenueCat and Adapty charts of the same app measure the same business with different definitions; provider tells them apart.
   - incomplete marks a day RevenueCat has not finished; recent days change and are pulled again.
   - Rows of different measures or segments of one chart are not added together.
+  - "Superwall rows have resolution hour: cohort_at is the hour, segment_name the JSON of the row's dimension columns (e.g. the event name); a uniq value of one hour is not additive across hours."
+  - "Tenjin rows (chart spend_cohort): source_date is the install day, measure_name Tenjin's cohort metric (e.g. users_7d, total_rev_7d, retention_7d, roas_7d: N days after install, cohort_strategy RELATIVE), segment_name the JSON of channel, campaign and country. A cohort keeps growing for N days; the last 37 days are pulled again. Retention and ROAS are Tenjin's ratios, never added or averaged."
 columns:
-  - {name: provider, description: "Connector id of the provider: revenuecat."}
-  - {name: account_id, description: "The RevenueCat project id."}
-  - {name: chart_name, description: "RevenueCat's chart name, e.g. revenue or actives."}
-  - {name: chart_display_name, description: "The chart's title as RevenueCat shows it."}
-  - {name: resolution, description: "The chart resolution asked for: day."}
+  - {name: provider, description: "Connector id of the provider: revenuecat, adapty, superwall or tenjin."}
+  - {name: account_id, description: "The RevenueCat project id, the Adapty app id, the Superwall application id or the Tenjin app id."}
+  - {name: chart_name, description: "The provider's chart name, e.g. revenue or actives (RevenueCat), revenue or mrr (Adapty chart_id), events_hr_agg (Superwall table), spend_cohort (Tenjin)."}
+  - {name: chart_display_name, description: "The chart's title as RevenueCat shows it; NULL for Adapty."}
+  - {name: resolution, description: "The chart resolution: day, or hour for Superwall."}
   - {name: source_date, description: "The cohort day of the value."}
   - {name: source_tz, description: "Time zone of source_date: UTC."}
-  - {name: cohort_at, source_field: values.cohort, description: "The cohort start RevenueCat reports (UTC)."}
-  - {name: measure_index, source_field: values.measure, description: "Position of the measure in the chart's measures."}
-  - {name: measure_name, source_field: measures.display_name, description: "The measure's name as RevenueCat shows it."}
-  - {name: measure_unit, source_field: measures.unit, description: "The measure's unit as reported ($, #, %)."}
-  - {name: segment_index, source_field: values.segment, description: "Position of the segment in the chart's segments; NULL when the chart is not segmented."}
-  - {name: segment_name, source_field: segments.display_name, description: "The segment's name as RevenueCat shows it."}
-  - {name: value, type: "DECIMAL(38,9)", additivity: not_additive, vendor_computed: true, source_field: values.value, description: "The chart value as RevenueCat computed it."}
-  - {name: incomplete, source_field: values.incomplete, description: "Whether RevenueCat marks the period as not yet complete."}
+  - {name: cohort_at, source_field: values.cohort, description: "The cohort start RevenueCat reports, or the Superwall summary hour (UTC); NULL for Adapty."}
+  - {name: measure_index, source_field: values.measure, description: "Position of the measure in the chart's measures (Adapty: the metric's position in the answer; Superwall: the value column's position in the table)."}
+  - {name: measure_name, source_field: measures.display_name, description: "The measure's name as the provider shows it (Adapty metric_name, Superwall column name)."}
+  - {name: measure_unit, source_field: measures.unit, description: "The measure's unit as reported ($, #, % for RevenueCat; e.g. USD for Adapty)."}
+  - {name: segment_index, source_field: values.segment, description: "Position of the segment in the chart's segments; NULL when a RevenueCat chart is not segmented; for Adapty the position of the point among the metric's points of that day (0 when there is one); for Superwall the position of the hour and dimension set within the day."}
+  - {name: segment_name, source_field: segments.display_name, description: "The segment's name as the provider reports it (Superwall: JSON of the dimension columns)."}
+  - {name: value, type: "DECIMAL(38,9)", additivity: not_additive, vendor_computed: true, source_field: values.value, description: "The chart value as the provider computed it."}
+  - {name: incomplete, source_field: values.incomplete, description: "Whether RevenueCat marks the period as not yet complete; NULL for Adapty."}
   - {name: currency, source_field: yaxis_currency, description: "ISO 4217 code of money values; NULL for counts."}
-  - {name: last_computed_at, source_field: last_computed_at, description: "When RevenueCat last computed the chart (UTC)."}
-  - {name: vendor_computed, description: "Always true: the value is RevenueCat's own computation (D-10)."}
-  - {name: project_id, description: "The project from the RevenueCat project's rc_project binding."}
+  - {name: last_computed_at, source_field: last_computed_at, description: "When RevenueCat last computed the chart (UTC); NULL for Adapty."}
+  - {name: vendor_computed, description: "Always true: the value is the provider's own computation (D-10)."}
+  - {name: project_id, description: "The project from the rc_project (RevenueCat), adapty_app (Adapty), superwall_app (Superwall) or mmp_app (Tenjin) binding."}
   - {name: pulled_at, description: "When MIA pulled the chart (UTC)."}
   - {name: pull_id, description: "The pull the row comes from."}
