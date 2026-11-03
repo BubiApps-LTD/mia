@@ -53,23 +53,13 @@ MIA **does not compute metrics**. It keeps complete, historical, provenance-tagg
 
 ## Talk to your agent
 
-What a Claude Code session against the demo data (three synthetic apps, twelve months) looks like:
+A real Claude Code session against the demo data (three synthetic apps, twelve months), recorded with its own timing:
 
-```text title="claude"
-> Which Puzzle Pals campaigns lost installs last month, and did anything change on them?
+<figure class="session">
+  <img src="/recordings/demo-session.svg" width="812" height="932" loading="lazy" alt="Claude Code asks MIA which Puzzle Pals campaigns lost installs: it resolves the project, reads the catalog, runs one SQL query through the sandbox, then answers with a small table, the tables it used and their caveats. Every MIA answer carries a provenance line." />
+</figure>
 
-● mia · project_resolve  "Puzzle Pals" → prj-puzzle-pals
-● mia · catalog_describe  core.ad_perf_campaign_country_daily
-● mia · sql_query  installs and spend per campaign, last two months
-● mia · entity_history  budget and status changes of the campaigns that dropped
-
-  (the agent compares the two months itself, then lines up each drop with the
-   budget, bid and status changes in the history, and answers with the tables it used)
-
-> Propose restoring the budget on the first one.
-
-● mia · actions_propose  set_daily_budget on campaign/…  → waiting for your approval in the panel
-```
+The agent does the comparison itself; MIA serves the rows and says where they came from and what to watch out for. When it should change something, the agent proposes it and MIA waits for your approval in the panel.
 
 ## Sources
 

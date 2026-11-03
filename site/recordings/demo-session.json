@@ -1,0 +1,84 @@
+{
+ "format": "mia-session-recording",
+ "version": 1,
+ "client": "Claude Code 2.1.316",
+ "model": "claude-opus-5-5",
+ "data": "MIA demo data (3 synthetic projects, 12 months)",
+ "steps": [
+  {
+   "t": 0.0,
+   "kind": "prompt",
+   "text": "Which Puzzle Pals campaigns lost installs last month compared with the month before? Keep the answer short: a small table and the tables you used."
+  },
+  {
+   "t": 3.31,
+   "kind": "tool",
+   "name": "project_resolve",
+   "args": "text: \"Puzzle Pals\""
+  },
+  {
+   "t": 3.34,
+   "kind": "result",
+   "error": false,
+   "text": "provenance: MIA project model and sync state (state.sqlite), read 2026-11-03T08:57:44Z"
+  },
+  {
+   "t": 3.5,
+   "kind": "tool",
+   "name": "catalog_list",
+   "args": "search: \"campaign\""
+  },
+  {
+   "t": 3.53,
+   "kind": "result",
+   "error": false,
+   "text": "provenance: catalog of warehouse generation 1 published 2026-11-03T08:56:14Z (meta.datasets, meta.columns, meta.pulls)"
+  },
+  {
+   "t": 5.52,
+   "kind": "tool",
+   "name": "project_overview",
+   "args": "project: \"prj-puzzle-pals\""
+  },
+  {
+   "t": 5.55,
+   "kind": "result",
+   "error": false,
+   "text": "provenance: MIA project model and sync state (state.sqlite), read 2026-11-03T08:57:46Z; warehouse generation 1 published 2026-11-03T08:56:14Z"
+  },
+  {
+   "t": 5.84,
+   "kind": "tool",
+   "name": "catalog_describe",
+   "args": "table: \"core.ad_perf_campaign_country_daily\""
+  },
+  {
+   "t": 5.87,
+   "kind": "result",
+   "error": false,
+   "text": "provenance: core.ad_perf_campaign_country_daily (pulled 2026-10-01T19:00Z, restated 28 d), 6 caveats"
+  },
+  {
+   "t": 7.03,
+   "kind": "text",
+   "text": "Check what months actually have data."
+  },
+  {
+   "t": 9.0,
+   "kind": "tool",
+   "name": "sql_query",
+   "args": "project: \"prj-puzzle-pals\", sql: \"SELECT p.platform, p.campaign_id, c.name AS campaign_name, date_trunc('month', p.source_date) AS month, min(p.source_date) d0, max(p.source_date) d1, count(DISTINCT p.source_date) days, sum(p.installs_reported) installs, count(*) FILTER (WHERE p.installs_reported IS NULL) null_rows FROM core.ad_perf_campaign_country_daily p LEFT JOIN core.ad_campaigns c USING (platform, campaign_id) WHERE p.source_date >= DATE '2026-08-01' GROUP BY ALL ORDER BY 1,2,4\""
+  },
+  {
+   "t": 9.05,
+   "kind": "result",
+   "error": false,
+   "text": "provenance: core.ad_campaigns (pulled 2026-10-01T05:05Z), core.ad_perf_campaign_country_daily (pulled 2026-10-01T19:00Z, restated 28 d), 11 caveats"
+  },
+  {
+   "t": 19.0,
+   "kind": "text",
+   "text": "I can't answer for last month. MIA has no Puzzle Pals data for October 2026: every ad network was last pulled on 2026-10-01, so the newest complete month is September. Below is **September vs August 2026** instead, using each network's own install claims.\n\n**Campaigns that lost installs (Sep vs Aug)**\n\n| Platform | Campaign | Aug | Sep | Δ | Δ per day* |\n|---|---|---|---|---|---|\n| TikTok Ads | Puzzle Pals ios sea | 810 | 733 | −77 (−9.5%) | 26.1 → 24.4 (down) |\n| Google Ads | Puzzle Pals android us | 782 | 757 | −25 (−3.2%) | 25.2 → 25.2 (flat) |\n| Meta Ads | Puzzle Pals ios main | 826 | 804 | −22 (−2.7%) | 26.6 → 26.8 (up) |\n\n\\*September has 30 days and August has 31. Per day, only **TikTok \"ios sea\"** actually dropped. The other two dips come from September being one day shorter.\n\nThe other four campaigns gained: Apple ios org, Google ios us, Meta android main and TikTok android sea.\n\n**Things to keep in mind**\n- **Last pulls:** Apple Ads 2026-10-01 06:00Z, Google Ads 2026-10-01 19:00Z, Meta Ads 2026-10-01 07:04Z and TikTok Ads 2026-10-01 06:05Z. The connectors haven't pulled anything for about a month. They need a sync before October can be compared.\n- These are each network's own install claims. Claims from different networks overlap, so they don't add up to store installs.\n- Apple Ads hides small counts for privacy: 8 country-day rows each month have no figure, so the Apple totals are minimums.\n- Days follow each ad account's own time zone (`source_tz`). Late September could still change, because sources revise the last 28 days.\n\n**Tables used:** `core.ad_perf_campaign_country_daily` (`installs_reported`) and `core.ad_campaigns` (campaign names)."
+  }
+ ]
+}

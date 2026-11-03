@@ -8,7 +8,9 @@
 2. `pnpm build` in site/ (installs from the lockfile first when node_modules is missing). The build fails on
    a broken internal link or anchor (starlight-links-validator).
 3. The brand assets (P12.06): the site's logo, favicon and token copies equal docs/assets/brand/.
-4. The built site: every required page exists, no script or stylesheet is loaded from another host (no
+4. The session recording (P12.13): the landing's SVG equals a render of its committed transcript, is small and
+   self-contained (session_recording.py).
+5. The built site: every required page exists, no script or stylesheet is loaded from another host (no
    analytics, U-05; the site counter is M-02) and dist/install.sh equals deploy/install.sh.
 
 Usage: site_check.py [--no-build]   Exit: 0 clean · 1 problem
@@ -23,6 +25,10 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, '../..'))
 SITE = os.path.join(REPO, 'site')
+sys.path.insert(0, HERE)
+
+import session_recording  # noqa: E402
+
 REQUIRED = ['index.html', 'install/index.html', 'install/vps/index.html', 'install/macos/index.html',
             'install/windows/index.html', 'remote-access/index.html', 'connect-agents/index.html',
             'sources/index.html', 'reference/data-dictionary/index.html', 'reference/mcp-tools/index.html',
@@ -85,6 +91,11 @@ def main():
     for p in brand:
         print(f'FAIL {p}')
     if brand:
+        return 1
+    recording = session_recording.problems(REPO)
+    for p in recording:
+        print(f'FAIL {p}')
+    if recording:
         return 1
     if args.no_build:
         print('OK site reference pages (build skipped)')

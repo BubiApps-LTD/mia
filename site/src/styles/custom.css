@@ -21,3 +21,15 @@
   flex-wrap: wrap;
   gap: 0.5rem;
 }
+
+/* Talk to your agent (P12.13): the session recording, a self-contained animated SVG. */
+.session {
+  margin: 1rem 0 0;
+}
+
+.session img {
+  display: block;
+  width: 100%;
+  max-width: 812px;
+  height: auto;
+}
