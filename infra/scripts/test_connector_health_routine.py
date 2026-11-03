@@ -221,6 +221,20 @@ def test_routine_install_is_done_or_tracked():
     assert '/home/mahir/routines` running' not in done, 'P12.02 still claims the routine runs in /home/mahir/routines'
 
 
+def test_install_task_closes_only_after_a_scheduled_run():
+    # P12.12 accepts "one scheduled run writes latest.md"; a manual run.sh run does not count. The box may
+    # be [x] only after the manual row that confirms the first scheduled run (M21) is DONE.
+    todo = open(os.path.join(REPO, 'TODO.md'), encoding='utf-8').read().splitlines()
+    task = next(line for line in todo if '**P12.12' in line)
+    m21 = next(line for line in todo if line.startswith('| M21 |'))
+    assert 'scheduled' in m21 and 'latest.md' in m21, m21
+    if task.startswith('- [x]'):
+        assert m21.rstrip().rstrip('|').strip().split('|')[-1].strip().startswith('DONE'), \
+            'P12.12 is [x] but M21 (first scheduled run confirmed) is not DONE'
+    else:
+        assert '⏸M21' in task, 'open P12.12 must wait on M21'
+
+
 def runlog_rows(repo=REPO):
     # Rotation (doc_budget.py --rotate-runlog) moves older rows to docs/run-log/<month>.md, so read the
     # archives first (oldest month first) and then RUNLOG.md.
