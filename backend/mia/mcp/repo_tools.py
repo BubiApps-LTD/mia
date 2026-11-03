@@ -238,7 +238,8 @@ def _page_repos(
     """The rows from ``repos[first]`` (its paths from ``offset``) that fit ``room`` bytes, and the cursor.
 
     Whole rows are kept while they fit. A first row that does not fit on its own keeps as many paths as fit
-    (its ``default_branch``, then its ``error`` text, is cut when not even one path does), so every call
+    (the larger of its ``default_branch`` and ``error`` text is cut first, the other only when the row still
+    does not fit, when not even one path does), so every call
     makes progress unless one path alone is larger than the budget. The cursor is ``(skip, paths_skip)`` of
     the rest, ``None`` when all was returned.
     """
@@ -257,9 +258,11 @@ def _page_repos(
         paths: list[str] = row["paths"]
         row["paths"] = []
         target = room - (_size(paths[0]) if paths else 0)  # leave room for one path, so the cursor moves
-        # the default branch first (255 astral characters are ~3 KB of escaped JSON), then the sync error,
-        # so a short, actionable error stays whole when cutting the branch alone makes the row fit
-        for key, what in (("default_branch", "default branch name"), ("error", "sync error text")):
+        # the larger of the default branch (255 astral characters are ~3 KB of escaped JSON) and the sync
+        # error first, the other only when the row still does not fit: a short branch or a short, actionable
+        # error stays whole when cutting the larger one alone makes the row fit (ties cut the branch first)
+        fields = (("default_branch", "default branch name"), ("error", "sync error text"))
+        for key, what in sorted(fields, key=lambda f: -_size(row.get(f[0]) or "")):
             text = row.get(key)
             if not text or _size(row) <= target:
                 continue

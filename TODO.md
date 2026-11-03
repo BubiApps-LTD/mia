@@ -19,7 +19,7 @@ NOT_STARTED · IN_PROGRESS (at least one task done) · BLOCKED (only manual task
 | P5 | BLOCKED | Connector wave 2 | P5.07 (⏸M04; P5.01–P5.06, P5.08 done, phase recorded) |
 | P6 | BLOCKED | Connector wave 3 | P6.09 (⏸M05; P6.10 ⏸M17; P6.01–P6.08, P6.11, P6.12 done, phase recorded) |
 | P7 | DONE | Link layer and automatic assignment | — (P7.01–P7.17 done, phase recorded) |
-| P8 | IN_PROGRESS | GitHub integration | P8.11 (review follow-up; P8.01–P8.10 done, phase recorded) |
+| P8 | DONE | GitHub integration | — (P8.01–P8.11 done, phase recorded) |
 | P9 | BLOCKED | Approved write engine | P9.12 (⏸M04; P9.01–P9.11, P9.13–P9.17 done, phase recorded) |
 | P10 | BLOCKED | Remote access, OAuth, backup | P10.07 (⏸M10; P10.01–P10.06, P10.08 done, phase recorded) |
 | P11 | BLOCKED | Pilot | P11.03 (⏸M04,M06,M10; P11.04–P11.09 wait on P11.03; P11.01, P11.02, P11.10, P11.11, P11.12 done, phase recorded) |
@@ -176,31 +176,7 @@ infra/scripts/gate verify:smoke
 
 ## P8 — GitHub integration
 
-- **Durum:** IN_PROGRESS
-- **Bağımlılık:** P4
-- **Amaç:** Projects are linked to their repos and the agent can read code safely ([github](docs/integrations/github.md)).
-
-### Tasks
-- [x] **P8.01 — PAT connection and repo binding.** Account-level fine-grained PAT (several orgs allowed, expiry shown), project ↔ repo binding with monorepo `paths` and role; wizard step 7 offers the same binding (skippable).
-- [x] ⛓P8.01 **P8.02 — Repo sync.** `git clone --depth 1 --filter=blob:none` into `/data/repos`, hourly fetch, `sync_request`, optional `repo_log` depth (default 500 commits); git subprocess egress inventoried (S-11).
-- [x] ⛓P8.02 **P8.03 — Repo tools (S-04).** `repo_list`, `repo_tree`, `repo_search` (ripgrep), `repo_read`, `repo_log`; path normalization, `..`/symlink escape blocked, deny list, untrusted marking; `repo:test`. Kritik yol.
-- [x] ⛓P8.03,P5.02 **P8.04 — scn_funnel_with_repo (J-06).** GA4 fixture + repo fixture: the agent locates the funnel break and answers with file and line references.
-- [x] ⛓P8.03 **P8.05 — repo_search reports truncation caused by the per-file match cap.** `run_ripgrep` (`backend/mia/repos/ripgrep.py:90`) passes `--max-count 50`, so a file with more than 50 matching lines stops at 50, ripgrep exits successfully and `more=false`; with `max_results=200` the MCP response says `truncated=false` although matches were omitted (reproduced on the 579-line `read.py` with pattern `^`). Report truncation when a file hits the per-file cap (or raise the cap to the remaining budget); test a file with more matching lines than the cap gives `truncated=true`. Kritik yol. Kaynak: P8 faz review.
-- [x] ⛓P8.03 **P8.06 — repo_read preserves or reports clipped long lines.** `_cut_line` (`backend/mia/repos/read.py:445`) drops everything after character 2,000 before budget handling, yet `repo_read` returns `truncated=false`, `notes=[]` and `next_start_line=null`, so a file with one 5,000-character line reaches the agent as an apparently complete read with no way to get the rest. Mark clipped lines (note + `truncated=true`) and give a way to read the remainder; test a 5,000-character line is reported as clipped. Kritik yol. Kaynak: P8 faz review.
-- [x] ⛓P8.03 **P8.07 — Decode Git filenames before scope and deny-list checks.** The `repo_log` changed-file parser (`backend/mia/repos/read.py:560`) reads Git's default `--name-only` output, which C-quotes non-ASCII paths, as literal names: for `café/view.dart` and `café/.env` monorepo scope checks drop the legitimate file and the deny list misses the quoted `.env` (it ends with a quote). Use unambiguous framing (`-z` / `core.quotePath=false`) and decode paths before filtering; test both files with a non-ASCII directory. Kritik yol. Kaynak: P8 faz review.
-- [x] ⛓P8.03 **P8.08 — Apply the response budget to repo_list.** `repo_list` (`backend/mia/mcp/repo_tools.py:248`) returns every repository row and monorepo path with no budget check, pagination or truncation flag; one repository with 50 paths of ~700 characters gives ~35 KB, above the default 24 KB budget, and more repositories exceed the maximum. Budget the response like the other repo tools (truncation flag + cursor or clipped paths); test an oversized binding set stays within the budget and reports truncation. Kritik yol. Kaynak: P8 faz review.
-- [x] ⛓P8.06 **P8.09 — repo_read fits the clipped-line metadata into the response budget.** `repo_read` (`backend/mia/mcp/repo_tools.py:439`) fits the lines to the budget first and adds `clipped_lines` and the explanatory notes afterwards, so a file of 100 ASCII lines of 3,000 characters read with `budget=20000` keeps 29 clipped lines and the response measures 60,769 bytes, above the 60,000-byte maximum. Budget the complete response including the clipping metadata; test that case stays within the budget. Kritik yol. Kaynak: P8 faz review.
-- [x] ⛓P8.08 **P8.10 — repo_list keeps a short sync error when the default branch is what overflows.** The row-cutting loop in `repo_list` (`backend/mia/mcp/repo_tools.py:261`) cuts the `error` key before `default_branch`: a first row with a short sync error (`auth failed`) and a 255-astral-character default branch exceeds the room, the error shrinks to `...` with a note saying the sync error was cut, and only then is the branch cut, so the agent loses the actionable error for no reason. Cut `default_branch` first, or cut a key only when cutting it can bring the row under the target; test that case keeps the full error. Kritik yol. Kaynak: P8 faz review.
-- [ ] ⛓P8.10 **P8.11 — repo_list cuts the default branch only when that can fit the row.** Since P8.10 the row-cutting loop in `repo_list` (`backend/mia/mcp/repo_tools.py:263`) cuts `default_branch` first whenever the row is over the target, without checking that cutting it can fit the row: a row with `default_branch='main'`, a 5,000-character sync error and room 1,500 loses the branch (shrunk to `...`) and the error is cut as well, with both notes. Cut the branch only when it is the larger overflow, or keep it when cutting it cannot make the row fit; test a long sync error with a short branch keeps the branch whole. Kritik yol. Kaynak: P8 faz review.
-
-### Kabul kriterleri
-- `repo:test` and `scn_funnel_with_repo` pass.
-
-### Doğrulama
-```bash
-infra/scripts/gate verify:batch
-infra/scripts/gate verify:smoke
-```
+- **Durum:** DONE · 11 iş · ayrıntı: [docs/todo/archive.md](docs/todo/archive.md#p8)
 
 ## P9 — Approved write engine
 

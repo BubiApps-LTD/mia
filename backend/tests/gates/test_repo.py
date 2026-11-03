@@ -746,6 +746,31 @@ def test_repo_list_keeps_a_short_sync_error_when_the_default_branch_overflows() 
     assert not any("sync error text was cut" in n for n in cut.notes)
 
 
+def test_repo_list_keeps_a_short_default_branch_when_the_sync_error_overflows() -> None:
+    """The long error is the larger overflow: cutting it fits the row, so the short branch stays whole."""
+    from mia.mcp.repo_tools import _page_repos, _size
+    from mia.repos.read import Cut
+
+    row = {
+        "project_id": "p",
+        "repo": "a/b",
+        "paths": ["x"],
+        "paths_total": 1,
+        "default_branch": "main",
+        "error": "e" * 5_000,
+    }
+    cut = Cut()
+    rows, cursor = _page_repos([row], 0, 0, 1_500, cut)
+    assert _size(rows[0]) <= 1_500
+    assert rows[0]["default_branch"] == "main"
+    assert rows[0]["error"].endswith("...")
+    assert rows[0]["error"].removesuffix("...") == "e" * len(rows[0]["error"].removesuffix("..."))
+    assert rows[0]["paths"] == ["x"]
+    assert cursor is None
+    assert any("sync error text was cut" in n for n in cut.notes)
+    assert not any("default branch name was cut" in n for n in cut.notes)
+
+
 async def test_repo_list_cuts_a_default_branch_that_alone_exceeds_the_budget(site: Site) -> None:
     """A valid branch of 255 astral characters is ~3 KB of escaped JSON: more than a 1,000-token page."""
     branch = "/".join(["\U0001f600" * 60] * 4)
