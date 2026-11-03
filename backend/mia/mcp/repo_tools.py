@@ -424,10 +424,20 @@ class RepoToolService:
         found = self._call(
             self._reader.read, project_id, repo, path, start_line, end_line, start_column=start_column
         )
+        limit = self._limit(budget)
+        keep = _fit(found["lines"], room)
+        data = self._read_page(found, keep, end_line)
+        while keep > 0 and len(_text(data)) > limit:  # the clip metadata counts against the budget too
+            keep -= 1
+            data = self._read_page(found, keep, end_line)
+        return data
+
+    @staticmethod
+    def _read_page(found: dict[str, Any], keep: int, end_line: int | None) -> dict[str, Any]:
+        """The repo_read answer holding the first ``keep`` lines of ``found`` with their clip metadata."""
         lines, start, total = found["lines"], found["start_line"], found["total_lines"]
         column = found["start_column"]
         cut = Cut()
-        keep = _fit(lines, room)
         if keep < len(lines):
             cut.note(f"cut by the token budget after {keep} lines: continue with start_line={start + keep}")
         kept = lines[:keep]
@@ -446,9 +456,8 @@ class RepoToolService:
             )
         if len(clipped) > 3:
             cut.note(f"{len(clipped) - 3} more lines were cut at {LINE_CHARS} characters: see clipped_lines")
-        asked_end = end_line if end_line is not None else None
-        more = end < total and (asked_end is None or end < asked_end)
-        if more and not cut.truncated and asked_end is None:
+        more = end < total and (end_line is None or end < end_line)
+        if more and not cut.truncated and end_line is None:
             cut.note(
                 f"the file has {total} lines; at most {MAX_READ_LINES} per read: "
                 f"continue with start_line={end + 1}"
@@ -494,12 +503,17 @@ class RepoToolService:
         }
 
     @staticmethod
-    def _room(budget: int | None) -> int:
+    def _limit(budget: int | None) -> int:
+        """The whole answer's text form may hold this many bytes."""
         try:
             tokens = resolve_budget(budget)
         except ValueError as exc:
             raise ReadError(str(exc)) from exc
-        return tokens * BYTES_PER_TOKEN - _RESERVE
+        return tokens * BYTES_PER_TOKEN
+
+    @classmethod
+    def _room(cls, budget: int | None) -> int:
+        return cls._limit(budget) - _RESERVE
 
 
 def _result(data: dict[str, Any]) -> CallToolResult:
