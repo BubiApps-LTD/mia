@@ -1,12 +1,13 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""A fake ECB Data Portal for tests: the SDMX 2.1 REST data API answering in SDMX-CSV 1.0.0.
+"""A fake ECB Data Portal for tests: the SDMX 2.1 REST data API answering in ``text/csv``.
 
 It is a transport for the base client (``make_client(..., transport=FakeEcbApi(...))``), never a server, and
-reaches no network. It answers the ``EXR/D..EUR.SP00.A`` data query the connector makes the way the
-documented API does (https://data.ecb.europa.eu/help/api/data): the ``dataonly`` SDMX-CSV columns, one row
-per currency and business day of ``startPeriod..endPeriod``, HTTP 404 "No results found." for a window
-without an observation.
+reaches no network. It answers the ``ECB,EXR,1.0/D..EUR.SP00.A`` data query the connector makes the way the
+real API does (https://data.ecb.europa.eu/help/api/data, checked live on 2026-11-03, P12.11): the
+``dataonly`` ID-coded CSV columns, one row per currency and business day of ``startPeriod..endPeriod``,
+HTTP 200 with an empty body for a window without an observation, HTTP 404 "No results found." for another
+dataflow version.
 
 - ``observations`` fixes the published rates (``DOCS_SAMPLE``: the committed fixture, ``fixture_origin:
   docs``); without it every day carries ``CONTRACT_CURRENCIES`` (``connector:contract`` expects two rows a
@@ -35,7 +36,9 @@ COLUMNS: Final = (
     "TIME_PERIOD",
     "OBS_VALUE",
 )
-CONTENT_TYPE: Final = "application/vnd.sdmx.data+csv; version=1.0.0; charset=utf-8"
+CONTENT_TYPE: Final = "text/csv"
+DATAFLOW_VERSION: Final = "1.0"
+"""The ``EXR`` dataflow version the portal serves (checked live on 2026-11-03)."""
 CONTRACT_CURRENCIES: Final = ("JPY", "USD")
 
 DOCS_SAMPLE: Final[Mapping[date, Mapping[str, str]]] = {
@@ -83,8 +86,10 @@ class FakeEcbApi:
             target = f"https://{self.redirect_host}{parts.path}?{parts.query}"
             return Response(302, b"", {"Location": target})
         window = self.window_of(url)
-        if window is None or not parts.path.endswith("/service/data/EXR/D..EUR.SP00.A"):
+        if window is None or not parts.path.startswith("/service/data/ECB,EXR,"):
             return Response(400, b"Bad request", {"Content-Type": "text/plain"})
+        if parts.path != f"/service/data/ECB,EXR,{DATAFLOW_VERSION}/D..EUR.SP00.A":
+            return Response(404, b"No results found.", {"Content-Type": "application/problem+json"})
         start, end = date.fromisoformat(window[0]), date.fromisoformat(window[1])
         out = io.StringIO()
         writer = csv.writer(out, lineterminator="\r\n")
@@ -103,5 +108,5 @@ class FakeEcbApi:
                 )
                 rows += 1
         if rows == 0:
-            return Response(404, b"No results found.", {"Content-Type": "text/plain"})
+            return Response(200, b"", {"Content-Type": CONTENT_TYPE})
         return Response(200, out.getvalue().encode("utf-8"), {"Content-Type": CONTENT_TYPE})

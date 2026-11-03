@@ -13,10 +13,10 @@
 #
 apis:
   - connector: ecb_fx
-    api: ECB Data Portal SDMX 2.1 REST data API (SDMX-CSV)
-    version: 1.0.0
+    api: ECB Data Portal SDMX 2.1 REST data API, EXR dataflow (text/csv)
+    version: "1.0"
     owner: maintainer
-    checked: 2026-10-31
+    checked: 2026-11-03
     shutdown: null
     source: https://data.ecb.europa.eu/help/api/overview
   - connector: revenuecat
