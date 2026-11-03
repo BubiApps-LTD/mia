@@ -146,7 +146,7 @@ infra/scripts/gate verify:smoke
 
 - **Durum:** DONE
 - **Bağımlılık:** P4
-- **Amaç:** Projects are linked to their repos and the agent can read code safely ([github](docs/integrations/github.md)).
+- **Amaç:** Projects are linked to their repos and the agent can read code safely ([github](../integrations/github.md)).
 
 ### Tasks
 - [x] **P8.01 — PAT connection and repo binding.** Account-level fine-grained PAT (several orgs allowed, expiry shown), project ↔ repo binding with monorepo `paths` and role; wizard step 7 offers the same binding (skippable).
