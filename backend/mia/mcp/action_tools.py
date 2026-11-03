@@ -74,6 +74,9 @@ CLIP_LEVELS: Final = ((20, 200), (8, 80), (3, 40), (1, 24), (0, 0))
 TEXT_LEVELS: Final = (1_000, 200, 40)
 CLIP_DEPTH: Final = 4
 KEY_CHARS: Final = 40
+CHECK_OUTCOME: Final = ("rule", "result")
+"""The guardrail check keys never cut (P9.17): every check keeps its rule and outcome at every clip level;
+only its ``limit`` and ``value`` are cut. A check list is bounded by the number of guardrail rules."""
 EVENTS_NOTE: Final = "older audit events left out to fit the budget"
 ACTIONS_NOTE: Final = (
     "actions with truncated true had params, before, diff, inverse, warnings or guardrails cut to fit the "
@@ -253,24 +256,44 @@ def _clip(value: Any, items: int, chars: int, depth: int = 0) -> Any:
     return out
 
 
+def _clip_checks(checks: Any, chars: int) -> Any:
+    """Guardrail ``checks`` with every check kept and its ``rule`` and ``result`` whole (P9.17); the other
+    values are cut to ``chars`` characters."""
+    if not isinstance(checks, list):
+        return _clip(checks, 0, chars)
+    return [
+        {k: v if k in CHECK_OUTCOME else _clip(v, 0, chars) for k, v in c.items()}
+        if isinstance(c, dict)
+        else _clip(c, 0, chars)
+        for c in checks
+    ]
+
+
+def _clip_action_field(key: str, value: Any, items: int, chars: int) -> Any:
+    if key == "guardrails":
+        return _clip_checks(value, chars)
+    return _clip(value, items, chars) if key in ACTION_CLIP else value
+
+
 def _clip_actions(data: dict[str, Any], actions: list[dict[str, Any]], items: int, chars: int) -> None:
     clipped = []
     for action in actions:
-        cut = {k: _clip(v, items, chars) if k in ACTION_CLIP else v for k, v in action.items()}
+        cut = {k: _clip_action_field(k, v, items, chars) for k, v in action.items()}
         if any(cut[k] != action[k] for k in ACTION_CLIP if k in action):
             cut["truncated"] = True
         clipped.append(cut)
     data["actions"] = clipped
     if isinstance(data.get("guardrails"), list):  # actions_propose's per-action guardrail summary
         data["guardrails"] = [
-            {**g, "checks": _clip(g.get("checks", []), items, chars)} for g in data["guardrails"]
+            {**g, "checks": _clip_checks(g.get("checks", []), chars)} for g in data["guardrails"]
         ]
 
 
 def _fit(data: dict[str, Any]) -> dict[str, Any]:
     """Keep a detail within the default token budget (P9.14). In order, until it fits: drop the evidence
     rows, then the oldest events; cut the actions' ``params``, ``before``, ``diff``, ``inverse``, ``warnings``
-    and ``guardrails`` in steps (an action cut sets ``truncated``); cut the rationale and the evidence text;
+    and ``guardrails`` in steps (an action cut sets ``truncated``; a guardrail check keeps its rule and
+    result); cut the rationale and the evidence text;
     last, leave out the trailing actions. Every step adds a line to ``notes``; the panel shows it all."""
     if _fits(data):
         return data
