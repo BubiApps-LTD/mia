@@ -70,3 +70,74 @@ infra/scripts/gate verify:smoke
 infra/scripts/gate verify:batch
 infra/scripts/gate verify:smoke
 ```
+
+## P2 — Panel shell and setup wizard
+
+- **Durum:** DONE
+- **Bağımlılık:** P1
+- **Amaç:** A panel in which the user completes installation: auth, wizard, projects, connections, unassigned items, data explorer and settings ([panel](docs/panel/panel.md)).
+
+### Tasks
+- [x] **P2.01 — Panel API and client.** Panel REST endpoints, OpenAPI → generated TypeScript client, FastAPI serves the built SPA.
+- [x] **P2.02 — Panel auth (S-06).** argon2id password, server-side expiring and revocable sessions, rate-limited login, CSRF, `HttpOnly`/`Secure`/`SameSite=Strict` cookies, optional TOTP; `panel:security` tests.
+- [x] ⛓P2.02 **P2.03 — Setup wizard.** The nine steps of [panel](docs/panel/panel.md#setup-wizard-first-launch) incl. one-time master key download and demo/connect choice.
+- [x] **P2.04 — Projects.** Create/edit with aliases, apps (from an account connection or bundle/package name), project sources and bindings, repos tab placeholder; `scn_app_registry_mapping` (J-03) basic path; wizard step 5 adds apps with the same flow.
+- [x] **P2.05 — Connections.** Account-level connections and their project assignments, hidden credentials with replace-only (U-08), streams on/off and schedule, backfill progress, last errors, token expiry.
+- [x] **P2.06 — Source card framework.** Form generated from the connector JSON schema, step-by-step official-console guide, test, discovery, readable error with fix link (J-02); wizard step 6 shows the same cards in category order.
+- [x] **P2.07 — Unassigned.** Unassigned campaigns, store apps and ad units with one-click assignment to a project.
+- [x] ⛓P3.05 **P2.08 — Data page.** Catalog explorer, table preview, column dictionary, freshness, `meta.gaps`, read-only SQL console through the same sandbox as MCP.
+- [x] **P2.09 — Settings.** Public URL (HTTPS only, S-09), backups, retention, password/TOTP/key rotation, update check (off by default), logs, about.
+- [x] **P2.10 — Theme, accessibility, budget.** Light/dark theme tokens only, keyboard use, WCAG 2.2 AA; axe audit zero critical; < 300 KB JS gzip.
+- [x] ⛓P2.03 **P2.11 — Wizard E2E.** Playwright drives the wizard end to end in demo mode; added to `verify:smoke`.
+- [x] ⛓P2.02,P3.02 **P2.12 — Panel MCP tab: tokens.** Authenticated panel endpoints and UI over `mia.mcp.tokens.TokenStore`: create (name, scopes, all/selected projects; token and client snippets shown once), list, revoke; the recent-calls view over `mia.mcp.audit.AuditLog.recent`; wizard step 8 uses the same flow (split from P3.02 and P3.12: the panel API and auth did not exist yet).
+- [x] **P2.13 — Manual store-app binding respects one store key per project (U-09).** `ProjectStore.bind()` (`backend/mia/state/projects.py:388`) ignores the `apps` table, so `POST /api/projects/B/bindings` with `selector_type: store_app` for an App Store ID that project A registered is accepted; both bindings exist, Unassigned then reports the part as `conflict` and A loses its store data. Refuse (409) a store_app binding whose key belongs to another project's app, as `add_app()` and `assign_part()` already do; test the cross-project bind is refused and A keeps its scope. Kaynak: P2 faz review.
+- [x] **P2.14 — SPA catch-all returns 404 for a path with a NUL byte.** `_inside()` (`backend/mia/panel_api/spa.py:55`) calls `Path.resolve()` on a path containing `\x00`, which raises `ValueError: embedded null byte`; `GET /%00` and `GET /a/%00b` return 500 and log a traceback on the unauthenticated shell. Treat an invalid path as outside the root (404); test both URLs give 404, not 500. Kaynak: P2 faz review.
+- [x] **P2.15 — Login rate limit works behind the TLS reverse proxy (S-06, S-09).** The limiter (`backend/mia/panel_api/auth.py:109`) keys on `request.client.host`; behind the reverse proxy S-09 requires, every visitor shares the proxy or Docker gateway IP, so five wrong passwords from anyone lock the owner out for 15 minutes. Add an explicit trusted-proxy setting (uvicorn `--forwarded-allow-ips` or equivalent, off by default) and document it in [panel](docs/panel/panel.md) and deployment; test that with a trusted proxy two clients get separate buckets and an untrusted `X-Forwarded-For` is ignored. Kaynak: P2 faz review.
+- [x] **P2.16 — Sign out of the current browser from the panel.** `panel/src/settings/settings-page.tsx:546` hides Sign out for the current session and nothing in `panel/src` calls `POST /api/auth/logout`, so the owner cannot end their own session on a shared machine (valid up to 12 h idle / 7 d). Add a Sign out control in the panel header that calls logout, clears the cache and goes to `/login`; test it with vitest and axe. Kaynak: P2 faz review.
+- [x] ⛓P2.15 **P2.17 — Trusted proxy CIDRs with host bits are normalized (S-06, S-09).** `mia.panel_api.proxy` (`backend/mia/panel_api/proxy.py:30`) validates `MIA_TRUSTED_PROXIES` with `strict=False` but passes the original string on; uvicorn parses networks strictly and treats `172.17.0.1/16` as a literal host, so forwarded addresses and the HTTPS scheme from proxy `172.17.0.1` are silently ignored and five wrong passwords from one forwarded visitor lock out every other visitor. Pass the normalized network (or refuse a host-bit CIDR at startup); test that `172.17.0.1/16` gives separate rate-limit buckets for two forwarded clients. Kaynak: P2 faz review.
+- [x] ⛓P2.16 **P2.18 — Sign out recovers from a network failure.** `SignOutButton` (`panel/src/components/sign-out-button.tsx:29`) does not catch a transport error: openapi-fetch rejects with `TypeError` on a connection failure, so `busy` stays true, no error is shown and Sign out stays disabled after connectivity returns. Catch transport errors, show the alert and reset `busy` in `finally`; vitest with a rejecting fetch checks the button is enabled again and the error is shown. Kaynak: P2 faz review.
+
+### Kabul kriterleri
+- Playwright: the wizard completes end to end in demo mode.
+- Accessibility audit (axe): zero critical findings.
+
+### Doğrulama
+```bash
+infra/scripts/gate verify:batch
+infra/scripts/gate verify:smoke
+```
+
+## P7 — Link layer and automatic assignment
+
+- **Durum:** DONE
+- **Bağımlılık:** P4
+- **Amaç:** Cross-source links, automatic campaign → app → project assignment, entity history and as-of queries ([link layer](docs/data/link-layer.md), [hist layer](docs/data/hist-layer.md)).
+
+### Tasks
+- [x] **P7.01 — link.campaign_app.** Automatic assignment (Google `app_id`, Meta promoted object/store URL, Apple `promotedObjectId` for `APPSTORE_APP` only, TikTok `app_id`), manual override, unsupported types stored as such; panel Unassigned flow. Kritik yol.
+- [x] **P7.02 — link.store_app.** Discovery candidates plus manual confirmation in the panel. Kritik yol.
+- [x] **P7.03 — Identity links (V-07).** `link.user_alias` and `link.user_identity` from source-reported keys only; test that no probabilistic matching exists. Kritik yol.
+- [x] ⛓P7.03 **P7.04 — Attribution claims.** `link.acquisition_episodes` and `link.attribution_claims` (many claims per user, claim sources of [link layer](docs/data/link-layer.md)); no arbitration. Kritik yol.
+- [x] **P7.05 — Entity and configuration history.** `hist.*_versions`, `hist.ad_entity_changes` (change events ∪ snapshot diffs, intervals), `hist.product_prices`, `hist.offerings`, `hist.paywall_config`, `hist.app_builds`. Kritik yol.
+- [x] ⛓P7.05 **P7.06 — as_of queries.** `sql_query(as_of=…)` per the SP-07 ADR; `scn_as_of_query` (J-11). Kritik yol.
+- [x] ⛓P7.04 **P7.07 — Join recipes.** Catalog join recipes (keys only, no formulas) for revenue ↔ claims ↔ campaigns and the other core questions.
+- [x] ⛓P7.07 **P7.08 — scn_agent_troas_data_path (J-04).** An MCP client finds and queries the tables Q-01 needs on demo data and gets provenance.
+- [x] ⛓P7.03 **P7.09 — Personal data erasure (V-01 exception).** `mia purge --user-key`: rewrite affected Parquet via identity links, clean derived tables, caches, evidence and logs, suppress-on-restore list, no re-ingest, `meta.retention_log`; `erasure:test` real. Kritik yol.
+- [x] ⛓P7.01 **P7.10 — scn_app_registry_mapping (J-03) full path.** Second project reuses account connections; unassigned campaigns land in Unassigned; manual assignment persists.
+- [x] ⛓P7.05 **P7.11 — App Store Connect price schedules and builds (KR4).** Pull `app_store_connect/price_schedules` (in-app purchase and subscription price schedules with price points and proceeds) and `app_store_connect/builds` (builds, app store versions, release state) into the streams declared in `mia.warehouse.config_streams` (move them to the connector's `RAW_SCHEMAS`); document the App Manager role the key needs, fixtures and the empty-to-filled `hist.product_prices`/`hist.app_builds` path; repo tag → `repo_commit` when the build names it. Kritik yol.
+- [x] ⛓P7.05 **P7.12 — Google Play base plan prices and releases (KR4).** Pull `google_play/base_plan_prices` (monetization API: subscription base plans, offers and one-time products by region) and `google_play/releases` (track releases with version codes); document the Play monetization/release read permission; fixtures; `hist.product_prices`/`hist.app_builds` rows. Kritik yol.
+- [x] ⛓P7.05 **P7.13 — RevenueCat offerings (KR4).** Pull `revenuecat/offerings` (offerings, packages, products, metadata, targeting) with the project configuration read permission of the v2 key; fixtures; `hist.offerings` rows. Kritik yol.
+- [x] ⛓P7.05 **P7.14 — Superwall and Adapty paywall configuration (KR4).** Find out whether Superwall has a public paywall/placement configuration API (if none, document it as not available like Meta install referrer); pull `adapty/paywall_configs` (placements, paywalls, A/B variants) and, if possible, `superwall/paywall_configs`; fixtures; `hist.paywall_config` rows. Kritik yol.
+- [x] ⛓P7.05 **P7.15 — Versions of the remaining core facts.** `hist.<fact>_versions` with `valid_from`/`valid_to`/`retracted_at` (the P7.05 replay pattern, checked against `mia.lake.replacement.resolve`) for every other `core` fact table (store, revenue, MMP, GA4, ad revenue, Apple Ads and Google asset facts) under its declared rule; the open versions equal `core`. Kritik yol.
+- [x] ⛓P7.06 **P7.16 — `parse_as_of` rejects out-of-range instants cleanly.** `parse_as_of` (`backend/mia/mcp/sandbox/compiler.py:291`) lets `OverflowError` escape from `moment.astimezone(UTC)` for `as_of="9999-12-31T23:59:59-05:00"` or `"0001-01-01T00:00:00+05:00"`; `ReadService.sql_query` catches only `SandboxRejected`, so the call ends as an unhandled tool exception instead of the clean `as_of must be an ISO 8601 ...` rejection. Catch `OverflowError` (and guard the `strftime` literal at `compiler.py:462` for years below 1000) and raise `SandboxRejected("as_of", _AS_OF_FORMAT)`; test both extreme values give the clean rejection. Kritik yol. Kaynak: KARAR faz review.
+- [x] **P7.17 — Erasure matches integer identifier leaves.** Arrow integer leaves are never compared with erased ids in `backend/mia/lake/suppression.py`, so a GA4/BigQuery `user_id` event parameter sent as `int_value` (or any integer id column) is not erased; compare integer leaves under personal-id fields as their decimal text, without matching integer metadata siblings (P7 review rx2 rule); regression test on the GA4 export schema. Kritik yol. Source: P7 late review rx2 (preexisting).
+
+### Kabul kriterleri
+- `scn_app_registry_mapping`, `scn_agent_troas_data_path`, `scn_as_of_query` pass.
+- V-07 test proves there is no probabilistic matching.
+
+### Doğrulama
+```bash
+infra/scripts/gate verify:batch
+infra/scripts/gate verify:smoke
+```
