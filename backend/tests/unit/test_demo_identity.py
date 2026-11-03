@@ -7,6 +7,7 @@ import hashlib
 import json
 from datetime import date
 from decimal import Decimal
+from pathlib import Path
 
 import pytest
 from hypothesis import given, settings
@@ -18,6 +19,7 @@ from mia.demo.identity import (
     DemoIdentity,
     build_identity,
 )
+from mia.demo.truths import VERSION as TRUTHS_VERSION
 from mia.demo.truths import (
     CohortRevenueTruth,
     InstallsTruth,
@@ -176,6 +178,23 @@ def test_known_truths_round_trip(identity: DemoIdentity) -> None:
     del doc["spend"][0]["installs_claimed"]
     with pytest.raises(KnownTruthsError, match="installs_claimed"):
         loads_known_truths(json.dumps(doc), identity)
+
+
+def test_known_truths_format_doc_matches_writer(identity: DemoIdentity) -> None:
+    """P11.12: the 'Known-truths format (P0.14)' bullet describes the version the writer emits."""
+    testing_md = Path(__file__).resolve().parents[3] / "docs" / "connectors" / "testing.md"
+    bullet = next(
+        line
+        for line in testing_md.read_text(encoding="utf-8").splitlines()
+        if line.startswith("- **Known-truths format (P0.14):**")
+    )
+    doc = json.loads(dumps_known_truths(_truths(identity), identity))
+    assert f'"version": {TRUTHS_VERSION}' in bullet
+    for key in doc:
+        assert f'"{key}"' in bullet, key
+    for section in ("spend", "installs", "cohort_revenue", "paying_users"):
+        for key in doc[section][0]:
+            assert f"`{key}`" in bullet, f"{section}.{key}"
 
 
 @pytest.mark.parametrize(
