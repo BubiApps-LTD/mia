@@ -23,6 +23,7 @@ from mia.demo.truths import (
     InstallsTruth,
     KnownTruths,
     KnownTruthsError,
+    PayingUsersTruth,
     SpendTruth,
     dumps_known_truths,
     loads_known_truths,
@@ -143,6 +144,7 @@ def _truths(identity: DemoIdentity) -> KnownTruths:
                 country="US",
                 currency=account.currency,
                 amount=Decimal("12.345000000"),
+                installs_claimed=None,
             ),
         ),
         installs=(InstallsTruth(install_date=date(2026, 1, 1), app_id=app.app_id, country="DE", count=7),),
@@ -156,6 +158,9 @@ def _truths(identity: DemoIdentity) -> KnownTruths:
                 amount=Decimal("3.990000000"),
             ),
         ),
+        paying_users=(
+            PayingUsersTruth(project_id=identity.projects[0].project_id, users=5, users_with_attribution=3),
+        ),
     )
 
 
@@ -167,6 +172,10 @@ def test_known_truths_round_trip(identity: DemoIdentity) -> None:
     assert doc["format"] == "mia-demo-known-truths"
     assert doc["computed_by_mia"] is False
     assert doc["spend"][0]["amount"] == "12.345000000"
+    assert doc["spend"][0]["installs_claimed"] is None  # a privacy-suppressed claim stays null, not 0
+    del doc["spend"][0]["installs_claimed"]
+    with pytest.raises(KnownTruthsError, match="installs_claimed"):
+        loads_known_truths(json.dumps(doc), identity)
 
 
 @pytest.mark.parametrize(
@@ -182,6 +191,11 @@ def test_known_truths_round_trip(identity: DemoIdentity) -> None:
         (("cohort_revenue", 0, "currency"), "usd", "currency"),
         (("computed_by_mia",), True, "computed_by_mia"),
         (("version",), 99, "version"),
+        (("spend", 0, "installs_claimed"), -1, "non-negative"),
+        (("spend", 0, "installs_claimed"), "3", "expected int"),
+        (("paying_users", 0, "project_id"), "nope", "unknown project"),
+        (("paying_users", 0, "users"), -1, "non-negative"),
+        (("paying_users", 0, "users_with_attribution"), 6, "more than users"),
     ],
 )
 def test_known_truths_rejects_invalid(

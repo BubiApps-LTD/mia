@@ -3,13 +3,17 @@
 """The external evaluator of ``eval_agent_pack`` (P11.02, docs/development/gates.md).
 
 It never reads the warehouse or MCP: it knows the demo world from outside, the way a grader does — the
-seeded known truths file (spend, first-time installs, cohort revenue; ``mia.demo.truths``), the demo
+seeded known truths file (spend, first-time installs, cohort revenue, network install claims, paying users;
+``mia.demo.truths``), the demo
 identity (which campaign promotes which app) and the seeded ECB rates of the generator. From those it
 computes the expected numbers itself and compares them with the fixed agent's answers:
 
 - exact for native-currency sums and counts (they are sums of the seeded values);
 - within ``TOLERANCE`` (relative) for USD conversions and the tROAS ratio, row by row for every app and
   country breakdown (P11.10: a breakdown whose rows are wrong never passes on a correct sum);
+- exact for the Q-08 attribution figures (P11.11): claimed installs and privacy-suppressed claim rows per
+  network, paying users and paying users with an attribution claim, so negative, impossible or lost
+  user-to-claim figures never pass;
 - an expected refusal for every question the demo data cannot support, naming the missing tables, with
   no numbers; and every unsupported part of a partial answer stated.
 
@@ -128,6 +132,12 @@ class Expected:
     installs: dict[tuple[str, str], int]
     """(app_id, country) -> first-time installs."""
     platform: dict[str, str]
+    claimed_installs: dict[str, int]
+    """ad network -> sum of the reported install claims of the project's campaigns."""
+    suppressed_claim_rows: dict[str, int]
+    """ad network -> campaign-country-day rows whose claim the network suppressed."""
+    paying_users: int
+    paying_users_with_claim: int
 
 
 def expected_for(project: str, truths: KnownTruths, identity: DemoIdentity, fx: FxTable) -> Expected:
@@ -143,10 +153,14 @@ def expected_for(project: str, truths: KnownTruths, identity: DemoIdentity, fx: 
     spend_usd = Decimal(0)
     spend_usd_by_campaign: dict[str, Decimal] = defaultdict(Decimal)
     spend_usd_by_country: dict[str, Decimal] = defaultdict(Decimal)
+    claimed: dict[str, int] = defaultdict(int)
+    suppressed: dict[str, int] = defaultdict(int)
     for s in truths.spend:
         app = app_of.get((s.source, s.campaign_id))
         if app is None or app.project_id != project:
             continue
+        claimed[s.source] += s.installs_claimed or 0
+        suppressed[s.source] += s.installs_claimed is None
         key = f"{s.source}|{s.campaign_id}"
         entry = spend.setdefault(key, [app.app_id, s.currency, Decimal(0)])
         entry[2] += s.amount
@@ -171,6 +185,7 @@ def expected_for(project: str, truths: KnownTruths, identity: DemoIdentity, fx: 
     for i in truths.installs:
         if i.app_id in apps:
             installs[(i.app_id, i.country)] += i.count
+    users = next(u for u in truths.paying_users if u.project_id == project)
     return Expected(
         {k: (v[0], v[1], v[2]) for k, v in spend.items()},
         {k: v for k, v in monthly.items() if v},
@@ -183,6 +198,10 @@ def expected_for(project: str, truths: KnownTruths, identity: DemoIdentity, fx: 
         dict(revenue_usd_by_country),
         dict(installs),
         {a.app_id: a.platform for a in apps.values()},
+        dict(claimed),
+        {k: v for k, v in suppressed.items() if v},
+        users.users,
+        users.users_with_attribution,
     )
 
 
@@ -326,6 +345,18 @@ def _q08(a: Answer, e: Expected, out: list[str]) -> None:
     got = {k: int(v) for k, v in a.numbers["store_first_installs"].items()}
     if got != dict(truth):
         out.append(f"{where}: first-time store installs {got}, truth {dict(truth)}")
+    claimed = {k: int(v) for k, v in a.numbers["claimed_installs"].items()}
+    if claimed != e.claimed_installs:
+        out.append(f"{where}: claimed installs {claimed}, truth {e.claimed_installs}")
+    suppressed = {k: int(v) for k, v in a.numbers["suppressed_claim_rows"].items() if int(v)}
+    if suppressed != e.suppressed_claim_rows:
+        out.append(f"{where}: suppressed claim rows {suppressed}, truth {e.suppressed_claim_rows}")
+    for name, want in (
+        ("paying_users", e.paying_users),
+        ("paying_users_with_claim", e.paying_users_with_claim),
+    ):
+        if int(a.numbers[name]) != want:
+            out.append(f"{where}: {name} {a.numbers[name]}, truth {want}")
     for platform, n in a.numbers["suppressed_claim_rows"].items():
         if n and not _stated(a, f"{platform}: {n} rows"):
             out.append(f"{where}: {platform} suppressed claims are not stated")

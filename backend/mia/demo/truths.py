@@ -3,16 +3,21 @@
 """Known-truths file format for the demo generator (P0.14 format, filled by P1.13).
 
 The known truths are the values the generator *seeded* into the synthetic data: actual spend,
-installs and cohort revenue. MIA never computes them (U-01, ADR-0002); an external evaluator compares
-agent answers against this file (``eval_agent_pack``). The file is JSON:
+installs, cohort revenue, the networks' install claims and the paying users. MIA never computes them
+(U-01, ADR-0002); an external evaluator compares agent answers against this file (``eval_agent_pack``).
+The file is JSON:
 
-``{"format": "mia-demo-known-truths", "version": 2, "seed": <int>, "computed_by_mia": false,
-"spend": [...], "installs": [...], "cohort_revenue": [...]}``
+``{"format": "mia-demo-known-truths", "version": 3, "seed": <int>, "computed_by_mia": false,
+"spend": [...], "installs": [...], "cohort_revenue": [...], "paying_users": [...]}``
 
 - Money is a decimal string with at most 9 fraction digits plus an ISO 4217 code; never a float (V-04).
 - Dates are ``YYYY-MM-DD``; spend carries the account's ``source_tz`` (V-03).
 - Spend, installs and cohort revenue carry their ISO 3166 alpha-2 ``country`` (version 2, P11.10), so an
   evaluator can check per-country breakdowns row by row, not only their sum.
+- Spend rows carry the network's final ``installs_claimed`` (an integer, or ``null`` where the network
+  suppressed a small count for privacy), and ``paying_users`` gives per project the users with revenue
+  events and how many of them carry seeded attribution attributes (version 3, P11.11), so an evaluator can
+  check the attribution-health figures (Q-08) against independent expectations.
 - Every ID must exist in the demo identity the file belongs to.
 """
 
@@ -27,7 +32,7 @@ from zoneinfo import ZoneInfo
 from mia.demo.identity import DemoIdentity
 
 FORMAT = "mia-demo-known-truths"
-VERSION = 2
+VERSION = 3
 
 _DECIMAL = re.compile(r"^-?\d+(\.\d+)?$")
 _CURRENCY = re.compile(r"^[A-Z]{3}$")
@@ -48,6 +53,8 @@ class SpendTruth:
     country: str
     currency: str
     amount: Decimal
+    installs_claimed: int | None
+    """The network's install claim as finally reported; ``None`` where it suppressed a small count."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -70,11 +77,21 @@ class CohortRevenueTruth:
 
 
 @dataclass(frozen=True, slots=True)
+class PayingUsersTruth:
+    project_id: str
+    users: int
+    """Distinct users (with a user id) that have revenue events in the project."""
+    users_with_attribution: int
+    """How many of them carry seeded attribution attributes (the source's attribution claim)."""
+
+
+@dataclass(frozen=True, slots=True)
 class KnownTruths:
     seed: int
     spend: tuple[SpendTruth, ...]
     installs: tuple[InstallsTruth, ...]
     cohort_revenue: tuple[CohortRevenueTruth, ...]
+    paying_users: tuple[PayingUsersTruth, ...]
 
 
 def _money(amount: Decimal) -> str:
@@ -99,6 +116,7 @@ def _to_doc(truths: KnownTruths) -> dict[str, Any]:
                 "country": s.country,
                 "currency": s.currency,
                 "amount": _money(s.amount),
+                "installs_claimed": s.installs_claimed,
             }
             for s in truths.spend
         ],
@@ -121,6 +139,14 @@ def _to_doc(truths: KnownTruths) -> dict[str, Any]:
                 "amount": _money(c.amount),
             }
             for c in truths.cohort_revenue
+        ],
+        "paying_users": [
+            {
+                "project_id": u.project_id,
+                "users": u.users,
+                "users_with_attribution": u.users_with_attribution,
+            }
+            for u in truths.paying_users
         ],
     }
 
@@ -178,6 +204,13 @@ def _non_negative(obj: dict[str, Any], key: str, where: str) -> int:
     return int(value)
 
 
+def _claim(obj: dict[str, Any], where: str) -> int | None:
+    """An install count, or ``null`` (present, not missing) for a privacy-suppressed claim."""
+    if "installs_claimed" in obj and obj["installs_claimed"] is None:
+        return None
+    return _non_negative(obj, "installs_claimed", where)
+
+
 def loads_known_truths(text: str, identity: DemoIdentity) -> KnownTruths:
     doc = json.loads(text)
     if not isinstance(doc, dict) or doc.get("format") != FORMAT:
@@ -218,6 +251,7 @@ def loads_known_truths(text: str, identity: DemoIdentity) -> KnownTruths:
                 _country(row, where),
                 _currency(row, where),
                 _amount(row, where, signed=False),
+                _claim(row, where),
             )
         )
 
@@ -253,4 +287,19 @@ def loads_known_truths(text: str, identity: DemoIdentity) -> KnownTruths:
             )
         )
 
-    return KnownTruths(seed, tuple(spend), tuple(installs), tuple(cohort))
+    project_ids = {p.project_id for p in identity.projects}
+    paying: list[PayingUsersTruth] = []
+    for n, row in enumerate(_get(doc, "paying_users", list, "doc")):
+        where = f"paying_users[{n}]"
+        project_id = _get(row, "project_id", str, where)
+        if project_id not in project_ids:
+            raise KnownTruthsError(f"{where}: unknown project {project_id}")
+        users = _non_negative(row, "users", where)
+        attributed = _non_negative(row, "users_with_attribution", where)
+        if attributed > users:
+            raise KnownTruthsError(f"{where}.users_with_attribution: more than users")
+        paying.append(PayingUsersTruth(project_id, users, attributed))
+    if len({u.project_id for u in paying}) != len(paying):
+        raise KnownTruthsError("paying_users: a project appears twice")
+
+    return KnownTruths(seed, tuple(spend), tuple(installs), tuple(cohort), tuple(paying))

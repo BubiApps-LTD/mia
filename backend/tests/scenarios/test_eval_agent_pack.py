@@ -231,3 +231,38 @@ def test_evaluator_checks_app_and_country_rows_not_only_their_sum(
     assert sum(breakdown.values(), Decimal(0)) == total
     failures = evaluate(answers, run.truths, run.identity, run.fx)
     assert any(question in f and name in f for f in failures), failures
+
+
+@pytest.mark.parametrize(
+    ("name", "tamper"),
+    [
+        ("claimed_installs", "negative"),
+        ("claimed_installs", "shifted"),
+        ("suppressed_claim_rows", "dropped"),
+        ("paying_users", "negative"),
+        ("paying_users_with_claim", "impossible"),
+        ("paying_users_with_claim", "lost"),
+    ],
+)
+def test_evaluator_checks_the_q08_attribution_figures(run: Run, name: str, tamper: str) -> None:
+    """P11.11: negative or impossible attribution figures, or every user-to-claim match lost, turn it red."""
+    project = sorted(run.answers)[0]
+    answers, answer = _broken(run, project, "Q-08")
+    n = answer.numbers
+    assert n["paying_users"] > n["paying_users_with_claim"] > 0
+    match tamper:
+        case "negative" if name == "claimed_installs":
+            first = sorted(n[name])[0]
+            n[name][first] = -n[name][first] - 1
+        case "shifted":  # the total stays, the networks are wrong
+            _shift(n[name])
+        case "dropped":
+            n[name] = {}
+        case "negative":
+            n[name] = -1
+        case "impossible":  # more matched users than paying users
+            n[name] = n["paying_users"] + 1
+        case "lost":  # a regression that loses every user-to-claim match
+            n[name] = 0
+    failures = evaluate(answers, run.truths, run.identity, run.fx)
+    assert any("Q-08" in f and name in f.replace(" ", "_") for f in failures), failures

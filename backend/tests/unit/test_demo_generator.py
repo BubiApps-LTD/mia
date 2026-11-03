@@ -261,6 +261,33 @@ def test_network_claims_overlap_and_stay_below_true_installs(demo: Demo) -> None
     assert by_product[("meta_ads", "aem")] >= by_product[("meta_ads", "skan")] > 0
 
 
+def test_core_claims_and_paying_users_equal_the_seeded_truths(demo: Demo) -> None:
+    """P11.11: the networks' claims per campaign-country-day and the paying users per project are seeded."""
+    core = {
+        (platform, campaign, day, country): claim
+        for platform, campaign, day, country, claim in demo.rows(
+            "SELECT platform, campaign_id, source_date, country, installs_reported"
+            " FROM core.ad_perf_campaign_country_daily"
+        )
+    }
+    truth = {
+        (s.source, s.campaign_id, s.source_date, s.country): s.installs_claimed for s in demo.truths.spend
+    }
+    assert core == truth
+    assert any(c is None for c in truth.values())
+    users = {
+        project: (int(n), int(matched))
+        for project, n, matched in demo.rows(
+            "SELECT r.project_id, count(DISTINCT r.user_key), count(DISTINCT c.user_key)"
+            " FROM core.revenue_events AS r LEFT JOIN link.attribution_claims AS c ON c.user_key = r.user_key"
+            " WHERE r.user_key IS NOT NULL GROUP BY ALL"
+        )
+    }
+    seeded = {u.project_id: (u.users, u.users_with_attribution) for u in demo.truths.paying_users}
+    assert users == seeded
+    assert all(n > matched > 0 for n, matched in seeded.values())
+
+
 def test_cohort_revenue_matches_truth_with_late_refunds(demo: Demo) -> None:
     apps = _app_by_store_ref(demo.identity)
     cohort: dict[tuple[date, str, int, str, str], Decimal] = defaultdict(Decimal)
