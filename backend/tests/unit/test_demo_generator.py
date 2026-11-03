@@ -152,14 +152,14 @@ def test_known_truths_are_seeded_not_computed(demo: Demo) -> None:
 
 def test_core_spend_equals_the_seeded_spend(demo: Demo) -> None:
     core = {
-        (platform, campaign, day): (amount, currency, tz)
-        for platform, campaign, day, amount, currency, tz in demo.rows(
-            "SELECT platform, campaign_id, source_date, sum(spend), any_value(currency), any_value(source_tz)"
-            " FROM core.ad_perf_campaign_country_daily GROUP BY ALL"
+        (platform, campaign, day, country): (amount, currency, tz)
+        for platform, campaign, day, country, amount, currency, tz in demo.rows(
+            "SELECT platform, campaign_id, source_date, country, sum(spend), any_value(currency),"
+            " any_value(source_tz) FROM core.ad_perf_campaign_country_daily GROUP BY ALL"
         )
     }
     truth = {
-        (s.source, s.campaign_id, s.source_date): (s.amount, s.currency, s.source_tz)
+        (s.source, s.campaign_id, s.source_date, s.country): (s.amount, s.currency, s.source_tz)
         for s in demo.truths.spend
     }
     assert core == truth
@@ -263,22 +263,23 @@ def test_network_claims_overlap_and_stay_below_true_installs(demo: Demo) -> None
 
 def test_cohort_revenue_matches_truth_with_late_refunds(demo: Demo) -> None:
     apps = _app_by_store_ref(demo.identity)
-    cohort: dict[tuple[date, str, int, str], Decimal] = defaultdict(Decimal)
+    cohort: dict[tuple[date, str, int, str, str], Decimal] = defaultdict(Decimal)
     rows = demo.rows(
         "SELECT store, store_app_ref, timezone('UTC', first_seen_at), timezone('UTC', occurred_at),"
-        " currency, price, event_type, user_key"
+        " country, currency, price, event_type, user_key"
         " FROM core.revenue_events"
     )
     late_refunds = missing_ids = 0
-    for store, ref, first_seen, occurred, currency, price, kind, user in rows:
+    for store, ref, first_seen, occurred, country, currency, price, kind, user in rows:
         day = first_seen.date()
-        cohort[(day, apps[(store, ref)].app_id, (occurred.date() - day).days, currency)] += price
+        cohort[(day, apps[(store, ref)].app_id, (occurred.date() - day).days, country, currency)] += price
         if kind == "refund":
             assert price < 0
             late_refunds += 1
         missing_ids += user is None
     truth = {
-        (c.cohort_date, c.app_id, c.day_offset, c.currency): c.amount for c in demo.truths.cohort_revenue
+        (c.cohort_date, c.app_id, c.day_offset, c.country, c.currency): c.amount
+        for c in demo.truths.cohort_revenue
     }
     assert dict(cohort) == truth
     assert late_refunds > 0

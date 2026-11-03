@@ -22,7 +22,7 @@ NOT_STARTED · IN_PROGRESS (at least one task done) · BLOCKED (only manual task
 | P8 | IN_PROGRESS | GitHub integration | P8.09 (review follow-ups P8.09, P8.10; P8.01–P8.08 done, phase recorded) |
 | P9 | IN_PROGRESS | Approved write engine | P9.17 (review follow-up; P9.01–P9.11, P9.13–P9.16 done, phase recorded; P9.12 ⏸M04) |
 | P10 | BLOCKED | Remote access, OAuth, backup | P10.07 (⏸M10; P10.01–P10.06, P10.08 done, phase recorded) |
-| P11 | IN_PROGRESS | Pilot | P11.10 (late review follow-ups P11.10, P11.11; P11.03 ⏸M04,M06,M10; P11.04–P11.09 wait on P11.03) |
+| P11 | IN_PROGRESS | Pilot | P11.11 (late review follow-up P11.11; P11.03 ⏸M04,M06,M10; P11.04–P11.09 wait on P11.03) |
 | P12 | IN_PROGRESS | Open source launch preparation | P12.11 (review follow-up P12.14; P12.12, P12.13 open; P12.09 ⏸M20 needs a person; P12.07 ⏸M12, P12.08 ⏸M02,M08, P12.10 ⏸M07,M13,M14) |
 
 ## Next task
@@ -341,7 +341,7 @@ infra/scripts/gate verify:smoke
 - [ ] ⛓P11.03 **P11.07 — Write semantics documented.** Validation and read-back meaning per platform × action type in [action catalog](docs/writes/action-catalog.md).
 - [ ] ⛓P11.03 **P11.08 — Friction fixes.** Fix the recorded setup friction (top 3 credential steps get extra automation, R-02) before P12.
 - [ ] ⛓P11.03 **P11.09 — GitHub repos in the pilot.** Bind pilot repos with the M11 PAT and check J-06/J-08 paths on real code.
-- [ ] **P11.10 — eval_agent_pack checks app and country breakdowns on their own.** `evaluate()` (`backend/tests/eval/evaluator.py:238`) never checks Q-01's app breakdowns and checks country amounts only by their sum, so fabricated app values or every amount on an invalid country still pass; compare each app/platform and country row with the known truths; test with a tampered answer. Source: P11 phase review (late review, P11-RX-1).
+- [x] **P11.10 — eval_agent_pack checks app and country breakdowns on their own.** `evaluate()` (`backend/tests/eval/evaluator.py:238`) never checks Q-01's app breakdowns and checks country amounts only by their sum, so fabricated app values or every amount on an invalid country still pass; compare each app/platform and country row with the known truths; test with a tampered answer. Source: P11 phase review (late review, P11-RX-1).
 - [ ] **P11.11 — eval_agent_pack checks the Q-08 attribution figures.** `evaluate()` (`backend/tests/eval/evaluator.py:284`) never validates `claimed_installs`, `paying_users` and `paying_users_with_claim`, so negative or impossible figures (or a regression that loses every user-to-claim match) pass; compare them with independent expectations from the demo truths; test with a tampered answer. Source: P11 phase review (late review, P11-RX-2).
 
 ### Kabul kriterleri

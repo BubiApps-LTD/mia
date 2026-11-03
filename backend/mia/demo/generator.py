@@ -303,7 +303,8 @@ class _World:
         self.installs: dict[tuple[str, date, str], int] = {}
         self.reinstalls: dict[tuple[str, date, str], int] = {}
         self.events: list[dict[str, Any]] = []
-        self.cohort: dict[tuple[date, str, int, str], Decimal] = defaultdict(Decimal)
+        # (cohort day, app_id, day offset, country, currency) -> revenue
+        self.cohort: dict[tuple[date, str, int, str, str], Decimal] = defaultdict(Decimal)
         self._n = 0
 
     # --- ids and pulls ---------------------------------------------------------------------------------
@@ -469,7 +470,7 @@ class _World:
             }
         )
         cohort_day = first_seen.date()
-        self.cohort[(cohort_day, app.app_id, (at.date() - cohort_day).days, currency)] += price
+        self.cohort[(cohort_day, app.app_id, (at.date() - cohort_day).days, country, currency)] += price
 
     # --- pulls -----------------------------------------------------------------------------------------
 
@@ -820,22 +821,27 @@ class _World:
     # --- known truths ----------------------------------------------------------------------------------
 
     def _truths(self) -> KnownTruths:
-        spend = []
+        spend: list[SpendTruth] = []
         for (source, campaign_id, day), rows in sorted(self.perf.items()):
             campaign = next(
                 c for c in self.identity.campaigns if (c.source, c.campaign_id) == (source, campaign_id)
             )
             account = self.accounts[(source, campaign.account_id)]
-            spend.append(
+            by_country: dict[str, Decimal] = defaultdict(Decimal)
+            for r in rows:
+                by_country[r["country"]] += r["spend"]
+            spend.extend(
                 SpendTruth(
                     day,
                     account.timezone,
                     source,
                     account.account_id,
                     campaign_id,
+                    country,
                     account.currency,
-                    sum((r["spend"] for r in rows), Decimal(0)),
+                    amount,
                 )
+                for country, amount in sorted(by_country.items())
             )
         installs = [
             InstallsTruth(day, app_id, country, count)
@@ -844,8 +850,8 @@ class _World:
             )
         ]
         cohort = [
-            CohortRevenueTruth(day, app_id, offset, currency, amount)
-            for (day, app_id, offset, currency), amount in sorted(self.cohort.items())
+            CohortRevenueTruth(day, app_id, offset, country, currency, amount)
+            for (day, app_id, offset, country, currency), amount in sorted(self.cohort.items())
         ]
         return KnownTruths(self.identity.seed, tuple(spend), tuple(installs), tuple(cohort))
 

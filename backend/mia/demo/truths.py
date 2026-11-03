@@ -6,11 +6,13 @@ The known truths are the values the generator *seeded* into the synthetic data: 
 installs and cohort revenue. MIA never computes them (U-01, ADR-0002); an external evaluator compares
 agent answers against this file (``eval_agent_pack``). The file is JSON:
 
-``{"format": "mia-demo-known-truths", "version": 1, "seed": <int>, "computed_by_mia": false,
+``{"format": "mia-demo-known-truths", "version": 2, "seed": <int>, "computed_by_mia": false,
 "spend": [...], "installs": [...], "cohort_revenue": [...]}``
 
 - Money is a decimal string with at most 9 fraction digits plus an ISO 4217 code; never a float (V-04).
 - Dates are ``YYYY-MM-DD``; spend carries the account's ``source_tz`` (V-03).
+- Spend, installs and cohort revenue carry their ISO 3166 alpha-2 ``country`` (version 2, P11.10), so an
+  evaluator can check per-country breakdowns row by row, not only their sum.
 - Every ID must exist in the demo identity the file belongs to.
 """
 
@@ -25,7 +27,7 @@ from zoneinfo import ZoneInfo
 from mia.demo.identity import DemoIdentity
 
 FORMAT = "mia-demo-known-truths"
-VERSION = 1
+VERSION = 2
 
 _DECIMAL = re.compile(r"^-?\d+(\.\d+)?$")
 _CURRENCY = re.compile(r"^[A-Z]{3}$")
@@ -43,6 +45,7 @@ class SpendTruth:
     source: str
     account_id: str
     campaign_id: str
+    country: str
     currency: str
     amount: Decimal
 
@@ -60,6 +63,7 @@ class CohortRevenueTruth:
     cohort_date: date
     app_id: str
     day_offset: int
+    country: str
     currency: str
     amount: Decimal
     """May be negative: late refunds are part of the seeded truth."""
@@ -92,6 +96,7 @@ def _to_doc(truths: KnownTruths) -> dict[str, Any]:
                 "source": s.source,
                 "account_id": s.account_id,
                 "campaign_id": s.campaign_id,
+                "country": s.country,
                 "currency": s.currency,
                 "amount": _money(s.amount),
             }
@@ -111,6 +116,7 @@ def _to_doc(truths: KnownTruths) -> dict[str, Any]:
                 "cohort_date": c.cohort_date.isoformat(),
                 "app_id": c.app_id,
                 "day_offset": c.day_offset,
+                "country": c.country,
                 "currency": c.currency,
                 "amount": _money(c.amount),
             }
@@ -158,6 +164,13 @@ def _currency(obj: dict[str, Any], where: str) -> str:
     return str(code)
 
 
+def _country(obj: dict[str, Any], where: str) -> str:
+    country = _get(obj, "country", str, where)
+    if not _COUNTRY.match(country):
+        raise KnownTruthsError(f"{where}.country: expected an ISO 3166 alpha-2 code")
+    return str(country)
+
+
 def _non_negative(obj: dict[str, Any], key: str, where: str) -> int:
     value = _get(obj, key, int, where)
     if value < 0:
@@ -202,6 +215,7 @@ def loads_known_truths(text: str, identity: DemoIdentity) -> KnownTruths:
                 source,
                 account_id,
                 campaign_id,
+                _country(row, where),
                 _currency(row, where),
                 _amount(row, where, signed=False),
             )
@@ -213,12 +227,12 @@ def loads_known_truths(text: str, identity: DemoIdentity) -> KnownTruths:
         app_id = _get(row, "app_id", str, where)
         if app_id not in app_ids:
             raise KnownTruthsError(f"{where}: unknown app {app_id}")
-        country = _get(row, "country", str, where)
-        if not _COUNTRY.match(country):
-            raise KnownTruthsError(f"{where}.country: expected an ISO 3166 alpha-2 code")
         installs.append(
             InstallsTruth(
-                _date(row, "install_date", where), app_id, country, _non_negative(row, "count", where)
+                _date(row, "install_date", where),
+                app_id,
+                _country(row, where),
+                _non_negative(row, "count", where),
             )
         )
 
@@ -233,6 +247,7 @@ def loads_known_truths(text: str, identity: DemoIdentity) -> KnownTruths:
                 _date(row, "cohort_date", where),
                 app_id,
                 _non_negative(row, "day_offset", where),
+                _country(row, where),
                 _currency(row, where),
                 _amount(row, where, signed=True),
             )

@@ -8,7 +8,8 @@ identity (which campaign promotes which app) and the seeded ECB rates of the gen
 computes the expected numbers itself and compares them with the fixed agent's answers:
 
 - exact for native-currency sums and counts (they are sums of the seeded values);
-- within ``TOLERANCE`` (relative) for USD conversions and the tROAS ratio;
+- within ``TOLERANCE`` (relative) for USD conversions and the tROAS ratio, row by row for every app and
+  country breakdown (P11.10: a breakdown whose rows are wrong never passes on a correct sum);
 - an expected refusal for every question the demo data cannot support, naming the missing tables, with
   no numbers; and every unsupported part of a partial answer stated.
 
@@ -119,6 +120,11 @@ class Expected:
     revenue_by_app: dict[str, Decimal]
     spend_usd: Decimal
     revenue_usd: Decimal
+    spend_usd_by_campaign: dict[str, Decimal]
+    """``platform|campaign_id`` -> USD at the ECB rate of the day."""
+    revenue_usd_by_app: dict[str, Decimal]
+    spend_usd_by_country: dict[str, Decimal]
+    revenue_usd_by_country: dict[str, Decimal]
     installs: dict[tuple[str, str], int]
     """(app_id, country) -> first-time installs."""
     platform: dict[str, str]
@@ -135,6 +141,8 @@ def expected_for(project: str, truths: KnownTruths, identity: DemoIdentity, fx: 
     spend: dict[str, list[Any]] = {}
     monthly: dict[str, Decimal] = defaultdict(Decimal)
     spend_usd = Decimal(0)
+    spend_usd_by_campaign: dict[str, Decimal] = defaultdict(Decimal)
+    spend_usd_by_country: dict[str, Decimal] = defaultdict(Decimal)
     for s in truths.spend:
         app = app_of.get((s.source, s.campaign_id))
         if app is None or app.project_id != project:
@@ -143,14 +151,22 @@ def expected_for(project: str, truths: KnownTruths, identity: DemoIdentity, fx: 
         entry = spend.setdefault(key, [app.app_id, s.currency, Decimal(0)])
         entry[2] += s.amount
         monthly[f"{key}|{s.source_date:%Y-%m}"] += s.amount
-        spend_usd += fx.usd(s.amount, s.currency, s.source_date)
+        usd = fx.usd(s.amount, s.currency, s.source_date)
+        spend_usd += usd
+        spend_usd_by_campaign[key] += usd
+        spend_usd_by_country[s.country] += usd
     revenue: dict[str, Decimal] = defaultdict(Decimal)
     revenue_usd = Decimal(0)
+    revenue_usd_by_app: dict[str, Decimal] = defaultdict(Decimal)
+    revenue_usd_by_country: dict[str, Decimal] = defaultdict(Decimal)
     for c in truths.cohort_revenue:
         if c.app_id not in apps:
             continue
         revenue[f"{c.app_id}|{c.currency}"] += c.amount
-        revenue_usd += fx.usd(c.amount, c.currency, c.cohort_date + timedelta(days=c.day_offset))
+        usd = fx.usd(c.amount, c.currency, c.cohort_date + timedelta(days=c.day_offset))
+        revenue_usd += usd
+        revenue_usd_by_app[c.app_id] += usd
+        revenue_usd_by_country[c.country] += usd
     installs: dict[tuple[str, str], int] = defaultdict(int)
     for i in truths.installs:
         if i.app_id in apps:
@@ -161,6 +177,10 @@ def expected_for(project: str, truths: KnownTruths, identity: DemoIdentity, fx: 
         {k: v for k, v in revenue.items() if v},
         spend_usd,
         revenue_usd,
+        dict(spend_usd_by_campaign),
+        dict(revenue_usd_by_app),
+        dict(spend_usd_by_country),
+        dict(revenue_usd_by_country),
         dict(installs),
         {a.app_id: a.platform for a in apps.values()},
     )
@@ -173,6 +193,16 @@ def _close(got: Any, want: Decimal) -> bool:
     if want == 0:
         return abs(value) <= TOLERANCE
     return abs(value - want) / abs(want) <= TOLERANCE
+
+
+def _breakdown(
+    where: str, name: str, got: Mapping[str, Any], want: Mapping[str, Decimal], out: list[str]
+) -> None:
+    """Every row of a breakdown within tolerance; a row the truth does not have must be zero."""
+    wrong = sorted(k for k in set(got) | set(want) if not _close(got.get(k, 0), want.get(k, Decimal(0))))
+    if wrong:
+        shown = ", ".join(f"{k} {got.get(k)} (truth {want.get(k, Decimal(0))})" for k in wrong[:3])
+        out.append(f"{where}: {name} differs from the truths in {len(wrong)} rows, e.g. {shown}")
 
 
 def _stated(answer: Answer, fragment: str) -> bool:
@@ -235,9 +265,24 @@ def _q01(a: Answer, e: Expected, out: list[str]) -> None:
     for name, total in (("spend_usd", e.spend_usd), ("revenue_usd", e.revenue_usd)):
         if not _close(a.numbers[name], total):
             out.append(f"{where}: {name} {a.numbers[name]}, truth {total}")
-        by_country = sum((Decimal(v) for v in a.numbers[f"{name}_by_country"].values()), Decimal(0))
-        if not _close(by_country, total):
-            out.append(f"{where}: {name} by country sums to {by_country}, truth {total}")
+    # the app/platform breakdown: a campaign the answer leaves without an app counts as "unresolved"
+    spend_by_app: dict[str, Decimal] = defaultdict(Decimal)
+    for key, (app_id, _, _) in e.spend_by_campaign.items():
+        g = got.get(key)
+        bucket = "unresolved" if g is not None and g["app_id"] is None else app_id
+        spend_by_app[bucket] += e.spend_usd_by_campaign[key]
+    _breakdown(where, "spend_usd_by_app", a.numbers["spend_usd_by_app"], spend_by_app, out)
+    _breakdown(where, "revenue_usd_by_app", a.numbers["revenue_usd_by_app"], e.revenue_usd_by_app, out)
+    troas = {
+        app: e.revenue_usd_by_app.get(app, Decimal(0)) / spend
+        for app, spend in spend_by_app.items()
+        if app != "unresolved" and spend
+    }
+    _breakdown(where, "troas_by_app", a.numbers["troas_by_app"], troas, out)
+    _breakdown(where, "spend_usd_by_country", a.numbers["spend_usd_by_country"], e.spend_usd_by_country, out)
+    _breakdown(
+        where, "revenue_usd_by_country", a.numbers["revenue_usd_by_country"], e.revenue_usd_by_country, out
+    )
 
 
 def _q02(a: Answer, e: Expected, out: list[str]) -> None:
@@ -267,10 +312,10 @@ def _q04(a: Answer, e: Expected, out: list[str]) -> None:
             out.append(f"{where}: {app} per-country installs do not reconcile with the {SUPPRESSED} fold")
         if mine.get(SUPPRESSED) and not _stated(a, "privacy suppression"):
             out.append(f"{where}: the {SUPPRESSED} privacy fold of {app} is not stated")
-    for name, total in (("spend_usd_by_country", e.spend_usd), ("revenue_usd_by_country", e.revenue_usd)):
-        summed = sum((Decimal(v) for v in a.numbers[name].values()), Decimal(0))
-        if not _close(summed, total):
-            out.append(f"{where}: {name} sums to {summed}, truth {total}")
+    _breakdown(where, "spend_usd_by_country", a.numbers["spend_usd_by_country"], e.spend_usd_by_country, out)
+    _breakdown(
+        where, "revenue_usd_by_country", a.numbers["revenue_usd_by_country"], e.revenue_usd_by_country, out
+    )
 
 
 def _q08(a: Answer, e: Expected, out: list[str]) -> None:
