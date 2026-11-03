@@ -471,8 +471,9 @@ class AdjustConnector:
         history_floor: Mapping[str, date] | None = None,
     ) -> list[PullRecord]:
         """``skad_daily``: the discovered ``skad_*`` counts, one pull per app and window of at most 31 days
-        (V-02); without a discovered metric nothing is asked. A 403 is recorded and the app skipped."""
-        metrics = await self.skad_metrics(client)
+        (V-02); without a discovered metric nothing is asked. A 403 is recorded and the app skipped. The
+        metrics are discovered again before each pull: a renamed count is asked by its new name."""
+        metrics = await self.skad_metrics(client, fresh=True)
         if not metrics:
             return []
         window_days = self.spec.stream(SKAD_DAILY).max_window_days

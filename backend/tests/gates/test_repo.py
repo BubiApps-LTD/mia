@@ -129,6 +129,7 @@ def site(tmp_path: Path) -> Iterator[Site]:
         "-dash.txt": "paywall in a file named like an option\n",
         "long.txt": "".join(f"line {i}\n" for i in range(1, 3_001)),
         "wide.txt": "short\n" + WIDE + "\nafter\n",
+        "clipped.txt": "".join(f"{i:04d}" + "y" * 2_996 + "\n" for i in range(1, 101)),  # 100 x 3,000 chars
     }
     for name in SECRETS:
         files[name] = "SECRET=paywall-hunter2\n"
@@ -621,6 +622,29 @@ async def test_answers_fit_the_token_budget_and_say_how_to_continue(site: Site) 
     assert not whole.structured_content["truncated"]
 
 
+async def test_repo_read_fits_the_clipped_line_metadata_into_the_budget(site: Site) -> None:
+    """P8.09: clipped_lines and the clip notes count against the budget, not only the lines."""
+    server = server_for(site)
+    args = {"project": NOTES_PRJ, "repo": NOTES, "path": "clipped.txt"}
+    for budget in (None, 1_000, 5_000, 20_000):
+        extra = {} if budget is None else {"budget": budget}
+        result = await call(server, READER, "repo_read", {**args, **extra})
+        assert len(text_of(result).encode()) <= (budget or 8_000) * 3, budget
+        data = result.structured_content
+        assert data is not None
+        assert data["truncated"]
+        kept = len(data["lines"])
+        assert [c["line"] for c in data["clipped_lines"]] == list(range(1, kept + 1))
+        if budget != 1_000:  # one 2,000-character line is larger than the smallest budget allows
+            assert kept > 0
+            assert data["next_start_line"] == kept + 1
+            assert any(f"start_line={kept + 1}" in n for n in data["notes"])
+    # the largest budget still returns most of what fits, not a needlessly small page
+    wide = await call(server, READER, "repo_read", {**args, "budget": 20_000})
+    assert wide.structured_content is not None
+    assert len(wide.structured_content["lines"]) >= 25
+
+
 async def _list_pages(server: Any, args: Mapping[str, Any], budget: int | None) -> list[dict[str, Any]]:
     """Every repo_list page from skip 0 by the cursor; each fits ``budget`` (default 8,000) tokens."""
     pages: list[dict[str, Any]] = []
@@ -694,6 +718,32 @@ def test_repo_list_cuts_a_sync_error_that_alone_exceeds_the_budget() -> None:
     assert cursor is None
     assert cut.truncated
     assert any("sync error text was cut" in n for n in cut.notes)
+
+
+def test_repo_list_keeps_a_short_sync_error_when_the_default_branch_overflows() -> None:
+    """Cutting the long default branch alone fits the row, so the short, actionable error stays whole."""
+    from mia.mcp.repo_tools import _page_repos, _size
+    from mia.repos.read import Cut
+
+    branch = "/".join(["\U0001f600" * 60] * 4) + "\U0001f600" * 12  # 255 characters, ~3 KB escaped
+    row = {
+        "project_id": "p",
+        "repo": "a/b",
+        "paths": ["x"],
+        "paths_total": 1,
+        "default_branch": branch,
+        "error": "auth failed",
+    }
+    cut = Cut()
+    rows, cursor = _page_repos([row], 0, 0, 1_500, cut)
+    assert _size(rows[0]) <= 1_500
+    assert rows[0]["error"] == "auth failed"
+    assert rows[0]["default_branch"].endswith("...")
+    assert branch.startswith(rows[0]["default_branch"].removesuffix("..."))
+    assert rows[0]["paths"] == ["x"]
+    assert cursor is None
+    assert any("default branch name was cut" in n for n in cut.notes)
+    assert not any("sync error text was cut" in n for n in cut.notes)
 
 
 async def test_repo_list_cuts_a_default_branch_that_alone_exceeds_the_budget(site: Site) -> None:

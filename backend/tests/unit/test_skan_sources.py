@@ -226,6 +226,40 @@ async def test_adjust_skad_metrics_are_discovered_then_asked_per_app(tmp_path: P
     )  # fmt: skip
 
 
+async def test_adjust_skad_metrics_are_rediscovered_before_each_pull(tmp_path: Path) -> None:
+    """P6.12: a ``skad_*`` count Filters Data renames between two pulls of one connector is asked by its new
+    name; the old name is never asked again (no zero-valued old measure is published)."""
+    account = adjust_sample()
+    api = FakeAdjustApi(account=account)
+    adj = adjust(api)
+    client = http(api, adj.egress_domains)
+    writer = LakeWriter(tmp_path / "lake", clock=Clock())
+    await adj.pull_stream_to_lake(client, writer, SKAD_DAILY, *WINDOW)
+    account.skad_filters = tuple(
+        {**item, "id": "skad_installs_v2"} if item["id"] == "skad_installs" else item
+        for item in account.skad_filters
+    )
+    account.rows[ADJUST_APP] = [
+        {("skad_installs_v2" if k == "skad_installs" else k): v for k, v in row.items()}
+        for row in account.rows[ADJUST_APP]
+    ]
+    api.seen.clear()
+    [record] = await adj.pull_stream_to_lake(client, writer, SKAD_DAILY, *WINDOW)
+    assert urlsplit(api.seen[0]).path == FILTERS_PATH  # rediscovered before the pull
+    assert query(api.seen[1])["metrics"] == "skad_installs_v2,skad_reinstalls,skad_total_installs"
+    assert record.rows == 18
+    lake = duckdb.connect()
+    files = [str(f) for f in (tmp_path / "lake").rglob("*.parquet") if record.pull_id in str(f)]
+    measures = lake.execute(
+        "SELECT measure, sum(value) FROM read_parquet(?) GROUP BY measure ORDER BY measure", [files]
+    ).fetchall()
+    assert measures == [
+        ("skad_installs_v2", Decimal(17)),
+        ("skad_reinstalls", Decimal(3)),
+        ("skad_total_installs", Decimal(20)),
+    ]
+
+
 async def test_adjust_plan_detection_disables_skad_when_refused_or_not_offered(tmp_path: Path) -> None:
     account = adjust_sample()
     account.skad_denied = {ADJUST_APP}
