@@ -38,12 +38,21 @@ from mia.app import create_app
 from mia.connectors.base.fetch import RestrictedFetcher
 from mia.connectors.base.http import Request as FetchRequest
 from mia.connectors.base.http import Response as FetchResponse
+from mia.mcp import tokens as tokens_module
 from mia.mcp.server import apply_public_url
+from mia.mcp.tokens import StateTokenVerifier, TokenStore
 from mia.oauth.cimd import CACHE_TTL, CimdResolver
 from mia.oauth.clients import OAuthClient, hash_secret
 from mia.oauth.registry import CLIENT_ID_PREFIX, MAX_DYNAMIC_CLIENTS, ClientRegistry, client_lookup
-from mia.oauth.server import AS_METADATA_PATH, AUTHORIZE_PATH, PRM_PATH, REGISTER_PATH, TOKEN_PATH
-from mia.oauth.store import ACCESS_LIFETIME, CODE_LIFETIME, GrantError, OAuthStore
+from mia.oauth.server import (
+    AS_METADATA_PATH,
+    AUTHORIZE_PATH,
+    PRM_PATH,
+    REGISTER_PATH,
+    TOKEN_PATH,
+    OAuthTokenVerifier,
+)
+from mia.oauth.store import ACCESS_LIFETIME, ACCESS_PREFIX, CODE_LIFETIME, GrantError, OAuthStore
 from mia.panel_api.security import (
     CLIENT_FAILURES,
     CSRF_HEADER,
@@ -231,6 +240,26 @@ def test_mcp_401_names_the_resource_metadata(client: TestClient) -> None:
     assert wrong.status_code == 401
     assert 'error="invalid_token"' in wrong.headers["www-authenticate"]
     assert f'resource_metadata="{ISSUER}{PRM_PATH}"' in wrong.headers["www-authenticate"]
+
+
+def test_panel_token_with_an_oauth_like_secret_is_still_verified(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """About 1 in 262,144 panel tokens start with ``mia_at_``; such a token must still reach MCP (P10.08)."""
+    forced = "at_" + secrets.token_urlsafe(30)[:40]
+    monkeypatch.setattr(f"{tokens_module.__name__}.secrets.token_urlsafe", lambda _n: forced)
+    issued = TokenStore(_engine(client)).create("lookalike")
+    monkeypatch.undo()
+    assert issued.token.startswith(ACCESS_PREFIX)
+    assert _mcp(client, issued.token).status_code == 200
+    assert _mcp(client, None).status_code == 401
+    assert _mcp(client, issued.token[:-1] + ("A" if issued.token[-1] != "A" else "B")).status_code == 401
+    # OAuth off (no public URL, so no resource to bind to): the verifier still admits the panel token.
+    set_public_url(_engine(client), None)
+    verifier = OAuthTokenVerifier(StateTokenVerifier(lambda: _engine(client)), lambda: _engine(client))
+    verified = anyio.run(verifier.verify_token, issued.token)
+    assert verified is not None
+    assert verified.client_id == issued.info.token_id
 
 
 # --- authorization endpoint ---------------------------------------------------------------------------------

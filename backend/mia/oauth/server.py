@@ -628,7 +628,12 @@ class OAuthTokenVerifier:
         if engine is None:
             return None
         resource = resource_url(issuer(engine))
-        return await anyio.to_thread.run_sync(OAuthStore(engine).verify, token, resource)
+        verified = await anyio.to_thread.run_sync(OAuthStore(engine).verify, token, resource)
+        if verified is not None:
+            return verified
+        # A panel token is ``mia_`` + 43 random characters, so about 1 in 262,144 also starts with
+        # ``mia_at_``; the panel verifier checks its own hash table, so the fallback widens nothing.
+        return await self._bearer.verify_token(token)
 
 
 class protect_mcp:  # noqa: N801 - used like a function: protect_mcp(app, engine)
