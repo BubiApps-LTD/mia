@@ -21,7 +21,7 @@ NOT_STARTED · IN_PROGRESS (at least one task done) · BLOCKED (only manual task
 | P7 | DONE | Link layer and automatic assignment | — (P7.01–P7.17 done, phase recorded) |
 | P8 | IN_PROGRESS | GitHub integration | P8.09 (review follow-ups P8.09, P8.10; P8.01–P8.08 done, phase recorded) |
 | P9 | IN_PROGRESS | Approved write engine | P9.17 (review follow-up; P9.01–P9.11, P9.13–P9.16 done, phase recorded; P9.12 ⏸M04) |
-| P10 | IN_PROGRESS | Remote access, OAuth, backup | P10.08 (late review follow-up; P10.07 ⏸M10) |
+| P10 | BLOCKED | Remote access, OAuth, backup | P10.07 (⏸M10; P10.01–P10.06, P10.08 done, phase recorded) |
 | P11 | IN_PROGRESS | Pilot | P11.10 (late review follow-ups P11.10, P11.11; P11.03 ⏸M04,M06,M10; P11.04–P11.09 wait on P11.03) |
 | P12 | IN_PROGRESS | Open source launch preparation | P12.11 (review follow-up P12.14; P12.12, P12.13 open; P12.09 ⏸M20 needs a person; P12.07 ⏸M12, P12.08 ⏸M02,M08, P12.10 ⏸M07,M13,M14) |
 
