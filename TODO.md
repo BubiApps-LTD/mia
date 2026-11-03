@@ -15,7 +15,7 @@ NOT_STARTED · IN_PROGRESS (at least one task done) · BLOCKED (only manual task
 | P1 | DONE | Core platform | — |
 | P2 | DONE | Panel shell and setup wizard | — |
 | P3 | DONE | MCP core | — (MV-03 open) |
-| P4 | IN_PROGRESS | Connector wave 1 | P4.01 (P4.14, P4.15 ready; P4.17, P4.18 ⏸M22) |
+| P4 | IN_PROGRESS | Connector wave 1 | P4.01 (P4.19 ready; P4.14, P4.15 after P4.19; P4.17, P4.18 ⏸M22) |
 | P5 | IN_PROGRESS | Connector wave 2 | P5.07 (P5.10 ready; P5.09 ⏸M22; P5.01–P5.06, P5.08 done) |
 | P6 | BLOCKED | Connector wave 3 | P6.09 (⏸M05; P6.10 ⏸M17; P6.01–P6.08, P6.11, P6.12 done, phase recorded) |
 | P7 | DONE | Link layer and automatic assignment | — (P7.01–P7.17 done, phase recorded) |
@@ -85,6 +85,8 @@ infra/scripts/gate next --check-budget
 
 Each connector task covers auth, `discover()`, `test_connection()`, streams, normalized models and catalog files, contract and golden tests, `scn_connect_source_fixture`, `live_get` for ad networks and the panel setup guide. Until M04 is done, fixtures are built from the official API documentation and marked `fixture_origin: docs`; P4.14 re-records them from real accounts.
 
+**Owner accounts are read-only (owner rule, 2026-11-04).** The M04 credentials are the owner's live production accounts: only read calls are allowed. Any state-changing call needs the owner's explicit permission first, including hidden ones: RevenueCat v1 `GET /v1/subscribers/<id>` creates the customer, Google Play `POST …/edits` opens an edit, App Store Connect `POST /analyticsReportRequests` creates a request. A step that only a write could do is recorded `NOT RUN` with the reason and raised as a product question; it is never run to make a task pass.
+
 ### Tasks
 - [ ] **P4.01 — SP-03 spike: RevenueCat.** Real key: the PX Clip Downloader (PX v4) project key from M04; no export bucket is available yet, so the export column mapping is taken from the official docs and marked as such. Map export columns to `core.transactions`, `core.customer_attributes` and attribution fields; time the REST scan at 10k/100k/1M customers. Result → ADR and [revenuecat](docs/connectors/revenuecat.md).
 - [x] **P4.02 — C-17 ECB FX.** No-credential source end to end: daily reference rates → `core.fx_rates`, catalog, contract + golden tests, `scn_connect_source_fixture`. Kritik yol.
@@ -99,12 +101,13 @@ Each connector task covers auth, `discover()`, `test_connection()`, streams, nor
 - [x] ⛓P4.10 **P4.11 — C-09 Meta Ads entities.** Campaign/set/ad snapshots daily → hist, `activities` → `core.ad_change_events`, Advantage+ fields (`smart_promotion_type`, `advantage_state`, budget level), `live_get`. Kritik yol.
 - [x] **P4.12 — C-10 Apple Ads.** Platform API 1.0 only (D-14): client-secret JWT renewal, `X-AP-Context`, reports in 90-day chunks, impression share, search term popularity, audit history, `live_get`. Kritik yol.
 - [x] ⛓P4.02 **P4.13 — scn_expired_credential_recovery (J-09).** Auth error stops the stream, card turns red, `mia_overview`/`sync_status` report it, renewal re-pulls the missed window with no gap.
-- [ ] **P4.14 — Real-account fixtures and live-check (K4): RevenueCat, App Store Connect, Google Play.** Re-record these fixtures with `mia dev record`, run `mia dev live-check` per connector, fix differences. Credentials from M04: `~/.config/routines/mia-connector-health.env` (outside the repo; files under `~/.config/mia/credentials/`).
-- [ ] **P4.15 — Account spikes: SP-06 (ASC), SP-16 (product page experiments).** Run against the M04 ASC key; each result → ADR or connector doc.
+- [ ] ⛓P4.19 **P4.14 — Real-account fixtures and live-check (K4): RevenueCat, App Store Connect, Google Play.** Re-record these fixtures with `mia dev record`, run `mia dev live-check` per connector, fix differences. Credentials from M04: `~/.config/routines/mia-connector-health.env` (outside the repo; files under `~/.config/mia/credentials/`).
+- [ ] ⛓P4.19 **P4.15 — Account spikes: SP-06 (ASC), SP-16 (product page experiments).** Run against the M04 ASC key; each result → ADR or connector doc.
 - [x] ⛓P4.13 **P4.16 — `sync_status` clears a stream's `last_error` and failed count once it recovers (J-09).** `sync_status` (`backend/mia/mcp/reader.py:947`) sets `last_error` on every failed job and never clears it on a later `done` job, and `failed` counts every failed job ever recorded; after an expired credential is renewed and the stream pulls again, `streams[].last_error` still shows `stopped: AuthError ...` and `mia_overview` still reports `failed_jobs > 0`, while the warning list says the stream is fine. Report only the current failure state (clear `last_error` and leave the stream out of the failed count once a later job is `done`, or label them as historical); extend `scn_expired_credential_recovery` to check both after renewal. Kritik yol. Kaynak: P4 faz review.
 
 - [ ] ⏸M22 **P4.17 — Real-account fixtures and live-check (K4): Google Ads, Meta Ads, Apple Ads.** Same as P4.14 for the ad networks once their credentials arrive (M22).
 - [ ] ⏸M22 **P4.18 — Account spikes: SP-02 (Meta), SP-09 (Google Ads), SP-10 (Apple Ads).** Split from P4.15; each result → ADR or connector doc.
+- [ ] **P4.19 — Read-only guard for owner accounts in `mia dev live-check` and `mia dev record`.** Both commands send every request through a transport that passes GET/HEAD and an explicit per-connector allowlist of read-only POSTs (token exchange, GA4 `runReport`, BigQuery read sessions and query jobs, Apple Ads report queries, Superwall SQL query, …) and refuses any other method or path before it leaves the process; a stream that needs a write (App Store Connect Analytics Reports request creation, Google Play `edits` for releases) is reported as skipped with the reason instead of being called. Tests: under live-check and record, the ASC analytics and Play releases paths send no POST/DELETE to their fakes, and an allowlisted read POST still passes. After it is merged, re-enable the `#PENDING-P4.19` ASC and Play lines in `~/.config/routines/mia-connector-health.env` (owner routine, outside the repo).
 ### Kabul kriterleri
 - Every wave-1 connector passes `connector:contract` and `scn_connect_source_fixture`.
 - `scn_expired_credential_recovery` passes.
@@ -122,6 +125,8 @@ infra/scripts/gate verify:smoke
 - **Bağımlılık:** P4
 - **Amaç:** GA4 standard mode, the BigQuery bridge, AdMob and AppLovin MAX, plus the capability matrix.
 
+The P4 owner-account rule applies: real accounts are read-only, and live calls go through the P4.19 guard.
+
 ### Tasks
 - [x] **P5.01 — C-06 GA4 reports.** Data API runReport with the five default report definitions, quota tracking via `returnPropertyQuota`, thresholding/sampling/other flags per row (V-05), cohorts → `core.ga4_report_rows`. Kritik yol.
 - [x] ⛓P5.01 **P5.02 — source_query_ga4.** MCP tool for runReport and runFunnelReport (v1alpha) with a token budget, saved definitions and optional schedule; GA4 quota protection test.
@@ -133,7 +138,7 @@ infra/scripts/gate verify:smoke
 - [x] **P5.08 — BigQuery bridge connection test tries the configured extract fallback.** `test_connection` (`backend/mia/connectors/bigquery_bridge/connector.py:737`) calls `read_session` unconditionally and reports `PermissionMissing` when Storage Read answers 403, although a connection with a valid extract bucket and extract permissions pulls through the fallback (`read_day` returned four rows on the fake API with the same credential); when an extract bucket is configured, test the fallback and pass with a warning; regression test. Source: P5 phase review (late review, P5-RX-5).
 
 - [ ] ⏸M22 **P5.09 — Account spikes: SP-05 (BigQuery cost), SP-12 (deep-mode storage and query), SP-13 (AdMob).** Split from P5.07: no pilot app has a Firebase → BigQuery export and the AdMob API is not enabled yet (M22); results → ADR or docs; SP-12 fixes the deep-mode p95 target.
-- [ ] **P5.10 — Real-account fixtures and live-check (K4): GA4 and AppLovin MAX.** Re-record the GA4 and MAX fixtures with `mia dev record` and run `mia dev live-check` with the M04 credentials (PX v4 property, MAX report key); fix differences.
+- [ ] ⛓P4.19 **P5.10 — Real-account fixtures and live-check (K4): GA4 and AppLovin MAX.** Re-record the GA4 and MAX fixtures with `mia dev record` and run `mia dev live-check` with the M04 credentials (PX v4 property, MAX report key); fix differences.
 ### Kabul kriterleri
 - Contract and golden tests pass for every wave-2 connector.
 - GA4 quota protection test and MAX missed-day recovery test pass.
