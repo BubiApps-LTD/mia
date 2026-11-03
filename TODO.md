@@ -20,7 +20,7 @@ NOT_STARTED · IN_PROGRESS (at least one task done) · BLOCKED (only manual task
 | P6 | BLOCKED | Connector wave 3 | P6.09 (⏸M05; P6.10 ⏸M17; P6.01–P6.08, P6.11, P6.12 done, phase recorded) |
 | P7 | DONE | Link layer and automatic assignment | — (P7.01–P7.17 done, phase recorded) |
 | P8 | IN_PROGRESS | GitHub integration | P8.11 (review follow-up; P8.01–P8.10 done, phase recorded) |
-| P9 | IN_PROGRESS | Approved write engine | — (P9.01–P9.11, P9.13–P9.17 done, phase recorded; P9.12 ⏸M04) |
+| P9 | BLOCKED | Approved write engine | P9.12 (⏸M04; P9.01–P9.11, P9.13–P9.17 done, phase recorded) |
 | P10 | BLOCKED | Remote access, OAuth, backup | P10.07 (⏸M10; P10.01–P10.06, P10.08 done, phase recorded) |
 | P11 | BLOCKED | Pilot | P11.03 (⏸M04,M06,M10; P11.04–P11.09 wait on P11.03; P11.01, P11.02, P11.10, P11.11, P11.12 done, phase recorded) |
 | P12 | BLOCKED | Open source launch preparation | P12.12 (⏸M21 waits on the first scheduled routine run; P12.09 ⏸M20 needs a person; P12.07 ⏸M12, P12.08 ⏸M02,M08, P12.10 ⏸M07,M13,M14; P12.01–P12.06, P12.11, P12.13, P12.14 done, phase recorded) |
