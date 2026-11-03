@@ -23,7 +23,7 @@ NOT_STARTED · IN_PROGRESS (at least one task done) · BLOCKED (only manual task
 | P9 | IN_PROGRESS | Approved write engine | P9.17 (review follow-up; P9.01–P9.11, P9.13–P9.16 done, phase recorded; P9.12 ⏸M04) |
 | P10 | BLOCKED | Remote access, OAuth, backup | P10.07 (⏸M10; P10.01–P10.06, P10.08 done, phase recorded) |
 | P11 | BLOCKED | Pilot | P11.03 (⏸M04,M06,M10; P11.04–P11.09 wait on P11.03; P11.12 review follow-up open; P11.01, P11.02, P11.10, P11.11 done, phase recorded) |
-| P12 | IN_PROGRESS | Open source launch preparation | P12.12 (⏸M21 waits on the first scheduled routine run; P12.14, P12.13 done; P12.09 ⏸M20 needs a person; P12.07 ⏸M12, P12.08 ⏸M02,M08, P12.10 ⏸M07,M13,M14) |
+| P12 | BLOCKED | Open source launch preparation | P12.12 (⏸M21 waits on the first scheduled routine run; P12.09 ⏸M20 needs a person; P12.07 ⏸M12, P12.08 ⏸M02,M08, P12.10 ⏸M07,M13,M14; P12.01–P12.06, P12.11, P12.13, P12.14 done, phase recorded) |
 
 ## Next task
 `infra/scripts/gate next` (one task) · `gate next --list` (everything an agent can do) · `gate next --summary` · workflow: `/isler` (chain plan), `/faz zincir`
