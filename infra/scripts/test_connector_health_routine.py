@@ -221,12 +221,29 @@ def test_routine_install_is_done_or_tracked():
     assert '/home/mahir/routines` running' not in done, 'P12.02 still claims the routine runs in /home/mahir/routines'
 
 
-def runlog_rows():
+def runlog_rows(repo=REPO):
+    # Rotation (doc_budget.py --rotate-runlog) moves older rows to docs/run-log/<month>.md, so read the
+    # archives first (oldest month first) and then RUNLOG.md.
+    archive = os.path.join(repo, 'docs', 'run-log')
+    paths = [os.path.join(archive, f) for f in sorted(os.listdir(archive)) if f.endswith('.md')] \
+        if os.path.isdir(archive) else []
     rows = []
-    for line in open(os.path.join(REPO, 'RUNLOG.md'), encoding='utf-8').read().splitlines():
-        if line.startswith('| 20'):
-            rows.append([cell.strip() for cell in line.strip('|').split('|')])
+    for path in paths + [os.path.join(repo, 'RUNLOG.md')]:
+        for line in open(path, encoding='utf-8').read().splitlines():
+            if line.startswith('| 20'):
+                rows.append([cell.strip() for cell in line.strip('|').split('|')])
     return rows
+
+
+def test_runlog_rows_include_rotated_archives():
+    with tempfile.TemporaryDirectory() as tmp:
+        os.makedirs(os.path.join(tmp, 'docs', 'run-log'))
+        head = '| UTC | a | Task | b |\n|---|---|---|---|\n'
+        with open(os.path.join(tmp, 'docs', 'run-log', '2026-11.md'), 'w', encoding='utf-8') as f:
+            f.write('# archive\n\n' + head + '| 2026-11-01T10:00Z | s | P12.01 | DONE |\n')
+        with open(os.path.join(tmp, 'RUNLOG.md'), 'w', encoding='utf-8') as f:
+            f.write('# RUNLOG\n\n' + head + '| 2026-11-03T10:00Z | s | P9.16 | DONE |\n')
+        assert [r[2] for r in runlog_rows(tmp)] == ['P12.01', 'P9.16']
 
 
 def test_runlog_row_carries_the_commit_time_and_stays_in_order():
