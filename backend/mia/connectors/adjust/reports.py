@@ -18,6 +18,12 @@ Every request names its parameters explicitly instead of relying on Adjust's def
   are not cohort metrics, the parameter is set so the answer never depends on an account default). Each row
   keeps the values it was asked with.
 
+SKAN (P6.11, ``skad_daily``): the Report Service's ``skad_*`` metrics are not pinned (Adjust renames them,
+ADR-0030): ``filters_url`` asks the Filters Data endpoint (``/reports-service/filters_data``) for the
+metrics whose id contains ``skad_``, and ``skad_measures`` keeps the postback counts among them (no money,
+percentage, rate or average). ``skad_url`` asks them per app by ``day,app_token,network,campaign`` with the
+same explicit parameters; ``skad_rows`` stores one raw row per reported metric (``measure``, ``value``).
+
 Metric values are kept as Adjust reports them; nothing is computed (U-01). A column MIA did not ask for is
 kept in ``extra_columns``; an answer without ``day`` or ``app_token`` is schema drift.
 """
@@ -42,6 +48,7 @@ API_VERSION: Final = "reports-service"
 """The Report Service path family (``/reports-service/...``; Adjust versions it by path, T-08)."""
 PARQUET_PATH: Final = f"/{API_VERSION}/parquet_report"
 JSON_PATH: Final = f"/{API_VERSION}/report"
+FILTERS_PATH: Final = f"/{API_VERSION}/filters_data"
 SOURCE_TZ: Final = "UTC"
 UTC_OFFSET: Final = "+00:00"
 CURRENCY: Final = "USD"
@@ -56,6 +63,11 @@ HISTORY_FROM: Final = date(2012, 1, 1)
 """The first day the history measurement asks (Adjust began in 2012)."""
 
 REPORT_DAILY: Final = "report_daily"
+SKAD_DAILY: Final = "skad_daily"
+SKAD_PREFIX: Final = "skad_"
+SKAD_DIMENSIONS: Final = ("day", "app_token", "network", "campaign")
+SKAD_REPORT: Final = "skad"
+"""The ``report`` label of the Report Service SKAN rows (``core.ad_apple_attribution_daily``)."""
 RAW_ACTIVITIES: Final = "raw_activities"
 PLAN_ACCESS: Final = "plan_access"
 HISTORY_START: Final = "history_start"
@@ -95,6 +107,55 @@ def report_url(app_token: str, first: date, last: date, *, parquet: bool = True,
     """One Report Service request: the Parquet endpoint, or its JSON variant (``parquet=False``)."""
     path = PARQUET_PATH if parquet else JSON_PATH
     return f"https://{HOST}{path}?{urlencode(report_params(app_token, first, last, **kw))}"
+
+
+def filters_url() -> str:
+    """The Filters Data request for the metrics whose id or name contains ``skad_`` (ADR-0030)."""
+    params = {"required_filters": "metrics", "metrics__contains": SKAD_PREFIX}
+    return f"https://{HOST}{FILTERS_PATH}?{urlencode(params)}"
+
+
+def skad_url(app_token: str, first: date, last: date, metrics: Sequence[str], *, parquet: bool = True) -> str:
+    """One Report Service request of ``metrics`` (``skad_*``) for one app and the UTC days
+    ``[first, last]``."""
+    return report_url(app_token, first, last, parquet=parquet, dimensions=SKAD_DIMENSIONS, metrics=metrics)
+
+
+_NOT_COUNT_WORDS: Final = frozenset(
+    {"revenue", "cost", "spend", "roas", "roi", "rate", "ratio", "avg", "average", "ecpi", "ecpm", "cpi",
+     "arpu", "arpdau", "per", "sum"}
+)  # fmt: skip
+"""Words that make a ``skad_*`` metric money, a ratio or a sum, never a count."""
+_NOT_COUNT_FORMATS: Final = frozenset({"money", "percent", "percentage", "currency", "decimal", "ratio"})
+
+
+def skad_measures(body: object, where: str) -> tuple[str, ...]:
+    """The postback count metrics among the Filters Data answer's ``skad_*`` metrics, in id order."""
+    if body is None or body == b"" or body == "":
+        return ()
+    if not isinstance(body, Mapping):
+        try:
+            body = json.loads(
+                bytes(body).decode("utf-8") if isinstance(body, bytes | bytearray) else str(body)
+            )
+        except (UnicodeDecodeError, ValueError) as exc:
+            raise BadResponse(f"{where}: the answer is not JSON") from exc
+    if not isinstance(body, Mapping):
+        raise BadResponse(f"{where}: the answer is not a JSON object")
+    items = body.get("metrics", [])
+    if not isinstance(items, list) or not all(isinstance(i, Mapping) for i in items):
+        raise BadResponse(f"{where}: metrics is not a list of objects")
+    found: set[str] = set()
+    for item in items:
+        metric = _text(item.get("id"))
+        if metric is None or not metric.startswith(SKAD_PREFIX) or not re.fullmatch(r"[a-z0-9_]+", metric):
+            continue
+        words = set(metric.split("_"))
+        formatting = (_text(item.get("formatting")) or "").lower()
+        if words & _NOT_COUNT_WORDS or formatting in _NOT_COUNT_FORMATS:
+            continue
+        found.add(metric)
+    return tuple(sorted(found))
 
 
 # --- values ------------------------------------------------------------------------------------------------
@@ -251,6 +312,65 @@ def report_key(row: Row) -> tuple[Any, ...]:
     )
 
 
+_SKAD_FIELDS: "Final[list[pa.Field[Any]]]" = [
+    pa.field("source_date", pa.date32(), nullable=False),
+    pa.field("source_tz", pa.string(), nullable=False),
+    pa.field("app_token", pa.string(), nullable=False),
+    pa.field("network", pa.string()),
+    pa.field("campaign", pa.string()),
+    pa.field("measure", pa.string(), nullable=False),
+    pa.field("value", _DECIMAL, nullable=False),
+    pa.field("attribution_source", pa.string(), nullable=False),
+    pa.field("attribution_types", pa.string(), nullable=False),
+    pa.field("cohort_maturity", pa.string(), nullable=False),
+    pa.field("extra_columns", pa.string()),
+]
+SKAD_SCHEMA: Final[pa.Schema] = pa.schema(_SKAD_FIELDS)
+"""The raw row of ``skad_daily``: one ``skad_*`` metric of one Report Service row (app, UTC day, network,
+campaign)."""
+
+
+def skad_rows(
+    records: Sequence[Mapping[str, object]], app_token: str, metrics: Sequence[str], where: str
+) -> list[Row]:
+    """The raw ``skad_daily`` rows of one answer: one row per asked metric the row reports (an empty value is
+    no row); only rows of ``app_token`` are kept."""
+    pinned = frozenset({*SKAD_DIMENSIONS, *metrics})
+    rows: list[Row] = []
+    for record in records:
+        for required in ("day", "app_token"):
+            if required not in record:
+                raise BadResponse(f"{where}: no {required} column (schema drift)")
+        if _text(record.get("app_token")) != app_token:
+            continue  # the request filters one app (U-09)
+        extra = {
+            str(k): (v.isoformat() if isinstance(v, date) else v if isinstance(v, int | str) else str(v))
+            for k, v in record.items()
+            if str(k) not in pinned and v is not None and str(v).strip() != ""
+        }
+        base = {
+            "source_date": _day(record.get("day"), where),
+            "source_tz": SOURCE_TZ,
+            "app_token": app_token,
+            "network": _text(record.get("network")),
+            "campaign": _text(record.get("campaign")),
+            "attribution_source": ATTRIBUTION_SOURCE,
+            "attribution_types": ATTRIBUTION_TYPES,
+            "cohort_maturity": COHORT_MATURITY,
+            "extra_columns": json.dumps(extra, sort_keys=True) if extra else None,
+        }
+        for metric in metrics:
+            value = _amount(record.get(metric), where, metric)
+            if value is not None:
+                rows.append({**base, "measure": metric, "value": value})
+    return sorted(
+        rows,
+        key=lambda r: tuple(
+            "" if r[k] is None else str(r[k]) for k in ("source_date", "network", "campaign", "measure")
+        ),
+    )
+
+
 def earliest_day(records: Sequence[Mapping[str, object]], where: str) -> date | None:
     """The earliest ``day`` of a history answer (``dimensions=day``), None for an empty answer."""
     days = [_day(r.get("day"), where) for r in records if r.get("day") is not None]
@@ -271,11 +391,20 @@ ACCESS_SCHEMA: Final[pa.Schema] = pa.schema(_ACCESS_FIELDS)
 """The raw row of ``plan_access``: the answer of one stream's test call for one app."""
 
 
-def access_row(app_token: str, stream: str, status: int, checked_at: datetime, detail: str | None) -> Row:
+def access_row(
+    app_token: str,
+    stream: str,
+    status: int,
+    checked_at: datetime,
+    detail: str | None,
+    *,
+    offered: bool = True,
+) -> Row:
+    """``offered`` False: the call answered but offers nothing to read (no ``skad_*`` metric), so refused."""
     return {
         "app_token": app_token,
         "checked_stream": stream,
-        "access": ACCESS_AVAILABLE if 200 <= status < 300 else ACCESS_DENIED,
+        "access": ACCESS_AVAILABLE if 200 <= status < 300 and offered else ACCESS_DENIED,
         "http_status": status,
         "detail": detail,
         "checked_at": checked_at.astimezone(UTC),

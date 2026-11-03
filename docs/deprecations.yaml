@@ -13,10 +13,10 @@
 #
 apis:
   - connector: ecb_fx
-    api: ECB Data Portal SDMX 2.1 REST data API (SDMX-CSV)
-    version: 1.0.0
+    api: ECB Data Portal SDMX 2.1 REST data API, EXR dataflow (text/csv)
+    version: "1.0"
     owner: maintainer
-    checked: 2026-10-31
+    checked: 2026-11-03
     shutdown: null
     source: https://data.ecb.europa.eu/help/api/overview
   - connector: revenuecat
@@ -54,6 +54,13 @@ apis:
     checked: 2026-10-31
     shutdown: null
     source: https://adapty.io/docs/api-export-analytics/operations/retrieveAnalyticsData
+  - connector: adapty
+    api: Adapty server-side API (paywalls)
+    version: v2
+    owner: maintainer
+    checked: 2026-11-02
+    shutdown: null
+    source: https://adapty.io/docs/api-adapty
   - connector: superwall
     api: Superwall Query API (ClickHouse SQL)
     version: v2
@@ -61,6 +68,13 @@ apis:
     checked: 2026-10-31
     shutdown: null
     source: https://superwall.com/docs/dashboard/guides/query-clickhouse
+  - connector: superwall
+    api: Superwall REST API V2 (campaigns, paywalls)
+    version: v2
+    owner: maintainer
+    checked: 2026-11-02
+    shutdown: null
+    source: https://api.superwall.com/openapi.json
   - connector: app_store_connect
     api: App Store Connect API (Sales and Trends, Finance, customer reviews, apps)
     version: v1
@@ -117,6 +131,13 @@ apis:
     checked: 2026-10-31
     shutdown: null
     source: https://dev.appsflyer.com/hc/reference/skan-agg-performance-report-api-get
+  - connector: appsflyer
+    api: AppsFlyer SKAN CV schema API for advertisers (skan-pull-cs-api; P6.11)
+    version: v1
+    owner: maintainer
+    checked: 2026-11-02
+    shutdown: null
+    source: https://dev.appsflyer.com/hc/reference/skan-pull-cs-api-get
   - connector: adjust
     api: Adjust Report Service API (parquet_report, report)
     version: reports-service

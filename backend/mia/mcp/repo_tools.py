@@ -35,6 +35,7 @@ from mia.mcp.read_tools import READ_ONLY, Budget, Project, UntrustedFields
 from mia.mcp.reader import PORTFOLIO, Caller, ReadError
 from mia.mcp.untrusted import escape, field_mark
 from mia.repos.read import (
+    LINE_CHARS,
     MAX_COMMITS,
     MAX_CONTEXT,
     MAX_READ_LINES,
@@ -84,7 +85,11 @@ class RepoInfo(BaseModel):
     project_id: str
     repo: str
     role: str
-    paths: list[str] = Field(description="Monorepo paths of the project; empty = the whole repository.")
+    paths: list[str] = Field(
+        description="Monorepo paths of the project from paths_skip on (the first row) as far as the budget "
+        "allows; empty with paths_total 0 = the whole repository."
+    )
+    paths_total: int = Field(description="How many monorepo paths the binding has.")
     default_branch: str
     sync_status: str = Field(description="ok, failed or never.")
     synced_at: str | None
@@ -96,6 +101,13 @@ class RepoInfo(BaseModel):
 
 class RepoList(_Out):
     scope: str
+    skip: int = Field(description="Rows skipped before the first returned one.")
+    paths_skip: int = Field(description="Paths of the first returned row skipped.")
+    total: int = Field(description="Repository bindings in the scope.")
+    truncated: bool = Field(description="True when the token budget cut the answer.")
+    notes: list[str] = Field(description="What was cut and how to get the rest.")
+    next_skip: int | None = Field(description="Pass as skip for the rest; null at the end.")
+    next_paths_skip: int | None = Field(description="Pass as paths_skip with next_skip; null at the end.")
     repos: list[RepoInfo]
 
 
@@ -126,14 +138,30 @@ class RepoSearch(_Cut):
     lines: list[SearchLine]
 
 
+class ClippedLine(BaseModel):
+    line: int = Field(
+        description="Line number of a line longer than 2,000 characters from where it was read."
+    )
+    chars: int = Field(description="The line's full length in characters.")
+    next_start_column: int = Field(
+        description="Pass with start_line and end_line set to this line to read the next part of it."
+    )
+
+
 class RepoRead(_Cut):
     path: str
     size: int
     total_lines: int
     start_line: int
+    start_column: int = Field(description="The character column of start_line the read began at.")
     end_line: int = Field(description="The last line returned (start_line - 1 when none).")
     next_start_line: int | None = Field(description="Pass as start_line for the rest; null at the end.")
-    lines: list[str] = Field(description="The file's lines from start_line on, without line breaks.")
+    lines: list[str] = Field(
+        description="The file's lines from start_line on, without line breaks, at most 2,000 characters each."
+    )
+    clipped_lines: list[ClippedLine] = Field(
+        description="Returned lines cut at 2,000 characters; empty when every line is whole."
+    )
 
 
 class Commit(BaseModel):
@@ -196,6 +224,59 @@ def _fit(items: list[Any], room: int) -> int:
     return len(items)
 
 
+def _whole(value: int | None, low: int, high: int, name: str) -> int:
+    if value is None:
+        return low
+    if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
+        raise ReadError(f"{name} must be a whole number from {low} to {high}")
+    return value
+
+
+def _page_repos(
+    repos: list[dict[str, Any]], first: int, offset: int, room: int, cut: Cut
+) -> tuple[list[dict[str, Any]], tuple[int, int] | None]:
+    """The rows from ``repos[first]`` (its paths from ``offset``) that fit ``room`` bytes, and the cursor.
+
+    Whole rows are kept while they fit. A first row that does not fit on its own keeps as many paths as fit
+    (its ``error`` text, then its ``default_branch``, is cut when not even one path does), so every call
+    makes progress unless one path alone is larger than the budget. The cursor is ``(skip, paths_skip)`` of
+    the rest, ``None`` when all was returned.
+    """
+    rows: list[dict[str, Any]] = []
+    used = 0
+    for i in range(first, len(repos)):
+        start = offset if i == first else 0
+        row = {**repos[i], "paths": repos[i]["paths"][start:]}
+        size = _size(row)
+        if used + size <= room:
+            rows.append(row)
+            used += size
+            continue
+        if rows:
+            return rows, (i, 0)
+        paths: list[str] = row["paths"]
+        row["paths"] = []
+        target = room - (_size(paths[0]) if paths else 0)  # leave room for one path, so the cursor moves
+        # the sync error first, then the default branch (255 astral characters are ~3 KB of escaped JSON)
+        for key, what in (("error", "sync error text"), ("default_branch", "default branch name")):
+            text = row.get(key)
+            if not text or _size(row) <= target:
+                continue
+            while text and _size({**row, key: text + "..."}) > target:
+                text = text[: len(text) * 3 // 4]
+            row[key] = text + "..."
+            cut.note(f"the {what} was cut by the token budget: call with a larger budget for all of it")
+        keep = _fit(paths, room - _size(row))
+        row["paths"] = paths[:keep]
+        rows.append(row)
+        if keep < len(paths):
+            if keep == 0:
+                cut.note("the next path is longer than this token budget allows: call with a larger budget")
+            return rows, (i, start + keep)
+        return rows, (i + 1, 0) if i + 1 < len(repos) else None
+    return rows, None
+
+
 class RepoToolService:
     """Scope checks around ``mia.repos.read.RepoReader``."""
 
@@ -232,12 +313,30 @@ class RepoToolService:
         except OSError as exc:
             raise ReadError("the local clone could not be read; it may be syncing, try again") from exc
 
-    def repo_list(self, caller: Caller, project: str) -> dict[str, Any]:
+    def repo_list(
+        self,
+        caller: Caller,
+        project: str,
+        skip: int | None = None,
+        paths_skip: int | None = None,
+        budget: int | None = None,
+    ) -> dict[str, Any]:
         projects = self._project(caller, project, portfolio=True)
+        room = self._room(budget) - _size(project)
         repos = self._call(self._reader.list, projects)
         for r in repos:
             r["error"] = None if r["error"] is None else escape(r["error"])
+            r["paths_total"] = len(r["paths"])
+        first = _whole(skip, 0, len(repos), "skip")
+        offset = _whole(paths_skip, 0, len(repos[first]["paths"]) if first < len(repos) else 0, "paths_skip")
         synced = [r["synced_at"] for r in repos if r["synced_at"]]
+        cut = Cut()
+        rows, cursor = _page_repos(repos, first, offset, room, cut)
+        if cursor is not None:
+            cut.note(
+                f"cut by the token budget: call again with skip={cursor[0]}, paths_skip={cursor[1]} "
+                "(or a larger budget)"
+            )
         return {
             "provenance": (
                 f"provenance: MIA's project repo bindings and local clone records, last sync "
@@ -245,7 +344,14 @@ class RepoToolService:
             ),
             "untrusted": field_mark(["repos[].error"]),
             "scope": project,
-            "repos": repos,
+            "skip": first,
+            "paths_skip": offset,
+            "total": len(repos),
+            "truncated": cut.truncated,
+            "notes": cut.notes,
+            "next_skip": None if cursor is None else cursor[0],
+            "next_paths_skip": None if cursor is None else cursor[1],
+            "repos": rows,
         }
 
     def repo_tree(
@@ -311,17 +417,35 @@ class RepoToolService:
         start_line: int | None,
         end_line: int | None,
         budget: int | None,
+        start_column: int | None = None,
     ) -> dict[str, Any]:
         (project_id,) = self._project(caller, project)
         room = self._room(budget)
-        found = self._call(self._reader.read, project_id, repo, path, start_line, end_line)
+        found = self._call(
+            self._reader.read, project_id, repo, path, start_line, end_line, start_column=start_column
+        )
         lines, start, total = found["lines"], found["start_line"], found["total_lines"]
+        column = found["start_column"]
         cut = Cut()
         keep = _fit(lines, room)
         if keep < len(lines):
             cut.note(f"cut by the token budget after {keep} lines: continue with start_line={start + keep}")
         kept = lines[:keep]
         end = start + len(kept) - 1
+        clipped = []
+        for number, chars in found["clipped"]:
+            if number > end:
+                continue
+            shown = (column - 1 if number == start else 0) + LINE_CHARS
+            clipped.append({"line": number, "chars": chars, "next_start_column": shown + 1})
+        for item in clipped[:3]:
+            cut.note(
+                f"line {item['line']} has {item['chars']} characters and was cut at {LINE_CHARS}: read the "
+                f"rest with start_line={item['line']}, end_line={item['line']}, "
+                f"start_column={item['next_start_column']}"
+            )
+        if len(clipped) > 3:
+            cut.note(f"{len(clipped) - 3} more lines were cut at {LINE_CHARS} characters: see clipped_lines")
         asked_end = end_line if end_line is not None else None
         more = end < total and (asked_end is None or end < asked_end)
         if more and not cut.truncated and asked_end is None:
@@ -335,9 +459,11 @@ class RepoToolService:
             "size": found["size"],
             "total_lines": total,
             "start_line": start,
+            "start_column": column,
             "end_line": end,
             "next_start_line": end + 1 if more else None,
             "lines": kept,
+            "clipped_lines": clipped,
         }
 
     def repo_log(
@@ -404,8 +530,18 @@ def register_repo_tools(server: MCPServer, service: RepoToolService) -> None:
         "default "
         "branch, last sync, commit and history depth.",
     )
-    async def repo_list(project: Project) -> Annotated[CallToolResult, RepoList]:
-        return await call(service.repo_list, project)
+    async def repo_list(
+        project: Project,
+        skip: Annotated[
+            int | None, Field(default=None, ge=0, description="Rows to skip (next_skip of a cut answer).")
+        ] = None,
+        paths_skip: Annotated[
+            int | None,
+            Field(default=None, ge=0, description="Paths of the first row to skip (next_paths_skip)."),
+        ] = None,
+        budget: Budget = None,
+    ) -> Annotated[CallToolResult, RepoList]:
+        return await call(service.repo_list, project, skip, paths_skip, budget)
 
     @tool(
         "repo_tree",
@@ -475,9 +611,18 @@ def register_repo_tools(server: MCPServer, service: RepoToolService) -> None:
         end_line: Annotated[
             int | None, Field(default=None, ge=1, description="Last line (inclusive).")
         ] = None,
+        start_column: Annotated[
+            int | None,
+            Field(
+                default=None,
+                ge=1,
+                description="Character column of start_line to begin at (default 1), for the rest of a "
+                "line longer than 2,000 characters (see clipped_lines).",
+            ),
+        ] = None,
         budget: Budget = None,
     ) -> Annotated[CallToolResult, RepoRead]:
-        return await call(service.repo_read, project, repo, path, start_line, end_line, budget)
+        return await call(service.repo_read, project, repo, path, start_line, end_line, budget, start_column)
 
     @tool(
         "repo_log",

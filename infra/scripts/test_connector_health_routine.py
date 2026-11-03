@@ -142,6 +142,34 @@ def test_run_sh_reads_the_credential_file_as_data():
             assert not os.path.exists(os.path.join(REPO, name)) and not os.path.exists(os.path.join(tmp, name))
 
 
+def test_run_sh_closes_a_quote_before_trailing_space_or_comment():
+    # P12.14: whitespace or a ` # note` after the closing quote ended the value there; before, the quote
+    # read as open and swallowed the next lines, so later connectors were never exported.
+    envtext = (
+        'MIA_A_ID="abc" \n'
+        'MIA_B_ID="def"   # the B app\n'
+        "MIA_C_ID='ghi'\t# note with \"quotes\"\n"
+        'MIA_D_ID="a # b"\n'
+        'MIA_E_TOKEN="line1\n'
+        'line2" # multi-line, then a comment\n'
+        'MIA_F_ID="x"#y\n'
+        'MIA_G_ID="say "hi""\n'
+        'MIA_FAKE_TOKEN=canary-value\n'
+    )
+    with tempfile.TemporaryDirectory() as tmp:
+        r = run_sh(tmp, envtext)
+        assert r.returncode == 0, r.stderr
+        got = json.load(open(os.path.join(tmp, 'out', 'latest.json'), encoding='utf-8'))['env']
+        assert got['MIA_A_ID'] == 'abc'
+        assert got['MIA_B_ID'] == 'def'
+        assert got['MIA_C_ID'] == 'ghi'
+        assert got['MIA_D_ID'] == 'a # b'
+        assert got['MIA_E_TOKEN'] == 'line1\nline2'
+        assert got['MIA_F_ID'] == 'x'
+        assert got['MIA_G_ID'] == 'say "hi"'
+        assert got['MIA_FAKE_TOKEN'] == 'canary-value', 'the lines after a closed quote must still load'
+
+
 GH = '''#!/usr/bin/env python3
 import json, os, sys
 log = os.environ['GH_LOG']
@@ -221,12 +249,43 @@ def test_routine_install_is_done_or_tracked():
     assert '/home/mahir/routines` running' not in done, 'P12.02 still claims the routine runs in /home/mahir/routines'
 
 
-def runlog_rows():
+def test_install_task_closes_only_after_a_scheduled_run():
+    # P12.12 accepts "one scheduled run writes latest.md"; a manual run.sh run does not count. The box may
+    # be [x] only after the manual row that confirms the first scheduled run (M21) is DONE.
+    todo = open(os.path.join(REPO, 'TODO.md'), encoding='utf-8').read().splitlines()
+    task = next(line for line in todo if '**P12.12' in line)
+    m21 = next(line for line in todo if line.startswith('| M21 |'))
+    assert 'scheduled' in m21 and 'latest.md' in m21, m21
+    if task.startswith('- [x]'):
+        assert m21.rstrip().rstrip('|').strip().split('|')[-1].strip().startswith('DONE'), \
+            'P12.12 is [x] but M21 (first scheduled run confirmed) is not DONE'
+    else:
+        assert '⏸M21' in task, 'open P12.12 must wait on M21'
+
+
+def runlog_rows(repo=REPO):
+    # Rotation (doc_budget.py --rotate-runlog) moves older rows to docs/run-log/<month>.md, so read the
+    # archives first (oldest month first) and then RUNLOG.md.
+    archive = os.path.join(repo, 'docs', 'run-log')
+    paths = [os.path.join(archive, f) for f in sorted(os.listdir(archive)) if f.endswith('.md')] \
+        if os.path.isdir(archive) else []
     rows = []
-    for line in open(os.path.join(REPO, 'RUNLOG.md'), encoding='utf-8').read().splitlines():
-        if line.startswith('| 20'):
-            rows.append([cell.strip() for cell in line.strip('|').split('|')])
+    for path in paths + [os.path.join(repo, 'RUNLOG.md')]:
+        for line in open(path, encoding='utf-8').read().splitlines():
+            if line.startswith('| 20'):
+                rows.append([cell.strip() for cell in line.strip('|').split('|')])
     return rows
+
+
+def test_runlog_rows_include_rotated_archives():
+    with tempfile.TemporaryDirectory() as tmp:
+        os.makedirs(os.path.join(tmp, 'docs', 'run-log'))
+        head = '| UTC | a | Task | b |\n|---|---|---|---|\n'
+        with open(os.path.join(tmp, 'docs', 'run-log', '2026-11.md'), 'w', encoding='utf-8') as f:
+            f.write('# archive\n\n' + head + '| 2026-11-01T10:00Z | s | P12.01 | DONE |\n')
+        with open(os.path.join(tmp, 'RUNLOG.md'), 'w', encoding='utf-8') as f:
+            f.write('# RUNLOG\n\n' + head + '| 2026-11-03T10:00Z | s | P9.16 | DONE |\n')
+        assert [r[2] for r in runlog_rows(tmp)] == ['P12.01', 'P9.16']
 
 
 def test_runlog_row_carries_the_commit_time_and_stays_in_order():

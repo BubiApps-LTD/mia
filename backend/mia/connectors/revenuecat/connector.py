@@ -30,6 +30,10 @@ product catalog and the apps it belongs to. One scan becomes five full-snapshot 
   needs; ``test_connection`` makes one small call per permission.
 - **Money:** RevenueCat's own USD figures (``revenue_in_usd``, ``total_revenue_in_usd``) are kept exact as
   ``DECIMAL(38,9)`` and documented ``vendor_computed``; MIA adds nothing up (U-01, V-04).
+- **Offerings** (``offerings.py``, P7.13, owner decision KR4): ``pull_offerings_to_lake`` writes every
+  offering of a project with its packages and their products as one daily full-snapshot ``offerings`` pull
+  (``append``) → ``hist.offerings``; it needs the offerings and packages read permissions of project
+  configuration, and a 403 there stops only that stream (``optional``).
 - **Fake API** (``fake.py``): the contract suite and the fixture scenario drive the connector through it.
 """
 
@@ -72,6 +76,16 @@ from mia.connectors.revenuecat.export import (
     ExportBucket,
     read_export_file,
 )
+from mia.connectors.revenuecat.offerings import (
+    OFFERINGS_SCHEMA,
+    PERMISSION_OFFERINGS,
+    PERMISSION_PACKAGES,
+    attached_product_id,
+    offering_key,
+    parse_offering,
+    parse_package,
+)
+from mia.connectors.revenuecat.offerings import STREAM as OFFERINGS_STREAM
 from mia.connectors.revenuecat.webhook import STREAM as WEBHOOK_STREAM
 from mia.connectors.revenuecat.webhook import WEBHOOK_SCHEMA, WebhookInbox
 from mia.lake.manifest import PullRecord
@@ -199,6 +213,7 @@ RAW_SCHEMAS: Final[Mapping[str, pa.Schema]] = {
     EXPORT_STREAM: TRANSACTIONS_SCHEMA,
     WEBHOOK_STREAM: WEBHOOK_SCHEMA,
     CHARTS_STREAM: CHARTS_SCHEMA,
+    OFFERINGS_STREAM: OFFERINGS_SCHEMA,
 }
 """Every declared stream's raw schema; the warehouse stands in an empty view for a stream without pulls."""
 _KEYS: Final[Mapping[str, tuple[str, ...]]] = {
@@ -728,6 +743,46 @@ class RevenueCatConnector:
         batches = [pa.RecordBatch.from_pylist(ordered, schema=CHARTS_SCHEMA)] if ordered else []
         return ChartsResult(writer.write_pull(meta, CHARTS_SCHEMA, batches), tuple(skipped))
 
+    # --- offerings (P7.13) -----------------------------------------------------------------------------
+
+    async def offerings(self, client: HttpClient, project_id: str, key: str | None = None) -> list[Row]:
+        """Every offering, package and product of the project, one row each, sorted and deduplicated."""
+        key = key or self._key()
+        p = f"/projects/{quote(project_id, safe='')}"
+        rows: list[Row] = []
+        for item in await self._all(client, key, f"{p}/offerings", PERMISSION_OFFERINGS):
+            offering = parse_offering(item)
+            o = f"{p}/offerings/{quote(str(offering['offering_id']), safe='')}/packages"
+            packages = [parse_package(pkg) for pkg in await self._all(client, key, o, PERMISSION_PACKAGES)]
+            if not packages:
+                rows.append(offering)
+            for package in packages:
+                path = f"{p}/packages/{quote(str(package['package_id']), safe='')}/products"
+                products = [
+                    attached_product_id(prod)
+                    for prod in await self._all(client, key, path, PERMISSION_PACKAGES)
+                ]
+                attached: list[str | None] = [*products] if products else [None]
+                rows.extend({**offering, **package, "product_id": product_id} for product_id in attached)
+        unique: dict[tuple[str, str, str], Row] = {}
+        for row in rows:
+            unique.setdefault(offering_key(row), row)
+        return [unique[k] for k in sorted(unique)]
+
+    async def pull_offerings_to_lake(
+        self, client: HttpClient, writer: LakeWriter, project_id: str
+    ) -> PullRecord:
+        """The project's offerings as one full-snapshot pull, written only after the last page (V-02); an
+        unchanged snapshot writes nothing (V-08). A 403 is an optional ``PermissionMissing`` naming the
+        permission and writes nothing. Only the writer process calls this (T-01)."""
+        async with self._optional_stream():
+            rows = await self.offerings(client, project_id)
+        meta = PullMeta(
+            source=SOURCE, stream=OFFERINGS_STREAM, account_id=project_id, api_version=API_VERSION
+        )
+        batches = [pa.RecordBatch.from_pylist(rows, schema=OFFERINGS_SCHEMA)] if rows else []
+        return writer.write_pull(meta, OFFERINGS_SCHEMA, batches)
+
     # --- source card ----------------------------------------------------------------------------------
 
     async def discover(self, credential: Mapping[str, str]) -> Sequence[DiscoveredPart]:
@@ -777,7 +832,8 @@ class RevenueCatConnector:
     async def _test_optional(
         self, credential: Mapping[str, str], client: HttpClient, key: str, project_id: str
     ) -> str:
-        """The export bucket (when configured: a missing right fails the test) and Charts (optional)."""
+        """The export bucket (when configured: a missing right fails the test), Charts and offerings
+        (optional)."""
         notes = ""
         bucket = self.export_bucket(credential)
         if bucket is not None:
@@ -795,6 +851,16 @@ class RevenueCatConnector:
             notes += " Charts are not offered for this project (optional)."
         else:
             notes += " Charts are readable."
+        p = f"/projects/{quote(project_id, safe='')}"
+        try:
+            first = await self._first_page(client, key, f"{p}/offerings", PERMISSION_OFFERINGS)
+            if first:
+                oid = quote(str(parse_offering(first[0])["offering_id"]), safe="")
+                await self._first_page(client, key, f"{p}/offerings/{oid}/packages", PERMISSION_PACKAGES)
+        except PermissionMissing as exc:
+            notes += f" Offerings are not readable (optional; needs {exc.permission})."
+        else:
+            notes += " Offerings are readable."
         return notes
 
     async def _first_page(

@@ -23,16 +23,25 @@ TRUSTED_PROXIES_ENV = "MIA_TRUSTED_PROXIES"
 
 
 def parse_trusted_proxies(value: str) -> list[str]:
-    """The proxy entries of ``value``; a malformed entry or ``*`` stops startup instead of trusting it."""
+    """The normalized proxy entries of ``value``; a malformed entry or ``*`` stops startup.
+
+    A CIDR with host bits set (``172.17.0.1/16``, the gateway written with its prefix) becomes its network
+    (``172.17.0.0/16``, P2.17): uvicorn parses networks strictly and would keep it as a literal that
+    matches nothing.
+    """
     entries = [item.strip() for item in value.split(",") if item.strip()]
+    normalized: list[str] = []
     for entry in entries:
         try:
-            ipaddress.ip_network(entry, strict=False)
+            if "/" in entry:
+                normalized.append(str(ipaddress.ip_network(entry, strict=False)))
+            else:
+                normalized.append(str(ipaddress.ip_address(entry)))
         except ValueError:
             raise ValueError(
                 f"{TRUSTED_PROXIES_ENV}: {entry!r} is not an IP address or CIDR network"
             ) from None
-    return entries
+    return normalized
 
 
 def trusted_proxies() -> list[str]:

@@ -44,7 +44,7 @@ from mia.lake.writer import LakeWriter, PullMeta
 from mia.state.projects import Binding, Connection, Project, ProjectSnapshot
 from mia.warehouse.catalog import catalog_dir, load_catalog
 from mia.warehouse.graph import load_models, models_dir
-from mia.warehouse.raw import rebuild_warehouse
+from tests._versions_oracle import rebuild_checked as rebuild_warehouse
 
 WINDOW = (date(2026, 1, 5), date(2026, 1, 7))
 NOW = datetime(2026, 1, 8, 6, tzinfo=UTC)
@@ -174,7 +174,7 @@ async def test_plan_detection_disables_skan_when_appsflyer_refuses_it(data_dir: 
     found = await af.detect_access(client(api, af.egress_domains))
     assert {r["checked_stream"]: r["access"] for r in found[DOCS_APP]}[SKAN_DAILY] == "plan_or_permission"
     assert SKAN_DAILY not in {r["checked_stream"] for r in found[DOCS_ANDROID_APP]}
-    assert len(found[DOCS_APP]) == len(DATA_STREAMS)
+    assert len(found[DOCS_APP]) == len(DATA_STREAMS) + 1  # the CV schema of an iOS app (P6.11)
     writer = LakeWriter(data_dir / "lake", clock=Clock())
     await af.pull_stream_to_lake(client(api, af.egress_domains), writer, PLAN_ACCESS, *WINDOW)
     asked = len(api.seen)

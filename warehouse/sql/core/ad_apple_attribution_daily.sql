@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
 -- grain: one row per source, account, campaign, source day, postback and measure as the source reports it
--- keys: source, account_id, campaign_id, source_date, postback_sequence, fine_value, coarse_value, source_identifier, source_app_id, winning, redownload, fidelity_type, line_ref, measure
+-- keys: source, account_id, report, campaign_id, campaign_name, media_source, source_date, postback_sequence, fine_value, coarse_value, source_identifier, sk_ad_network_id, source_app_id, winning, redownload, fidelity_type, line_ref, measure
 -- partition: source_date
 -- Apple attribution postbacks (SKAdNetwork; AdAttributionKit when a source labels it) as each ad network or
 -- MMP reports them (P6.08, ADR-0030 SP-17). Every source describes the same installs its own way: rows of
@@ -17,18 +17,26 @@
 --   files with the sk_* placeholders the user's CSV definition has; one row per postback (line_ref is the
 --   file and line, value_count 1, measure the activity kind), day of arrival at Adjust (date_basis arrival);
 --   a re-written file keeps only its newest copy. Meta network lines keep no campaign name (AMM, M-12).
+-- adjust (C-15) skad_daily (P6.11): the Report Service skad_* postback counts per app, day, network and
+--   campaign (report skad), one measure per metric the Filters Data endpoint offered.
+-- tenjin (C-16) skan_ad_network_daily, sk_ad_network_daily, skan_apple_daily (P6.11): Tenjin's three SKAN
+--   reports (report = the report's name) per day, channel, campaign, conversion value, fidelity type, SKAN
+--   network, SKAN campaign and source app; assists are did-win false (winning FALSE), conversion counts
+--   winning postbacks; first_download_* / redownload_* state redownload.
 -- replace_scope (V-02) for the daily streams: the newest pull whose window covers an account day replaces it
 -- in full. project_id: ad network campaigns from link.campaign_app, MMP apps from the mmp_app binding under
 -- their own source (a manual binding overrides automatic ones; several projects give none, U-09).
 WITH pulls AS (
     -- every published daily SKAN pull; an unchanged pull reads its rows from data_pull_id (V-08)
-    SELECT source, account_id, pull_id, data_pull_id, pulled_at, source_revision, window_start, window_end
+    SELECT source, stream, account_id, pull_id, data_pull_id, pulled_at, source_revision, window_start, window_end
     FROM raw.published_pulls
-    WHERE stream = 'skan_daily' AND source IN ('google_ads', 'meta_ads', 'appsflyer')
+    WHERE (stream = 'skan_daily' AND source IN ('google_ads', 'meta_ads', 'appsflyer'))
+        OR (source = 'adjust' AND stream = 'skad_daily')
+        OR (source = 'tenjin' AND stream IN ('skan_ad_network_daily', 'sk_ad_network_daily', 'skan_apple_daily'))
 ),
 covered AS (
     SELECT
-        source, account_id, pull_id, data_pull_id, pulled_at, source_revision,
+        source, stream, account_id, pull_id, data_pull_id, pulled_at, source_revision,
         CAST(unnest(generate_series(window_start, window_end, INTERVAL 1 DAY)) AS DATE) AS source_date
     FROM pulls
     WHERE window_start IS NOT NULL AND window_end IS NOT NULL
@@ -37,7 +45,7 @@ winners AS (
     SELECT *
     FROM covered
     QUALIFY row_number() OVER (
-        PARTITION BY source, account_id, source_date
+        PARTITION BY source, stream, account_id, source_date
         ORDER BY source_revision DESC NULLS LAST, pulled_at DESC, pull_id DESC
     ) = 1
 ),
@@ -93,6 +101,65 @@ meta AS (
         CAST(r.value_count AS DECIMAL(38, 9)) AS value_count
     FROM raw.meta_ads__skan_daily AS r
 ),
+adjust_skad AS (
+    SELECT
+        r.source, r.account_id, r.pull_id, r.source_date, r.source_tz,
+        r.app_token AS app_id,
+        CAST(NULL AS VARCHAR) AS campaign_id,
+        r.campaign AS campaign_name,
+        r.network AS media_source,
+        CAST(NULL AS VARCHAR) AS country,
+        CAST(NULL AS VARCHAR) AS date_basis,
+        CAST(NULL AS VARCHAR) AS version,
+        CAST(NULL AS BIGINT) AS postback_sequence,
+        CAST(NULL AS BIGINT) AS fine_value,
+        CAST(NULL AS VARCHAR) AS coarse_value,
+        CAST(NULL AS VARCHAR) AS source_identifier,
+        CAST(NULL AS VARCHAR) AS sk_ad_network_id,
+        CAST(NULL AS VARCHAR) AS source_app_id,
+        CAST(NULL AS BOOLEAN) AS winning,
+        CAST(NULL AS BOOLEAN) AS redownload,
+        CAST(NULL AS VARCHAR) AS fidelity_type,
+        CAST(NULL AS VARCHAR) AS line_ref,
+        'skad' AS report,
+        r.measure,
+        CAST(r.value AS DECIMAL(38, 9)) AS value_count
+    FROM raw.adjust__skad_daily AS r
+),
+tenjin AS (
+    SELECT
+        r.source, r.account_id, r.pull_id, r.source_date, r.source_tz,
+        r.app_id,
+        r.campaign_id,
+        r.campaign_name,
+        r.ad_network_name AS media_source,
+        CAST(NULL AS VARCHAR) AS country,
+        CAST(NULL AS VARCHAR) AS date_basis,
+        CAST(NULL AS VARCHAR) AS version,
+        CAST(NULL AS BIGINT) AS postback_sequence,
+        r.conversion_value AS fine_value,
+        CAST(NULL AS VARCHAR) AS coarse_value,
+        r.sk_campaign_id AS source_identifier,
+        r.sk_ad_network_id,
+        r.sk_source_app_id AS source_app_id,
+        r.measure NOT IN ('assists', 'first_download_assists', 'redownload_assists') AS winning,
+        CASE
+            WHEN starts_with(r.measure, 'redownload_') THEN TRUE
+            WHEN starts_with(r.measure, 'first_download_') THEN FALSE
+        END AS redownload,
+        CAST(r.fidelity_type AS VARCHAR) AS fidelity_type,
+        CAST(NULL AS VARCHAR) AS line_ref,
+        r.report,
+        r.measure,
+        CAST(r.value AS DECIMAL(38, 9)) AS value_count
+    FROM (
+        SELECT * FROM raw.tenjin__skan_ad_network_daily
+        UNION ALL BY NAME
+        SELECT * FROM raw.tenjin__sk_ad_network_daily
+        UNION ALL BY NAME
+        SELECT * FROM raw.tenjin__skan_apple_daily
+    ) AS r
+),
 appsflyer AS (
     SELECT
         r.source, r.account_id, r.pull_id, r.source_date, r.source_tz,
@@ -122,6 +189,10 @@ reported AS (
     SELECT * FROM meta
     UNION ALL BY NAME
     SELECT * FROM appsflyer
+    UNION ALL BY NAME
+    SELECT * FROM adjust_skad
+    UNION ALL BY NAME
+    SELECT * FROM tenjin
 ),
 winning_rows AS (
     SELECT r.*, w.pulled_at AS won_at, w.pull_id AS won_pull_id
@@ -230,7 +301,7 @@ app_bindings AS (
         project_id,
         CASE WHEN method = 'manual' THEN 0 ELSE 1 END AS method_rank
     FROM core.project_bindings
-    WHERE source IN ('appsflyer', 'adjust') AND selector_type = 'mmp_app'
+    WHERE source IN ('appsflyer', 'adjust', 'tenjin') AND selector_type = 'mmp_app'
 ),
 app_projects AS (
     SELECT
@@ -246,8 +317,9 @@ app_projects AS (
 )
 SELECT
     f.source AS source,
-    CASE WHEN f.source IN ('appsflyer', 'adjust') THEN 'mmp' ELSE 'ad_network' END AS source_kind,
+    CASE WHEN f.source IN ('appsflyer', 'adjust', 'tenjin') THEN 'mmp' ELSE 'ad_network' END AS source_kind,
     f.account_id AS account_id,
+    f.report AS report,
     f.app_id AS app_id,
     f.campaign_id AS campaign_id,
     f.campaign_name AS campaign_name,
@@ -262,6 +334,7 @@ SELECT
     f.coarse_value AS coarse_value,
     f.fine_value AS fine_value,
     f.source_identifier AS source_identifier,
+    f.sk_ad_network_id AS sk_ad_network_id,
     f.source_app_id AS source_app_id,
     f.winning AS winning,
     f.redownload AS redownload,

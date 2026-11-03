@@ -79,9 +79,11 @@ def _runlog_rows() -> list[list[str]]:
 def test_runlog_row_carries_the_commit_time_and_stays_in_order() -> None:
     rows = _runlog_rows()
     p11 = next(row for row in rows if row[2] == "P11.01")
-    p10 = next(row for row in rows if row[2] == "FAZ P10")
+    # A phase is recorded again when a follow-up task lands later (P10.08 re-recorded
+    # FAZ P10 after P11 had started), so P11.01 is ordered against the first P10 record.
+    p10 = min((row for row in rows if row[2] == "FAZ P10"), key=lambda row: row[0])
     assert re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}Z", p11[0]), p11[0]
-    assert p11[0] >= p10[0], f"P11.01 row {p11[0]} is earlier than the FAZ P10 row {p10[0]}"
+    assert p11[0] >= p10[0], f"P11.01 row {p11[0]} is earlier than the first FAZ P10 row {p10[0]}"
     stamp = re.search(r"^> Last updated: (\d{4}-\d{2}-\d{2})", DOC.read_text(encoding="utf-8"), re.M)
     assert stamp, "no Last updated stamp"
     assert stamp.group(1) >= p11[0][:10], f"stamp {stamp.group(1)} predates the P11.01 row {p11[0]}"

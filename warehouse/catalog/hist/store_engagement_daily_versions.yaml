@@ -1,0 +1,100 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+table: hist.store_engagement_daily_versions
+description: 'Every pull version of core.store_engagement_daily: the rows of every complete pull, the replacement
+  rule not applied, with the interval in which each version was the one core showed.'
+grain: one row per line of the newest Analytics Reports instance of a store app day, in every complete pull that
+  held it
+keys:
+- source
+- account_id
+- store_app_ref
+- source_date
+- line_number
+- pull_id
+sources:
+- app_store_connect/analytics_engagement_daily
+join_recipes:
+- hist.store_engagement_daily_versions.source = core.store_engagement_daily.source AND hist.store_engagement_daily_versions.account_id
+  = core.store_engagement_daily.account_id AND hist.store_engagement_daily_versions.store_app_ref = core.store_engagement_daily.store_app_ref
+  AND hist.store_engagement_daily_versions.source_date = core.store_engagement_daily.source_date AND hist.store_engagement_daily_versions.line_number
+  = core.store_engagement_daily.line_number
+- 'The state at instant T: hist.store_engagement_daily_versions.valid_from <= T AND hist.store_engagement_daily_versions.valid_to
+  > T'
+pitfalls:
+- Every pull of a unit is here; never add versions of one key to each other, pick one instant or one pull_id.
+- Apple omits lines below its 5-user privacy threshold and adds noise to the counts (privacy_note); a sum over lines
+  is a lower bound, not Apple's total.
+- unique_counts are unique devices or users within one line; they cannot be added across lines or days.
+- Each line is one combination of event, page type, source type, device, platform version and territory; filter
+  by event before adding counts (an impression and a page view are different events).
+- Data starts when the ONGOING request starts; the one-time snapshot brings only what Apple still keeps (about 35
+  days). Days while Apple had stopped the request for inactivity can be missing.
+- A version with NULL valid_from never was in core.
+- The rows with valid_to = infinity are exactly core.store_engagement_daily.
+restatement_window: An instance with a newer processingDate for the same app and Date replaces that day in full;
+  lines it no longer has drop out. Apple keeps instances for about 35 days (SP-06).
+columns:
+- name: source
+  description: 'Connector id of the store: app_store_connect.'
+- name: account_id
+  description: The vendor number of the connection that read the report.
+- name: store_app_ref
+  description: Apple ID of the app the report belongs to.
+- name: source_date
+  source_field: Date
+  description: The report day (Apple's Date column).
+- name: source_tz
+  description: Time zone of source_date as MIA reads Apple's Date column (UTC; confirmed by the live check, SP-06).
+- name: country
+  source_field: Territory
+  description: The territory as Apple reports it.
+- name: event
+  source_field: Event
+  description: The engagement event as Apple names it (Impression, Page view, Tap...).
+- name: page_type
+  source_field: Page Type
+  description: The App Store page type of the event.
+- name: source_type
+  source_field: Source Type
+  description: How the user reached the page (App Store search, browse, web referrer...).
+- name: engagement_type
+  source_field: Engagement Type
+  description: Apple's engagement type of the event, when reported.
+- name: device
+  source_field: Device
+  description: The device type as reported.
+- name: platform_version
+  source_field: Platform Version
+  description: The OS version as reported.
+- name: counts
+  additivity: sum_safe
+  source_field: Counts
+  description: Event count of the line as Apple reports it (thresholded and noised).
+- name: unique_counts
+  additivity: not_additive
+  vendor_computed: true
+  source_field: Unique Counts
+  description: Apple's unique count of the line; NULL when Apple leaves it empty.
+- name: line_number
+  description: Line number in the instance (segments in order, the first data line is 1).
+- name: processing_date
+  source_field: processingDate
+  description: The processingDate of the instance the line comes from (its revision).
+- name: privacy_note
+  description: Apple's privacy threshold and noise caveat for the line (V-05).
+- name: project_id
+  description: The app's project from its store_app binding; NULL when unbound or bound to several projects.
+- name: pulled_at
+  description: When MIA pulled this version (UTC).
+- name: pull_id
+  description: The pull this version came from (an unchanged re-pull is its own version with the rows of the pull
+    it repeats).
+- name: valid_from
+  description: 'When this version became the one core shows (UTC): the pulled_at at which it won its unit; NULL
+    for a version that never was in core (a stale out-of-order download or a copy core does not keep).'
+- name: valid_to
+  description: 'When core stopped showing it (UTC): the pulled_at of the next winner; infinity while it is in core;
+    NULL for a version that never was in core.'
+- name: retracted_at
+  description: 'For a row whose key is no longer in core: since when it has been absent (UTC), never before its
+    own pull; NULL while the key is in core.'

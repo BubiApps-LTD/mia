@@ -16,12 +16,12 @@ Connect it on the Superwall card of the project's **Sources** tab (or the setup 
 | Field | Required | What to enter |
 |---|---|---|
 | Organization ID (`organization_id`) | yes | The ID of your Superwall organization (Settings → Organization), as it appears in the API path. |
-| Organization API key (`api_key`) | yes | An organization API key with the data:read scope. MIA sends only read-only SELECT and DESCRIBE statements with it. |
+| Organization API key (`api_key`) | yes | An organization API key with the data:read scope, plus campaigns:read and paywalls:read for the paywall configuration history (optional). MIA sends only read-only SELECT and DESCRIBE statements and GET requests with it. |
 | Application IDs (`application_ids`) | yes | The Superwall application IDs of this project's apps (iOS and Android are separate applications), separated by commas. The key sees the whole organization; MIA reads only these applications. |
 
 ## Step by step
 
-1. In the Superwall dashboard, open the organization settings and create an organization API key with the data:read scope. Copy the key and the organization ID. ([open](https://superwall.com/docs/dashboard/guides/query-clickhouse))
+1. In the Superwall dashboard, open the organization settings and create an organization API key with the data:read scope. Add campaigns:read and paywalls:read if MIA should keep the history of your campaigns and paywalls (optional). Copy the key and the organization ID. ([open](https://superwall.com/docs/dashboard/guides/query-clickhouse))
 2. Note the application ID of each app of this project (iOS and Android separately) and enter them below, separated by commas.
 
 ## Official setup guides
@@ -36,6 +36,7 @@ Connect it on the Superwall card of the project's **Sources** tab (or the setup 
 | `transactions` | 730 days | 2 days | not limited |
 | `hourly_summary` | 730 days | 2 days | not limited |
 | `history_start` | 0 days | 0 days | not limited |
+| `paywall_configs` | 0 days | 0 days | not limited |
 
 ## Network access
 

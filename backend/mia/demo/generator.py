@@ -32,7 +32,8 @@ one month drops rows and corrects spend), measurement products that overlap (two
 installs; networks claim organic installs and each other's), a truncated pull that must never be published
 and an unchanged re-pull that writes no file (V-08). Campaigns without an app stay unassigned.
 
-The **known truths** (spend, first-time installs, cohort revenue) are the values the generator seeds the
+The **known truths** (spend with the networks' final install claims, first-time installs, cohort revenue,
+paying users with and without attribution attributes) are the values the generator seeds the
 world with, written next to the data; MIA never computes them (U-01, ADR-0002). Everything is a pure
 function of ``(seed, start, months)``: pull ids, pull times and content are deterministic, so a second run
 into the same data folder writes nothing new.
@@ -65,6 +66,7 @@ from mia.demo.truths import (
     CohortRevenueTruth,
     InstallsTruth,
     KnownTruths,
+    PayingUsersTruth,
     SpendTruth,
     dumps_known_truths,
 )
@@ -303,7 +305,10 @@ class _World:
         self.installs: dict[tuple[str, date, str], int] = {}
         self.reinstalls: dict[tuple[str, date, str], int] = {}
         self.events: list[dict[str, Any]] = []
-        self.cohort: dict[tuple[date, str, int, str], Decimal] = defaultdict(Decimal)
+        # (cohort day, app_id, day offset, country, currency) -> revenue
+        self.cohort: dict[tuple[date, str, int, str, str], Decimal] = defaultdict(Decimal)
+        # project_id -> users the RevenueCat scan gave attribution attributes
+        self.attributed: dict[str, int] = {}
         self._n = 0
 
     # --- ids and pulls ---------------------------------------------------------------------------------
@@ -469,7 +474,7 @@ class _World:
             }
         )
         cohort_day = first_seen.date()
-        self.cohort[(cohort_day, app.app_id, (at.date() - cohort_day).days, currency)] += price
+        self.cohort[(cohort_day, app.app_id, (at.date() - cohort_day).days, country, currency)] += price
 
     # --- pulls -----------------------------------------------------------------------------------------
 
@@ -785,10 +790,12 @@ class _World:
                 )
                 subs.append(row)
             attributes = []
+            self.attributed[project.project_id] = 0
             for user in sorted(customers):
                 pick = rng.random()
                 if pick < 0.4:
                     continue  # organic: no attribution attribute
+                self.attributed[project.project_id] += 1
                 media = sources[int(pick * 10) % len(sources)]
                 at = customers[user]["first_seen_at"]
                 attributes += [
@@ -820,22 +827,31 @@ class _World:
     # --- known truths ----------------------------------------------------------------------------------
 
     def _truths(self) -> KnownTruths:
-        spend = []
+        spend: list[SpendTruth] = []
         for (source, campaign_id, day), rows in sorted(self.perf.items()):
             campaign = next(
                 c for c in self.identity.campaigns if (c.source, c.campaign_id) == (source, campaign_id)
             )
             account = self.accounts[(source, campaign.account_id)]
-            spend.append(
+            by_country: dict[str, Decimal] = defaultdict(Decimal)
+            claimed: dict[str, int | None] = {}
+            for r in rows:
+                by_country[r["country"]] += r["spend"]
+                claim, before = r["installs_reported"], claimed.get(r["country"])
+                claimed[r["country"]] = before if claim is None else (before or 0) + claim
+            spend.extend(
                 SpendTruth(
                     day,
                     account.timezone,
                     source,
                     account.account_id,
                     campaign_id,
+                    country,
                     account.currency,
-                    sum((r["spend"] for r in rows), Decimal(0)),
+                    amount,
+                    claimed[country],
                 )
+                for country, amount in sorted(by_country.items())
             )
         installs = [
             InstallsTruth(day, app_id, country, count)
@@ -844,10 +860,18 @@ class _World:
             )
         ]
         cohort = [
-            CohortRevenueTruth(day, app_id, offset, currency, amount)
-            for (day, app_id, offset, currency), amount in sorted(self.cohort.items())
+            CohortRevenueTruth(day, app_id, offset, country, currency, amount)
+            for (day, app_id, offset, country, currency), amount in sorted(self.cohort.items())
         ]
-        return KnownTruths(self.identity.seed, tuple(spend), tuple(installs), tuple(cohort))
+        users: dict[str, set[str]] = {p.project_id: set() for p in self.identity.projects}
+        for e in self.events:
+            if e["app_user_id"]:
+                users[e["_project_id"]].add(e["app_user_id"])
+        paying = [
+            PayingUsersTruth(project, len(keys), self.attributed[project])
+            for project, keys in sorted(users.items())
+        ]
+        return KnownTruths(self.identity.seed, tuple(spend), tuple(installs), tuple(cohort), tuple(paying))
 
 
 def build_world(

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # C-03 Superwall (docs/connectors/superwall.md): the Query API (read-only ClickHouse SQL) of the
-# organization's applications the connection names.
+# organization's applications the connection names, and their paywall configuration through the REST API
+# V2 (P7.14).
 id: superwall
 display_name: Superwall
 category: revenue
@@ -21,8 +22,9 @@ auth:
         type: string
         title: Organization API key
         description: >-
-          An organization API key with the data:read scope. MIA sends only read-only SELECT and DESCRIBE
-          statements with it.
+          An organization API key with the data:read scope, plus campaigns:read and paywalls:read for the
+          paywall configuration history (optional). MIA sends only read-only SELECT and DESCRIBE statements
+          and GET requests with it.
         format: password
       application_ids:
         type: string
@@ -36,7 +38,8 @@ auth:
   steps:
     - text: >-
         In the Superwall dashboard, open the organization settings and create an organization API key with
-        the data:read scope. Copy the key and the organization ID.
+        the data:read scope. Add campaigns:read and paywalls:read if MIA should keep the history of your
+        campaigns and paywalls (optional). Copy the key and the organization ID.
       url: https://superwall.com/docs/dashboard/guides/query-clickhouse
     - text: >-
         Note the application ID of each app of this project (iOS and Android separately) and enter them
@@ -118,3 +121,21 @@ streams:
     caveats: >-
       The earliest available row of each table per application, measured at connection and before every
       backfill because Superwall publishes no retention period; older data is never requested.
+  - name: paywall_configs
+    cursor: full_snapshot
+    max_window_days: 1
+    backfill_depth_days: 0
+    restatement_days: 0
+    replacement:
+      mode: append
+    schedule:
+      every: 1d
+      publication_lag_days: 0
+    retention_window_days: null
+    caveats: >-
+      The live campaigns of each application with their placements, audiences and variants (the paywall
+      each shows and its traffic percentage) and every paywall with its published version and products,
+      one snapshot a day through the REST API V2; Superwall keeps no configuration history MIA can read, so
+      hist.paywall_config dates a change at the first snapshot that showed it. Archived campaigns and
+      paywalls are not read. Needs campaigns:read and paywalls:read (optional: without them only this
+      stream stops).

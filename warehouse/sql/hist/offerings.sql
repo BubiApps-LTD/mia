@@ -2,8 +2,8 @@
 -- grain: one row per RevenueCat offering, package and product and version as MIA observed it
 -- keys: provider, account_id, offering_id, package_id, product_id, valid_from
 -- RevenueCat offering history (P7.05, SCD2): offerings with their packages, products, metadata and targeting
--- (revenuecat/offerings). The stream is declared but not pulled yet (owner decision KR4; the pull and its
--- project configuration read permission are TODO P7.13), so the table is empty until then.
+-- (revenuecat/offerings, pulled daily since P7.13 with the project configuration offerings and packages
+-- read permissions; owner decision KR4).
 -- Every published pull is a full snapshot of the account. A offering package product has a version per run of snapshots with
 -- the same content: valid_from is the pulled_at of the first snapshot that showed it, valid_to the pulled_at
 -- of the first snapshot that showed something else or nothing, 'infinity' while current. An unchanged

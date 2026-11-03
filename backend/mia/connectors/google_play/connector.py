@@ -20,6 +20,10 @@
 - **Reviews** (Android Publisher API ``v3``): the reviews of the last 7 days the API returns
   (``keyed_upsert`` on the review id) → ``core.store_reviews``; the bucket's review files are the primary
   source for older reviews.
+- **Prices and releases** (``config.py``, P7.12, owner decision KR4): full snapshots of every app's
+  subscription base plan, offer and one-time product regional prices (monetization API) and of its track
+  releases with their version codes (read inside an edit that is deleted, never committed) →
+  ``hist.product_prices``, ``hist.app_builds``.
 - **Apps:** the Reporting API's ``apps:search`` lists the apps the service account sees; discovery offers each
   as a ``store_app`` binding (package name).
 - **T-08:** ``API_VERSION`` pins the Android Publisher API; the Reporting and Storage APIs have their own
@@ -65,6 +69,18 @@ from mia.connectors.google_play.bucket import (
     schema_of,
     to_bucket_batch,
 )
+from mia.connectors.google_play.config import (
+    BASE_PLAN_PRICES_SCHEMA,
+    BASE_PLAN_PRICES_STREAM,
+    RELEASES_SCHEMA,
+    RELEASES_STREAM,
+    offer_rows,
+    one_time_rows,
+    price_key,
+    release_key,
+    release_rows,
+    subscription_rows,
+)
 from mia.connectors.google_play.token import AccessTokens, load_service_account
 from mia.connectors.google_play.vitals import (
     METRIC_SETS,
@@ -102,6 +118,7 @@ VOIDED_PAGE: Final = 1000
 REVIEWS_PAGE: Final = 100
 APPS_PAGE: Final = 1000
 LIST_PAGE: Final = 1000
+PRODUCTS_PAGE: Final = 1000
 
 PERMISSION_APPS: Final = "'View app information' permission (Global) in Play Console"
 PERMISSION_BUCKET: Final = (
@@ -110,6 +127,14 @@ PERMISSION_BUCKET: Final = (
 )
 PERMISSION_FINANCE: Final = "'View financial data' permission (Global) in Play Console"
 PERMISSION_REVIEWS: Final = "'Reply to reviews' permission in Play Console"
+PERMISSION_MONETIZATION: Final = (
+    "'View app information' permission (Global) in Play Console, which reads subscriptions, offers and "
+    "in-app products"
+)
+PERMISSION_RELEASES: Final = (
+    "'View app information' permission (Global) in Play Console; reading tracks opens an edit, which Play "
+    "may also refuse without 'Release apps to testing tracks'"
+)
 
 ENV_KEY_FILE: Final = "MIA_PLAY_SERVICE_ACCOUNT_FILE"
 ENV_BUCKET: Final = "MIA_PLAY_BUCKET"
@@ -161,6 +186,8 @@ RAW_SCHEMAS: Final[Mapping[str, pa.Schema]] = {
     VITALS_STREAM: VITALS_SCHEMA,
     VOIDED_STREAM: VOIDED_SCHEMA,
     REVIEWS_STREAM: REVIEWS_SCHEMA,
+    BASE_PLAN_PRICES_STREAM: BASE_PLAN_PRICES_SCHEMA,
+    RELEASES_STREAM: RELEASES_SCHEMA,
 }
 """Every declared stream's raw schema; the warehouse stands in an empty view for a stream without pulls."""
 
@@ -654,6 +681,101 @@ class GooglePlayConnector:
         batch = pa.RecordBatch.from_pylist(rows, schema=REVIEWS_SCHEMA)
         return writer.write_pull(meta, REVIEWS_SCHEMA, [batch] if rows else [])
 
+    # --- prices and releases (P7.12) -------------------------------------------------------------------
+
+    async def _listing(
+        self, client: HttpClient, tokens: AccessTokens, path: str, key: str, permission: str
+    ) -> list[Mapping[str, Any]]:
+        """Every item of a monetization API listing, following ``nextPageToken``."""
+        url = f"{PUBLISHER_URL}{path}"
+        params = {"pageSize": str(PRODUCTS_PAGE)}
+        items: list[Mapping[str, Any]] = []
+        while True:
+            body = await self._get(client, tokens, url, params, permission)
+            page = body.get(key) or []
+            if not isinstance(page, list):
+                raise BadResponse(f"{path}: {key} is not a list")
+            items += page
+            following = body.get("nextPageToken")
+            if not following:
+                return items
+            params = {**params, "pageToken": str(following)}
+
+    async def base_plan_prices(self, client: HttpClient, tokens: AccessTokens, package: str) -> list[Row]:
+        """Every regional price of the app's subscription base plans, offer phases and one-time products."""
+        app = f"/applications/{quote(package, safe='')}"
+        rows: list[Row] = []
+        for item in await self._listing(client, tokens, f"{app}/subscriptions", "subscriptions",
+                                        PERMISSION_MONETIZATION):  # fmt: skip
+            rows += subscription_rows(item, package)
+        for item in await self._listing(client, tokens, f"{app}/subscriptions/-/basePlans/-/offers",
+                                        "subscriptionOffers", PERMISSION_MONETIZATION):  # fmt: skip
+            rows += offer_rows(item, package)
+        for item in await self._listing(client, tokens, f"{app}/oneTimeProducts", "oneTimeProducts",
+                                        PERMISSION_MONETIZATION):  # fmt: skip
+            rows += one_time_rows(item, package)
+        return rows
+
+    async def releases(self, client: HttpClient, tokens: AccessTokens, package: str) -> list[Row]:
+        """Every track release of the app with its version codes, read inside a new edit that is deleted
+        afterwards (never committed, so nothing on the app changes)."""
+        app = f"{PUBLISHER_URL}/applications/{quote(package, safe='')}"
+        headers = {
+            "Authorization": await tokens.bearer(client),
+            "Accept": "application/json",
+            "Content-Type": "application/json",
+        }
+        async with self._needs(PERMISSION_RELEASES):
+            opened = await client.request("POST", f"{app}/edits", headers=headers, content=b"{}")
+        edit = _text(_json_object(opened.body, "edit"), "id")
+        if edit is None:
+            raise BadResponse(f"edit of {package}: the answer names no edit id")
+        edit_url = f"{app}/edits/{quote(edit, safe='')}"
+        try:
+            body = await self._get(client, tokens, f"{edit_url}/tracks", None, PERMISSION_RELEASES)
+        finally:
+            delete_headers = {"Authorization": await tokens.bearer(client)}
+            async with self._needs(PERMISSION_RELEASES):
+                await client.request("DELETE", edit_url, headers=delete_headers)
+        return release_rows(body, package)
+
+    async def _packages(
+        self, client: HttpClient, tokens: AccessTokens, packages: Sequence[str] | None
+    ) -> list[str]:
+        if packages is not None:
+            return sorted(set(packages))
+        return [str(app["package_name"]) for app in await self.apps(client, tokens)]
+
+    async def pull_base_plan_prices_to_lake(
+        self, client: HttpClient, writer: LakeWriter, packages: Sequence[str] | None = None
+    ) -> PullRecord:
+        """The prices of every app the service account sees (or of ``packages``) as one full-snapshot pull,
+        written only after the last page read (V-02); an unchanged snapshot writes nothing (V-08). Only the
+        writer process calls this (T-01)."""
+        tokens = self._tokens_for(None)
+        rows: list[Row] = []
+        for package in await self._packages(client, tokens, packages):
+            rows += await self.base_plan_prices(client, tokens, package)
+        return self._write_snapshot(writer, BASE_PLAN_PRICES_STREAM, BASE_PLAN_PRICES_SCHEMA,
+                                    sorted(rows, key=price_key))  # fmt: skip
+
+    async def pull_releases_to_lake(
+        self, client: HttpClient, writer: LakeWriter, packages: Sequence[str] | None = None
+    ) -> PullRecord:
+        """The track releases of every app (or of ``packages``) as one full-snapshot pull (V-02, V-08)."""
+        tokens = self._tokens_for(None)
+        rows: list[Row] = []
+        for package in await self._packages(client, tokens, packages):
+            rows += await self.releases(client, tokens, package)
+        return self._write_snapshot(writer, RELEASES_STREAM, RELEASES_SCHEMA, sorted(rows, key=release_key))
+
+    def _write_snapshot(
+        self, writer: LakeWriter, stream: str, schema: pa.Schema, rows: list[Row]
+    ) -> PullRecord:
+        meta = PullMeta(source=SOURCE, stream=stream, account_id=self.account_id(), api_version=API_VERSION)
+        batches = [pa.RecordBatch.from_pylist(rows, schema=schema)] if rows else []
+        return writer.write_pull(meta, schema, batches)
+
     # --- source card ----------------------------------------------------------------------------------
 
     async def apps(self, client: HttpClient, tokens: AccessTokens) -> list[Row]:
@@ -722,4 +844,16 @@ class GooglePlayConnector:
                 client, tokens, package, METRIC_SETS[0], today - timedelta(days=3), today - timedelta(days=3)
             )
             notes.append("Vitals are readable.")
+            try:
+                await self._get(
+                    client, tokens, f"{PUBLISHER_URL}/applications/{quote(package, safe='')}/subscriptions",
+                    {"pageSize": "1"}, PERMISSION_MONETIZATION,
+                )  # fmt: skip
+            except PermissionMissing:
+                notes.append(
+                    "Subscription and product prices are not readable (optional; needs the "
+                    f"{PERMISSION_MONETIZATION})."
+                )
+            else:
+                notes.append("Subscription and product prices are readable.")
         return ConnectionCheck(message=" ".join(notes))

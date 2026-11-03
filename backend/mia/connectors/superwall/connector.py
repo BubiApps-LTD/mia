@@ -20,6 +20,10 @@ binding that gives the rows their project.
 - **Schema check:** ``DESCRIBE TABLE`` before each pull; drift stops the stream (``SchemaDrift``).
 - **Errors:** 401 bad key, 403 the key lacks ``data:read``, 404 unknown organization, 429 backs off
   (``RateLimited``), 500 is a ClickHouse error (``TransientError`` after the client's retries).
+- **Paywall configuration** (``paywalls.py``, P7.14, owner decision KR4): ``pull_paywall_configs_to_lake``
+  reads the campaigns (placements, audiences, variants) and paywalls of each application through the REST
+  API V2 as one daily full-snapshot ``paywall_configs`` pull (``append``) → ``hist.paywall_config``; it needs
+  the ``campaigns:read`` and ``paywalls:read`` scopes, and a 403 there stops only that stream (``optional``).
 """
 
 import os
@@ -29,14 +33,17 @@ from contextlib import asynccontextmanager
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any, Final
+from urllib.parse import quote
 
 import pyarrow as pa
 
 from mia.connectors.base import (
     AuthError,
+    BadResponse,
     ConnectorSpec,
     HttpClient,
     PermissionMissing,
+    RequestRejected,
     Transport,
     backfill_windows,
     load_spec,
@@ -45,6 +52,21 @@ from mia.connectors.base import (
 )
 from mia.connectors.base.card import ConnectionCheck, DiscoveredPart
 from mia.connectors.base.spec import RateLimitSpec
+from mia.connectors.superwall.paywalls import (
+    PAGE_LIMIT,
+    PAYWALL_CONFIGS_SCHEMA,
+    REST_API_VERSION,
+    REST_BASE,
+    SCOPE_CAMPAIGNS,
+    SCOPE_PAYWALLS,
+    campaign_rows,
+    list_items,
+    parse_paywall,
+    sort_rows,
+    unshown_rows,
+    variant_paywalls,
+)
+from mia.connectors.superwall.paywalls import STREAM as PAYWALL_CONFIGS
 from mia.connectors.superwall.query import (
     API_VERSION,
     APPLICATION_ID,
@@ -89,7 +111,7 @@ DOCS_KEY: Final = "sw_fixture_notarealkey"
 DOCS_ORG: Final = "docs-org"
 DOCS_APP: Final = "4021"
 
-RAW_SCHEMAS: Final[Mapping[str, pa.Schema]] = SCHEMAS
+RAW_SCHEMAS: Final[Mapping[str, pa.Schema]] = {**SCHEMAS, PAYWALL_CONFIGS: PAYWALL_CONFIGS_SCHEMA}
 """Every declared stream's raw schema; the warehouse stands in an empty view for a stream without pulls."""
 
 CAPABILITIES: Final[Sequence[Mapping[str, str]]] = (
@@ -258,6 +280,101 @@ class SuperwallConnector:
             return [transaction_row(r, app) for r in rows]
         return [long for r in rows for long in hourly_rows(r, app, described)]
 
+    # --- paywall configuration (P7.14) ---------------------------------------------------------------
+
+    @staticmethod
+    @asynccontextmanager
+    async def _scope(scope: str) -> AsyncIterator[None]:
+        """A 403 of the REST API names the scope; it stops only the optional configuration stream."""
+        try:
+            yield
+        except PermissionMissing as exc:
+            permission = f"organization API key with the {scope} scope"
+            raise PermissionMissing(
+                f"{exc} (needs an {permission})", permission=permission, optional=True
+            ) from None
+
+    async def _rest_list(
+        self, client: HttpClient, path: str, scope: str, params: Mapping[str, str], *, limit: int = PAGE_LIMIT
+    ) -> list[object]:
+        """Every item of a REST API V2 list, following ``starting_after`` while ``has_more``."""
+        headers = {"Authorization": f"Bearer {self.api_key()}", "Accept": "application/json"}
+        found: list[object] = []
+        after: str | None = None
+        while True:
+            query = {**params, "limit": str(limit)} | ({"starting_after": after} if after else {})
+            async with self._scope(scope):
+                body = await client.get(f"{REST_BASE}{path}", params=query, headers=headers)
+            items, has_more = list_items(body, path)
+            found += items
+            if not has_more or not items:
+                return found
+            last = items[-1]
+            after = str(last.get("id") or "") if isinstance(last, Mapping) else ""
+            if not after:
+                raise BadResponse(f"answer from {REST_BASE}{path}: the last item has no id to page from")
+
+    async def _paywall(self, client: HttpClient, paywall_id: str) -> Mapping[str, Any] | None:
+        """One paywall by id (a variant may name one the list leaves out); None when it is gone."""
+        headers = {"Authorization": f"Bearer {self.api_key()}", "Accept": "application/json"}
+        try:
+            async with self._scope(SCOPE_PAYWALLS):
+                return await client.get(f"{REST_BASE}/paywalls/{quote(paywall_id, safe='')}", headers=headers)
+        except RequestRejected as exc:
+            if exc.status == 404:
+                return None
+            raise
+
+    async def paywall_configs(self, client: HttpClient, app: str) -> list[Row]:
+        """Every live campaign's placement by variant of one application and every paywall no campaign shows,
+        one row each, sorted and deduplicated."""
+        live = {"application_id": app, "archived": "false"}
+        campaigns = await self._rest_list(client, "/campaigns", SCOPE_CAMPAIGNS, live)
+        listed = await self._rest_list(
+            client, "/paywalls", SCOPE_PAYWALLS, {**live, "include_legacy_editor": "true",
+                                                  "exclude_global_templates": "true"},
+        )  # fmt: skip
+        paywalls = {str(p["paywall_id"]): p for p in map(parse_paywall, listed)}
+        shown: set[str] = set()
+        for campaign in campaigns:
+            shown |= variant_paywalls(campaign)
+        for missing in sorted(shown - set(paywalls)):
+            found = await self._paywall(client, missing)
+            if found is not None:
+                paywalls[missing] = parse_paywall(found)
+        rows = [row for c in campaigns for row in campaign_rows(app, c, paywalls)]
+        rows += unshown_rows(app, paywalls, shown)
+        return sort_rows(rows)
+
+    async def pull_paywall_configs_to_lake(self, client: HttpClient, writer: LakeWriter) -> list[PullRecord]:
+        """One full-snapshot ``paywall_configs`` pull per application, written only after every page of both
+        lists was read (V-02); an unchanged snapshot writes nothing (V-08). A 403 is an optional
+        ``PermissionMissing`` naming the scope and writes nothing. Only the writer process calls this
+        (T-01)."""
+        records = []
+        for app in self.application_ids():
+            rows = await self.paywall_configs(client, app)
+            meta = PullMeta(
+                source=SOURCE, stream=PAYWALL_CONFIGS, account_id=app, api_version=REST_API_VERSION
+            )
+            batches = [pa.RecordBatch.from_pylist(rows, schema=PAYWALL_CONFIGS_SCHEMA)] if rows else []
+            records.append(writer.write_pull(meta, PAYWALL_CONFIGS_SCHEMA, batches))
+        return records
+
+    async def _test_configuration(self, client: HttpClient, credential: Mapping[str, str], app: str) -> str:
+        """One page of campaigns and of paywalls: whether the optional configuration stream is readable."""
+        headers = {"Authorization": f"Bearer {self.api_key(credential)}", "Accept": "application/json"}
+        try:
+            for path, scope in (("/campaigns", SCOPE_CAMPAIGNS), ("/paywalls", SCOPE_PAYWALLS)):
+                async with self._scope(scope):
+                    body = await client.get(
+                        f"{REST_BASE}{path}", params={"application_id": app, "limit": "1"}, headers=headers
+                    )
+                list_items(body, path)
+        except PermissionMissing as exc:
+            return f" Paywall configuration is not readable (optional; needs an {exc.permission})."
+        return " Paywall configuration (campaigns and paywalls) is readable."
+
     # --- lake -----------------------------------------------------------------------------------------
 
     def _meta(self, stream: str, app: str, first: date | None = None, last: date | None = None) -> PullMeta:
@@ -369,15 +486,18 @@ class SuperwallConnector:
 
     async def test_connection(self, credential: Mapping[str, str]) -> ConnectionCheck:
         """``DESCRIBE`` every table the connection reads: the key, its ``data:read`` scope, the organization
-        and the pinned columns are checked in one go."""
+        and the pinned columns are checked in one go; then one page of campaigns and paywalls tells whether
+        the optional paywall configuration is readable."""
         client = self.client()
         for stream in DATA_STREAMS:
             await self.describe(client, TABLES[stream], credential)
         apps = self.application_ids(credential)
+        configuration = await self._test_configuration(client, credential, apps[0])
         return ConnectionCheck(
             message=(
                 f"Superwall organization {self.organization_id(credential)} is readable with data:read and "
                 f"its tables have the expected columns; {len(apps)} application(s): {', '.join(apps)}. "
                 "Superwall publishes no retention period: the first pull measures the earliest available row."
+                + configuration
             )
         )

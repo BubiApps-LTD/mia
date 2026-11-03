@@ -11,12 +11,13 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { splitList } from "@/lib/utils";
 import { AppsEditor } from "@/projects/apps-editor";
+import { CvSchemasEditor } from "@/projects/cv-schemas-editor";
 import { ReposEditor } from "@/projects/repos-editor";
 import { useProjectUpdate } from "@/projects/shared";
 import { SourcesEditor } from "@/projects/sources-editor";
 import { SourceCards } from "@/sources/source-cards";
 
-const TABS = ["Apps", "Sources", "Repos"] as const;
+const TABS = ["Apps", "Sources", "Repos", "SKAN schemas"] as const;
 type Tab = (typeof TABS)[number];
 
 export function ProjectPage({ projectId }: { projectId: string }) {
@@ -78,9 +79,9 @@ function ProjectView({ detail }: { detail: ProjectDetail }) {
                 tabs.current[index] = node;
               }}
               role="tab"
-              id={`${ids}-tab-${name}`}
+              id={`${ids}-tab-${String(index)}`}
               aria-selected={tab === name}
-              aria-controls={`${ids}-panel-${name}`}
+              aria-controls={`${ids}-panel-${String(index)}`}
               tabIndex={tab === name ? 0 : -1}
               variant={tab === name ? "default" : "ghost"}
               onClick={() => {
@@ -93,8 +94,8 @@ function ProjectView({ detail }: { detail: ProjectDetail }) {
         </div>
         <div
           role="tabpanel"
-          id={`${ids}-panel-${tab}`}
-          aria-labelledby={`${ids}-tab-${tab}`}
+          id={`${ids}-panel-${String(TABS.indexOf(tab))}`}
+          aria-labelledby={`${ids}-tab-${String(TABS.indexOf(tab))}`}
           tabIndex={0}
           className="pt-4"
         >
@@ -109,6 +110,7 @@ function ProjectView({ detail }: { detail: ProjectDetail }) {
             </div>
           ) : null}
           {tab === "Repos" ? <ReposEditor projectId={detail.project.project_id} /> : null}
+          {tab === "SKAN schemas" ? <CvSchemasEditor detail={detail} /> : null}
         </div>
       </div>
     </section>

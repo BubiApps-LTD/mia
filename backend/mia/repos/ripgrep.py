@@ -10,7 +10,9 @@ never follows a symlink, skips binary files and files over the size limit, searc
 ``.git``, and gets an exclusion glob for every read deny list pattern (S-04; the caller filters again).
 The pattern is passed with ``--regexp=`` so it can never be read as an option; ripgrep's regex engine has
 no backtracking, so a hostile pattern cannot run away. Output is read as a stream and the process is
-stopped once ``limit`` matches are in or after ``TIMEOUT_SECONDS``.
+stopped once ``limit`` matches are in or after ``TIMEOUT_SECONDS``. A file keeps at most ``PER_FILE``
+matching lines; ripgrep is asked for one more so a file cut by that cap is reported (P8.05), never passed
+off as a complete answer.
 """
 
 import json
@@ -24,7 +26,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 
-__all__ = ["TIMEOUT_SECONDS", "RipgrepError", "SearchHit", "run_ripgrep"]
+__all__ = ["PER_FILE", "TIMEOUT_SECONDS", "RipgrepError", "SearchHit", "SearchResult", "run_ripgrep"]
 
 TIMEOUT_SECONDS: Final = 30.0
 MAX_COLUMNS: Final = 2_000
@@ -42,6 +44,15 @@ class SearchHit:
     text: str
     match: bool
     """True for a matching line, False for a context line."""
+
+
+@dataclass(frozen=True)
+class SearchResult:
+    hits: list[SearchHit]
+    more: bool
+    """True when more than ``limit`` lines matched."""
+    capped: tuple[str, ...]
+    """Files (in ripgrep's path form) with more than ``PER_FILE`` matching lines; only the first are kept."""
 
 
 def find_rg() -> str | None:
@@ -72,8 +83,9 @@ def run_ripgrep(
     max_filesize: int = 2_000_000,
     rg: str | None = None,
     timeout: float = TIMEOUT_SECONDS,
-) -> tuple[list[SearchHit], bool]:
-    """Matching lines (with ``context`` lines around them); ``True`` when more than ``limit`` matched."""
+) -> SearchResult:
+    """Matching lines (with ``context`` lines around them), whether ``limit`` cut them and which files the
+    per-file cap cut."""
     binary = rg or find_rg()
     if binary is None:
         raise RipgrepError("ripgrep (rg) is not installed; repo_search needs it")
@@ -87,7 +99,7 @@ def run_ripgrep(
         "--glob-case-insensitive",
         f"--max-filesize={max_filesize}",
         f"--max-columns={MAX_COLUMNS}",
-        f"--max-count={PER_FILE}",
+        f"--max-count={PER_FILE + 1}",  # the extra match only reveals the cap
         "--sort=path",
     ]
     if fixed_strings:
@@ -117,6 +129,9 @@ def run_ripgrep(
     matches = 0
     more = False
     pending: list[SearchHit] = []  # context lines read after the limit was reached
+    per_file: dict[str, int] = {}
+    last_kept: dict[str, int] = {}  # line of the last kept match per file
+    capped: list[str] = []
     try:
         assert proc.stdout is not None  # noqa: S101 - PIPE
         for raw in proc.stdout:
@@ -134,6 +149,14 @@ def run_ripgrep(
             if path is None or line_text is None or not isinstance(number, int):
                 continue
             hit = SearchHit(path, number, line_text.rstrip("\r\n"), kind == "match")
+            if per_file.get(path, 0) >= PER_FILE:  # past the per-file cap: trailing context of the last only
+                if hit.match and path not in capped:
+                    capped.append(path)
+                if hit.match or number > last_kept[path] + context:
+                    continue
+            elif hit.match and matches < limit:
+                per_file[path] = per_file.get(path, 0) + 1
+                last_kept[path] = number
             if matches < limit:
                 hits.append(hit)
                 matches += hit.match
@@ -161,4 +184,4 @@ def run_ripgrep(
         message = err.decode("utf-8", errors="replace").strip().splitlines()
         detail = " | ".join(m.strip() for m in message if m.strip())[:500] or "no output"
         raise RipgrepError(f"the search failed: {detail}")
-    return hits, more
+    return SearchResult(hits, more, tuple(capped))

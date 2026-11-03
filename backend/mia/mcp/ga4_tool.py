@@ -56,6 +56,7 @@ from mia.lake.writer import LakeWriter
 from mia.mcp.budget import Page
 from mia.mcp.read_tools import Budget, Project, ResultPage
 from mia.mcp.reader import Caller, ReadError, ReadService
+from mia.state.action_log import applied_changes
 from mia.state.ga4 import Ga4ToolLedger, SavedReportStore
 from mia.state.projects import ProjectStore
 
@@ -345,6 +346,7 @@ def refresh_warehouse(folder: Path, engine: Engine) -> int:
             load_models(models_dir()),
             load_catalog(catalog_dir()),
             ProjectStore(engine).snapshot(),
+            actions=applied_changes(engine),
         )
         generation = publish_warehouse(result.path, folder, GenerationStore(engine))
         in_use = lake_files_in_use(folder)

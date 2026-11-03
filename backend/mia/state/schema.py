@@ -194,6 +194,26 @@ project_repos = Table(
     Index("ix_project_repos_connection_id", "connection_id"),
 )
 
+# --- SKAN conversion value schemas (revision 0019, P6.11) -------------------------------------------------
+# A conversion value schema the user entered in the panel for one iOS app of a project: what each fine or
+# coarse value of a postback window meant from ``valid_from`` on (until the app's next entered version).
+# ``entries`` is a JSON list of {postback_window, fine_value, coarse_value, meaning}. The writer copies the
+# rows into core.user_cv_schemas on every warehouse run; hist.conversion_value_schemas versions them.
+
+cv_schemas = Table(
+    "cv_schemas",
+    metadata,
+    Column("schema_id", Text, primary_key=True),
+    Column("project_id", Text, ForeignKey("projects.project_id", ondelete="RESTRICT"), nullable=False),
+    Column("app_id", Text, ForeignKey("apps.app_id", ondelete="RESTRICT"), nullable=False),
+    Column("valid_from", Text, nullable=False),  # ISO 8601 UTC
+    Column("entries", Text, nullable=False),  # JSON list
+    Column("note", Text),  # the user's own label, untrusted text
+    Column("created_at", Text, nullable=False),  # ISO 8601 UTC
+    Index("ux_cv_schemas_app_valid_from", "app_id", "valid_from", unique=True),
+    Index("ix_cv_schemas_project_id", "project_id"),
+)
+
 # --- repo sync (revision 0013, P8.02) ------------------------------------------------------------------
 # One row per local shallow clone under <data>/repos/<owner>/<name> (keyed by the canonical owner/name, so
 # projects that bind the same repository share one clone): its history depth for repo_log and the outcome

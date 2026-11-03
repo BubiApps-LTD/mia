@@ -44,6 +44,7 @@ Connect it on the Adjust card of the project's **Sources** tab (or the setup wiz
 | Stream | Backfill depth | Restatement | Retention at the source |
 |---|---|---|---|
 | `report_daily` | 730 days | 14 days | not limited |
+| `skad_daily` | 730 days | 40 days | not limited |
 | `raw_activities` | 0 days | 0 days | not limited |
 | `plan_access` | 0 days | 0 days | not limited |
 | `history_start` | 0 days | 0 days | not limited |

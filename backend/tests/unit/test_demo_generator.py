@@ -44,6 +44,7 @@ from mia.warehouse import (
     publish_projects,
     rebuild_warehouse,
 )
+from mia.warehouse.actions import publish_actions
 from mia.warehouse.builder import ALL, Partitions
 from mia.warehouse.graph import models_dir
 
@@ -151,14 +152,14 @@ def test_known_truths_are_seeded_not_computed(demo: Demo) -> None:
 
 def test_core_spend_equals_the_seeded_spend(demo: Demo) -> None:
     core = {
-        (platform, campaign, day): (amount, currency, tz)
-        for platform, campaign, day, amount, currency, tz in demo.rows(
-            "SELECT platform, campaign_id, source_date, sum(spend), any_value(currency), any_value(source_tz)"
-            " FROM core.ad_perf_campaign_country_daily GROUP BY ALL"
+        (platform, campaign, day, country): (amount, currency, tz)
+        for platform, campaign, day, country, amount, currency, tz in demo.rows(
+            "SELECT platform, campaign_id, source_date, country, sum(spend), any_value(currency),"
+            " any_value(source_tz) FROM core.ad_perf_campaign_country_daily GROUP BY ALL"
         )
     }
     truth = {
-        (s.source, s.campaign_id, s.source_date): (s.amount, s.currency, s.source_tz)
+        (s.source, s.campaign_id, s.source_date, s.country): (s.amount, s.currency, s.source_tz)
         for s in demo.truths.spend
     }
     assert core == truth
@@ -260,24 +261,52 @@ def test_network_claims_overlap_and_stay_below_true_installs(demo: Demo) -> None
     assert by_product[("meta_ads", "aem")] >= by_product[("meta_ads", "skan")] > 0
 
 
+def test_core_claims_and_paying_users_equal_the_seeded_truths(demo: Demo) -> None:
+    """P11.11: the networks' claims per campaign-country-day and the paying users per project are seeded."""
+    core = {
+        (platform, campaign, day, country): claim
+        for platform, campaign, day, country, claim in demo.rows(
+            "SELECT platform, campaign_id, source_date, country, installs_reported"
+            " FROM core.ad_perf_campaign_country_daily"
+        )
+    }
+    truth = {
+        (s.source, s.campaign_id, s.source_date, s.country): s.installs_claimed for s in demo.truths.spend
+    }
+    assert core == truth
+    assert any(c is None for c in truth.values())
+    users = {
+        project: (int(n), int(matched))
+        for project, n, matched in demo.rows(
+            "SELECT r.project_id, count(DISTINCT r.user_key), count(DISTINCT c.user_key)"
+            " FROM core.revenue_events AS r LEFT JOIN link.attribution_claims AS c ON c.user_key = r.user_key"
+            " WHERE r.user_key IS NOT NULL GROUP BY ALL"
+        )
+    }
+    seeded = {u.project_id: (u.users, u.users_with_attribution) for u in demo.truths.paying_users}
+    assert users == seeded
+    assert all(n > matched > 0 for n, matched in seeded.values())
+
+
 def test_cohort_revenue_matches_truth_with_late_refunds(demo: Demo) -> None:
     apps = _app_by_store_ref(demo.identity)
-    cohort: dict[tuple[date, str, int, str], Decimal] = defaultdict(Decimal)
+    cohort: dict[tuple[date, str, int, str, str], Decimal] = defaultdict(Decimal)
     rows = demo.rows(
         "SELECT store, store_app_ref, timezone('UTC', first_seen_at), timezone('UTC', occurred_at),"
-        " currency, price, event_type, user_key"
+        " country, currency, price, event_type, user_key"
         " FROM core.revenue_events"
     )
     late_refunds = missing_ids = 0
-    for store, ref, first_seen, occurred, currency, price, kind, user in rows:
+    for store, ref, first_seen, occurred, country, currency, price, kind, user in rows:
         day = first_seen.date()
-        cohort[(day, apps[(store, ref)].app_id, (occurred.date() - day).days, currency)] += price
+        cohort[(day, apps[(store, ref)].app_id, (occurred.date() - day).days, country, currency)] += price
         if kind == "refund":
             assert price < 0
             late_refunds += 1
         missing_ids += user is None
     truth = {
-        (c.cohort_date, c.app_id, c.day_offset, c.currency): c.amount for c in demo.truths.cohort_revenue
+        (c.cohort_date, c.app_id, c.day_offset, c.country, c.currency): c.amount
+        for c in demo.truths.cohort_revenue
     }
     assert dict(cohort) == truth
     assert late_refunds > 0
@@ -382,6 +411,7 @@ def test_incremental_run_over_demo_pulls_equals_a_rebuild(tmp_path: Path) -> Non
     with duckdb.connect(str(tmp_path / "incremental.duckdb")) as conn:
         attach_lake(conn, lake)
         publish_projects(conn, snapshot)
+        publish_actions(conn)  # P9.16: core.mia_actions, empty without applied actions
         WarehouseBuilder(graph).build(conn)
         written, _ = write_pulls(lake, world.pulls[cut:])
         changes: dict[str, Partitions] = {}

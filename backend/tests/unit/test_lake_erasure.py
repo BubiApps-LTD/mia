@@ -160,6 +160,42 @@ def test_saved_proposal_evidence_and_rationale_are_scrubbed_as_valid_json(tmp_pa
         engine.dispose()
 
 
+def test_an_erased_numeric_id_in_saved_proposal_evidence_is_scrubbed(tmp_path: Path) -> None:
+    """P9.15: ``_cell`` keeps int and float evidence cells as JSON numbers; an erased numeric id goes too."""
+    from sqlalchemy import select, update
+
+    from mia.lake.erasure import scrub_surfaces
+    from mia.state import open_state, state_path
+    from mia.state.schema import action_proposals
+
+    store = make_store(tmp_path)
+    store.remember("evidence", "placeholder")
+    snapshot = [
+        {
+            "label": "evidence",
+            "sql": "SELECT 1",
+            "columns": ["user_id", "other", "flag", "spend", "hashed"],
+            "rows": [[48213907, 48213, True, 1.5, 77001.0], [5, 48213907.0, False, None, 9]],
+        }
+    ]
+    engine = open_state(state_path(tmp_path))
+    try:
+        with engine.begin() as conn:
+            conn.execute(update(action_proposals).values(evidence=json.dumps(snapshot)))
+        assert scrub_surfaces(tmp_path, engine, {"48213907"}, {id_hash("77001")}) >= 1
+        with engine.connect() as conn:
+            ((evidence,),) = conn.execute(select(action_proposals.c.evidence)).fetchall()
+        assert "48213907" not in evidence
+        assert "77001" not in evidence
+        assert json.loads(evidence)[0]["rows"] == [
+            [SCRUBBED, 48213, True, 1.5, SCRUBBED],
+            [5, SCRUBBED, False, None, 9],
+        ]
+        assert scrub_surfaces(tmp_path, engine, {"48213907"}, {id_hash("77001")}) == 0
+    finally:
+        engine.dispose()
+
+
 @pytest.fixture
 def folder(tmp_path: Path) -> Path:
     store = make_store(tmp_path)
@@ -474,3 +510,43 @@ def test_ga4_export_ids_match_and_their_metadata_does_not() -> None:
         schema=schema,
     )
     assert matching_rows(batch, {"123"}) == {0, 1, 2, 4}
+
+
+def test_integer_ids_in_the_ga4_export_match_and_integer_metadata_does_not() -> None:
+    """P7.17: an id sent as a number (a ``user_id`` event parameter's or user property's ``int_value``, an
+    integer id column) matches as its decimal text; integer metadata beside it (``set_timestamp_micros``,
+    ``event_timestamp``, another parameter's ``int_value``) never does."""
+    from mia.connectors.bigquery_bridge.events import EXPORT_COLUMNS
+    from mia.lake.suppression import drop_suppressed, hashed_values
+
+    schema = pa.schema(EXPORT_COLUMNS)
+
+    def event(**values: Any) -> dict[str, Any]:
+        return {f.name: values.get(f.name) for f in schema}
+
+    def number(key: str, value: int, **extra: int) -> dict[str, Any]:
+        return {"key": key, "value": {"int_value": value, **extra}}
+
+    batch = pa.RecordBatch.from_pylist(
+        [
+            event(event_params=[number("user_id", 123)]),  # 0
+            event(event_params=[number("level", 123)]),  # 1: not an id parameter
+            event(user_properties=[number("customer_user_id", 123, set_timestamp_micros=7)]),  # 2
+            event(user_properties=[number("customer_user_id", 7, set_timestamp_micros=123)]),  # 3: metadata
+            event(user_properties=[number("plan", 123)]),  # 4
+            event(event_timestamp=123, event_bundle_sequence_id=123),  # 5: integer columns, not ids
+        ],
+        schema=schema,
+    )
+    assert matching_rows(batch, {"123"}) == {0, 2}
+    assert matching_rows(batch, {"7"}) == {3}
+    assert hashed_values(batch, {id_hash("123")}) == {"123"}
+    assert drop_suppressed(batch, {id_hash("123")}).num_rows == 4
+
+    # an integer id column (a numeric user id) matches the same way; its integer siblings do not
+    ids = pa.RecordBatch.from_pylist(
+        [{"user_id": 42, "level": 9}, {"user_id": 9, "level": 42}, {"user_id": None, "level": 42}],
+        schema=pa.schema([pa.field("user_id", pa.int64()), pa.field("level", pa.uint32())]),
+    )
+    assert matching_rows(ids, {"42"}) == {0}
+    assert hashed_values(ids, {id_hash("42"), id_hash("9")}) == {"42", "9"}

@@ -3,14 +3,21 @@
 """C-17 ECB exchange rates (docs/connectors/ecb-fx.md): daily euro reference rates, no credential.
 
 One stream, ``daily_rates``: every daily euro foreign exchange reference rate (series ``EXR`` with key
-``D..EUR.SP00.A``) from the ECB Data Portal's SDMX 2.1 REST data API, in SDMX-CSV 1.0.0. Each observation
+``D..EUR.SP00.A``) from the ECB Data Portal's SDMX 2.1 REST data API, as ``text/csv``. Each observation
 is the number of units of ``CURRENCY`` for one ``CURRENCY_DENOM`` (always EUR); the raw row keeps it as
 ``base`` = EUR, ``quote`` = the currency, ``rate`` exact as published (``DECIMAL(38,9)``, never a float).
 MIA computes no cross rate (U-01); the agent does.
 
-- **T-08:** the pinned version is the SDMX-CSV version sent in ``Accept`` on every request.
+- **T-08:** the pinned version is the version of the ECB's ``EXR`` dataflow, named in every request path as
+  ``ECB,EXR,1.0`` (the portal answers an unknown version with HTTP 404). Every request sends
+  ``Accept: text/csv``, the ID-coded CSV (``KEY``, one column per dimension, ``TIME_PERIOD``, ``OBS_VALUE``);
+  the portal answers HTTP 406 to ``application/vnd.sdmx.data+csv`` since 2026-11 (P12.11), and its
+  ``application/vnd.ecb.data+csv`` variant carries labels instead of codes. An answer in any other media
+  type is a ``BadResponse``.
 - **Windows:** a pull is split into ``max_window_days`` chunks, oldest first. A window with no observation
-  (a weekend, a TARGET holiday) is answered with HTTP 404 "No results found" and is an empty window.
+  (a weekend, a TARGET holiday) is answered with HTTP 200 and an empty body and is an empty window. HTTP 404
+  (an unknown dataflow version or series) is a ``RequestRejected``, never an empty window, so a withdrawn
+  version cannot silently empty the lake.
 - **Lake:** one pull per requested window under the single account ``ecb``; the stream replaces the
   account days of its window (``replace_scope``), so a day the ECB withdrew disappears with the next pull.
 - **Fake API** (``fake.py``): the contract suite and the fixture scenario drive it through the base client.
@@ -19,7 +26,7 @@ MIA computes no cross rate (U-01); the agent does.
 import csv
 import io
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal, InvalidOperation
@@ -32,7 +39,6 @@ from mia.connectors.base import (
     BadResponse,
     ConnectorSpec,
     HttpClient,
-    RequestRejected,
     load_spec,
     split_window,
 )
@@ -40,12 +46,13 @@ from mia.connectors.base.spec import RateLimitSpec
 from mia.lake.manifest import PullRecord
 from mia.lake.writer import LakeWriter, PullMeta
 
-API_VERSION: Final = "1.0.0"
-"""SDMX-CSV version of the ECB Data Portal's SDMX 2.1 REST data API (T-08, docs/deprecations.yaml)."""
+API_VERSION: Final = "1.0"
+"""Version of the ECB ``EXR`` dataflow the data API is asked for (T-08, docs/deprecations.yaml)."""
 
 HOST: Final = "data-api.ecb.europa.eu"
-DATA_URL: Final = f"https://{HOST}/service/data/EXR/D..EUR.SP00.A"
-ACCEPT: Final = f"application/vnd.sdmx.data+csv;version={API_VERSION}"
+DATA_URL: Final = f"https://{HOST}/service/data/ECB,EXR,{API_VERSION}/D..EUR.SP00.A"
+ACCEPT: Final = "text/csv"
+"""The media type the portal serves the ID-coded CSV as (it lists no versioned SDMX-CSV type, P12.11)."""
 SOURCE: Final = "ecb_fx"
 STREAM: Final = "daily_rates"
 ACCOUNT: Final = "ecb"
@@ -103,11 +110,16 @@ def _rate(text: str, where: str) -> Decimal | None:
 
 
 def parse_csv(body: str) -> list[FxRate]:
-    """The daily EUR reference rates of one SDMX-CSV answer; other columns and series are ignored."""
+    """The daily EUR reference rates of one CSV answer; other columns and series are ignored.
+
+    An empty answer is the portal's "no observation in the window".
+    """
+    if not body.strip():
+        return []
     reader = csv.DictReader(io.StringIO(body))
     missing = [c for c in _REQUIRED if c not in (reader.fieldnames or ())]
     if missing:
-        raise BadResponse(f"SDMX-CSV answer lacks the columns {', '.join(missing)}")
+        raise BadResponse(f"CSV answer lacks the columns {', '.join(missing)}")
     rates: list[FxRate] = []
     for line, row in enumerate(reader, start=2):
         where = f"line {line}"
@@ -133,7 +145,7 @@ def parse_csv(body: str) -> list[FxRate]:
             rates.append(FxRate(day, "EUR", quote, rate))
     keys = [(r.source_date, r.quote) for r in rates]
     if len(set(keys)) != len(keys):
-        raise BadResponse("SDMX-CSV answer repeats a currency on one day")
+        raise BadResponse("CSV answer repeats a currency on one day")
     return sorted(rates)
 
 
@@ -176,24 +188,22 @@ class EcbFxConnector:
         """Every rate of ``[start, end]`` (at most ``max_window_days``) in one request."""
         if (end - start).days + 1 > self.max_window_days:
             raise ValueError(f"window {start}..{end} is longer than {self.max_window_days} days")
-        try:
-            response = await client.request(
-                "GET",
-                DATA_URL,
-                params={
-                    "startPeriod": start.isoformat(),
-                    "endPeriod": end.isoformat(),
-                    "detail": "dataonly",
-                },
-                headers={"Accept": ACCEPT},
-            )
-        except RequestRejected as exc:
-            if exc.status == 404:  # "No results found": no business day in the window
-                return []
-            raise
+        response = await client.request(
+            "GET",
+            DATA_URL,
+            params={
+                "startPeriod": start.isoformat(),
+                "endPeriod": end.isoformat(),
+                "detail": "dataonly",
+            },
+            headers={"Accept": ACCEPT},
+        )
+        media = _media_type(response.headers)
+        if media is not None and media != ACCEPT:
+            raise BadResponse(f"answer from {HOST} is {media[:60]!r}, not {ACCEPT}")
         body = response.body
         if not isinstance(body, bytes | bytearray):
-            raise BadResponse(f"answer from {HOST} is not SDMX-CSV")
+            raise BadResponse(f"answer from {HOST} is not {ACCEPT}")
         try:
             text = bytes(body).decode("utf-8-sig")
         except UnicodeDecodeError:
@@ -238,6 +248,13 @@ class EcbFxConnector:
             )
             records.append(writer.write_pull(meta, SCHEMA, _batches(rates)))
         return records
+
+
+def _media_type(headers: Mapping[str, str]) -> str | None:
+    """The answer's media type without parameters, lower case; ``None`` when it names none."""
+    value = next((v for k, v in headers.items() if k.lower() == "content-type"), "")
+    media = value.split(";", 1)[0].strip().lower()
+    return media or None
 
 
 def _batches(rates: Sequence[FxRate]) -> Iterable[pa.RecordBatch]:

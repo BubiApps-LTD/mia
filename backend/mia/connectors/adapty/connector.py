@@ -15,7 +15,12 @@ pull and the ``adapty_app`` binding that gives the rows their project (U-09).
   only after every chart of the window was read → ``core.vendor_charts`` (``vendor_computed``).
 - **Plan access** (ADR-0030): the export is on every Adapty plan, so there is no plan gate; a missing
   bucket means the export is not configured. A 403 of the Analytics API stops only that optional stream.
-- **The server API has no bulk list**, so there is no REST scan.
+- **The server API has no bulk list** of profiles or events, so there is no REST scan.
+- **Paywall configuration** (``paywalls.py``, P7.14, owner decision KR4, optional): with the secret key,
+  ``pull_paywall_configs_to_lake`` lists the app's paywalls through the server-side API and reads each one
+  with its remote configs as one daily full-snapshot ``paywall_configs`` pull (``append``) →
+  ``hist.paywall_config``. The public API has no placement or A/B test endpoint, so those stay NULL. A 403
+  or a missing key stops only that stream (``optional``).
 """
 
 import json
@@ -26,6 +31,7 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any, Final
+from urllib.parse import quote
 
 import pyarrow as pa
 
@@ -40,6 +46,19 @@ from mia.connectors.adapty.analytics import (
     sort_rows,
 )
 from mia.connectors.adapty.export import EVENTS, PAYWALL_VISITS, SCHEMAS, read_export_file
+from mia.connectors.adapty.paywalls import (
+    PAGE_SIZE,
+    PAYWALL_CONFIGS_SCHEMA,
+    PAYWALLS_URL,
+    PERMISSION_SERVER,
+    SERVER_API_VERSION,
+    is_deleted,
+    page_of,
+    paywall_id,
+    paywall_row,
+    sort_paywalls,
+)
+from mia.connectors.adapty.paywalls import STREAM as PAYWALL_CONFIGS
 from mia.connectors.base import (
     AuthError,
     BadResponse,
@@ -71,7 +90,11 @@ _NO_KEY: Final = "no-key-configured"
 """Sent when neither a credential nor the environment names a key: only a fake API accepts it."""
 _DOCS_APP: Final = "docs-app"
 
-RAW_SCHEMAS: Final[Mapping[str, pa.Schema]] = {**SCHEMAS, ANALYTICS_STREAM: ANALYTICS_SCHEMA}
+RAW_SCHEMAS: Final[Mapping[str, pa.Schema]] = {
+    **SCHEMAS,
+    ANALYTICS_STREAM: ANALYTICS_SCHEMA,
+    PAYWALL_CONFIGS: PAYWALL_CONFIGS_SCHEMA,
+}
 """Every declared stream's raw schema; the warehouse stands in an empty view for a stream without pulls."""
 
 CAPABILITIES: Final[Sequence[Mapping[str, str]]] = (
@@ -302,6 +325,58 @@ class AdaptyConnector:
             records.append(writer.write_pull(meta, ANALYTICS_SCHEMA, batches))
         return records
 
+    # --- paywall configuration (P7.14, optional) -------------------------------------------------------
+
+    def _server_key(self, credential: Mapping[str, str] | None = None) -> str:
+        """The secret key for the server-side API; without one the optional stream is not configured."""
+        try:
+            return self._key(credential)
+        except AuthError:
+            raise PermissionMissing(
+                f"no secret API key is configured (needs {PERMISSION_SERVER})",
+                permission=PERMISSION_SERVER,
+                optional=True,
+            ) from None
+
+    async def _server_get(
+        self, client: HttpClient, url: str, key: str, params: Mapping[str, str] | None = None
+    ) -> dict[str, Any]:
+        headers = {"Authorization": f"Api-Key {key}", "Accept": "application/json"}
+        async with self._needs(PERMISSION_SERVER, optional=True):
+            return await client.get(url, params=params, headers=headers)
+
+    async def paywall_configs(self, client: HttpClient, key: str | None = None) -> list[Row]:
+        """Every paywall of the app that is not deleted, read one by one with its remote configs."""
+        key = key or self._server_key()
+        listed: list[object] = []
+        number = 1
+        while True:
+            body = await self._server_get(
+                client, PAYWALLS_URL, key, {"page[number]": str(number), "page[size]": str(PAGE_SIZE)}
+            )
+            items, pages = page_of(body)
+            listed += items
+            if number >= pages or not items:
+                break
+            number += 1
+        rows = []
+        for pid in sorted({paywall_id(i) for i in listed if not is_deleted(i)}):
+            detail = await self._server_get(client, f"{PAYWALLS_URL}{quote(pid, safe='')}/", key)
+            if not is_deleted(detail):
+                rows.append(paywall_row(self.app_id, detail))
+        return sort_paywalls(rows)
+
+    async def pull_paywall_configs_to_lake(self, client: HttpClient, writer: LakeWriter) -> PullRecord:
+        """The app's paywalls as one full-snapshot pull, written only after the last page and paywall were
+        read (V-02); an unchanged snapshot writes nothing (V-08). A 403 or a missing key is an optional
+        ``PermissionMissing`` and writes nothing. Only the writer process calls this (T-01)."""
+        rows = await self.paywall_configs(client)
+        meta = PullMeta(
+            source=SOURCE, stream=PAYWALL_CONFIGS, account_id=self.app_id, api_version=SERVER_API_VERSION
+        )
+        batches = [pa.RecordBatch.from_pylist(rows, schema=PAYWALL_CONFIGS_SCHEMA)] if rows else []
+        return writer.write_pull(meta, PAYWALL_CONFIGS_SCHEMA, batches)
+
     # --- source card ----------------------------------------------------------------------------------
 
     async def discover(self, credential: Mapping[str, str]) -> Sequence[DiscoveredPart]:
@@ -338,4 +413,10 @@ class AdaptyConnector:
                 )
             else:
                 notes.append("The Analytics Export API is readable.")
+            try:
+                await self._server_get(client, PAYWALLS_URL, self._key(credential), {"page[size]": "1"})
+            except PermissionMissing:
+                notes.append(f"Paywall configuration is not readable (optional; needs {PERMISSION_SERVER}).")
+            else:
+                notes.append("Paywall configuration is readable.")
         return ConnectionCheck(message=" ".join(notes))

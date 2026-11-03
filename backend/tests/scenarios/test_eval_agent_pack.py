@@ -195,3 +195,74 @@ def test_evaluator_turns_red_on_deliberate_violations(run: Run, question: str, f
             answer.provenance.pop("core.fx_rates")
     failures = evaluate(answers, run.truths, run.identity, run.fx)
     assert any(question in f and fragment in f for f in failures), failures
+
+
+def _shift(breakdown: dict[str, Decimal], to: str | None = None) -> None:
+    """Tamper a breakdown so that its sum stays the truth: move one row's value to another row."""
+    keys = sorted(breakdown)
+    source = keys[0]
+    target = to if to is not None else keys[1]
+    breakdown[target] = breakdown.get(target, Decimal(0)) + breakdown.pop(source)
+
+
+@pytest.mark.parametrize(
+    ("question", "name", "to"),
+    [
+        ("Q-01", "spend_usd_by_app", None),
+        ("Q-01", "revenue_usd_by_app", None),
+        ("Q-01", "troas_by_app", None),
+        ("Q-01", "spend_usd_by_country", None),
+        ("Q-01", "spend_usd_by_country", "XX"),  # every amount of a country on an invalid country
+        ("Q-01", "revenue_usd_by_country", "XX"),
+        ("Q-04", "spend_usd_by_country", "XX"),
+        ("Q-04", "revenue_usd_by_country", None),
+    ],
+)
+def test_evaluator_checks_app_and_country_rows_not_only_their_sum(
+    run: Run, question: str, name: str, to: str | None
+) -> None:
+    """P11.10: a breakdown with fabricated rows fails even when its sum (and the totals) stay the truth."""
+    project = sorted(run.answers)[0]
+    answers, answer = _broken(run, project, question)
+    breakdown = answer.numbers[name]
+    assert len(breakdown) >= 2
+    total = sum(breakdown.values(), Decimal(0))
+    _shift(breakdown, to)
+    assert sum(breakdown.values(), Decimal(0)) == total
+    failures = evaluate(answers, run.truths, run.identity, run.fx)
+    assert any(question in f and name in f for f in failures), failures
+
+
+@pytest.mark.parametrize(
+    ("name", "tamper"),
+    [
+        ("claimed_installs", "negative"),
+        ("claimed_installs", "shifted"),
+        ("suppressed_claim_rows", "dropped"),
+        ("paying_users", "negative"),
+        ("paying_users_with_claim", "impossible"),
+        ("paying_users_with_claim", "lost"),
+    ],
+)
+def test_evaluator_checks_the_q08_attribution_figures(run: Run, name: str, tamper: str) -> None:
+    """P11.11: negative or impossible attribution figures, or every user-to-claim match lost, turn it red."""
+    project = sorted(run.answers)[0]
+    answers, answer = _broken(run, project, "Q-08")
+    n = answer.numbers
+    assert n["paying_users"] > n["paying_users_with_claim"] > 0
+    match tamper:
+        case "negative" if name == "claimed_installs":
+            first = sorted(n[name])[0]
+            n[name][first] = -n[name][first] - 1
+        case "shifted":  # the total stays, the networks are wrong
+            _shift(n[name])
+        case "dropped":
+            n[name] = {}
+        case "negative":
+            n[name] = -1
+        case "impossible":  # more matched users than paying users
+            n[name] = n["paying_users"] + 1
+        case "lost":  # a regression that loses every user-to-claim match
+            n[name] = 0
+    failures = evaluate(answers, run.truths, run.identity, run.fx)
+    assert any("Q-08" in f and name in f.replace(" ", "_") for f in failures), failures

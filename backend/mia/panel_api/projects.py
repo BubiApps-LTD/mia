@@ -12,12 +12,16 @@
 - ``DELETE /api/projects/{id}/apps/{app_id}``: remove an app (and the store binding it created).
 - ``POST /api/projects/{id}/bindings``, ``DELETE /api/projects/{id}/bindings``: mark or unmark the part of a
   connection that belongs to the project (an ad account, a RevenueCat project...).
+- ``GET /api/projects/{id}/cv-schemas``, ``POST`` and ``DELETE /api/projects/{id}/cv-schemas/{schema_id}``:
+  the SKAN conversion value schemas the user enters for the project's iOS apps (P6.11), one version per app
+  and start day; ``hist.conversion_value_schemas`` dates them.
 
 Rows go to ``state.sqlite``; the next warehouse run copies them into ``core.projects``, ``core.apps`` and
 ``core.project_bindings`` (``mia.warehouse.projects``). A project's data never leaves its scope (U-09): a
 project-level connection of another project cannot be bound, and a store key belongs to one project.
 """
 
+from datetime import UTC, date, datetime, time
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
@@ -29,6 +33,8 @@ from mia.state.projects import (
     App,
     Binding,
     Connection,
+    CvEntry,
+    CvSchema,
     Project,
     ProjectConflictError,
     ProjectModelError,
@@ -139,6 +145,33 @@ class BindingCreate(_Body):
     selector_value: str = Field(min_length=1, max_length=255)
 
 
+class CvEntryBody(_Body):
+    postback_window: Literal[1, 2, 3]
+    fine_value: int | None = Field(default=None, ge=0, le=63)
+    coarse_value: Literal["low", "medium", "high"] | None = None
+    meaning: str = Field(min_length=1, max_length=200)
+
+
+class CvSchemaCreate(_Body):
+    app_id: str = Field(min_length=1, max_length=64)
+    valid_from: date
+    """The first UTC day the schema applies to."""
+    note: str | None = Field(default=None, max_length=200)
+    entries: list[CvEntryBody] = Field(min_length=1, max_length=192)
+
+
+class CvSchemaInfo(_Body):
+    schema_id: str
+    app_id: str
+    valid_from: str
+    """ISO 8601 UTC start."""
+    valid_to: str | None
+    """The start of the app's next version; ``None`` while this one is current."""
+    note: str | None
+    entries: list[CvEntryBody]
+    created_at: str
+
+
 # --- helpers ---------------------------------------------------------------------------------------------
 
 
@@ -215,6 +248,42 @@ def _detail(store: ProjectStore, project_id: str) -> ProjectDetail:
             if c.level == "account" or c.owner_project_id == project_id
         ],
     )
+
+
+def _iso(moment: datetime) -> str:
+    return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _schemas(store: ProjectStore, project_id: str) -> list[CvSchemaInfo]:
+    snapshot = store.snapshot()
+    if snapshot.project(project_id) is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, f"project {project_id} does not exist")
+    mine = [v for v in snapshot.cv_schemas if v.project_id == project_id]
+
+    def next_start(v: CvSchema) -> str | None:
+        later = [w.valid_from for w in mine if w.app_id == v.app_id and w.valid_from > v.valid_from]
+        return _iso(min(later)) if later else None
+
+    return [
+        CvSchemaInfo(
+            schema_id=v.schema_id,
+            app_id=v.app_id,
+            valid_from=_iso(v.valid_from),
+            valid_to=next_start(v),
+            note=v.note,
+            entries=[
+                CvEntryBody(
+                    postback_window=e.postback_window,  # type: ignore[arg-type]  # the store admits 1-3
+                    fine_value=e.fine_value,
+                    coarse_value=e.coarse_value,  # type: ignore[arg-type]  # the store admits COARSE_VALUES
+                    meaning=e.meaning,
+                )
+                for e in v.entries
+            ],
+            created_at=_iso(v.created_at),
+        )
+        for v in mine
+    ]
 
 
 # --- routes ----------------------------------------------------------------------------------------------
@@ -331,3 +400,39 @@ async def remove_binding(
     if not store.unbind(project_id, connection_id, selector_type, selector_value):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "the project has no such binding")
     return _detail(store, project_id)
+
+
+@router.get("/{project_id}/cv-schemas", operation_id="listCvSchemas")
+async def list_cv_schemas(project_id: str, request: Request) -> list[CvSchemaInfo]:
+    """The conversion value schema versions entered for the project's iOS apps, by app and start."""
+    return _schemas(_store(request), project_id)
+
+
+@router.post("/{project_id}/cv-schemas", operation_id="addCvSchema", status_code=status.HTTP_201_CREATED)
+async def add_cv_schema(project_id: str, body: CvSchemaCreate, request: Request) -> list[CvSchemaInfo]:
+    """Enter a schema version of an iOS app: from ``valid_from`` (00:00 UTC) until its next version."""
+    store = _store(request)
+    try:
+        store.add_cv_schema(
+            project_id,
+            body.app_id,
+            valid_from=datetime.combine(body.valid_from, time(0), tzinfo=UTC),
+            entries=[
+                CvEntry(e.postback_window, e.fine_value, e.coarse_value, e.meaning) for e in body.entries
+            ],
+            note=body.note,
+        )
+    except ProjectModelError as exc:
+        raise _refused(exc) from None
+    return _schemas(store, project_id)
+
+
+@router.delete("/{project_id}/cv-schemas/{schema_id}", operation_id="removeCvSchema")
+async def remove_cv_schema(project_id: str, schema_id: str, request: Request) -> list[CvSchemaInfo]:
+    """Remove an entered schema version (the previous version then holds until the next one)."""
+    store = _store(request)
+    try:
+        store.remove_cv_schema(project_id, schema_id)
+    except ProjectModelError as exc:
+        raise _refused(exc) from None
+    return _schemas(store, project_id)

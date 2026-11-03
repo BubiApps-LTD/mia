@@ -145,7 +145,9 @@ case "$mode" in
       run "oauth:test" $G oauth:test
       for g in replacement:test erasure:test writes:recovery mcp:budget mcp:conformance isolation:test connector:contract \
         warehouse:rebuild migrations:test panel:security repo:test; do run "$g" $G "$g"; done
-      run "pytest" bash -c "cd backend && uv run pytest -q"
+      # One worker per core (P0.18): the serial suite took ~17 min; perf:bench timings run alone afterwards.
+      run "pytest" bash -c "cd backend && uv run pytest -q -n \"${MIA_PYTEST_WORKERS:-auto}\" --dist loadfile --ignore=tests/perf"
+      run "pytest perf" bash -c "cd backend && uv run pytest -q tests/perf"
     else skip "backend (not present yet)"; fi
     if [ -f panel/package.json ]; then panel_steps
     else skip "panel (not present yet)"; fi

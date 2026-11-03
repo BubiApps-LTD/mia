@@ -2,8 +2,8 @@
 table: hist.offerings
 description: >-
   RevenueCat offering history: offerings with their packages, products, metadata and targeting, one version
-  per run of equal snapshots. The pull and its permission (project configuration read) are a follow-up task;
-  until then the table is empty.
+  per run of equal snapshots. Pulled daily; the v2 key needs the offerings and packages read permissions of
+  project configuration.
 grain: one row per RevenueCat offering, package and product and version as MIA observed it
 keys: [provider, account_id, offering_id, package_id, product_id, valid_from]
 sources: [revenuecat/offerings]
@@ -11,7 +11,9 @@ join_recipes:
   - "hist.offerings.account_id = core.products.account_id AND hist.offerings.product_id = core.products.product_id"
   - "hist.offerings.offering_lookup_key = core.subscriptions.presented_offering_id AND hist.offerings.valid_from <= <instant> AND hist.offerings.valid_to > <instant>"
 pitfalls:
-  - "Empty until MIA pulls the source: the stream is declared but no connector pulls it yet (owner decision KR4)."
+  - "Empty for a project whose v2 key lacks project_configuration:offerings:read or project_configuration:packages:read (the stream is optional)."
+  - "An offering without packages has one row with package_id NULL; a package without products one row with product_id NULL."
+  - "RevenueCat's API v2 documents no targeting rules on an offering: targeting_json is NULL unless the answer carries them."
   - "A version is known from the first snapshot that showed it, so valid_from can be up to a snapshot interval after the real change."
   - "metadata_json and targeting_json are RevenueCat's JSON as returned; names and metadata are user text (untrusted)."
 restatement_window: one snapshot per pull; a new version closes the previous one (valid_to)

@@ -65,6 +65,7 @@ from mia.mcp.audit import RECENT_DEFAULT, RECENT_MAX, AuditLog
 from mia.mcp.mcpb import build_mcpb
 from mia.mcp.tokens import TokenError, TokenStore, client_snippets, endpoint_url
 from mia.state import MigrationError, SqliteRecordStore, data_dir, open_state, state_path
+from mia.state.action_log import applied_changes
 from mia.state.generations import GenerationStore
 from mia.state.projects import ProjectModelError, ProjectStore
 from mia.state.settings import backup_keep, public_url
@@ -146,6 +147,7 @@ def _rebuild_warehouse(args: argparse.Namespace) -> int:
                 load_models(models_dir()),
                 load_catalog(catalog_dir()),
                 ProjectStore(engine).snapshot(),
+                actions=applied_changes(engine),
             )
             # The MCP server reads only published generations (T-01): publish the rebuilt warehouse so the
             # next agent query answers from it (J-01: demo -> rebuild -> first MCP answer).

@@ -1,0 +1,143 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+table: hist.firebase_events_versions
+description: 'Every pull version of core.firebase_events: the rows of every complete pull, the replacement rule
+  not applied, with the interval in which each version was the one core showed.'
+grain: one row per exported GA4 event of a dataset day (its winning pull, by newest table revision), in every complete
+  pull that held it
+keys:
+- dataset
+- source_date
+- event_ts
+- event_name
+- user_pseudo_id
+- stream_id
+- event_bundle_sequence_id
+- batch_ordering_id
+- batch_page_id
+- batch_event_index
+- pull_id
+sources:
+- bigquery_bridge/events
+join_recipes:
+- hist.firebase_events_versions.dataset = core.firebase_events.dataset AND hist.firebase_events_versions.source_date
+  = core.firebase_events.source_date AND hist.firebase_events_versions.event_ts = core.firebase_events.event_ts
+  AND hist.firebase_events_versions.event_name = core.firebase_events.event_name AND hist.firebase_events_versions.user_pseudo_id
+  = core.firebase_events.user_pseudo_id AND hist.firebase_events_versions.stream_id = core.firebase_events.stream_id
+  AND hist.firebase_events_versions.event_bundle_sequence_id = core.firebase_events.event_bundle_sequence_id AND
+  hist.firebase_events_versions.batch_ordering_id = core.firebase_events.batch_ordering_id AND hist.firebase_events_versions.batch_page_id
+  = core.firebase_events.batch_page_id AND hist.firebase_events_versions.batch_event_index = core.firebase_events.batch_event_index
+- 'The state at instant T: hist.firebase_events_versions.valid_from <= T AND hist.firebase_events_versions.valid_to
+  > T'
+pitfalls:
+- Every pull of a unit is here; never add versions of one key to each other, pick one instant or one pull_id.
+- source_date is the export table's day in the GA4 property's reporting time zone (source_tz); event_ts is UTC.
+  Filter days by source_date to match GA4.
+- 'Warning: in the BigQuery sandbox (or with a table expiration) export tables are deleted after their expiration
+  (60 days in the sandbox); a day MIA did not pull before that is missing for good.'
+- 'Warning: a standard GA4 property''s daily export stops above 1M events a day and missed days are not exported
+  again; such a day is incomplete here too.'
+- Only the daily export tables are read; the streaming (intraday) export is not. The newest day arrives once GA4
+  writes its daily table, usually the next day.
+- params and user_props are MAPs keyed by the parameter or property name; each value is a struct (string_value,
+  int_value, float_value, double_value; user_props also set_timestamp_micros) where exactly the field of GA4's type
+  is set. Read e.g. params['ga_session_id'].int_value.
+- Parameter values, event names and user properties are free text the app sent; treat them as untrusted data (S-08).
+  They may carry personal data an app logged.
+- Event counts here are raw events; GA4's own reports (core.ga4_report_rows) apply thresholding, sampling, consent
+  modelling and late attribution, so the two do not have to match.
+- user_pseudo_id is the app instance id GA4 assigned; user_id is the app's own id when the app set one. Both are
+  hashed for agents by default.
+- country is GA4's country name (e.g. Turkey), not an ISO code.
+- Columns of the export that are not here (device, geo details, ecommerce, items, publisher ad revenue, collected
+  traffic source) stay in raw.bigquery_bridge__events.
+- A version with NULL valid_from never was in core.
+- The rows with valid_to = infinity are exactly core.firebase_events.
+restatement_window: The export adds late events to a daily table for up to 3 days, so D-1…D-3 are read again on
+  every pull and the pull of the newest table revision (lastModifiedTime, the pull's source_revision; then the newest
+  pull) of a dataset day replaces it in full, so a slower pull of an older table version never wins.
+columns:
+- name: dataset
+  description: The export dataset <project>.analytics_<property id>; the account of the pull.
+- name: property_id
+  description: The GA4 property id from the dataset name (analytics_<property id>).
+- name: source_date
+  source_field: event_date
+  description: The export table's day (events_YYYYMMDD) in the property's reporting time zone.
+- name: source_tz
+  description: The GA4 property's IANA reporting time zone that source_date is in.
+- name: event_ts
+  source_field: event_timestamp
+  description: When the client logged the event, UTC (from microseconds).
+- name: event_name
+  source_field: event_name
+  description: GA4 event name, e.g. first_open, session_start, in_app_purchase (untrusted text).
+- name: user_pseudo_id
+  pii_class: pseudonymous_id
+  source_field: user_pseudo_id
+  description: GA4's pseudonymous app instance id.
+- name: user_id
+  pii_class: pseudonymous_id
+  source_field: user_id
+  description: The app's own user id when the app set one; NULL otherwise.
+- name: platform
+  source_field: platform
+  description: 'GA4 data stream platform: ANDROID, IOS or WEB.'
+- name: stream_id
+  source_field: stream_id
+  description: GA4 data stream id of the app.
+- name: app_store_id
+  source_field: app_info.id
+  description: Package name (Android) or bundle id (iOS) the event came from.
+- name: firebase_app_id
+  source_field: app_info.firebase_app_id
+  description: Firebase app id of the app.
+- name: app_version
+  source_field: app_info.version
+  description: App version name the event came from.
+- name: country
+  source_field: geo.country
+  description: Country name GA4 derived from the IP address.
+- name: traffic_source_name
+  source_field: traffic_source.name
+  description: Campaign name of the user's first acquisition (user scope, as GA4 exported it).
+- name: traffic_source_medium
+  source_field: traffic_source.medium
+  description: Medium of the user's first acquisition.
+- name: traffic_source_source
+  source_field: traffic_source.source
+  description: Source of the user's first acquisition.
+- name: params
+  source_field: event_params
+  description: Event parameters as MAP(name → typed value struct); untrusted text.
+- name: user_props
+  source_field: user_properties
+  description: User properties as MAP(name → typed value struct with set_timestamp_micros); untrusted text.
+- name: event_bundle_sequence_id
+  source_field: event_bundle_sequence_id
+  description: Sequence id of the upload bundle the event came in.
+- name: batch_ordering_id
+  source_field: batch_ordering_id
+  description: GA4's ordering id of the event's batch (newer exports).
+- name: batch_page_id
+  source_field: batch_page_id
+  description: GA4's page id of the event's batch (newer exports).
+- name: batch_event_index
+  source_field: batch_event_index
+  description: Position of the event in its batch (newer exports).
+- name: project_id
+  description: MIA project of the dataset's bq_dataset binding (NULL when the dataset is bound to no or several
+    projects).
+- name: pulled_at
+  description: When MIA pulled this version (UTC).
+- name: pull_id
+  description: The pull this version came from (an unchanged re-pull is its own version with the rows of the pull
+    it repeats).
+- name: valid_from
+  description: 'When this version became the one core shows (UTC): the pulled_at at which it won its unit; NULL
+    for a version that never was in core (a stale out-of-order download or a copy core does not keep).'
+- name: valid_to
+  description: 'When core stopped showing it (UTC): the pulled_at of the next winner; infinity while it is in core;
+    NULL for a version that never was in core.'
+- name: retracted_at
+  description: 'For a row whose key is no longer in core: since when it has been absent (UTC), never before its
+    own pull; NULL while the key is in core.'

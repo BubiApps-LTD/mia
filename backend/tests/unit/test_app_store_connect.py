@@ -120,6 +120,8 @@ def test_declaration_is_an_account_level_es256_store_source() -> None:
     assert names == [k.stream for k in (*SALES_REPORTS, FINANCE, *ANALYTICS_REPORTS)] + [
         "customer_reviews",
         "apps",
+        "price_schedules",
+        "builds",
     ]
     for report in ANALYTICS_REPORTS:
         stream = spec.stream(report.stream)
@@ -562,7 +564,8 @@ async def test_connection_test_checks_sales_and_reports_optional_roles() -> None
     message = (await connector.test_connection(credential)).message
     assert message == (
         "2 app(s) on the team; sales reports of vendor 85012345 are readable. "
-        "The financial report is readable. Customer reviews are readable."
+        "The financial report is readable. Customer reviews are readable. "
+        "Price schedules and builds are readable."
     )
     assert query(api.seen[1])["filter[reportDate]"] == "2026-01-07"  # three PT days back
     assert query(api.seen[2])["filter[reportDate]"] == "2025-11"

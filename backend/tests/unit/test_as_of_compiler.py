@@ -207,6 +207,39 @@ def test_parse_as_of_refuses_anything_else(value: object) -> None:
         parse_as_of(value)
 
 
+@pytest.mark.parametrize(
+    "value",
+    [
+        "9999-12-31T23:59:59-05:00",
+        "0001-01-01T00:00:00+05:00",
+        datetime(9999, 12, 31, 23, tzinfo=timezone(timedelta(hours=-5))),
+        datetime(1, 1, 1, tzinfo=timezone(timedelta(hours=5))),
+    ],
+)
+def test_parse_as_of_rejects_out_of_range_instants_cleanly(value: object, relations: Relations) -> None:
+    with pytest.raises(SandboxRejected, match="as_of must be an ISO 8601"):
+        parse_as_of(value)
+    with pytest.raises(SandboxRejected, match="as_of must be an ISO 8601"):
+        compile_query(SPEND, P1, relations, as_of=value)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    ("value", "literal"),
+    [
+        ("0001-01-01T00:00:00Z", "0001-01-01 00:00:00.000000+00"),
+        ("0999-06-01T05:00:00+05:00", "0999-06-01 00:00:00.000000+00"),
+        ("9999-12-31T23:59:59Z", "9999-12-31 23:59:59.000000+00"),
+    ],
+)
+def test_extreme_in_range_instants_compile_to_a_valid_literal(
+    conn: duckdb.DuckDBPyConnection, relations: Relations, value: str, literal: str
+) -> None:
+    compiled = compile_query(SPEND, P1, relations, as_of=parse_as_of(value))
+    assert literal in compiled.sql
+    expected = [] if literal < "2026" else [("c-alpha", "US", 12)]
+    assert [(c, k, int(s)) for c, k, s in run(conn, compiled.sql)] == expected  # type: ignore[call-overload]
+
+
 def test_literal_comes_from_the_parsed_value(relations: Relations) -> None:
     compiled = compile_query(SPEND, P1, relations, as_of=parse_as_of("2026-01-08T09:00:00.5+03:00"))
     assert "2026-01-08 06:00:00.500000+00" in compiled.sql

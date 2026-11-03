@@ -46,6 +46,7 @@ from mia.mcp.budget import MIN_BUDGET, Page
 from mia.mcp.reader import PORTFOLIO, Caller, ReadError, ReadService, generation_path
 from mia.mcp.tokens import TokenStore
 from mia.state import SqliteRecordStore, open_state, state_path
+from mia.state.action_log import applied_changes
 from mia.state.connections import write_credential_record_id
 from mia.state.generations import PUBLISHED_DIR, GenerationStore, generation_file
 from mia.state.projects import ProjectStore
@@ -164,7 +165,14 @@ def build_site(fixture: IsolationFixture, folder: Path) -> dict[str, str]:
 def publish(engine: Engine, folder: Path) -> int:
     """Rebuild the warehouse from the lake with the current bindings and publish it as a new generation."""
     target = folder / "mia.duckdb"
-    rebuild_warehouse(folder / "lake", target, _model_graph(), None, ProjectStore(engine).snapshot())
+    rebuild_warehouse(
+        folder / "lake",
+        target,
+        _model_graph(),
+        None,
+        ProjectStore(engine).snapshot(),
+        actions=applied_changes(engine),
+    )
     generations = GenerationStore(engine)
     n = generations.next_number()
     published = folder / PUBLISHED_DIR / generation_file(n)

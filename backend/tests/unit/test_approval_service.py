@@ -58,6 +58,23 @@ class SetBudget:
         )
 
 
+class BudgetOnResource:
+    """A Google-style budget change whose ``after`` also pins the unchanged budget resource (P9.13)."""
+
+    source = "meta_ads"
+    action_type = "set_daily_budget"
+
+    def plan(self, kind: str, params: Mapping[str, Any], live: LiveEntity) -> Change:
+        before, after = Decimal(str(live.fields["daily_budget"])), Decimal(str(params["amount"]))
+        return Change(
+            ("daily_budget", "budget_resource"),
+            {"daily_budget": f"{after:.2f}", "budget_resource": live.fields["budget_resource"]},
+            "set_daily_budget",
+            {"amount": f"{before:.2f}", "currency": "USD"},
+            impact=Impact(currency="USD", budget_before=before, budget_after=after),
+        )
+
+
 class Rename:
     """Two touched fields, so a read-back can match only one of them."""
 
@@ -85,7 +102,7 @@ class Platform(FakePlatform):
     """The P9.01 fake account plus writes: ``fault`` decides what the next dispatch does."""
 
     sent: list[DispatchRequest] = field(default_factory=list)
-    fault: str | None = None  # reject | manual | timeout | partial | ignore
+    fault: str | None = None  # reject | manual | timeout | lost | partial | ignore
     seen_at_call: list[tuple[str, bool]] = field(default_factory=list)
     engine: Engine | None = None
 
@@ -111,6 +128,8 @@ class Platform(FakePlatform):
         fields = self.entities[request.entity]
         if fault == "ignore":
             return
+        if fault == "lost":  # an HTTP 503 that applied nothing: the outcome is unknown
+            raise TimeoutError
         changes = dict(request.after)
         if fault == "partial":
             changes.popitem()
@@ -494,6 +513,44 @@ async def test_a_failed_read_back_leaves_the_outcome_unknown(site: Site) -> None
     site.approvals._live_read = site.platform.live_read
     assert [o.status for o in await site.approvals.reconcile()] == ["reconciled_applied"]
     assert status(site, action_id) == "reconciled_applied"
+
+
+@pytest.mark.parametrize("fault", ["lost", "ignore"])
+async def test_an_unchanged_dependency_never_makes_an_unapplied_change_partial(
+    site: Site, monkeypatch: pytest.MonkeyPatch, fault: str
+) -> None:
+    """P9.13: a budget increase 40 -> 48 that applied nothing is not applied, not partially applied."""
+    monkeypatch.setitem(ALL_SPECS, ("meta_ads", "set_daily_budget"), BudgetOnResource())
+    site.platform.entities["adset/s1"]["budget_resource"] = "budgets/9"
+    rules = site.proposals.guardrails()
+    rules.set_budget_ceiling(CONN, "adset/s1", "60", "USD", actor="test")
+    rules.set_account_limit(CONN, "20", "USD", actor="test")
+    action_id, approval = await approved(site, BUDGET_S1, reauthenticated=True)
+    site.platform.fault = fault
+    outcome = await site.approvals.execute(approval)
+    if fault == "lost":
+        assert outcome.status == "unknown"
+        (outcome,) = await site.approvals.reconcile()
+    prefix = "reconciled_" if fault == "lost" else ""
+    assert outcome.status == f"{prefix}failed"
+    assert "not applied (daily_budget)" in str(outcome.detail)
+    assert "budget_resource" not in str(outcome.detail)
+    assert status(site, action_id) == f"{prefix}failed"
+    assert site.platform.entities["adset/s1"]["daily_budget"] == "40.00"
+    assert unreleased(site) == []
+    assert len(site.platform.sent) == 1
+
+
+async def test_a_changed_field_that_holds_with_an_unchanged_dependency_is_applied(
+    site: Site, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(ALL_SPECS, ("meta_ads", "set_daily_budget"), BudgetOnResource())
+    site.platform.entities["adset/s1"]["budget_resource"] = "budgets/9"
+    rules = site.proposals.guardrails()
+    rules.set_budget_ceiling(CONN, "adset/s1", "60", "USD", actor="test")
+    rules.set_account_limit(CONN, "20", "USD", actor="test")
+    _, approval = await approved(site, BUDGET_S1, reauthenticated=True)
+    assert (await site.approvals.execute(approval)).status == "applied"
 
 
 # --- immutable records -------------------------------------------------------------------------------------

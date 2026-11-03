@@ -73,7 +73,8 @@ from mia.lake.writer import LakeWriter
 from mia.state.projects import SELECTOR_TYPES, Binding, Connection, Project, ProjectSnapshot
 from mia.warehouse.catalog import catalog_dir, load_catalog
 from mia.warehouse.graph import load_models, models_dir
-from mia.warehouse.raw import declared_raw_schemas, rebuild_warehouse
+from mia.warehouse.raw import declared_raw_schemas
+from tests._versions_oracle import rebuild_checked as rebuild_warehouse
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
 ADAPTY_FIXTURE = FIXTURES / "connectors" / "adapty" / "2026-01-08_2026-01-10.json"
@@ -130,12 +131,14 @@ def test_declaration_is_a_project_level_revenue_source_per_app() -> None:
         AuthType.API_KEY,
     )
     assert spec.auth.credential_schema["required"] == ["app_id"]
-    assert adapty.egress_domains == {"api-admin.adapty.io", "*.amazonaws.com", "storage.googleapis.com"}
+    assert adapty.egress_domains == {
+        "api-admin.adapty.io", "api.adapty.io", "*.amazonaws.com", "storage.googleapis.com"
+    }  # fmt: skip
     assert API_VERSION == "v1"
     assert f"/api/{API_VERSION}/" in ANALYTICS_URL
     assert {"secret_key", "export_secret"} <= adapty.secret_fields
     assert "adapty_app" in SELECTOR_TYPES
-    assert set(adapty.RAW_SCHEMAS) == {EVENTS, PAYWALL_VISITS, ANALYTICS_STREAM}
+    assert set(adapty.RAW_SCHEMAS) == {EVENTS, PAYWALL_VISITS, ANALYTICS_STREAM, "paywall_configs"}
 
 
 def test_streams_follow_the_declared_rules() -> None:

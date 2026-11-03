@@ -659,6 +659,7 @@ def _restore_stopped(data_dir: Path, archive: Path, lake_from: Path | None, time
 def _settle_generation(data_dir: Path, generation: int | None) -> bool:
     """Upgrade the restored state; rebuild and publish when the generation is unusable. True if rebuilt."""
     from mia.state import open_state, state_path
+    from mia.state.action_log import applied_changes
     from mia.state.generations import GenerationStore
     from mia.state.projects import ProjectStore
     from mia.warehouse.catalog import catalog_dir, load_catalog
@@ -689,6 +690,7 @@ def _settle_generation(data_dir: Path, generation: int | None) -> bool:
             load_models(models_dir()),
             load_catalog(catalog_dir()),
             ProjectStore(engine).snapshot(),
+            actions=applied_changes(engine),
         )
         publish_warehouse(result.path, data_dir, store)
         if generation is not None:

@@ -30,7 +30,7 @@ from mia.connectors.base import (
 from mia.connectors.base.recorder import ReplayTransport, fixture_leaks, load_fixture, record
 from mia.connectors.base.spec import AuthType, ReplacementMode
 from mia.connectors.ecb_fx import API_VERSION, EcbFxConnector, FxRate, parse_csv
-from mia.connectors.ecb_fx.connector import DATA_URL
+from mia.connectors.ecb_fx.connector import ACCEPT, DATA_URL
 from mia.connectors.ecb_fx.fake import DOCS_SAMPLE, FakeEcbApi
 from mia.connectors.registry import connector_by_id
 
@@ -69,7 +69,9 @@ async def test_request_carries_the_version_and_the_window() -> None:
     rates = await EcbFxConnector().fetch(client(api), *ECB_WINDOW)
     assert len(api.seen) == 1
     assert api.window_of(api.seen[0]) == ("2026-01-01", "2026-01-09")
-    assert api.headers_seen[0]["Accept"] == f"application/vnd.sdmx.data+csv;version={API_VERSION}"
+    assert "/service/data/ECB,EXR,1.0/" in api.seen[0]
+    # P12.11: the portal answers 406 to application/vnd.sdmx.data+csv since 2026-11 and serves text/csv
+    assert api.headers_seen[0]["Accept"] == ACCEPT == "text/csv"
     assert "detail=dataonly" in api.seen[0]
     # ISK is NaN on 01-02 and skipped; no row for the holiday and the weekend
     assert len(rates) == 6 * 4
@@ -90,12 +92,48 @@ async def test_a_long_window_is_split_without_gaps() -> None:
 
 async def test_a_window_without_business_days_is_empty() -> None:
     weekend = (date(2026, 1, 3), date(2026, 1, 4))
-    assert await EcbFxConnector().fetch(client(FakeEcbApi(observations=DOCS_SAMPLE)), *weekend) == []
+    api = FakeEcbApi(observations=DOCS_SAMPLE)
+    assert await EcbFxConnector().fetch(client(api), *weekend) == []
+    # the portal answers such a window with HTTP 200 and an empty text/csv body (live check, 2026-11-03)
+    answer = await api(Request("GET", f"{DATA_URL}?startPeriod=2026-01-03&endPeriod=2026-01-04"))
+    assert (answer.status, answer.body) == (200, b"")
+
+
+async def test_an_unknown_dataflow_version_is_rejected_not_empty() -> None:
+    # the portal answers 404 "No results found" for a dataflow version it does not serve; an empty window is a
+    # 200, so a 404 must never empty the lake
+    with pytest.raises(RequestRejected) as caught:
+        await EcbFxConnector().fetch(client(FakeEcbApi(status=404)), *ECB_WINDOW)
+    assert caught.value.status == 404
+    api = FakeEcbApi(observations=DOCS_SAMPLE)
+    other = await api(
+        Request("GET", DATA_URL.replace(",1.0/", ",9.9/") + "?startPeriod=2026-01-02&endPeriod=2026-01-02")
+    )
+    assert other.status == 404
+
+
+@pytest.mark.parametrize(
+    "content_type",
+    ["application/vnd.sdmx.genericdata+xml;version=2.1", "application/problem+json", "text/xml"],
+)
+async def test_an_answer_in_another_media_type_is_a_bad_response(content_type: str) -> None:
+    async def other_format(request: Request) -> Response:  # the portal falls back to XML for unknown types
+        return Response(200, b"<message:GenericData/>", {"content-type": content_type})
+
+    connector = EcbFxConnector()
+    with pytest.raises(BadResponse, match="not text/csv"):
+        await connector.fetch(make_client(connector.egress_domains, other_format), *ECB_WINDOW)
+
+
+def test_the_pin_is_the_exr_dataflow_version_in_the_path() -> None:
+    assert API_VERSION == "1.0"
+    assert EcbFxConnector().spec.api_version == API_VERSION
+    assert DATA_URL == "https://data-api.ecb.europa.eu/service/data/ECB,EXR,1.0/D..EUR.SP00.A"
 
 
 @pytest.mark.parametrize(
     ("status", "kind"),
-    [(401, AuthError), (429, RateLimited), (400, RequestRejected), (403, AuthError)],
+    [(401, AuthError), (429, RateLimited), (400, RequestRejected), (403, AuthError), (404, RequestRejected)],
 )
 async def test_errors_map_to_the_shared_kinds(status: int, kind: type[Exception]) -> None:
     with pytest.raises(kind):

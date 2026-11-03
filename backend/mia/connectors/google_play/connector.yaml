@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # C-05 Google Play (docs/connectors/google-play.md): the Play Console report bucket (statistics, reviews,
-# sales, earnings, subscriptions), Play Developer Reporting API vitals, voided purchases and reviews.
+# sales, earnings, subscriptions), Play Developer Reporting API vitals, voided purchases, reviews, and the
+# base plan prices and track releases snapshots (P7.12).
 id: google_play
 display_name: Google Play
 category: store
@@ -31,8 +32,10 @@ auth:
     - https://developers.google.com/play/developer/reporting/quickstart
   notice: >-
     Invite the service account as a user in Play Console (Users and permissions) with "View app
-    information" (Global). Sales, earnings and voided purchases also need "View financial data" (Global).
-    MIA asks for read scopes only.
+    information" (Global); it also reads subscription, offer and in-app product prices and the track
+    releases (Play may ask for "Release apps to testing tracks" to read tracks). Sales, earnings and voided
+    purchases also need "View financial data" (Global). MIA asks for read scopes only and never changes an
+    app: track releases are read inside a draft edit that is deleted, never published.
   steps:
     - text: In Google Cloud create a service account and a JSON key; enable the Google Play Android Developer API and the Google Play Developer Reporting API.
       url: https://console.cloud.google.com/iam-admin/serviceaccounts
@@ -282,3 +285,38 @@ streams:
       Reviews with text of the last 7 days, the only span the Reviews API serves; the bucket's review files
       are the primary source for older reviews. The newest version of a review wins. Review text is
       untrusted free text.
+  - name: base_plan_prices
+    cursor: full_snapshot
+    max_window_days: 1
+    backfill_depth_days: 0
+    restatement_days: 0
+    replacement:
+      mode: append
+    schedule:
+      every: 1d
+      publication_lag_days: 0
+    retention_window_days: null
+    caveats: >-
+      Every regional price of every app's subscription base plans, subscription offer phases and one-time
+      product purchase options (monetization API), in the region's currency as Google states it. An offer
+      phase keeps how Google states it (price, absolute discount, relative discount or free); MIA never
+      derives a price from a discount. Prices for regions Google adds later (otherRegionsConfig) and
+      one-time product offers are not read. One snapshot a day; Play keeps no price history, so
+      hist.product_prices dates a change at the first snapshot that showed it. Needs View app information.
+  - name: releases
+    cursor: full_snapshot
+    max_window_days: 1
+    backfill_depth_days: 0
+    restatement_days: 0
+    replacement:
+      mode: append
+    schedule:
+      every: 1d
+      publication_lag_days: 0
+    retention_window_days: null
+    caveats: >-
+      Every release of every track (production, testing tracks) of every app with its version codes,
+      release name, status and staged rollout fraction. Tracks are only readable inside an edit: MIA opens
+      one, reads the tracks and deletes it without committing, so nothing on the app changes. Play names no
+      commit for a release, so repo_commit stays empty and MIA never guesses one (V-07). A release without
+      version codes is not listed. Play states no release time.

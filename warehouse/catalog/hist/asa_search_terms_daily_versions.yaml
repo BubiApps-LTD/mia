@@ -1,0 +1,112 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+table: hist.asa_search_terms_daily_versions
+description: 'Every pull version of core.asa_search_terms_daily: the rows of every complete pull, the replacement
+  rule not applied, with the interval in which each version was the one core showed.'
+grain: one row per Apple Ads ad group, keyword, search term, source day and country, from the winning pull of its
+  account day, in every complete pull that held it
+keys:
+- account_id
+- adgroup_id
+- keyword_id
+- search_term_text
+- source_date
+- country_reported
+- pull_id
+sources:
+- apple_ads/search_terms_daily
+join_recipes:
+- hist.asa_search_terms_daily_versions.account_id = core.asa_search_terms_daily.account_id AND hist.asa_search_terms_daily_versions.adgroup_id
+  = core.asa_search_terms_daily.adgroup_id AND hist.asa_search_terms_daily_versions.keyword_id = core.asa_search_terms_daily.keyword_id
+  AND hist.asa_search_terms_daily_versions.search_term_text = core.asa_search_terms_daily.search_term_text AND hist.asa_search_terms_daily_versions.source_date
+  = core.asa_search_terms_daily.source_date AND hist.asa_search_terms_daily_versions.country_reported = core.asa_search_terms_daily.country_reported
+- 'The state at instant T: hist.asa_search_terms_daily_versions.valid_from <= T AND hist.asa_search_terms_daily_versions.valid_to
+  > T'
+pitfalls:
+- Every pull of a unit is here; never add versions of one key to each other, pick one instant or one pull_id.
+- Apple hides search terms with too few impressions; their rows have no search_term_text (Apple's low volume bucket)
+  and are not a search term.
+- Rows of Search Match (no keyword_id) and of keywords overlap with the campaign rows of core.ad_perf_campaign_country_daily;
+  never add them to the campaign totals.
+- installs_reported is Apple's totalInstalls (tap_installs plus view_installs).
+- search_term_text and keyword are free text (untrusted data, S-08).
+- A version with NULL valid_from never was in core.
+- The rows with valid_to = infinity are exactly core.asa_search_terms_daily.
+restatement_window: The last 7 days are read again on every daily pull; the newest pull of an account day replaces
+  it in full.
+columns:
+- name: account_id
+  description: The Apple Ads ad account ID.
+- name: campaign_id
+  source_field: campaignId
+  description: The campaign.
+- name: adgroup_id
+  source_field: adGroupId
+  description: The ad group.
+- name: keyword_id
+  source_field: keywordId
+  description: The keyword the search term matched; NULL for Search Match.
+- name: keyword
+  source_field: keyword
+  description: The keyword text (untrusted free text); NULL for Search Match.
+- name: match_type
+  source_field: matchType
+  description: The keyword's match type (EXACT or BROAD).
+- name: search_term_text
+  source_field: searchTermText
+  description: What people typed in the App Store (untrusted free text); NULL for Apple's low volume bucket.
+- name: search_term_source
+  source_field: searchTermSource
+  description: Apple's source of the search term, e.g. TARGETED or AUTO (Search Match).
+- name: source_date
+  source_field: granularity.date
+  description: The day Apple reports, in source_tz.
+- name: source_tz
+  description: IANA time zone of the ad account (Apple's ORTZ).
+- name: country
+  description: ISO country of Apple's countryOrRegion; NULL when Apple reports none.
+- name: country_reported
+  source_field: countryOrRegion
+  description: The country or region as Apple reported it.
+- name: spend
+  type: DECIMAL(38,9)
+  unit: currency
+  source_field: localSpend.amount
+  additivity: sum_safe
+  description: Spend in currency.
+- name: currency
+  source_field: localSpend.currency
+  description: ISO 4217 currency of the spend (the ad account currency).
+- name: impressions
+  source_field: impressions
+  additivity: sum_safe
+  description: Impressions.
+- name: taps
+  source_field: taps
+  additivity: sum_safe
+  description: Taps.
+- name: installs_reported
+  source_field: totalInstalls
+  additivity: sum_safe
+  description: Apple's total installs (tap-through plus view-through); NULL when Apple reports none.
+- name: tap_installs
+  source_field: tapInstalls
+  description: Installs after a tap.
+- name: view_installs
+  source_field: viewInstalls
+  description: Installs after a view.
+- name: project_id
+  description: The campaign's project from link.campaign_app; NULL when unassigned.
+- name: pulled_at
+  description: When MIA pulled this version (UTC).
+- name: pull_id
+  description: The pull this version came from (an unchanged re-pull is its own version with the rows of the pull
+    it repeats).
+- name: valid_from
+  description: 'When this version became the one core shows (UTC): the pulled_at at which it won its unit; NULL
+    for a version that never was in core (a stale out-of-order download or a copy core does not keep).'
+- name: valid_to
+  description: 'When core stopped showing it (UTC): the pulled_at of the next winner; infinity while it is in core;
+    NULL for a version that never was in core.'
+- name: retracted_at
+  description: 'For a row whose key is no longer in core: since when it has been absent (UTC), never before its
+    own pull; NULL while the key is in core.'

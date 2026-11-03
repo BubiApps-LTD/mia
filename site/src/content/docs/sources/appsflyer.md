@@ -45,6 +45,7 @@ Connect it on the AppsFlyer card of the project's **Sources** tab (or the setup 
 | `uninstalls` | 31 days | 1 days | 31 days |
 | `ad_revenue` | 31 days | 1 days | 31 days |
 | `skan_daily` | 760 days | 40 days | 760 days |
+| `cv_schema` | 0 days | 0 days | not limited |
 | `plan_access` | 0 days | 0 days | not limited |
 
 ## Network access

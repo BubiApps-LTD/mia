@@ -301,8 +301,9 @@ async def test_core_keeps_the_newest_table_revision_when_an_older_one_completes_
     import duckdb
 
     from mia.state.projects import ProjectSnapshot
-    from mia.warehouse import load_models, rebuild_warehouse
+    from mia.warehouse import load_models
     from mia.warehouse.graph import models_dir
+    from tests._versions_oracle import rebuild_checked as rebuild_warehouse
 
     connector, api = setup()
     writer = LakeWriter(tmp_path / "lake", clock=Clock())
@@ -430,6 +431,39 @@ async def test_connection_test_reads_a_session_and_warns_about_the_sandbox() -> 
     assert api.session_requests[-1]["readSession"]["readOptions"]["selectedFields"] == [
         "event_date", "event_timestamp", "event_name",
     ]  # fmt: skip
+
+
+async def test_connection_test_passes_through_the_extract_fallback_with_a_warning() -> None:
+    """P5.08: a refused read session with an extract bucket tests the fallback instead of failing."""
+    connector, api = setup({"extract_bucket": f"gs://{DOCS_BUCKET}"}, storage_forbidden=True)
+    check = await connector.test_connection(connector._settings(None))
+    assert check.message.startswith("2 GA4 export dataset(s) visible.")
+    assert "Warning: the Storage Read API refused the read session" in check.message
+    assert f"{DATASET}.events_20260107 is readable through the extract fallback (gs://{DOCS_BUCKET})" in (
+        check.message
+    )
+    assert "expire after 60 days (BigQuery sandbox)" in check.message
+    [job] = api.jobs.values()
+    assert job["configuration"]["extract"]["sourceTable"]["tableId"] == "events_20260107"
+    downloads = [u for u in api.seen if "alt=media" in u]
+    assert len(downloads) == 1  # one file proves the read; the test does not download the whole table
+    assert {tuple(a["claims"]["scope"].split()) for a in api.assertions} == {READ_SCOPES, EXTRACT_SCOPES}
+
+
+async def test_connection_test_without_a_bucket_names_the_read_session_role() -> None:
+    connector, api = setup(storage_forbidden=True)
+    with pytest.raises(PermissionMissing) as missing:
+        await connector.test_connection(connector._settings(None))
+    assert "Read Session User" in str(missing.value.permission)
+    assert not api.jobs
+
+
+async def test_connection_test_fails_when_the_extract_fallback_is_refused_too() -> None:
+    connector, _ = setup({"extract_bucket": DOCS_BUCKET}, storage_forbidden=True, extract_forbidden=True)
+    with pytest.raises(PermissionMissing) as missing:
+        await connector.test_connection(connector._settings(None))
+    assert "Job User" in str(missing.value.permission)
+    assert "Storage Read API" in str(missing.value)
 
 
 async def test_a_key_that_sees_no_dataset_names_the_roles() -> None:

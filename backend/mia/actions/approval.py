@@ -116,6 +116,15 @@ def compare(expected: Mapping[str, Any], live: Mapping[str, Any]) -> tuple[list[
     return matching, [f for f in fields if f not in matching]
 
 
+def changed_held(action: ActionRecord, live: Mapping[str, Any]) -> tuple[list[str], list[str]]:
+    """(changed fields that hold their proposed value, fields that differ from ``after``).
+
+    A field whose proposed value equals its value before (a routing or strategy dependency such as the
+    budget resource) holds whether or not anything was applied, so it never counts as applied."""
+    matching, differing = compare(action.after, live)
+    return [f for f in matching if action.before.get(f) != action.after[f]], differing
+
+
 def _write_lock(conn: SAConnection) -> None:
     """Take the SQLite write lock now (a write statement that changes no row): a deferred transaction
     otherwise reads a snapshot that another writer may change before this one writes."""
@@ -570,7 +579,7 @@ class ApprovalService:
 
     @staticmethod
     def _verdict(action: ActionRecord, live: LiveEntity, prefix: str) -> tuple[str, str]:
-        matching, differing = compare(action.after, live.fields)
+        matching, differing = changed_held(action, live.fields)
         when = iso(live.read_at)
         if not differing:
             return f"{prefix}applied", f"read-back at {when} matches every changed field"
@@ -624,7 +633,7 @@ class ApprovalService:
                 action.entity_kind != "campaign"
                 and str(live.fields.get("campaign_id") or "") != action.campaign_id
             )
-            matching, differing = compare(action.after, live.fields)
+            matching, differing = changed_held(action, live.fields)
             when = iso(live.read_at)
             if moved:
                 note = "not verified: the entity moved to another campaign"

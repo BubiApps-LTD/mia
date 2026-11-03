@@ -1,0 +1,84 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+table: hist.store_vitals_daily_versions
+description: 'Every pull version of core.store_vitals_daily: the rows of every complete pull, the replacement rule
+  not applied, with the interval in which each version was the one core showed.'
+grain: one row per store app, source day, metric set, dimension combination and metric, in every complete pull that
+  held it
+keys:
+- source
+- account_id
+- store_app_ref
+- source_date
+- metric_set
+- dimensions
+- metric
+- pull_id
+sources:
+- google_play/vitals_daily
+join_recipes:
+- hist.store_vitals_daily_versions.source = core.store_vitals_daily.source AND hist.store_vitals_daily_versions.account_id
+  = core.store_vitals_daily.account_id AND hist.store_vitals_daily_versions.store_app_ref = core.store_vitals_daily.store_app_ref
+  AND hist.store_vitals_daily_versions.source_date = core.store_vitals_daily.source_date AND hist.store_vitals_daily_versions.metric_set
+  = core.store_vitals_daily.metric_set AND hist.store_vitals_daily_versions.dimensions = core.store_vitals_daily.dimensions
+  AND hist.store_vitals_daily_versions.metric = core.store_vitals_daily.metric
+- 'The state at instant T: hist.store_vitals_daily_versions.valid_from <= T AND hist.store_vitals_daily_versions.valid_to
+  > T'
+pitfalls:
+- Every pull of a unit is here; never add versions of one key to each other, pick one instant or one pull_id.
+- The rates are Google's own computations over Google's user base for the day; they are not additive across days,
+  metric sets or dimension values, and are not ratios of other MIA columns.
+- distinctUsers of different metric sets count different populations; do not add them.
+- Days are America/Los_Angeles days, while the Play report bucket's installs are read as UTC days.
+- Slow start rows carry their start type in dimensions (COLD, WARM, HOT); filter by it before reading a value.
+- A version with NULL valid_from never was in core.
+- The rows with valid_to = infinity are exactly core.store_vitals_daily.
+restatement_window: The last 7 days are read again daily; the newest pull with rows for an app, metric set and day
+  replaces that day.
+columns:
+- name: source
+  description: 'Connector id of the store: google_play.'
+- name: account_id
+  description: The Google Play developer account number of the connection.
+- name: store_app_ref
+  description: Package name of the app.
+- name: source_date
+  source_field: startTime
+  description: The day of the value.
+- name: source_tz
+  source_field: startTime.timeZone
+  description: 'Time zone of source_date: America/Los_Angeles.'
+- name: aggregation_period
+  source_field: aggregationPeriod
+  description: 'The aggregation period asked for: DAILY.'
+- name: metric_set
+  description: 'The Reporting API metric set: crashRateMetricSet, anrRateMetricSet or slowStartRateMetricSet.'
+- name: dimensions
+  source_field: dimensions
+  description: The row's dimension values as a JSON object, e.g. {"startType":"COLD"}; {} without dimensions.
+- name: metric
+  source_field: metrics.metric
+  description: Google's metric name, e.g. crashRate, userPerceivedAnrRate or distinctUsers.
+- name: value
+  type: DECIMAL(38,9)
+  additivity: not_additive
+  vendor_computed: true
+  source_field: metrics.decimalValue.value
+  description: The metric value as Google computed it (rounded to 9 decimals).
+- name: vendor_computed
+  description: 'Always true: the value is Google''s own computation (D-10).'
+- name: project_id
+  description: The app's project from its store_app binding; NULL when unbound or bound to several projects.
+- name: pulled_at
+  description: When MIA pulled this version (UTC).
+- name: pull_id
+  description: The pull this version came from (an unchanged re-pull is its own version with the rows of the pull
+    it repeats).
+- name: valid_from
+  description: 'When this version became the one core shows (UTC): the pulled_at at which it won its unit; NULL
+    for a version that never was in core (a stale out-of-order download or a copy core does not keep).'
+- name: valid_to
+  description: 'When core stopped showing it (UTC): the pulled_at of the next winner; infinity while it is in core;
+    NULL for a version that never was in core.'
+- name: retracted_at
+  description: 'For a row whose key is no longer in core: since when it has been absent (UTC), never before its
+    own pull; NULL while the key is in core.'

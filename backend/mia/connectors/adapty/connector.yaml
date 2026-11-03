@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # C-02 Adapty (docs/connectors/adapty.md): the daily S3/GCS CSV export of one Adapty app (events and
-# paywall visits, manual date-range exports included) and the optional Analytics Export API.
+# paywall visits, manual date-range exports included), the optional Analytics Export API and the optional
+# daily paywall configuration snapshot of the server-side API (P7.14).
 id: adapty
 display_name: Adapty
 category: revenue
@@ -23,8 +24,8 @@ auth:
         type: string
         title: Secret API key (optional)
         description: >-
-          Only for the optional Analytics Export API: the app's secret key from App settings → General →
-          API keys. It starts with secret_.
+          Only for the optional Analytics Export API and paywall configuration history: the app's secret
+          key from App settings → General → API keys. It starts with secret_.
         pattern: "^secret_[A-Za-z0-9._-]{8,}$"
         format: password
       export_provider:
@@ -59,6 +60,7 @@ auth:
     - https://adapty.io/docs/s3-exports
     - https://adapty.io/docs/google-cloud-storage
     - https://adapty.io/docs/export-analytics-api-authorization
+    - https://adapty.io/docs/api-adapty
   steps:
     - text: >-
         Open the Adapty dashboard, choose the app and go to Integrations → Amazon S3 or Google Cloud
@@ -73,10 +75,12 @@ auth:
         finds there and drops duplicate events.
     - text: >-
         Optional: copy the app's secret API key from App settings → General → API keys for the Analytics
-        Export API. MIA only reads with it.
+        Export API and the paywall configuration history (server-side API). MIA only reads with it.
       url: https://adapty.io/docs/export-analytics-api-authorization
 egress_domains:
   - api-admin.adapty.io
+  # the server-side API (paywall configuration, read only)
+  - api.adapty.io
   # the user's own export bucket (read only): S3, GCS (S3-compatible XML API)
   - "*.amazonaws.com"
   - storage.googleapis.com
@@ -135,3 +139,20 @@ streams:
       Optional, needs the secret key. Adapty's own chart values (vendor_computed) by UTC day; Adapty
       recomputes recent days, so the last 30 days are pulled again. 2 requests a second per app. The shape
       of a chart's data points is not documented: raw keeps every point as reported in item_json.
+  - name: paywall_configs
+    cursor: full_snapshot
+    max_window_days: 1
+    backfill_depth_days: 0
+    restatement_days: 0
+    replacement:
+      mode: append
+    schedule:
+      every: 1d
+      publication_lag_days: 0
+    retention_window_days: null
+    caveats: >-
+      Optional, needs the secret key. Every paywall of the app that is not deleted with its state, products
+      and remote configs, one snapshot a day through the server-side API; Adapty keeps no paywall history
+      MIA can read, so hist.paywall_config dates a change at the first snapshot that showed it. The public
+      API has no placement or A/B test endpoint, so placement, experiment and variant stay empty (the
+      paywall visits export names them per visit). Product ids are Adapty's, not store ids.

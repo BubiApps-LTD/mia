@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+table: core.user_cv_schemas
+description: >-
+  SKAdNetwork conversion value schemas the user entered in the panel for an iOS app of a project (P6.11):
+  one row per entry of each version, with the day the version starts. Copied from the panel on every
+  warehouse run; hist.conversion_value_schemas turns the versions into validity ranges.
+grain: one row per entered schema version and entry
+keys: [schema_id, entry_index]
+sources: [state/cv_schemas]
+join_recipes:
+  - "core.user_cv_schemas.app_id = core.apps.app_id"
+  - "core.user_cv_schemas.project_id = core.projects.project_id"
+pitfalls:
+  - "meaning and note are the user's own text (untrusted, S-08)."
+  - "A version holds from valid_from until the app's next entered version; use hist.conversion_value_schemas for the ranges."
+columns:
+  - {name: schema_id, type: VARCHAR, description: "Id of the entered schema version."}
+  - {name: project_id, type: VARCHAR, description: The project of the app.}
+  - {name: app_id, type: VARCHAR, description: "MIA's app id of the iOS app (core.apps)."}
+  - {name: valid_from, type: TIMESTAMP WITH TIME ZONE, description: "When the version starts (UTC), as the user entered it."}
+  - {name: note, type: VARCHAR, description: "The user's label of the version (untrusted text); NULL when none."}
+  - {name: entry_index, type: BIGINT, description: "Position of the entry in the version (window, fine value, coarse value order)."}
+  - {name: postback_window, type: BIGINT, description: "1, 2 or 3: the postback window the entry belongs to."}
+  - {name: fine_value, type: BIGINT, description: "Fine conversion value 0-63 (window 1 only); NULL for a coarse-only entry."}
+  - {name: coarse_value, type: VARCHAR, description: "Coarse conversion value low, medium or high; NULL when the entry names none."}
+  - {name: meaning, type: VARCHAR, description: "What the value stands for, in the user's words (untrusted text)."}
+  - {name: created_at, type: TIMESTAMP WITH TIME ZONE, description: When the version was entered (UTC).}

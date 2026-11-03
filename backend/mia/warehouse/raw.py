@@ -25,7 +25,8 @@ files are deleted only when no reader names them (``mia.lake.compaction.release_
 ``rebuild_warehouse`` builds ``mia.duckdb`` from the lake from scratch into a temporary file and renames
 it over the old one, so a failed rebuild leaves the previous warehouse in place. Given the project model, it
 first publishes ``core.projects``/``core.connections``/``core.project_bindings`` (P1.08), from which models
-derive ``project_id``, and ``meta.pulls``/``meta.retention_log`` from the lake records (P1.15). It refuses
+derive ``project_id``, ``core.mia_actions`` from the applied changes of the action log (P9.16), and
+``meta.pulls``/``meta.retention_log`` from the lake records (P1.15). It refuses
 while another process (the writer) holds the warehouse open (T-01). Given a catalog, it publishes
 ``meta.datasets`` and ``meta.columns`` after the models and fails (keeping the old file) on an undocumented
 table or column. After the models it creates the ``core_as_of.<table>(ts)`` table macros over the ``hist``
@@ -34,7 +35,7 @@ versions (``mia.warehouse.asof``, P7.06), which every published generation copie
 
 import os
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
@@ -46,8 +47,10 @@ from mia.datadir import WAREHOUSE_FILE
 from mia.lake import LakeIndex
 from mia.lake.replacement import data_pull_id, publishable
 from mia.lake.writer import LakeWriter
+from mia.state.action_log import AppliedChange
 from mia.state.generations import PUBLISHED_DIR
 from mia.state.projects import ProjectSnapshot
+from mia.warehouse.actions import publish_actions
 from mia.warehouse.asof import publish_as_of_macros
 from mia.warehouse.builder import RunReport, WarehouseBuilder, quote_identifier
 from mia.warehouse.capabilities import publish_capabilities
@@ -249,13 +252,16 @@ def rebuild_warehouse(
     catalog: Catalog | None = None,
     projects: ProjectSnapshot | None = None,
     declared: Mapping[str, pa.Schema] | None = None,
+    actions: Sequence[AppliedChange] = (),
 ) -> RebuildResult:
     """Build ``target`` from the lake from scratch; the old file is replaced only on success.
 
     ``projects`` (the project model of ``state.sqlite``) is published before the models run, so every
     ``project_id`` is derived from the current bindings (U-09); ``meta.capabilities`` is written from it
     (an empty table without projects). ``declared`` streams without a pull get
-    empty stand-in views (default: ``declared_raw_schemas()``).
+    empty stand-in views (default: ``declared_raw_schemas()``). ``actions`` (the applied changes of the
+    action log, ``mia.state.action_log.applied_changes``) become ``core.mia_actions``, an empty table without
+    them (P9.16).
     """
     if target.exists():
         try:
@@ -277,6 +283,7 @@ def rebuild_warehouse(
             if projects is not None:
                 publish_projects(conn, projects)
             publish_capabilities(conn, projects)
+            publish_actions(conn, actions)
             report = WarehouseBuilder(graph).build(conn)
             publish_as_of_macros(conn)  # P7.06: core_as_of.<table>(ts) over the hist versions
             if catalog is not None:

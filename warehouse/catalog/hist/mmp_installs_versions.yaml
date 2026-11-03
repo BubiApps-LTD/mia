@@ -1,0 +1,188 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+table: hist.mmp_installs_versions
+description: 'Every pull version of core.mmp_installs: the rows of every complete pull, the replacement rule not
+  applied, with the interval in which each version was the one core showed.'
+grain: one row per install line of an MMP raw installs report or install activity of an MMP raw upload, in every
+  complete pull that held it
+keys:
+- mmp
+- app_id
+- report
+- source_date
+- appsflyer_id
+- adid
+- installed_at
+- conversion_type
+- pull_id
+sources:
+- appsflyer/installs
+- appsflyer/organic_installs
+- adjust/raw_activities
+join_recipes:
+- hist.mmp_installs_versions.mmp = core.mmp_installs.mmp AND hist.mmp_installs_versions.app_id = core.mmp_installs.app_id
+  AND hist.mmp_installs_versions.report = core.mmp_installs.report AND hist.mmp_installs_versions.source_date =
+  core.mmp_installs.source_date AND hist.mmp_installs_versions.appsflyer_id = core.mmp_installs.appsflyer_id AND
+  hist.mmp_installs_versions.adid = core.mmp_installs.adid AND hist.mmp_installs_versions.installed_at = core.mmp_installs.installed_at
+  AND hist.mmp_installs_versions.conversion_type = core.mmp_installs.conversion_type
+- 'The state at instant T: hist.mmp_installs_versions.valid_from <= T AND hist.mmp_installs_versions.valid_to >
+  T'
+pitfalls:
+- Every pull of a unit is here; never add versions of one key to each other, pick one instant or one pull_id.
+- Adjust rows (mmp adjust) exist only when the user points Adjust's cloud storage upload at their bucket; their
+  columns are what the CSV definition carries (missing placeholders are NULL). They have adid instead of appsflyer_id
+  and no campaign_id, adset_id or ad_id.
+- Only apps whose AppsFlyer package includes raw data have rows; meta.capabilities (basis plan_detection) tells
+  whether the table can answer.
+- The attribution is AppsFlyer's claim; ad networks claim the same installs in their own tables (no arbitration,
+  V-07).
+- conversion_type separates installs, reinstalls and re-attributions; is_primary_attribution is false while another
+  touch's re-engagement window is open.
+- 'Meta-attributed rows (media_source Facebook Ads) have no campaign columns: Meta''s AMM terms restrict them (meta_amm_fields,
+  hidden).'
+- appsflyer_id and customer_user_id are pseudonymous IDs; the device IDs are hashed for agents.
+- A version with NULL valid_from never was in core.
+- The rows with valid_to = infinity are exactly core.mmp_installs.
+restatement_window: 'A raw day is read on the day after and once more the day after that; the newest pull of an
+  app day replaces it in full. AppsFlyer serves installs for 60 of the last 90 days: a missing day is in meta.gaps.
+  Adjust uploads every hour; each file is read once (a re-written file again, only its newest copy counts).'
+columns:
+- name: mmp
+  description: 'The MMP connector: appsflyer or adjust.'
+- name: app_id
+  source_field: app_id
+  description: The AppsFlyer app ID or the Adjust app token.
+- name: report
+  description: 'The AppsFlyer report: installs_report or organic_installs_report.'
+- name: source_date
+  description: The UTC day of the install (Event Time).
+- name: source_tz
+  description: 'The IANA time zone of source_date: UTC.'
+- name: installed_at
+  source_field: Install Time
+  description: When the app was first opened after the install (UTC).
+- name: touch_at
+  source_field: Attributed Touch Time
+  description: When the attributed click or impression happened (UTC); NULL for organic installs.
+- name: touch_type
+  source_field: Attributed Touch Type
+  description: 'The attributed touch: click or impression.'
+- name: conversion_type
+  source_field: Conversion Type
+  description: install, reinstall or reattribution as AppsFlyer classifies it.
+- name: media_source
+  source_field: Media Source
+  description: AppsFlyer's media source, e.g. googleadwords_int, Facebook Ads or organic.
+- name: agency
+  source_field: Partner
+  description: The agency or PMD of the attribution, when any.
+- name: channel
+  source_field: Channel
+  description: The media source's channel, when it reports one.
+- name: campaign
+  source_field: Campaign
+  description: The campaign name (untrusted text); NULL for Meta-attributed rows (meta_amm_fields).
+- name: campaign_id
+  source_field: Campaign ID
+  description: The campaign ID; NULL for Meta-attributed rows.
+- name: adset
+  source_field: Adset
+  description: The ad set name (untrusted text); NULL for Meta-attributed rows.
+- name: adset_id
+  source_field: Adset ID
+  description: The ad set ID; NULL for Meta-attributed rows.
+- name: ad
+  source_field: Ad
+  description: The ad name (untrusted text); NULL for Meta-attributed rows.
+- name: ad_id
+  source_field: Ad ID
+  description: The ad ID; NULL for Meta-attributed rows.
+- name: site_id
+  source_field: Site ID
+  description: The publisher site ID the media source reported.
+- name: keywords
+  source_field: Keywords
+  description: The search keywords the media source reported (untrusted text).
+- name: match_type
+  source_field: Match Type
+  description: How AppsFlyer matched the touch, e.g. id_matching, probabilistic or srn.
+- name: attribution_lookback
+  source_field: Attribution Lookback
+  description: The lookback window of the attribution, e.g. 7d.
+- name: reengagement_window
+  source_field: Reengagement Window
+  description: The re-engagement window AppsFlyer reports for the conversion, as reported (e.g. 30d); NULL for Adjust.
+- name: meta_amm_fields
+  description: JSON of campaign, campaign_id, adset, adset_id, ad and ad_id of a Meta-attributed row (media source
+    Facebook Ads); Meta's AMM terms restrict them, hidden from agents until M-12.
+  mcp_exposure: hide
+- name: is_retargeting
+  source_field: Is Retargeting
+  description: True for a retargeting (re-engagement) conversion.
+- name: is_primary_attribution
+  source_field: Is Primary Attribution
+  description: 'AppsFlyer''s primary attribution flag: false when a re-engagement window of another touch is open.'
+- name: cost_model
+  source_field: Cost Model
+  description: The cost model the partner sent, e.g. cpi.
+- name: cost_value
+  source_field: Cost Value
+  description: The cost of the install the partner sent, in cost_currency.
+  type: DECIMAL(38,9)
+  unit: currency
+- name: cost_currency
+  source_field: Cost Currency
+  description: The ISO 4217 currency of cost_value.
+- name: country
+  source_field: Country Code
+  description: The ISO 3166 country code AppsFlyer derived from the device.
+- name: platform
+  source_field: Platform
+  description: 'The app platform, lower case: ios or android.'
+- name: app_version
+  source_field: App Version
+  description: The app version the SDK reported.
+- name: adid
+  source_field: '{adid}'
+  description: Adjust's own device ID; NULL for AppsFlyer rows.
+  pii_class: pseudonymous_id
+- name: appsflyer_id
+  source_field: AppsFlyer ID
+  description: AppsFlyer's own device install ID.
+  pii_class: pseudonymous_id
+- name: customer_user_id
+  source_field: Customer User ID
+  description: The app's own user ID set in the AppsFlyer SDK; NULL when the app sets none.
+  pii_class: pseudonymous_id
+- name: advertising_id
+  source_field: Advertising ID
+  description: The Android advertising ID (GAID) the SDK sent.
+  pii_class: ad_id
+- name: idfa
+  source_field: IDFA
+  description: The iOS IDFA the SDK sent (only with tracking consent).
+  pii_class: ad_id
+- name: idfv
+  source_field: IDFV
+  description: The iOS identifier for vendor.
+  pii_class: ad_id
+- name: android_id
+  source_field: Android ID
+  description: The Android ID, when the app collects it.
+  pii_class: ad_id
+- name: project_id
+  description: The app's project from its mmp_app binding under the same source; NULL when unbound or bound to several
+    projects.
+- name: pulled_at
+  description: When MIA pulled this version (UTC).
+- name: pull_id
+  description: The pull this version came from (an unchanged re-pull is its own version with the rows of the pull
+    it repeats).
+- name: valid_from
+  description: 'When this version became the one core shows (UTC): the pulled_at at which it won its unit; NULL
+    for a version that never was in core (a stale out-of-order download or a copy core does not keep).'
+- name: valid_to
+  description: 'When core stopped showing it (UTC): the pulled_at of the next winner; infinity while it is in core;
+    NULL for a version that never was in core.'
+- name: retracted_at
+  description: 'For a row whose key is no longer in core: since when it has been absent (UTC), never before its
+    own pull; NULL while the key is in core.'

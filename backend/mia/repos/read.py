@@ -17,10 +17,13 @@
   (ripgrep gets an exclusion glob for every pattern and its results are filtered again), left out of the
   tree (counted in ``denied``) and refused as a ``repo_log`` path.
 - **Limits:** files over ``MAX_FILE_BYTES`` are not read; a file with a NUL byte in its first 8 KB is
-  binary and refused; ``repo_read`` returns at most ``MAX_READ_LINES`` lines; tree depth, search results
+  binary and refused; ``repo_read`` returns at most ``MAX_READ_LINES`` lines of at most ``LINE_CHARS``
+  characters each (a longer line is cut, reported with its length and read on with ``start_column``,
+  never silently dropped); tree depth, search results
   and log length are capped; every answer is cut to the caller's token budget (the cut is reported).
 - **No network:** files and folders are read from disk; search runs ripgrep (``mia.repos.ripgrep``); the log
   runs ``git log`` through ``GitRunner`` offline (no transport, no lazy fetch of a missing blob).
+  Its changed-file names are read NUL-framed (``-z``), never C-quoted, before the scope and deny checks.
 
 All repo text (file contents, file names, commit subjects, author names) is untrusted data (S-08); the MCP
 layer marks it. MIA never writes to a repository.
@@ -39,13 +42,14 @@ from typing import Any, Final
 from sqlalchemy import Engine
 
 from mia.repos.git import GitError, GitRunner
-from mia.repos.ripgrep import RipgrepError, SearchHit, run_ripgrep
+from mia.repos.ripgrep import PER_FILE, RipgrepError, SearchHit, run_ripgrep
 from mia.repos.sync import RepoSync, RepoSyncError
 from mia.state.projects import ProjectRepo, ProjectStore
 from mia.state.repos import RepoSyncRecord, RepoSyncStore
 
 __all__ = [
     "DENY",
+    "LINE_CHARS",
     "MAX_FILE_BYTES",
     "MAX_READ_LINES",
     "DenyList",
@@ -397,7 +401,14 @@ class RepoReader:
         path: object,
         start_line: int | None = None,
         end_line: int | None = None,
+        *,
+        start_column: int | None = None,
     ) -> dict[str, Any]:
+        """Lines ``start_line``..``end_line``; ``start_column`` (1-based character) applies to the first one.
+
+        Every returned line holds at most ``LINE_CHARS`` characters; ``clipped`` lists ``(line, chars)`` for
+        each line that was cut, ``chars`` being its full length, so the caller can read on by column.
+        """
         clone = self.clone(project_id, repo)
         rel = self._scoped(clone, path, self.deny_list())
         if not rel:
@@ -412,6 +423,7 @@ class RepoReader:
             end = start + MAX_READ_LINES - 1
         if end - start + 1 > MAX_READ_LINES:
             raise RepoReadError(f"at most {MAX_READ_LINES} lines per read; narrow the range")
+        column = _bounded(start_column, 1, 1, MAX_FILE_BYTES, "start_column")
         flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
         try:
             fd = os.open(target, flags)
@@ -436,13 +448,22 @@ class RepoReader:
             all_lines.pop()
         total = len(all_lines)
         chosen = all_lines[start - 1 : end]
+        lines: list[str] = []
+        clipped: list[tuple[int, int]] = []
+        for number, line in enumerate(chosen, start):
+            offset = column - 1 if number == start else 0
+            if len(line) - offset > LINE_CHARS:
+                clipped.append((number, len(line)))
+            lines.append(line[offset : offset + LINE_CHARS])
         return {
             "clone": clone,
             "path": rel,
             "size": info.st_size,
             "total_lines": total,
             "start_line": start,
-            "lines": [_cut_line(line) for line in chosen],
+            "start_column": column,
+            "lines": lines,
+            "clipped": clipped,
         }
 
     # --- repo_search ---------------------------------------------------------------------------------------
@@ -483,7 +504,7 @@ class RepoReader:
         for root in roots:
             self._resolve(clone, root)
         try:
-            hits, more = run_ripgrep(
+            found = run_ripgrep(
                 clone.root,
                 pattern,
                 roots=[r or "." for r in roots],
@@ -498,19 +519,30 @@ class RepoReader:
             )
         except RipgrepError as exc:
             raise RepoReadError(str(exc)) from exc
-        safe: list[SearchHit] = []
-        for hit in hits:
-            hit_path = hit.path.removeprefix("./")
+
+        def allowed(raw: str) -> str | None:
             try:
-                checked = normalize_path(hit_path)
+                checked = normalize_path(raw.removeprefix("./"))
             except RepoReadError:
-                continue
+                return None
             if deny.denies(checked) or not any(_inside(checked, r) for r in roots):
-                continue
-            safe.append(SearchHit(checked, hit.line, _cut_line(hit.text), hit.match))
+                return None
+            return checked
+
+        safe: list[SearchHit] = []
+        for hit in found.hits:
+            checked = allowed(hit.path)
+            if checked is not None:
+                safe.append(SearchHit(checked, hit.line, _cut_line(hit.text), hit.match))
         cut = Cut()
-        if more:
+        if found.more:
             cut.note(f"more than {limit} matches: narrow the pattern, path or glob, or raise max_results")
+        capped = sum(allowed(p) is not None for p in found.capped)
+        if capped:  # file names stay out of the note: they are untrusted repo text (S-08)
+            cut.note(
+                f"{capped} file(s) have more than {PER_FILE} matching lines and only the first {PER_FILE} "
+                "of each are shown: narrow the pattern or the path"
+            )
         return {"clone": clone, "path": rel, "pattern": pattern, "hits": safe, "cut": cut}
 
     # --- repo_log ------------------------------------------------------------------------------------------
@@ -531,6 +563,10 @@ class RepoReader:
         count = _bounded(max_commits, DEFAULT_COMMITS, 1, MAX_COMMITS, "max_commits")
         offset = _bounded(skip, 0, 0, 100_000, "skip")
         roots = [r for r in self._roots(clone, rel) if r]
+        # raw names may hold any byte but NUL (S-08): a fixed separator in a name could split a commit or
+        # forge one, so the header marker and field separator carry a per-call random nonce no name predicts
+        nonce = os.urandom(16).hex()
+        mark, sep = f"\x1e{nonce}\x1f", f"\x1f{nonce}\x1f"
         args = [
             "log",
             "--no-renames",
@@ -538,7 +574,8 @@ class RepoReader:
             "--no-ext-diff",
             "--no-textconv",
             "--name-only",
-            "--format=%x1e%H%x1f%P%x1f%an%x1f%aI%x1f%s",
+            "-z",  # NUL-framed raw names: no C-quoting of non-ASCII, quotes, tabs or newlines
+            f"--format={mark}%H{sep}%P{sep}%an{sep}%aI{sep}%s",
             f"--max-count={count + 1}",
             f"--skip={offset}",
             "HEAD",
@@ -546,18 +583,18 @@ class RepoReader:
             *(f":(literal){r}" for r in roots),
         ]
         try:
-            out = self._runner.run(args, cwd=clone.root, offline=True)
+            # raw names may hold bytes that are not UTF-8: each becomes U+FFFD, never a decoding crash
+            out = self._runner.run(args, cwd=clone.root, offline=True, errors="replace")
         except GitError as exc:
             raise RepoReadError(f"git log failed: {exc}") from exc
         deny = self.deny_list()
         commits: list[dict[str, Any]] = []
-        for chunk in out.split("\x1e")[1:]:
-            head, _, rest = chunk.partition("\n")
-            fields = head.split("\x1f")
+
+        def add(head: str, files: list[str]) -> None:
+            fields = head.split(sep)
             if len(fields) != 5:
-                continue
+                return
             sha, parents, author, when, subject = fields
-            files = [f for f in rest.splitlines() if f.strip()]
             shown = [
                 f for f in files if (not roots or any(_inside(f, r) for r in roots)) and not deny.denies(f)
             ]
@@ -572,6 +609,22 @@ class RepoReader:
                     "files_total": len(shown),
                 }
             )
+
+        # with -z a commit is "<mark><header>\0", then (if it touched files) "\n" and one "<name>\0" per file;
+        # the stream is read token by token on NUL, the only byte a raw name cannot hold
+        head: str | None = None
+        files: list[str] = []
+        for token in out.split("\0"):
+            if token.startswith(mark):
+                if head is not None:
+                    add(head, files)
+                head, files = token[len(mark) :], []
+            elif head is not None:
+                name = token.removeprefix("\n") if not files else token
+                if name:
+                    files.append(name)
+        if head is not None:
+            add(head, files)
         cut = Cut()
         if len(commits) > count:
             commits = commits[:count]

@@ -350,9 +350,18 @@ def _scrub_audit(engine: Engine, marks: Collection[str], hashes: Collection[str]
 
 
 def _scrub_json(value: Any, marks: Collection[str], hashes: Collection[str]) -> Any:
-    """``value`` (parsed JSON) with every string scrubbed; keys and structure stay."""
+    """``value`` (parsed JSON) with every string scrubbed; keys and structure stay. A number is an id cell
+    too (``_cell`` keeps int and float evidence as JSON numbers, P9.15): it is matched by its JSON text and,
+    when it is a whole float, by its integer text, and a match turns the cell into the ``[erased]`` string."""
     if isinstance(value, str):
         return scrub_text(value, marks, hashes)
+    if isinstance(value, int | float) and not isinstance(value, bool):
+        texts = {json.dumps(value)}
+        if isinstance(value, float) and value.is_integer():
+            texts.add(str(int(value)))
+        if any(scrub_text(t, marks, hashes) != t for t in texts):
+            return SCRUBBED
+        return value
     if isinstance(value, list):
         return [_scrub_json(v, marks, hashes) for v in value]
     if isinstance(value, dict):
@@ -419,6 +428,7 @@ def scrub_surfaces(data_dir: Path, engine: Engine, marks: Collection[str], hashe
 
 def _rebuild(data_dir: Path, engine: Engine) -> Path:
     from mia.datadir import WAREHOUSE_FILE
+    from mia.state.action_log import applied_changes
     from mia.state.projects import ProjectStore
     from mia.warehouse.catalog import catalog_dir, load_catalog
     from mia.warehouse.graph import load_models, models_dir
@@ -430,6 +440,7 @@ def _rebuild(data_dir: Path, engine: Engine) -> Path:
         load_models(models_dir()),
         load_catalog(catalog_dir()),
         ProjectStore(engine).snapshot(),
+        actions=applied_changes(engine),
     )
     return result.path
 

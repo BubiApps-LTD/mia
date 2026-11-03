@@ -338,7 +338,10 @@ def test_rebuild_flows_lake_to_core_to_catalog(tmp_path: Path) -> None:
     lake, target, sql = tmp_path / "lake", tmp_path / "mia.duckdb", tmp_path / "sql"
     (sql / "core").mkdir(parents=True)
     (sql / "core" / "days.sql").write_text(LAKE_MODEL)
-    catalog = load_catalog(with_meta(tmp_path / "catalog", {"core/days.yaml": DAYS_CATALOG}))
+    # core.mia_actions is published on every rebuild (P9.16), so the catalog documents it too
+    mia_actions = (catalog_dir() / "core" / "mia_actions.yaml").read_text(encoding="utf-8")
+    files = {"core/days.yaml": DAYS_CATALOG, "core/mia_actions.yaml": mia_actions}
+    catalog = load_catalog(with_meta(tmp_path / "catalog", files))
     writer = LakeWriter(lake, clock=Clock())
     pull(writer, [(D1, "c1", "10"), (D2, "c1", "20")], "r1")
 
@@ -347,6 +350,7 @@ def test_rebuild_flows_lake_to_core_to_catalog(tmp_path: Path) -> None:
         assert rows(conn, "SELECT count(*) FROM core.days") == [(2,)]
         assert rows(conn, "SELECT dataset FROM meta.datasets ORDER BY dataset") == [
             ("core.days",),
+            ("core.mia_actions",),
             ("meta.capabilities",),
             ("meta.columns",),
             ("meta.datasets",),

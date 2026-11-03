@@ -29,6 +29,7 @@ from mia.datadir import WAREHOUSE_FILE
 from mia.demo.generator import write_demo
 from mia.lake.compaction import release_replaced
 from mia.panel_api.auth import require_session
+from mia.state.action_log import applied_changes
 from mia.state.generations import GenerationStore
 from mia.state.projects import ProjectModelError, ProjectStore
 from mia.state.setup import (
@@ -70,6 +71,7 @@ def load_demo(folder: Path, engine: Engine) -> int:
         load_models(models_dir()),
         load_catalog(catalog_dir()),
         store.snapshot(),
+        actions=applied_changes(engine),
     )
     generation = publish_warehouse(result.path, folder, GenerationStore(engine))
     in_use = lake_files_in_use(folder)

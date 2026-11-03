@@ -1,0 +1,92 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+table: hist.asa_search_term_popularity_versions
+description: 'Every pull version of core.asa_search_term_popularity: the rows of every complete pull, the replacement
+  rule not applied, with the interval in which each version was the one core showed.'
+grain: one row per search term, country, genre and period, from the winning pull of its account period, in every
+  complete pull that held it
+keys:
+- account_id
+- source_date
+- granularity
+- country_reported
+- genre
+- search_term
+- pull_id
+sources:
+- apple_ads/search_term_popularity
+join_recipes:
+- hist.asa_search_term_popularity_versions.account_id = core.asa_search_term_popularity.account_id AND hist.asa_search_term_popularity_versions.source_date
+  = core.asa_search_term_popularity.source_date AND hist.asa_search_term_popularity_versions.granularity = core.asa_search_term_popularity.granularity
+  AND hist.asa_search_term_popularity_versions.country_reported = core.asa_search_term_popularity.country_reported
+  AND hist.asa_search_term_popularity_versions.genre = core.asa_search_term_popularity.genre AND hist.asa_search_term_popularity_versions.search_term
+  = core.asa_search_term_popularity.search_term
+- 'The state at instant T: hist.asa_search_term_popularity_versions.valid_from <= T AND hist.asa_search_term_popularity_versions.valid_to
+  > T'
+pitfalls:
+- Every pull of a unit is here; never add versions of one key to each other, pick one instant or one pull_id.
+- Every value is Apple's own computation (vendor_computed); popularity_1_5 and popularity_1_100 are two scales of
+  the same popularity, not two measurements.
+- The rows belong to no campaign; a project sees them only when the ad account serves that project alone.
+- search_term and genre are free text (untrusted data, S-08).
+- A version with NULL valid_from never was in core.
+- The rows with valid_to = infinity are exactly core.asa_search_term_popularity.
+restatement_window: The periods starting in the last 7 days are read again on every daily pull; the newest pull
+  replaces them in full.
+columns:
+- name: platform
+  description: Always apple_ads.
+- name: account_id
+  description: The Apple Ads ad account the popularity was read with.
+- name: source_date
+  source_field: periodStart
+  description: The period's first day (UTC).
+- name: period_end
+  source_field: periodEnd
+  description: The period's last day (UTC).
+- name: source_tz
+  description: Always UTC.
+- name: granularity
+  source_field: granularity
+  description: The period length, e.g. WEEKLY.
+- name: country
+  description: ISO country of Apple's countryOrRegion; NULL when Apple reports none.
+- name: country_reported
+  source_field: countryOrRegion
+  description: The country or region as Apple reported it.
+- name: genre
+  source_field: genre
+  description: The App Store genre Apple reports for the term.
+- name: search_term
+  source_field: searchTerm
+  description: The search term (untrusted free text).
+- name: rank
+  source_field: rank
+  additivity: not_additive
+  vendor_computed: true
+  description: Apple's popularity rank of the term in its country, genre and period (1 is the most popular).
+- name: popularity_1_5
+  source_field: searchPopularity1to5
+  additivity: not_additive
+  vendor_computed: true
+  description: Apple's search popularity on a 1-5 scale.
+- name: popularity_1_100
+  source_field: searchPopularity1to100
+  additivity: not_additive
+  vendor_computed: true
+  description: Apple's search popularity on a 1-100 scale.
+- name: vendor_computed
+  description: 'Always true: every value is Apple''s own computation (D-10).'
+- name: pulled_at
+  description: When MIA pulled this version (UTC).
+- name: pull_id
+  description: The pull this version came from (an unchanged re-pull is its own version with the rows of the pull
+    it repeats).
+- name: valid_from
+  description: 'When this version became the one core shows (UTC): the pulled_at at which it won its unit; NULL
+    for a version that never was in core (a stale out-of-order download or a copy core does not keep).'
+- name: valid_to
+  description: 'When core stopped showing it (UTC): the pulled_at of the next winner; infinity while it is in core;
+    NULL for a version that never was in core.'
+- name: retracted_at
+  description: 'For a row whose key is no longer in core: since when it has been absent (UTC), never before its
+    own pull; NULL while the key is in core.'

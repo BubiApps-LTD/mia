@@ -17,7 +17,7 @@ from fastapi.testclient import TestClient
 
 from mia.app import create_app
 from mia.panel_api.auth import PUBLIC_ROUTES
-from mia.panel_api.proxy import TRUSTED_PROXIES_ENV, trusted_proxies
+from mia.panel_api.proxy import TRUSTED_PROXIES_ENV, parse_trusted_proxies, trusted_proxies
 from mia.panel_api.security import (
     CLIENT_FAILURES,
     CSRF_HEADER,
@@ -341,6 +341,24 @@ def test_trusted_proxy_scheme_marks_the_cookie_secure(clock: Clock) -> None:
             "/api/auth/login",
             json={"password": PASSWORD},
             headers={"X-Forwarded-For": "203.0.113.5", "X-Forwarded-Proto": "https"},
+        )
+        assert response.status_code == 200
+        assert "secure" in response.headers["set-cookie"].lower()
+
+
+def test_host_bit_cidr_trusts_its_whole_network(clock: Clock) -> None:
+    # P2.17: "172.17.0.1/16" (the gateway written with its prefix) means the network 172.17.0.0/16; uvicorn
+    # parses networks strictly and would keep it as a literal that matches nothing.
+    assert parse_trusted_proxies("172.17.0.1/16, fd00::1/8") == ["172.17.0.0/16", "fd00::/8"]
+    with _behind_proxy(clock, "172.17.0.1/16", peer="172.17.0.1") as client:
+        for _ in range(CLIENT_FAILURES):
+            assert _login_from(client, "203.0.113.5", "wrong password!!") == 401
+        assert _login_from(client, "203.0.113.5", PASSWORD) == 429
+        assert _login_from(client, "203.0.113.6", PASSWORD) == 200
+        response = client.post(
+            "/api/auth/login",
+            json={"password": PASSWORD},
+            headers={"X-Forwarded-For": "203.0.113.7", "X-Forwarded-Proto": "https"},
         )
         assert response.status_code == 200
         assert "secure" in response.headers["set-cookie"].lower()

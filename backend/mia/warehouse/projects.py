@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 """The project model in the warehouse (U-09, ADR-0021): ``core.projects``, ``core.connections``,
-``core.project_bindings``, ``core.apps`` (the app registry, P2.04) and ``core.project_repos`` (P8.01).
+``core.project_bindings``, ``core.apps`` (the app registry, P2.04), ``core.project_repos`` (P8.01) and
+``core.user_cv_schemas`` (conversion value schemas entered in the panel, one row per entry, P6.11).
 
 The writer copies the rows of ``state.sqlite`` (``mia.state.projects``) into these tables before it
 runs the models; ``state.sqlite`` itself is never attached to DuckDB (S-02) and ``core.connections`` has
@@ -26,7 +27,8 @@ CONNECTIONS: Final = "core.connections"
 BINDINGS: Final = "core.project_bindings"
 APPS: Final = "core.apps"
 REPOS: Final = "core.project_repos"
-TABLES: Final = (PROJECTS, CONNECTIONS, BINDINGS, APPS, REPOS)
+USER_CV_SCHEMAS: Final = "core.user_cv_schemas"
+TABLES: Final = (PROJECTS, CONNECTIONS, BINDINGS, APPS, REPOS, USER_CV_SCHEMAS)
 
 _DDL: Final = {
     PROJECTS: """CREATE OR REPLACE TABLE core.projects (
@@ -44,6 +46,11 @@ _DDL: Final = {
     REPOS: """CREATE OR REPLACE TABLE core.project_repos (
     project_id VARCHAR NOT NULL, repo VARCHAR NOT NULL, default_branch VARCHAR NOT NULL,
     paths VARCHAR[] NOT NULL, role VARCHAR NOT NULL, connection_id VARCHAR NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL)""",
+    USER_CV_SCHEMAS: """CREATE OR REPLACE TABLE core.user_cv_schemas (
+    schema_id VARCHAR NOT NULL, project_id VARCHAR NOT NULL, app_id VARCHAR NOT NULL,
+    valid_from TIMESTAMPTZ NOT NULL, note VARCHAR, entry_index BIGINT NOT NULL,
+    postback_window BIGINT NOT NULL, fine_value BIGINT, coarse_value VARCHAR, meaning VARCHAR NOT NULL,
     created_at TIMESTAMPTZ NOT NULL)""",
 }
 
@@ -101,6 +108,23 @@ def _rows(snapshot: ProjectSnapshot) -> dict[str, list[tuple[object, ...]]]:
                 r.created_at,
             )
             for r in snapshot.repos
+        ],
+        USER_CV_SCHEMAS: [
+            (
+                v.schema_id,
+                v.project_id,
+                v.app_id,
+                v.valid_from,
+                v.note,
+                index,
+                e.postback_window,
+                e.fine_value,
+                e.coarse_value,
+                e.meaning,
+                v.created_at,
+            )
+            for v in snapshot.cv_schemas
+            for index, e in enumerate(v.entries)
         ],
     }
 

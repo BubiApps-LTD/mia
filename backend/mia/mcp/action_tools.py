@@ -67,6 +67,19 @@ UNTRUSTED_FIELDS: Final = (
     "actions[].warnings",
 )
 ACTIONS_TOOLS: Final = (*READ_TOOLS, "actions_propose", "actions_cancel")
+ACTION_CLIP: Final = ("params", "before", "diff", "inverse", "warnings", "guardrails")
+"""The action fields cut to fit the budget (P9.14); identifiers, status and the payload digest never are."""
+CLIP_LEVELS: Final = ((20, 200), (8, 80), (3, 40), (1, 24), (0, 0))
+"""(entries per list or object, characters per string) per step, tried in order."""
+TEXT_LEVELS: Final = (1_000, 200, 40)
+CLIP_DEPTH: Final = 4
+KEY_CHARS: Final = 40
+EVENTS_NOTE: Final = "older audit events left out to fit the budget"
+ACTIONS_NOTE: Final = (
+    "actions with truncated true had params, before, diff, inverse, warnings or guardrails cut to fit the "
+    "budget; the panel shows every action in full"
+)
+TEXT_NOTE: Final = "the rationale and the evidence labels and sql were cut to fit the budget"
 
 
 class _Out(BaseModel):
@@ -127,6 +140,11 @@ class ActionDetail(BaseModel):
         default=False,
         description="Approving it needs re-authentication (budget increase, adding countries, starting a "
         "paused campaign).",
+    )
+    truncated: bool = Field(
+        default=False,
+        description="params, before, diff, inverse, warnings or guardrails were cut to fit the token budget; "
+        "the panel shows the action in full.",
     )
 
 
@@ -213,22 +231,93 @@ def _result(data: dict[str, Any]) -> CallToolResult:
     return CallToolResult(content=[TextContent(type="text", text=_text(data))], structured_content=data)
 
 
+def _fits(data: dict[str, Any]) -> bool:
+    return len(_text(data)) <= DEFAULT_BUDGET * BYTES_PER_TOKEN
+
+
+def _clip(value: Any, items: int, chars: int, depth: int = 0) -> Any:
+    """``value`` with every list cut to ``items`` entries, every string and key to ``chars`` characters and
+    nesting below ``CLIP_DEPTH`` replaced by ``…``. A root object keeps ``items`` keys; a nested one at least
+    three, so a diff entry keeps ``field``, ``before`` and ``after``."""
+    if isinstance(value, str):
+        return value if len(value) <= chars else value[: max(chars - 1, 0)] + "…"
+    if not isinstance(value, list | dict):
+        return value
+    if depth >= CLIP_DEPTH:
+        return "…"
+    if isinstance(value, list):
+        return [_clip(v, items, chars, depth + 1) for v in value[:items]]
+    out: dict[str, Any] = {}
+    for key, inner in list(value.items())[: items if depth == 0 else max(items, 3)]:
+        out.setdefault(_clip(str(key), items, max(chars, KEY_CHARS)), _clip(inner, items, chars, depth + 1))
+    return out
+
+
+def _clip_actions(data: dict[str, Any], actions: list[dict[str, Any]], items: int, chars: int) -> None:
+    clipped = []
+    for action in actions:
+        cut = {k: _clip(v, items, chars) if k in ACTION_CLIP else v for k, v in action.items()}
+        if any(cut[k] != action[k] for k in ACTION_CLIP if k in action):
+            cut["truncated"] = True
+        clipped.append(cut)
+    data["actions"] = clipped
+    if isinstance(data.get("guardrails"), list):  # actions_propose's per-action guardrail summary
+        data["guardrails"] = [
+            {**g, "checks": _clip(g.get("checks", []), items, chars)} for g in data["guardrails"]
+        ]
+
+
 def _fit(data: dict[str, Any]) -> dict[str, Any]:
-    """Keep a detail within the default token budget: drop evidence rows, then the oldest events."""
-    limit = DEFAULT_BUDGET * BYTES_PER_TOKEN
-    if len(_text(data)) <= limit:
+    """Keep a detail within the default token budget (P9.14). In order, until it fits: drop the evidence
+    rows, then the oldest events; cut the actions' ``params``, ``before``, ``diff``, ``inverse``, ``warnings``
+    and ``guardrails`` in steps (an action cut sets ``truncated``); cut the rationale and the evidence text;
+    last, leave out the trailing actions. Every step adds a line to ``notes``; the panel shows it all."""
+    if _fits(data):
         return data
     notes = list(data.get("notes", []))
-    data["evidence"] = [{**e, "rows": []} if "rows" in e else e for e in data["evidence"]]
-    notes.append("evidence rows left out to fit the budget; rerun the evidence sql with sql_query")
     data["notes"] = notes
+    if any(e.get("rows") for e in data["evidence"]):
+        data["evidence"] = [{**e, "rows": []} if "rows" in e else e for e in data["evidence"]]
+        notes.append("evidence rows left out to fit the budget; rerun the evidence sql with sql_query")
     events = data.get("events")
     if isinstance(events, list):
-        while events and len(_text(data)) > limit:
+        while events and not _fits(data):
             events.pop(0)
-            if "older audit events left out to fit the budget" not in notes:
-                notes.append("older audit events left out to fit the budget")
+            if EVENTS_NOTE not in notes:
+                notes.append(EVENTS_NOTE)
+    if _fits(data):
+        return data
+    actions, guardrails = data["actions"], data.get("guardrails")
+    notes.append(ACTIONS_NOTE)
+    for items, chars in CLIP_LEVELS:
+        _clip_actions(data, actions, items, chars)
+        if _fits(data):
+            return data
+    notes.append(TEXT_NOTE)
+    for chars in TEXT_LEVELS:
+        data["rationale"] = _clip(data["rationale"], 0, chars)
+        data["evidence"] = [
+            {k: _clip(v, 0, chars) if k in ("label", "sql") else v for k, v in e.items()}
+            for e in data["evidence"]
+        ]
+        if _fits(data):
+            return data
+    kept, total = list(data["actions"]), len(data["actions"])
+    notes.append(_dropped(total, total))  # the longest form, so the final note never grows the result
+    while len(kept) > 1 and not _fits(data):
+        kept.pop()
+        data["actions"] = kept
+        if isinstance(guardrails, list):
+            data["guardrails"] = data["guardrails"][: len(kept)]
+    if len(kept) < total:
+        notes[-1] = _dropped(total - len(kept), total)
+    else:
+        notes.pop()
     return data
+
+
+def _dropped(count: int, total: int) -> str:
+    return f"{count} of {total} actions left out to fit the budget; the panel and actions_list show them"
 
 
 def _cell(value: object) -> object:

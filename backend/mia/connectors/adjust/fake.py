@@ -9,6 +9,8 @@ documented API does:
   of ``app_token__in`` and the UTC days of ``date_period``, with the asked ``dimensions`` and ``metrics``
   as columns; ``/reports-service/report`` answers the same rows as ``{"rows": [...]}`` (metric values as
   text, as Adjust's JSON does). No row is HTTP 204 with an empty body.
+- ``GET https://automate.adjust.com/reports-service/filters_data?required_filters=metrics&…``: the
+  account's metric filter items (``skad_filters``) whose id or name contains ``metrics__contains``.
 - ``Authorization: Bearer <token>``: a wrong token is 401; an app the account does not have is 400 ("app
   not found"); an app the plan does not open to the API (``denied``) is 403. A request without
   ``dimensions``, ``metrics`` or ``date_period`` is 400.
@@ -38,7 +40,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 from mia.connectors.adjust.connector import DOCS_APP, DOCS_OTHER_APP, DOCS_TOKEN
-from mia.connectors.adjust.reports import HOST, JSON_PATH, PARQUET_PATH
+from mia.connectors.adjust.reports import FILTERS_PATH, HOST, JSON_PATH, PARQUET_PATH
 from mia.connectors.base.http import Request, Response
 from mia.connectors.revenuecat.fake import FakeExportBucket, FakeHosts
 
@@ -69,13 +71,35 @@ def report_row(
     }
 
 
+def filter_item(metric: str, name: str, formatting: str | None = None) -> dict[str, Any]:
+    """One metric of the Filters Data answer."""
+    return {"id": metric, "name": name, "short_name": "", "section": "SKAdNetwork",
+            "formatting": formatting, "description": ""}  # fmt: skip
+
+
+SKAD_FILTERS: Final = (
+    filter_item("skad_installs", "SKAN installs"),
+    filter_item("skad_reinstalls", "SKAN reinstalls"),
+    filter_item("skad_total_installs", "SKAN total installs"),
+    filter_item("skad_revenue", "SKAN revenue", "money"),
+    filter_item("skad_install_rate", "SKAN install rate", "percent"),
+    filter_item("installs", "Installs"),
+)
+"""The docs sample's metric filters: three SKAN counts, SKAN money and a rate, and a non-SKAN metric."""
+
+
 @dataclass
 class FakeAdjustAccount:
     token: str = DOCS_TOKEN
     rows: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
-    """App token → Report Service rows (``report_row`` keys)."""
+    """App token → Report Service rows (``report_row`` keys, ``skad_*`` metrics among them)."""
+    skad_filters: tuple[dict[str, Any], ...] = SKAD_FILTERS
+    skad_denied: set[str] = field(default_factory=set)
+    """App tokens whose ``skad_*`` metrics the plan does not open: HTTP 403 for a request asking one."""
     denied: set[str] = field(default_factory=set)
     """App tokens the plan does not open to the Report Service: HTTP 403."""
+    report_denied: set[str] = field(default_factory=set)
+    """App tokens whose non-SKAN report the plan does not open: HTTP 403 for a request without ``skad_*``."""
 
 
 def docs_sample() -> FakeAdjustAccount:
@@ -84,11 +108,47 @@ def docs_sample() -> FakeAdjustAccount:
     return FakeAdjustAccount(
         rows={
             DOCS_APP: [
-                r("2026-01-05", "Google Ads", "Spring Launch", "tr", 12, "15.0", "18.5"),
-                r("2026-01-05", "Google Ads", "Spring Launch", "us", 4, "8.4", "9.99"),
+                r(
+                    "2026-01-05",
+                    "Google Ads",
+                    "Spring Launch",
+                    "tr",
+                    12,
+                    "15.0",
+                    "18.5",
+                    skad_installs=8,
+                    skad_reinstalls=1,
+                    skad_total_installs=9,
+                    skad_revenue=7.5,
+                ),
+                r(
+                    "2026-01-05",
+                    "Google Ads",
+                    "Spring Launch",
+                    "us",
+                    4,
+                    "8.4",
+                    "9.99",
+                    skad_installs=3,
+                    skad_reinstalls=0,
+                    skad_total_installs=3,
+                    skad_revenue=1.25,
+                ),
                 r("2026-01-05", "Facebook Installs", "Meta Broad", "tr", 7, "6.3", "4.99"),
                 r("2026-01-05", "Organic", "", "tr", 30, "0", "21.0"),
-                r("2026-01-06", "Google Ads", "Spring Launch", "tr", 10, "13.1", "12.0"),
+                r(
+                    "2026-01-06",
+                    "Google Ads",
+                    "Spring Launch",
+                    "tr",
+                    10,
+                    "13.1",
+                    "12.0",
+                    skad_installs=6,
+                    skad_reinstalls=2,
+                    skad_total_installs=8,
+                    skad_revenue=3.0,
+                ),
                 r("2026-01-06", "Organic", "", "tr", 28, "0", "19.5"),
                 r("2026-01-07", "Google Ads", "Spring Launch", "tr", 9, "11.7", "0"),
             ],
@@ -107,7 +167,11 @@ def parquet_bytes(records: Sequence[Mapping[str, object]], columns: Sequence[str
     arrays: dict[str, pa.Array[Any]] = {}
     for c in columns:
         values = [r.get(c) for r in records]
-        if c in _INT_METRICS:
+        if c in _INT_METRICS or (
+            any(v is not None for v in values)
+            and all(isinstance(v, int) and not isinstance(v, bool) for v in values if v is not None)
+            and c.startswith("skad_")
+        ):
             kind: pa.DataType = pa.int64()
         elif c in ("cost", "all_revenue") or any(isinstance(v, float) for v in values):
             kind = pa.float64()
@@ -146,7 +210,9 @@ class FakeAdjustApi:
         if self.status != 200:
             return Response(self.status, b'{"error": "fake"}', JSON)
         parts = urlsplit(url)
-        if parts.hostname != HOST or request.method != "GET" or parts.path not in (PARQUET_PATH, JSON_PATH):
+        if parts.hostname != HOST or request.method != "GET" or parts.path not in (
+            PARQUET_PATH, JSON_PATH, FILTERS_PATH,
+        ):  # fmt: skip
             return Response(404, b"Not Found", TEXT)
         if self.redirect_host is not None:
             return Response(307, b"", {"Location": f"https://{self.redirect_host}{parts.path}?{parts.query}"})
@@ -154,6 +220,8 @@ class FakeAdjustApi:
         if request.headers.get("Authorization") != f"Bearer {token}":
             return Response(401, b'{"error": "Unauthorized"}', JSON)
         q = {k: v[0] for k, v in parse_qs(parts.query).items()}
+        if parts.path == FILTERS_PATH:
+            return self._filters(q)
         if not all(q.get(k) for k in ("dimensions", "metrics", "date_period", "app_token__in")):
             return Response(400, b'{"error": "missing parameter"}', JSON)
         app = q["app_token__in"]
@@ -162,6 +230,18 @@ class FakeAdjustApi:
         if self.account is not None and app not in self.account.rows:
             return Response(400, b'{"error": "app not found"}', JSON)
         if self.account is not None and app in self.account.denied:
+            return Response(403, b'{"error": "You do not have permission to view this data"}', JSON)
+        if (
+            self.account is not None
+            and app in self.account.skad_denied
+            and any(m.startswith("skad_") for m in q["metrics"].split(","))
+        ):
+            return Response(403, b'{"error": "You do not have permission to view this data"}', JSON)
+        if (
+            self.account is not None
+            and app in self.account.report_denied
+            and not any(m.startswith("skad_") for m in q["metrics"].split(","))
+        ):
             return Response(403, b'{"error": "You do not have permission to view this data"}', JSON)
         first_text, _, last_text = q["date_period"].partition(":")
         first, last = date.fromisoformat(first_text), date.fromisoformat(last_text)
@@ -182,6 +262,14 @@ class FakeAdjustApi:
             return Response(200, parquet_bytes(rows, [*dimensions, *metrics]), PARQUET)
         shown = [{k: (str(v) if k in metrics else v) for k, v in r.items()} for r in rows]
         return Response(200, json.dumps({"rows": shown, "totals": {}, "warnings": []}).encode(), JSON)
+
+    def _filters(self, q: Mapping[str, str]) -> Response:
+        if "metrics" not in q.get("required_filters", "").split(","):
+            return Response(400, b'{"error": "unsupported filter"}', JSON)
+        items = self.account.skad_filters if self.account is not None else SKAD_FILTERS[:1]
+        needle = q.get("metrics__contains", "").lower()
+        shown = [i for i in items if needle in i["id"].lower() or needle in i["name"].lower()]
+        return Response(200, json.dumps({"metrics": shown}).encode(), JSON)
 
     @staticmethod
     def _grouped(

@@ -41,6 +41,7 @@ from mia.connectors.adjust import (
     PLAN_ACCESS,
     RAW_ACTIVITIES,
     REPORT_DAILY,
+    SKAD_DAILY,
     AdjustConnector,
 )
 from mia.connectors.adjust.activities import placeholder, read_upload
@@ -74,7 +75,8 @@ from mia.lake.writer import LakeWriter
 from mia.state.projects import Binding, Connection, Project, ProjectSnapshot
 from mia.warehouse.catalog import catalog_dir, load_catalog
 from mia.warehouse.graph import load_models, models_dir
-from mia.warehouse.raw import declared_raw_schemas, rebuild_warehouse
+from mia.warehouse.raw import declared_raw_schemas
+from tests._versions_oracle import rebuild_checked as rebuild_warehouse
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
 ADJ_FIXTURE = FIXTURES / "connectors" / "adjust" / "2026-01-05_2026-01-07.json"
@@ -139,7 +141,7 @@ def test_declaration_is_a_project_level_mmp_of_named_apps() -> None:
     assert adj.egress_domains == {"automate.adjust.com", "*.amazonaws.com", "storage.googleapis.com"}
     assert API_VERSION == "reports-service"
     assert {"api_token", "export_secret"} <= adj.secret_fields
-    assert set(adj.RAW_SCHEMAS) == {REPORT_DAILY, RAW_ACTIVITIES, PLAN_ACCESS, HISTORY_START}
+    assert set(adj.RAW_SCHEMAS) == {REPORT_DAILY, SKAD_DAILY, RAW_ACTIVITIES, PLAN_ACCESS, HISTORY_START}
     assert {f"adjust__{s}" for s in adj.RAW_SCHEMAS} <= set(declared_raw_schemas())
 
 
@@ -255,15 +257,18 @@ async def test_plan_detection_tests_each_app_once() -> None:
     api = FakeAdjustApi()
     adj = connector(api)
     found = await adj.detect_access(client(api))
-    assert {app: [r["access"] for r in rows] for app, rows in found.items()} == {
-        DOCS_APP: ["available"],
-        DOCS_OTHER_APP: ["plan_or_permission"],
+    assert {app: [(r["checked_stream"], r["access"]) for r in rows] for app, rows in found.items()} == {
+        DOCS_APP: [(REPORT_DAILY, "available"), (SKAD_DAILY, "available")],
+        DOCS_OTHER_APP: [(REPORT_DAILY, "plan_or_permission"), (SKAD_DAILY, "plan_or_permission")],
     }
     assert api.requests == [
         ("parquet", DOCS_APP, "2026-01-07:2026-01-07"),
+        ("parquet", DOCS_APP, "2026-01-07:2026-01-07"),  # skad_daily: one discovered metric
+        ("parquet", DOCS_OTHER_APP, "2026-01-07:2026-01-07"),
         ("parquet", DOCS_OTHER_APP, "2026-01-07:2026-01-07"),
     ]
     assert adj.denied == {DOCS_OTHER_APP}
+    assert adj.skad_denied == {DOCS_OTHER_APP}
     assert found[DOCS_OTHER_APP][0]["http_status"] == 403
 
 
@@ -322,6 +327,14 @@ async def test_connection_test_names_apps_and_fails_when_nothing_is_readable() -
     assert "Upload bucket mw-exports (s3) is readable; it holds uploads of these apps." in check.message
     with pytest.raises(AuthError):
         await connector().test_connection({**BOTH, "api_token": "wrong-token-000000000000"})
+    skan_only = docs_sample()  # report_daily refused, Filters Data and skad_daily readable
+    skan_only.report_denied = {DOCS_APP}
+    check = await connector(FakeAdjustApi(account=skan_only)).test_connection(
+        {"api_token": DOCS_TOKEN, "app_tokens": DOCS_APP}
+    )
+    assert f"refused for {DOCS_APP}" in check.message
+    assert f"readable for {DOCS_APP}" in check.message  # the SKAN counts are still ingested
+    assert "No upload bucket is configured" in check.message
     parts = await connector().discover(BOTH)
     assert [(p.selector_type, p.selector_value) for p in parts] == [
         ("mmp_app", DOCS_APP),
@@ -446,6 +459,8 @@ async def test_models_fill_the_mmp_tables_of_the_project(data_dir: Path) -> None
         assert capabilities == [
             ("mmp_campaign_attribution", "available", REPORT_DAILY),
             ("mmp_campaign_attribution", "unavailable", f"{REPORT_DAILY}:denied"),
+            ("skan_attribution", "available", SKAD_DAILY),
+            ("skan_attribution", "unavailable", f"{SKAD_DAILY}:denied"),
         ]
         exposure = dict(
             conn.execute(

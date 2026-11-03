@@ -506,10 +506,20 @@ class BigQueryBridgeConnector:
     # --- fallback: extract job → Cloud Storage -----------------------------------------------------------
 
     async def extract_table(
-        self, client: HttpClient, dataset: Dataset, table: str, bucket: str
+        self,
+        client: HttpClient,
+        dataset: Dataset,
+        table: str,
+        bucket: str,
+        *,
+        tokens: AccessTokens | None = None,
+        files: int | None = None,
     ) -> list[pa.Table]:
-        """Every row of ``table`` through an extract job to Parquet files in ``bucket``, then downloaded."""
-        tokens = self._tokens_for(None, extract=True)
+        """Every row of ``table`` through an extract job to Parquet files in ``bucket``, then downloaded.
+
+        ``tokens`` default to the connector's own extract tokens; ``files`` caps the downloads (the
+        connection test reads one file to prove the fallback works)."""
+        tokens = tokens or self._tokens_for(None, extract=True)
         job_id = f"mia_{dataset.dataset}_{table}_{self._now().astimezone(UTC):%Y%m%dT%H%M%S%f}"
         prefix = f"{EXTRACT_PREFIX}/{dataset.project}/{dataset.dataset}/{table}/{job_id}/"
         body = {
@@ -557,6 +567,8 @@ class BigQueryBridgeConnector:
                 job_id,
             )  # fmt: skip
         names = await self._list_objects(client, tokens, bucket, prefix)
+        if files is not None:
+            names = names[:files]
         tables = []
         for name in names:
             url = f"{GCS_URL}/b/{quote(bucket, safe='')}/o/{quote(name, safe='')}"
@@ -719,8 +731,9 @@ class BigQueryBridgeConnector:
         ]
 
     async def test_connection(self, credential: Mapping[str, str]) -> ConnectionCheck:
-        """The key (the dataset list), the newest export table of the first dataset and a read session on it;
-        the message carries the sandbox and export-limit warnings."""
+        """The key (the dataset list), the newest export table of the first dataset and a read session on it
+        (refused with an extract bucket set: the extract fallback, with a warning); the message carries the
+        sandbox and export-limit warnings."""
         tokens = self._tokens_for(credential)
         bucket_of(str(credential.get("extract_bucket") or ""))
         client = self.client()
@@ -740,13 +753,44 @@ class BigQueryBridgeConnector:
             notes.append(f"{first.account} has no daily export table yet (events_YYYYMMDD).")
         else:
             info = await self.table_info(client, tokens, first, newest)
-            await self.read_session(client, tokens, first, newest, PROBE_FIELDS)
-            notes.append(f"{first.account}.{newest} is readable through the Storage Read API.")
+            notes.append(await self._probe_read(client, tokens, credential, first, newest))
             if info is not None:
                 notes += export_warnings(expiration, info)
         if newest is None and expiration is not None:
             notes += export_warnings(expiration, None)
         return ConnectionCheck(message=" ".join(notes))
+
+    async def _probe_read(
+        self,
+        client: HttpClient,
+        tokens: AccessTokens,
+        credential: Mapping[str, str],
+        dataset: Dataset,
+        table: str,
+    ) -> str:
+        """The read path a pull of ``table`` would take: a read session, else the configured extract fallback
+        (one downloaded file proves it); the note the connection test shows."""
+        try:
+            await self.read_session(client, tokens, dataset, table, PROBE_FIELDS)
+        except PermissionMissing as refused:
+            bucket = self.bucket(credential)
+            if bucket is None:
+                raise
+            extract = self._tokens_for(credential, extract=True)
+            try:
+                await self.extract_table(client, dataset, table, bucket, tokens=extract, files=1)
+            except PermissionMissing as failed:
+                raise PermissionMissing(
+                    f"the Storage Read API refused the read session ({refused}) and the extract fallback "
+                    f"failed too ({failed})",
+                    permission=PERMISSION_EXTRACT,
+                ) from None
+            return (
+                f"Warning: the Storage Read API refused the read session ({refused}); "
+                f"{dataset.account}.{table} is readable through the extract fallback (gs://{bucket}), which "
+                "is slower and leaves the extract files in the bucket (add a lifecycle rule)."
+            )
+        return f"{dataset.account}.{table} is readable through the Storage Read API."
 
 
 def export_warnings(expiration: timedelta | None, info: TableInfo | None) -> list[str]:

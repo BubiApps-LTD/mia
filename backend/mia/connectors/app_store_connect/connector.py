@@ -22,6 +22,10 @@
   (``keyed_upsert`` on the review id) → ``core.store_reviews``.
 - **Apps** (``/v1/apps``): the team's apps (full snapshot): discovery offers each as a ``store_app``
   binding (Apple ID); the SKU links in-app purchase sales lines to their app.
+- **Price schedules and builds** (``config.py``, P7.11, owner decision KR4): full snapshots of the team's
+  in-app purchase and subscription price entries and of its builds (with the Xcode Cloud source commit when
+  the run names one) → ``hist.product_prices``, ``hist.app_builds``. Reading prices needs the App Manager
+  role.
 - **T-08:** the pinned version ``v1`` is the first path segment of every request; the report versions are
   constants of ``reports.py``.
 - **Fake API** (``fake.py``): the contract suite and the fixture scenario drive the connector through it.
@@ -53,6 +57,18 @@ from mia.connectors.app_store_connect.analytics import (
     instance_rows,
     iso_day,
     to_analytics_batch,
+)
+from mia.connectors.app_store_connect.config import (
+    AUTO_RENEWABLE,
+    BUILDS_SCHEMA,
+    BUILDS_STREAM,
+    PRICE_SCHEDULES_SCHEMA,
+    PRICE_SCHEDULES_STREAM,
+    build_key,
+    build_rows,
+    ci_commits,
+    price_key,
+    price_rows,
 )
 from mia.connectors.app_store_connect.reports import (
     FINANCE,
@@ -107,6 +123,8 @@ ROLE_FINANCE: Final = "Finance role"
 ROLE_REVIEWS: Final = "Customer Support role"
 ROLE_APPS: Final = "App Store Connect API access to apps"
 ROLE_ADMIN: Final = "Admin role, needed once to create the Analytics Reports requests"
+ROLE_APP_MANAGER: Final = "App Manager role"
+"""Reads in-app purchases, subscriptions and their price schedules, and the builds (P7.11)."""
 
 ENV_ISSUER: Final = "MIA_ASC_ISSUER_ID"
 ENV_KEY_ID: Final = "MIA_ASC_KEY_ID"
@@ -148,6 +166,8 @@ RAW_SCHEMAS: Final[Mapping[str, pa.Schema]] = {
     **{report.stream: ANALYTICS_SCHEMA for report in ANALYTICS_REPORTS},
     REVIEWS_STREAM: REVIEWS_SCHEMA,
     APPS_STREAM: APPS_SCHEMA,
+    PRICE_SCHEDULES_STREAM: PRICE_SCHEDULES_SCHEMA,
+    BUILDS_STREAM: BUILDS_SCHEMA,
 }
 """Every declared stream's raw schema; the warehouse stands in an empty view for a stream without pulls."""
 
@@ -759,6 +779,146 @@ class AppStoreConnectConnector:
                 read.add(instance.instance_id)
         return AnalyticsResult(state, records, frozenset(read))
 
+    # --- price schedules and builds (P7.11) --------------------------------------------------------------
+
+    async def price_schedules(self, client: HttpClient, tokens: TokenSource, app_id: str) -> list[Row]:
+        """Every price entry of the app's in-app purchases (manual and automatic) and subscriptions."""
+        app = quote(app_id, safe="")
+        rows: list[Row] = []
+        iap_params = {"limit": str(PAGE_LIMIT), "fields[inAppPurchases]": "productId,inAppPurchaseType"}
+        purchases: list[tuple[str, str, str]] = []
+        async for page in self._pages(client, tokens, f"/apps/{app}/inAppPurchasesV2", iap_params,
+                                      ROLE_APP_MANAGER):  # fmt: skip
+            for item in page["data"]:
+                iap_id, attrs = _resource(item, "inAppPurchases", "in-app purchase")
+                product = _text(attrs, "productId", "in-app purchase", required=True)
+                kind = _text(attrs, "inAppPurchaseType", "in-app purchase", required=True)
+                purchases.append((iap_id, str(product), str(kind)))
+        price_params = {
+            "limit": str(PAGE_LIMIT),
+            "include": "inAppPurchasePricePoint,territory",
+            "fields[inAppPurchasePricePoints]": "customerPrice,proceeds",
+            "fields[territories]": "currency",
+        }
+        for iap_id, product, kind in sorted(set(purchases)):
+            # the price schedule of an in-app purchase has the purchase's id
+            for relation, manual in (("manualPrices", True), ("automaticPrices", False)):
+                path = f"/inAppPurchasePriceSchedules/{quote(iap_id, safe='')}/{relation}"
+                async for page in self._pages(client, tokens, path, price_params, ROLE_APP_MANAGER):
+                    rows += price_rows(
+                        page, app_id=app_id, product_id=product, product_kind=kind,
+                        price_type="inAppPurchasePrices", point_relationship="inAppPurchasePricePoint",
+                        manual=manual,
+                    )  # fmt: skip
+        groups: list[str] = []
+        async for page in self._pages(client, tokens, f"/apps/{app}/subscriptionGroups",
+                                      {"limit": str(PAGE_LIMIT)}, ROLE_APP_MANAGER):  # fmt: skip
+            groups += [
+                _resource(item, "subscriptionGroups", "subscription group")[0] for item in page["data"]
+            ]
+        subscriptions: list[tuple[str, str]] = []
+        for group in sorted(set(groups)):
+            path = f"/subscriptionGroups/{quote(group, safe='')}/subscriptions"
+            params = {"limit": str(PAGE_LIMIT), "fields[subscriptions]": "productId"}
+            async for page in self._pages(client, tokens, path, params, ROLE_APP_MANAGER):
+                for item in page["data"]:
+                    sub_id, attrs = _resource(item, "subscriptions", "subscription")
+                    subscriptions.append(
+                        (sub_id, str(_text(attrs, "productId", "subscription", required=True)))
+                    )
+        sub_params = {
+            "limit": str(PAGE_LIMIT),
+            "include": "subscriptionPricePoint,territory",
+            "fields[subscriptionPricePoints]": "customerPrice,proceeds",
+            "fields[territories]": "currency",
+        }
+        for sub_id, product in sorted(set(subscriptions)):
+            path = f"/subscriptions/{quote(sub_id, safe='')}/prices"
+            async for page in self._pages(client, tokens, path, sub_params, ROLE_APP_MANAGER):
+                rows += price_rows(
+                    page, app_id=app_id, product_id=product, product_kind=AUTO_RENEWABLE,
+                    price_type="subscriptionPrices", point_relationship="subscriptionPricePoint", manual=None,
+                )  # fmt: skip
+        return rows
+
+    async def _xcode_cloud_commits(
+        self, client: HttpClient, tokens: TokenSource, app_id: str
+    ) -> dict[str, str]:
+        """Build id → source commit of the app's Xcode Cloud runs; empty without Xcode Cloud (404) or access
+        to it (403): those builds name no commit."""
+        headers = {"Authorization": tokens.bearer(), "Accept": "application/json"}
+        try:
+            body = await client.get(f"{BASE_URL}/apps/{quote(app_id, safe='')}/ciProduct", headers=headers)
+        except PermissionMissing:
+            return {}
+        except RequestRejected as exc:
+            if exc.status == 404:
+                return {}
+            raise
+        product_id, _ = _resource(body.get("data"), "ciProducts", "Xcode Cloud product")
+        path = f"/ciProducts/{quote(product_id, safe='')}/buildRuns"
+        params = {"limit": str(PAGE_LIMIT), "include": "builds", "fields[ciBuildRuns]": "sourceCommit,builds"}
+        commits: dict[str, str] = {}
+        try:
+            async for page in self._pages(client, tokens, path, params, ROLE_APP_MANAGER):
+                for build_id, sha in ci_commits(page).items():
+                    commits.setdefault(build_id, sha)
+        except PermissionMissing:
+            return {}
+        return commits
+
+    async def builds(self, client: HttpClient, tokens: TokenSource, app_id: str) -> list[Row]:
+        """Every build of the app with its versions, state and (Xcode Cloud) source commit."""
+        commits = await self._xcode_cloud_commits(client, tokens, app_id)
+        params = {
+            "filter[app]": app_id,
+            "limit": str(PAGE_LIMIT),
+            "include": "preReleaseVersion,appStoreVersion",
+            "fields[preReleaseVersions]": "version,platform",
+            "fields[appStoreVersions]": "versionString,platform,appStoreState,appVersionState",
+        }
+        rows: list[Row] = []
+        async for page in self._pages(client, tokens, "/builds", params, ROLE_APP_MANAGER):
+            rows += build_rows(page, app_id, commits)
+        return rows
+
+    async def _team_app_ids(
+        self, client: HttpClient, tokens: TokenSource, app_ids: Sequence[str] | None
+    ) -> list[str]:
+        if app_ids is not None:
+            return sorted(set(app_ids))
+        return [str(app["app_id"]) for app in await self.apps(client, tokens)]
+
+    async def pull_price_schedules_to_lake(
+        self, client: HttpClient, writer: LakeWriter, app_ids: Sequence[str] | None = None
+    ) -> PullRecord:
+        """The price entries of every app of the team (or of ``app_ids``) as one full-snapshot pull, written
+        only after the last page read (V-02); an unchanged snapshot writes nothing (V-08). Only the writer
+        process calls this (T-01)."""
+        tokens = self._tokens_for(None)
+        rows: list[Row] = []
+        for app_id in await self._team_app_ids(client, tokens, app_ids):
+            rows += await self.price_schedules(client, tokens, app_id)
+        return self._write_snapshot(writer, PRICE_SCHEDULES_STREAM, PRICE_SCHEDULES_SCHEMA,
+                                    sorted(rows, key=price_key))  # fmt: skip
+
+    async def pull_builds_to_lake(
+        self, client: HttpClient, writer: LakeWriter, app_ids: Sequence[str] | None = None
+    ) -> PullRecord:
+        """The builds of every app of the team (or of ``app_ids``) as one full-snapshot pull (V-02, V-08)."""
+        tokens = self._tokens_for(None)
+        rows: list[Row] = []
+        for app_id in await self._team_app_ids(client, tokens, app_ids):
+            rows += await self.builds(client, tokens, app_id)
+        return self._write_snapshot(writer, BUILDS_STREAM, BUILDS_SCHEMA, sorted(rows, key=build_key))
+
+    def _write_snapshot(
+        self, writer: LakeWriter, stream: str, schema: pa.Schema, rows: list[Row]
+    ) -> PullRecord:
+        meta = PullMeta(source=SOURCE, stream=stream, account_id=self._vendor(), api_version=API_VERSION)
+        batches = [pa.RecordBatch.from_pylist(rows, schema=schema)] if rows else []
+        return writer.write_pull(meta, schema, batches)
+
     # --- source card ----------------------------------------------------------------------------------
 
     async def discover(self, credential: Mapping[str, str]) -> Sequence[DiscoveredPart]:
@@ -806,4 +966,16 @@ class AppStoreConnectConnector:
                 notes.append(f"Customer reviews are not readable (optional; needs the {ROLE_REVIEWS}).")
             else:
                 notes.append("Customer reviews are readable.")
+            first = quote(str(apps[0]["app_id"]), safe="")
+            try:
+                pages = self._pages(client, tokens, f"/apps/{first}/inAppPurchasesV2", {"limit": "1"},
+                                    ROLE_APP_MANAGER)  # fmt: skip
+                async with aclosing(pages):
+                    await anext(pages)
+            except PermissionMissing:
+                notes.append(
+                    f"Price schedules and builds are not readable (optional; needs the {ROLE_APP_MANAGER})."
+                )
+            else:
+                notes.append("Price schedules and builds are readable.")
         return ConnectionCheck(message=" ".join(notes))

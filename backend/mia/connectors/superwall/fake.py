@@ -11,6 +11,12 @@ state columns of the hourly table are served finalized, as ``finalizeAggregation
 In ``contract`` mode it serves two ``sw.events_rep`` rows per UTC day of the asked window
 (``connector:contract``), records the window of each select in ``seen`` (``#window=<first>,<last>``),
 forces ``status`` and, given ``redirect_host``, redirects there. ``statements`` keeps every SQL text.
+
+``FakeSuperwallRestApi`` (P7.14) answers the REST API V2 lists ``GET /v2/campaigns`` and ``GET /v2/paywalls``
+(``application_id`` required, ``archived`` filter, ``limit`` capped at ``max_limit`` so paging is exercised,
+``starting_after``) and ``GET /v2/paywalls/{id}`` in the shapes of Superwall's OpenAPI document; a scope in
+``forbidden`` answers 403. ``FakeSuperwallApi`` hands every ``/v2/campaigns`` and ``/v2/paywalls`` request
+to its ``rest`` fake. The docs sample (``docs_campaigns``, ``docs_paywalls``) is synthetic.
 """
 
 import json
@@ -19,10 +25,11 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from typing import Any, Final
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from mia.connectors.base.http import Request, Response
 from mia.connectors.superwall.connector import DOCS_APP, DOCS_KEY, DOCS_ORG
+from mia.connectors.superwall.paywalls import SCOPE_CAMPAIGNS, SCOPE_PAYWALLS
 from mia.connectors.superwall.query import HOST, query_url
 
 OTHER_APP: Final = "4022"
@@ -132,6 +139,129 @@ def _contract_rows(first: date, last: date) -> list[dict[str, Any]]:
             for d in days for i in range(2)]  # fmt: skip
 
 
+def _product(identifier: str, reference: str) -> dict[str, str]:
+    return {"store": "app-store", "identifier": identifier, "reference_name": reference}
+
+
+def _paywall(
+    pid: str, name: str, version: int, products: list[dict[str, str]], **extra: Any
+) -> dict[str, Any]:
+    return {
+        "id": pid, "object": "paywall", "application_id": DOCS_APP, "project_id": "proj_1",
+        "application_platform": "ios", "name": name, "identifier": name.lower().replace(" ", "-"),
+        "paywall_url": f"https://paywalls.example.invalid/{pid}", "presentation_style": "modal",
+        "status": "active", "version": version, "headless": False, "products": products,
+        "feature_gating": "non_gated", "source_template": None, "created_at": "2025-12-01T10:00:00.000Z",
+        "updated_at": "2026-01-05T10:00:00.000Z", "published_at": "2026-01-05T10:00:00.000Z",
+        "archived": False, "metadata": {}, "preview_url": None, **extra,
+    }  # fmt: skip
+
+
+def docs_paywalls() -> list[dict[str, Any]]:
+    """The listed paywalls of the docs application (``pw_tpl`` is served only by id)."""
+    return [
+        _paywall("pw_onb", "Onboarding Paywall", 3,
+                 [_product("weekly_pro", "primary"), _product("annual_pro", "secondary")]),
+        _paywall("pw_sale", "Sale Paywall", 1, [_product("annual_pro", "primary")]),
+        _paywall("pw_draft", "Draft Paywall", 0, [], status="draft", published_at=None),
+        _paywall("pw_old", "Old Paywall", 2, [_product("weekly_pro", "primary")], status="archived",
+                 archived=True),
+    ]  # fmt: skip
+
+
+def docs_hidden_paywalls() -> list[dict[str, Any]]:
+    """Paywalls a variant names that the list leaves out (a gallery template): read by id."""
+    return [_paywall("pw_tpl", "Template Paywall", 5, [_product("annual_pro", "primary")])]
+
+
+def _variant(vid: str, paywall: str | None, percentage: float) -> dict[str, Any]:
+    return {"id": vid, "object": "variant", "type": "treatment" if paywall else "holdout",
+            "paywall": paywall, "percentage": percentage,
+            "created_at": "2026-01-02T10:00:00.000Z"}  # fmt: skip
+
+
+def _audience(aid: str, variants: list[dict[str, Any]], expression: str | None = None) -> dict[str, Any]:
+    return {"id": aid, "object": "audience", "enabled": True, "expression": expression,
+            "rule_conditions": None, "expression_cel": None, "expression_sql": None, "rank": "1",
+            "description": None, "variant_optimization": "none", "variants": variants,
+            "frequency_limit": None}  # fmt: skip
+
+
+def _campaign(cid: str, description: str, events: list[str], audiences: list[dict[str, Any]],
+              archived: bool = False) -> dict[str, Any]:  # fmt: skip
+    return {
+        "id": cid, "object": "campaign", "application_id": DOCS_APP, "description": description,
+        "notes": None, "is_legacy": False, "is_prioritized": False, "delivery_mode": None,
+        "placements": [{"id": f"pl_{e}", "object": "placement", "event_name": e, "enabled": True}
+                       for e in events],
+        "audiences": audiences, "created_at": "2026-01-02T10:00:00.000Z",
+        "updated_at": "2026-01-05T10:00:00.000Z", "archived": archived,
+    }  # fmt: skip
+
+
+def docs_campaigns() -> list[dict[str, Any]]:
+    """The docs application's campaigns: an A/B test with a holdout on two placements, a one-variant
+    campaign and an archived one."""
+    return [
+        _campaign("cmp_onb", "Onboarding", ["onboarding_done", "settings_opened"], [
+            _audience("aud_all", [_variant("var_a", "pw_onb", 50), _variant("var_b", "pw_tpl", 40),
+                                  _variant("var_h", None, 10)]),
+        ]),
+        _campaign("cmp_sale", "Winter sale", ["launch"],
+                  [_audience("aud_us", [_variant("var_s", "pw_sale", 100)], "user.country == 'US'")]),
+        _campaign("cmp_old", "Old test", ["launch"],
+                  [_audience("aud_old", [_variant("var_o", "pw_old", 100)])],
+                  archived=True),
+    ]  # fmt: skip
+
+
+def _json(status: int, body: Mapping[str, Any]) -> Response:
+    return Response(status, json.dumps(body).encode(), {"Content-Type": "application/json"})
+
+
+@dataclass
+class FakeSuperwallRestApi:
+    """The REST API V2 campaign and paywall reads of the docs organization (see the module doc)."""
+
+    key: str = DOCS_KEY
+    max_limit: int = 2
+    forbidden: frozenset[str] = frozenset()
+    campaigns: dict[str, list[dict[str, Any]]] = field(default_factory=lambda: {DOCS_APP: docs_campaigns()})
+    paywalls: dict[str, list[dict[str, Any]]] = field(default_factory=lambda: {DOCS_APP: docs_paywalls()})
+    hidden: list[dict[str, Any]] = field(default_factory=docs_hidden_paywalls)
+    seen: list[str] = field(default_factory=list)
+
+    async def __call__(self, request: Request) -> Response:
+        self.seen.append(request.url)
+        parts = urlsplit(request.url)
+        query = {k: v[-1] for k, v in parse_qs(parts.query).items()}
+        if dict(request.headers).get("Authorization") != f"Bearer {self.key}":
+            return _json(401, {"type": "authentication_error", "message": "invalid key"})
+        path = parts.path
+        kind = "campaigns" if path.startswith("/v2/campaigns") else "paywalls"
+        scope = SCOPE_CAMPAIGNS if kind == "campaigns" else SCOPE_PAYWALLS
+        if scope in self.forbidden:
+            return _json(403, {"type": "permission_error", "message": f"missing {scope}"})
+        if request.method != "GET":
+            return _json(405, {"type": "invalid_request_error"})
+        if path.startswith("/v2/paywalls/"):
+            pid = path.removeprefix("/v2/paywalls/")
+            every = [p for ps in self.paywalls.values() for p in ps] + self.hidden
+            found = [p for p in every if p["id"] == pid]
+            return _json(200, found[0]) if found else _json(404, {"code": "resource_missing"})
+        if path not in ("/v2/campaigns", "/v2/paywalls") or "application_id" not in query:
+            return _json(400, {"type": "invalid_request_error", "code": "parameter_missing"})
+        items = (self.campaigns if kind == "campaigns" else self.paywalls).get(query["application_id"], [])
+        if "archived" in query:
+            items = [i for i in items if i["archived"] == (query["archived"] == "true")]
+        if "starting_after" in query:
+            ids = [i["id"] for i in items]
+            items = items[ids.index(query["starting_after"]) + 1 :]
+        limit = min(int(query.get("limit", "10")), self.max_limit)
+        return _json(200, {"object": "list", "url": f"/v2/{kind}", "has_more": len(items) > limit,
+                           "data": items[:limit]})  # fmt: skip
+
+
 @dataclass
 class FakeSuperwallApi:
     """The Query API of the docs organization (see the module doc)."""
@@ -145,6 +275,7 @@ class FakeSuperwallApi:
     seen: list[str] = field(default_factory=list)
     headers_seen: list[dict[str, str]] = field(default_factory=list)
     statements: list[str] = field(default_factory=list)
+    rest: FakeSuperwallRestApi = field(default_factory=FakeSuperwallRestApi)
 
     host: str = HOST
 
@@ -176,6 +307,8 @@ class FakeSuperwallApi:
         return self._answer([(k, "String") for k in (out[0] if out else {})], out)
 
     async def __call__(self, request: Request) -> Response:
+        if urlsplit(request.url).path.startswith(("/v2/campaigns", "/v2/paywalls")):
+            return await self.rest(request)
         headers = dict(request.headers)
         sql = (request.content or b"").decode()
         self.statements.append(sql)

@@ -21,6 +21,12 @@ that belong to the project (empty = the whole repository) and ``role`` says what
 binding also records the connection's ``repo`` part in ``project_bindings``, so the connection counts as
 the project's. The same repository may serve several projects (a shared package), once per project.
 
+A **conversion value schema** (P6.11) is what the fine and coarse SKAN conversion values of one iOS app of
+the project meant from a day on, entered by the user in the panel (an app whose values are set by its own
+code or by a tool MIA cannot read). Each entry names a postback window (1-3), a fine value (0-63, window 1
+only) and/or a coarse value (low, medium, high) and the user's meaning (untrusted text, S-08). A version is
+valid until the app's next entered version; an app has at most one version per ``valid_from``.
+
 Connection rows hold no secret: the credential lives in the vault (U-08). ``snapshot`` returns every row
 in a fixed order, which is what the writer copies into the warehouse (``mia.warehouse.projects``).
 """
@@ -37,7 +43,7 @@ from sqlalchemy import ColumnElement, Engine, Table, and_, delete, func, insert,
 from sqlalchemy import Connection as SAConnection
 from sqlalchemy.exc import IntegrityError
 
-from mia.state.schema import apps, connections, project_bindings, project_repos, projects
+from mia.state.schema import apps, connections, cv_schemas, project_bindings, project_repos, projects
 
 LEVELS: Final = ("account", "project")
 SELECTOR_TYPES: Final = (
@@ -61,6 +67,10 @@ REPO_ROLES: Final = ("app", "backend", "shared")
 REPO_SOURCE: Final = "github"
 """The connector id of a repo connection (an account-level fine-grained PAT, P8.01)."""
 MAX_REPO_PATHS: Final = 50
+COARSE_VALUES: Final = ("low", "medium", "high")
+MAX_CV_ENTRIES: Final = 64 * 3
+"""At most one entry per fine value of window 1 plus coarse entries: a generous bound on a schema's size."""
+MEANING_MAX: Final = 200
 
 _ID: Final = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 _SOURCE: Final = re.compile(r"[a-z][a-z0-9_]*")
@@ -146,12 +156,36 @@ class ProjectRepo:
 
 
 @dataclass(frozen=True)
+class CvEntry:
+    postback_window: int
+    """1, 2 or 3."""
+    fine_value: int | None
+    """0-63; window 1 only."""
+    coarse_value: str | None
+    """low, medium or high."""
+    meaning: str
+    """What the value stands for, in the user's words (untrusted text)."""
+
+
+@dataclass(frozen=True)
+class CvSchema:
+    schema_id: str
+    project_id: str
+    app_id: str
+    valid_from: datetime
+    entries: tuple[CvEntry, ...]
+    note: str | None
+    created_at: datetime
+
+
+@dataclass(frozen=True)
 class ProjectSnapshot:
     projects: tuple[Project, ...] = ()
     connections: tuple[Connection, ...] = ()
     bindings: tuple[Binding, ...] = ()
     apps: tuple[App, ...] = ()
     repos: tuple[ProjectRepo, ...] = ()
+    cv_schemas: tuple[CvSchema, ...] = ()
 
     def project(self, project_id: str) -> Project | None:
         return next((p for p in self.projects if p.project_id == project_id), None)
@@ -324,6 +358,7 @@ class ProjectStore:
             row = conn.execute(select(apps).where(a.app_id == app_id, a.project_id == project_id)).first()
             if row is None:
                 raise ProjectNotFoundError(f"app {app_id} does not exist in project {project_id}")
+            conn.execute(delete(cv_schemas).where(cv_schemas.c.app_id == app_id))
             conn.execute(delete(apps).where(a.app_id == app_id))
             ref = row.apple_adam_id if row.platform == "ios" else row.package_name
             if row.connection_id is not None and ref is not None:
@@ -336,6 +371,67 @@ class ProjectStore:
                         b.selector_value == ref,
                     )
                 )
+
+    # --- conversion value schemas -------------------------------------------------------------------------
+
+    def add_cv_schema(
+        self,
+        project_id: str,
+        app_id: str,
+        *,
+        valid_from: datetime,
+        entries: Iterable[CvEntry],
+        note: str | None = None,
+    ) -> str:
+        """Enter a conversion value schema version of an iOS app of the project; returns its id."""
+        checked = check_cv_entries(entries)
+        when = _iso(valid_from)
+        text = note.strip() if isinstance(note, str) and note.strip() else None
+        _check(text is None or len(text) <= MEANING_MAX, f"the note is at most {MEANING_MAX} characters")
+        sid = uuid.uuid4().hex
+        with self._engine.begin() as conn:
+            self._require_project(conn, project_id)
+            app = conn.execute(
+                select(apps.c.platform).where(apps.c.app_id == app_id, apps.c.project_id == project_id)
+            ).first()
+            if app is None:
+                raise ProjectNotFoundError(f"app {app_id} does not exist in project {project_id}")
+            _check(app.platform == "ios", "conversion value schemas exist only for iOS apps (SKAdNetwork)")
+            c = cv_schemas.c
+            taken = conn.execute(select(c.schema_id).where(c.app_id == app_id, c.valid_from == when)).first()
+            if taken is not None:
+                raise ProjectConflictError("this app already has a schema version starting at that time")
+            conn.execute(
+                insert(cv_schemas).values(
+                    schema_id=sid,
+                    project_id=project_id,
+                    app_id=app_id,
+                    valid_from=when,
+                    entries=json.dumps(
+                        [
+                            {
+                                "postback_window": e.postback_window,
+                                "fine_value": e.fine_value,
+                                "coarse_value": e.coarse_value,
+                                "meaning": e.meaning,
+                            }
+                            for e in checked
+                        ]
+                    ),
+                    note=text,
+                    created_at=_iso(self._clock()),
+                )
+            )
+        return sid
+
+    def remove_cv_schema(self, project_id: str, schema_id: str) -> None:
+        c = cv_schemas.c
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                delete(cv_schemas).where(c.schema_id == schema_id, c.project_id == project_id)
+            )
+        if result.rowcount == 0:
+            raise ProjectNotFoundError(f"schema {schema_id} does not exist in project {project_id}")
 
     # --- connections --------------------------------------------------------------------------------------
 
@@ -612,6 +708,9 @@ class ProjectStore:
             repo_rows = conn.execute(
                 select(project_repos).order_by(project_repos.c.project_id, project_repos.c.repo)
             ).all()
+            schema_rows = conn.execute(
+                select(cv_schemas).order_by(cv_schemas.c.app_id, cv_schemas.c.valid_from)
+            ).all()
         return ProjectSnapshot(
             projects=tuple(
                 Project(
@@ -672,6 +771,18 @@ class ProjectStore:
                     created_at=_when(r.created_at),
                 )
                 for r in repo_rows
+            ),
+            cv_schemas=tuple(
+                CvSchema(
+                    schema_id=r.schema_id,
+                    project_id=r.project_id,
+                    app_id=r.app_id,
+                    valid_from=_when(r.valid_from),
+                    entries=tuple(CvEntry(**e) for e in json.loads(r.entries)),
+                    note=r.note,
+                    created_at=_when(r.created_at),
+                )
+                for r in schema_rows
             ),
         )
 
@@ -783,6 +894,36 @@ class ProjectStore:
                 conn.execute(insert(table).values(values))
         except IntegrityError as exc:
             raise ProjectConflictError(message) from exc
+
+
+def check_cv_entries(entries: Iterable[CvEntry]) -> tuple[CvEntry, ...]:
+    """The entries of one schema version, validated and in (window, fine, coarse) order."""
+    out: list[CvEntry] = []
+    seen: set[tuple[int, int | None, str | None]] = set()
+    for e in entries:
+        window, fine, coarse = e.postback_window, e.fine_value, e.coarse_value
+        _check(
+            isinstance(window, int) and not isinstance(window, bool) and window in (1, 2, 3),
+            "postback_window must be 1, 2 or 3",
+        )
+        _check(
+            fine is None or (isinstance(fine, int) and not isinstance(fine, bool) and 0 <= fine <= 63),
+            "fine_value must be a whole number from 0 to 63",
+        )
+        _check(fine is None or window == 1, "a fine value exists only in postback window 1")
+        _check(coarse is None or coarse in COARSE_VALUES, "coarse_value must be low, medium or high")
+        _check(fine is not None or coarse is not None, "an entry needs a fine or a coarse value")
+        meaning = e.meaning.strip() if isinstance(e.meaning, str) else ""
+        _check(bool(meaning) and len(meaning) <= MEANING_MAX, f"each meaning is 1-{MEANING_MAX} characters")
+        key = (window, fine, coarse)
+        _check(key not in seen, "a value appears twice in the same window")
+        seen.add(key)
+        out.append(CvEntry(window, fine, coarse, meaning))
+    _check(0 < len(out) <= MAX_CV_ENTRIES, f"a schema has 1-{MAX_CV_ENTRIES} entries")
+    order = {v: i for i, v in enumerate(COARSE_VALUES)}
+    out.sort(key=lambda e: (e.postback_window, -1 if e.fine_value is None else e.fine_value,
+                            -1 if e.coarse_value is None else order[e.coarse_value]))  # fmt: skip
+    return tuple(out)
 
 
 def _aliases(aliases: Iterable[str]) -> str:

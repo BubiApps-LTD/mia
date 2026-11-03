@@ -2,14 +2,16 @@
 table: hist.ad_entity_changes
 description: >-
   Field change history of ad campaigns, ad sets / ad groups, ads and keywords: the platforms' own change
-  history (core.ad_change_events) and the differences between MIA's daily entity snapshots, side by side.
+  history (core.ad_change_events), the differences between MIA's daily entity snapshots and the changes
+  MIA itself applied after a panel approval (core.mia_actions), side by side.
   Answers "when did the budget or bid change, and who changed it". The entity_history MCP tool reads it.
-grain: one row per changed field of an ad entity, from the platform's change history or between two snapshots
+grain: "one row per changed field of an ad entity: a platform change event, a snapshot diff or a MIA action"
 keys: [platform, account_id, evidence, change_ref, entity_type, entity_id, field]
-sources: [google_ads/change_events, google_ads/campaigns, google_ads/ad_groups, meta_ads/activities, meta_ads/campaigns, meta_ads/adsets, meta_ads/ads, apple_ads/audit_history, apple_ads/campaigns, apple_ads/adgroups, apple_ads/keywords, tiktok_ads/campaigns, tiktok_ads/adgroups]
+sources: [state/proposal_actions, state/action_events, google_ads/change_events, google_ads/campaigns, google_ads/ad_groups, meta_ads/activities, meta_ads/campaigns, meta_ads/adsets, meta_ads/ads, apple_ads/audit_history, apple_ads/campaigns, apple_ads/adgroups, apple_ads/keywords, tiktok_ads/campaigns, tiktok_ads/adgroups]
 join_recipes:
   - "hist.ad_entity_changes.platform = core.ad_campaigns.platform AND hist.ad_entity_changes.campaign_id = core.ad_campaigns.campaign_id"
   - "hist.ad_entity_changes.platform = core.ad_sets.platform AND hist.ad_entity_changes.ad_group_id = core.ad_sets.adset_id"
+  - "hist.ad_entity_changes.change_ref = core.mia_actions.action_id AND hist.ad_entity_changes.field = core.mia_actions.field"
   - "hist.ad_entity_changes.evidence = 'change_event' AND hist.ad_entity_changes.change_ref = core.ad_change_events.change_event_id AND hist.ad_entity_changes.field IS NOT DISTINCT FROM core.ad_change_events.field AND hist.ad_entity_changes.platform = core.ad_change_events.platform"
 pitfalls:
   - "A snapshot_diff row is an interval, not a time: the change happened after changed_after and at or before observed_at (a day apart for daily snapshots). effective_at and the actor are unknown; never present observed_at as the change time."
@@ -18,7 +20,9 @@ pitfalls:
   - "Only the typed snapshot columns are compared one by one; a setting without its own column (e.g. TikTok ROAS and deep CPA bids, the Apple Ads CPA goal) shows as a config_json change with the whole old and new document."
   - "A field that a newer connector version started to read shows one change from NULL at the first snapshot that carries it."
   - "Google keeps change_event for 30 days and Apple Ads its audit history for 6 months; older platform changes are only visible as snapshot diffs from the day MIA started pulling."
-  - "Changes MIA itself applied through the approved flow are change_event rows with actor_type api; the panel's action log tells them apart (evidence mia_action is not in the warehouse yet)."
+  - "A change MIA applied through the approved flow is a mia_action:<id> row (field, value before, proposed value, sent and read-back time) and usually also a change_event row with actor_type api and a snapshot_diff row; they are not merged, and the field names differ (MIA's live field names vs the platform's)."
+  - "A mia_action row is an interval too: the platform applied it after changed_after (the request was sent, or the manual step opened) and at or before observed_at (the read-back that settled it, which for a reconciled action can be minutes later)."
+  - "A partially applied action has rows only for the fields its read-back confirmed; core.mia_actions.status tells applied, partially applied and reconciled outcomes apart."
   - Old and new values and names are the platforms' free text (untrusted, S-08).
 restatement_window: change events follow core.ad_change_events; snapshot diffs are fixed once observed
 columns:
@@ -26,21 +30,22 @@ columns:
   - {name: account_id, description: "The ad account the entity belongs to."}
   - {name: entity_type, description: "campaign, ad_group (Google), adset or ad (Meta), adgroup or keyword (Apple Ads, TikTok ad groups); for change events the platform's changed resource type in lower case (e.g. campaign_budget)."}
   - {name: entity_id, description: "The entity's id as the platform reports it; for a Google change event the id after the last '/' of its resource name."}
-  - {name: entity_ref, description: "The platform's own reference of the changed resource (Google resource name, Meta or Apple object id); NULL for snapshot diffs."}
+  - {name: entity_ref, description: "The platform's own reference of the changed resource (Google resource name, Meta or Apple object id); NULL for snapshot diffs and MIA actions."}
   - {name: campaign_id, description: "The campaign the entity belongs to; NULL for an account-level change."}
   - {name: ad_group_id, description: "The ad group or ad set the entity belongs to (its own id for an ad group or ad set), if any."}
   - {name: field, description: "The changed field: the platform's field path or Meta event_type for change events, MIA's snapshot column for snapshot diffs (e.g. daily_budget, status, bid_amount)."}
   - {name: old_value, description: "The value before the change as text; NULL when it had none."}
   - {name: new_value, description: "The value after the change as text; NULL when it has none."}
-  - {name: operation, description: "CREATE, UPDATE or REMOVE for change events; UPDATE for snapshot diffs."}
-  - {name: effective_at, description: "The platform's own change time (UTC); NULL for snapshot diffs."}
-  - {name: changed_after, description: "Snapshot diffs: the last observation that still showed old_value (UTC), the start of the interval; NULL for change events."}
-  - {name: observed_at, description: "When MIA saw the change (UTC): the first snapshot showing new_value, or the pull that holds the change event."}
-  - {name: actor_type, description: "ui, api or automation as the platform reports the client; NULL for snapshot diffs."}
+  - {name: operation, description: "CREATE, UPDATE or REMOVE for change events; UPDATE for snapshot diffs; CREATE for MIA keyword adds, else UPDATE."}
+  - {name: effective_at, description: "The platform's own change time (UTC); NULL for snapshot diffs and MIA actions."}
+  - {name: changed_after, description: "Snapshot diffs: the last observation that still showed old_value (UTC); MIA actions: when the request was sent or the manual step opened; the start of the interval; NULL for change events."}
+  - {name: observed_at, description: "When MIA saw the change (UTC): the first snapshot showing new_value, the pull that holds the change event, or the read-back that confirmed a MIA action."}
+  - {name: actor_type, description: "ui, api or automation as the platform reports the client; api for MIA actions; NULL for snapshot diffs."}
   - {name: actor, pii_class: direct, description: "The e-mail or name of the person who made the change as the platform reports it; NULL for automated changes and snapshot diffs."}
-  - {name: client_type, description: "The platform's client of the change (e.g. GOOGLE_ADS_WEB_CLIENT, Ads Manager); NULL for snapshot diffs."}
-  - {name: evidence, description: "change_event (the platform's change history) or snapshot_diff (two MIA snapshots differ)."}
-  - {name: change_ref, description: "The change event id (change_event) or the pull that first showed the new value (snapshot_diff)."}
+  - {name: client_type, description: "The platform's client of the change (e.g. GOOGLE_ADS_WEB_CLIENT, Ads Manager); mia for MIA actions; NULL for snapshot diffs."}
+  - {name: evidence, description: "change_event (the platform's change history), snapshot_diff (two MIA snapshots differ) or mia_action:<action id> (a write MIA applied after a panel approval)."}
+  - {name: change_ref, description: "The change event id (change_event), the pull that first showed the new value (snapshot_diff) or the action id (mia_action)."}
+  - {name: read_back, description: "mia_action rows: MIA's audit note of the read-back that confirmed the change; NULL for the other evidence."}
   - {name: project_id, description: "The campaign's project from link.campaign_app; NULL when unassigned or account-level."}
-  - {name: pulled_at, description: "When MIA pulled the row that shows the change (UTC)."}
-  - {name: pull_id, description: "The pull that shows the change."}
+  - {name: pulled_at, description: "When MIA pulled the row that shows the change (UTC); the read-back time for MIA actions."}
+  - {name: pull_id, description: "The pull that shows the change; NULL for MIA actions (they come from the action log, not a pull)."}

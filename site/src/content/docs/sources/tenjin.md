@@ -39,6 +39,9 @@ Connect it on the Tenjin card of the project's **Sources** tab (or the setup wiz
 | `spend_daily` | 730 days | 7 days | not limited |
 | `ad_revenue_daily` | 730 days | 7 days | not limited |
 | `cohort_daily` | 730 days | 37 days | not limited |
+| `skan_ad_network_daily` | 730 days | 40 days | not limited |
+| `sk_ad_network_daily` | 730 days | 40 days | not limited |
+| `skan_apple_daily` | 730 days | 40 days | not limited |
 | `plan_access` | 0 days | 0 days | not limited |
 | `history_start` | 0 days | 0 days | not limited |
 

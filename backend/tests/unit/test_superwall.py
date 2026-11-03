@@ -65,7 +65,8 @@ from mia.lake.writer import LakeWriter
 from mia.state.projects import SELECTOR_TYPES, Binding, Connection, Project, ProjectSnapshot
 from mia.warehouse.catalog import catalog_dir, load_catalog
 from mia.warehouse.graph import load_models, models_dir
-from mia.warehouse.raw import declared_raw_schemas, rebuild_warehouse
+from mia.warehouse.raw import declared_raw_schemas
+from tests._versions_oracle import rebuild_checked as rebuild_warehouse
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
 SW_FIXTURE = FIXTURES / "connectors" / "superwall" / "2026-01-08_2026-01-10.json"
@@ -132,7 +133,7 @@ def test_declaration_is_a_project_level_revenue_source_of_named_applications() -
     assert "api_key" in sw.secret_fields
     assert "appUserId" in sw.personal_fields
     assert "superwall_app" in SELECTOR_TYPES
-    assert set(sw.RAW_SCHEMAS) == {EVENTS, TRANSACTIONS, HOURLY_SUMMARY, HISTORY_START}
+    assert set(sw.RAW_SCHEMAS) == {EVENTS, TRANSACTIONS, HOURLY_SUMMARY, HISTORY_START, "paywall_configs"}
 
 
 def test_streams_are_hourly_with_a_48_hour_reread_and_one_day_statements() -> None:
