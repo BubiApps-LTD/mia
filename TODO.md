@@ -176,7 +176,7 @@ infra/scripts/gate verify:smoke
 
 ## P8 — GitHub integration
 
-- **Durum:** IN_PROGRESS
+- **Durum:** DONE
 - **Bağımlılık:** P4
 - **Amaç:** Projects are linked to their repos and the agent can read code safely ([github](docs/integrations/github.md)).
 
