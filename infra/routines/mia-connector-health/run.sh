@@ -21,25 +21,38 @@ read -r -a CHECK <<< "${MIA_LIVE_CHECK:-uv run --project backend --frozen mia de
 [ -d "$REPO" ] || { echo "run.sh: MIA checkout not found: $REPO" >&2; exit 2; }
 mkdir -p "$OUT"
 # The credential file is data, never run: KEY=value lines (optional `export `, matching quotes stripped).
-# A value continues on the next lines while it is an open quote or an open PEM block, or until a blank or
-# comment line: the Apple Ads .p8 key is pasted under MIA_APPLE_ADS_PRIVATE_KEY=. Nothing of a value is
-# ever printed.
+# A quoted value ends at the first matching quote followed only by whitespace or a `# comment`; it
+# continues on the next lines while that quote is missing. An unquoted value continues while it is an open
+# PEM block, or until a blank or comment line: the Apple Ads .p8 key is pasted under
+# MIA_APPLE_ADS_PRIVATE_KEY=. Nothing of a value is ever printed.
 load_env() {
-  local line name="" value="" n=0 re='^[[:space:]]*(export[[:space:]]+)?([A-Z_][A-Z0-9_]*)=(.*)$'
+  local line name="" value="" inner="" key rest n=0 re='^[[:space:]]*(export[[:space:]]+)?([A-Z_][A-Z0-9_]*)=(.*)$'
+  quoted() {  # the value opens with a quote; 0 when it is closed, the text between the quotes in $inner
+    local q="${value:0:1}" i tail
+    for ((i = 1; i < ${#value}; i++)); do
+      [ "${value:i:1}" = "$q" ] || continue
+      tail="${value:i+1}"
+      if [[ "$tail" =~ ^[[:space:]]*(#.*)?$ ]]; then
+        inner="${value:1:i-1}"
+        return 0
+      fi
+    done
+    return 1
+  }
+  is_quoted() { [ "${value:0:1}" = '"' ] || [ "${value:0:1}" = "'" ]; }
   flush() {
     if [ -n "$name" ]; then
-      local q="${value:0:1}"
-      if [ "${#value}" -ge 2 ] && { [ "$q" = '"' ] || [ "$q" = "'" ]; } && [ "${value: -1}" = "$q" ]; then
-        value="${value:1:${#value}-2}"
+      if is_quoted && quoted; then
+        value="$inner"
       fi
       export "$name=$value"
     fi
     name="" value=""
   }
   open() {  # the current value goes on: an unclosed quote or a PEM block without its END line
-    local q="${value:0:1}"
-    if { [ "$q" = '"' ] || [ "$q" = "'" ]; } && { [ "${#value}" -lt 2 ] || [ "${value: -1}" != "$q" ]; }; then
-      return 0
+    if is_quoted; then
+      ! quoted
+      return
     fi
     [[ "$value" == *"-----BEGIN "* && "$value" != *"-----END "*"-----"* ]]
   }
@@ -49,8 +62,9 @@ load_env() {
     if [ -n "$name" ] && open; then
       value+=$'\n'"$line"
     elif [[ "$line" =~ $re ]]; then
+      key="${BASH_REMATCH[2]}" rest="${BASH_REMATCH[3]}"  # flush runs its own match
       flush
-      name="${BASH_REMATCH[2]}" value="${BASH_REMATCH[3]}"
+      name="$key" value="$rest"
     elif [[ "$line" =~ ^[[:space:]]*(#|$) ]]; then
       flush
     elif [ -n "$name" ]; then

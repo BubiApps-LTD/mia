@@ -142,6 +142,34 @@ def test_run_sh_reads_the_credential_file_as_data():
             assert not os.path.exists(os.path.join(REPO, name)) and not os.path.exists(os.path.join(tmp, name))
 
 
+def test_run_sh_closes_a_quote_before_trailing_space_or_comment():
+    # P12.14: whitespace or a ` # note` after the closing quote ended the value there; before, the quote
+    # read as open and swallowed the next lines, so later connectors were never exported.
+    envtext = (
+        'MIA_A_ID="abc" \n'
+        'MIA_B_ID="def"   # the B app\n'
+        "MIA_C_ID='ghi'\t# note with \"quotes\"\n"
+        'MIA_D_ID="a # b"\n'
+        'MIA_E_TOKEN="line1\n'
+        'line2" # multi-line, then a comment\n'
+        'MIA_F_ID="x"#y\n'
+        'MIA_G_ID="say "hi""\n'
+        'MIA_FAKE_TOKEN=canary-value\n'
+    )
+    with tempfile.TemporaryDirectory() as tmp:
+        r = run_sh(tmp, envtext)
+        assert r.returncode == 0, r.stderr
+        got = json.load(open(os.path.join(tmp, 'out', 'latest.json'), encoding='utf-8'))['env']
+        assert got['MIA_A_ID'] == 'abc'
+        assert got['MIA_B_ID'] == 'def'
+        assert got['MIA_C_ID'] == 'ghi'
+        assert got['MIA_D_ID'] == 'a # b'
+        assert got['MIA_E_TOKEN'] == 'line1\nline2'
+        assert got['MIA_F_ID'] == 'x'
+        assert got['MIA_G_ID'] == 'say "hi"'
+        assert got['MIA_FAKE_TOKEN'] == 'canary-value', 'the lines after a closed quote must still load'
+
+
 GH = '''#!/usr/bin/env python3
 import json, os, sys
 log = os.environ['GH_LOG']
