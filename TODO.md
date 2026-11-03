@@ -17,7 +17,7 @@ NOT_STARTED · IN_PROGRESS (at least one task done) · BLOCKED (only manual task
 | P3 | DONE | MCP core | — (MV-03 open) |
 | P4 | BLOCKED | Connector wave 1 | P4.01 (⏸M04; P4.14, P4.15 ⏸M04) |
 | P5 | BLOCKED | Connector wave 2 | P5.07 (⏸M04; P5.01–P5.06, P5.08 done, phase recorded) |
-| P6 | IN_PROGRESS | Connector wave 3 | P6.01–P6.08, P6.11, P6.12 done, phase recorded; P6.09 ⏸M05, P6.10 ⏸M17 |
+| P6 | BLOCKED | Connector wave 3 | P6.09 (⏸M05; P6.10 ⏸M17; P6.01–P6.08, P6.11, P6.12 done, phase recorded) |
 | P7 | DONE | Link layer and automatic assignment | — (P7.01–P7.17 done, phase recorded) |
 | P8 | IN_PROGRESS | GitHub integration | P8.09 (review follow-ups P8.09, P8.10; P8.01–P8.08 done, phase recorded) |
 | P9 | IN_PROGRESS | Approved write engine | P9.17 (review follow-up; P9.01–P9.11, P9.13–P9.16 done, phase recorded; P9.12 ⏸M04) |
