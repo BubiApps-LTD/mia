@@ -6,6 +6,8 @@ import { defineConfig, devices } from "@playwright/test";
 //
 // Projects:
 // - "shell": the static panel build under `vite preview` (no backend).
+// - "contrast" (P13.01): the rendered-contrast check (e2e/contrast-rendered.spec.ts) on the static
+//   build, or on the smoke container when MIA_E2E_BASE_URL is set; it sets its own DPR per test.
 // - "wizard" (P2.11): the setup wizard end to end in demo mode against the real backend. Locally
 //   scripts/e2e-server.sh starts it on a fresh data folder; verify:smoke sets MIA_E2E_BASE_URL to the
 //   smoke container and runs only this project (`--project wizard`), so no local server starts.
@@ -25,6 +27,11 @@ export default defineConfig({
       name: "shell",
       testMatch: "shell.spec.ts",
       use: { ...devices["Desktop Chrome"], baseURL: SHELL_URL },
+    },
+    {
+      name: "contrast",
+      testMatch: "contrast-rendered.spec.ts",
+      use: { baseURL: external ?? SHELL_URL },
     },
     {
       name: "wizard",

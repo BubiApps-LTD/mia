@@ -423,7 +423,7 @@ function SqlConsole({ project }: { project: string }) {
           </label>
           <textarea
             id={`${id}-sql`}
-            className="min-h-32 w-full rounded-md border border-input bg-background p-2 font-mono text-sm focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+            className="min-h-32 w-full rounded-md border-2 border-input bg-card p-2 font-mono text-sm focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
             spellCheck={false}
             value={sql}
             onChange={(e) => {

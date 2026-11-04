@@ -716,7 +716,7 @@ function LogsSection() {
           {(id) => (
             <select
               id={id}
-              className="h-9 rounded-md border border-input bg-background px-2 text-sm"
+              className="h-9 rounded-md border-2 border-input bg-card px-2 text-sm"
               value={level}
               onChange={(event) => {
                 setLevel(event.target.value as LogLevel);

@@ -32,18 +32,63 @@ const THEMES = {
   dark: tokens(':root[data-theme="dark"]'),
 };
 
-// [foreground, surface, minimum]: text 4.5:1 (1.4.3); control boundaries and the focus ring 3:1 (1.4.11)
+// [foreground, surface, minimum]: text 4.5:1 (1.4.3); control boundaries, the focus ring and status
+// dots 3:1 (1.4.11). The ADR-0035 pairs of ui-stack §4.3. Token math holds for flat fills; thin
+// strokes are checked as drawn by e2e/contrast-rendered.spec.ts.
+const TEXT = 4.5;
+const NON_TEXT = 3;
 const PAIRS: [string, string, number][] = [
-  ["foreground", "background", 4.5],
-  ["foreground", "muted", 4.5],
-  ["muted-foreground", "background", 4.5],
-  ["muted-foreground", "muted", 4.5],
-  ["primary-foreground", "primary", 4.5],
-  ["destructive", "background", 4.5],
-  ["destructive", "muted", 4.5],
-  ["input", "background", 3],
-  ["ring", "background", 3],
-  ["primary", "background", 3],
+  ...["background", "card", "muted", "popover"].map((bg): [string, string, number] => [
+    "foreground",
+    bg,
+    TEXT,
+  ]),
+  ["card-foreground", "card", TEXT],
+  ["popover-foreground", "popover", TEXT],
+  ...["background", "card", "muted", "popover"].map((bg): [string, string, number] => [
+    "muted-foreground",
+    bg,
+    TEXT,
+  ]),
+  ["primary-foreground", "primary", TEXT],
+  ["primary", "background", TEXT],
+  ["primary", "card", TEXT],
+  ["secondary-foreground", "secondary", TEXT],
+  ["accent-foreground", "accent", TEXT],
+  ["destructive", "background", TEXT],
+  ["destructive", "card", TEXT],
+  ["destructive", "muted", TEXT],
+  ["destructive", "destructive-soft", TEXT],
+  ["destructive-foreground", "destructive", TEXT],
+  ...(["success", "warning", "info"] as const).flatMap((s): [string, string, number][] => [
+    [s, "background", TEXT],
+    [s, "card", TEXT],
+    [s, `${s}-soft`, TEXT],
+  ]),
+  ["sidebar-foreground", "sidebar", TEXT],
+  ["sidebar-accent-foreground", "sidebar-accent", TEXT],
+  ["sidebar-accent-foreground", "sidebar", TEXT],
+  ["sidebar-primary-foreground", "sidebar-primary", TEXT],
+  ...["background", "card", "popover", "muted"].map((bg): [string, string, number] => [
+    "input",
+    bg,
+    NON_TEXT,
+  ]),
+  ["ring", "background", NON_TEXT],
+  ["ring", "card", NON_TEXT],
+  ["sidebar-ring", "sidebar", NON_TEXT],
+  ["primary", "card", NON_TEXT],
+  ["brand", "card", NON_TEXT],
+];
+
+// Decorative separation (no WCAG minimum; O-01 "very hard to see"): card and tile edges and the
+// hover step must stay visible. 1.5 clears the 1.18-1.26:1 the owner rejected (rendered-contrast §4).
+const DECORATIVE: [string, string, number][] = [
+  ["border", "background", 1.5],
+  ["border", "card", 1.5],
+  ["border", "popover", 1.4],
+  ["accent", "popover", 1.15],
+  ["sidebar-border", "sidebar", 1.3],
 ];
 
 function sourceFiles(dir: string): string[] {
@@ -110,12 +155,76 @@ describe("theme tokens", () => {
   for (const [name, set] of Object.entries(THEMES)) {
     it(`meets WCAG 2.2 AA contrast in the ${name} theme`, () => {
       const failures = PAIRS.flatMap(([fg, bg, min]) => {
+        expect(set[fg], `--${fg}`).toBeDefined();
+        expect(set[bg], `--${bg}`).toBeDefined();
+        const ratio = contrast(set[fg] as string, set[bg] as string);
+        return ratio >= min ? [] : [`${fg} on ${bg}: ${ratio.toFixed(2)} < ${String(min)}`];
+      });
+      expect(failures).toEqual([]);
+    });
+
+    it(`keeps surfaces, edges and the hover step apart in the ${name} theme`, () => {
+      const failures = DECORATIVE.flatMap(([fg, bg, min]) => {
         const ratio = contrast(set[fg] as string, set[bg] as string);
         return ratio >= min ? [] : [`${fg} on ${bg}: ${ratio.toFixed(2)} < ${String(min)}`];
       });
       expect(failures).toEqual([]);
     });
   }
+
+  it("defines every ADR-0035 semantic token", () => {
+    const required = [
+      "card",
+      "popover",
+      "secondary",
+      "accent",
+      "brand",
+      "success",
+      "success-soft",
+      "warning",
+      "warning-soft",
+      "info",
+      "info-soft",
+      "destructive-soft",
+      "destructive-foreground",
+      "overlay",
+      "sidebar",
+      "sidebar-foreground",
+      "sidebar-primary",
+      "sidebar-primary-foreground",
+      "sidebar-accent",
+      "sidebar-accent-foreground",
+      "sidebar-border",
+      "sidebar-ring",
+    ];
+    for (const set of Object.values(THEMES)) {
+      expect(required.filter((k) => !(k in set))).toEqual([]);
+    }
+    // every token is usable as a Tailwind colour utility
+    for (const key of Object.keys(THEMES.dark)) {
+      expect(CSS, key).toContain(`--color-${key}: var(--${key});`);
+    }
+  });
+
+  it("keeps the rendered-contrast values: page, edge and control boundary (O-01)", () => {
+    expect(
+      contrast(THEMES.light["card"] as string, THEMES.light["background"] as string),
+    ).toBeGreaterThan(1.08);
+    expect(
+      contrast(THEMES.dark["card"] as string, THEMES.dark["background"] as string),
+    ).toBeGreaterThan(1.1);
+    expect(
+      contrast(THEMES.dark["popover"] as string, THEMES.dark["card"] as string),
+    ).toBeGreaterThan(1.05);
+    // 2 px control boundaries in every shared control, never 1 px
+    const controls = readFileSync(join(SRC, "theme/controls.ts"), "utf8");
+    expect(controls).toContain('CONTROL_BOUNDARY_CLASS = "border-2 border-input bg-card"');
+    const oneP = sourceFiles(SRC).flatMap((file) =>
+      /\bborder border-input\b/.test(readFileSync(file, "utf8")) ? [file] : [],
+    );
+    expect(oneP).toEqual([]);
+    expect(CSS).toMatch(/input\[type="radio"\] \{[^}]*border: 2px solid var\(--input\)/);
+  });
 
   it("keeps raw colour values out of the components (tokens only)", () => {
     const files = sourceFiles(SRC);
@@ -186,13 +295,23 @@ describe("keyboard use", () => {
   });
 
   it("shows a visible focus ring on every shared control", () => {
-    for (const file of [
-      "components/ui/button.tsx",
-      "components/ui/input.tsx",
-      "projects/shared.ts",
-    ]) {
-      expect(readFileSync(join(SRC, file), "utf8"), file).toContain("focus-visible:ring-2");
+    const controls = readFileSync(join(SRC, "theme/controls.ts"), "utf8");
+    expect(controls).toContain("focus-visible:ring-2 focus-visible:ring-ring");
+    for (const name of ["INPUT_CLASS", "SELECT_CLASS", "BUTTON_BASE_CLASS"]) {
+      expect(controls, name).toMatch(new RegExp(`${name} =[^;]*\\$\\{FOCUS_RING_CLASS\\}`));
     }
+    for (const [file, name] of [
+      ["components/ui/button.tsx", "BUTTON_BASE_CLASS"],
+      ["components/ui/input.tsx", "INPUT_CLASS"],
+      ["projects/shared.ts", "SELECT_CLASS"],
+    ] as const) {
+      expect(readFileSync(join(SRC, file), "utf8"), file).toMatch(
+        new RegExp(
+          `import \\{[^}]*\\b${name}\\b[^}]*\\} from "@/theme/controls"|export \\{ ${name} \\} from "@/theme/controls"`,
+        ),
+      );
+    }
+    expect(CSS).toContain("outline: 2px solid var(--ring);");
   });
 });
 

@@ -20,7 +20,7 @@ import { CopyBlock } from "@/mcp/token-flow";
 const NAME_MAX = 100;
 const MAX_REDIRECT_URIS = 10;
 const TEXTAREA_CLASS =
-  "w-full rounded-md border border-input bg-background px-3 py-2 text-sm focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none";
+  "w-full rounded-md border-2 border-input bg-card px-3 py-2 text-sm focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none";
 
 function useSetSection() {
   const queryClient = useQueryClient();

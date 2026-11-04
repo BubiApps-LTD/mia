@@ -5,8 +5,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import type { BindingCreate, ProjectDetail } from "@/api/client";
 import { PROJECTS_QUERY_KEY, projectQueryKey } from "@/api/queries";
 
-export const SELECT_CLASS =
-  "flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none";
+export { SELECT_CLASS } from "@/theme/controls";
 
 /** What part of a connection a binding selects, in the words the panel uses. */
 export const SELECTOR_LABELS: Record<BindingCreate["selector_type"], string> = {

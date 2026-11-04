@@ -271,7 +271,7 @@ function AddSchemaForm({ projectId, apps }: { projectId: string; apps: AppInfo[]
             aria-describedby={hintId}
             rows={6}
             spellCheck={false}
-            className="flex w-full rounded-md border border-input bg-background px-3 py-2 font-mono text-sm focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+            className="flex w-full rounded-md border-2 border-input bg-card px-3 py-2 font-mono text-sm focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
             value={lines}
             onChange={(event) => {
               setLines(event.target.value);

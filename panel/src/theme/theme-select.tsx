@@ -24,7 +24,7 @@ export function ThemeSelect() {
         onChange={(e) => {
           choose(e.target.value as ThemePreference);
         }}
-        className="h-8 rounded-md border border-input bg-background px-2 text-sm focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+        className="h-8 rounded-md border-2 border-input bg-card px-2 text-sm focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
       >
         {THEME_PREFERENCES.map((p) => (
           <option key={p} value={p}>
