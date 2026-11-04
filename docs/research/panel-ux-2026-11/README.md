@@ -6,6 +6,10 @@ Research behind phase P13 (Panel UX round) in [TODO](../../../TODO.md) and its d
 
 Raw material (screenshots, Mobbin references, competitor captures, mockups, logo renders, fetched vendor pages, logs and scripts) stays outside the repo for copyright and size reasons; files cite it as "(raw material kept outside the repo)", by a `raw/…` path, or by a bare evidence file name such as `crop-a.png` or `scale-test-results.txt`. A cited `.png`, `.html` or `.txt` that is not in this folder is raw material, missing on purpose, not a broken link. Line numbers in the files refer to commit `1ff5e29`. The files are research input: where they disagree with an ADR, the ADR wins (table below).
 
+## Visual reference for implementers
+
+The approved direction C ("Instrument") exists as static mockups in the working checkout of this round, outside git: `.ceo/design/mockups/c/` (`s1-sources.html`, `s1-sources-dark.html`, `s2-provider-dialog.html`, `s3-wizard-key.html`, `s4-home.html`, `s5-agents.html` and their `.png` renders). Use them as the look-and-layout reference for P13; where they disagree with an ADR, a P13 task or [judging.md](judging.md) (defects and grafts), those win. Their provider glyphs and the logo in them are placeholders: use the P13.03 registry and logo C. The dark mockup leaves the dialog light; that is a known defect, not the target.
+
 ## Files
 
 | File | What it holds |
