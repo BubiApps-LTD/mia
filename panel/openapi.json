@@ -2615,6 +2615,38 @@
         "title": "LoginRequest",
         "type": "object"
       },
+      "MasterKeyDownload": {
+        "additionalProperties": false,
+        "description": "Re-authentication for a download after the first serve: the password, or a TOTP code with TOTP on.",
+        "properties": {
+          "password": {
+            "anyOf": [
+              {
+                "maxLength": 1024,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Password"
+          },
+          "totp_code": {
+            "anyOf": [
+              {
+                "maxLength": 16,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Totp Code"
+          }
+        },
+        "title": "MasterKeyDownload",
+        "type": "object"
+      },
       "MasterKeyInfo": {
         "additionalProperties": false,
         "properties": {
@@ -2699,12 +2731,24 @@
           "key_id": {
             "title": "Key Id",
             "type": "string"
+          },
+          "served_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Served At"
           }
         },
         "required": [
           "key_id",
           "generated",
           "downloadable",
+          "served_at",
           "downloaded_at"
         ],
         "title": "MasterKeyState",
@@ -8922,8 +8966,25 @@
     },
     "/api/setup/master-key": {
       "post": {
-        "description": "The generated master key file, exactly once. Restore it as ``/run/secrets/mia_master_key``.",
+        "description": "The generated master key file until it is confirmed. Restore it as ``/run/secrets/mia_master_key``.\n\nThe first serve needs only the session; any later one needs the password or a TOTP code (ADR-0034).",
         "operationId": "downloadMasterKey",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/MasterKeyDownload"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "content": {
@@ -8934,13 +8995,52 @@
                 }
               }
             },
-            "description": "The master key file (32 raw bytes), served once."
+            "description": "The master key file (32 raw bytes)."
+          },
+          "403": {
+            "description": "A download after the first serve needs the password or a TOTP code."
           },
           "410": {
-            "description": "Already downloaded, or the key was supplied by the owner."
+            "description": "Confirmed, the setup is complete, or the key was supplied by the owner."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
         "summary": "Download Master Key",
+        "tags": [
+          "panel",
+          "setup"
+        ]
+      }
+    },
+    "/api/setup/master-key/confirm": {
+      "post": {
+        "description": "The owner saved the key file: close the download (a compare-and-set; one confirm wins).",
+        "operationId": "confirmMasterKeyBackup",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SetupState"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "410": {
+            "description": "Already confirmed, the setup is complete, or the key was supplied."
+          }
+        },
+        "summary": "Confirm Master Key",
         "tags": [
           "panel",
           "setup"

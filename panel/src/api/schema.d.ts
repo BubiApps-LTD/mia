@@ -1432,9 +1432,31 @@ export interface paths {
         put?: never;
         /**
          * Download Master Key
-         * @description The generated master key file, exactly once. Restore it as ``/run/secrets/mia_master_key``.
+         * @description The generated master key file until it is confirmed. Restore it as ``/run/secrets/mia_master_key``.
+         *
+         *     The first serve needs only the session; any later one needs the password or a TOTP code (ADR-0034).
          */
         post: operations["downloadMasterKey"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/setup/master-key/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm Master Key
+         * @description The owner saved the key file: close the download (a compare-and-set; one confirm wins).
+         */
+        post: operations["confirmMasterKeyBackup"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2402,6 +2424,16 @@ export interface components {
             /** Totp Code */
             totp_code?: string | null;
         };
+        /**
+         * MasterKeyDownload
+         * @description Re-authentication for a download after the first serve: the password, or a TOTP code with TOTP on.
+         */
+        MasterKeyDownload: {
+            /** Password */
+            password?: string | null;
+            /** Totp Code */
+            totp_code?: string | null;
+        };
         /** MasterKeyInfo */
         MasterKeyInfo: {
             /** Key Id */
@@ -2431,6 +2463,8 @@ export interface components {
             generated: boolean;
             /** Key Id */
             key_id: string;
+            /** Served At */
+            served_at: string | null;
         };
         /** MasterSwitchRequest */
         MasterSwitchRequest: {
@@ -5639,9 +5673,13 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["MasterKeyDownload"] | null;
+            };
+        };
         responses: {
-            /** @description The master key file (32 raw bytes), served once. */
+            /** @description The master key file (32 raw bytes). */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -5650,7 +5688,50 @@ export interface operations {
                     "application/octet-stream": string;
                 };
             };
-            /** @description Already downloaded, or the key was supplied by the owner. */
+            /** @description A download after the first serve needs the password or a TOTP code. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Confirmed, the setup is complete, or the key was supplied by the owner. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    confirmMasterKeyBackup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SetupState"];
+                };
+            };
+            /** @description Already confirmed, the setup is complete, or the key was supplied. */
             410: {
                 headers: {
                     [name: string]: unknown;

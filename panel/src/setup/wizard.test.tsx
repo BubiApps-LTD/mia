@@ -98,6 +98,7 @@ class FakePanel {
       master_key: {
         key_id: "mk_0123456789abcdef",
         generated: this.keyGenerated,
+        served_at: this.keyDownloads > 0 ? "2026-10-31T12:00:00Z" : null,
         downloadable: this.keyGenerated && this.keyDownloads === 0,
         downloaded_at: this.keyDownloads > 0 ? "2026-10-31T12:00:00Z" : null,
       },

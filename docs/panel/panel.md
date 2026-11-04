@@ -42,7 +42,7 @@ S-06, P2.02; code in `backend/mia/panel_api/auth.py` (routes, guard) and `securi
 
 1. **Welcome:** What MIA does and does not do, in 3 points.
 2. **Admin password** (+ optional TOTP).
-3. **Master key:** Generated on first launch if `/run/secrets/mia_master_key` does not exist. A "Back up this key; if you lose it, you will have to re-enter your credentials" warning and a one-time download (target: the encryption-key backup of contract B below).
+3. **Master key:** Generated on first launch if `/run/secrets/mia_master_key` does not exist. A "Back up this key; if you lose it, you will have to re-enter your credentials" warning and the key file download of contract B (ADR-0034; the backend is built in P13.05, the wizard step in P13.06 below).
 4. **Mode selection:** "Try with demo data" or "Connect a source".
 5. **First project:** Name and aliases → apps (iOS/Android).
 6. **The project's sources:** In category order: revenue → store → ads → analytics → ad revenue → MMP. For a project-level source, a key is entered; for an account-level source, a connection is created (or an existing connection is selected) and the part that belongs to this project is marked. Each card: a step-by-step guide to the official console (credential setup only; not an attribution recipe), form, test, discovery.
@@ -55,9 +55,9 @@ S-06, P2.02; code in `backend/mia/panel_api/auth.py` (routes, guard) and `securi
 
 | Endpoint | Step | Behaviour |
 |---|---|---|
-| `GET /api/setup` | all | Master key (`generated`, `downloadable`; target P13.05: also `served_at`), mode, demo load status, first project, completion |
-| `POST /api/setup/master-key` | 3 | The generated key file (`mia_master_key`, 32 raw bytes), once; 410 afterwards or for a key the owner supplied ([secrets](../security/secrets.md)). Target (P13.05, ADR-0034): served until confirmed; a download after the first needs re-authentication (403 without); 410 after confirm or setup completion |
-| `POST /api/setup/master-key/confirm` | 3 | Target (P13.05, ADR-0034): closes the download (compare-and-set on `downloaded_at`); 410 for a supplied or rotated key and after setup completion |
+| `GET /api/setup` | all | Master key (`generated`, `downloadable`, `served_at`, `downloaded_at` = confirmed at), mode, demo load status, first project, completion |
+| `POST /api/setup/master-key` | 3 | The generated key file (`mia_master_key`, 32 raw bytes, `no-store`), served until confirmed (ADR-0034, P13.05); a download after the first serve needs `{"password"}` or `{"totp_code"}` in the body (403 without); 410 after confirm, after setup completion and for a supplied or rotated key ([secrets](../security/secrets.md)) |
+| `POST /api/setup/master-key/confirm` | 3 | Closes the download (compare-and-set on `downloaded_at`; returns the setup state); 410 when already confirmed, for a supplied or rotated key and after setup completion (P13.05, ADR-0034) |
 | `POST /api/setup/mode` | 4 | `demo` loads the demo set on a background thread of the writer process (`mia demo` + `mia rebuild-warehouse` + publish, T-01; idempotent, a failure is shown and can be retried); `connect` goes to step 5. The other mode is refused once demo data or a project exists |
 | `POST /api/setup/project` | 5 | Connect mode: the first project's name and aliases; its apps then go through `POST /api/projects/{id}/apps` ([Projects](#projects)) |
 | `POST /api/mcp/tokens` | 8 | The [MCP tab](#mcp-tab)'s token form (default name "setup wizard", `read`, all projects): the token and client snippets shown once (`no-store`) |

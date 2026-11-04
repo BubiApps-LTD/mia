@@ -5,8 +5,10 @@
 Steps 1-2 (welcome, admin password, optional TOTP) use ``/api/auth/*``. This router serves the rest:
 
 - ``GET /api/setup``: the wizard's progress (master key backup, mode, demo load, first project, completion).
-- ``POST /api/setup/master-key``: the key file MIA generated, **once** (410 afterwards or for a key the owner
-  supplied); ``Cache-Control: no-store``.
+- ``POST /api/setup/master-key``: the key file MIA generated (``Cache-Control: no-store``), contract B
+  (ADR-0034): served until the owner confirms or the wizard completes; a download after the first serve needs
+  re-authentication (403 without); 410 when closed or for a key the owner supplied.
+- ``POST /api/setup/master-key/confirm``: the owner saved the key file; closes the download.
 - ``POST /api/setup/mode``: "demo" starts loading the demo data set in the background (the same steps as
   ``mia demo`` + ``mia rebuild-warehouse``; this process is the writer, T-01); "connect" asks for a project.
 - ``POST /api/setup/project``: the first project in connect mode (name and aliases).
@@ -28,13 +30,15 @@ from sqlalchemy import Engine
 from mia.datadir import WAREHOUSE_FILE
 from mia.demo.generator import write_demo
 from mia.lake.compaction import release_replaced
-from mia.panel_api.auth import require_session
+from mia.panel_api.auth import reauthenticate, require_session
+from mia.panel_api.security import PASSWORD_MAX
 from mia.state.action_log import applied_changes
 from mia.state.generations import GenerationStore
 from mia.state.projects import ProjectModelError, ProjectStore
 from mia.state.setup import (
-    claim_master_key_download,
+    confirm_master_key_backup,
     mark_completed,
+    mark_master_key_served,
     master_key_backup,
     set_demo_status,
     set_mode,
@@ -133,8 +137,11 @@ class MasterKeyState(_Body):
     generated: bool
     """MIA generated the key on first start (the owner did not supply it)."""
     downloadable: bool
-    """The one-time download is still available."""
+    """The download is open: not confirmed and the wizard not complete."""
+    served_at: str | None
+    """When the key file was first served; a download after it needs re-authentication."""
     downloaded_at: str | None
+    """When the owner confirmed the backup; the download is closed from then on."""
 
 
 class DemoState(_Body):
@@ -149,6 +156,13 @@ class SetupState(_Body):
     project_id: str | None
     completed: bool
     completed_at: str | None
+
+
+class MasterKeyDownload(_Body):
+    """Re-authentication for a download after the first serve: the password, or a TOTP code with TOTP on."""
+
+    password: str | None = Field(default=None, max_length=PASSWORD_MAX)
+    totp_code: str | None = Field(default=None, max_length=16)
 
 
 class ModeChoice(_Body):
@@ -198,6 +212,7 @@ def _state(request: Request) -> SetupState:
             key_id=key.key_id,
             generated=backup.generated,
             downloadable=backup.downloadable,
+            served_at=backup.served_at,
             downloaded_at=backup.downloaded_at,
         ),
         mode=progress.mode,  # type: ignore[arg-type]  # setup_progress admits only MODES
@@ -217,13 +232,27 @@ def _require_open(state: SetupState) -> None:
 
 router = APIRouter(prefix="/setup", tags=["setup"], dependencies=[Depends(require_session)])
 
+_GONE: Final = (
+    "the master key can no longer be downloaded: the backup was confirmed, the setup is complete, or you"
+    " supplied the key"
+)
+
 _KEY_RESPONSES: dict[int | str, dict[str, object]] = {
     200: {
         "content": {"application/octet-stream": {"schema": {"type": "string", "format": "binary"}}},
-        "description": "The master key file (32 raw bytes), served once.",
+        "description": "The master key file (32 raw bytes).",
     },
-    410: {"description": "Already downloaded, or the key was supplied by the owner."},
+    403: {"description": "A download after the first serve needs the password or a TOTP code."},
+    410: {"description": "Confirmed, the setup is complete, or the key was supplied by the owner."},
 }
+
+
+def _require_downloadable(request: Request) -> tuple[Engine, str]:
+    engine = _engine(request)
+    key_id = _master_key(request).key.key_id
+    if not master_key_backup(engine, key_id).downloadable:
+        raise HTTPException(status.HTTP_410_GONE, _GONE)
+    return engine, key_id
 
 
 @router.get("", operation_id="getSetupState")
@@ -238,17 +267,18 @@ async def get_setup_state(request: Request) -> SetupState:
     response_class=Response,
     responses=_KEY_RESPONSES,
 )
-async def download_master_key(request: Request) -> Response:
-    """The generated master key file, exactly once. Restore it as ``/run/secrets/mia_master_key``."""
-    engine = _engine(request)
-    key = _master_key(request).key
-    if not claim_master_key_download(engine, key.key_id):
-        raise HTTPException(
-            status.HTTP_410_GONE,
-            "the master key can no longer be downloaded: it was downloaded already or you supplied it",
-        )
+async def download_master_key(request: Request, body: MasterKeyDownload | None = None) -> Response:
+    """The generated master key file until it is confirmed. Restore it as ``/run/secrets/mia_master_key``.
+
+    The first serve needs only the session; any later one needs the password or a TOTP code (ADR-0034).
+    """
+    engine, key_id = _require_downloadable(request)
+    if not mark_master_key_served(engine, key_id):
+        # served before (or by a concurrent request): a stolen cookie alone cannot fetch another copy
+        reauthenticate(request, body.password if body else None, body.totp_code if body else None)
+        engine, key_id = _require_downloadable(request)
     return Response(
-        content=key.material(),
+        content=_master_key(request).key.material(),
         media_type="application/octet-stream",
         headers={
             "Content-Disposition": f'attachment; filename="{KEY_FILE_NAME}"',
@@ -256,6 +286,19 @@ async def download_master_key(request: Request) -> Response:
             "X-Content-Type-Options": "nosniff",
         },
     )
+
+
+@router.post(
+    "/master-key/confirm",
+    operation_id="confirmMasterKeyBackup",
+    responses={410: {"description": "Already confirmed, the setup is complete, or the key was supplied."}},
+)
+async def confirm_master_key(request: Request) -> SetupState:
+    """The owner saved the key file: close the download (a compare-and-set; one confirm wins)."""
+    engine, key_id = _require_downloadable(request)
+    if not confirm_master_key_backup(engine, key_id):
+        raise HTTPException(status.HTTP_410_GONE, _GONE)
+    return _state(request)
 
 
 @router.post("/mode", operation_id="chooseSetupMode")
