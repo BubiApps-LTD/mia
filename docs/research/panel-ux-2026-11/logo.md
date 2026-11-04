@@ -2,7 +2,7 @@
 
 > Last updated: 2026-11-05 — P13 registration (panel UX round)
 > Source: brand tokens `docs/assets/brand/brand.css`; brand record `docs/product/launch.md`; brand test `infra/scripts/test_brand.py`; reference marks from Simple Icons 16.36.0 and fivetran.com (fetched 2026-11-05). Round-1 SVGs, contact sheets and crops are raw material kept outside the repo. Outcome: [ADR-0036](../../architecture/adr/0036-logo-precise-monogram.md); round 2 below.
-> Paths under `raw/` name evidence files (fetched pages, logs, scripts, screenshots); they are raw material kept outside the repo.
+> Paths under `raw/` name evidence files (fetched pages, logs, scripts, screenshots); they are raw material kept outside the repo. Bare file names (`crop-a.png`, `crop-b.png`, `crop-c.png`, `compare.png`, `compare2.png`, `fav16-zoom8.png`, the persona screenshot `20-home-projects.png`) name renders and screenshots that are raw material kept outside the repo too; they are missing on purpose.
 
 ## Summary
 

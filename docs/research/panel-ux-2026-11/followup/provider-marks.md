@@ -1,7 +1,7 @@
 # Provider marks: official brand terms for the 9 monogram providers plus RevenueCat and TikTok
 
 > Last updated: 2026-11-05 — P13 registration (panel UX round)
-> Source: official brand, press and legal pages fetched on 2026-11-05 (copies are raw material kept outside the repo); [ui-stack](../ui-stack.md) §5; [design-mobbin](../design-mobbin.md) §1.6; M08 in `TODO.md`. Outcome: the owner chose real logos for every provider; see [ADR-0035](../../../architecture/adr/0035-panel-visual-language-shell-and-provider-marks.md).
+> Source: official brand, press and legal pages fetched on 2026-11-05 (copies are raw material kept outside the repo); [ui-stack](../ui-stack.md) §5; [design-mobbin](../design-mobbin.md) §1.6; M08 in `TODO.md`. Outcome: the owner chose real logos for every provider; the source rule per provider and the monogram fallback are in [ADR-0035](../../../architecture/adr/0035-panel-visual-language-shell-and-provider-marks.md).
 > Paths under `raw/` name evidence files (fetched pages, logs, scripts, screenshots); they are raw material kept outside the repo.
 
 This file follows up on a gap. ui-stack §5.1 sends 9 providers to letter monograms and leaves several brand terms "unknown" or "not checked", while design-mobbin §1.6 prefers official vendor marks. This is research only: nothing was added to `panel/`, and this is not legal advice.

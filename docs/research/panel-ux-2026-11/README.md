@@ -4,7 +4,7 @@
 
 Research behind phase P13 (Panel UX round) in [TODO](../../../TODO.md) and its decisions: [ADR-0034](../../architecture/adr/0034-master-key-backup-confirm-to-close.md) (master-key backup), [ADR-0035](../../architecture/adr/0035-panel-visual-language-shell-and-provider-marks.md) (visual language, shell, provider marks) and [ADR-0036](../../architecture/adr/0036-logo-precise-monogram.md) (logo). The owner's items were O-01 (a real visual language, legible in both themes), O-02 (the key step), O-03 (projects and apps), O-04 (the shell), O-05 (the Sources catalog) and O-06 (no further pilot testing before this round).
 
-Raw material (screenshots, Mobbin references, competitor captures, mockups, logo renders, fetched vendor pages, logs and scripts) stays outside the repo for copyright and size reasons; files cite it as "(raw material kept outside the repo)" or by a `raw/…` path. Line numbers in the files refer to commit `1ff5e29`. The files are research input: where they disagree with an ADR, the ADR wins (table below).
+Raw material (screenshots, Mobbin references, competitor captures, mockups, logo renders, fetched vendor pages, logs and scripts) stays outside the repo for copyright and size reasons; files cite it as "(raw material kept outside the repo)", by a `raw/…` path, or by a bare evidence file name such as `crop-a.png` or `scale-test-results.txt`. A cited `.png`, `.html` or `.txt` that is not in this folder is raw material, missing on purpose, not a broken link. Line numbers in the files refer to commit `1ff5e29`. The files are research input: where they disagree with an ADR, the ADR wins (table below).
 
 ## Files
 

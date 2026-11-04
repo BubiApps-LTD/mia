@@ -55,7 +55,7 @@ The threat this feature is about: someone with the owner's panel session (stolen
 
 ### A. Claim on download (as today) plus an in-memory "Save again"
 
-- **Change.** The server stays as it is. The client keeps the Blob in component state while step 3 is mounted, offers "Save again" from it, and revokes the object URL in a later task.
+- **Change.** The server stays as it is. The client keeps the Blob in component state while step 3 is mounted, offers "Save again" from it, and revokes the object URL after a delay (`setTimeout`), not synchronously after `click()`.
 - **R3 (blocked).** Partly fixed: "Save again" works only if the second save is allowed and the page has not been reloaded.
 - **R5 (drop).** **Not fixed**: the bytes never reached the page, so there is nothing in memory to save again.
 - **R6 (skip).** Not fixed without a client gate.

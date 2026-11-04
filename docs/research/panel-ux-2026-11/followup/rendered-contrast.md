@@ -2,7 +2,7 @@
 
 > Last updated: 2026-11-05 — P13 registration (panel UX round)
 > Source: follow-up to the O-01 gap (token math vs drawn pixels). Inputs: [ui-stack](../ui-stack.md) §4.2, `panel/src/index.css`, `panel/src/components/ui/input.tsx` and `button.tsx`, persona screenshots `20-home-projects.png` and `41-dark-home.png`. Every number below comes from measurement files and renders that are raw material kept outside the repo.
-> Paths under `raw/` name evidence files (fetched pages, logs, scripts, screenshots); they are raw material kept outside the repo.
+> Paths under `raw/` name evidence files (fetched pages, logs, scripts, screenshots); they are raw material kept outside the repo. Bare file names (the persona screenshots `20-home-projects.png` and `41-dark-home.png`, `current-screens.txt`, `scale-test-results.txt`, `width-colour-matrix.txt`, `specimen-summary.txt`, `specimen-recommended-light@1x.png`) name raw material kept outside the repo too; they are missing on purpose.
 
 ## 0. Answer in five lines
 
