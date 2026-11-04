@@ -1,6 +1,6 @@
 # C-04 App Store Connect
 
-> Last updated: 2026-11-02 — P7.11 · Source: blueprint §10.6 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-11-04 — P4.15 · Source: blueprint §10.6 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 - **Credential:** ES256 JWT, `aud = appstoreconnect-v1`. Most endpoints reject a token with a lifetime longer than 20 minutes; MIA generates a token on every run.
   - Creating the Analytics report request **for the first time requires the Admin role**. After that, the "Sales and Reports" or "Finance" role is enough to download.
@@ -17,9 +17,9 @@
   - According to Apple, the commerce subscription reports are replacing the old Sales & Trends subscription reports. Both are pulled; a note is added to the catalog.
   - **Restatement rule:** An instance that carries a newer `processingDate` for the same `Date` **replaces** the older rows. Instances are not summed. The stream's rule is `replace_scope` (scope: report × `Date`); the revision order is `processingDate`. A row that is not in the new instance drops out of `core` (V-02).
   - Privacy: rows with fewer than 5 users are dropped, and noise is added (V-05).
-  - Backfill depth is unclear; instances are reported to drop off after ~35 days (SP-06).
+  - Backfill depth: Apple documents history from 2024-01-01 on request; the ~35-day drop-off in the blueprint is unconfirmed and the real depth is not measured yet (SP-06, [outcome](#spike-outcome-sp-06-sp-16-p415)).
   - A request being stopped after a long period of non-use (`stoppedDueToInactivity`) is monitored, and the request is recreated if needed.
-- **Finance:** Monthly, per region (parameter details are within the scope of SP-06).
+- **Finance:** Monthly, per region (parameters: [SP-06 outcome](#spike-outcome-sp-06-sp-16-p415)).
 - **Reviews:** `/v1/apps/{id}/customerReviews`. Read from the newest backward, up to the last seen ID.
 
 ## Implementation (P4.05)
@@ -54,3 +54,15 @@
 - **Builds:** `GET /v1/builds?filter[app]={id}&include=preReleaseVersion,appStoreVersion`: build number, upload time (UTC), processing state, platform and version string of the pre-release version, and the App Store version's string and state (`appVersionState`, else `appStoreState`). A build not attached to an App Store version has no `release_state`. Apple does not state when a version went live, so `released_at` stays `NULL`.
 - **Repo commit:** `repo_commit` is the source commit of the Xcode Cloud run that made the build (`GET /v1/apps/{id}/ciProduct` → `/v1/ciProducts/{id}/buildRuns?include=builds`; the run's branch or tag is resolved to the commit by Xcode Cloud). An app without Xcode Cloud (404) or a key that cannot read it (403) gives no commits; a build uploaded from elsewhere keeps `NULL`. MIA never matches a build to a commit or tag by version string or date (V-07).
 - **Path to `hist`:** before the first pull `hist.product_prices` and `hist.app_builds` build empty over the declared streams; after it every row of the snapshot is a version with `valid_from` = the pull's `pulled_at` and `project_id` from the `store_app` binding; an unchanged snapshot writes nothing (V-08), and a changed price point opens a new version and closes the old one at the next snapshot. Fixtures: the fake API's documented sample (`fake.config_sample`: MagicWeather's non-consumable and monthly subscription prices and three builds, two made by Xcode Cloud; PocketSky's one build). Acceptance test: `backend/tests/unit/test_asc_config_snapshots.py`.
+
+## Spike outcome SP-06, SP-16 (P4.15)
+
+Read-only probe of the Exampleco team with the M04 Admin key on 2026-11-04 (`backend/spikes/sp06.py`, GET only through the P4.19 guard), plus Apple's Analytics Reports and App Store Connect API pages read the same day. Acceptance test: `backend/tests/spikes/test_sp06_asc.py`.
+
+- **Real account:** 8 apps, **no Analytics Reports request on any app**, so there are no reports, instances or segments to read. Creating a request is a write on the owner's account, so the measured part of SP-06 (history depth, instance cadence, inactivity stop, segment host, Apple's day boundary) is `NOT RUN` and waits on the owner's permission (M23, P4.22). The `X-Rate-Limit` header reads `user-hour-lim:3600`; the connector keeps its declared 3,500 an hour.
+- **History depth (docs):** App Downloads and App Store Discovery and Engagement state "History: on request, data is available beginning from January 1, 2024"; a `ONE_TIME_SNAPSHOT` "goes back as far as is available" and generates nothing after the request day. The streams keep `backfill_depth_days: 35` until P4.22 measures the real depth.
+- **Snapshot frequency (docs):** the first request generates in 1–2 days. Daily instances arrive every day, weekly ones every Friday for the previous Monday–Sunday, monthly ones on the fifth of the next month. An instance can carry several `Date` values (late events, rare corrections); the newest `processingDate` overwrites older instances for the same `Date`, which is the stream's `replace_scope` rule. Rows are final after 2 days (downloads) or 3 days (engagement).
+- **Inactivity stop (docs):** "If you don't retrieve data for a long time" the request becomes `stoppedDueToInactivity` and a new request is needed. Apple publishes no number of days, so MIA's rule stays the same: read every day, and re-create the request after a stop (P4.06).
+- **Finance parameters (docs):** `GET /v1/financeReports` with `filter[vendorNumber]`, `filter[reportType]` (`FINANCIAL`, which MIA uses, or `FINANCE_DETAIL`), `filter[regionCode]` (`ZZ` = consolidated, MIA's choice) and `filter[reportDate]` (Apple fiscal month `YYYY-MM`); Finance or Admin role. A real call is `NOT RUN`: the vendor number is not available yet (M22).
+- **Custom product pages and Product Page Optimization (SP-16):** the API lists both (`GET /v1/apps/{id}/appCustomProductPages`: name, URL, visible; `GET /v1/apps/{id}/appStoreVersionExperimentsV2`: name, state, traffic share, start and end dates, treatments). Both are readable with the Admin key, and the team has none of either. **No API or report has PPO results.** The Analytics Reports name the product page (`Page Title`: the custom product page or in-app event page name) **only in the Detailed variants**. MIA pulls the Standard ones, so `page_type` `Product page` covers the default and custom pages together. Recorded as `meta.capabilities` entries `product_page_experiment_results` and `custom_product_page_breakdown` (`unavailable`, iOS) and as caveats on the two analytics streams and the store tables. A metadata snapshot of pages and experiments is P4.23.
+- **Fixture gap:** the docs-built App Downloads Standard header in `fake.py` carries `Source Info`, `Campaign` and `Page Title`, which Apple lists for the Detailed report only; P4.14 re-records it from a real report.

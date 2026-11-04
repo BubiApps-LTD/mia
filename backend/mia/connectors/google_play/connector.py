@@ -322,6 +322,31 @@ class BucketResult:
     """The objects downloaded by this run (new generation with new content)."""
 
 
+CAPABILITIES: Final[Sequence[Mapping[str, str]]] = (
+    {
+        "question_type": "product_page_experiment_results",
+        "platform": "android",
+        "status": "unavailable",
+        "reason": (
+            "Store listing experiment results are shown only in Play Console: the Android Publisher API has "
+            "no experiments resource and the report bucket has no experiments report. SP-16, P4.15."
+        ),
+        "evidence": "https://developers.google.com/android-publisher/api-ref/rest",
+    },
+    {
+        "question_type": "custom_product_page_breakdown",
+        "platform": "android",
+        "status": "unavailable",
+        "reason": (
+            "The bucket's store performance files break store listing visitors and acquisitions down by "
+            "country and by traffic source only, not by custom store listing. SP-16, P4.15."
+        ),
+        "evidence": "https://support.google.com/googleplay/android-developer/answer/6135870",
+    },
+)
+"""The capability entries of C-05 for ``meta.capabilities`` (SP-16, docs/connectors/google-play.md)."""
+
+
 # --- connector ---------------------------------------------------------------------------------------------
 
 
@@ -331,6 +356,7 @@ class GooglePlayConnector:
     id: str = SOURCE
     API_VERSION: str = API_VERSION
     RAW_SCHEMAS: Mapping[str, pa.Schema] = RAW_SCHEMAS
+    CAPABILITIES: Sequence[Mapping[str, str]] = CAPABILITIES
     personal_fields: frozenset[str] = frozenset({"authorName", "purchaseToken"})
     """Recorded fixtures pseudonymise reviewer names and purchase tokens."""
 

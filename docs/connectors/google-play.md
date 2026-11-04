@@ -1,6 +1,6 @@
 # C-05 Google Play
 
-> Last updated: 2026-11-02 — P7.12 · Source: blueprint §10.7 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-11-04 — P4.15 · Source: blueprint §10.7 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 - **Credential:** Service account. It is invited as a user in Play Console.
   - "View app information" (Global) for aggregate reports, prices and track releases (P7.12), "View financial data" (Global) for financial reports.
@@ -38,3 +38,13 @@
 - **Prices** (monetization API `v3`): per app `GET /applications/{pkg}/subscriptions` (base plans with `regionalConfigs[].price`), `GET .../subscriptions/-/basePlans/-/offers` (every offer of the app; each phase with `duration`, `recurrenceCount` and per region exactly one of `price`, `absoluteDiscount`, `relativeDiscount`, `free`) and `GET .../oneTimeProducts` (purchase options with `regionalPricingAndAvailabilityConfigs[].price`; a region without a price is skipped), paged by `pageToken`. `Money` (`units` + `nanos`) becomes an exact decimal in its currency. One row per base plan region (`product_kind` `subscription`), offer phase region (`offer_phase` from 0, `phase_pricing` says what Google stated: a discount phase has `price` NULL, MIA never derives a price from a discount, U-01) and purchase option region (`one_time`). `state` is the base plan, offer or purchase option state. Not read: `otherRegionsConfig` (prices for regions Google adds later) and one-time product offers.
 - **Releases** (edits API `v3`): per app `POST /applications/{pkg}/edits`, `GET .../edits/{id}/tracks`, then `DELETE .../edits/{id}` (also when the read failed). The edit is never committed, so nothing on the app changes. One row per track, release and version code: `version_name` = the release name, `release_status` (`completed`, `inProgress`, `halted`, `draft`), `user_fraction` of a staged rollout. A release without version codes is not listed. Play names no commit, so `repo_commit` stays `NULL`; MIA never parses one from the release name or matches by version (V-07). Play states no release time.
 - **Path to `hist`:** before the first pull the Play rows of `hist.product_prices` and `hist.app_builds` are missing; after it every row is a version with `valid_from` = the pull's `pulled_at` and `project_id` from the `store_app` binding (package name); an unchanged snapshot writes nothing (V-08), and a changed price opens a new version and closes the old one. Fixtures: the fake API's documented sample (`fake.config_sample`: MagicWeather's `premium` subscription with two base plans and two offers, the `remove_ads` one-time product, production, internal and beta tracks; PocketSky's production release). Acceptance test: `backend/tests/unit/test_play_config_snapshots.py`.
+
+## Spike outcome SP-16 (P4.15)
+
+Store listing experiments and custom store listings, checked on 2026-11-04 against the API discovery document and the real PX v4 report bucket (GET listing only):
+
+- The Android Publisher API v3 has no experiments resource (top-level resources: applications, apprecovery, appsigning, edits, externaltransactions, generatedapks, grants, inappproducts, internalappsharingartifacts, monetization, orders, purchases, reviews, systemapks, users, plus the app store catalog and review resources). **Experiment results are shown only in Play Console.**
+- The bucket has `earnings/`, `financial-stats/subscriptions/`, `reviews/`, `sales/`, `stats/{crashes,installs,ratings,store_performance}/`, `subscriptions/cancellations/` and a `play_balance_*` folder, and no experiments report. `stats/store_performance/` files come in two kinds, `_country` and `_traffic_source` (each also as `total_…`). Their columns are `Date`, `Package name`, the dimension (`Country / region`, or `Traffic source`, `Search term`, `UTM source`, `UTM campaign`), `Store listing acquisitions`, `Store listing visitors` and Google's `Store listing conversion rate`. There is no custom store listing breakdown.
+- Recorded as `meta.capabilities` entries `product_page_experiment_results` and `custom_product_page_breakdown` (`unavailable`, Android) and as a caveat on `stats_store_performance` and `core.store_installs_daily`.
+- Found for P4.14: the real bucket is named `pubsite_prod_<number>` (no `rev_`), which the connector's bucket check refuses.
+

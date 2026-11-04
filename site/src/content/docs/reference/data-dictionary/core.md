@@ -1371,7 +1371,7 @@ App Store engagement (impressions, product page views, taps) exactly as Apple's 
 - **Grain:** one row per line of the newest Analytics Reports instance of a store app day
 - **Keys:** `source`, `account_id`, `store_app_ref`, `source_date`, `line_number`
 - **Sources:** `app_store_connect/analytics_engagement_daily`
-- **Restatement window:** An instance with a newer processingDate for the same app and Date replaces that day in full; lines it no longer has drop out. Apple keeps instances for about 35 days (SP-06).
+- **Restatement window:** An instance with a newer processingDate for the same app and Date replaces that day in full; lines it no longer has drop out. Apple documents history from 2024-01-01 on request; the real depth is not measured yet (SP-06).
 - **Catalog file:** `warehouse/catalog/core/store_engagement_daily.yaml`
 
 **Join recipes**
@@ -1384,7 +1384,8 @@ App Store engagement (impressions, product page views, taps) exactly as Apple's 
 - Apple omits lines below its 5-user privacy threshold and adds noise to the counts (privacy_note); a sum over lines is a lower bound, not Apple's total.
 - unique_counts are unique devices or users within one line; they cannot be added across lines or days.
 - Each line is one combination of event, page type, source type, device, platform version and territory; filter by event before adding counts (an impression and a page view are different events).
-- Data starts when the ONGOING request starts; the one-time snapshot brings only what Apple still keeps (about 35 days). Days while Apple had stopped the request for inactivity can be missing.
+- Data starts when the ONGOING request starts; the one-time snapshot brings what Apple still keeps (documented from 2024-01-01, not yet measured). Days while Apple had stopped the request for inactivity can be missing.
+- There is no custom product page breakdown (Apple names the page only in the Detailed report, MIA reads the Standard one) and no Product Page Optimization result; page_type 'Product page' covers the default and the custom pages together (SP-16).
 
 | Column | Type | Description | Notes |
 |---|---|---|---|
@@ -1432,6 +1433,7 @@ Daily install counts per store app and country as App Store Connect and Google P
 - Analytics Reports lines (line_number set) are split by download type, app version, device, source type and territory; Apple omits lines below its 5-user privacy threshold and adds noise (privacy_note), so a sum over lines is a lower bound.
 - Google Play bucket lines (source google_play, line_number set) are the country breakdown of Play Console's install statistics; the other breakdowns (app version, device, language...) stay in raw.google_play__stats_installs and must not be added to them.
 - Analytics Reports updates and restores are not installs and stay in raw (raw.app_store_connect__analytics_downloads_daily).
+- Neither store reports downloads per custom product page or custom store listing to MIA, and neither has product page experiment results (SP-16).
 
 | Column | Type | Description | Notes |
 |---|---|---|---|

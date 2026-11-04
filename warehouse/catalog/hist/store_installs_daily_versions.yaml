@@ -37,6 +37,8 @@ pitfalls:
   statistics; the other breakdowns (app version, device, language...) stay in raw.google_play__stats_installs and
   must not be added to them.
 - Analytics Reports updates and restores are not installs and stay in raw (raw.app_store_connect__analytics_downloads_daily).
+- Neither store reports downloads per custom product page or custom store listing to MIA, and neither has product
+  page experiment results (SP-16).
 - A version with NULL valid_from never was in core.
 - The rows with valid_to = infinity are exactly core.store_installs_daily.
 restatement_window: 'Analytics Reports: an instance with a newer processingDate for the same app and Date replaces

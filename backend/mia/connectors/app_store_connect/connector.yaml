@@ -157,8 +157,8 @@ streams:
   - name: analytics_engagement_daily
     cursor: report_instance
     max_window_days: 1
-    # the ONGOING request starts from the connection day; the one-time snapshot brings what Apple keeps
-    # (instances are reported to drop off after ~35 days, SP-06)
+    # the ONGOING request starts from the connection day; Apple documents snapshot history from 2024-01-01
+    # (SP-06, P4.15); 35 stays until the real depth is measured (P4.22)
     backfill_depth_days: 35
     restatement_days: 0
     replacement:
@@ -176,12 +176,13 @@ streams:
       summed. Apple omits rows below its 5-user privacy threshold and adds noise to the counts (V-05); every
       row carries privacy_note. Creating the ONGOING request needs the Admin role once; Apple stops a
       request nobody reads (stoppedDueToInactivity) and MIA then creates it anew, so days of the gap can be
-      missing.
+      missing. No custom product page breakdown: Apple names the page (Page Title) only in the Detailed
+      report, and Product Page Optimization results are in no report (SP-16).
   - name: analytics_downloads_daily
     cursor: report_instance
     max_window_days: 1
-    # the ONGOING request starts from the connection day; the one-time snapshot brings what Apple keeps
-    # (instances are reported to drop off after ~35 days, SP-06)
+    # the ONGOING request starts from the connection day; Apple documents snapshot history from 2024-01-01
+    # (SP-06, P4.15); 35 stays until the real depth is measured (P4.22)
     backfill_depth_days: 35
     restatement_days: 0
     replacement:
@@ -199,7 +200,8 @@ streams:
       summed. Apple omits rows below its 5-user privacy threshold and adds noise to the counts (V-05); every
       row carries privacy_note. Creating the ONGOING request needs the Admin role once; Apple stops a
       request nobody reads (stoppedDueToInactivity) and MIA then creates it anew, so days of the gap can be
-      missing.
+      missing. No custom product page breakdown: Apple names the page (Page Title) only in the Detailed
+      report, and Product Page Optimization results are in no report (SP-16).
   - name: customer_reviews
     cursor: updated_since
     max_window_days: 1

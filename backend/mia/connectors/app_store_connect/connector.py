@@ -326,6 +326,33 @@ def fiscal_months(start: date, end: date) -> list[date]:
     return months
 
 
+CAPABILITIES: Final[Sequence[Mapping[str, str]]] = (
+    {
+        "question_type": "product_page_experiment_results",
+        "platform": "ios",
+        "status": "unavailable",
+        "reason": (
+            "Product Page Optimization results (impressions, conversion per treatment) are not in the App "
+            "Store Connect API or in the Analytics Reports; the API only lists experiments and treatments "
+            "(name, state, traffic share, dates). SP-16, P4.15."
+        ),
+        "evidence": "https://developer.apple.com/documentation/appstoreconnectapi/appstoreversionexperimentv2",
+    },
+    {
+        "question_type": "custom_product_page_breakdown",
+        "platform": "ios",
+        "status": "unavailable",
+        "reason": (
+            "Apple names the custom product page of a line (Page Title) only in the Detailed Analytics "
+            "Reports; MIA pulls the Standard reports, so engagement and downloads have no product page "
+            "breakdown. SP-16, P4.15."
+        ),
+        "evidence": "https://developer.apple.com/documentation/analytics-reports/app-download",
+    },
+)
+"""The capability entries of C-04 for ``meta.capabilities`` (SP-16, docs/connectors/app-store-connect.md)."""
+
+
 # --- connector ---------------------------------------------------------------------------------------------
 
 
@@ -335,6 +362,7 @@ class AppStoreConnectConnector:
     id: str = SOURCE
     API_VERSION: str = API_VERSION
     RAW_SCHEMAS: Mapping[str, pa.Schema] = RAW_SCHEMAS
+    CAPABILITIES: Sequence[Mapping[str, str]] = CAPABILITIES
     personal_fields: frozenset[str] = frozenset({"subscriber_id", "reviewernickname"})
     """Recorded fixtures pseudonymise Apple's Subscriber ID column and reviewer nicknames."""
 
