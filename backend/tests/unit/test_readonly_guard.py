@@ -249,6 +249,48 @@ def test_guard_decisions(connector_id: str, method: str, url: str, ok: bool) -> 
     assert allowed(connector_id, method, url) is ok
 
 
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://api.revenuecat.com./v1/subscribers/new-user",  # trailing-dot host, accepted by egress
+        "https://API.RevenueCat.com/v1/subscribers/new-user",
+        "https://api.revenuecat.com/v2/../v1/subscribers/new-user",  # HTTPX resolves dot segments
+        "https://api.revenuecat.com/v2/./../v1/subscribers",
+        "https://api.revenuecat.com/v1/x/%2e%2e/subscribers/new-user",
+        "https://api.revenuecat.com/v1/%73ubscribers/new-user",  # percent-encoded unreserved letter
+        "https://api.revenuecat.com//v1/subscribers/new-user",
+        "https://api.revenuecat.com/V1/Subscribers/new-user",
+    ],
+)
+def test_refused_reads_match_the_url_the_transport_sends(url: str) -> None:
+    """P4 review r1: the refusal is checked on the canonical host and path, not the literal string."""
+    assert allowed("revenuecat", "GET", url) is False
+    assert allowed("revenuecat", "HEAD", url) is False
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://analyticsdata.googleapis.com./v1beta/properties/123:runReport",
+        "https://analyticsdata.googleapis.com/v1beta/properties/123/../../../v1beta/properties/1/x:runReport",
+        "https://analyticsdata.googleapis.com/v1beta/properties/123:runReport/../../dataStreams",
+        "https://analyticsdata.googleapis.com/v1beta/properties/%31%32%33:runReport",
+    ],
+)
+def test_read_posts_pass_only_in_canonical_form(url: str) -> None:
+    """A read POST is allowed only when its path is already canonical; a dotted or encoded form is refused."""
+    assert allowed("ga4", "POST", url) is False
+
+
+async def test_a_trailing_dot_next_page_never_reaches_the_inner_transport() -> None:
+    async def inner(request: Request) -> ResponseLike:
+        raise AssertionError("must not be called")
+
+    guard = ReadOnlyTransport(inner, "revenuecat")
+    with pytest.raises(WriteRefused):
+        await guard(Request("GET", "https://api.revenuecat.com./v1/subscribers/new-user"))
+
+
 async def test_a_refused_call_never_reaches_the_inner_transport() -> None:
     reached: list[Request] = []
 
