@@ -9,9 +9,10 @@ Steps 1-2 (welcome, admin password, optional TOTP) use ``/api/auth/*``. This rou
   (ADR-0034): served until the owner confirms or the wizard completes; a download after the first serve needs
   re-authentication (403 without); 410 when closed or for a key the owner supplied.
 - ``POST /api/setup/master-key/confirm``: the owner saved the key file; closes the download.
-- ``POST /api/setup/mode``: "demo" starts loading the demo data set in the background (the same steps as
-  ``mia demo`` + ``mia rebuild-warehouse``; this process is the writer, T-01); "connect" asks for a project.
-- ``POST /api/setup/project``: the first project in connect mode (name and aliases).
+- ``POST /api/setup/project``: the first project (name and aliases); it comes before the mode (P13.06).
+- ``POST /api/setup/mode``: after the first project, "demo" starts loading the demo data set next to it in the
+  background (the same steps as ``mia demo`` + ``mia rebuild-warehouse``; this process is the writer, T-01);
+  "connect" goes on to the project's sources.
 - ``POST /api/setup/complete``: the wizard is done.
 
 Step 8 (connect your agent) creates its token through the MCP tab's ``POST /api/mcp/tokens`` (P2.12).
@@ -303,13 +304,16 @@ async def confirm_master_key(request: Request) -> SetupState:
 
 @router.post("/mode", operation_id="chooseSetupMode")
 async def choose_mode(body: ModeChoice, request: Request) -> SetupState:
-    """Demo data or a real source. "demo" starts the demo load (poll ``GET /api/setup``)."""
+    """Demo data or a real source, after the first project; "demo" starts the demo load (poll the state).
+
+    The choice can change until the demo data starts loading; Back in the wizard never deletes anything.
+    """
     state = _state(request)
     _require_open(state)
-    if state.mode is not None and state.mode != body.mode:
-        started = state.project_id is not None or state.demo.status in {"running", "done"}
-        if started:
-            raise HTTPException(status.HTTP_409_CONFLICT, f"setup already continues in {state.mode} mode")
+    if state.project_id is None and state.mode != body.mode:
+        raise HTTPException(status.HTTP_409_CONFLICT, "create the first project first")
+    if state.mode is not None and state.mode != body.mode and state.demo.status in {"running", "done"}:
+        raise HTTPException(status.HTTP_409_CONFLICT, f"setup already continues in {state.mode} mode")
     engine = _engine(request)
     set_mode(engine, body.mode)
     if body.mode == "demo" and state.demo.status not in {"running", "done"}:
@@ -319,11 +323,9 @@ async def choose_mode(body: ModeChoice, request: Request) -> SetupState:
 
 @router.post("/project", operation_id="createFirstProject", status_code=status.HTTP_201_CREATED)
 async def create_first_project(body: FirstProject, request: Request) -> SetupState:
-    """Connect mode: the first project (name and aliases)."""
+    """The first project (name and aliases); the demo-or-source choice follows it (P13.06)."""
     state = _state(request)
     _require_open(state)
-    if state.mode != "connect":
-        raise HTTPException(status.HTTP_409_CONFLICT, 'choose "connect a source" first')
     if state.project_id is not None:
         raise HTTPException(status.HTTP_409_CONFLICT, "the first project already exists")
     engine = _engine(request)

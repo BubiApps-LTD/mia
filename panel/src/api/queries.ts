@@ -129,10 +129,11 @@ export function useProjects(enabled = true) {
 }
 
 /** One project with its apps, source bindings and the connections it may use. */
-export function useProject(projectId: string) {
+export function useProject(projectId: string, enabled = true) {
   const client = useApi();
   return useQuery({
     queryKey: projectQueryKey(projectId),
+    enabled,
     retry: false, // a missing project is shown at once; the next mount or focus asks again
     queryFn: async (): Promise<ProjectDetail> => {
       const { data, error } = await client.GET("/api/projects/{project_id}", {

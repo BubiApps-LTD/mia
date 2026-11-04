@@ -31,6 +31,7 @@ import { NotFoundPage } from "@/routes/not-found";
 import { RootLayout } from "@/routes/root";
 import { SetupPage } from "@/routes/setup";
 import { SettingsPage } from "@/settings/settings-page";
+import { parseStep } from "@/setup/steps";
 import { OuterFrame, ShellGate } from "@/shell/app-shell";
 import { UnassignedPage } from "@/unassigned/unassigned-page";
 
@@ -63,6 +64,11 @@ const outsideRoute = createRoute({
 const setupRoute = createRoute({
   getParentRoute: () => outsideRoute,
   path: "/setup",
+  // The wizard's step lives in the URL (P13.06): a reload or browser Back stays in the wizard.
+  validateSearch: (search: Record<string, unknown>): { step?: number } => {
+    const step = parseStep(search.step);
+    return step === undefined ? {} : { step };
+  },
   component: SetupPage,
 });
 

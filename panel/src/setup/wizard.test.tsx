@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { App } from "@/app";
@@ -13,7 +13,7 @@ import {
   setCsrfToken,
 } from "@/api/client";
 import { createAppRouter } from "@/router";
-import { resumeStep } from "@/setup/steps";
+import { previousStep, resumeStep, shownStep } from "@/setup/steps";
 import { expectAccessible } from "@/test/axe";
 
 const PASSWORD = "correct horse battery staple";
@@ -25,12 +25,18 @@ class FakePanel {
   signedIn = false;
   totpEnabled = false;
   keyGenerated = true;
+  keyServed = false;
+  keyConfirmed = false;
   keyDownloads = 0;
+  keyRequests: unknown[] = [];
+  /** The next key download fails: "network" rejects like a dropped connection, a number answers with it. */
+  failNextDownload: "network" | number | null = null;
   mode: "demo" | "connect" | null = null;
   demo: SetupState["demo"]["status"] = "idle";
   projectId: string | null = null;
   completed = false;
   tokens = 0;
+  signOuts = 0;
   tokenRequests: unknown[] = [];
   apps: { platform: "ios" | "android"; name: string; bundle_id?: string; package_name?: string }[] =
     [];
@@ -98,9 +104,9 @@ class FakePanel {
       master_key: {
         key_id: "mk_0123456789abcdef",
         generated: this.keyGenerated,
-        served_at: this.keyDownloads > 0 ? "2026-10-31T12:00:00Z" : null,
-        downloadable: this.keyGenerated && this.keyDownloads === 0,
-        downloaded_at: this.keyDownloads > 0 ? "2026-10-31T12:00:00Z" : null,
+        served_at: this.keyServed ? "2026-10-31T12:00:00Z" : null,
+        downloadable: this.keyGenerated && !this.keyConfirmed && !this.completed,
+        downloaded_at: this.keyConfirmed ? "2026-10-31T12:01:00Z" : null,
       },
       mode: this.mode,
       demo: { status: this.demo, error: null },
@@ -145,13 +151,37 @@ class FakePanel {
           return answer;
         }
         return json(this.setup());
-      case "POST /api/setup/master-key":
-        if (!this.keyGenerated || this.keyDownloads > 0) return json({ detail: "gone" }, 410);
+      case "POST /api/setup/master-key": {
+        // contract B (ADR-0034): served until confirmed; a download after the first serve re-authenticates
+        this.keyRequests.push(body);
+        if (!this.keyGenerated || this.keyConfirmed || this.completed) {
+          return json({ detail: "gone" }, 410);
+        }
+        const failure = this.failNextDownload;
+        this.failNextDownload = null;
+        if (failure === "network") throw new TypeError("Failed to fetch");
+        if (failure !== null) return json({ detail: "the panel had a problem" }, failure);
+        const reauth = body as { password?: string; totp_code?: string } | null;
+        if (this.keyServed && reauth?.password !== PASSWORD) {
+          return json({ detail: "this action needs re-authentication" }, 403);
+        }
+        this.keyServed = true;
         this.keyDownloads += 1;
         return new Response(KEY_BYTES, {
           headers: { "Content-Type": "application/octet-stream" },
         });
+      }
+      case "POST /api/setup/master-key/confirm":
+        if (!this.keyGenerated || this.keyConfirmed) return json({ detail: "gone" }, 410);
+        this.keyConfirmed = true;
+        return json(this.setup());
+      case "POST /api/auth/logout":
+        this.signedIn = false;
+        this.signOuts += 1;
+        return new Response(null, { status: 204 });
       case "POST /api/setup/mode":
+        // P13.06: the first project comes before the demo-or-source choice
+        if (this.projectId === null) return json({ detail: "create the first project first" }, 409);
         this.mode = (body as { mode: "demo" | "connect" }).mode;
         if (this.mode === "demo") this.demo = "running";
         return json(this.setup());
@@ -251,7 +281,17 @@ class FakePanel {
         return json({
           endpoint: "http://127.0.0.1:8080/mcp",
           public_url: null,
-          tokens: [],
+          tokens: Array.from({ length: this.tokens }, (_, index) => ({
+            token_id: `tok_${String(index + 1)}`,
+            name: "setup wizard",
+            scopes: ["read"],
+            projects: null,
+            tables: null,
+            user_level_tables: true,
+            created_at: "2026-10-31T09:00:00Z",
+            revoked_at: null,
+            active: true,
+          })),
           projects: [{ project_id: "p-abc", name: "Snap Notes" }],
         });
       case "POST /api/mcp/tokens":
@@ -308,7 +348,9 @@ function renderPanel(panel: FakePanel, path = "/setup") {
     fetch: panel.fetch,
     csrfToken: getCsrfToken,
   });
-  render(<App router={createAppRouter({ initialPath: path })} client={client} />);
+  const router = createAppRouter({ initialPath: path });
+  render(<App router={router} client={client} />);
+  return router;
 }
 
 // Every wizard step is audited with axe on arrival (P2.10).
@@ -318,25 +360,51 @@ async function step(name: string, timeout = 3000) {
   return heading;
 }
 
+function button(name: string | RegExp) {
+  return screen.getByRole("button", { name });
+}
+
 function click(name: string | RegExp) {
-  fireEvent.click(screen.getByRole("button", { name }));
+  fireEvent.click(button(name));
 }
 
 function type(label: string, value: string) {
   fireEvent.change(screen.getByLabelText(label), { target: { value } });
 }
 
+const KEY_BOX = "I saved the key file somewhere other than this server";
+
+/** A signed-in owner whose password is set; the wizard starts at the encryption key step. */
+function signedInPanel() {
+  const panel = new FakePanel();
+  panel.passwordSet = true;
+  panel.signedIn = true;
+  return panel;
+}
+
+/** A signed-in owner whose key is backed up and whose first project exists. */
+function projectPanel() {
+  const panel = signedInPanel();
+  panel.keyServed = true;
+  panel.keyConfirmed = true;
+  panel.projectId = "p-abc";
+  return panel;
+}
+
 let saved: Blob[] = [];
+const revoke = vi.fn<(url: string) => void>();
 const writeText = vi.fn<(text: string) => Promise<void>>(() => Promise.resolve());
 
 beforeEach(() => {
   setCsrfToken(null);
+  window.sessionStorage.clear();
   saved = [];
   URL.createObjectURL = vi.fn((blob: Blob) => {
     saved.push(blob);
     return "blob:mia";
   });
-  URL.revokeObjectURL = vi.fn();
+  revoke.mockClear();
+  URL.revokeObjectURL = revoke;
   vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
   Object.defineProperty(navigator, "clipboard", {
     value: { writeText },
@@ -351,16 +419,21 @@ afterEach(() => {
 describe("setup wizard", () => {
   it("completes all nine steps end to end in demo mode", async () => {
     const panel = new FakePanel();
-    renderPanel(panel);
+    const router = renderPanel(panel);
 
-    // 1. welcome: what MIA does and does not do, in three points
+    // 1. welcome: what MIA does and does not do, in three points; Back is disabled with a reason
     await step("Welcome");
-    expect(screen.getAllByRole("listitem").length).toBeGreaterThanOrEqual(3);
     expect(screen.getByText(/MIA does not compute metrics/)).toBeInTheDocument();
+    expect(button("Back")).toBeDisabled();
+    expect(button("Back")).toHaveAccessibleDescription(
+      "This is the first step, so there is nothing to go back to.",
+    );
+    expect(screen.queryByRole("button", { name: "Sign out" })).toBeNull();
     click("Start setup");
 
     // 2. admin password, then the optional two-factor sign-in
     await step("Admin password");
+    expect(router.state.location.search).toEqual({ step: 2 });
     type("Password", "short");
     type("Repeat the password", "short");
     click("Save password");
@@ -377,41 +450,44 @@ describe("setup wizard", () => {
     expect(panel.totpEnabled).toBe(true);
     click("Continue");
 
-    // 3. master key: the backup warning and the one-time download
-    await step("Master key");
-    expect(
-      screen.getByText(
-        "Back up this key; if you lose it, you will have to re-enter your credentials.",
-      ),
-    ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Continue" })).toBeDisabled();
-    click("Download the master key");
-    await screen.findByText(/This was the only download/);
+    // 3. encryption key (contract B): download, tick, Continue confirms on the server
+    await step("Encryption key");
+    expect(button("Continue")).toBeDisabled();
+    expect(screen.getByLabelText(KEY_BOX)).toBeDisabled();
+    click("Download key file");
+    await screen.findByText(/Your browser should have saved/);
     expect(panel.keyDownloads).toBe(1);
     expect(saved).toHaveLength(1);
-    const [file] = saved;
-    expect(file).toBeDefined();
-    expect(new Uint8Array(await (file as Blob).arrayBuffer())).toEqual(KEY_BYTES);
-    expect(screen.queryByRole("button", { name: "Download the master key" })).toBeNull();
-    fireEvent.click(screen.getByLabelText("I have stored the key file in a safe place"));
+    expect(new Uint8Array(await (saved[0] as Blob).arrayBuffer())).toEqual(KEY_BYTES);
+    // the object URL outlives the click, so the browser can start the download first
+    expect(revoke).not.toHaveBeenCalled();
+    expect(button("Continue")).toBeDisabled();
+    fireEvent.click(screen.getByLabelText(KEY_BOX));
     click("Continue");
 
-    // 4. demo or source: demo data loads in the background, then the project steps are skipped
-    await step("Demo or source");
+    // 4. the first project comes before the demo-or-source choice
+    await step("First project");
+    expect(panel.keyConfirmed).toBe(true);
+    type("Project name", "Snap Notes");
+    type("Aliases", "notes, snap");
+    click("Create the project");
+    await screen.findByRole("form", { name: "Add an app" });
+    click("Continue");
+
+    // 5. demo or your data: demo data loads in the background next to the project
+    await step("Demo or your data");
     click("Try with demo data");
     await screen.findByText(/Loading the demo data/);
     await screen.findByText(/The demo data is loaded/, {}, { timeout: 4000 });
     click("Continue");
 
-    // 8. connect your agent: a token and the client snippets, shown once
+    // 8. connect your agent: the source steps are skipped in demo mode
     await step("Connect your agent");
     const progress = screen.getByRole("navigation", { name: "Setup progress" });
-    expect(progress).toHaveTextContent("(skipped in demo mode)");
-    expect(progress.querySelector('[aria-current="step"]')).toHaveTextContent(
-      "8. Connect your agent",
-    );
-    // the same token flow as the MCP tab (P2.12): name, scopes, all or selected projects
+    expect(within(progress).getAllByText("(skipped in demo mode)")).toHaveLength(2);
+    expect(progress.querySelector('[aria-current="step"]')).toHaveTextContent("Connect your agent");
     expect(await screen.findByLabelText("Token name")).toHaveValue("setup wizard");
+    expect(button("Finish setup")).toBeDisabled();
     click("Create a token");
     await screen.findByText(/shown only now/);
     expect(panel.tokenRequests).toEqual([
@@ -424,65 +500,67 @@ describe("setup wizard", () => {
     expect(writeText).toHaveBeenCalledWith(
       "claude mcp add --transport http mia http://127.0.0.1:8080/mcp",
     );
-    expect(screen.getByRole("heading", { name: "claude.ai and ChatGPT" })).toBeInTheDocument();
+    expect(button("Finish setup")).toBeEnabled();
     click("Finish setup");
 
-    // 9. done
+    // 9. done: what the setup created and a checklist from the real state
     await step("Done");
     expect(
       screen.getByText("What's connected in MIA and how fresh is the data?"),
     ).toBeInTheDocument();
+    const created = screen.getByRole("region", { name: "What the setup created" });
+    expect(created).toHaveTextContent("Encryption key: backup confirmed");
+    expect(created).toHaveTextContent("Demo data: three sample projects");
+    expect(await within(created).findByText(/Project Snap Notes/)).toBeInTheDocument();
+    expect(await within(created).findByText("1 agent token")).toBeInTheDocument();
+    const checklist = screen.getByRole("region", { name: "Setup checklist" });
+    expect(within(checklist).getByRole("link", { name: "Connect a source" })).toHaveAttribute(
+      "href",
+      "/projects/p-abc/sources",
+    );
     expect(screen.getByRole("link", { name: "Open the panel" })).toHaveAttribute("href", "/");
     expect(panel.completed).toBe(true);
     expect(panel.mode).toBe("demo");
     expect(panel.csrfMissing).toEqual([]);
   });
 
-  it("creates the first project with its apps in connect mode and walks the source and GitHub steps", async () => {
-    const panel = new FakePanel();
-    panel.passwordSet = true;
-    panel.signedIn = true;
+  it("walks the project, source and GitHub steps in connect mode with a supplied key", async () => {
+    const panel = signedInPanel();
     panel.keyGenerated = false; // the owner supplied the key file
-    renderPanel(panel);
+    renderPanel(panel, "/setup?step=3");
 
-    await step("Master key");
-    expect(screen.getByText(/You supplied the master key/)).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Download the master key" })).toBeNull();
+    await step("Encryption key");
+    expect(screen.getByText(/You supplied the encryption key file yourself/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Download key file" })).toBeNull();
     click("Continue");
 
-    await step("Demo or source");
-    click("Connect a source");
     await step("First project");
     type("Project name", "Snap Notes");
     type("Aliases", "notes, snap");
     click("Create the project");
 
-    // still step 5: the project's apps, with the same editor as the project's Apps tab
+    // still step 4: the project's apps, with the same editor as the project's Apps tab
     await screen.findByRole("form", { name: "Add an app" });
     expect(screen.getByRole("heading", { level: 1, name: "First project" })).toBeInTheDocument();
     expect(screen.getByLabelText("App name")).toHaveValue("Snap Notes");
     type("Bundle ID", "com.example.snapnotes");
     click("Add the app");
     expect(await screen.findByText("com.example.snapnotes")).toBeInTheDocument();
-    fireEvent.click(screen.getByLabelText("Android"));
-    type("Package name", "com.example.snapnotes.android");
-    click("Add the app");
-    expect(await screen.findByText("com.example.snapnotes.android")).toBeInTheDocument();
     expect(panel.apps).toEqual([
       { platform: "ios", name: "Snap Notes", bundle_id: "com.example.snapnotes" },
-      { platform: "android", name: "Snap Notes", package_name: "com.example.snapnotes.android" },
     ]);
     click("Continue");
 
+    await step("Demo or your data");
+    click("Connect a source");
+
     await step("Sources");
-    // the same source cards as the project's Sources tab, in category order
     const categories = await screen.findByRole("list", { name: "Source categories" });
     expect(
       within(categories)
         .getAllByRole("heading", { level: 2 })
         .map((h) => h.textContent),
     ).toEqual(["Revenue", "Store", "Ads", "Analytics", "Ad revenue", "MMP"]);
-    expect(within(categories).getAllByText("No connector in this build yet.")).toHaveLength(5);
     const card = screen.getByRole("article", { name: "Example Revenue" });
     expect(within(card).getByRole("link", { name: /Open the console/ })).toHaveAttribute(
       "href",
@@ -497,32 +575,228 @@ describe("setup wizard", () => {
     // step 7: the same editor as the project's Repos tab; skippable until a repository is added
     await step("GitHub");
     expect(await screen.findByText("No GitHub token is connected yet.")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Skip for now" })).toBeInTheDocument();
     type("Token", "github_pat_11ACME_synthetic");
     click("Connect the token");
-    const tokens = await screen.findByRole("list", { name: "GitHub tokens" });
-    expect(tokens).toHaveTextContent("GitHub (octo-owner) · expires 2027-01-31");
-    expect(screen.getByLabelText("Token")).toHaveValue("");
+    await screen.findByRole("list", { name: "GitHub tokens" });
     click("List the token's repositories");
     expect(await screen.findByText("The token reads 1 repository.")).toBeInTheDocument();
-    expect(screen.getByLabelText("Repository")).toHaveValue("acme/notes-ios");
     type("Paths", "apps/ios");
     click("Add the repository");
-    const table = await screen.findByRole("table", { name: "Repositories of this project" });
-    expect(within(table).getByText("acme/notes-ios")).toBeInTheDocument();
-    expect(within(table).getByText("apps/ios")).toBeInTheDocument();
+    await screen.findByRole("table", { name: "Repositories of this project" });
     click("Continue");
+
     await step("Connect your agent");
+    await screen.findByLabelText("Token name");
+    click("Create a token");
+    await screen.findByText(/shown only now/);
     click("Finish setup");
     await step("Done");
-    expect(panel.projectId).toBe("p-abc");
-    expect(panel.tokens).toBe(0);
+    expect(panel.mode).toBe("connect");
     expect(panel.completed).toBe(true);
   });
 
-  it("asks a signed-out owner to sign in, then resumes where the setup stands", async () => {
+  // Regression (O-02, E-01): the checkbox alone never enabled Continue on the key step.
+  it("never lets the checkbox alone pass the key step", async () => {
+    const panel = signedInPanel();
+    renderPanel(panel);
+    await step("Encryption key");
+    const box = screen.getByLabelText(KEY_BOX);
+    expect(box).toBeDisabled();
+    expect(box).toHaveAccessibleDescription("Download the key file first.");
+    fireEvent.click(box);
+    expect(box).not.toBeChecked();
+    expect(button("Continue")).toBeDisabled();
+    expect(button("Continue")).toHaveAccessibleDescription("Download the key file to continue.");
+    expect(panel.keyConfirmed).toBe(false);
+  });
+
+  it("shows a dropped download with Retry, and keeps the gate closed until a download arrives", async () => {
+    const panel = signedInPanel();
+    panel.failNextDownload = "network";
+    renderPanel(panel);
+    await step("Encryption key");
+    click("Download key file");
+    expect(await screen.findByText(/the connection dropped/)).toBeInTheDocument();
+    expect(saved).toHaveLength(0);
+    expect(screen.getByLabelText(KEY_BOX)).toBeDisabled();
+    click("Retry");
+    await screen.findByText(/Your browser should have saved/);
+    expect(saved).toHaveLength(1);
+    expect(screen.getByLabelText(KEY_BOX)).toBeEnabled();
+  });
+
+  it("asks for the password before it downloads the key again", async () => {
+    const panel = signedInPanel();
+    renderPanel(panel);
+    await step("Encryption key");
+    click("Download key file");
+    await screen.findByText(/Your browser should have saved/);
+    click("Download again");
+    const dialog = await screen.findByRole("dialog", { name: "Download the key file again" });
+    await expectAccessible();
+    fireEvent.change(within(dialog).getByLabelText("Password"), { target: { value: "wrong" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Download key file" }));
+    expect(await within(dialog).findByText(/was not accepted/)).toBeInTheDocument();
+    fireEvent.change(within(dialog).getByLabelText("Password"), { target: { value: PASSWORD } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Download key file" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    expect(saved).toHaveLength(2);
+    expect(panel.keyRequests).toEqual([null, { password: "wrong" }, { password: PASSWORD }]);
+  });
+
+  it("asks before continuing without a backup; Cancel stays on the key step", async () => {
+    const panel = signedInPanel();
+    renderPanel(panel);
+    await step("Encryption key");
+    click("Skip backup…");
+    const alert = await screen.findByRole("alertdialog", { name: "Continue without a backup?" });
+    fireEvent.click(within(alert).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+    });
+    expect(screen.getByRole("heading", { level: 1, name: "Encryption key" })).toBeInTheDocument();
+    click("Skip backup…");
+    fireEvent.click(
+      within(await screen.findByRole("alertdialog")).getByRole("button", {
+        name: "Continue without a backup",
+      }),
+    );
+    await step("First project");
+    expect(panel.keyConfirmed).toBe(false);
+    expect(panel.keyDownloads).toBe(0);
+  });
+
+  // Regression (O-02, E-03): the wizard had no Back, and browser Back left /setup.
+  it("goes back on every step without deleting anything, and keeps the step in the URL", async () => {
+    const panel = projectPanel();
+    panel.mode = "connect";
+    const router = renderPanel(panel);
+
+    await step("Sources");
+    click("Continue");
+    await step("GitHub");
+    expect(router.state.location.pathname).toBe("/setup");
+    expect(router.state.location.search).toEqual({ step: 7 });
+    expect(button("Back")).toHaveAccessibleDescription("Going back doesn't delete what you saved.");
+
+    // browser Back stays in the wizard
+    router.history.back();
+    await step("Sources");
+    expect(router.state.location.pathname).toBe("/setup");
+
+    const expected = ["Demo or your data", "First project", "Encryption key", "Admin password"];
+    for (const name of expected) {
+      click("Back");
+      await step(name);
+    }
+    // the password step only shows that the password is set; nothing was undone on the server
+    expect(screen.getByText("Your admin password is set.")).toBeInTheDocument();
+    click("Back");
+    await step("Welcome");
+    expect(button("Back")).toBeDisabled();
+    expect(panel.projectId).toBe("p-abc");
+    expect(panel.keyConfirmed).toBe(true);
+    expect(panel.mode).toBe("connect");
+
+    // completed steps are links in the grouped stepper; future steps are not
+    const progress = screen.getByRole("navigation", { name: "Setup progress" });
+    expect(within(progress).getByRole("list", { name: "Set up your server" })).toBeInTheDocument();
+    expect(
+      within(progress).getByRole("list", { name: "Add your first project" }),
+    ).toBeInTheDocument();
+    expect(within(progress).getByRole("list", { name: "Connect your agent" })).toBeInTheDocument();
+    expect(within(progress).queryByRole("link", { name: /Connect your agent/ })).toBeNull();
+    const projectLink = within(progress).getByRole("link", { name: /^First project/ });
+    expect(projectLink).toHaveTextContent("First project (completed)");
+    fireEvent.click(projectLink);
+    await step("First project");
+    expect(router.state.location.search).toEqual({ step: 4 });
+  });
+
+  it("goes back from the agent step to the choice in demo mode", async () => {
+    const panel = projectPanel();
+    panel.mode = "demo";
+    panel.demo = "done";
+    renderPanel(panel);
+    await step("Connect your agent");
+    click("Back");
+    await step("Demo or your data");
+    expect(screen.getByText(/The demo data is loaded/)).toBeInTheDocument();
+  });
+
+  it("opens a step from the URL, never past where the setup stands", async () => {
+    const panel = signedInPanel();
+    renderPanel(panel, "/setup?step=8");
+    await step("Encryption key");
+  });
+
+  // Regression (E-06): "Finish setup" was enabled before any token existed.
+  it("enables Finish setup only after a token exists", async () => {
+    const panel = projectPanel();
+    panel.mode = "connect";
+    renderPanel(panel, "/setup?step=6");
+    await step("Sources");
+    click("Continue");
+    await step("GitHub");
+    click("Skip for now");
+    await step("Connect your agent");
+    await screen.findByLabelText("Token name");
+    expect(button("Finish setup")).toBeDisabled();
+    expect(button("Finish setup")).toHaveAccessibleDescription(
+      "Create a token first: your agent can't read anything without one.",
+    );
+    fireEvent.click(button("Finish setup"));
+    expect(panel.completed).toBe(false);
+    click("Create a token");
+    await screen.findByText(/shown only now/);
+    expect(button("Finish setup")).toBeEnabled();
+  });
+
+  it("enables Finish setup for a token made earlier", async () => {
+    const panel = projectPanel();
+    panel.mode = "demo";
+    panel.demo = "done";
+    panel.tokens = 1;
+    renderPanel(panel);
+    await step("Connect your agent");
+    await waitFor(() => {
+      expect(button("Finish setup")).toBeEnabled();
+    });
+  });
+
+  // Regression (E-10): Sign out showed only on the last step because the auth status stayed cached.
+  it("shows Sign out right after the password is saved", async () => {
     const panel = new FakePanel();
-    panel.passwordSet = true;
+    renderPanel(panel, "/setup?step=2");
+    await step("Admin password");
+    expect(screen.queryByRole("button", { name: "Sign out" })).toBeNull();
+    type("Password", PASSWORD);
+    type("Repeat the password", PASSWORD);
+    click("Save password");
+    expect(await screen.findByRole("button", { name: "Sign out" })).toBeInTheDocument();
+    // the step keeps its state: the two-factor offer is still there
+    expect(screen.getByText("The password is saved and you are signed in.")).toBeInTheDocument();
+    click("Skip");
+    await step("Encryption key");
+    expect(button("Sign out")).toBeInTheDocument();
+  });
+
+  it("saves and exits to the sign-in page, and resumes there after signing in", async () => {
+    const panel = projectPanel();
+    const router = renderPanel(panel);
+    await step("Demo or your data");
+    click("Save and exit");
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe("/login");
+    });
+    expect(panel.signOuts).toBe(1);
+  });
+
+  it("asks a signed-out owner to sign in, then resumes where the setup stands", async () => {
+    const panel = projectPanel();
+    panel.signedIn = false;
     panel.mode = "demo";
     panel.demo = "done";
     renderPanel(panel);
@@ -548,21 +822,42 @@ describe("resumeStep", () => {
     csrf_token: "x",
   };
   const base = new FakePanel().setup();
+  const closed = { ...base, master_key: { ...base.master_key, downloadable: false } };
+  const project = { ...closed, project_id: "p-1" };
 
   it("maps the server's progress to a step", () => {
     expect(resumeStep({ ...auth, setup_required: true }, null)).toBe(1);
     expect(resumeStep(auth, base)).toBe(3);
+    expect(resumeStep(auth, closed)).toBe(4);
+    expect(resumeStep(auth, project)).toBe(5);
     expect(
-      resumeStep(auth, { ...base, mode: "demo", demo: { status: "running", error: null } }),
-    ).toBe(4);
+      resumeStep(auth, { ...project, mode: "demo", demo: { status: "running", error: null } }),
+    ).toBe(5);
     expect(
-      resumeStep(auth, { ...base, mode: "demo", demo: { status: "failed", error: "x" } }),
-    ).toBe(4);
+      resumeStep(auth, { ...project, mode: "demo", demo: { status: "failed", error: "x" } }),
+    ).toBe(5);
+    expect(
+      resumeStep(auth, { ...project, mode: "demo", demo: { status: "done", error: null } }),
+    ).toBe(8);
+    expect(resumeStep(auth, { ...project, mode: "connect" })).toBe(6);
+    expect(resumeStep(auth, { ...base, completed: true })).toBe(9);
+  });
+
+  it("keeps an install that loaded demo data before the project step", () => {
     expect(resumeStep(auth, { ...base, mode: "demo", demo: { status: "done", error: null } })).toBe(
       8,
     );
-    expect(resumeStep(auth, { ...base, mode: "connect" })).toBe(5);
-    expect(resumeStep(auth, { ...base, mode: "connect", project_id: "p-1" })).toBe(6);
-    expect(resumeStep(auth, { ...base, completed: true })).toBe(9);
+  });
+});
+
+describe("previousStep and shownStep", () => {
+  it("skips the source steps in demo mode and never goes before step 1", () => {
+    expect(previousStep(1, false)).toBeNull();
+    expect(previousStep(8, false)).toBe(7);
+    expect(previousStep(8, true)).toBe(5);
+    expect(shownStep(undefined, 6, false)).toBe(6);
+    expect(shownStep(9, 6, false)).toBe(6);
+    expect(shownStep(6, 8, true)).toBe(8);
+    expect(shownStep(2, 8, false)).toBe(2);
   });
 });

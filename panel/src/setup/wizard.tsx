@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
-import { type SyntheticEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { Link, useNavigate, useSearch } from "@tanstack/react-router";
+import { ArrowLeftIcon, CheckIcon, CircleCheckIcon, CircleIcon } from "lucide-react";
+import { type ReactNode, type SyntheticEvent, useEffect, useId, useRef, useState } from "react";
 
 import {
+  type AuthStatus,
   type McpIssuedToken,
   type SetupState,
   setCsrfToken,
@@ -20,45 +22,191 @@ import {
   useProjectRepos,
 } from "@/api/queries";
 import { ErrorText, Field } from "@/components/form";
-import { splitList } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { useSignOut } from "@/components/use-sign-out";
+import { cn, splitList } from "@/lib/utils";
 import { IssuedToken, TokenCreateForm } from "@/mcp/token-flow";
 import { AppsEditor } from "@/projects/apps-editor";
 import { ReposEditor } from "@/projects/repos-editor";
-import { PROJECT_STEPS, STEPS, type StepNumber } from "@/setup/steps";
+import { KeyStep } from "@/setup/key-step";
+import {
+  DEMO_SKIPPED_STEPS,
+  parseStep,
+  previousStep,
+  resumeStep,
+  shownStep,
+  STEP_GROUPS,
+  STEPS,
+  type StepNumber,
+} from "@/setup/steps";
 import { SourceCards } from "@/sources/source-cards";
 
 const PASSWORD_MIN = 12;
-const KEY_FILE_NAME = "mia_master_key";
 const AGENT_QUESTION = "What's connected in MIA and how fresh is the data?";
 
-function Progress({ step, demo }: { step: StepNumber; demo: boolean }) {
+// --- the grouped vertical stepper --------------------------------------------------------------------------
+
+function Stepper({
+  step,
+  furthest,
+  demo,
+}: {
+  step: StepNumber;
+  furthest: StepNumber;
+  demo: boolean;
+}) {
+  const id = useId();
   return (
-    <nav aria-label="Setup progress">
-      <ol className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
-        {STEPS.map((name, index) => {
-          const number = (index + 1) as StepNumber;
-          const skipped = demo && PROJECT_STEPS.includes(number);
-          return (
-            <li
-              key={name}
-              aria-current={number === step ? "step" : undefined}
-              className={
-                number === step
-                  ? "font-semibold text-foreground"
-                  : skipped
-                    ? "text-muted-foreground line-through"
-                    : "text-muted-foreground"
-              }
-            >
-              {number}. {name}
-              {skipped ? <span className="sr-only"> (skipped in demo mode)</span> : null}
-            </li>
-          );
-        })}
-      </ol>
+    <nav aria-label="Setup progress" className="space-y-4">
+      {STEP_GROUPS.map((group, index) => (
+        <div key={group.label} className="space-y-1">
+          <p
+            id={`${id}-${String(index)}`}
+            className="text-xs font-semibold tracking-wide text-muted-foreground uppercase"
+          >
+            {group.label}
+          </p>
+          <ol aria-labelledby={`${id}-${String(index)}`} className="space-y-1">
+            {group.steps.map((number) => (
+              <StepperItem
+                key={number}
+                number={number}
+                step={step}
+                furthest={furthest}
+                skipped={demo && DEMO_SKIPPED_STEPS.includes(number)}
+              />
+            ))}
+          </ol>
+        </div>
+      ))}
     </nav>
+  );
+}
+
+function StepperItem({
+  number,
+  step,
+  furthest,
+  skipped,
+}: {
+  number: StepNumber;
+  step: StepNumber;
+  furthest: StepNumber;
+  skipped: boolean;
+}) {
+  const name = STEPS[number - 1];
+  const completed = !skipped && number < furthest;
+  const marker = (
+    <span
+      aria-hidden="true"
+      className={cn(
+        "inline-flex size-6 shrink-0 items-center justify-center rounded-full border-2 text-xs",
+        completed ? "border-primary bg-primary text-primary-foreground" : "border-border",
+        number === step && !completed ? "border-primary" : null,
+      )}
+    >
+      {completed ? <CheckIcon className="size-3" strokeWidth={3} /> : number}
+    </span>
+  );
+  const row = "flex items-center gap-2 rounded-md px-2 py-1 text-sm";
+  if (skipped) {
+    return (
+      <li className={cn(row, "text-muted-foreground line-through")}>
+        {marker}
+        {name}
+        <span className="sr-only"> (skipped in demo mode)</span>
+      </li>
+    );
+  }
+  if (number === step) {
+    return (
+      <li aria-current="step" className={cn(row, "bg-accent font-semibold text-foreground")}>
+        {marker}
+        {name}
+        {completed ? <span className="sr-only"> (completed)</span> : null}
+      </li>
+    );
+  }
+  if (number <= furthest) {
+    return (
+      <li>
+        <Link
+          to="/setup"
+          search={{ step: number }}
+          className={cn(
+            row,
+            "text-foreground hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+          )}
+        >
+          {marker}
+          {name}
+          {completed ? <span className="sr-only"> (completed)</span> : null}
+        </Link>
+      </li>
+    );
+  }
+  return (
+    <li className={cn(row, "text-muted-foreground")}>
+      {marker}
+      {name}
+    </li>
+  );
+}
+
+function SaveAndExit() {
+  const { signOut, busy, error } = useSignOut();
+  const hintId = useId();
+  return (
+    <div className="space-y-1 border-t border-border pt-4">
+      <Button
+        variant="outline"
+        size="sm"
+        disabled={busy}
+        aria-describedby={hintId}
+        onClick={() => void signOut()}
+      >
+        Save and exit
+      </Button>
+      <p id={hintId} className="text-xs text-muted-foreground">
+        Your progress is saved. Sign in again to continue where you left off.
+      </p>
+      {error === null ? null : <ErrorText>{error}</ErrorText>}
+    </div>
+  );
+}
+
+/** Back on every step: disabled with its reason on step 1; it only navigates, never deletes. */
+function BackBar({
+  step,
+  demo,
+  onBack,
+}: {
+  step: StepNumber;
+  demo: boolean;
+  onBack: (to: StepNumber) => void;
+}) {
+  const hintId = useId();
+  const previous = previousStep(step, demo);
+  return (
+    <div className="flex flex-wrap items-center gap-3 border-t border-border pt-4">
+      <Button
+        variant="outline"
+        disabled={previous === null}
+        aria-describedby={hintId}
+        onClick={() => {
+          if (previous !== null) onBack(previous);
+        }}
+      >
+        <ArrowLeftIcon aria-hidden="true" />
+        Back
+      </Button>
+      <p id={hintId} className="text-sm text-muted-foreground">
+        {previous === null
+          ? "This is the first step, so there is nothing to go back to."
+          : "Going back doesn't delete what you saved."}
+      </p>
+    </div>
   );
 }
 
@@ -80,15 +228,18 @@ function WelcomeStep({ onNext }: { onNext: () => void }) {
           Ad changes your agent proposes are applied only after you approve each one in this panel.
         </li>
       </ul>
-      <Button onClick={onNext}>Start setup</Button>
+      <div>
+        <Button onClick={onNext}>Start setup</Button>
+      </div>
     </>
   );
 }
 
 // --- 2. admin password (+ optional TOTP) -----------------------------------------------------------------
 
-function PasswordStep({ onNext }: { onNext: () => void }) {
+function PasswordStep({ auth, onNext }: { auth: AuthStatus; onNext: () => void }) {
   const client = useApi();
+  const queryClient = useQueryClient();
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [saved, setSaved] = useState(false);
@@ -117,9 +268,31 @@ function PasswordStep({ onNext }: { onNext: () => void }) {
     }
     setCsrfToken(data.csrf_token);
     setSaved(true);
+    // The cached auth status still says "setup required, signed out": refresh it now, so Sign out shows
+    // from here on (E-10), not only after the last step.
+    void queryClient.invalidateQueries({ queryKey: AUTH_QUERY_KEY });
   }
 
   if (saved) return <TotpOffer password={password} onNext={onNext} />;
+  if (!auth.setup_required) {
+    return (
+      <>
+        <p role="status" className="flex items-center gap-2">
+          <CircleCheckIcon className="size-4 text-success" aria-hidden="true" />
+          Your admin password is set.
+        </p>
+        <p>
+          {auth.totp_enabled
+            ? "Two-factor sign-in is on."
+            : "Two-factor sign-in is off. You can turn it on in Settings."}{" "}
+          You can change the password in Settings.
+        </p>
+        <div>
+          <Button onClick={onNext}>Continue</Button>
+        </div>
+      </>
+    );
+  }
   return (
     <form className="space-y-4" onSubmit={(event) => void submit(event)} noValidate>
       <p>This password protects the panel. MIA has a single admin.</p>
@@ -160,6 +333,7 @@ function PasswordStep({ onNext }: { onNext: () => void }) {
 
 function TotpOffer({ password, onNext }: { password: string; onNext: () => void }) {
   const client = useApi();
+  const queryClient = useQueryClient();
   const [enrollment, setEnrollment] = useState<TotpEnrollmentInfo | null>(null);
   const [code, setCode] = useState("");
   const [enabled, setEnabled] = useState(false);
@@ -180,14 +354,16 @@ function TotpOffer({ password, onNext }: { password: string; onNext: () => void 
     const { response, error: failure } = await client.POST("/api/auth/totp/enable", {
       body: { code: code.trim() },
     });
-    if (response.ok) setEnabled(true);
-    else setError(errorMessage(failure, "That code was not accepted."));
+    if (response.ok) {
+      setEnabled(true);
+      void queryClient.invalidateQueries({ queryKey: AUTH_QUERY_KEY });
+    } else setError(errorMessage(failure, "That code was not accepted."));
   }
 
   return (
     <div className="space-y-4">
       <p role="status">The password is saved and you are signed in.</p>
-      <h3 className="text-lg font-semibold">Two-factor sign-in (optional)</h3>
+      <h2 className="text-lg font-semibold">Two-factor sign-in (optional)</h2>
       {enabled ? (
         <p role="status">Two-factor sign-in is on. Sign-ins now also ask for a code.</p>
       ) : enrollment === null ? (
@@ -230,199 +406,29 @@ function TotpOffer({ password, onNext }: { password: string; onNext: () => void 
   );
 }
 
-// --- 3. master key -----------------------------------------------------------------------------------------
+// --- 4. first project ------------------------------------------------------------------------------------------
 
-function saveFile(blob: Blob, name: string) {
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement("a");
-  anchor.href = url;
-  anchor.download = name;
-  document.body.append(anchor);
-  anchor.click();
-  anchor.remove();
-  URL.revokeObjectURL(url);
-}
-
-function MasterKeyStep({ setup, onNext }: { setup: SetupState; onNext: () => void }) {
+function ProjectStep({ setup, onNext }: { setup: SetupState; onNext: () => void }) {
   const client = useApi();
   const queryClient = useQueryClient();
-  const key = setup.master_key;
-  const [downloaded, setDownloaded] = useState(false);
-  const [stored, setStored] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const storedId = useId();
-
-  async function download() {
-    setError(null);
-    const { data, error: failure } = await client.POST("/api/setup/master-key", {
-      parseAs: "blob",
-    });
-    if (data === undefined) {
-      setError(errorMessage(failure, "The key could not be downloaded."));
-      return;
-    }
-    saveFile(data, KEY_FILE_NAME);
-    setDownloaded(true);
-    await queryClient.invalidateQueries({ queryKey: SETUP_QUERY_KEY });
-  }
-
-  if (!key.generated) {
-    return (
-      <>
-        <p>
-          You supplied the master key (key id <code>{key.key_id}</code>), so MIA has nothing to
-          download. Keep your copy backed up: it opens your saved credentials and your backups.
-        </p>
-        <Button onClick={onNext}>Continue</Button>
-      </>
-    );
-  }
-  return (
-    <>
-      <p>
-        MIA generated a master key (key id <code>{key.key_id}</code>). It encrypts every credential
-        you save.
-      </p>
-      <p role="note" className="rounded-md border border-border p-3 font-medium">
-        Back up this key; if you lose it, you will have to re-enter your credentials.
-      </p>
-      {downloaded ? (
-        <p role="status">Downloaded as {KEY_FILE_NAME}. This was the only download.</p>
-      ) : key.downloadable ? (
-        <div className="space-y-2">
-          <p>The key can be downloaded once.</p>
-          <Button onClick={() => void download()}>Download the master key</Button>
-        </div>
-      ) : (
-        <p>
-          The key file was already downloaded{key.downloaded_at ? ` (${key.downloaded_at})` : ""}.
-        </p>
-      )}
-      {error === null ? null : <ErrorText>{error}</ErrorText>}
-      <div className="flex items-center gap-2">
-        <input
-          id={storedId}
-          type="checkbox"
-          className="size-4"
-          checked={stored}
-          onChange={(event) => {
-            setStored(event.target.checked);
-          }}
-        />
-        <label htmlFor={storedId}>I have stored the key file in a safe place</label>
-      </div>
-      <Button onClick={onNext} disabled={!stored}>
-        Continue
-      </Button>
-    </>
-  );
-}
-
-// --- 4. demo or source ---------------------------------------------------------------------------------------
-
-function ModeStep({
-  setup,
-  onSetup,
-  onNext,
-}: {
-  setup: SetupState;
-  onSetup: (state: SetupState) => void;
-  onNext: (mode: "demo" | "connect") => void;
-}) {
-  const client = useApi();
-  const queryClient = useQueryClient();
-  const [error, setError] = useState<string | null>(null);
-  const loading = setup.mode === "demo" && setup.demo.status === "running";
-  // Poll while the demo data loads in the background.
-  const { data: polled } = useQuery({
-    queryKey: SETUP_QUERY_KEY,
-    queryFn: async () => {
-      const { data, error: failure } = await client.GET("/api/setup");
-      if (data === undefined) throw new Error(errorMessage(failure, "setup state unavailable"));
-      return data;
-    },
-    enabled: loading,
-    refetchInterval: (query) => (query.state.data?.demo.status === "running" ? 1000 : false),
-    initialData: setup,
-  });
-  const current = loading ? polled : setup;
-  const demo = current.mode === "demo" ? current.demo : null;
-
-  async function choose(mode: "demo" | "connect") {
-    setError(null);
-    const { data, error: failure } = await client.POST("/api/setup/mode", { body: { mode } });
-    if (data === undefined) {
-      setError(errorMessage(failure, "The choice could not be saved."));
-      return;
-    }
-    queryClient.setQueryData(SETUP_QUERY_KEY, data);
-    onSetup(data);
-    if (mode === "connect") onNext("connect");
-  }
-
-  if (demo !== null && demo.status === "running") {
-    return (
-      <p role="status" aria-live="polite">
-        Loading the demo data and building the warehouse. This takes a minute or two.
-      </p>
-    );
-  }
-  if (demo !== null && demo.status === "done") {
-    return (
-      <>
-        <p role="status">
-          The demo data is loaded: three demo projects with their apps, sources and twelve months of
-          data. You can remove it later.
-        </p>
-        <Button
-          onClick={() => {
-            onSetup(current);
-            onNext("demo");
-          }}
-        >
-          Continue
-        </Button>
-      </>
-    );
-  }
-  return (
-    <>
-      <p>Start with a realistic demo data set, or connect your first real source.</p>
-      {demo !== null && demo.status === "failed" ? (
-        <ErrorText>The demo data could not be loaded: {demo.error ?? "unknown error"}</ErrorText>
-      ) : null}
-      {error === null ? null : <ErrorText>{error}</ErrorText>}
-      <div className="flex flex-wrap gap-3">
-        <Button onClick={() => void choose("demo")}>
-          {demo !== null && demo.status === "failed"
-            ? "Try the demo data again"
-            : "Try with demo data"}
-        </Button>
-        <Button variant="outline" onClick={() => void choose("connect")}>
-          Connect a source
-        </Button>
-      </div>
-    </>
-  );
-}
-
-// --- 5. first project ------------------------------------------------------------------------------------------
-
-function ProjectStep({
-  projectId,
-  onSetup,
-  onNext,
-}: {
-  projectId: string | null;
-  onSetup: (state: SetupState) => void;
-  onNext: () => void;
-}) {
-  const client = useApi();
   const [name, setName] = useState("");
   const [aliases, setAliases] = useState("");
   const [error, setError] = useState<string | null>(null);
 
-  if (projectId !== null) return <FirstProjectApps projectId={projectId} onNext={onNext} />;
+  if (setup.project_id !== null) {
+    return <FirstProjectApps projectId={setup.project_id} onNext={onNext} />;
+  }
+  if (setup.completed || setup.mode === "demo") {
+    // an install that loaded the demo data before P13.06 has no first project of its own
+    return (
+      <>
+        <p>No project was created in the setup. Add your projects on the Projects page.</p>
+        <div>
+          <Button onClick={onNext}>Continue</Button>
+        </div>
+      </>
+    );
+  }
 
   async function submit(event: SyntheticEvent) {
     event.preventDefault();
@@ -438,7 +444,7 @@ function ProjectStep({
       setError(errorMessage(failure, "The project could not be created."));
       return;
     }
-    onSetup(data);
+    queryClient.setQueryData(SETUP_QUERY_KEY, data);
   }
 
   return (
@@ -479,19 +485,145 @@ function ProjectStep({
   );
 }
 
-/** Step 5, second half: the project's apps, with the same editor as the project's Apps tab. */
+/** Step 4, second half: the project's apps, with the same editor as the project's Apps tab. */
 function FirstProjectApps({ projectId, onNext }: { projectId: string; onNext: () => void }) {
   const project = useProject(projectId);
   return (
     <div className="space-y-4">
+      {project.data === undefined ? null : (
+        <p role="status" className="flex items-center gap-2">
+          <CircleCheckIcon className="size-4 text-success" aria-hidden="true" />
+          Project {project.data.project.name} is created.
+        </p>
+      )}
       <p>
         Add the project&apos;s iOS and Android apps, from a store connection or by bundle/package
         name. You can add more later on the project&apos;s Apps tab.
       </p>
       {project.isError ? <ErrorText>{project.error.message}</ErrorText> : null}
       {project.data === undefined ? null : <AppsEditor detail={project.data} />}
-      <Button onClick={onNext}>Continue</Button>
+      <div>
+        <Button onClick={onNext}>Continue</Button>
+      </div>
     </div>
+  );
+}
+
+// --- 5. demo or your data ----------------------------------------------------------------------------------
+
+function ModeStep({
+  setup,
+  onNext,
+}: {
+  setup: SetupState;
+  onNext: (mode: "demo" | "connect") => void;
+}) {
+  const client = useApi();
+  const queryClient = useQueryClient();
+  const [error, setError] = useState<string | null>(null);
+  const loading = setup.mode === "demo" && setup.demo.status === "running";
+  // Poll while the demo data loads in the background.
+  const { data: polled } = useQuery({
+    queryKey: SETUP_QUERY_KEY,
+    queryFn: async () => {
+      const { data, error: failure } = await client.GET("/api/setup");
+      if (data === undefined) throw new Error(errorMessage(failure, "setup state unavailable"));
+      return data;
+    },
+    enabled: loading,
+    refetchInterval: (query) => (query.state.data?.demo.status === "running" ? 1000 : false),
+    initialData: setup,
+  });
+  const current = loading ? polled : setup;
+  const demo = current.mode === "demo" ? current.demo : null;
+
+  async function choose(mode: "demo" | "connect") {
+    setError(null);
+    const { data, error: failure } = await client.POST("/api/setup/mode", { body: { mode } });
+    if (data === undefined) {
+      setError(errorMessage(failure, "The choice could not be saved."));
+      return;
+    }
+    queryClient.setQueryData(SETUP_QUERY_KEY, data);
+    if (mode === "connect") onNext("connect");
+  }
+
+  if (demo !== null && demo.status === "running") {
+    return (
+      <p role="status" aria-live="polite">
+        Loading the demo data and building the warehouse. This takes a minute or two.
+      </p>
+    );
+  }
+  if (demo !== null && demo.status === "done") {
+    return (
+      <>
+        <p role="status">
+          The demo data is loaded: three demo projects with their apps, sources and twelve months of
+          data, next to your own project.
+        </p>
+        <div>
+          <Button
+            onClick={() => {
+              onNext("demo");
+            }}
+          >
+            Continue
+          </Button>
+        </div>
+      </>
+    );
+  }
+  if (current.completed) {
+    return (
+      <>
+        <p>The setup is finished, so this choice can no longer change.</p>
+        <div>
+          <Button
+            onClick={() => {
+              onNext(current.mode === "demo" ? "demo" : "connect");
+            }}
+          >
+            Continue
+          </Button>
+        </div>
+      </>
+    );
+  }
+  return (
+    <>
+      <p>How do you want to start?</p>
+      {demo !== null && demo.status === "failed" ? (
+        <ErrorText>The demo data could not be loaded: {demo.error ?? "unknown error"}</ErrorText>
+      ) : null}
+      {error === null ? null : <ErrorText>{error}</ErrorText>}
+      <div className="grid gap-3 sm:grid-cols-2">
+        <div className="space-y-2 rounded-lg border border-border p-4">
+          <h2 className="font-semibold">Explore with demo data</h2>
+          <p className="text-sm text-muted-foreground">
+            Three sample projects with ads, revenue and store data, loaded next to your project, so
+            your agent has something to answer from.
+          </p>
+          <Button onClick={() => void choose("demo")}>
+            {demo !== null && demo.status === "failed"
+              ? "Try the demo data again"
+              : "Try with demo data"}
+          </Button>
+        </div>
+        <div className="space-y-2 rounded-lg border border-border p-4">
+          <h2 className="font-semibold">Connect my sources</h2>
+          <p className="text-sm text-muted-foreground">
+            Connect RevenueCat, App Store Connect, ad networks and more to your project.
+          </p>
+          <Button
+            variant={current.mode === "connect" ? "default" : "outline"}
+            onClick={() => void choose("connect")}
+          >
+            Connect a source
+          </Button>
+        </div>
+      </div>
+    </>
   );
 }
 
@@ -513,7 +645,9 @@ function SourcesStep({ projectId, onNext }: { projectId: string | null; onNext: 
       <p className="text-sm text-muted-foreground">
         You can add sources at any time on the project&apos;s Sources tab.
       </p>
-      <Button onClick={onNext}>Continue</Button>
+      <div>
+        <Button onClick={onNext}>Continue</Button>
+      </div>
     </>
   );
 }
@@ -536,30 +670,40 @@ function GithubStep({ projectId, onNext }: { projectId: string | null; onNext: (
       ) : (
         <ReposEditor projectId={projectId} />
       )}
-      <Button onClick={onNext}>{added ? "Continue" : "Skip for now"}</Button>
+      <div>
+        <Button onClick={onNext}>{added ? "Continue" : "Skip for now"}</Button>
+      </div>
     </>
   );
 }
 
 // --- 8. connect your agent ------------------------------------------------------------------------------------
 
-function AgentStep({ onSetup, onNext }: { onSetup: (s: SetupState) => void; onNext: () => void }) {
+function AgentStep({ setup, onNext }: { setup: SetupState; onNext: () => void }) {
   const client = useApi();
   const queryClient = useQueryClient();
   const tab = useMcpTab();
   const [token, setToken] = useState<McpIssuedToken | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const hintId = useId();
+  const hasToken = token !== null || (tab.data?.tokens.some((t) => t.active) ?? false);
 
   async function finish() {
     setError(null);
+    if (setup.completed) {
+      onNext();
+      return;
+    }
+    setBusy(true);
     const { data, error: failure } = await client.POST("/api/setup/complete");
+    setBusy(false);
     if (data === undefined) {
       setError(errorMessage(failure, "The setup could not be finished."));
       return;
     }
-    onSetup(data);
-    // The cached auth status still says "setup required" from the first page load and the cached setup
-    // state says "not completed": refresh both, or "Open the panel" would send the owner back to step 1.
+    // The cached auth status may still say "setup required" from the first page load and the cached
+    // setup state says "not completed": refresh both, or "Open the panel" would send the owner back.
     queryClient.setQueryData(SETUP_QUERY_KEY, data);
     await queryClient.invalidateQueries({ queryKey: AUTH_QUERY_KEY });
     onNext();
@@ -569,7 +713,7 @@ function AgentStep({ onSetup, onNext }: { onSetup: (s: SetupState) => void; onNe
   return (
     <>
       <p>
-        Create a token for your agent and paste the configuration into your client. The MCP tab
+        Create a token for your agent and paste the configuration into your client. The Agents page
         manages tokens later (create more, revoke, recent calls).
       </p>
       {tab.isError ? <ErrorText>{tab.error.message}</ErrorText> : null}
@@ -586,54 +730,233 @@ function AgentStep({ onSetup, onNext }: { onSetup: (s: SetupState) => void; onNe
         />
       )}
       <section aria-labelledby="remote-agents" className="space-y-1">
-        <h3 id="remote-agents" className="text-lg font-semibold">
+        <h2 id="remote-agents" className="text-lg font-semibold">
           claude.ai and ChatGPT
-        </h3>
+        </h2>
         <p>
           {publicUrl
             ? `Remote clients reach MIA at ${publicUrl}.`
             : "Remote clients need a public HTTPS address: set the public URL in Settings."}{" "}
-          Then add MIA as a custom connector in claude.ai or ChatGPT with the endpoint above and
-          sign in with OAuth.
+          Then add MIA as a custom connector in claude.ai or ChatGPT with the MCP endpoint and sign
+          in with OAuth.
         </p>
       </section>
       {error === null ? null : <ErrorText>{error}</ErrorText>}
-      <Button onClick={() => void finish()}>Finish setup</Button>
+      <div className="flex flex-wrap items-center gap-3">
+        <Button
+          disabled={!hasToken || busy}
+          aria-describedby={hasToken ? undefined : hintId}
+          onClick={() => void finish()}
+        >
+          Finish setup
+        </Button>
+        {hasToken ? null : (
+          <p id={hintId} className="text-sm text-muted-foreground">
+            Create a token first: your agent can&apos;t read anything without one.
+          </p>
+        )}
+      </div>
     </>
   );
 }
 
 // --- 9. done ---------------------------------------------------------------------------------------------
 
-function DoneStep() {
+function ChecklistItem({
+  done,
+  children,
+  action,
+}: {
+  done: boolean;
+  children: ReactNode;
+  action?: ReactNode;
+}) {
+  return (
+    <li className="flex flex-wrap items-center gap-2">
+      {done ? (
+        <CircleCheckIcon className="size-4 text-success" aria-hidden="true" />
+      ) : (
+        <CircleIcon className="size-4 text-muted-foreground" aria-hidden="true" />
+      )}
+      <span>{children}</span>
+      <span className="sr-only">{done ? "(done)" : "(to do)"}</span>
+      {action}
+    </li>
+  );
+}
+
+function DoneStep({ setup }: { setup: SetupState }) {
+  const projectId = setup.project_id;
+  const project = useProject(projectId ?? "", projectId !== null);
+  const repos = useProjectRepos(projectId ?? "", projectId !== null);
+  const tab = useMcpTab();
+  const detail = projectId === null ? undefined : project.data;
+  const appCount = detail?.project.apps.length ?? 0;
+  // the project's own connections and the shared ones bound to it; an unbound shared account does not count
+  const sourceCount =
+    detail === undefined
+      ? 0
+      : new Set([
+          ...detail.connections.filter((c) => c.level === "project").map((c) => c.connection_id),
+          ...detail.bindings.map((b) => b.connection_id),
+        ]).size;
+  const repoCount = repos.data?.length ?? 0;
+  const tokens = tab.data?.tokens.filter((t) => t.active).length ?? 0;
+  const key = setup.master_key;
+  const keySaved = !key.generated || key.downloaded_at !== null;
+  const demo = setup.mode === "demo" && setup.demo.status === "done";
+  const sourcesReady = sourceCount > 0 || demo;
+
   return (
     <>
-      <p>MIA is ready. Ask your agent:</p>
+      <p>
+        {sourcesReady
+          ? "MIA is ready. Ask your agent:"
+          : "The setup is finished. Connect a source so your agent has data to read, then ask it:"}
+      </p>
       <blockquote className="border-l-4 border-border pl-4 text-lg italic">
         {AGENT_QUESTION}
       </blockquote>
-      <Button asChild>
-        <Link to="/">Open the panel</Link>
-      </Button>
+      <section aria-labelledby="setup-created" className="space-y-2">
+        <h2 id="setup-created" className="text-lg font-semibold">
+          What the setup created
+        </h2>
+        <ul className="space-y-1">
+          <ChecklistItem done>Admin account</ChecklistItem>
+          <ChecklistItem done={keySaved}>
+            {!key.generated
+              ? "Encryption key: you supplied the key file"
+              : key.downloaded_at !== null
+                ? "Encryption key: backup confirmed"
+                : "Encryption key: no backup confirmed; the key file stays only on this server"}
+          </ChecklistItem>
+          {detail === undefined ? null : (
+            <ChecklistItem done>
+              Project {detail.project.name} ({appCount === 1 ? "1 app" : `${String(appCount)} apps`}
+              )
+            </ChecklistItem>
+          )}
+          {demo ? <ChecklistItem done>Demo data: three sample projects</ChecklistItem> : null}
+          <ChecklistItem done={tokens > 0}>
+            {tokens === 1 ? "1 agent token" : `${String(tokens)} agent tokens`}
+          </ChecklistItem>
+        </ul>
+      </section>
+      <section aria-labelledby="setup-checklist" className="space-y-2">
+        <h2 id="setup-checklist" className="text-lg font-semibold">
+          Setup checklist
+        </h2>
+        <ul className="space-y-1">
+          <ChecklistItem done>Create the admin account</ChecklistItem>
+          <ChecklistItem done={keySaved}>Back up the encryption key</ChecklistItem>
+          {projectId === null ? null : (
+            <>
+              <ChecklistItem
+                done={appCount > 0}
+                action={
+                  appCount > 0 ? null : (
+                    <Link
+                      className="text-primary underline-offset-4 hover:underline"
+                      to="/projects/$projectId/apps"
+                      params={{ projectId }}
+                    >
+                      Add an app
+                    </Link>
+                  )
+                }
+              >
+                Add your apps
+              </ChecklistItem>
+              <ChecklistItem
+                done={sourceCount > 0}
+                action={
+                  sourceCount > 0 ? null : (
+                    <Link
+                      className="text-primary underline-offset-4 hover:underline"
+                      to="/projects/$projectId/sources"
+                      params={{ projectId }}
+                    >
+                      Connect a source
+                    </Link>
+                  )
+                }
+              >
+                Connect a source to your project
+              </ChecklistItem>
+              <ChecklistItem
+                done={repoCount > 0}
+                action={
+                  repoCount > 0 ? null : (
+                    <Link
+                      className="text-primary underline-offset-4 hover:underline"
+                      to="/projects/$projectId/repos"
+                      params={{ projectId }}
+                    >
+                      Add a repository
+                    </Link>
+                  )
+                }
+              >
+                Connect GitHub (optional)
+              </ChecklistItem>
+            </>
+          )}
+          <ChecklistItem
+            done={tokens > 0}
+            action={
+              tokens > 0 ? null : (
+                <Link className="text-primary underline-offset-4 hover:underline" to="/agents">
+                  Create a token
+                </Link>
+              )
+            }
+          >
+            Connect your agent
+          </ChecklistItem>
+        </ul>
+      </section>
+      <div>
+        <Button asChild>
+          <Link to="/">Open the panel</Link>
+        </Button>
+      </div>
     </>
   );
 }
 
 // --- the wizard --------------------------------------------------------------------------------------------
 
+/**
+ * The first-launch wizard (P13.06). The step lives in the URL (`/setup?step=N`), so a reload or browser Back
+ * stays in the wizard; the server's progress caps how far it may go.
+ */
 export function SetupWizard({
-  initialStep,
-  initialSetup,
+  auth,
+  setup,
+  setupError,
 }: {
-  initialStep: StepNumber;
-  initialSetup: SetupState | null;
+  auth: AuthStatus;
+  setup: SetupState | null;
+  setupError: string | null;
 }) {
-  const client = useApi();
-  const [step, setStep] = useState<StepNumber>(initialStep);
-  const [setup, setSetup] = useState<SetupState | null>(initialSetup);
-  const [error, setError] = useState<string | null>(null);
+  const navigate = useNavigate();
+  const search: { step?: unknown } = useSearch({ strict: false });
+  const requested = parseStep(search.step);
+  const [reached, setReached] = useState<StepNumber>(1);
   const heading = useRef<HTMLHeadingElement>(null);
   const first = useRef(true);
+
+  const signedIn = auth.authenticated && !auth.setup_required;
+  const waiting = signedIn && setup === null && requested !== 2;
+  const demo = setup?.mode === "demo";
+  let furthest: StepNumber;
+  if (auth.setup_required)
+    furthest = 2; // the welcome step is information only
+  else if (setup === null) furthest = Math.max(reached, 2) as StepNumber;
+  else furthest = Math.max(reached, resumeStep(auth, setup)) as StepNumber;
+  // a fresh install opens on Welcome; otherwise the wizard resumes at the furthest step
+  const fallback: StepNumber = auth.setup_required && reached < 2 ? 1 : furthest;
+  const step = shownStep(requested ?? fallback, furthest, demo);
 
   useEffect(() => {
     // Move focus to the new step's heading so keyboard and screen reader users follow the wizard.
@@ -644,57 +967,67 @@ export function SetupWizard({
     heading.current?.focus();
   }, [step]);
 
-  async function afterPassword() {
-    const { data, error: failure } = await client.GET("/api/setup");
-    if (data === undefined) {
-      setError(errorMessage(failure, "The setup state could not be loaded."));
-      return;
+  useEffect(() => {
+    // Write the shown step into the URL once it is known, so browser Back returns to it later.
+    if (!waiting && requested !== step) {
+      void navigate({ to: "/setup", search: { step }, replace: true });
     }
-    setError(null);
-    setSetup(data);
-    setStep(3);
+  }, [navigate, requested, step, waiting]);
+
+  function goTo(next: StepNumber) {
+    setReached((current) => (next > current ? next : current));
+    void navigate({ to: "/setup", search: { step: next } });
   }
 
-  const demo = setup?.mode === "demo";
+  if (waiting) {
+    return setupError === null ? <p role="status">Loading…</p> : <p role="alert">{setupError}</p>;
+  }
+
   let body: ReactNode;
   if (step === 1) {
     body = (
       <WelcomeStep
         onNext={() => {
-          setStep(2);
+          goTo(2);
         }}
       />
     );
   } else if (step === 2) {
-    body = <PasswordStep onNext={() => void afterPassword()} />;
+    body = (
+      <PasswordStep
+        auth={auth}
+        onNext={() => {
+          goTo(3);
+        }}
+      />
+    );
   } else if (setup === null) {
-    body = <ErrorText>{error ?? "The setup state could not be loaded."}</ErrorText>;
+    body = <ErrorText>{setupError ?? "The setup state could not be loaded."}</ErrorText>;
   } else if (step === 3) {
     body = (
-      <MasterKeyStep
+      <KeyStep
         setup={setup}
+        totpEnabled={auth.totp_enabled}
         onNext={() => {
-          setStep(4);
+          goTo(4);
         }}
       />
     );
   } else if (step === 4) {
     body = (
-      <ModeStep
+      <ProjectStep
         setup={setup}
-        onSetup={setSetup}
-        onNext={(mode) => {
-          setStep(mode === "demo" ? 8 : 5);
+        onNext={() => {
+          goTo(5);
         }}
       />
     );
   } else if (step === 5) {
     body = (
-      <ProjectStep
-        projectId={setup.project_id}
-        onSetup={setSetup}
-        onNext={() => {
-          setStep(6);
+      <ModeStep
+        setup={setup}
+        onNext={(mode) => {
+          goTo(mode === "demo" ? 8 : 6);
         }}
       />
     );
@@ -703,7 +1036,7 @@ export function SetupWizard({
       <SourcesStep
         projectId={setup.project_id}
         onNext={() => {
-          setStep(7);
+          goTo(7);
         }}
       />
     );
@@ -712,35 +1045,46 @@ export function SetupWizard({
       <GithubStep
         projectId={setup.project_id}
         onNext={() => {
-          setStep(8);
+          goTo(8);
         }}
       />
     );
   } else if (step === 8) {
     body = (
       <AgentStep
-        onSetup={setSetup}
+        setup={setup}
         onNext={() => {
-          setStep(9);
+          goTo(9);
         }}
       />
     );
   } else {
-    body = <DoneStep />;
+    body = <DoneStep setup={setup} />;
   }
 
   return (
-    <section className="space-y-6" aria-labelledby="setup-step-heading">
-      <header className="space-y-3">
-        <p className="text-sm text-muted-foreground">
-          MIA setup · Step {step} of {STEPS.length}
-        </p>
-        <Progress step={step} demo={demo} />
-        <h1 id="setup-step-heading" ref={heading} tabIndex={-1} className="text-2xl font-semibold">
-          {STEPS[step - 1]}
-        </h1>
-      </header>
-      <div className="space-y-4">{body}</div>
-    </section>
+    <div className="grid gap-8 md:grid-cols-[15rem_1fr]">
+      <aside className="space-y-4">
+        <Stepper step={step} furthest={furthest} demo={demo} />
+        {signedIn && setup !== null && !setup.completed ? <SaveAndExit /> : null}
+      </aside>
+      <section className="min-w-0 space-y-6" aria-labelledby="setup-step-heading">
+        <header className="space-y-2">
+          <p className="text-sm text-muted-foreground">
+            MIA setup · Step {step} of {STEPS.length}
+          </p>
+          <h1
+            id="setup-step-heading"
+            ref={heading}
+            tabIndex={-1}
+            className="text-2xl font-semibold"
+          >
+            {STEPS[step - 1]}
+          </h1>
+        </header>
+        <div className="space-y-4">{body}</div>
+        <BackBar step={step} demo={demo} onBack={goTo} />
+      </section>
+    </div>
   );
 }

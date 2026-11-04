@@ -21,7 +21,7 @@ async function expectStep(page: Page, number: number, name: string): Promise<voi
 test("the setup wizard completes end to end in demo mode", async ({ page }) => {
   // A fresh install sends the owner to the wizard.
   await page.goto("/");
-  await expect(page).toHaveURL(/\/setup$/);
+  await expect(page).toHaveURL(/\/setup(\?step=1)?$/);
   await expectStep(page, 1, "Welcome");
   await page.getByRole("button", { name: "Start setup" }).click();
 
@@ -34,23 +34,33 @@ test("the setup wizard completes end to end in demo mode", async ({ page }) => {
   expect(await blockingFindings(page), "axe on the two-factor offer").toEqual([]);
   await page.getByRole("button", { name: "Skip" }).click();
 
-  // 3. Master key: a generated key is downloaded exactly once; a supplied one (the smoke container's
-  // Docker secret) has nothing to download.
-  await expectStep(page, 3, "Master key");
-  const download = page.getByRole("button", { name: "Download the master key" });
+  // 3. Encryption key (contract B, ADR-0034): a generated key is downloaded, then confirmed; a supplied one
+  // (the smoke container's Docker secret) has nothing to download.
+  await expectStep(page, 3, "Encryption key");
+  const download = page.getByRole("button", { name: "Download key file" });
   if (await download.isVisible()) {
+    const box = page.getByLabel("I saved the key file somewhere other than this server");
+    await expect(box).toBeDisabled();
+    await expect(page.getByRole("button", { name: "Continue" })).toBeDisabled();
     const [file] = await Promise.all([page.waitForEvent("download"), download.click()]);
     expect(file.suggestedFilename()).toBe("mia_master_key");
     expect((await readFile(await file.path())).length).toBe(32);
-    await expect(page.getByText("This was the only download.")).toBeVisible();
-    await page.getByLabel("I have stored the key file in a safe place").check();
+    await expect(page.getByText(/Your browser should have saved/)).toBeVisible();
+    await box.check();
   } else {
-    await expect(page.getByText(/You supplied the master key/)).toBeVisible();
+    await expect(page.getByText(/You supplied the encryption key file/)).toBeVisible();
   }
   await page.getByRole("button", { name: "Continue" }).click();
 
-  // 4. Demo data: loaded in the background while the page polls.
-  await expectStep(page, 4, "Demo or source");
+  // 4. The first project comes before the demo-or-source choice (P13.06).
+  await expectStep(page, 4, "First project");
+  await page.getByLabel("Project name").fill("Snap Notes");
+  await page.getByRole("button", { name: "Create the project" }).click();
+  await expect(page.getByRole("form", { name: "Add an app" })).toBeVisible();
+  await page.getByRole("button", { name: "Continue" }).click();
+
+  // 5. Demo data: loaded in the background next to the project while the page polls.
+  await expectStep(page, 5, "Demo or your data");
   await page.getByRole("button", { name: "Try with demo data" }).click();
   await expect(page.getByText(/^The demo data is loaded/)).toBeVisible({
     timeout: DEMO_LOAD_TIMEOUT,
@@ -58,10 +68,16 @@ test("the setup wizard completes end to end in demo mode", async ({ page }) => {
   expect(await blockingFindings(page), "axe after the demo load").toEqual([]);
   await page.getByRole("button", { name: "Continue" }).click();
 
-  // Steps 5-7 are skipped in demo mode: the demo data brings its own projects and sources.
+  // Steps 6-7 are skipped in demo mode: the demo data brings its own projects and sources.
   await expectStep(page, 8, "Connect your agent");
   const progress = page.getByRole("navigation", { name: "Setup progress" });
-  await expect(progress.getByText("(skipped in demo mode)")).toHaveCount(3);
+  await expect(progress.getByText("(skipped in demo mode)")).toHaveCount(2);
+  // Back goes to the choice and never deletes anything; browser Back stays in the wizard
+  await page.getByRole("button", { name: "Back" }).click();
+  await expectStep(page, 5, "Demo or your data");
+  await page.goBack();
+  await expectStep(page, 8, "Connect your agent");
+  await expect(page.getByRole("button", { name: "Finish setup" })).toBeDisabled();
   await page.getByRole("button", { name: "Create a token" }).click();
   await expect(
     page.getByText("The token is shown only now; MIA keeps only its hash."),
@@ -71,11 +87,14 @@ test("the setup wizard completes end to end in demo mode", async ({ page }) => {
   expect(await blockingFindings(page), "axe with the agent token shown").toEqual([]);
   await page.getByRole("button", { name: "Finish setup" }).click();
 
-  // 9. Done: the panel opens on the demo projects.
+  // 9. Done: what the setup created and a checklist; the panel opens on the demo projects and the owner's.
   await expectStep(page, 9, "Done");
+  await expect(page.getByRole("region", { name: "What the setup created" })).toContainText(
+    "Project Snap Notes",
+  );
   await page.getByRole("link", { name: "Open the panel" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Projects" })).toBeVisible();
-  await expect(page.getByRole("list", { name: "Projects" }).getByRole("listitem")).toHaveCount(3);
+  await expect(page.getByRole("list", { name: "Projects" }).getByRole("listitem")).toHaveCount(4);
   expect(await blockingFindings(page), "axe on the projects page").toEqual([]);
 
   // A reload of /setup resumes at the last step instead of starting over.

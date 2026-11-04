@@ -4,10 +4,12 @@ import { useQueryClient } from "@tanstack/react-query";
 
 import { AUTH_QUERY_KEY, useAuthStatus, useSetupState } from "@/api/queries";
 import { LoginForm } from "@/components/login-form";
-import { resumeStep } from "@/setup/steps";
 import { SetupWizard } from "@/setup/wizard";
 
-/** The first-launch wizard; it resumes where the server says the setup stands. */
+/**
+ * The first-launch wizard; it resumes where the server says the setup stands. One wizard element stays
+ * mounted while the auth status and the setup state refresh, so a step keeps its state (P13.06).
+ */
 export function SetupPage() {
   const queryClient = useQueryClient();
   const auth = useAuthStatus();
@@ -16,8 +18,7 @@ export function SetupPage() {
 
   if (auth.isError) return <p role="alert">{auth.error.message}</p>;
   if (auth.data === undefined) return <p role="status">Loading…</p>;
-  if (auth.data.setup_required) return <SetupWizard initialStep={1} initialSetup={null} />;
-  if (!auth.data.authenticated) {
+  if (!auth.data.setup_required && !auth.data.authenticated) {
     return (
       <section className="space-y-4">
         <h1 className="text-2xl font-semibold">Sign in to continue the setup</h1>
@@ -28,7 +29,11 @@ export function SetupPage() {
       </section>
     );
   }
-  if (setup.isError) return <p role="alert">{setup.error.message}</p>;
-  if (setup.data === undefined) return <p role="status">Loading…</p>;
-  return <SetupWizard initialStep={resumeStep(auth.data, setup.data)} initialSetup={setup.data} />;
+  return (
+    <SetupWizard
+      auth={auth.data}
+      setup={signedIn ? (setup.data ?? null) : null}
+      setupError={setup.isError ? setup.error.message : null}
+    />
+  );
 }

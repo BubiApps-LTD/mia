@@ -58,10 +58,11 @@ def test_scn_app_registry_mapping_basic_path(data_dir: Path) -> None:
         store.add_connection("conn-play", source="google_play", level="account", display_name="Play")
         store.add_connection("conn-meta", source="meta_ads", level="account", display_name="Meta")
 
-        # wizard, connect mode: step 5 creates the project, then adds its apps through the same endpoints
-        assert _post(client, "/api/setup/mode", {"mode": "connect"}).status_code == 200
+        # wizard: step 4 creates the project (before the mode, P13.06), then adds its apps through the same
+        # endpoints; connect mode follows
         state = _post(client, "/api/setup/project", {"name": "Snap Notes", "aliases": ["notes", "snap"]})
         assert state.status_code == 201
+        assert _post(client, "/api/setup/mode", {"mode": "connect"}).status_code == 200
         pid = state.json()["project_id"]
         ios = _post(
             client,
