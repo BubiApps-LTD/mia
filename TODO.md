@@ -16,7 +16,7 @@ NOT_STARTED · IN_PROGRESS (at least one task done) · BLOCKED (only manual task
 | P2 | DONE | Panel shell and setup wizard | — |
 | P3 | DONE | MCP core | — (MV-03 open) |
 | P4 | IN_PROGRESS | Connector wave 1 | P4.26 (minor review follow-up; P4.17, P4.18, P4.25 ⏸M22; P4.22 ⏸M23; P4.01–P4.16, P4.19–P4.21, P4.23, P4.24 done, phase recorded) |
-| P5 | IN_PROGRESS | Connector wave 2 | phase record (P5.09 ⏸M22; P5.01–P5.08, P5.10 done) |
+| P5 | BLOCKED | Connector wave 2 | P5.09 (⏸M22; P5.01–P5.08, P5.10 done, phase recorded) |
 | P6 | BLOCKED | Connector wave 3 | P6.09 (⏸M05; P6.10 ⏸M17; P6.01–P6.08, P6.11, P6.12 done, phase recorded) |
 | P7 | DONE | Link layer and automatic assignment | — (P7.01–P7.17 done, phase recorded) |
 | P8 | DONE | GitHub integration | — (P8.01–P8.11 done, phase recorded) |
@@ -128,7 +128,7 @@ infra/scripts/gate verify:smoke
 
 ## P5 — Connector wave 2: analytics and ad revenue
 
-- **Durum:** IN_PROGRESS
+- **Durum:** BLOCKED
 - **Bağımlılık:** P4
 - **Amaç:** GA4 standard mode, the BigQuery bridge, AdMob and AppLovin MAX, plus the capability matrix.
 
