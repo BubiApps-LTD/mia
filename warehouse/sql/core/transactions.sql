@@ -97,6 +97,17 @@ rest_rows AS (
     JOIN raw.revenuecat__purchases AS p
         ON p.account_id = l.account_id AND p.pull_id = l.data_pull_id AND p.customer_id = l.customer_id
     WHERE l.account_id NOT IN (SELECT account_id FROM export_accounts) AND p.purchase_id IS NOT NULL
+    AND NOT EXISTS (
+        -- a newer read holds the same purchase under another customer (a transfer): the newest observation
+        -- wins until the old customer is read again (P4 review r1)
+        SELECT 1
+        FROM raw.published_pulls AS q
+        JOIN raw.revenuecat__purchases AS o ON o.account_id = q.account_id AND o.pull_id = q.data_pull_id
+        WHERE q.source = 'revenuecat' AND q.stream = 'purchases' AND o.account_id = p.account_id
+            AND o.purchase_id = p.purchase_id
+            AND (q.pulled_at > l.pulled_at
+                OR (q.pulled_at = l.pulled_at AND q.pull_id > l.pull_id))
+    )
 ),
 rc_projects AS (
     SELECT

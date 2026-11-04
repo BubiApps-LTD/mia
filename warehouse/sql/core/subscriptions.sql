@@ -121,3 +121,14 @@ JOIN raw.revenuecat__subscriptions AS r
     ON r.account_id = l.account_id AND r.pull_id = l.data_pull_id AND r.customer_id = l.customer_id
 LEFT JOIN rc_projects AS p ON p.source = 'revenuecat' AND p.account_id = l.account_id
 WHERE r.subscription_id IS NOT NULL
+    AND NOT EXISTS (
+        -- a newer read holds the same subscription under another customer (a transfer): the newest observation
+        -- wins until the old customer is read again (P4 review r1)
+        SELECT 1
+        FROM raw.published_pulls AS q
+        JOIN raw.revenuecat__subscriptions AS o ON o.account_id = q.account_id AND o.pull_id = q.data_pull_id
+        WHERE q.source = 'revenuecat' AND q.stream = 'subscriptions' AND o.account_id = r.account_id
+            AND o.subscription_id = r.subscription_id
+            AND (q.pulled_at > l.pulled_at
+                OR (q.pulled_at = l.pulled_at AND q.pull_id > l.pull_id))
+    )

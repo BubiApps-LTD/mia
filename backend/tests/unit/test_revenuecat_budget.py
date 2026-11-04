@@ -578,3 +578,36 @@ def test_the_first_bounded_scan_after_a_legacy_scan_keeps_the_unread_customers(t
         "xref": [("p1",)],
     }
     conn.close()
+
+
+def test_a_transferred_subscription_has_one_owner_before_its_old_customer_is_read_again(
+    tmp_path: Path,
+) -> None:
+    """The newest observation of a subscription or purchase wins across customers (P4 review r1)."""
+    clock = Clock(datetime(2026, 11, 1, tzinfo=UTC))
+    writer = LakeWriter(tmp_path / "lake", clock=clock)
+    new_scan(
+        writer,
+        ["a", "b"],
+        {"a", "b"},
+        {"subscriptions": [_s("a", "s")], "purchases": [_p("a", "p")]},
+    )
+    clock.now = datetime(2026, 11, 2, tzinfo=UTC)  # the next night
+    # s and p moved to b; the bounded scan reads b only, a keeps its night-1 read
+    new_scan(writer, ["a", "b"], {"b"}, {"subscriptions": [_s("b", "s")], "purchases": [_p("b", "p")]})
+    conn = build(tmp_path)
+    assert per_customer_core(conn) == {
+        "subscriptions": [("b", "s", "active")],
+        "transactions": [("b", "p")],
+        "attributes": [],
+        "xref": [("p",)],
+    }
+    conn.close()
+
+    # b is deleted in RevenueCat before a is read again: a's older observation does not come back
+    clock.now = datetime(2026, 11, 3, tzinfo=UTC)  # the next night
+    new_scan(writer, ["a"], set(), {})
+    conn = build(tmp_path)
+    assert per_customer_core(conn)["subscriptions"] == []
+    assert per_customer_core(conn)["transactions"] == []
+    conn.close()

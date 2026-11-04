@@ -130,20 +130,34 @@ delisted AS (
     )
     GROUP BY s.account_id, s.customer_id, s.pull_id
 ),
+observed_reads AS (
+    -- every read row of a purchase with the next read that holds the same purchase, under any customer: a
+    -- moved purchase (a transfer) shows its newest observation (as in core.transactions, P4 review r1)
+    SELECT
+        l.*, p.purchase_id,
+        coalesce(
+            lead(l.pulled_at) OVER (PARTITION BY l.account_id, p.purchase_id ORDER BY l.pulled_at, l.pull_id),
+            CAST('infinity' AS TIMESTAMPTZ)
+        ) AS next_seen_at
+    FROM scans AS l
+    JOIN raw.revenuecat__purchases AS p
+        ON p.account_id = l.account_id AND p.pull_id = l.data_pull_id AND p.customer_id = l.customer_id
+    WHERE p.purchase_id IS NOT NULL
+),
 rest_rows AS (
     SELECT
         p.*, l.pulled_at AS scan_pulled_at, l.pull_id AS scan_pull_id,
         CASE WHEN l.pulled_at < l.export_since THEN l.pulled_at END AS valid_from,
         CASE WHEN l.pulled_at < l.export_since THEN least(
-            l.next_scan_at, l.next_full_at, l.export_since,
+            l.next_scan_at, l.next_full_at, l.next_seen_at, l.export_since,
             coalesce(d.delisted_at, CAST('infinity' AS TIMESTAMPTZ))
         ) END AS valid_to
-    FROM scans AS l
+    FROM observed_reads AS l
     LEFT JOIN delisted AS d
         ON d.account_id = l.account_id AND d.customer_id = l.customer_id AND d.pull_id = l.pull_id
     JOIN raw.revenuecat__purchases AS p
         ON p.account_id = l.account_id AND p.pull_id = l.data_pull_id AND p.customer_id = l.customer_id
-    WHERE p.purchase_id IS NOT NULL
+        AND p.purchase_id = l.purchase_id
 ),
 rc_projects AS (
     SELECT
