@@ -72,6 +72,7 @@
 | [0030](docs/architecture/adr/0030-p6-desk-spikes-superwall-mmp-plan-access-skan.md) | P6 desk spikes: Superwall probes retention and schema, MMP plan access by test call, SKAN streams from the MMP APIs, Meta AMM row-level data hidden | — |
 | [0031](docs/architecture/adr/0031-cimd-restricted-fetcher-outside-the-connector-allowlist.md) | CIMD documents come through a restricted fetcher, outside any connector allowlist | D-18 |
 | [0032](docs/architecture/adr/0032-sp03-revenuecat-export-mapping-and-rest-scan-budget.md) | SP-03 result: RevenueCat export mapping from the docs; the full nightly REST scan misses 100k < 6 h, bounded scan above a 6 h estimate | — |
+| [0033](docs/architecture/adr/0033-internal-pilot-first-and-docs-verified-connectors.md) | Internal pilot on BubiApps' own apps first; connectors without a BubiApps account ship docs-verified | — |
 
 ## Deferred decisions and their triggers
 Source: blueprint §23.2. A deferred decision becomes an ADR when its trigger fires.
