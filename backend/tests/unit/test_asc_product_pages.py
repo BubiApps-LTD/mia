@@ -308,3 +308,22 @@ async def test_hist_tables_go_from_empty_to_the_golden_rows_and_version_a_change
         assert conn.execute(
             "SELECT valid_to FROM hist.custom_product_pages WHERE page_id = 'cpp-ski'"
         ).fetchone() == (second_pages.pulled_at,)
+
+
+@pytest.mark.parametrize(
+    "pull",
+    [
+        "pull_custom_product_pages_to_lake",
+        "pull_product_page_experiments_to_lake",
+        "pull_price_schedules_to_lake",
+        "pull_builds_to_lake",
+    ],
+)
+async def test_a_snapshot_pull_always_covers_the_whole_team(tmp_path: Path, pull: str) -> None:
+    # P4 review r1: hist treats every published pull as a complete snapshot of the vendor account, so a pull
+    # scoped to some apps would close the versions of every other app. The snapshot pulls take no app scope.
+    connector, _, client = setup()
+    writer = LakeWriter(tmp_path / "lake", clock=Clock())
+    with pytest.raises(TypeError):
+        await getattr(connector, pull)(client, writer, app_ids=[MAGIC_WEATHER])
+    assert not list((tmp_path / "lake").rglob("*.parquet"))

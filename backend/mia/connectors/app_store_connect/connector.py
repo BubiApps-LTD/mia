@@ -929,33 +929,28 @@ class AppStoreConnectConnector:
             rows += build_rows(page, app_id, commits)
         return rows
 
-    async def _team_app_ids(
-        self, client: HttpClient, tokens: TokenSource, app_ids: Sequence[str] | None
-    ) -> list[str]:
-        if app_ids is not None:
-            return sorted(set(app_ids))
+    async def _team_app_ids(self, client: HttpClient, tokens: TokenSource) -> list[str]:
+        """Every app of the team. A snapshot pull always covers all of them: hist reads each published pull
+        as the complete snapshot of the vendor account, so a pull scoped to some apps would close the
+        versions of every other app (P4 review r1)."""
         return [str(app["app_id"]) for app in await self.apps(client, tokens)]
 
-    async def pull_price_schedules_to_lake(
-        self, client: HttpClient, writer: LakeWriter, app_ids: Sequence[str] | None = None
-    ) -> PullRecord:
-        """The price entries of every app of the team (or of ``app_ids``) as one full-snapshot pull, written
+    async def pull_price_schedules_to_lake(self, client: HttpClient, writer: LakeWriter) -> PullRecord:
+        """The price entries of every app of the team as one full-snapshot pull, written
         only after the last page read (V-02); an unchanged snapshot writes nothing (V-08). Only the writer
         process calls this (T-01)."""
         tokens = self._tokens_for(None)
         rows: list[Row] = []
-        for app_id in await self._team_app_ids(client, tokens, app_ids):
+        for app_id in await self._team_app_ids(client, tokens):
             rows += await self.price_schedules(client, tokens, app_id)
         return self._write_snapshot(writer, PRICE_SCHEDULES_STREAM, PRICE_SCHEDULES_SCHEMA,
                                     sorted(rows, key=price_key))  # fmt: skip
 
-    async def pull_builds_to_lake(
-        self, client: HttpClient, writer: LakeWriter, app_ids: Sequence[str] | None = None
-    ) -> PullRecord:
-        """The builds of every app of the team (or of ``app_ids``) as one full-snapshot pull (V-02, V-08)."""
+    async def pull_builds_to_lake(self, client: HttpClient, writer: LakeWriter) -> PullRecord:
+        """The builds of every app of the team as one full-snapshot pull (V-02, V-08)."""
         tokens = self._tokens_for(None)
         rows: list[Row] = []
-        for app_id in await self._team_app_ids(client, tokens, app_ids):
+        for app_id in await self._team_app_ids(client, tokens):
             rows += await self.builds(client, tokens, app_id)
         return self._write_snapshot(writer, BUILDS_STREAM, BUILDS_SCHEMA, sorted(rows, key=build_key))
 
@@ -989,26 +984,24 @@ class AppStoreConnectConnector:
             rows += experiment_rows(page, app_id)
         return rows
 
-    async def pull_custom_product_pages_to_lake(
-        self, client: HttpClient, writer: LakeWriter, app_ids: Sequence[str] | None = None
-    ) -> PullRecord:
-        """The custom product pages of every app of the team (or of ``app_ids``) as one full-snapshot pull
+    async def pull_custom_product_pages_to_lake(self, client: HttpClient, writer: LakeWriter) -> PullRecord:
+        """The custom product pages of every app of the team as one full-snapshot pull
         (V-02, V-08). Only the writer process calls this (T-01)."""
         tokens = self._tokens_for(None)
         rows: list[Row] = []
-        for app_id in await self._team_app_ids(client, tokens, app_ids):
+        for app_id in await self._team_app_ids(client, tokens):
             rows += await self.custom_product_pages(client, tokens, app_id)
         return self._write_snapshot(writer, CUSTOM_PRODUCT_PAGES_STREAM, CUSTOM_PRODUCT_PAGES_SCHEMA,
                                     sorted(rows, key=page_key))  # fmt: skip
 
     async def pull_product_page_experiments_to_lake(
-        self, client: HttpClient, writer: LakeWriter, app_ids: Sequence[str] | None = None
+        self, client: HttpClient, writer: LakeWriter
     ) -> PullRecord:
-        """The product page experiments of every app of the team (or of ``app_ids``) as one full-snapshot
+        """The product page experiments of every app of the team as one full-snapshot
         pull (V-02, V-08). Only the writer process calls this (T-01)."""
         tokens = self._tokens_for(None)
         rows: list[Row] = []
-        for app_id in await self._team_app_ids(client, tokens, app_ids):
+        for app_id in await self._team_app_ids(client, tokens):
             rows += await self.product_page_experiments(client, tokens, app_id)
         return self._write_snapshot(writer, PRODUCT_PAGE_EXPERIMENTS_STREAM, PRODUCT_PAGE_EXPERIMENTS_SCHEMA,
                                     sorted(rows, key=experiment_key))  # fmt: skip
