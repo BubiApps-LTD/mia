@@ -19,9 +19,9 @@ the bounded scan that do not talk to the network:
   project whose list and catalog alone fill the budget has no bound (``None``), and the card says so.
 - **Selection** (``select_customers``): a bounded scan reads, in this order and up to the requests left in
   the budget, customers whose last complete read is the refresh bound or more days old, customers never
-  read, customers whose ``last_seen_at`` moved since their last complete read, and the day's rolling slice
-  (a stable hash of the customer id modulo the bound), so every customer is read again within the bound
-  while the new and moving customers fit the budget.
+  read, customers whose ``last_seen_at`` moved since their last complete read, and the night's rolling share
+  (the oldest of the rest, as many as spread their coming deadlines evenly over the nights left), so every
+  customer is read again within the bound while the new and moving customers fit the budget.
 - **History** (``read_history``): the last complete read of every customer comes from the lake itself: the
   newest ``customers`` pull whose row has ``details_read`` true (a pull written before P4.21 has no such
   column: its full scan read every customer).
@@ -30,7 +30,6 @@ Nothing here computes a business metric (U-01): the estimate is a request count 
 """
 
 import asyncio
-import hashlib
 import math
 import time
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
@@ -169,12 +168,6 @@ class CustomerRead:
     read_at: datetime
 
 
-def slice_of(customer_id: str, days: int = REREAD_DAYS) -> int:
-    """The customer's rolling-slice day: a stable hash of its id (T-04: the same on every run)."""
-    digest = hashlib.sha256(customer_id.encode("utf-8")).digest()
-    return int.from_bytes(digest[:8], "big") % days
-
-
 def select_customers(
     customers: Sequence[Mapping[str, Any]],
     history: Mapping[str, CustomerRead],
@@ -190,10 +183,11 @@ def select_customers(
     1. overdue: last complete read ``days`` or more days ago (oldest first), so the bound holds;
     2. never read (list order);
     3. ``last_seen_at`` differs from the value at the last complete read (oldest read first);
-    4. today's rolling slice (``slice_of(id) == today's ordinal mod days``, oldest read first).
+    4. the rolling share: the oldest of the rest, as many as ``rolling_share`` says spread their deadlines
+       evenly over the nights left (T-04: the same input gives the same ids).
     """
-    tiers: list[list[tuple[Any, ...]]] = [[], [], [], []]
-    today_slice = today.toordinal() % days
+    tiers: list[list[tuple[Any, ...]]] = [[], [], []]
+    rest: list[tuple[datetime, str]] = []
     for position, customer in enumerate(customers):
         cid = str(customer["customer_id"])
         prev = history.get(cid)
@@ -202,11 +196,11 @@ def select_customers(
             continue
         order = (prev.read_at, cid)
         if (today - prev.read_at.date()).days >= days:
-            tiers[0].append((*order, cid))
+            tiers[0].append(order)
         elif customer.get("last_seen_at") != prev.last_seen_at:
-            tiers[2].append((*order, cid))
-        elif slice_of(cid, days) == today_slice:
-            tiers[3].append((*order, cid))
+            tiers[2].append(order)
+        else:
+            rest.append(order)
     chosen: list[str] = []
     seen: set[str] = set()
     for tier in tiers:
@@ -218,7 +212,33 @@ def select_customers(
                 return chosen
             seen.add(cid)
             chosen.append(cid)
+    rest.sort()
+    share = min(limit - len(chosen), rolling_share([at for at, _cid in rest], today, limit, days))
+    chosen += [cid for _at, cid in rest[:share]]
     return chosen
+
+
+def rolling_share(read_at: Sequence[datetime], today: date, limit: int, days: int) -> int:
+    """How many of the customers last read at ``read_at`` (not overdue, not picked otherwise) tonight reads.
+
+    A customer last read ``age`` days ago falls due (the overdue tier) ``days - age`` nights from now. If
+    ``due(j)`` customers fall due within the next ``j`` nights, tonight reads the oldest
+    ``max over j of ceil(due(j) / (j + 1))``: their re-reads spread evenly over tonight and those ``j``
+    nights, and never fewer than ``due(j) - j * limit``, the most the coming nights can still absorb.
+    Reading ahead of the deadline this way keeps every customer within the bound whenever ``limit`` reads a
+    night can (P4 review r1: a hash slice per night is uneven, so a large slice left customers behind on
+    the deadline night while small ones left reads unused).
+    """
+    due = [0] * days
+    for at in read_at:
+        offset = days - (today - at.date()).days
+        if offset < days:  # read today: due only after the nights counted here
+            due[max(offset, 1)] += 1
+    share, total = 0, 0
+    for nights in range(1, days):
+        total += due[nights]
+        share = max(share, -(-total // (nights + 1)), total - nights * limit)
+    return share
 
 
 # --- history from the lake ----------------------------------------------------------------------------------

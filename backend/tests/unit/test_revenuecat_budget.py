@@ -302,8 +302,31 @@ def test_the_selection_reads_new_and_moved_customers_and_everyone_within_the_bou
             history[cid] = CustomerRead(seen[cid], at)
             last_read[cid] = today
         assert all((today - day).days < REREAD_DAYS for day in last_read.values())  # every customer re-read
-        # the rolling slice spreads the re-reads: no night reads (much) more than its share
+        # the rolling share spreads the re-reads: no night reads (much) more than its share
         assert len(picked) <= len(new) + len(moved) + len(ids) // REREAD_DAYS * 2
+
+
+def test_unchanged_customers_stay_within_the_bound_when_the_limit_has_no_slack() -> None:
+    """P4 review r1: a hash slice per night is uneven, so a slice above the limit left customers behind and
+    one below it left reads unused. With ``customers == days x limit`` (no slack at all) every unchanged
+    customer still has to be re-read within the bound: spare reads must go to them before the deadline."""
+    days, limit = REREAD_DAYS, 1_000
+    ids = [f"c{i:07d}" for i in range(days * limit)]
+    seen = datetime(2026, 10, 1, tzinfo=UTC)
+    customers = [{"customer_id": cid, "last_seen_at": seen} for cid in ids]
+    history = {cid: CustomerRead(seen, datetime(2026, 10, 31, 3, tzinfo=UTC)) for cid in ids}
+    last_read = dict.fromkeys(ids, date(2026, 10, 31))
+    for night in range(1, 3 * days):
+        today = date(2026, 10, 31) + timedelta(days=night)
+        picked = select_customers(customers, history, today, limit, days=days)
+        assert len(picked) <= limit
+        assert len(set(picked)) == len(picked)
+        at = datetime.combine(today, datetime.min.time(), UTC) + timedelta(hours=3)
+        for cid in picked:
+            history[cid] = CustomerRead(seen, at)
+            last_read[cid] = today
+        late = [cid for cid, day in last_read.items() if (today - day).days >= days]
+        assert not late, f"{len(late)} customers past the {days}-day bound on {today}"
 
 
 def test_the_selection_order_under_a_tight_limit() -> None:
@@ -320,8 +343,9 @@ def test_the_selection_order_under_a_tight_limit() -> None:
     assert select_customers(customers, history, today, 1) == ["overdue"]
     assert select_customers(customers, history, today, 2) == ["overdue", "never"]
     assert select_customers(customers, history, today, 3) == ["overdue", "never", "moved"]
-    in_slice = budget.slice_of("fresh") == today.toordinal() % REREAD_DAYS
-    assert ("fresh" in select_customers(customers, history, today, 10)) is in_slice
+    # the rolling share spreads the one remaining customer over the nights before its deadline: one a night
+    assert select_customers(customers, history, today, 10) == ["overdue", "never", "moved", "fresh"]
+    assert budget.rolling_share([datetime(2026, 11, 19, tzinfo=UTC)], today, 10, REREAD_DAYS) == 1
     assert select_customers(customers, history, today, 0) == []
 
 

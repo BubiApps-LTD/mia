@@ -25,8 +25,9 @@ five pulls of the project (the RevenueCat project id is the stream's account):
   is bounded: the list is still read in full, but the per-customer reads go only to the customers
   ``budget.select_customers`` picks (overdue for the plan's ``refresh_days`` bound, P4.24: at least 14
   nights, more when the nightly read limit cannot cover the list in 14; never read, ``last_seen_at`` moved,
-  today's rolling slice), capped at the requests the budget leaves. ``customers.details_read`` marks
-  the customers read in full tonight; the next night's selection reads that history from the lake.
+  tonight's rolling share of the oldest of the rest), capped at the requests the budget leaves.
+  ``customers.details_read`` marks the customers read in full tonight; the next night's selection reads
+  that history from the lake.
 - **Replacement:** ``customers`` and ``products`` are ``replace_scope`` by account: the newest complete
   scan is the list. ``subscriptions``, ``purchases`` and ``customer_attributes`` are ``replace_scope`` by
   account x customer: per customer the newest pull that read it in full is the state. A customer read in
