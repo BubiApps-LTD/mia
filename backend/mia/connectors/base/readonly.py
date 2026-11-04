@@ -179,11 +179,34 @@ def skipped_streams(connector_id: str) -> tuple[SkippedStream, ...]:
     return WRITE_STREAMS.get(connector_id, ())
 
 
-def canonical_path(path: str) -> str:
-    """The path the source resolves: percent escapes decoded, repeated slashes merged, dot segments removed.
+def transport_path(path: str) -> str:
+    """The path the transport sends: literal ``.``/``..`` segments removed before anything is decoded.
 
-    HTTPX removes ``.``/``..`` segments before it sends a request and a server decodes escapes, so the
-    guard never decides on the literal string alone (RFC 3986 section 5.2.4)."""
+    The same order as HTTPX (RFC 3986 section 5.2.4 on the raw path): an encoded ``%2e%2e`` is an ordinary
+    segment here, and a literal ``..`` removes the segment before it even when that one is encoded."""
+    components = path.split("/")
+    if "." not in components and ".." not in components:
+        return path
+    out: list[str] = []
+    for component in components:
+        if component == "..":
+            if out and out != [""]:
+                out.pop()
+        elif component != ".":
+            out.append(component)
+    return "/".join(out)
+
+
+def canonical_path(path: str) -> str:
+    """The path the source resolves: dot segments removed as the transport does, then percent escapes
+    decoded, repeated slashes merged and the dot segments the decoding revealed removed.
+
+    HTTPX removes literal ``.``/``..`` segments before it sends a request and a server decodes escapes,
+    so the guard never decides on the literal string alone (RFC 3986 section 5.2.4)."""
+    return _decoded_path(transport_path(path))
+
+
+def _decoded_path(path: str) -> str:
     path = re.sub(r"/{2,}", "/", "/" + unquote(path).lstrip("/"))
     out: list[str] = []
     for segment in path.split("/")[1:]:
@@ -196,13 +219,19 @@ def canonical_path(path: str) -> str:
     return "/" + "/".join(out) + trailing
 
 
+def _ambiguous(path: str) -> bool:
+    """Whether the transport-first and decode-first readings of ``path`` name different resources."""
+    return canonical_path(path) != _decoded_path(path)
+
+
 def allowed(connector_id: str, method: str, url: str) -> bool:
     """Whether the guard lets ``method url`` of ``connector_id`` through.
 
     The decision is taken on the canonical host (lower case, trailing dot removed, as the egress check
-    accepts it) and path (:func:`canonical_path`, as the transport sends it). A read is refused when its
-    raw or canonical form matches a refused read, ignoring case; a read POST passes only when its URL is
-    already canonical and matches an allowlisted call exactly."""
+    accepts it) and path (:func:`canonical_path`, in the transport's normalization order). A path whose
+    reading depends on that order (an encoded dot segment next to a literal one) is refused for every
+    method. A read is refused when its raw, sent or canonical form matches a refused read, ignoring case;
+    a read POST passes only when its URL is already canonical and matches an allowlisted call exactly."""
     method = method.upper()
     try:
         parts = urlsplit(url)
@@ -211,12 +240,15 @@ def allowed(connector_id: str, method: str, url: str) -> bool:
     raw_host = (parts.hostname or "").lower()
     host = raw_host.rstrip(".")
     raw_path = parts.path or "/"
+    if _ambiguous(raw_path):
+        return False
+    sent = transport_path(raw_path)
     path = canonical_path(raw_path)
     if method in READ_METHODS:
         return not any(
             c.matches("GET", host, p, ignore_case=True)
             for c in REFUSED_READS.get(connector_id, ())
-            for p in (raw_path, path)
+            for p in (raw_path, sent, unquote(sent), path)
         )
     if raw_host != host or raw_path != path:
         return False

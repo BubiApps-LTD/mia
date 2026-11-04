@@ -26,6 +26,7 @@ from mia.connectors.base.readonly import (
     ReadOnlyTransport,
     WriteRefused,
     allowed,
+    transport_path,
 )
 from mia.connectors.base.recorder import RecordingRefused, record
 from mia.connectors.google_play import GooglePlayConnector
@@ -266,6 +267,49 @@ def test_refused_reads_match_the_url_the_transport_sends(url: str) -> None:
     """P4 review r1: the refusal is checked on the canonical host and path, not the literal string."""
     assert allowed("revenuecat", "GET", url) is False
     assert allowed("revenuecat", "HEAD", url) is False
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        # HTTPX removes the literal ".." with the encoded segment before it and sends
+        # /v1/%73ubscribers/new-user; decoding first would resolve /new-user instead.
+        "https://api.revenuecat.com/v1/%73ubscribers/%2e%2e/../new-user",
+        "https://api.revenuecat.com/v1/%73ubscribers/%2E%2E/../new-user",
+        "https://api.revenuecat.com/v1/subscribers/%2e/../new-user",
+        "https://api.revenuecat.com/v1/%73ubscribers/x%2f..%2f/../new-user",
+        "https://api.revenuecat.com/v1/x/..%2f/../subscribers/new-user",
+    ],
+)
+def test_refused_reads_follow_the_transport_normalization_order(url: str) -> None:
+    """P4 review r2: dot segments are resolved the way the transport does before any decoding."""
+    assert allowed("revenuecat", "GET", url) is False
+    assert allowed("revenuecat", "HEAD", url) is False
+
+
+@pytest.mark.parametrize(
+    ("raw", "sent"),
+    [
+        ("/v1/%73ubscribers/%2e%2e/../new-user", "/v1/%73ubscribers/new-user"),
+        ("/a/./b/../c", "/a/c"),
+        ("/a//../b", "/a/b"),
+        ("/a/%2e%2e/b", "/a/%2e%2e/b"),
+        ("/../a", "/a"),
+        ("/a/b/..", "/a"),
+    ],
+)
+def test_transport_path_matches_what_httpx_sends(raw: str, sent: str) -> None:
+    import httpx
+
+    assert transport_path(raw) == sent
+    assert httpx.Request("GET", "https://example.com" + raw).url.raw_path.decode() == sent
+
+
+def test_ambiguous_paths_are_refused_for_every_connector() -> None:
+    """A path whose decode-first and transport-first readings differ is refused, whatever it matches."""
+    asc_api = "https://api.appstoreconnect.apple.com"
+    assert allowed("app_store_connect", "GET", f"{asc_api}/v1/a/%2e%2e/../b") is False
+    assert allowed("app_store_connect", "GET", f"{asc_api}/v1/a%40b/../c") is True
 
 
 @pytest.mark.parametrize(
