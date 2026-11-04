@@ -1,8 +1,30 @@
 # Pilot app proposal (P11)
 
-> Last updated: 2026-11-01 — P11.01 · Source: blueprint §25 M-06, §28 open question 1 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-11-04 — M06, M10 ([ADR-0033](../architecture/adr/0033-internal-pilot-first-and-docs-verified-connectors.md)) · Source: blueprint §25 M-06, §28 open question 1 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
-The P11 pilot proves v1 on BubiApps' own apps ([core questions](core-questions.md)). This page is the agent's proposal; the product owner confirms or changes it in manual task **M06** (`TODO.md`). Until M06 is closed the list is a proposal, and P11.03–P11.05 wait.
+The P11 pilot proves v1 on BubiApps' own apps ([core questions](core-questions.md)) before the repo goes public. The product owner confirmed the list in **M06** on 2026-11-04: PX v4, Simple Kashbok and VPN Atlantica (added by the owner). Sources BubiApps has no account for are not part of the pilot ([ADR-0033](../architecture/adr/0033-internal-pilot-first-and-docs-verified-connectors.md)).
+
+## Confirmed pilot (2026-11-04)
+
+| App | Store IDs | Platforms | Sources in the pilot | Not in the pilot |
+|---|---|---|---|---|
+| PX v4 (PX Clip Downloader) | Android `com.example.clipdownloader` | Android | `revenuecat`, `google_play`, `ga4`, `applovin_max`, `google_ads`, `ecb_fx`, `github` | `admob` (account closed) |
+| Simple Kashbok | iOS `com.example.simplekashbok.jp`, Android `com.example.simplekashbok` | iOS, Android | `revenuecat`, `app_store_connect`, `google_play`, `ga4`, `google_ads`, `ecb_fx`, `github` | `apple_ads` (no API access), `admob` |
+| VPN Atlantica | iOS `example.atlantica.vpn`, Android `example.atlantica.vpn` | iOS, Android | `revenuecat`, `app_store_connect`, `google_play`, `ga4`, `google_ads` if it has campaigns, `ecb_fx`, `github` (`example-org/vpn-atlantica`) | `admob` (the app uses `google_mobile_ads`; no account access) |
+
+The owner connects these sources in the panel (M22); the agent then checks the syncs and runs the Q sessions over MCP (P11.03–P11.05). Q-05 (Apple Ads keywords) and every Meta, TikTok, MMP and paywall-vendor part is stated as unsupported.
+
+<a id="pilot-server"></a>
+## Pilot server
+
+- Host: `pilot-host` (this Ubuntu machine), compose project `mia-pilot` from `deploy/compose.yaml`, image `mia:pilot`, data volume `mia-pilot_mia-data` (real pilot data, kept).
+- Master key: `~/.config/mia/pilot/mia_master_key` (owned by uid 10001, mode 0400) with an owner-readable copy `mia_master_key.backup` next to it; both stay outside every checkout.
+- Access: tailnet only, `tailscale serve --bg --https=8790 http://127.0.0.1:8790` → `https://mia-pilot.example.ts.net:8790` (HTTPS, S-09). claude.ai and ChatGPT need a public name (M24, P10.07).
+- Restart or upgrade from a checkout of `main`: `MIA_IMAGE=mia:pilot MIA_MASTER_KEY_FILE=~/.config/mia/pilot/mia_master_key docker compose -p mia-pilot -f deploy/compose.yaml up -d --build --wait`.
+
+## Original proposal (P11.01)
+
+The rest of this page is the agent's proposal from P11.01, kept for its reasons.
 
 ## Selection rules
 

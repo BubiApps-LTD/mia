@@ -1,6 +1,6 @@
 # Source catalog
 
-> Last updated: 2026-11-04 — P4.15 · Source: blueprint §10, §10.1, §10.2 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-11-04 — ADR-0033 · Source: blueprint §10, §10.1, §10.2 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 The information in this section was verified against official documentation on 2026-10-30 (references [§29](../reference/bibliography.md)). The "(SP-xx)" mark indicates a point that could not be verified and will be closed by a spike. Each connector's `connector.yaml` file is generated from this section; changes require an ADR.
 
@@ -25,6 +25,10 @@ The information in this section was verified against official documentation on 2
 | C-15 | [Adjust](adjust.md) | MMP | API token (+ bucket) | Report Service (Parquet); raw data from the user's bucket; per-app plan detection, `core.mmp_aggregate_daily`/`mmp_installs`/`mmp_events` since P6.06; Report Service `skad_*` counts (names from Filters Data) → `core.ad_apple_attribution_daily` since P6.11 | Earliest answering day, measured (not published, SP-15) | 14 days | — | P6 |
 | C-16 | [Tenjin](tenjin.md) | MMP | API token | Reporting Metrics API `/v2/reports/*`; spend, ad revenue and cohort metrics (`vendor_computed`) per app with plan detection, `core.mmp_aggregate_daily`/`ad_revenue_daily`/`vendor_charts` since P6.07; `skan_ad_network`, `sk_ad_network`, `skan_apple` → `core.ad_apple_attribution_daily` since P6.11 | Not published, measured (SP-15) | 7 days (cohort 37) | — | P6 |
 | C-17 | [ECB FX](ecb-fx.md) | Reference | — | Daily reference rates (`daily_rates` → `core.fx_rates`, P4.02) | Since 1999 | — | — | P4 |
+
+## Real-account verification
+
+Every connector is tested against fixtures written from the official API documentation. Checked on a real BubiApps account (live-check and re-recorded fixtures): RevenueCat, Google Play, GA4, AppLovin MAX, ECB FX; App Store Connect and Google Ads follow in the pilot (P4.25, P4.17). The rest ship **docs-verified** because BubiApps has no account for them: AdMob, Meta Ads, Apple Ads, TikTok Ads, Adapty, Superwall, AppsFlyer, Adjust, Tenjin and the BigQuery bridge ([ADR-0033](../architecture/adr/0033-internal-pilot-first-and-docs-verified-connectors.md)). User reports from real accounts close the gap after launch (P12.15).
 
 ## Common notes
 
