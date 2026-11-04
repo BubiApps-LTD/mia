@@ -1,6 +1,6 @@
 # Panel
 
-> Last updated: 2026-11-02 — P6.11 · Source: blueprint §14.1, §14.2, §14.3 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-11-05 — P13 registration · Source: blueprint §14.1, §14.2, §14.3 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Principles
 
@@ -14,6 +14,15 @@
 - **No runtime API docs:** the app serves no `/openapi.json`, `/docs` or `/redoc`. The OpenAPI 3.1 document of the panel routes is written into the repo as `panel/openapi.json` (`cd backend && uv run python -m mia.panel_api.openapi ../panel/openapi.json`; `--check` fails on drift).
 - **Generated client:** `openapi-typescript` turns `openapi.json` into `panel/src/api/schema.d.ts` (`pnpm api:generate`); `src/api/client.ts` wraps it with `openapi-fetch` (same origin, `credentials: "same-origin"`). Two tests keep the chain in step: the backend test compares `openapi.json` with the code, the panel test compares `schema.d.ts` with `openapi.json`.
 - **SPA serving:** with `MIA_PANEL_DIR` (the image sets `/app/panel`) or `create_app(panel_dir=...)`, a GET of an existing build file returns it (`assets/*` cached as immutable, everything else `no-cache`), a client route (last segment without a dot) returns `index.html`, and a missing file is 404. `/api*`, `/mcp/*` and `/healthz` are never shadowed, `/mcp` stays exact (ADR-0027) and paths cannot leave the build folder; a path with a NUL byte is 404, not 500. A configured folder without `index.html` stops startup.
+
+## App shell and sitemap (target, P13)
+
+Target of the P13 panel UX round ([ADR-0035](../architecture/adr/0035-panel-visual-language-shell-and-provider-marks.md), [research](../research/panel-ux-2026-11/README.md)); not built yet. Until P13.04 ships, navigation is the link row on the Projects page described in the sections below.
+
+- **Sidebar (P13.04)** on every signed-in page, about 240 px, a drawer below 1024 px: the MIA logo, a project switcher ("All projects", each project, "New project"), groups **Work** (Projects, Approvals with a pending badge, Data), **Setup** (Connections with a "Needs project assignment" count, Agents) and **System** (Settings); an account menu at the bottom (theme Light/Dark/System, Sign out, version). A breadcrumb above the page title. The setup wizard and login render outside the shell.
+- **Routes:** project tabs in the URL, `/projects/$id/{overview,sources,apps,repos,skan,settings}`; `/projects/$id` redirects to `overview`; `/unassigned` redirects to `/connections/unassigned`. Labels change from MCP to **Agents** and from Actions to **Approvals**, but the paths `/agents`, `/actions` and `/actions/$proposalId` (the `panel_url` agents receive) stay, and `/mcp` stays the MCP endpoint. The write master switch moves to `/actions/guardrails` (confirm dialog); Settings splits into `/settings/{general,security,backups,repos,logs,about}`.
+- **Home and Overview (P13.08):** project cards (app monograms with platform badges, connected source logos, status as icon + text), a "Finish setting up" checklist computed from real state and a "Needs your attention" list with one fix action per row; no business number (U-01).
+- **Apps (P13.09):** add or edit an app in a dialog (platform cards, bundle ID or package name, paste a store link to fill the IDs); each app shows a monogram. `GET /api/projects/{id}/apps/{app_id}/icon` answers 404 until a connector supplies an icon; the panel then shows the monogram.
 
 ## Authentication
 
@@ -33,7 +42,7 @@ S-06, P2.02; code in `backend/mia/panel_api/auth.py` (routes, guard) and `securi
 
 1. **Welcome:** What MIA does and does not do, in 3 points.
 2. **Admin password** (+ optional TOTP).
-3. **Master key:** Generated on first launch if `/run/secrets/mia_master_key` does not exist. A "Back up this key; if you lose it, you will have to re-enter your credentials" warning and a one-time download.
+3. **Master key:** Generated on first launch if `/run/secrets/mia_master_key` does not exist. A "Back up this key; if you lose it, you will have to re-enter your credentials" warning and a one-time download (target: the encryption-key backup of contract B below).
 4. **Mode selection:** "Try with demo data" or "Connect a source".
 5. **First project:** Name and aliases → apps (iOS/Android).
 6. **The project's sources:** In category order: revenue → store → ads → analytics → ad revenue → MMP. For a project-level source, a key is entered; for an account-level source, a connection is created (or an existing connection is selected) and the part that belongs to this project is marked. Each card: a step-by-step guide to the official console (credential setup only; not an attribution recipe), form, test, discovery.
@@ -46,14 +55,20 @@ S-06, P2.02; code in `backend/mia/panel_api/auth.py` (routes, guard) and `securi
 
 | Endpoint | Step | Behaviour |
 |---|---|---|
-| `GET /api/setup` | all | Master key (`generated`, `downloadable`), mode, demo load status, first project, completion |
-| `POST /api/setup/master-key` | 3 | The generated key file (`mia_master_key`, 32 raw bytes), once; 410 afterwards or for a key the owner supplied ([secrets](../security/secrets.md)) |
+| `GET /api/setup` | all | Master key (`generated`, `downloadable`; target P13.05: also `served_at`), mode, demo load status, first project, completion |
+| `POST /api/setup/master-key` | 3 | The generated key file (`mia_master_key`, 32 raw bytes), once; 410 afterwards or for a key the owner supplied ([secrets](../security/secrets.md)). Target (P13.05, ADR-0034): served until confirmed; a download after the first needs re-authentication (403 without); 410 after confirm or setup completion |
+| `POST /api/setup/master-key/confirm` | 3 | Target (P13.05, ADR-0034): closes the download (compare-and-set on `downloaded_at`); 410 for a supplied or rotated key and after setup completion |
 | `POST /api/setup/mode` | 4 | `demo` loads the demo set on a background thread of the writer process (`mia demo` + `mia rebuild-warehouse` + publish, T-01; idempotent, a failure is shown and can be retried); `connect` goes to step 5. The other mode is refused once demo data or a project exists |
 | `POST /api/setup/project` | 5 | Connect mode: the first project's name and aliases; its apps then go through `POST /api/projects/{id}/apps` ([Projects](#projects)) |
 | `POST /api/mcp/tokens` | 8 | The [MCP tab](#mcp-tab)'s token form (default name "setup wizard", `read`, all projects): the token and client snippets shown once (`no-store`) |
 | `POST /api/setup/complete` | 9 | Needs the demo data loaded or the first project; afterwards the mode and project routes answer 409 (tokens are made on the MCP tab) |
 
 **Wizard E2E (P2.11).** `panel/e2e/wizard.spec.ts` drives the wizard in demo mode with Playwright against a real MIA: welcome → password (TOTP skipped) → master key (a generated key is downloaded once and is 32 bytes; a supplied key has nothing to download) → demo load → steps 5-7 marked skipped → agent token and snippets → finish → done → "Open the panel" lands on the three demo projects, and a reload of `/setup` resumes at step 9. axe runs on every step in a real browser (colour contrast included); a critical or serious finding fails the run. Locally `pnpm e2e` starts the backend on a fresh data folder (`panel/scripts/e2e-server.sh`); `verify:smoke` runs it against the smoke container (`MIA_E2E_BASE_URL`, `--project wizard`). Finishing the wizard refreshes the cached auth status and setup state, so "Open the panel" does not send the owner back to step 1.
+
+**Target (P13.06, [ADR-0034](../architecture/adr/0034-master-key-backup-confirm-to-close.md), [ADR-0035](../architecture/adr/0035-panel-visual-language-shell-and-provider-marks.md)); not built yet:**
+- **Navigation:** Back on every step (disabled with a reason on step 1); the step lives in the URL, so a reload or browser Back stays in the wizard; a grouped vertical stepper whose completed steps are clickable; "Save and exit". Going back never deletes what was saved.
+- **Encryption-key step (contract B):** "Download key file" first; the checkbox "I saved the key file somewhere other than this server" stays disabled until a download answered 200 in this browser session; Continue is enabled only when both hold, and sends `POST /api/setup/master-key/confirm`. A failed or dropped download shows an error with Retry; "Download again" asks for the password or TOTP code; the copy says "Your browser should have saved `mia_master_key`" and never claims the save worked. "Continue without a backup?" is an alert dialog with Cancel.
+- **Order and finish:** the demo-or-source choice comes after the project step; the Sources step shows the [SourceCatalog](#source-cards); "Finish setup" is enabled only after an agent token exists; Done lists what was created and a setup checklist. The cached auth state is refreshed after the password step, so Sign out shows from then on.
 
 In demo mode steps 5-7 are skipped (marked in the progress list): the demo world brings its projects, connections and bindings. Step 5 creates the name and aliases, then shows the same apps editor as the project's Apps tab (P2.04; a reload resumes at step 6, apps stay editable on the Apps tab); step 6 shows the [source cards](#source-cards) of the first project in category order (a category without a shipped connector says so) and step 7 shows the same repos editor as the project's [Repos tab](#repos-tab) (P8.01): connect a GitHub token, add the project's repositories, or skip (the button says "Skip for now" until a repository is added, then "Continue"); step 8 uses the MCP tab's token form and route (P2.12; `POST /api/setup/agent-token` is gone).
 
@@ -118,6 +133,8 @@ P2.05; code in `backend/mia/panel_api/connections.py`, `backend/mia/state/connec
 
 P2.06, J-02; code in `backend/mia/panel_api/sources.py`, `forms.py`, `backend/mia/connectors/base/card.py` and `panel/src/sources/`; every route behind `require_session`. Wizard step 6 and the project's Sources tab show the same cards.
 
+**Target (P13.07, [ADR-0035](../architecture/adr/0035-panel-visual-language-shell-and-provider-marks.md)); not built yet:** one `SourceCatalog` replaces the open card list in the wizard's Sources step, the project's Sources tab and Connections. It shows search ("/" focuses it, an example placeholder), category chips with counts, a Shared / Project-only legend ("Shared: connect once, assign to the projects you choose"), tiles with each provider's real logo (bundled locally, U-05) and state (Connected, expires in N days, ~2 min), the built-in ECB tile, Close and Esc. A tile opens one provider dialog: Connect (required fields only, a collapsible "How to get the key", optional fields under "More options", a test on save) → Choose/Assign → Done; a connected source opens in Manage mode, never a second Connect. The page fits one screen (≤ 1.2 viewport heights without the dialog). A field label shows "(optional)" once. The endpoints below and project isolation (U-09) do not change.
+
 | Endpoint | Behaviour |
 |---|---|
 | `GET /api/sources?project_id` | One card per shipped connector, grouped revenue → store → ads → analytics → ad revenue → MMP (`reference` sources and `auth.type: none` get none): level, auth type, `notice`, the guide steps (`auth.steps`, each with an optional official console link), the official guides, the credential form and the existing connections (account-level ones, plus the project-level ones of `project_id`, U-09) |
@@ -173,11 +190,13 @@ P2.09; code in `backend/mia/panel_api/settings.py`, `logs.py` and `panel/src/set
 | `GET /api/settings/logs` | `level` (default `INFO`) and `limit` (1-1,000, default 200): the newest records of the process, newest first |
 | `GET`/`PUT /api/github/read-deny` | The repo read deny list (P8.03, S-04): `built_in` (fixed) and `extra`, the owner's patterns (at most 100, 200 characters each; a name glob, or a path glob with `/`; no `..`, control character or backslash): `repos.read_deny`. The Settings page's "Repo read deny list" section edits `extra` one pattern per line; code in `backend/mia/panel_api/github.py` |
 
-- **Security:** the password, TOTP and sessions use the [auth](#authentication) routes (a password change signs every other session out). The master key is rotated with `mia rotate-key` on the server ([secrets](../security/secrets.md)), because the service holds the key in memory and must restart; the page shows the command (`--new-key-file <data dir>/mia_master_key.new` when the key folder is read-only, as with a Docker secret), and the state from the vault's key fence: `ready`, `rotating` (an interrupted run), `restart_required` (rotated, this service still has the old key) or `environment` (a key from `MIA_MASTER_KEY` is not rotated in place). Key material is never returned (U-08).
+- **Security:** the password, TOTP and sessions use the [auth](#authentication) routes (a password change signs every other session out). The master key is rotated with `mia rotate-key` on the server ([secrets](../security/secrets.md)), because the service holds the key in memory and must restart; the page shows the command (`--new-key-file <data dir>/mia_master_key.new` when the key folder is read-only, as with a Docker secret), and the state from the vault's key fence: `ready`, `rotating` (an interrupted run), `restart_required` (rotated, this service still has the old key) or `environment` (a key from `MIA_MASTER_KEY` is not rotated in place). Key material is never returned (U-08). Target (P13.12, ADR-0034): the Security sub-page also shows the key file path and how to copy it off the server, never the key.
 - **Logs:** `LogBuffer` is a handler on the root logger for the app's lifetime that keeps the newest 1,000 records in memory (no log file, no extra service, U-06). Records are already scrubbed by the process-wide redaction and the buffer redacts once more (S-01); a message is cut at 4,000 characters; the page renders it as plain text (S-08).
 - All values are JSON in `state.sqlite` → `settings`; the body fields are strict (no `"7"` for a number, no `1` for a boolean).
 
 ## MCP tab
+
+**Target (P13.11):** the page is labelled **Agents** (path `/agents` unchanged) with tabs Connect a client · Access tokens · Recent calls. Client tabs for Claude Desktop, Claude Code, ChatGPT, Cursor and Other give numbered steps with a Copy button each (copied text has no `$` prompt), the real endpoint and the new token where the client accepts it; "Waiting for first call…" turns into "Last call N min ago" from the existing call log; try-asking prompts follow. A token is shown once ("Copy this token now. You can't view it again.", U-08).
 
 P2.12; code in `backend/mia/panel_api/agents.py` and `panel/src/mcp/`; every route behind `require_session`. The SPA route is `/agents` (`/mcp` is the MCP endpoint itself, ADR-0027), linked from the Projects page as "MCP". The services are `mia.mcp.tokens.TokenStore` and `mia.mcp.audit.AuditLog` ([server](../mcp/server.md#authentication)).
 
@@ -200,7 +219,7 @@ P2.12; code in `backend/mia/panel_api/agents.py` and `panel/src/mcp/`; every rou
 
 ## Actions
 
-P9.04; code in `backend/mia/panel_api/actions.py` and `panel/src/actions/`; every route behind `require_session`, every change with the CSRF token. SPA routes `/actions` (linked from the Projects page) and `/actions/<proposal_id>` (the `panel_url` an `actions_propose` answer carries). The panel is the only place a write is approved (U-02); the engine is [approval engine](../writes/approval-engine.md).
+P9.04; code in `backend/mia/panel_api/actions.py` and `panel/src/actions/`; every route behind `require_session`, every change with the CSRF token. SPA routes `/actions` (linked from the Projects page; labelled **Approvals** from P13.12, with the write master switch on `/actions/guardrails` behind a confirm dialog) and `/actions/<proposal_id>` (the `panel_url` an `actions_propose` answer carries). The panel is the only place a write is approved (U-02); the engine is [approval engine](../writes/approval-engine.md).
 
 | Endpoint | Behaviour |
 |---|---|
@@ -223,6 +242,8 @@ P9.04; code in `backend/mia/panel_api/actions.py` and `panel/src/actions/`; ever
 
 P2.10; code in `panel/src/theme/` and `panel/src/index.css`.
 
+**Target (P13.01–P13.02, [ADR-0035](../architecture/adr/0035-panel-visual-language-shell-and-provider-marks.md)); not built yet:** brand-mapped semantic tokens for both themes (primary accent-600 / accent-300, slate neutrals, success, warning, info and destructive with soft variants, sidebar tokens, real dark surface steps for cards, dialogs and popovers), `--input` #64748b / #94a3b8, `--border` #bcc6d3 / #3a4964, page #f1f5f9 and 2 px borders on inputs, selects, outline buttons, checkbox, radio and switch; shadcn new-york components on `radix-ui` and `lucide-react` icons; system font stacks. A Playwright test measures the rendered contrast of every control boundary (≥ 3:1) and text pair (≥ 4.5:1) at DPR 1, 1.25 and 2, because token math alone misses fractional scales.
+
 - **Tokens only:** `index.css` holds the only colour values: a light and a dark token block (`background`, `foreground`, `muted`, `muted-foreground`, `primary`, `primary-foreground`, `border`, `input`, `ring`, `destructive`). Components use the token utilities; `border` is for decorative separators, `input` for the boundary of form controls. A test fails on any raw palette class, hex, `rgb()`/`oklch()` value or arbitrary colour in `panel/src`.
 - **Contrast:** the theme test converts every token to sRGB and holds both themes to WCAG 2.2 AA: text pairs (foreground and muted-foreground on background and muted, primary-foreground on primary, destructive on background and muted) at 4.5:1, control boundaries (`input`), the focus ring and primary at 3:1.
 - **Theme choice:** a Theme selector (System, Light, Dark) sits in the panel header. System follows `prefers-color-scheme` live; a pick is stored in this browser only (`localStorage` key `mia.theme`, nothing goes to the server) and applied to `<html data-theme>` before the first paint. Tailwind's `dark:` variant follows the chosen theme.
@@ -231,6 +252,8 @@ P2.10; code in `panel/src/theme/` and `panel/src/index.css`.
 - **Budget:** `pnpm budget` builds the panel and gzips every JavaScript file of `dist/`; together they stay under 300 KB (first measurement 135.7 KB). It runs in `verify:task` and `verify:batch` with the other panel steps.
 
 ## Information architecture
+
+The table is the blueprint's original model; the P13 target shell and routes are in [App shell and sitemap](#app-shell-and-sitemap-target-p13).
 
 | Section | Content |
 |---|---|

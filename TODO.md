@@ -1,7 +1,7 @@
-# MIA Master TODO — P0 → P12
+# MIA Master TODO — P0 → P13
 
 - **Plan version:** 1.0 · **Baseline:** 2026-10-30 · **Source blueprint:** v1 ([docs/blueprint/mia-blueprint-v1.md](docs/blueprint/mia-blueprint-v1.md) §24–§28)
-- **Overall status:** v1 built through P10; internal pilot on BubiApps' own apps runs before going public ([ADR-0033](docs/architecture/adr/0033-internal-pilot-first-and-docs-verified-connectors.md)).
+- **Overall status:** v1 built through P10; internal pilot on BubiApps' own apps runs before going public ([ADR-0033](docs/architecture/adr/0033-internal-pilot-first-and-docs-verified-connectors.md)); the panel UX round (P13) comes first ([ADR-0035](docs/architecture/adr/0035-panel-visual-language-shell-and-provider-marks.md)).
 
 > Format and markers: [docs/development/workflow.md](docs/development/workflow.md#todo-format). The field names `Durum` / `Bağımlılık` / `Amaç`, the headings "Kabul kriterleri" / "Doğrulama" and the phrase "Kritik yol." are parsed by the workflow tooling and stay as they are ([ADR-0024](docs/architecture/adr/0024-blueprint-system-setup.md)). Blueprint manual IDs M-01…M-13 are written M01…M13 here; M14–M16 were added at setup. Details of each task live in the linked docs; a task names only what to build and how it is proven.
 
@@ -22,8 +22,9 @@ NOT_STARTED · IN_PROGRESS (at least one task done) · BLOCKED (only manual task
 | P8 | DONE | GitHub integration | — (P8.01–P8.11 done, phase recorded) |
 | P9 | BLOCKED | Approved write engine | P9.12 (⏸M22; P9.01–P9.11, P9.13–P9.17 done, phase recorded) |
 | P10 | BLOCKED | Remote access, OAuth, backup | P10.07 (⏸M24 public HTTPS name; P10.01–P10.06, P10.08 done, phase recorded) |
-| P11 | BLOCKED | Pilot | P11.03 (⏸M22 owner panel setup; pilot server up 2026-11-04; P11.04–P11.09 wait on P11.03; P11.01, P11.02, P11.10, P11.11, P11.12 done, phase recorded) |
-| P12 | BLOCKED | Open source launch preparation | P12.12 (⏸M21 waits on the first scheduled routine run; P12.09 ⏸M20 needs a person; P12.07 ⏸M12, P12.08 ⏸M02,M08, P12.10 ⏸M07,M13,M14; P12.01–P12.06, P12.11, P12.13, P12.14 done, phase recorded) |
+| P11 | BLOCKED | Pilot | P11.03 (waits on P13 (O-06) and ⏸M22 owner panel setup; pilot server up 2026-11-04; P11.04–P11.09 wait on P11.03; P11.01, P11.02, P11.10, P11.11, P11.12 done, phase recorded) |
+| P12 | BLOCKED | Open source launch preparation | P12.12 (⏸M21 waits on the first scheduled routine run; P12.09 ⏸M20 needs a person; P12.07 ⏸M12, P12.08 ⏸M02,M08, P12.10 ⏸M07,M08,M13,M14; P12.01–P12.06, P12.11, P12.13, P12.14 done, phase recorded) |
+| P13 | NOT_STARTED | Panel UX round | P13.01 |
 
 ## Next task
 `infra/scripts/gate next` (one task) · `gate next --list` (everything an agent can do) · `gate next --summary` · workflow: `/isler` (chain plan), `/faz zincir`
@@ -128,63 +129,11 @@ infra/scripts/gate verify:smoke
 
 ## P5 — Connector wave 2: analytics and ad revenue
 
-- **Durum:** DONE
-- **Bağımlılık:** P4
-- **Amaç:** GA4 standard mode, the BigQuery bridge, AdMob and AppLovin MAX, plus the capability matrix.
-
-The P4 owner-account rule applies: real accounts are read-only, and live calls go through the P4.19 guard.
-
-### Tasks
-- [x] **P5.01 — C-06 GA4 reports.** Data API runReport with the five default report definitions, quota tracking via `returnPropertyQuota`, thresholding/sampling/other flags per row (V-05), cohorts → `core.ga4_report_rows`. Kritik yol.
-- [x] ⛓P5.01 **P5.02 — source_query_ga4.** MCP tool for runReport and runFunnelReport (v1alpha) with a token budget, saved definitions and optional schedule; GA4 quota protection test.
-- [x] **P5.03 — C-07 BigQuery bridge.** Storage Read API (Arrow) → Parquet for `events_YYYYMMDD`, D-1…D-3 restatement, warnings (sandbox 60 days, 1M events/day), extract → GCS fallback → `core.firebase_events`. Kritik yol.
-- [x] **P5.04 — C-12 AdMob.** OAuth, network and mediation reports (micros), 30-day restatement → `core.ad_revenue_daily`; capability entry: no campaign-level ad revenue. Kritik yol.
-- [x] **P5.05 — C-13 AppLovin MAX.** Revenue Reporting (45-day window) and User-Level Ad Revenue (CSV, 08:00 UTC) → `core.ad_revenue_daily`, `core.user_ad_revenue`; missed-day recovery test (V-06). Kritik yol.
-- [x] **P5.06 — meta.capabilities.** Source × platform × question type matrix filled from connections and plan detection; `instructions` points agents to it.
-- [x] **P5.07 — Account spike SP-04 (GA4 quota budget).** On the PX v4 GA4 property with the M04 service account; result → ADR or docs. Outcome: [ga4](docs/connectors/ga4.md#spike-outcome-sp-04-p507): one pull 96 daily tokens, 0.1 % of the daily quota a day; 14-day correction and five reports kept.
-- [x] **P5.08 — BigQuery bridge connection test tries the configured extract fallback.** `test_connection` (`backend/mia/connectors/bigquery_bridge/connector.py:737`) calls `read_session` unconditionally and reports `PermissionMissing` when Storage Read answers 403, although a connection with a valid extract bucket and extract permissions pulls through the fallback (`read_day` returned four rows on the fake API with the same credential); when an extract bucket is configured, test the fallback and pass with a warning; regression test. Source: P5 phase review (late review, P5-RX-5).
-
-- [~] **P5.09 — Account spikes: SP-05 (BigQuery cost), SP-12 (deep-mode storage and query), SP-13 (AdMob).** Split from P5.07: no pilot app has a Firebase → BigQuery export and the AdMob API is not enabled yet (M22); results → ADR or docs; SP-12 fixes the deep-mode p95 target. Skipped: no pilot app has a Firebase → BigQuery export and BubiApps has no AdMob account; the BigQuery bridge and AdMob ship docs-verified ([ADR-0033](docs/architecture/adr/0033-internal-pilot-first-and-docs-verified-connectors.md)).
-- [x] ⛓P4.19 **P5.10 — Real-account fixtures and live-check (K4): GA4 and AppLovin MAX.** Re-record the GA4 and MAX fixtures with `mia dev record` and run `mia dev live-check` with the M04 credentials (PX v4 property, MAX report key); fix differences. Outcome: account fixtures `tests/fixtures/connectors/ga4/account/2026-10-31_2026-11-02.json` (407 rows) and `tests/fixtures/connectors/applovin_max/account/2026-11-01_2026-11-01.json` (one day, 2,595 rows), `fixture_origin: account`; live check ok for both (ga4 407 rows, applovin_max 7,730 rows). Fixed: the MAX User-Level CSV link is on `storage.googleapis.com/applovin-externalreports/` (allowlist refused it, so every `user_revenue_daily` pull failed); the link is now accepted only on AppLovin's report bucket; the fake serves the real link, `Waterfall`/`User ID` columns and octet-stream type. GA4 matched the docs shape (`Etc/GMT-3` time zone pinned).
-### Kabul kriterleri
-- Contract and golden tests pass for every wave-2 connector.
-- GA4 quota protection test and MAX missed-day recovery test pass.
-
-### Doğrulama
-```bash
-infra/scripts/gate verify:batch
-infra/scripts/gate verify:smoke
-```
+- **Durum:** DONE · 10 iş · ayrıntı: [docs/todo/archive.md](docs/todo/archive.md#p5)
 
 ## P6 — Connector wave 3: revenue alternatives, TikTok and MMPs
 
-- **Durum:** DONE
-- **Bağımlılık:** P4
-- **Amaç:** Adapty, Superwall, TikTok Ads, AppsFlyer, Adjust and Tenjin, with plan detection.
-
-### Tasks
-- [x] **P6.01 — Desk spikes.** SP-14 (Superwall retention and schema stability), SP-15 (Adjust/Tenjin/Adapty plan access), SP-17 (MMP SKAN/AAK reports, Meta AMM) from official docs; open a manual task if a trial account is needed.
-- [x] **P6.02 — C-02 Adapty.** Bucket CSV export (04:00 UTC) incl. paywall visits, dedupe by `profile_event_id`, manual range exports ingested, analytics export → `core.vendor_charts`. Kritik yol.
-- [x] **P6.03 — C-03 Superwall.** Query API (read-only ClickHouse SQL), hourly incremental with 48 h overlap, `FINAL` where needed, backfill chunks under 20 GB, hourly summaries as vendor_computed. Kritik yol.
-- [x] **P6.04 — C-11 TikTok Ads.** Advertiser OAuth → permanent token, integrated report (30-day windows, async tasks), 40100 handling, panel warning on company requirement (R-03). Kritik yol.
-- [x] **P6.05 — C-14 AppsFlyer.** v2 token, plan detection that disables inaccessible streams, aggregate and raw pulls with 1M-row hour splitting (V-06). Kritik yol.
-- [x] **P6.06 — C-15 Adjust.** Report Service (Parquet), `cohort_maturity` and `attribution_source`, raw CSVs from the user's bucket. Kritik yol.
-- [x] **P6.07 — C-16 Tenjin.** Reporting Metrics API tables; cohort tables vendor_computed. Kritik yol.
-- [x] ⛓P6.01 **P6.08 — Apple attribution tables.** `core.ad_apple_attribution_daily` and `hist.conversion_value_schemas` from ad networks and MMPs per SP-17. Kritik yol.
-- [~] **P6.09 — SP-11 TikTok onboarding and live-check.** BubiApps developer app approval, history depth and restatement window measured; fixtures re-recorded. Skipped: BubiApps runs no TikTok ads; TikTok Ads ships docs-verified, M05 not pursued ([ADR-0033](docs/architecture/adr/0033-internal-pilot-first-and-docs-verified-connectors.md)).
-- [~] ⛓P6.01 **P6.10 — SP-14/15/17 account checks.** On real or trial accounts: Superwall earliest available row per table, Adjust and Tenjin history depth and 403 answers per plan, AppsFlyer SKAN CSV columns, Adapty Analytics Export point shape and `profile_event_id` presence in the export; results into the connector docs' "Spike outcome" sections and [ADR-0030](docs/architecture/adr/0030-p6-desk-spikes-superwall-mmp-plan-access-skan.md). Skipped: BubiApps uses none of these vendors; the desk results stand and the connectors ship docs-verified, M17 not pursued ([ADR-0033](docs/architecture/adr/0033-internal-pilot-first-and-docs-verified-connectors.md)).
-- [x] ⛓P6.08 **P6.11 — Remaining SKAN sources.** Into `core.ad_apple_attribution_daily`: Tenjin `skan_ad_network`, `sk_ad_network` and `skan_apple` reports (metric names from Tenjin's metric definitions) and Adjust Report Service `skad_*` metrics (names from the Filters Data endpoint at connection), both with plan detection; into `hist.conversion_value_schemas`: user-entered schemas (panel) and MMP schemas where an MMP documents an API. Kritik yol.
-- [x] **P6.12 — Refresh discovered Adjust SKAN metrics before each pull.** `backend/mia/connectors/adjust/connector.py:475` reuses the cached `_skad_metrics` without `fresh=True`, so after Filters Data renames a `skad_*` count a later pull with the same connector still requests the old name and publishes zero-valued old measures instead of the replacement counts; rediscover at the start of each SKAN pull and add a fake-transport regression test. Kaynak: P6 faz review.
-
-### Kabul kriterleri
-- Contract and golden tests pass for every wave-3 connector.
-- Plan detection disables the streams the account cannot reach.
-
-### Doğrulama
-```bash
-infra/scripts/gate verify:batch
-infra/scripts/gate verify:smoke
-```
+- **Durum:** DONE · 12 iş · ayrıntı: [docs/todo/archive.md](docs/todo/archive.md#p6)
 
 ## P7 — Link layer and automatic assignment
 
@@ -258,7 +207,7 @@ infra/scripts/gate verify:smoke
 ## P11 — Pilot: BubiApps' own apps
 
 - **Durum:** NOT_STARTED
-- **Bağımlılık:** P10
+- **Bağımlılık:** P10, P13
 - **Amaç:** Proof that v1 is useful on real data ([core questions](docs/product/core-questions.md)).
 
 ### Tasks
@@ -302,7 +251,7 @@ infra/scripts/gate verify:smoke
 - [ ] ⏸M12 **P12.07 — mcp_exposure defaults (S-10).** Apply the legal review outcome to exposure defaults and docs.
 - [ ] ⏸M02,M08 ⛓P12.05 **P12.08 — Site deploy.** Deploy getmia.dev with approved logos and the chosen analytics (never product telemetry, U-05).
 - [ ] ⏸M20 ⛓P12.01,P12.03 **P12.09 — Fresh-install run (K4).** A new person or a fresh agent completes J-01 from the README on a clean machine without help; MV row.
-- [ ] ⏸M07,M13,M14 ⛓P12.09 **P12.10 — Go public.** Enable Discussions and the public roadmap, confirm the CLA bot and isolated runner, flip visibility.
+- [ ] ⏸M07,M08,M13,M14 ⛓P12.09 **P12.10 — Go public.** Enable Discussions and the public roadmap, confirm the CLA bot and isolated runner, flip visibility.
 - [x] **P12.11 — ECB Accept drift (live-check finding).** The P12.02 live check got HTTP 406 from `data-api.ecb.europa.eu` for the pinned `Accept: application/vnd.sdmx.data+csv;version=1.0.0` (`text/csv` answers 200): find the media type the portal serves now, update the T-08 constant, `docs/deprecations.yaml`, fixtures and the connector doc; `mia dev live-check ecb_fx` ok.
 - [ ] ⏸M21 **P12.12 — Install the live-check routine (P12.02 follow-up).** After the P12.02 work is merged to `main` (the routine runs `run.sh` from `/home/mahir/Documents/mia`), run `infra/routines/mia-connector-health/install.sh`, `bin/routine-run mia-connector-health --dry-run`, `bin/routine-sync --only mia-connector-health` and commit it through the routines repo's PR flow; one scheduled run writes `~/.local/state/mia-connector-health/latest.md`. Live credentials stay empty until M04/M17. `test_connector_health_routine` checks the installed copy matches. Install, dry run, sync and routines PR #15 are done (2026-11-03); the report so far came from a manual `run.sh` run, so the box stays open until the first scheduled run (M21) is confirmed.
 - [x] ⛓P12.05 **P12.13 — Landing session recording (P12.05 follow-up).** Replace the landing's "Talk to your agent" text transcript (`site/src/content/docs/index.mdx`) with a short recording of a real Claude Code session against the demo data (launch block 4); keep the file small and free of third-party players; `site:check` green.
@@ -319,6 +268,41 @@ infra/scripts/gate verify:batch
 infra/scripts/gate verify:smoke
 ```
 
+## P13 — Panel UX round
+
+- **Durum:** NOT_STARTED
+- **Bağımlılık:** P10
+- **Amaç:** The panel becomes a product a founder finishes in one evening (setup → project → first source → agent → first question), legible in both themes, before the pilot continues (O-06); [research](docs/research/panel-ux-2026-11/README.md), [ADR-0034](docs/architecture/adr/0034-master-key-backup-confirm-to-close.md), [ADR-0035](docs/architecture/adr/0035-panel-visual-language-shell-and-provider-marks.md), [ADR-0036](docs/architecture/adr/0036-logo-precise-monogram.md).
+
+### Tasks
+- [ ] **P13.01 — Theme tokens and rendered contrast.** New semantic token set in `panel/src/index.css` for light and dark per ADR-0035 (primary accent-600/300, slate neutrals, success/warning/info/destructive + soft variants, sidebar tokens, real dark surface steps incl. dialogs/popovers); 2 px borders on inputs, selects, outline buttons, checkbox, radio, switch; `theme.test` pairs extended; new Playwright e2e renders a token specimen at DPR 1, 1.25 and 2 and asserts every control boundary ≥ 3:1 and text pair ≥ 4.5:1 as rendered (regression for O-01).
+- [ ] ⛓P13.01 **P13.02 — Component kit and icons.** The ui-stack §2 "now" components in `panel/src/components/ui` adapted to the panel gates (SPDX, no raw colours, focus ring, tokens); sonner without next-themes; lucide-react named imports; no /dev gallery route (prod stays clean), a vitest render test per component instead; `pnpm budget` ≤ 300 KB (target ≤ 260 KB) recorded.
+- [ ] ⛓P13.02 **P13.03 — Brand logo C and provider marks.** Replace `docs/assets/brand` mark/logo/logo-dark with logo C (one tile treatment that reads on light and dark, ADR-0036), copy to the site per `BRAND_COPIES`, panel favicon + sidebar header; `test_brand.py`, `site:check` pass. `panel/src/sources/provider-marks.ts` registry + bundled SVGs with the real logo of all 18 providers (owner decision), multi-colour marks on a light tile in both themes, monochrome marks `currentColor`; NOTICE section with each source and "trademarks belong to their owners; used only to identify the service; no endorsement"; the raw-colour test exempts only the marks folder.
+- [ ] ⛓P13.02 **P13.04 — App shell and routes.** Left sidebar (logo, project switcher, Work/Setup/System groups, Approvals and Needs-assignment badges, account menu with theme + sign out + version) on every signed-in page; breadcrumb; URL-backed project tabs `/projects/$id/{overview,sources,apps,repos,skan,settings}`; redirects (`/projects/$id` → overview, `/unassigned` → `/connections/unassigned`); labels Agents and Approvals with unchanged `/actions/*` and `/agents` paths; wizard and login outside the shell; keyboard/focus order; axe passes; e2e covers navigation from every page.
+- [ ] **P13.05 — Master-key backup contract B (backend).** ADR-0034: `POST /api/setup/master-key/confirm`; re-authentication for a re-download after the first serve; download closed with 410 when the wizard completes; `GET /api/setup` reports `served_at`/`downloadable`; regression tests: re-download before confirm, refused second download without re-auth, 410 after completion, an interrupted first response leaves the key downloadable; `docs/security/secrets.md` + `panel.md` updated. Kritik yol.
+- [ ] ⛓P13.04,P13.05 **P13.06 — Setup wizard.** Back on every step (disabled with a reason on step 1), step in the URL, grouped vertical stepper, completed steps clickable, "Save and exit"; key step with the contract-B gate, Retry on error, "Download again", a "Continue without a backup?" alert dialog with Cancel; demo-or-source after the project step; "Finish setup" enabled only after a token exists; Done shows what was created + a setup checklist; auth state refreshed after the password step so Sign out shows; a test per bug (checkbox-only gate, no Back, Finish without token, missing Sign out).
+- [ ] ⛓P13.04 **P13.07 — SourceCatalog and provider dialog.** One component for the wizard Sources step, the project Sources tab and Connections: search ("/" shortcut, example placeholder), category chips with counts, Shared / Project-only legend ("Shared: connect once, assign to the projects you choose"), tile states (Connected, expires in N days, ~2 min), built-in ECB tile, Close + Esc; provider dialog Connect → Choose/Assign → Done with only required fields visible, a "How to get the key" collapsible, optional fields under "More options", test on save; a connected source opens in Manage mode, never a second Connect; U-09 and Shared/Project-only semantics unchanged; e2e asserts Sources fits one screen (≤ 1.2 viewport heights without the dialog) and the dialog shows exactly one provider form; "(optional) (optional)" fixed at the root with a test.
+- [ ] ⛓P13.07 **P13.08 — Home and project overview.** Projects page with project cards (app monograms + platform badges, connected source marks, status with icon + text), a "Finish setting up" checklist computed from real state (no contradictions) and a "Needs your attention" list with one fix action per row; project Overview tab; empty states; `metrics:guard` passes, no business numbers (U-01).
+- [ ] ⛓P13.04 **P13.09 — Apps.** Add/edit app in a dialog (platform cards, bundle/package ID, paste a store link to fill IDs), app rows with a monogram icon; `GET /api/projects/{id}/apps/{app_id}/icon` returns 404 until a connector supplies an icon and the panel falls back to the monogram; tests.
+- [ ] ⛓P13.07 **P13.10 — Connections.** List (logo, kind badge, status, last sync, assigned projects), connection detail header with Test / Discover / Assign and sections Assignments · Data feeds · Credential · Writes · Errors, "Needs project assignment" page at `/connections/unassigned`; empty states with an action.
+- [ ] ⛓P13.04 **P13.11 — Agents page.** Tabs Connect a client · Access tokens · Recent calls; client tabs Claude Desktop, Claude Code, ChatGPT, Cursor, Other with per-step Copy (copied text has no `$` prompt), the real endpoint and the new token where the client accepts it; "Waiting for first call…" → "Last call N min ago" from the existing call log; try-asking prompts; token shown once (U-08 copy); terminal blocks meet AA.
+- [ ] ⛓P13.04 **P13.12 — Approvals, Data and Settings in the new shell.** Approvals list/detail restyled (U-02 and S-05 behaviour unchanged, `writes:guard` passes); write master switch on its own `/actions/guardrails` page with a confirm dialog; Settings split into sub-pages (general, security incl. the key file path, backups, repos, logs, about); compact Data tables with mono identifiers.
+- [ ] ⛓P13.06,P13.07,P13.08,P13.09,P13.10,P13.11,P13.12 **P13.13 — States and motion.** Shared empty/loading (skeleton after 300 ms)/error patterns and toasts on every page; motion per the design spec (dialogs, sheet, stepper, status change) with a prefers-reduced-motion fallback test.
+- [ ] ⛓P13.13 **P13.14 — Copy pass.** Apply the glossary, the [copy audit](docs/research/panel-ux-2026-11/copy-audit.md) and the persona general rules to every panel string; sentence case; verb-first buttons without "the"; shorten the `connector.yaml` setup guides shown in the panel (named destinations instead of "Official setup guide 1–4"); `lang:check` passes.
+- [ ] ⛓P13.14 **P13.15 — Screen capture harness.** A Playwright script (e2e project, not in the default run) starts a fresh fixture instance, walks setup → project → app → source (fake API) → agent token and captures every page and dialog at 1440×900 in light and dark into a git-ignored folder; used for the persona verification tour and the G-JUDGE gate.
+
+### Kabul kriterleri
+- Owner items O-01…O-05 visibly closed: sidebar on every page, Back everywhere, the key gate correct, Sources on one screen with a dialog per provider, real provider logos, both themes legible as rendered.
+- Every persona finding marked "this round" in [persona-consolidated](docs/research/panel-ux-2026-11/persona-consolidated.md) is closed or listed with a reason.
+- Bundle ≤ 300 KB; axe and the rendered-contrast e2e pass; `secrets:test`, `isolation:test`, `writes:guard`, `metrics:guard`, `lang:check` pass; no business metric added (U-01).
+
+### Doğrulama
+```bash
+infra/scripts/gate verify:batch
+infra/scripts/gate verify:smoke
+cd panel && pnpm budget
+```
+
 ## Manual tasks — outside the system
 
 | # | Task | Why | Blocks | Durum |
@@ -329,8 +313,8 @@ infra/scripts/gate verify:smoke
 | M04 | Pilot read credentials: RevenueCat v2 key (+ export bucket), ASC API key (Admin for first setup), Play service account, Google Cloud OAuth client (Google Ads + AdMob), Meta system user token, Apple Ads API user + ES256 key, GA4 service account, MAX report key, MMP tokens if any; write credentials in P9 | Real fixtures, spikes, live-check, pilot | P4.01, P4.14, P4.15, P5.07, P9.12, P11.03 | DONE (2026-11-04: found on the owner's machines and verified with read-only calls; stored outside the repo in `~/.config/mia/credentials/` and `~/.config/routines/mia-connector-health.env`: RevenueCat v2 keys for four projects incl. PX Clip Downloader (PX v4), ASC keys for both teams (Admin), Play service accounts and the PX v4 report bucket, GA4 for the PX v4 property, MAX report key; the rest moved to M22) |
 | M05 | TikTok for Business developer registration and app approval (company email and site; 2–3 business days) | TikTok onboarding (SP-11) | P6.09 | CLOSED (not pursued 2026-11-04: no TikTok ads; docs-verified, [ADR-0033](docs/architecture/adr/0033-internal-pilot-first-and-docs-verified-connectors.md)) |
 | M06 | Confirm the pilot app list proposed by P11.01 ([pilot apps](docs/product/pilot-apps.md)) | Pilot scope | P11.03–P11.05 | DONE (2026-11-04: PX v4, Simple Kashbok, VPN Atlantica) |
-| M07 | Approve making the repo public. Before the switch: scan every ref GitHub holds (`git clone --mirror`, which includes `refs/pull/*`) with gitleaks and the owner's known credential values, and ask GitHub Support to purge unreachable objects (a deleted chain branch from 2026-11-04 still answers by SHA with an exact customer count; real-account recordings never reached GitHub) | Launch (D-15) | P12.10 | OPEN |
-| M08 | Approve source logo usage guidelines for the landing page | Brand compliance | P12.08 | OPEN |
+| M07 | Approve making the repo public. Before the switch: scan every ref GitHub holds (`git clone --mirror`, which includes `refs/pull/*`) with gitleaks and the owner's known credential values, and ask GitHub Support to purge unreachable objects (a deleted chain branch from 2026-11-04 still answers by SHA with an exact customer count; real-account recordings never reached GitHub); provider marks without permission are removed from history or cleared (ADR-0035) | Launch (D-15) | P12.10 | OPEN |
+| M08 | Approve source logo usage for the landing page and the panel; for each provider get permission or swap to a monogram before the repo goes public (owner chose real logos for the internal pilot, [ADR-0035](docs/architecture/adr/0035-panel-visual-language-shell-and-provider-marks.md)) | Brand compliance; Apple, TikTok, Superwall and ECB forbid or restrict logo use without permission | P12.08, P12.10 | OPEN |
 | M09 | Trademark search for "MIA – Mobile Intelligence Agent" (TÜRKPATENT, EUIPO/WIPO) | "MIA" alone is weak (R-07) | — | OPEN |
 | M10 | Pilot server (an existing BubiApps server or this machine) and a public HTTPS name | Pilot and remote clients | P11.03 | DONE (2026-11-04: this machine, tailnet-only HTTPS through `tailscale serve`; the public name moved to M24) |
 | M11 | GitHub fine-grained PAT for the pilot repos (Contents: read, Metadata: read) | Repo sync on real code | P11.09 | OPEN |

@@ -1,0 +1,62 @@
+# Judging record: panel directions and logo
+
+> Last updated: 2026-11-05 — P13 registration (panel UX round)
+> Source: the CEO plan of 2026-11-05 approved by the owner; two blind Claude judges, the persona ([persona](persona.md)) and a cross-family judge (Codex GPT-6.1 Sol; the Grok balance was exhausted). Judge reports, mockups (HTML and PNG) and logo sheets are raw material kept outside the repo.
+
+Calibration for every score: 10 better than the category's best · 8 shippable · 5 mediocre · 2 harmful. Gate for a direction or a logo: mean ≥ 8, lowest dimension ≥ 6, empty defect list, with one judge from another model family (G-JUDGE).
+
+## 1. The current panel against reference products
+
+One Claude judge scored the panel at commit `1ff5e29` against the products the [competitor teardown](competitor-teardown.md) rates highest. Motion could not be observed from static images, so the gate was `cannot_check`; the verdict was still clear.
+
+| Dimension | MIA (current) | Airbyte | Fivetran | PostHog |
+|---|---|---|---|---|
+| task-clarity | 3 | 8 | 8 | 8 |
+| exits-and-states | 3 | 7 | 8 | 9 |
+| hierarchy | 3 | 7 | 8 | unknown |
+| consistency | 4 | 7 | 7 | unknown |
+| motion | unknown | unknown | unknown | unknown |
+| accessibility | 5 | 6 | 7 | unknown |
+| visual-craft | 2 | 8 | 8 | unknown |
+
+PostHog's visual dimensions are unknown because only a marketing page was available; its flow scores come from its shipped UI code.
+
+## 2. Panel directions (mockups: Sources catalog light and dark, provider dialog, key step, home, agents)
+
+Blind identities for the judges: X = C, Y = A, Z = B (the cross-family judge used P = B, Q = C, R = A). Cells: mean · lowest dimension · rank.
+
+| Direction | Judge 1 (Claude) | Judge 2 (Claude, UX) | Persona | Cross-family (Codex) |
+|---|---|---|---|---|
+| **C Instrument** | 8.14 · 7 · 1st | 8.07 · 7 · 1st | **chose it** | 7.57 · 6 · **1st** |
+| A Calm control room | 8.0 · 7 · 2nd | 7.64 · 7 · 3rd | close second | 7.14 · 6 · 3rd |
+| B Warm studio | 7.0 · 5 · 3rd | 7.64 · 6 · 2nd | prettiest, "not serious" | 7.43 · 7 · 2nd |
+
+All four evaluators put C first. Agreement: C answers "what is connected, what is broken, what do I do now" on the first screen (the Shared / Project-only legend, the "Needs your attention" list, keyboard hints, terminal blocks). Disagreement: C's ink sidebar in the light theme feels cold next to A's softer tones; B is the most polished but off-brand and hides what needs attention.
+
+**Gate at the mockup stage:** C was `concerns` with both Claude judges (mean ≥ 8, lowest 7) and `fail` with Codex (7.57). The direction is right; the mockup is not release quality, and the gate is measured again on the real panel at the end of P13.
+
+**Defects to close in P13 (they became acceptance criteria):**
+- terminal output contrast too low on the dark code block;
+- "reused by every project" suggests every project sees the data; say "assigned to the projects you choose";
+- the ECB tile is missing from the catalog;
+- the copied command contains a `$` prompt;
+- the setup checklist contradicts the project cards (says "Connect a source" while sources are connected);
+- a connected source opens a second Connect dialog instead of Manage;
+- 11 px faint category labels;
+- the disabled Continue has low contrast;
+- status dots on cards rely on colour alone;
+- the dark mockup's dialog stays light (no real dark surface).
+
+**Grafts taken into C:** from A the grouped wizard stepper, the line "Going back doesn't delete what you saved", the reason text next to a disabled Continue, the "waiting → connected" agent state and slate neutrals; from B the "ECB · built in" tile, the example search placeholder, the empty project card, the "your agent does the math" line, the `/mcp` check step, "Download again" and the download-folder hint.
+
+## 3. Logo (two rounds; no candidate passed the gate)
+
+Cells: mean · lowest dimension · rank.
+
+| Candidate | Logo judge (Claude) | Persona | Cross-family (Codex) |
+|---|---|---|---|
+| **C Precise monogram** (m and violet dot on an ink tile) | 5.8 · 4 · 2nd: most legible at 16 px (9), weak meaning (4) | **chose it**: "a security-grade tool like 1Password or Linear" | 6.2 · 5 · 3rd: meaning needs explaining; dark grounds need their own drawing |
+| B Talk to your data (data cylinder and speech bubble) | 7.0 · 4 · **1st**: meaning reads without text, but generic (distinctiveness 4) | "a generic chat-and-DB plugin, too playful" | 7.0 · 5 · 2nd: generic; implies a built-in chat |
+| A Convergence (three streams into one node) | 5.4 · 4 · 3rd: organic misreading; the edge bleeds into the ground | "I'd be mocked on Twitter" | **8.0 · 7 · 1st**: best tells "source to store" |
+
+Three evaluators picked three different candidates; only A touched the threshold, and only with Codex. By the two-round rule the candidates went to the owner with their scores. The CEO recommended C (the target user's trust reaction, best 16 px legibility, an ink tile stands out in a crowded violet market); the owner chose **C** ([ADR-0036](../../architecture/adr/0036-logo-precise-monogram.md)). Defect carried into P13.03: one tile treatment that reads on light and dark grounds. The trademark search stays with M09.

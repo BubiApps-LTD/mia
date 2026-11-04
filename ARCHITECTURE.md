@@ -1,6 +1,6 @@
 # ARCHITECTURE.md — MIA architecture rules, ADR index, deferred decisions
 
-> Last updated: 2026-11-04 — P4.01 · Not auto-loaded. Details: [docs/architecture/overview.md](docs/architecture/overview.md), invariants: [docs/architecture/invariants.md](docs/architecture/invariants.md).
+> Last updated: 2026-11-05 — P13 registration · Not auto-loaded. Details: [docs/architecture/overview.md](docs/architecture/overview.md), invariants: [docs/architecture/invariants.md](docs/architecture/invariants.md).
 
 ## MUST
 - Pull, store, link, serve and apply approved changes — nothing else ([philosophy](docs/product/philosophy.md)).
@@ -73,6 +73,9 @@
 | [0031](docs/architecture/adr/0031-cimd-restricted-fetcher-outside-the-connector-allowlist.md) | CIMD documents come through a restricted fetcher, outside any connector allowlist | D-18 |
 | [0032](docs/architecture/adr/0032-sp03-revenuecat-export-mapping-and-rest-scan-budget.md) | SP-03 result: RevenueCat export mapping from the docs; the full nightly REST scan misses 100k < 6 h, bounded scan above a 6 h estimate | — |
 | [0033](docs/architecture/adr/0033-internal-pilot-first-and-docs-verified-connectors.md) | Internal pilot on BubiApps' own apps first; connectors without a BubiApps account ship docs-verified | — |
+| [0034](docs/architecture/adr/0034-master-key-backup-confirm-to-close.md) | Master-key backup: downloadable until confirmed, re-authentication after the first serve, closed when setup completes | — |
+| [0035](docs/architecture/adr/0035-panel-visual-language-shell-and-provider-marks.md) | Panel visual language "Instrument", app shell and sitemap, and real provider logos | D-05 |
+| [0036](docs/architecture/adr/0036-logo-precise-monogram.md) | Logo C "Precise monogram" | — |
 
 ## Deferred decisions and their triggers
 Source: blueprint §23.2. A deferred decision becomes an ADR when its trigger fires.
