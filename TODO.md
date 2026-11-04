@@ -16,7 +16,7 @@ NOT_STARTED · IN_PROGRESS (at least one task done) · BLOCKED (only manual task
 | P2 | DONE | Panel shell and setup wizard | — |
 | P3 | DONE | MCP core | — (MV-03 open) |
 | P4 | IN_PROGRESS | Connector wave 1 | P4.26 (minor review follow-up; P4.17, P4.18, P4.25 ⏸M22; P4.22 ⏸M23; P4.01–P4.16, P4.19–P4.21, P4.23, P4.24 done, phase recorded) |
-| P5 | IN_PROGRESS | Connector wave 2 | P5.07 (P5.10 ready; P5.09 ⏸M22; P5.01–P5.06, P5.08 done) |
+| P5 | IN_PROGRESS | Connector wave 2 | P5.10 (P5.09 ⏸M22; P5.01–P5.08 done) |
 | P6 | BLOCKED | Connector wave 3 | P6.09 (⏸M05; P6.10 ⏸M17; P6.01–P6.08, P6.11, P6.12 done, phase recorded) |
 | P7 | DONE | Link layer and automatic assignment | — (P7.01–P7.17 done, phase recorded) |
 | P8 | DONE | GitHub integration | — (P8.01–P8.11 done, phase recorded) |
@@ -141,7 +141,7 @@ The P4 owner-account rule applies: real accounts are read-only, and live calls g
 - [x] **P5.04 — C-12 AdMob.** OAuth, network and mediation reports (micros), 30-day restatement → `core.ad_revenue_daily`; capability entry: no campaign-level ad revenue. Kritik yol.
 - [x] **P5.05 — C-13 AppLovin MAX.** Revenue Reporting (45-day window) and User-Level Ad Revenue (CSV, 08:00 UTC) → `core.ad_revenue_daily`, `core.user_ad_revenue`; missed-day recovery test (V-06). Kritik yol.
 - [x] **P5.06 — meta.capabilities.** Source × platform × question type matrix filled from connections and plan detection; `instructions` points agents to it.
-- [ ] **P5.07 — Account spike SP-04 (GA4 quota budget).** On the PX v4 GA4 property with the M04 service account; result → ADR or docs.
+- [x] **P5.07 — Account spike SP-04 (GA4 quota budget).** On the PX v4 GA4 property with the M04 service account; result → ADR or docs. Outcome: [ga4](docs/connectors/ga4.md#spike-outcome-sp-04-p507): one pull 96 daily tokens, 0.1 % of the daily quota a day; 14-day correction and five reports kept.
 - [x] **P5.08 — BigQuery bridge connection test tries the configured extract fallback.** `test_connection` (`backend/mia/connectors/bigquery_bridge/connector.py:737`) calls `read_session` unconditionally and reports `PermissionMissing` when Storage Read answers 403, although a connection with a valid extract bucket and extract permissions pulls through the fallback (`read_day` returned four rows on the fake API with the same credential); when an extract bucket is configured, test the fallback and pass with a warning; regression test. Source: P5 phase review (late review, P5-RX-5).
 
 - [ ] ⏸M22 **P5.09 — Account spikes: SP-05 (BigQuery cost), SP-12 (deep-mode storage and query), SP-13 (AdMob).** Split from P5.07: no pilot app has a Firebase → BigQuery export and the AdMob API is not enabled yet (M22); results → ADR or docs; SP-12 fixes the deep-mode p95 target.
