@@ -15,8 +15,9 @@ Transactions files of the user's bucket that were not read yet, one ``transactio
 RevenueCat's REST API v2 has no ``updated_since`` filter on the customer list, so the status path reads the
 whole customer list every night, and per customer its subscriptions, purchases and attributes (three
 requests a customer), plus the product catalog and the apps it belongs to. Three requests stay in flight,
-started no closer than the declared pace allows (``budget.Pacer``: 8 a second, never more). One scan becomes
-five pulls of the project (the RevenueCat project id is the stream's account):
+started no closer than the declared pace allows (``budget.Pacer``: 8 a second, never more, a retry paced like
+a first attempt). One scan becomes five pulls of the project (the RevenueCat project id is the stream's
+account):
 
 - ``customers`` → ``core.customers``; ``subscriptions`` → ``core.subscriptions``;
   ``customer_attributes`` → ``core.customer_attributes`` and ``link.attribution_claims``;
@@ -637,11 +638,11 @@ class RevenueCatConnector:
         url: str | None = f"{BASE_URL}{path}"
         params: Mapping[str, str] | None = {"limit": str(limit)}
         headers = {"Authorization": f"Bearer {key}", "Accept": "application/json"}
+        pace = pacer.wait if pacer is not None else None
         while url is not None:
-            if pacer is not None:
-                await pacer.wait()
             async with self._needs(permission):
-                body = await client.get(url, params=params, headers=headers)
+                # paced per attempt: a retry inside the client is a request too (P4 review r1)
+                body = await client.get(url, params=params, headers=headers, pace=pace)
             items = body.get("items")
             if body.get("object") != "list" or not isinstance(items, list):
                 raise BadResponse(f"answer from {HOST}{path} is not a list object")

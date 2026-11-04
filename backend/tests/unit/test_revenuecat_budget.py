@@ -29,7 +29,7 @@ import duckdb
 import pyarrow as pa
 import pytest
 
-from mia.connectors.base import HttpClient, Request, Response, make_client
+from mia.connectors.base import HttpClient, Request, Response, http, make_client
 from mia.connectors.base.ratelimit import RequestBucket
 from mia.connectors.revenuecat import RevenueCatConnector, budget
 from mia.connectors.revenuecat import connector as rc
@@ -156,6 +156,36 @@ def test_the_scan_keeps_three_requests_in_flight_at_the_declared_pace() -> None:
     rate = (len(detail) - 1) / (detail[-1] - detail[0])
     assert rate == pytest.approx(RPS, rel=0.01)
     assert rate > 1 / RTT * 2.5  # one at a time would be 2.9 a second
+
+
+class FailsOnce(SlowApi):
+    """``SlowApi`` whose request number ``fail_at`` answers HTTP 503 once (a transient error)."""
+
+    def __init__(self, api: FakeRevenueCatApi, vt: VirtualTime, fail_at: int) -> None:
+        super().__init__(api, vt)
+        self.fail_at = fail_at
+
+    async def __call__(self, request: Request) -> Response:
+        if len(self.starts) + 1 == self.fail_at:
+            self.starts.append((self.vt.now, request.url))
+            await self.vt.sleep(RTT)
+            return Response(503, b"{}", {"Content-Type": "application/json"})
+        return await super().__call__(request)
+
+
+def test_a_retried_request_is_paced_like_the_first_attempt(monkeypatch: pytest.MonkeyPatch) -> None:
+    # P4 review r1: the pacer ran once per request around client.get, but the client retries a 503 inside
+    # get; with a short backoff the retry went out between paced starts and nine requests fell in one second.
+    monkeypatch.setattr(http, "backoff_delay", lambda _rule, _tries: timedelta(seconds=0.01))
+    vt = VirtualTime()
+    slow = FailsOnce(FakeRevenueCatApi([project(60)], page_size=100), vt, fail_at=30)
+    connector = RevenueCatConnector(CREDENTIAL, transport=slow, monotonic=vt.clock, sleep=vt.sleep)
+    result = asyncio.run(vt.run(connector.scan_project(paced_client(connector, slow, vt), PROJECT)))
+    assert result.read == {f"c{i:05d}" for i in range(60)}
+    assert len(slow.starts) == budget.full_scan_requests(60) + 1  # the retry is a real request
+    times = [t for t, _url in slow.starts]
+    for i, t in enumerate(times):
+        assert sum(1 for u in times[i:] if u < t + 1.0 - 1e-9) <= RPS
 
 
 def test_a_fake_transport_is_not_paced() -> None:
