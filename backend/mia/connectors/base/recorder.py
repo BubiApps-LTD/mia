@@ -37,6 +37,7 @@ import hashlib
 import hmac
 import io
 import json
+import os
 import re
 import secrets
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
@@ -63,6 +64,12 @@ ACCOUNT_ORIGIN: Final = "account"
 """``fixture_origin`` of a recording made over the network from a real account (P4.14); a fixture built
 from the official documentation through a fake API carries ``docs``."""
 VERSION: Final = 1
+ACCOUNT_FIXTURES_ENV: Final = "MIA_ACCOUNT_FIXTURES"
+"""Folder of the real-account recordings (P4.14). They hold the owner's real business data and account ids,
+so they stay on the owner's machine and are never committed; tests that replay them skip without them."""
+DEFAULT_ACCOUNT_FIXTURES: Final = Path("~/.config/mia/account-fixtures")
+SOURCE_FIXTURES: Final = Path(__file__).resolve().parents[3] / "tests" / "fixtures"
+"""The committed fixture folder of the source tree: a real-account recording is refused here."""
 REDACTED: Final = "[REDACTED]"
 PSEUDONYM: Final = re.compile(r"^pii:[0-9a-f]{12}$")
 
@@ -156,6 +163,17 @@ PersonalJson = Callable[[Mapping[str, Any]], Collection[str]]
 
 class RecordingRefused(Exception):  # noqa: N818 - the recorder's refusal, named like the other kinds
     """The exchange or the fixture cannot be redacted safely; nothing was written."""
+
+
+def account_fixture_root(env: Mapping[str, str] | None = None) -> Path:
+    """Where real-account recordings live: ``$MIA_ACCOUNT_FIXTURES`` or ``~/.config/mia/account-fixtures``."""
+    env = os.environ if env is None else env
+    return Path(env.get(ACCOUNT_FIXTURES_ENV) or DEFAULT_ACCOUNT_FIXTURES).expanduser()
+
+
+def account_fixture(connector_id: str, name: str, env: Mapping[str, str] | None = None) -> Path:
+    """The path of one real-account recording, ``<root>/<connector>/<name>`` (it may not exist)."""
+    return account_fixture_root(env) / connector_id / name
 
 
 def _norm(name: str) -> str:
@@ -531,7 +549,13 @@ def save_fixture(
 ) -> Path:
     """Write the recording to ``path`` after a final leak scan; refuse (write nothing) on any leak.
 
-    ``origin`` stamps ``fixture_origin`` (``account``: recorded from a real account over the network)."""
+    ``origin`` stamps ``fixture_origin`` (``account``: recorded from a real account over the network). An
+    account recording inside the committed fixture folder is refused: it stays outside the repo."""
+    if origin == ACCOUNT_ORIGIN and path.resolve().is_relative_to(SOURCE_FIXTURES):
+        raise RecordingRefused(
+            f"a real-account recording is never written into {SOURCE_FIXTURES}: use the account fixture "
+            f"folder ({ACCOUNT_FIXTURES_ENV}, default {DEFAULT_ACCOUNT_FIXTURES})"
+        )
     if not recording.exchanges:
         raise RecordingRefused("nothing was recorded")
     document = fixture_document(connector, recording.exchanges)

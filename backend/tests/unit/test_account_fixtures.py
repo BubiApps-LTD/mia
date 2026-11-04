@@ -2,7 +2,7 @@
 
 """Acceptance test for P4.14: real-account fixtures and live check for RevenueCat and Google Play.
 
-- The account fixtures (``tests/fixtures/connectors/<id>/account/``, ``fixture_origin: account``) were
+- The account fixtures (``fixture_origin: account``, in the account fixture folder outside the repo) were
   recorded with ``mia dev record --probe`` from the owner's accounts through the P4.19 read-only guard. They
   replay through the connectors' bounded ``live_probe`` (the read ``mia dev live-check`` makes) and pass
   the leak scan with the connectors' own rules.
@@ -30,14 +30,20 @@ import pytest
 from mia.connectors.base import AuthError, BadResponse, Request, Response, make_client
 from mia.connectors.base.readonly import ReadOnlyTransport
 from mia.connectors.base.recorder import (
+    ACCOUNT_FIXTURES_ENV,
     ACCOUNT_ORIGIN,
     PSEUDONYM,
+    SOURCE_FIXTURES,
     FixtureRedactor,
     RecordingRefused,
+    RecordingTransport,
     ReplayTransport,
+    account_fixture,
+    account_fixture_root,
     fixture_leaks,
     load_fixture,
     record,
+    save_fixture,
 )
 from mia.connectors.ecb_fx.connector import EcbFxConnector
 from mia.connectors.google_play import BUCKET_FAMILIES, GooglePlayConnector
@@ -58,11 +64,17 @@ from mia.connectors.revenuecat.connector import PERSONAL_PATHS, RevenueCatConnec
 from mia.connectors.revenuecat.fake import DOCS_SAMPLE, FakeRevenueCatApi
 from mia.lake.writer import LakeWriter
 
-ACCOUNT = Path(__file__).resolve().parents[1] / "fixtures" / "connectors"
 WINDOW = (date(2026, 10, 31), date(2026, 11, 2))
-RC_FIXTURE = ACCOUNT / "revenuecat" / "account" / "2026-10-31_2026-11-02.json"
-PLAY_FIXTURE = ACCOUNT / "google_play" / "account" / "2026-10-31_2026-11-02.json"
+RC_FIXTURE = account_fixture("revenuecat", "2026-10-31_2026-11-02.json")
+PLAY_FIXTURE = account_fixture("google_play", "2026-10-31_2026-11-02.json")
 CANCELLATION_COLUMNS = ("Cancellation Date", "Sku Id", "Country", "Response")
+
+
+def _account(path: Path) -> dict[str, Any]:
+    """A real-account recording from the owner's machine (never committed, P4.14); skip without it."""
+    if not path.is_file():
+        pytest.skip(f"real-account recording not on this machine: {path} (set {ACCOUNT_FIXTURES_ENV})")
+    return load_fixture(path)
 
 
 def strings(value: Any) -> list[str]:
@@ -78,7 +90,7 @@ def strings(value: Any) -> list[str]:
 
 def test_account_fixtures_are_marked_and_pass_the_leak_scan_with_the_connector_rules() -> None:
     for path, connector in ((RC_FIXTURE, RevenueCatConnector()), (PLAY_FIXTURE, GooglePlayConnector())):
-        document = load_fixture(path)
+        document = _account(path)
         assert document["fixture_origin"] == ACCOUNT_ORIGIN, path
         assert document["connector"] == connector.id
         leaks = fixture_leaks(
@@ -96,7 +108,7 @@ def test_account_fixtures_are_marked_and_pass_the_leak_scan_with_the_connector_r
 
 
 def test_revenuecat_account_fixture_keeps_customer_ids_only_as_pseudonyms() -> None:
-    document = load_fixture(RC_FIXTURE)
+    document = _account(RC_FIXTURE)
     every = strings(document)
     segments = [m.group(1) for s in every for m in re.finditer(PERSONAL_PATHS[0], s)]
     assert segments, "the probe reads one customer's lists"
@@ -115,7 +127,7 @@ def test_revenuecat_account_fixture_keeps_customer_ids_only_as_pseudonyms() -> N
 
 async def test_revenuecat_account_fixture_replays_through_the_live_probe() -> None:
     connector = RevenueCatConnector({"secret_key": "sk_replay_only"})
-    replay = ReplayTransport(load_fixture(RC_FIXTURE))
+    replay = ReplayTransport(_account(RC_FIXTURE))
     rows = await connector.live_probe(make_client(connector.egress_domains, replay), *WINDOW)
     streams = {key.split(":", 1)[0] for _day, key in rows}
     assert {"customers", "products"} <= streams
@@ -125,7 +137,7 @@ async def test_revenuecat_account_fixture_replays_through_the_live_probe() -> No
 async def test_google_play_account_fixture_replays_through_the_live_probe(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    document = load_fixture(PLAY_FIXTURE)
+    document = _account(PLAY_FIXTURE)
     urls = [urlsplit(e["request"]["url"]) for e in document["exchanges"]]
     bucket = next(u.path.split("/")[4] for u in urls if u.netloc == "storage.googleapis.com")
     package = next(u.path.split("/")[4] for u in urls if "voidedpurchases" in u.path)
@@ -354,3 +366,34 @@ def test_charts_list_leaves_out_the_cohortless_snapshot_chart() -> None:
     assert not set(SNAPSHOT_CHARTS) & set(CHARTS)
     with pytest.raises(BadResponse, match="cohort is not a timestamp"):
         parse_chart("subscription_status", snapshot, *WINDOW)
+
+
+# --- real-account recordings stay outside the repo ---------------------------------------------------------
+
+
+def test_no_committed_fixture_is_a_real_account_recording() -> None:
+    """Real-account recordings hold the owner's business data and account ids: never in the repo (P4.14)."""
+    committed = [
+        path
+        for path in sorted(SOURCE_FIXTURES.rglob("*.json"))
+        if '"fixture_origin": "account"' in path.read_text(encoding="utf-8", errors="replace")
+    ]
+    assert committed == []
+
+
+def test_a_real_account_recording_is_refused_inside_the_committed_fixture_folder(tmp_path: Path) -> None:
+    async def never(_request: Request) -> Response:
+        raise AssertionError("not called")
+
+    recording = RecordingTransport(never, FixtureRedactor())
+    inside = SOURCE_FIXTURES / "connectors" / "revenuecat" / "account" / "x.json"
+    with pytest.raises(RecordingRefused, match="never written into"):
+        save_fixture(inside, "revenuecat", recording, origin=ACCOUNT_ORIGIN)
+    assert not inside.exists()
+
+
+def test_the_account_fixture_folder_comes_from_the_environment_or_the_home_default() -> None:
+    assert account_fixture_root({"MIA_ACCOUNT_FIXTURES": "/srv/rec"}) == Path("/srv/rec")
+    assert account_fixture_root({}) == Path("~/.config/mia/account-fixtures").expanduser()
+    env = {"MIA_ACCOUNT_FIXTURES": "/srv/rec"}
+    assert account_fixture("ga4", "a.json", env) == Path("/srv/rec/ga4/a.json")

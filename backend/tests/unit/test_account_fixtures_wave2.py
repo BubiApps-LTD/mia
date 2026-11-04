@@ -2,7 +2,7 @@
 
 """Acceptance test for P5.10: real-account fixtures and live check for GA4 and AppLovin MAX.
 
-- The account fixtures (``tests/fixtures/connectors/<id>/account/``, ``fixture_origin: account``) were
+- The account fixtures (``fixture_origin: account``, in the account fixture folder outside the repo) were
   recorded with ``mia dev record`` from the owner's accounts (the PX v4 GA4 property, the MAX Report Key)
   through the P4.19 read-only guard. Both connectors pull a window, so the recording is the connector's
   ``pull`` (the read ``mia dev live-check`` makes); MAX is one day (2026-11-01, about 2,600 rows). They
@@ -28,15 +28,21 @@ from mia.connectors.applovin_max.connector import USER_STREAM, AppLovinMaxConnec
 from mia.connectors.applovin_max.fake import CSV_HEADER, CSV_HOST, FakeMaxApi, docs_sample
 from mia.connectors.applovin_max.reports import report_url, revenue_row, user_rows
 from mia.connectors.base import BadResponse, make_client
-from mia.connectors.base.recorder import ACCOUNT_ORIGIN, ReplayTransport, fixture_leaks, load_fixture
+from mia.connectors.base.recorder import (
+    ACCOUNT_FIXTURES_ENV,
+    ACCOUNT_ORIGIN,
+    ReplayTransport,
+    account_fixture,
+    fixture_leaks,
+    load_fixture,
+)
 from mia.connectors.ga4.connector import ENV_KEY_FILE, ENV_PROPERTY, Ga4Connector
 from mia.connectors.ga4.reports import EVENTS_DAILY
 from mia.lake.writer import LakeWriter
 
-FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "connectors"
-GA4_FIXTURE = FIXTURES / "ga4" / "account" / "2026-10-31_2026-11-02.json"
+GA4_FIXTURE = account_fixture("ga4", "2026-10-31_2026-11-02.json")
 GA4_WINDOW = (date(2026, 10, 31), date(2026, 11, 2))
-MAX_FIXTURE = FIXTURES / "applovin_max" / "account" / "2026-11-01_2026-11-01.json"
+MAX_FIXTURE = account_fixture("applovin_max", "2026-11-01_2026-11-01.json")
 MAX_DAY = date(2026, 11, 1)
 GCS_LINK = (
     "https://storage.googleapis.com/applovin-externalreports/max/2026-11-01/a.b-android.csv"
@@ -44,11 +50,16 @@ GCS_LINK = (
 )
 
 
+def _account(path: Path) -> dict[str, Any]:
+    """A real-account recording from the owner's machine (never committed, P4.14); skip without it."""
+    if not path.is_file():
+        pytest.skip(f"real-account recording not on this machine: {path} (set {ACCOUNT_FIXTURES_ENV})")
+    return load_fixture(path)
+
+
 def _ga4_property() -> str:
     url: str = next(
-        e["request"]["url"]
-        for e in load_fixture(GA4_FIXTURE)["exchanges"]
-        if "runReport" in e["request"]["url"]
+        e["request"]["url"] for e in _account(GA4_FIXTURE)["exchanges"] if "runReport" in e["request"]["url"]
     )
     return urlsplit(url).path.split("/")[3].removesuffix(":runReport")
 
@@ -58,7 +69,7 @@ def _ga4_property() -> str:
 
 def test_account_fixtures_are_marked_reads_and_pass_the_leak_scan() -> None:
     for path, connector_id in ((GA4_FIXTURE, "ga4"), (MAX_FIXTURE, "applovin_max")):
-        document = load_fixture(path)
+        document = _account(path)
         assert document["fixture_origin"] == ACCOUNT_ORIGIN, path
         assert document["connector"] == connector_id
         assert fixture_leaks(document) == [], path
@@ -78,7 +89,7 @@ async def test_ga4_account_fixture_replays_through_pull_with_the_property_time_z
     monkeypatch.delenv(ENV_PROPERTY, raising=False)
     prop = _ga4_property()
     connector = Ga4Connector(property_id=prop, now=lambda: datetime(2026, 11, 4, 7, 30, tzinfo=UTC))
-    client = make_client(connector.egress_domains, ReplayTransport(load_fixture(GA4_FIXTURE)))
+    client = make_client(connector.egress_domains, ReplayTransport(_account(GA4_FIXTURE)))
     pulled = await connector.pull(client, *GA4_WINDOW)
     assert len(pulled) == 407
     assert {d for d, _ in pulled} == {"2026-10-31", "2026-11-01", "2026-11-02"}
@@ -89,7 +100,7 @@ async def test_ga4_account_fixture_replays_through_pull_with_the_property_time_z
 
 
 async def test_max_account_fixture_replays_through_pull_and_reads_scientific_ecpm() -> None:
-    document = load_fixture(MAX_FIXTURE)
+    document = _account(MAX_FIXTURE)
     connector = AppLovinMaxConnector({"report_key": "replay-only-key"})
     client = make_client(connector.egress_domains, ReplayTransport(document))
     pulled = await connector.pull(client, MAX_DAY, MAX_DAY)

@@ -41,7 +41,7 @@ from mia import sitegen
 from mia.backup import BackupError, create_backup, prune_local, restore_backup
 from mia.connectors.base import ConnectorError, Transport
 from mia.connectors.base.readonly import skipped_streams
-from mia.connectors.base.recorder import RecordingRefused, record
+from mia.connectors.base.recorder import RecordingRefused, account_fixture, record
 from mia.connectors.livecheck import (
     LiveResult,
     choose,
@@ -379,11 +379,13 @@ def _dev_record(
             print(f"mia dev record: environment variable {name} is not set", file=sys.stderr)
             return 1
         secret_values.append(value)
-    out = (
-        Path(args.out)
-        if args.out
-        else Path("tests/fixtures/connectors") / connector.id / f"{start}_{end}.json"
-    )
+    name = f"{start}_{end}.json"
+    if args.out:
+        out = Path(args.out)
+    elif transport is None:  # a network recording holds real account data: outside the repo (P4.14)
+        out = account_fixture(connector.id, name)
+    else:
+        out = Path("tests/fixtures/connectors") / connector.id / name
     try:
         path = asyncio.run(
             record(
@@ -585,7 +587,9 @@ def _parser() -> argparse.ArgumentParser:
         help="environment variable holding a credential value to scrub from the fixture (repeatable)",
     )
     rec.add_argument(
-        "--out", help="fixture file (default: tests/fixtures/connectors/<connector>/<start>_<end>.json)"
+        "--out",
+        help="fixture file (default: <account fixture folder>/<connector>/<start>_<end>.json for a real "
+        "account, $MIA_ACCOUNT_FIXTURES or ~/.config/mia/account-fixtures; never inside the repo)",
     )
     rec.add_argument(
         "--probe",
