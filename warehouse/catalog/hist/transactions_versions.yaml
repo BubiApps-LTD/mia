@@ -60,6 +60,9 @@ columns:
 - name: product_id
   source_field: product_identifier
   description: The store product id (export) or RevenueCat's product id (rest).
+- name: product_display_name
+  source_field: product_display_name
+  description: "The product's display name as RevenueCat reports it (free text the developer set, untrusted); NULL for rest and in export files without the column."
 - name: store
   source_field: store
   description: The store, as reported (app_store, play_store, stripe, ...).
@@ -69,6 +72,9 @@ columns:
 - name: country
   source_field: country
   description: ISO 3166 alpha-2 country of the purchase, as reported.
+- name: country_source
+  source_field: country_source
+  description: "Where RevenueCat got country from, as reported (the store or an estimate); NULL for rest and in export files without the column."
 - name: environment
   source_field: is_sandbox
   description: production or sandbox.
@@ -93,6 +99,12 @@ columns:
 - name: expires_at
   source_field: end_time
   description: When the period of the transaction ends (UTC).
+- name: effective_end_time
+  source_field: effective_end_time
+  description: "When the transaction's access ends as RevenueCat reports it, which can differ from expires_at (UTC); NULL for rest and in export files without the column."
+- name: auto_resume_time
+  source_field: auto_resume_time
+  description: "When a paused Google Play subscription resumes, as reported (UTC); NULL when not paused, for rest and in export files without the column."
 - name: refunded_at
   source_field: refunded_at
   description: When the transaction was refunded (UTC); NULL if not refunded.

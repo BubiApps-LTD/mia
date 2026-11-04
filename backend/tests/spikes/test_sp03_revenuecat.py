@@ -4,7 +4,8 @@
 
 - The export mapping lists every official Transactions column once; a column marked ``kept`` is in the raw
   schema the parser writes, a ``gap`` column is not (so a parser change must update the mapping and the
-  ADR), and every ``core.transactions.<col>`` target is a column ``core.transactions`` really has.
+  ADR), and every ``core.transactions.<col>`` target is a column ``core.transactions`` really has. Since
+  P4.20 every official column is kept, and the four useful former gaps reach ``core.transactions``.
 - The scan request model equals the requests ``RevenueCatConnector.scan`` sends to the fake API.
 - The duration estimates behind ADR-0032: at the measured round trip the as-built scan misses the
   "100k customers < 6 h" criterion, and even at the declared pace 1M customers do not fit a night.
@@ -40,12 +41,13 @@ REPO = Path(__file__).resolve().parents[3]
 MEASURED_LATENCY = 0.348  # mean round trip of 600 per-customer requests, PX v4 project, 2026-11-04
 PILOT_CUSTOMERS = 196_000  # every customer page of the PX v4 project listed on 2026-11-04
 RAW_ONLY = {"source_date", "source_tz", "export_file", "source_revision"}
+P420_SURFACED = ("effective_end_time", "country_source", "product_display_name", "auto_resume_time")
 
 
 def test_every_official_column_is_mapped_once() -> None:
     names = [c.name for c in EXPORT_COLUMNS]
     assert len(names) == len(set(names)) == 46
-    assert {c.status for c in EXPORT_COLUMNS} == {KEPT, GAP}
+    assert {c.status for c in EXPORT_COLUMNS} <= {KEPT, GAP}
     assert all(c.origin == "docs" for c in EXPORT_COLUMNS)
 
 
@@ -55,17 +57,9 @@ def test_kept_and_gap_match_the_parser() -> None:
     gaps = {c.name for c in EXPORT_COLUMNS if c.status == GAP}
     assert kept == raw
     assert not gaps & raw
-    assert gaps == {
-        "country_source",
-        "product_display_name",
-        "effective_end_time",
-        "first_seen_time",
-        "first_seen_or_purchased_time",
-        "auto_resume_time",
-        "cancel_survey_reason",
-        "enrolled_experiments_by_layer",
-        "payment_objects",
-    }
+    assert gaps == set()  # P4.20 kept the nine columns SP-03 found dropped
+    targets = {c.name: c.target for c in EXPORT_COLUMNS}
+    assert {n: targets[n] for n in P420_SURFACED} == {n: f"core.transactions.{n}" for n in P420_SURFACED}
 
 
 def test_core_targets_exist() -> None:

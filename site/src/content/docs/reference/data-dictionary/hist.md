@@ -1492,9 +1492,11 @@ Every pull version of core.transactions: the rows of every complete pull, the re
 | `rc_original_app_user_id` |  | RevenueCat's original app user id of the customer. | source field rc_original_app_user_id; personal data: pseudonymous_id |
 | `rc_last_seen_app_user_id_alias` |  | The app user id RevenueCat last saw for the customer. | source field rc_last_seen_app_user_id_alias; personal data: pseudonymous_id |
 | `product_id` |  | The store product id (export) or RevenueCat's product id (rest). | source field product_identifier |
+| `product_display_name` |  | The product's display name as RevenueCat reports it (free text the developer set, untrusted); NULL for rest and in export files without the column. | source field product_display_name |
 | `store` |  | The store, as reported (app_store, play_store, stripe, ...). | source field store |
 | `platform` |  | The platform of the purchase, as reported. | source field platform |
 | `country` |  | ISO 3166 alpha-2 country of the purchase, as reported. | source field country |
+| `country_source` |  | Where RevenueCat got country from, as reported (the store or an estimate); NULL for rest and in export files without the column. | source field country_source |
 | `environment` |  | production or sandbox. | source field is_sandbox |
 | `ownership_type` |  | PURCHASED or FAMILY_SHARED, as reported. | source field ownership_type |
 | `product_duration` |  | ISO 8601 duration of the product's period, as reported. | source field product_duration |
@@ -1503,6 +1505,8 @@ Every pull version of core.transactions: the rows of every complete pull, the re
 | `offer_type` |  | The kind of store offer, as reported. | source field offer_type |
 | `purchased_at` |  | When the transaction started (UTC). | source field start_time |
 | `expires_at` |  | When the period of the transaction ends (UTC). | source field end_time |
+| `effective_end_time` |  | When the transaction's access ends as RevenueCat reports it, which can differ from expires_at (UTC); NULL for rest and in export files without the column. | source field effective_end_time |
+| `auto_resume_time` |  | When a paused Google Play subscription resumes, as reported (UTC); NULL when not paused, for rest and in export files without the column. | source field auto_resume_time |
 | `refunded_at` |  | When the transaction was refunded (UTC); NULL if not refunded. | source field refunded_at |
 | `unsubscribe_detected_at` |  | When RevenueCat saw auto-renewal turned off (UTC). | source field unsubscribe_detected_at |
 | `billing_issues_detected_at` |  | When RevenueCat saw a billing issue (UTC). | source field billing_issues_detected_at |

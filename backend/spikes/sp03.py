@@ -52,7 +52,7 @@ from mia.connectors.revenuecat.fake import FakeProject, FakeRevenueCatApi
 KEPT: Final = "kept"
 """Parsed into ``raw.revenuecat__transactions`` (``export.TRANSACTIONS_SCHEMA``)."""
 GAP: Final = "gap"
-"""In the official export, dropped by today's parser (``parse_export_row`` keeps known columns only)."""
+"""In the official export, dropped by the parser (it keeps known columns only); none since P4.20."""
 
 
 @dataclass(frozen=True)
@@ -67,14 +67,14 @@ EXPORT_COLUMNS: Final[tuple[ExportColumn, ...]] = (
     ExportColumn("rc_original_app_user_id", KEPT, "core.transactions.rc_original_app_user_id"),
     ExportColumn("rc_last_seen_app_user_id_alias", KEPT, "core.transactions.rc_last_seen_app_user_id_alias"),
     ExportColumn("country", KEPT, "core.transactions.country"),
-    ExportColumn("country_source", GAP, "core.transactions.country_source (estimated vs store country)"),
+    ExportColumn("country_source", KEPT, "core.transactions.country_source"),
     ExportColumn("product_identifier", KEPT, "core.transactions.product_id"),
-    ExportColumn("product_display_name", GAP, "core.transactions.product_display_name"),
+    ExportColumn("product_display_name", KEPT, "core.transactions.product_display_name"),
     ExportColumn("product_duration", KEPT, "core.transactions.product_duration"),
     ExportColumn("start_time", KEPT, "core.transactions.purchased_at"),
     ExportColumn("end_time", KEPT, "core.transactions.expires_at"),
     ExportColumn("grace_period_end_time", KEPT, "raw"),
-    ExportColumn("effective_end_time", GAP, "core.transactions.effective_end_time"),
+    ExportColumn("effective_end_time", KEPT, "core.transactions.effective_end_time"),
     ExportColumn("store", KEPT, "core.transactions.store"),
     ExportColumn("is_auto_renewable", KEPT, "core.transactions.is_auto_renewable"),
     ExportColumn("is_trial_period", KEPT, "core.transactions.is_trial_period"),
@@ -104,14 +104,14 @@ EXPORT_COLUMNS: Final[tuple[ExportColumn, ...]] = (
     ExportColumn("updated_at", KEPT, "core.transactions.updated_at"),
     ExportColumn("offer", KEPT, "core.transactions.offer"),
     ExportColumn("offer_type", KEPT, "core.transactions.offer_type"),
-    ExportColumn("first_seen_time", GAP, "core.customers.first_seen_at (export copy)"),
-    ExportColumn("first_seen_or_purchased_time", GAP, "raw (not selected by default)"),
-    ExportColumn("auto_resume_time", GAP, "core.transactions.auto_resume_time (Play pause)"),
+    ExportColumn("first_seen_time", KEPT, "raw (core.customers.first_seen_at comes from REST)"),
+    ExportColumn("first_seen_or_purchased_time", KEPT, "raw (not selected by default)"),
+    ExportColumn("auto_resume_time", KEPT, "core.transactions.auto_resume_time"),
     ExportColumn(
-        "cancel_survey_reason", GAP, "raw (Play survey free text, untrusted; not selected by default)"
+        "cancel_survey_reason", KEPT, "raw (Play survey free text, untrusted; not selected by default)"
     ),
-    ExportColumn("enrolled_experiments_by_layer", GAP, "raw (JSON)"),
-    ExportColumn("payment_objects", GAP, "raw (JSON; not selected by default)"),
+    ExportColumn("enrolled_experiments_by_layer", KEPT, "raw (JSON)"),
+    ExportColumn("payment_objects", KEPT, "raw (JSON; not selected by default)"),
 )
 """Every Transactions column of the official export (read 2026-11-04) and where MIA puts it."""
 
