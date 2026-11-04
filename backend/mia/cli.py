@@ -386,7 +386,9 @@ def _dev_record(
     )
     try:
         path = asyncio.run(
-            record(connector, start, end, out, secret_values=secret_values, transport=transport)
+            record(
+                connector, start, end, out, secret_values=secret_values, transport=transport, probe=args.probe
+            )
         )
     except (RecordingRefused, ConnectorError) as exc:
         print(f"mia dev record: {type(exc).__name__}: {exc}", file=sys.stderr)
@@ -584,6 +586,11 @@ def _parser() -> argparse.ArgumentParser:
     )
     rec.add_argument(
         "--out", help="fixture file (default: tests/fixtures/connectors/<connector>/<start>_<end>.json)"
+    )
+    rec.add_argument(
+        "--probe",
+        action="store_true",
+        help="record the connector's bounded live probe (the live-check read) instead of the full pull",
     )
     live = dev_commands.add_parser(
         "live-check",

@@ -144,7 +144,14 @@ DOCS_TOKEN: Final = "mia-docs-token"  # noqa: S105 - a placeholder only a fake A
 """Sent when no key is configured: only a fake API accepts it (contract suite, documentation fixtures)."""
 NO_BUCKET: Final = "pubsite_prod_rev_00000000000000000000"
 NO_PACKAGE: Final = "com.example.contract"
-_BUCKET: Final = re.compile(r"\A(?:gs://)?(pubsite_prod(?:_rev)?_(\d+))/?\Z")
+_BUCKET: Final = re.compile(r"\A(?:gs://)?(pubsite_prod(?:_rev)?_(\d+))(?:/[^\s]*)?\Z")
+"""``gs://pubsite_prod_<number>`` (current consoles) or ``pubsite_prod_rev_<number>`` (older ones), with or
+without a folder path: Play Console's "Copy Cloud Storage URI" button copies the folder of a report
+(``gs://pubsite_prod_<number>/earnings/``); only the bucket name is kept (P4.14 live check)."""
+PROBE_OBJECTS: Final = 50
+"""Objects the live check (``live_probe``) lists per bucket family: one page, never followed."""
+PROBE_REPORTS: Final = ("installs", "crashes")
+"""Statistics the live check downloads (the app's newest ``_overview`` file): counts only, no free text."""
 
 TS: Final = pa.timestamp("us", tz="UTC")
 VOIDED_SCHEMA: Final[pa.Schema] = schema_of(
@@ -413,7 +420,7 @@ class GooglePlayConnector:
         return AccessTokens(None, self._now, static=DOCS_TOKEN)
 
     def bucket(self, credential: Mapping[str, str] | None = None) -> str:
-        """The report bucket's name (``pubsite_prod_rev_<id>``) from the pasted Cloud Storage URI."""
+        """The report bucket's name (``pubsite_prod_<id>``) from the pasted Cloud Storage URI."""
         chosen = credential if credential is not None else self._credential
         text = (
             str(chosen.get("bucket_uri") or "")
@@ -422,7 +429,7 @@ class GooglePlayConnector:
         ).strip()
         match = _BUCKET.match(text)
         if match is None:
-            raise AuthError("the bucket is not a Play Console report bucket (gs://pubsite_prod_rev_<number>)")
+            raise AuthError("the bucket is not a Play Console report bucket (gs://pubsite_prod_<number>)")
         return match.group(1)
 
     def account_id(self, credential: Mapping[str, str] | None = None) -> str:
@@ -538,12 +545,17 @@ class GooglePlayConnector:
                     cursor[name] = (generation, md5)
                     continue
                 rows = object_rows(obj, await self.download(client, tokens, bucket, obj))
+                if obj.month is not None:
+                    first, last = obj.month, month_end(obj.month)
+                else:  # a cumulative file: its first to last line day (today when it has no line)
+                    days = [row["source_date"] for row in rows] or [self._now().astimezone(UTC).date()]
+                    first, last = min(days), max(days)
                 meta = PullMeta(
                     source=SOURCE,
                     stream=family.stream,
                     account_id=account,
-                    window_start=obj.month,
-                    window_end=month_end(obj.month),
+                    window_start=first,
+                    window_end=last,
                     source_revision=obj.revision,
                     api_version=STORAGE_API_VERSION,
                 )
@@ -673,6 +685,42 @@ class GooglePlayConnector:
         for first, last in split_window(start, end, self.max_window_days):
             for row in await self.voided_purchases(client, tokens, package, first, last):
                 out.append((row["source_date"].isoformat(), str(row["order_id"])))
+        return out
+
+    async def live_probe(self, client: HttpClient, start: date, end: date) -> list[tuple[str, str]]:
+        """A bounded read for ``mia dev live-check`` and ``mia dev record --probe`` (P4.14).
+
+        The voided purchases of the window (as ``pull``), one listing page of every bucket family (each
+        listed name must still match its family's file name pattern, so a renamed report fails here) and
+        the app's newest ``installs`` and ``crashes`` overview files, parsed as the bucket pull parses them.
+        Reviews and cancellation files carry user text and are listed, never downloaded.
+        """
+        tokens, package, bucket = self._tokens_for(None), self.package, self.bucket()
+        out = await self.pull(client, start, end)
+        for family in BUCKET_FAMILIES:
+            listed = await self.list_objects(
+                client, tokens, bucket, family.prefix, limit=PROBE_OBJECTS, first_page_only=True
+            )
+            known = [o for n, g, m in listed if (o := classify(n, g, m, family)) is not None]
+            if listed and not known:
+                raise BadResponse(
+                    f"bucket {family.prefix}: no listed object matches the {family.stream} names"
+                )
+            out += [("", f"{family.stream}:{o.name}") for o in known]
+        stats = {f.prefix.split("/")[1]: f for f in BUCKET_FAMILIES if f.daily}
+        for report in PROBE_REPORTS:
+            family = stats[report]
+            prefix = f"{family.prefix}{report}_{package}_"
+            listed = await self.list_objects(client, tokens, bucket, prefix, first_page_only=True)
+            overviews = [
+                o
+                for n, g, m in listed
+                if (o := classify(n, g, m, family)) is not None and o.dimension == "overview"
+            ]
+            if overviews:
+                newest = max(overviews, key=lambda o: (o.month or date.min, o.name))
+                rows = object_rows(newest, await self.download(client, tokens, bucket, newest))
+                out += [(row["source_date"].isoformat(), f"{family.stream}:{newest.name}") for row in rows]
         return out
 
     # --- reviews --------------------------------------------------------------------------------------

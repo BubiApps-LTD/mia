@@ -140,6 +140,31 @@ SECRET_KEY_ENV: Final = "MIA_REVENUECAT_SECRET_KEY"  # noqa: S105 - a variable n
 _NO_KEY: Final = "no-key-configured"
 """Sent when neither a credential nor the environment names a key: only a fake API accepts it."""
 
+ATTRIBUTION_ATTRIBUTES: Final = frozenset(
+    {
+        "$mediaSource", "$campaign", "$adGroup", "$ad", "$keyword", "$creative", "$appleAdsCampaignId",
+        "$appleAdsAdGroupId", "$appleAdsKeywordId", "$appleAdsAdId", "$appleAdsOrgId",
+        "$appleAdsCountryOrRegion", "$claimType", "$conversionType", "$supplyPlacement",
+        "$attConsentStatus",
+    }
+)  # fmt: skip
+"""Customer attributes a recorded fixture keeps in clear (``link.attribution_claims`` reads them); every
+other attribute value (``$email``, ``$idfa``, push tokens, custom attributes) is pseudonymised (P4.14)."""
+PERSONAL_PATHS: Final = (r"/customers/([^/?#]+)",)
+"""The customer id in a per-customer URL is the developer's app user id: a fixture keeps its pseudonym."""
+
+
+def personal_json(obj: Mapping[str, Any]) -> frozenset[str]:
+    """The personal keys of one RevenueCat v2 object (``mia dev record``, P4.14): a customer's ``id`` (the
+    app user id) and the value of a customer attribute that is not an attribution field."""
+    kind = obj.get("object")
+    if kind == "customer":
+        return frozenset({"id"})
+    if kind == "customer.attribute" and obj.get("name") not in ATTRIBUTION_ATTRIBUTES:
+        return frozenset({"value"})
+    return frozenset()
+
+
 PERMISSION_PROJECTS: Final = "project_configuration:projects:read"
 PERMISSION_APPS: Final = "project_configuration:apps:read"
 PERMISSION_PRODUCTS: Final = "project_configuration:products:read"
@@ -500,6 +525,18 @@ class RevenueCatConnector:
     RAW_SCHEMAS: Mapping[str, pa.Schema] = RAW_SCHEMAS
     full_snapshot: bool = True
     """``connector:contract`` checks a full-snapshot connector without windows (no date filter)."""
+    account_personal_fields: frozenset[str] = frozenset(
+        {
+            "original_customer_id",
+            "store_subscription_identifier",
+            "store_purchase_identifier",
+            "starting_after",
+        }
+    )
+    """Keys an account recording pseudonymises besides the recorder's defaults (``customer_id`` among
+    them); ``starting_after`` is the list cursor, which names the last customer of a page (P4.14)."""
+    personal_paths: tuple[str, ...] = PERSONAL_PATHS
+    personal_json = staticmethod(personal_json)
 
     def __init__(
         self,

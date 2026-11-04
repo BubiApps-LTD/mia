@@ -171,8 +171,8 @@ def test_mia_pulls_standard_reports_and_page_title_is_detailed_only() -> None:
         assert "Page Title" in fields
     engagement_detailed = set(DETAILED_ONLY_FIELDS["App Store Discovery and Engagement"])
     assert not engagement_detailed & set(asc_fake.ENGAGEMENT_COLUMNS)
-    # Known fixture gap (P4.14 re-records it): the docs-built downloads header carries the Detailed-only
-    # fields. When P4.14 fixes the fake, this set becomes empty and the docs note is updated.
+    # Known fixture gap (P4.25 re-records it): the docs-built downloads header carries the Detailed-only
+    # fields. When P4.25 fixes the fake, this set becomes empty and the docs note is updated.
     assert set(DETAILED_ONLY_FIELDS["App Downloads"]) & set(asc_fake.DOWNLOAD_COLUMNS) == {
         "Source Info",
         "Campaign",

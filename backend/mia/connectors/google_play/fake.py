@@ -87,6 +87,15 @@ def utf16(text: str) -> bytes:
     return codecs.BOM_UTF16_LE + text.encode("utf-16-le")
 
 
+def content_type(data: bytes) -> str:
+    """The ``Content-Type`` Cloud Storage answers for a report file (seen in the P4.14 live check)."""
+    if data[:2] == codecs.BOM_UTF16_LE:
+        return "text/csv; charset=utf-16le"
+    if data[:4] == b"PK\x03\x04":
+        return "application/zip"
+    return "text/csv"
+
+
 def zipped(member: str, text: str) -> bytes:
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w") as archive:
@@ -520,7 +529,7 @@ class FakeGooglePlayApi:
         if any(name.startswith(f) for f in self.forbidden if "/" in f):
             return _error(403, "The caller does not have storage.objects.get access.", "forbidden")
         self.downloads.append(name)
-        return Response(200, obj.data, {"Content-Type": "application/octet-stream"})
+        return Response(200, obj.data, {"Content-Type": content_type(obj.data)})
 
     # --- Reporting API ---
 

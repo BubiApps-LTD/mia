@@ -35,13 +35,16 @@ CHARTS: Final = (
     "mrr_movement",
     "refund_rate",
     "revenue",
-    "subscription_status",
     "trial_conversion_rate",
     "trials",
     "trials_movement",
     "trials_new",
 )
-"""The charts pulled by default (daily resolution); P4.14 checks the list against a real project."""
+"""The charts pulled by default (daily resolution), checked against a real project in P4.14: every one
+answers one value per cohort day. ``subscription_status`` is left out: it is a current-state chart whose
+values carry no cohort (``start_date`` is null), so it has no daily series to pull (SNAPSHOT_CHARTS)."""
+SNAPSHOT_CHARTS: Final = ("subscription_status",)
+"""Charts the P4.14 live check found to answer without cohorts; ``parse_chart`` refuses them."""
 CHARTS_RATE_LIMIT: Final = RateLimitSpec(
     requests_per_second=0.4,
     requests_per_hour=1500,
