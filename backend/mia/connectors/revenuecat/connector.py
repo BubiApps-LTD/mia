@@ -23,8 +23,9 @@ five pulls of the project (the RevenueCat project id is the stream's account):
   ``products`` → ``core.products``; ``purchases`` → ``core.transactions`` while the project has no export.
 - **Budget (P4.21, ADR-0032):** when a full scan's estimate at the declared pace exceeds 6 hours, the scan
   is bounded: the list is still read in full, but the per-customer reads go only to the customers
-  ``budget.select_customers`` picks (overdue for the ``REREAD_DAYS`` bound, never read, ``last_seen_at``
-  moved, today's rolling slice), capped at the requests the budget leaves. ``customers.details_read`` marks
+  ``budget.select_customers`` picks (overdue for the plan's ``refresh_days`` bound, P4.24: at least 14
+  nights, more when the nightly read limit cannot cover the list in 14; never read, ``last_seen_at`` moved,
+  today's rolling slice), capped at the requests the budget leaves. ``customers.details_read`` marks
   the customers read in full tonight; the next night's selection reads that history from the lake.
 - **Replacement:** ``customers`` and ``products`` are ``replace_scope`` by account: the newest complete
   scan is the list. ``subscriptions``, ``purchases`` and ``customer_attributes`` are ``replace_scope`` by
@@ -76,6 +77,7 @@ from mia.connectors.base.card import ConnectionCheck, DiscoveredPart
 from mia.connectors.base.spec import RateLimitSpec
 from mia.connectors.revenuecat.budget import (
     IN_FLIGHT,
+    REREAD_DAYS,
     CustomerRead,
     Pacer,
     ScanPlan,
@@ -710,7 +712,8 @@ class RevenueCatConnector:
         plan = plan_scan(len(customers), self.rate_limit.requests_per_second)
         if plan.bounded:
             known = history() if history is not None else {}
-            selected = select_customers(customers, known, self._today(), plan.read_limit)
+            days = plan.refresh_days or REREAD_DAYS  # no bound: the limit is 0, nothing is selected
+            selected = select_customers(customers, known, self._today(), plan.read_limit, days=days)
         else:
             selected = [str(c["customer_id"]) for c in customers]
 
@@ -1076,9 +1079,11 @@ class RevenueCatConnector:
         if complete:
             return first, plan_scan(count, rps).card_text(rps)
         lower = duration_text(estimate_seconds(count, rps)).removeprefix("about ")
+        days = plan_scan(count, rps).refresh_days or REREAD_DAYS  # the probe stops far below a 0 limit
         return first, (
             f"at least {count:,} customers: a full nightly scan takes over {lower} at "
-            f"RevenueCat's rate limit (about 1 hour per 10,000 customers). {bounded_advice(rps)}"
+            f"RevenueCat's rate limit (about 1 hour per 10,000 customers). "
+            f"{bounded_advice(rps, days, at_least=True)}"
         )
 
     async def _test_optional(

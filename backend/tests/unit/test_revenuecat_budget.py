@@ -8,6 +8,9 @@
   names the estimate and recommends the export and webhook paths.
 - **Selection:** a bounded scan reads new customers and customers whose ``last_seen_at`` moved the same
   night, and every customer again within ``REREAD_DAYS``, never more than the budget's limit.
+- **Refresh bound (P4.24):** the re-read bound is ``max(14, ceil(customers / read_limit))`` nights: 1M
+  customers at 8 a second report at least 19 days (not 14) in the plan, the card and the connection test,
+  and a scan run night after night on a fake clock re-reads every customer within that bound.
 - **Replacement (V-02):** the per-customer streams are ``replace_scope`` by account x customer: the
   customer's newest complete read is its state, a read without items replaces older rows through its marker
   row, and a failed read publishes nothing for that customer (its previous read stays in ``core``).
@@ -192,6 +195,66 @@ def test_the_plan_bounds_a_scan_whose_estimate_exceeds_six_hours() -> None:
     assert "Scheduled Data Exports" not in small.card_text(RPS)
 
 
+def test_the_refresh_bound_follows_the_nightly_read_limit() -> None:
+    huge = plan_scan(1_000_000, RPS)
+    assert huge.bounded
+    assert huge.read_limit == 54_266  # (6 h x 8/s - 10,000 list pages - 2) // 3
+    assert REREAD_DAYS * huge.read_limit < 1_000_000  # 14 nights cannot cover the list
+    assert huge.refresh_days is not None
+    assert huge.refresh_days >= 19
+    assert (huge.refresh_days - 1) * huge.read_limit < 1_000_000 <= huge.refresh_days * huge.read_limit
+    text = huge.card_text(RPS)
+    assert f"re-read within {huge.refresh_days} days" in text
+    assert "14 days" not in text
+    # a project whose limit covers the list in 14 nights keeps the 14-day floor
+    assert plan_scan(100_000, RPS).refresh_days == REREAD_DAYS
+    assert budget.refresh_days(10, 5) == REREAD_DAYS
+    # the list pages alone fill the budget: no bound is reachable, and the card says so
+    none = plan_scan(20_000_000, RPS)
+    assert none.read_limit == 0
+    assert none.refresh_days is None
+    assert "no refresh bound can be met" in none.card_text(RPS)
+    assert "re-read within" not in none.card_text(RPS)
+    # a partial count (the connection probe) gives a lower bound
+    assert "within 19 days or more" in budget.bounded_advice(RPS, 19, at_least=True)
+
+
+async def test_a_bounded_scan_rereads_every_customer_within_the_refresh_bound_on_a_fake_clock(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The 1M-at-8/s ratio scaled down: at 0.02 requests a second, 2,600 customers leave 134 reads a night."""
+    slow = 0.02
+    monkeypatch.setattr(rc, "plan_scan", lambda n, rps: plan_scan(n, slow))
+    p = project(2_600)
+    ids = [str(c["id"]) for c in p.customers]
+    plan = plan_scan(len(ids), slow)
+    assert plan.read_limit == 134
+    days = plan.refresh_days
+    assert days is not None
+    assert days >= 19  # 14 nights x 134 reads cover only 1,876 of the 2,600 customers
+    api = FakeRevenueCatApi([p], page_size=100)
+    day = [date(2026, 11, 1)]
+    history: dict[str, CustomerRead] = {}
+    last_read: dict[str, date] = {}
+    for night in range(3 * days):
+        day[0] = date(2026, 11, 1) + timedelta(days=night)
+        connector = RevenueCatConnector(
+            CREDENTIAL, transport=api, now=lambda: datetime.combine(day[0], datetime.min.time(), UTC)
+        )
+        result = await connector.scan_project(
+            make_client(connector.egress_domains, api), PROJECT, history=lambda: history
+        )
+        assert result.plan.refresh_days == days
+        assert len(result.read) <= plan.read_limit
+        at = datetime.combine(day[0], datetime.min.time(), UTC) + timedelta(hours=3)
+        for cid in result.read:
+            history[cid] = CustomerRead(datetime(2026, 11, 1, tzinfo=UTC), at)
+            last_read[cid] = day[0]
+        if night >= days - 1:  # the first cycle is over: every customer has a read within the bound
+            assert set(last_read) == set(ids)
+            assert all((day[0] - read).days < days for read in last_read.values())
+
+
 async def test_the_connection_test_shows_the_estimate_and_recommends_the_export_for_a_large_project() -> None:
     small = await RevenueCatConnector(
         transport=FakeRevenueCatApi([project(250)], page_size=100)
@@ -201,6 +264,7 @@ async def test_the_connection_test_shows_the_estimate_and_recommends_the_export_
     api = FakeRevenueCatApi([project(1_200)], page_size=100)
     large = await RevenueCatConnector(transport=api).test_connection(CREDENTIAL)
     assert "at least 1,000 customers" in large.message
+    assert f"re-read within {REREAD_DAYS} days or more" in large.message  # a lower bound from the probe
     assert "Scheduled Data Exports bucket (transactions) and the webhook" in large.message
     listed = [u for u in api.seen if u.split("?")[0].endswith(f"{PROJECT}/customers")]
     assert len(listed) == rc.SIZE_PROBE_PAGES  # the probe stops; it never reads the whole list

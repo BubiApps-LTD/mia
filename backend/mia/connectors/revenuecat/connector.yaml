@@ -110,8 +110,9 @@ streams:
       The whole customer list every night (no updated-since filter), with three requests per customer for
       the details at up to 480 requests a minute (about 1 hour per 10,000 customers). Above a 6-hour
       estimate (about 57,000 customers) the details are read only for new, recently seen and a rolling
-      slice of customers, so every customer is re-read within 14 days; details_read marks the customers read
-      in full that night. Use the Scheduled Data Exports and webhook paths for the changes in between.
+      slice of customers, so every customer is re-read within max(14, customers / nightly read limit) days
+      (19 days at 1,000,000 customers; the connection test states the project's bound) while new and
+      recently seen customers fit; details_read marks the customers read in full that night. Use the Scheduled Data Exports and webhook paths for the changes in between.
   - name: subscriptions
     cursor: full_snapshot
     max_window_days: 1
@@ -127,8 +128,8 @@ streams:
       publication_lag_days: 0
     retention_window_days: null
     caveats: >-
-      Current state of every subscription as of its customer's last complete read (every night, or within 14
-      days in a bounded scan of a large project). total_revenue_in_usd is
+      Current state of every subscription as of its customer's last complete read (every night, or within
+      the refresh bound of a bounded scan of a large project: at least 14 days, 19 at 1,000,000 customers). total_revenue_in_usd is
       RevenueCat's own USD figure.
   - name: purchases
     cursor: full_snapshot

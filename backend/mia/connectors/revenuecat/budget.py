@@ -13,11 +13,15 @@ the bounded scan that do not talk to the network:
 - **Plan** (``plan_scan``): after the customer list is read, the estimate of a full scan at the declared
   pace (``ceil(n/100) + 3n + 2`` requests) decides the mode. Up to ``BUDGET_SECONDS`` (6 h, about 57,000
   customers) every customer is read; above it the scan is **bounded**.
+- **Refresh bound** (``refresh_days``, P4.24): a bounded night reads at most ``read_limit`` customers, so
+  every customer can be read again only within ``ceil(customers / read_limit)`` nights, never fewer than
+  ``REREAD_DAYS`` (14). 1,000,000 customers at 8 a second leave 54,266 reads a night: 19 days, not 14. A
+  project whose list and catalog alone fill the budget has no bound (``None``), and the card says so.
 - **Selection** (``select_customers``): a bounded scan reads, in this order and up to the requests left in
-  the budget, customers whose last complete read is ``REREAD_DAYS`` or more days old, customers never read,
-  customers whose ``last_seen_at`` moved since their last complete read, and the day's rolling slice (a
-  stable hash of the customer id modulo ``REREAD_DAYS``), so every customer is read again within
-  ``REREAD_DAYS`` days while the new and moving customers fit the budget.
+  the budget, customers whose last complete read is the refresh bound or more days old, customers never
+  read, customers whose ``last_seen_at`` moved since their last complete read, and the day's rolling slice
+  (a stable hash of the customer id modulo the bound), so every customer is read again within the bound
+  while the new and moving customers fit the budget.
 - **History** (``read_history``): the last complete read of every customer comes from the lake itself: the
   newest ``customers`` pull whose row has ``details_read`` true (a pull written before P4.21 has no such
   column: its full scan read every customer).
@@ -45,7 +49,7 @@ IN_FLIGHT: Final = 3
 BUDGET_SECONDS: Final = 6 * 3600
 """A nightly scan whose full-scan estimate at the declared pace exceeds this is bounded (ADR-0032)."""
 REREAD_DAYS: Final = 14
-"""A bounded scan reads every customer again within this many days (the rolling slice is 1/14 a night)."""
+"""The shortest refresh bound: a bounded scan re-reads every customer within ``refresh_days`` (>= 14)."""
 PAGE_LIMIT: Final = 100
 REQUESTS_PER_CUSTOMER: Final = 3
 FIXED_REQUESTS: Final = 2
@@ -86,6 +90,14 @@ def budget_customers(requests_per_second: float) -> int:
     return n
 
 
+def refresh_days(customers: int, read_limit: int) -> int | None:
+    """Nights a bounded scan needs to read every customer again: ``ceil(customers / read_limit)``, at least
+    ``REREAD_DAYS``; ``None`` when the budget leaves no per-customer read at all (no bound is reachable)."""
+    if read_limit <= 0:
+        return None
+    return max(REREAD_DAYS, math.ceil(customers / read_limit))
+
+
 @dataclass(frozen=True)
 class ScanPlan:
     """How one night's scan of a project reads its customers."""
@@ -99,22 +111,40 @@ class ScanPlan:
     read_limit: int
     """The most customers the per-customer reads may cover tonight (all of them when not bounded)."""
 
+    @property
+    def refresh_days(self) -> int | None:
+        """The re-read bound of a bounded scan (``refresh_days``); ``None`` when no bound is reachable."""
+        return refresh_days(self.customers, self.read_limit)
+
     def card_text(self, requests_per_second: float) -> str:
         """The source card's sentence: the estimate and, for a large project, the export and webhook paths."""
         took = duration_text(self.estimated_seconds)
         text = f"{self.customers:,} customers: a full nightly scan takes {took} at RevenueCat's rate limit."
         if not self.bounded:
             return text
-        return text + " " + bounded_advice(requests_per_second)
+        return text + " " + bounded_advice(requests_per_second, self.refresh_days)
 
 
-def bounded_advice(requests_per_second: float) -> str:
-    return (
+def bounded_advice(requests_per_second: float, days: int | None, *, at_least: bool = False) -> str:
+    """The bounded-scan advice with the plan's refresh bound ``days`` (``None``: no bound is reachable);
+    ``at_least`` when the bound comes from a partial customer count (a longer list needs more days)."""
+    head = (
         f"Above {BUDGET_SECONDS // 3600} hours (about {budget_customers(requests_per_second):,} customers) "
         f"MIA reads the customer list every night but re-reads only new customers, recently seen customers "
-        f"and a rolling slice, so every customer is re-read within {REREAD_DAYS} days. Connect the "
-        f"Scheduled Data Exports bucket (transactions) and the webhook (subscription events) for the changes "
-        f"in between."
+        f"and a rolling slice"
+    )
+    if days is None:
+        bound = (
+            ", but at this size the customer list alone fills the nightly budget, so no customer details are "
+            "re-read and no refresh bound can be met."
+        )
+    elif at_least:
+        bound = f", so every customer is re-read within {days} days or more (a longer list needs more days)."
+    else:
+        bound = f", so every customer is re-read within {days} days while new and recently seen ones fit."
+    return (
+        head + bound + " Connect the Scheduled Data Exports bucket (transactions) and the webhook "
+        "(subscription events) for the changes in between."
     )
 
 
@@ -154,6 +184,8 @@ def select_customers(
     days: int = REREAD_DAYS,
 ) -> list[str]:
     """The customer ids a bounded scan reads tonight, at most ``limit``, in priority order.
+
+    ``days`` is the plan's refresh bound (``ScanPlan.refresh_days``).
 
     1. overdue: last complete read ``days`` or more days ago (oldest first), so the bound holds;
     2. never read (list order);
