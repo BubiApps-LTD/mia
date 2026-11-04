@@ -247,8 +247,11 @@ def rolling_share(read_at: Sequence[datetime], today: date, limit: int, days: in
 def read_history(lake: Path, source: str, project_id: str) -> dict[str, CustomerRead]:
     """Every customer's last complete read, from the published ``customers`` pulls of ``project_id``.
 
-    A row counts when its ``details_read`` is true, or when its file has no such column (a full scan from
-    before P4.21). An ``unchanged`` pull counts with its own ``pulled_at`` for the rows of its ``same_as``.
+    A row counts when its ``details_read`` is true or NULL, or when its file has no such column (a full scan
+    from before P4.21). The connector always writes the flag as true or false, so NULL only comes from such a
+    legacy row after compaction merged its file with a newer one and promoted the schema (P4.26): the history
+    is the same before and after compaction. An ``unchanged`` pull counts with its own ``pulled_at`` for the
+    rows of its ``same_as``.
     """
     index = LakeIndex.read(lake)
     records = [
@@ -288,7 +291,7 @@ def _merge(history: dict[str, CustomerRead], path: Path, published: Mapping[str,
         strict=True,
     ):
         at = published.get(str(pid))
-        if read is not True or at is None or cid is None:
+        if read is False or at is None or cid is None:  # NULL: a legacy full-scan row (see read_history)
             continue
         prev = history.get(str(cid))
         if prev is None or at > prev.read_at:

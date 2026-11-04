@@ -27,6 +27,7 @@ from typing import Any
 
 import duckdb
 import pyarrow as pa
+import pyarrow.parquet as pq
 import pytest
 
 from mia.connectors.base import HttpClient, Request, Response, http, make_client
@@ -44,6 +45,7 @@ from mia.connectors.revenuecat.budget import (
     select_customers,
 )
 from mia.connectors.revenuecat.fake import FakeProject, FakeRevenueCatApi
+from mia.lake.compaction import Compactor
 from mia.lake.replacement import resolve
 from mia.lake.writer import LakeWriter, PullMeta
 from mia.state.projects import Binding, Connection, Project, ProjectSnapshot
@@ -583,6 +585,36 @@ def test_a_lake_without_the_details_column_counts_every_customer_as_read(tmp_pat
         "old2": CustomerRead(None, record.pulled_at),
     }
     assert read_history(tmp_path / "lake", rc.SOURCE, "other") == {}
+
+
+def test_read_history_is_the_same_after_a_schema_promoting_compaction(tmp_path: Path) -> None:
+    """P4.26: a closed month holding a legacy scan (no ``details_read``) and a P4.21 scan is merged into one
+    file whose legacy rows carry a NULL flag; those customers stay read, the false ones stay unread."""
+    lake = tmp_path / "lake"
+    clock = Clock(datetime(2026, 10, 1, tzinfo=UTC))
+    writer = LakeWriter(lake, clock=clock)
+    seen = datetime(2026, 9, 30, tzinfo=UTC)
+    _write(
+        writer,
+        "customers",
+        [{"customer_id": c, "last_seen_at": seen} for c in ("old1", "old2", "old3")],
+        LEGACY_CUSTOMERS,
+    )
+    clock.now = datetime(2026, 10, 2, tzinfo=UTC)  # the next night: a bounded P4.21 scan read new1 only
+    _write(
+        writer,
+        "customers",
+        [{"customer_id": "new1", "details_read": True}, {"customer_id": "new2", "details_read": False}],
+    )
+    before = read_history(lake, rc.SOURCE, PROJECT)
+    assert set(before) == {"old1", "old2", "old3", "new1"}
+
+    report = Compactor(lake, clock=Clock(datetime(2026, 12, 15, tzinfo=UTC))).compact()
+    merged = [r for r in report.compacted if r.stream == "customers"]
+    assert len(merged) == 1  # one file for October, with the promoted schema
+    flags = pq.read_table(lake / merged[0].file.path, columns=["customer_id", "details_read"]).to_pylist()
+    assert {r["customer_id"]: r["details_read"] for r in flags}["old1"] is None
+    assert read_history(lake, rc.SOURCE, PROJECT) == before
 
 
 # --- review r1: legacy full scans and transferred subscriptions -------------------------------------------
