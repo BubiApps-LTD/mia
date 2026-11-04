@@ -1,6 +1,6 @@
 # C-10 Apple Ads
 
-> Last updated: 2026-10-31 — P9.08 · Source: blueprint §10.12 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-11-04 — P4.15 · Source: blueprint §10.12 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 - **Version: Apple Ads Platform API 1.0** (`https://api.ads.apple.com/v1/`). Released in August 2026. It replaces Campaign Management API v5; **v5 shuts down on 2027-01-26. MIA uses only the Platform API (D-14).**
 - **Credential:**
@@ -53,3 +53,8 @@
 - **Answers:** 2xx with `data` → read-back; HTTP 400/404/409/422 → `failed` (refused), 401 → `failed` (write token), 403 → `failed` (the "API Read & Write" role is missing), 429 → `failed` (throttled); a 5xx, a malformed answer or a lost connection → `unknown` (reconciled by a live read, never resent).
 - **Not verified yet (SP-10, P9.12):** the Platform API's exact write paths and bodies (the documentation summary names `/v1/negative-keywords`; MIA uses the nested keyword and negative keyword paths of the read side), whether a bulk create answers per-item errors with HTTP 200, and Apple's keyword text normalisation.
 - **Tests:** `tests/unit/test_apple_ads_writes.py` (fake Platform API writes: every action type, keyword status in bulk, `MANUAL_CPT` only, the `MAX_CONVERSIONS` warning, a bulk add refused in part, stale, refusals, server errors and lost responses), `scn_propose_approve_execute`; `fixture_origin: docs`.
+
+## Product page reference (SP-16, P4.15)
+
+From the documentation only, because the Apple Ads credentials are part of M22. In Apple's Campaign Management documentation, an ad names its creative (`creativeId`, `creativeType` `CUSTOM_PRODUCT_PAGE` or `DEFAULT_PRODUCT_PAGE`, at most one custom product page per ad group). The creative points to a product page (`ProductPageDetail`: id, name, deep link). MIA's entity snapshots stop at campaigns, ad groups and keywords, so ads and creatives are not pulled. The Platform API 1.0 paths and a real account check belong to SP-10 (P4.18).
+

@@ -666,7 +666,7 @@ Conversion actions of the ad accounts and their settings as the network reports 
 
 ## core.customer_attributes
 
-RevenueCat subscriber attributes per customer and key as of the newest complete nightly scan: reserved attributes ($mediaSource, $campaign, $appleAds*, ...) and the app's custom attributes. Contact details and device or ad identifiers are in personal_value, everything else in value.
+RevenueCat subscriber attributes per customer and key as of the customer's newest complete read: reserved attributes ($mediaSource, $campaign, $appleAds*, ...) and the app's custom attributes. Contact details and device or ad identifiers are in personal_value, everything else in value.
 
 - **Grain:** one row per provider customer and attribute key
 - **Keys:** `provider`, `account_id`, `user_key`, `key`
@@ -694,7 +694,7 @@ RevenueCat subscriber attributes per customer and key as of the newest complete 
 | `personal_value` |  | The value of contact details ($email, $displayName, $phoneNumber, $ip, push tokens) and device or ad identifiers ($idfa, $idfv, $gpsAdId, $androidId, third-party ids); NULL otherwise. | source field customer.attribute.value; personal data: direct; MCP exposure: hash |
 | `updated_at` |  | When the attribute was last set (UTC). | source field customer.attribute.updated_at |
 | `project_id` |  | The project from the RevenueCat project's rc_project binding. |  |
-| `pulled_at` |  | When MIA pulled the scan the row comes from (UTC). |  |
+| `pulled_at` |  | When MIA pulled the read of this customer the row comes from (UTC); a large project's customers are read on different nights. |  |
 | `pull_id` |  | The pull the row comes from. |  |
 
 ## core.customers
@@ -1371,7 +1371,7 @@ App Store engagement (impressions, product page views, taps) exactly as Apple's 
 - **Grain:** one row per line of the newest Analytics Reports instance of a store app day
 - **Keys:** `source`, `account_id`, `store_app_ref`, `source_date`, `line_number`
 - **Sources:** `app_store_connect/analytics_engagement_daily`
-- **Restatement window:** An instance with a newer processingDate for the same app and Date replaces that day in full; lines it no longer has drop out. Apple keeps instances for about 35 days (SP-06).
+- **Restatement window:** An instance with a newer processingDate for the same app and Date replaces that day in full; lines it no longer has drop out. Apple documents history from 2024-01-01 on request; the real depth is not measured yet (SP-06).
 - **Catalog file:** `warehouse/catalog/core/store_engagement_daily.yaml`
 
 **Join recipes**
@@ -1384,7 +1384,8 @@ App Store engagement (impressions, product page views, taps) exactly as Apple's 
 - Apple omits lines below its 5-user privacy threshold and adds noise to the counts (privacy_note); a sum over lines is a lower bound, not Apple's total.
 - unique_counts are unique devices or users within one line; they cannot be added across lines or days.
 - Each line is one combination of event, page type, source type, device, platform version and territory; filter by event before adding counts (an impression and a page view are different events).
-- Data starts when the ONGOING request starts; the one-time snapshot brings only what Apple still keeps (about 35 days). Days while Apple had stopped the request for inactivity can be missing.
+- Data starts when the ONGOING request starts; the one-time snapshot brings what Apple still keeps (documented from 2024-01-01, not yet measured). Days while Apple had stopped the request for inactivity can be missing.
+- There is no custom product page breakdown (Apple names the page only in the Detailed report, MIA reads the Standard one) and no Product Page Optimization result; page_type 'Product page' covers the default and the custom pages together (SP-16).
 
 | Column | Type | Description | Notes |
 |---|---|---|---|
@@ -1432,6 +1433,7 @@ Daily install counts per store app and country as App Store Connect and Google P
 - Analytics Reports lines (line_number set) are split by download type, app version, device, source type and territory; Apple omits lines below its 5-user privacy threshold and adds noise (privacy_note), so a sum over lines is a lower bound.
 - Google Play bucket lines (source google_play, line_number set) are the country breakdown of Play Console's install statistics; the other breakdowns (app version, device, language...) stay in raw.google_play__stats_installs and must not be added to them.
 - Analytics Reports updates and restores are not installs and stay in raw (raw.app_store_connect__analytics_downloads_daily).
+- Neither store reports downloads per custom product page or custom store listing to MIA, and neither has product page experiment results (SP-16).
 
 | Column | Type | Description | Notes |
 |---|---|---|---|
@@ -1610,7 +1612,7 @@ App vitals per store app and day exactly as the store computed them: Google Play
 
 ## core.subscriptions
 
-Current state of every RevenueCat subscription as of the newest complete nightly scan (C-01 REST path): status, auto-renewal, current period, store and RevenueCat's own lifetime USD totals.
+Current state of every RevenueCat subscription as of its customer's newest complete read (C-01 REST path): status, auto-renewal, current period, store and RevenueCat's own lifetime USD totals.
 
 - **Grain:** one row per provider subscription
 - **Keys:** `provider`, `account_id`, `subscription_id`
@@ -1624,7 +1626,7 @@ Current state of every RevenueCat subscription as of the newest complete nightly
 
 **Pitfalls**
 
-- The state is that of the last complete nightly scan, not of right now.
+- The state is that of the customer's last complete read, not of right now. A small project reads every customer each night; above a 6-hour scan estimate only new, recently seen and a rolling slice of customers are read (every customer within 14 days), so pulled_at differs per customer.
 - total_revenue_usd_* are RevenueCat's own lifetime figures in USD, not store amounts; they overlap with core.revenue_events and core.transactions and are not summed with them.
 - Sandbox subscriptions are included; environment tells them apart.
 
@@ -1656,12 +1658,12 @@ Current state of every RevenueCat subscription as of the newest complete nightly
 | `total_revenue_usd_proceeds` | DECIMAL(38,9) | RevenueCat's lifetime proceeds of the subscription in USD, as reported. | unit currency; vendor_computed (the source computed it; MIA keeps it raw); additivity overlaps_with:core.revenue_events; source field subscription.total_revenue_in_usd.proceeds |
 | `total_revenue_currency` |  | ISO 4217 code of the total_revenue_usd_* columns (USD). | source field subscription.total_revenue_in_usd.currency |
 | `project_id` |  | The project from the RevenueCat project's rc_project binding. |  |
-| `pulled_at` |  | When MIA pulled the scan the row comes from (UTC). |  |
+| `pulled_at` |  | When MIA pulled the read of this customer the row comes from (UTC). |  |
 | `pull_id` |  | The pull the row comes from. |  |
 
 ## core.transactions
 
-Store transactions as RevenueCat reports them, newest observation of each: from the Scheduled Data Exports Transactions files (keyed_upsert on the store transaction id by updated_at), or, for a project without export files, the non-subscription purchases of the newest REST scan.
+Store transactions as RevenueCat reports them, newest observation of each: from the Scheduled Data Exports Transactions files (keyed_upsert on the store transaction id by updated_at), or, for a project without export files, the non-subscription purchases of each customer's newest complete REST read.
 
 - **Grain:** one row per provider transaction (its newest observation)
 - **Keys:** `provider`, `account_id`, `observation_source`, `transaction_id`
@@ -1692,9 +1694,11 @@ Store transactions as RevenueCat reports them, newest observation of each: from 
 | `rc_original_app_user_id` |  | RevenueCat's original app user id of the customer. | source field rc_original_app_user_id; personal data: pseudonymous_id |
 | `rc_last_seen_app_user_id_alias` |  | The app user id RevenueCat last saw for the customer. | source field rc_last_seen_app_user_id_alias; personal data: pseudonymous_id |
 | `product_id` |  | The store product id (export) or RevenueCat's product id (rest). | source field product_identifier |
+| `product_display_name` |  | The product's display name as RevenueCat reports it (free text the developer set, untrusted); NULL for rest and in export files without the column. | source field product_display_name |
 | `store` |  | The store, as reported (app_store, play_store, stripe, ...). | source field store |
 | `platform` |  | The platform of the purchase, as reported. | source field platform |
 | `country` |  | ISO 3166 alpha-2 country of the purchase, as reported. | source field country |
+| `country_source` |  | Where RevenueCat got country from, as reported (the store or an estimate); NULL for rest and in export files without the column. | source field country_source |
 | `environment` |  | production or sandbox. | source field is_sandbox |
 | `ownership_type` |  | PURCHASED or FAMILY_SHARED, as reported. | source field ownership_type |
 | `product_duration` |  | ISO 8601 duration of the product's period, as reported. | source field product_duration |
@@ -1703,6 +1707,8 @@ Store transactions as RevenueCat reports them, newest observation of each: from 
 | `offer_type` |  | The kind of store offer, as reported. | source field offer_type |
 | `purchased_at` |  | When the transaction started (UTC). | source field start_time |
 | `expires_at` |  | When the period of the transaction ends (UTC). | source field end_time |
+| `effective_end_time` |  | When the transaction's access ends as RevenueCat reports it, which can differ from expires_at (UTC); NULL for rest and in export files without the column. | source field effective_end_time |
+| `auto_resume_time` |  | When a paused Google Play subscription resumes, as reported (UTC); NULL when not paused, for rest and in export files without the column. | source field auto_resume_time |
 | `refunded_at` |  | When the transaction was refunded (UTC); NULL if not refunded. | source field refunded_at |
 | `unsubscribe_detected_at` |  | When RevenueCat saw auto-renewal turned off (UTC). | source field unsubscribe_detected_at |
 | `billing_issues_detected_at` |  | When RevenueCat saw a billing issue (UTC). | source field billing_issues_detected_at |

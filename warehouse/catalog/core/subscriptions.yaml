@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 table: core.subscriptions
 description: >-
-  Current state of every RevenueCat subscription as of the newest complete nightly scan (C-01 REST path):
+  Current state of every RevenueCat subscription as of its customer's newest complete read (C-01 REST path):
   status, auto-renewal, current period, store and RevenueCat's own lifetime USD totals.
 grain: one row per provider subscription
 keys: [provider, account_id, subscription_id]
@@ -10,7 +10,7 @@ join_recipes:
   - "core.subscriptions.product_id = core.products.product_id AND core.subscriptions.account_id = core.products.account_id"
   - "core.subscriptions.user_key = core.customers.user_key AND core.subscriptions.account_id = core.customers.account_id"
 pitfalls:
-  - The state is that of the last complete nightly scan, not of right now.
+  - The state is that of the customer's last complete read, not of right now. A small project reads every customer each night; above a 6-hour scan estimate only new, recently seen and a rolling slice of customers are read (every customer within 14 days), so pulled_at differs per customer.
   - total_revenue_usd_* are RevenueCat's own lifetime figures in USD, not store amounts; they overlap with core.revenue_events and core.transactions and are not summed with them.
   - Sandbox subscriptions are included; environment tells them apart.
 columns:
@@ -40,5 +40,5 @@ columns:
   - {name: total_revenue_usd_proceeds, type: "DECIMAL(38,9)", unit: currency, additivity: "overlaps_with:core.revenue_events", vendor_computed: true, source_field: subscription.total_revenue_in_usd.proceeds, description: "RevenueCat's lifetime proceeds of the subscription in USD, as reported."}
   - {name: total_revenue_currency, source_field: subscription.total_revenue_in_usd.currency, description: "ISO 4217 code of the total_revenue_usd_* columns (USD)."}
   - {name: project_id, description: "The project from the RevenueCat project's rc_project binding."}
-  - {name: pulled_at, description: "When MIA pulled the scan the row comes from (UTC)."}
+  - {name: pulled_at, description: "When MIA pulled the read of this customer the row comes from (UTC)."}
   - {name: pull_id, description: "The pull the row comes from."}

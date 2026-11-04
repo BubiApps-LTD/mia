@@ -134,6 +134,16 @@ def test_commands(root):
     assert len(problems) == 2 and any('docs:check' in p for p in problems) and any('verify:batch' in p for p in problems), problems
 
 
+def test_summary(root):
+    # K1 catches a task commit that checks a box but leaves the status summary naming it (P4 root cause)
+    head = '## Status summary\n| Phase | Status | Theme | Next open task |\n|---|---|---|---|\n'
+    tasks = '\n## P4\n- [x] **P4.19 \u2014 a.**\n- [ ] **P4.14 \u2014 b.**\n'
+    write(root, 'TODO.md', head + '| P4 | IN_PROGRESS | x | P4.19 (P4.14 ready) |\n' + tasks)
+    assert docs_check.check_summary(root) == ['TODO.md status summary: P4: next open task P4.19 is checked']
+    write(root, 'TODO.md', head + '| P4 | IN_PROGRESS | x | P4.14 (P4.19 done) |\n' + tasks)
+    assert docs_check.check_summary(root) == []
+
+
 def test_triggers(root):
     write(root, '.github/workflows/ok.yml', 'on:\n  workflow_dispatch:\njobs: {}\n')
     assert invariants_check.check_triggers(root) == []

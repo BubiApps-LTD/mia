@@ -8,6 +8,8 @@
   commands    entries of infra/scripts/gate == the table in docs/development/commands.md
   stamps      every living doc under docs/ starts with a "> Last updated:" line
   budget      doc_budget.py (root file budgets) + next_task.py --check-budget (TODO.md)
+  summary     the TODO.md status summary never names a checked task as a phase's next open task, as
+              "open" or in its "ready" list (runs in K1 because every task commit edits TODO.md)
 
 Usage: docs_check.py [--root .]   Exit: 0 clean · 1 problem
 """
@@ -26,6 +28,7 @@ ADR_SECTIONS = ('Context', 'Decision', 'Alternatives', 'Consequences', 'Enforcem
 # site pages link by route (/install/), validated by the site build (site:check)
 LINK_SKIP = ['docs/blueprint/drafts/*', BLUEPRINT, 'site/*']
 STAMP_SKIP = ['docs/blueprint/*', 'docs/run-log/*', 'docs/todo/*']
+TASK_RE = re.compile(r'\bP\d+\.\d{2}\b')
 LINK_RE = re.compile(r'(?<!!)\[[^\]]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)')
 
 
@@ -136,6 +139,50 @@ def check_budget(root):
     return problems
 
 
+def checked_tasks(todo):
+    done = set()
+    for line in todo.splitlines():
+        m = re.match(r'- \[x\] .*?\*\*(P\d+\.\d{2})\b', line)
+        if m:
+            done.add(m.group(1))
+    return done
+
+
+def summary_cells(todo):
+    if '## Status summary' not in todo:
+        return
+    section = todo.split('## Status summary', 1)[1].split('\n## ', 1)[0]
+    for line in section.splitlines():
+        cells = [c.strip() for c in line.strip().strip('|').split('|')]
+        if len(cells) == 4 and re.fullmatch(r'P\d+', cells[0]):
+            yield cells[0], cells[3]
+
+
+def summary_problems(todo):
+    """Stale entries in the status summary's "Next open task" column of a TODO.md text."""
+    done = checked_tasks(todo)
+    out = []
+    for phase, cell in summary_cells(todo):
+        first = TASK_RE.match(cell)
+        if first and first.group(0) in done:
+            out.append(f'{phase}: next open task {first.group(0)} is checked')
+        for m in re.finditer(r'\b(P\d+\.\d{2}) open\b', cell):
+            if m.group(1) in done:
+                out.append(f'{phase}: {m.group(1)} is listed as open but checked')
+        for part in re.split(r'[;()]', cell):
+            if re.search(r'\bready\s*$', part.strip()):
+                out += [f'{phase}: {t} is listed as ready but checked' for t in TASK_RE.findall(part) if t in done]
+    return out
+
+
+def check_summary(root):
+    path = os.path.join(root, 'TODO.md')
+    if not os.path.isfile(path):
+        return []
+    with open(path, encoding='utf-8') as f:
+        return [f'TODO.md status summary: {p}' for p in summary_problems(f.read())]
+
+
 def main():
     ap = argparse.ArgumentParser(description='Documentation system consistency')
     ap.add_argument('--root', default='.')
@@ -144,7 +191,7 @@ def main():
     files = md_files(root)
     checks = [('links', check_links(root, files)), ('map', check_map(root)), ('adr', check_adrs(root)),
               ('commands', check_commands(root)), ('stamps', check_stamps(root, files)),
-              ('budget', check_budget(root))]
+              ('budget', check_budget(root)), ('summary', check_summary(root))]
     fail = False
     for name, problems in checks:
         print(f"{'FAIL' if problems else 'PASS'} {name}")

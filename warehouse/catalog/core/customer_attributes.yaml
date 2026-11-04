@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 table: core.customer_attributes
 description: >-
-  RevenueCat subscriber attributes per customer and key as of the newest complete nightly scan: reserved
+  RevenueCat subscriber attributes per customer and key as of the customer's newest complete read: reserved
   attributes ($mediaSource, $campaign, $appleAds*, ...) and the app's custom attributes. Contact details
   and device or ad identifiers are in personal_value, everything else in value.
 grain: one row per provider customer and attribute key
@@ -23,5 +23,5 @@ columns:
   - {name: personal_value, pii_class: direct, source_field: customer.attribute.value, description: "The value of contact details ($email, $displayName, $phoneNumber, $ip, push tokens) and device or ad identifiers ($idfa, $idfv, $gpsAdId, $androidId, third-party ids); NULL otherwise."}
   - {name: updated_at, source_field: customer.attribute.updated_at, description: "When the attribute was last set (UTC)."}
   - {name: project_id, description: "The project from the RevenueCat project's rc_project binding."}
-  - {name: pulled_at, description: "When MIA pulled the scan the row comes from (UTC)."}
+  - {name: pulled_at, description: "When MIA pulled the read of this customer the row comes from (UTC); a large project's customers are read on different nights."}
   - {name: pull_id, description: "The pull the row comes from."}

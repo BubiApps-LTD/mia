@@ -195,6 +195,16 @@ def test_gitleaks_passes_a_clean_directory(tmp_path: Path) -> None:
     assert result.returncode == 0, result.stdout + result.stderr
 
 
+def test_gitleaks_passes_the_recorded_fixtures() -> None:
+    # P4 review r1: real-account fixtures carried Play's base64 listing cursors under ``nextPageToken``,
+    # which gitleaks reads as generic API keys; the recorded fixtures must pass the gate as they stand.
+    fixtures = REPO / "backend" / "tests" / "fixtures"
+    result = subprocess.run(  # noqa: S603 - fixed local script
+        [sys.executable, str(GITLEAKS), "--dir", str(fixtures)], capture_output=True, text=True, check=False
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
 @pytest.mark.parametrize(
     "rel",
     [

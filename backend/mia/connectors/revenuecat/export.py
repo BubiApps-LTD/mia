@@ -26,6 +26,7 @@ import gzip
 import hashlib
 import hmac
 import io
+import json
 import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -100,6 +101,16 @@ _TRANSACTIONS_SCHEMA_FIELDS: list["pa.Field[Any]"] = [
     pa.field("commission_percentage", MONEY),
     pa.field("reserved_subscriber_attributes", pa.string()),
     pa.field("custom_subscriber_attributes", pa.string()),
+    # P4.20 (ADR-0032): columns RevenueCat added later or selects only on request; NULL in older files
+    pa.field("country_source", pa.string()),
+    pa.field("product_display_name", pa.string()),
+    pa.field("effective_end_time", TS),
+    pa.field("first_seen_time", TS),
+    pa.field("first_seen_or_purchased_time", TS),
+    pa.field("auto_resume_time", TS),
+    pa.field("cancel_survey_reason", pa.string()),
+    pa.field("enrolled_experiments_by_layer", pa.string()),
+    pa.field("payment_objects", pa.string()),
     pa.field("export_file", pa.string(), nullable=False),
     pa.field("source_revision", pa.string()),
 ]
@@ -123,7 +134,11 @@ _TEXT: Final = (
     "purchased_currency",
     "reserved_subscriber_attributes",
     "custom_subscriber_attributes",
+    "country_source",
+    "product_display_name",
+    "cancel_survey_reason",  # the Play cancel survey's free text: untrusted data, raw only (S-08)
 )
+_JSON: Final = ("enrolled_experiments_by_layer", "payment_objects")
 _TIMES: Final = (
     "start_time",
     "end_time",
@@ -132,6 +147,10 @@ _TIMES: Final = (
     "billing_issues_detected_at",
     "grace_period_end_time",
     "updated_at",
+    "effective_end_time",
+    "first_seen_time",
+    "first_seen_or_purchased_time",
+    "auto_resume_time",
 )
 _FLAGS: Final = (
     "is_auto_renewable",
@@ -413,6 +432,13 @@ def _text(value: object) -> str | None:
     return str(value)
 
 
+def _json(value: object) -> str | None:
+    """A JSON column as text: a CSV cell as written, a Parquet list or struct as canonical JSON."""
+    if isinstance(value, (dict, list)):
+        return json.dumps(value, sort_keys=True, separators=(",", ":"), default=str)
+    return _text(value)
+
+
 def _time(value: object, where: str) -> datetime | None:
     value = _clean(value)
     if value is None:
@@ -475,6 +501,8 @@ def parse_export_row(record: Mapping[str, object], export_file: str) -> Row:
     row: Row = {"store_transaction_id": transaction, "export_file": export_file, "source_tz": SOURCE_TZ}
     for name in _TEXT:
         row[name] = _text(record.get(name))
+    for name in _JSON:
+        row[name] = _json(record.get(name))
     for name in _TIMES:
         row[name] = _time(record.get(name), f"{where} {transaction}: {name}")
     for name in _FLAGS:

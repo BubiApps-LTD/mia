@@ -8,3 +8,5 @@ __pycache__/
 *.egg-info/
 build/
 dist/
+# Real-account recordings (P4.14) hold the owner's business data: they live in ~/.config/mia/account-fixtures
+tests/fixtures/connectors/*/account/

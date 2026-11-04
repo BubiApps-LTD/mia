@@ -4,8 +4,8 @@
 -- Store transactions as RevenueCat reports them (C-01). The export path (Scheduled Data Exports) is
 -- keyed_upsert on the store transaction id: a later file can bring a newer revision of a transaction (a
 -- refund sets refunded_at and zeroes price), and the revision with the newest updated_at wins, then the
--- newest pull. A project without export files gets its non-subscription purchases from the newest REST scan
--- instead, so one project never mixes both paths. Amounts are as reported: MIA converts and sums nothing
+-- newest pull. A project without export files gets its non-subscription purchases from each customer's newest
+-- complete REST read instead (per customer since P4.21), so one project never mixes both paths. Amounts are as reported: MIA converts and sums nothing
 -- (U-01, V-04). project_id comes from the rc_project binding (U-09).
 WITH export_rows AS (
     SELECT *
@@ -18,18 +18,96 @@ WITH export_rows AS (
 export_accounts AS (
     SELECT DISTINCT account_id FROM raw.revenuecat__transactions
 ),
+reads AS (
+    -- every customer each published REST pull read in full: a purchase row or its marker row (P4.21); an
+    -- unchanged pull reads data_pull_id (V-08)
+    SELECT DISTINCT l.account_id, r.customer_id, l.pull_id, l.data_pull_id, l.pulled_at
+    FROM raw.published_pulls AS l
+    JOIN raw.revenuecat__purchases AS r ON r.account_id = l.account_id AND r.pull_id = l.data_pull_id
+    WHERE l.source = 'revenuecat' AND l.stream = 'purchases'
+),
 latest_scan AS (
-    -- the newest published REST scan of each project; an unchanged scan reads data_pull_id (V-08)
+    -- replace_scope by account x customer: the customer's newest complete read
+    SELECT *
+    FROM reads
+    QUALIFY row_number() OVER (
+        PARTITION BY account_id, customer_id ORDER BY pulled_at DESC, pull_id DESC
+    ) = 1
+),
+lists AS (
+    -- every published customer list of the project; an unchanged one reads data_pull_id (V-08)
     SELECT account_id, pull_id, data_pull_id, pulled_at
     FROM raw.published_pulls
-    WHERE source = 'revenuecat' AND stream = 'purchases'
-    QUALIFY row_number() OVER (PARTITION BY account_id ORDER BY pulled_at DESC, pull_id DESC) = 1
+    WHERE source = 'revenuecat' AND stream = 'customers'
+),
+legacy_reads AS (
+    -- a pull right after a customer list without details_read (no other purchases pull in between) is a
+    -- full scan from before P4.21: it read every customer in full and wrote no marker rows, so it replaces
+    -- the older read of every customer it has no row for (P4 review r1)
+    SELECT account_id, pull_id, pulled_at
+    FROM (
+        SELECT
+            e.*,
+            lag(e.legacy_list) OVER (PARTITION BY e.account_id ORDER BY e.pulled_at, e.pull_id) AS after_legacy
+        FROM (
+            SELECT
+                n.account_id, n.pull_id, n.pulled_at,
+                count(c.customer_id) > 0 AND count(c.details_read) = 0 AS legacy_list, false AS is_read
+            FROM lists AS n
+            LEFT JOIN raw.revenuecat__customers AS c ON c.account_id = n.account_id AND c.pull_id = n.data_pull_id
+            GROUP BY n.account_id, n.pull_id, n.pulled_at
+            UNION ALL
+            SELECT account_id, pull_id, pulled_at, NULL AS legacy_list, true AS is_read
+            FROM raw.published_pulls
+            WHERE source = 'revenuecat' AND stream = 'purchases'
+        ) AS e
+    ) AS ordered
+    WHERE is_read AND coalesce(after_legacy, false)
+),
+current AS (
+    -- the customer's newest read, unless a newer legacy full scan has no row for the customer
+    SELECT *
+    FROM latest_scan AS l
+    WHERE NOT EXISTS (
+        SELECT 1
+        FROM legacy_reads AS f
+        WHERE f.account_id = l.account_id
+            AND (f.pulled_at > l.pulled_at OR (f.pulled_at = l.pulled_at AND f.pull_id > l.pull_id))
+    )
+),
+listed AS (
+    -- a customer that a customer list published after its read no longer has (deleted in RevenueCat, or an
+    -- empty project) leaves core; a project without a customer list keeps every read
+    SELECT *
+    FROM current AS l
+    WHERE NOT EXISTS (
+        SELECT 1
+        FROM lists AS n
+        WHERE n.account_id = l.account_id AND n.pulled_at > l.pulled_at
+            AND NOT EXISTS (
+                SELECT 1
+                FROM raw.revenuecat__customers AS c
+                WHERE c.account_id = n.account_id AND c.pull_id = n.data_pull_id AND c.customer_id = l.customer_id
+            )
+    )
 ),
 rest_rows AS (
     SELECT p.*, l.pulled_at AS scan_pulled_at, l.pull_id AS scan_pull_id
-    FROM latest_scan AS l
-    JOIN raw.revenuecat__purchases AS p ON p.account_id = l.account_id AND p.pull_id = l.data_pull_id
-    WHERE l.account_id NOT IN (SELECT account_id FROM export_accounts)
+    FROM listed AS l
+    JOIN raw.revenuecat__purchases AS p
+        ON p.account_id = l.account_id AND p.pull_id = l.data_pull_id AND p.customer_id = l.customer_id
+    WHERE l.account_id NOT IN (SELECT account_id FROM export_accounts) AND p.purchase_id IS NOT NULL
+    AND NOT EXISTS (
+        -- a newer read holds the same purchase under another customer (a transfer): the newest observation
+        -- wins until the old customer is read again (P4 review r1)
+        SELECT 1
+        FROM raw.published_pulls AS q
+        JOIN raw.revenuecat__purchases AS o ON o.account_id = q.account_id AND o.pull_id = q.data_pull_id
+        WHERE q.source = 'revenuecat' AND q.stream = 'purchases' AND o.account_id = p.account_id
+            AND o.purchase_id = p.purchase_id
+            AND (q.pulled_at > l.pulled_at
+                OR (q.pulled_at = l.pulled_at AND q.pull_id > l.pull_id))
+    )
 ),
 rc_projects AS (
     SELECT
@@ -51,9 +129,11 @@ observed AS (
         rc_original_app_user_id,
         rc_last_seen_app_user_id_alias,
         product_identifier AS product_id,
+        product_display_name,
         store,
         platform,
         country,
+        country_source,
         CASE WHEN is_sandbox THEN 'sandbox' WHEN is_sandbox = false THEN 'production' END AS environment,
         ownership_type,
         product_duration,
@@ -62,6 +142,8 @@ observed AS (
         offer_type,
         start_time AS purchased_at,
         end_time AS expires_at,
+        effective_end_time,
+        auto_resume_time,
         refunded_at,
         unsubscribe_detected_at,
         billing_issues_detected_at,
@@ -96,9 +178,11 @@ observed AS (
         original_customer_id AS rc_original_app_user_id,
         customer_id AS rc_last_seen_app_user_id_alias,
         product_id,
+        CAST(NULL AS VARCHAR) AS product_display_name,
         store,
         CAST(NULL AS VARCHAR) AS platform,
         country,
+        CAST(NULL AS VARCHAR) AS country_source,
         environment,
         ownership AS ownership_type,
         CAST(NULL AS VARCHAR) AS product_duration,
@@ -107,6 +191,8 @@ observed AS (
         CAST(NULL AS VARCHAR) AS offer_type,
         purchased_at,
         CAST(NULL AS TIMESTAMPTZ) AS expires_at,
+        CAST(NULL AS TIMESTAMPTZ) AS effective_end_time,
+        CAST(NULL AS TIMESTAMPTZ) AS auto_resume_time,
         CAST(NULL AS TIMESTAMPTZ) AS refunded_at,
         CAST(NULL AS TIMESTAMPTZ) AS unsubscribe_detected_at,
         CAST(NULL AS TIMESTAMPTZ) AS billing_issues_detected_at,
@@ -141,9 +227,11 @@ SELECT
     o.rc_original_app_user_id AS rc_original_app_user_id,
     o.rc_last_seen_app_user_id_alias AS rc_last_seen_app_user_id_alias,
     o.product_id AS product_id,
+    o.product_display_name AS product_display_name,
     o.store AS store,
     o.platform AS platform,
     o.country AS country,
+    o.country_source AS country_source,
     o.environment AS environment,
     o.ownership_type AS ownership_type,
     o.product_duration AS product_duration,
@@ -152,6 +240,8 @@ SELECT
     o.offer_type AS offer_type,
     o.purchased_at AS purchased_at,
     o.expires_at AS expires_at,
+    o.effective_end_time AS effective_end_time,
+    o.auto_resume_time AS auto_resume_time,
     o.refunded_at AS refunded_at,
     o.unsubscribe_detected_at AS unsubscribe_detected_at,
     o.billing_issues_detected_at AS billing_issues_detected_at,

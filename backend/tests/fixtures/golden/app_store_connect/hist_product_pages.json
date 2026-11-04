@@ -1,0 +1,64 @@
+{
+ "custom_product_pages": [
+  {
+   "name": "Rain alerts",
+   "page_id": "cpp-rain",
+   "project_id": "prj-weather",
+   "store_app_ref": "1584931234",
+   "url": "https://apps.apple.com/app/id1584931234?ppid=cpp-rain",
+   "visible": true
+  },
+  {
+   "name": "Ski forecast",
+   "page_id": "cpp-ski",
+   "project_id": "prj-weather",
+   "store_app_ref": "1584931234",
+   "url": "https://apps.apple.com/app/id1584931234?ppid=cpp-ski",
+   "visible": false
+  }
+ ],
+ "product_page_experiments": [
+  {
+   "ended_at": "2025-12-29T16:00:00+00:00",
+   "experiment_id": "exp-icon",
+   "experiment_name": "Icon test",
+   "platform": "IOS",
+   "project_id": "prj-weather",
+   "promoted_at": "2025-12-30T09:15:00+00:00",
+   "started_at": "2025-12-01T16:00:00+00:00",
+   "state": "COMPLETED",
+   "store_app_ref": "1584931234",
+   "traffic_proportion": 50,
+   "treatment_id": "trt-dark",
+   "treatment_name": "Dark icon"
+  },
+  {
+   "ended_at": "2025-12-29T16:00:00+00:00",
+   "experiment_id": "exp-icon",
+   "experiment_name": "Icon test",
+   "platform": "IOS",
+   "project_id": "prj-weather",
+   "promoted_at": null,
+   "started_at": "2025-12-01T16:00:00+00:00",
+   "state": "COMPLETED",
+   "store_app_ref": "1584931234",
+   "traffic_proportion": 50,
+   "treatment_id": "trt-sun",
+   "treatment_name": "Sun icon"
+  },
+  {
+   "ended_at": null,
+   "experiment_id": "exp-shots",
+   "experiment_name": "Screenshots v2",
+   "platform": "IOS",
+   "project_id": "prj-weather",
+   "promoted_at": null,
+   "started_at": null,
+   "state": "PREPARE_FOR_SUBMISSION",
+   "store_app_ref": "1584931234",
+   "traffic_proportion": 25,
+   "treatment_id": null,
+   "treatment_name": null
+  }
+ ]
+}

@@ -56,9 +56,14 @@ class BucketFamily:
     prefix: str
     pattern: re.Pattern[str]
     daily: bool
-    """The lines carry a ``Date`` column (statistics files); else source_date is the month's first day."""
+    """The lines carry a day column (statistics files); else source_date is the month's first day."""
     integers: tuple[str, ...] = ()
     """Columns whose non-empty cells must be integers (the models cast them)."""
+    date_column: str = "Date"
+    """The ``YYYY-MM-DD`` day column of a daily family."""
+    cumulative: bool = False
+    """One file per app with every line so far and no month in its name (cancellation surveys): the report
+    month is each line's own month, the pull's window the file's first to last day (P4.14 live check)."""
 
 
 def _stats(kind: str) -> re.Pattern[str]:
@@ -108,9 +113,13 @@ SUBSCRIPTION_STATS: Final = BucketFamily(
 SUBSCRIPTION_CANCELLATIONS: Final = BucketFamily(
     "subscription_cancellations",
     "subscriptions/cancellations/",
-    re.compile(r"\A.*\.(?:csv|zip)\Z"),
-    daily=False,
+    re.compile(r"\Afreeform_(?P<package>.+)\.csv\Z"),
+    daily=True,
+    date_column="Cancellation Date",
+    cumulative=True,
 )
+"""``freeform_<package>.csv``: the cancellation survey answers of one app, every line so far (the live check
+found no month in the name; P4.14)."""
 BUCKET_FAMILIES: Final = (
     STATS_INSTALLS,
     STATS_RATINGS,
@@ -148,7 +157,8 @@ class BucketObject:
     md5: str | None
     family: BucketFamily
     package: str | None
-    month: date
+    month: date | None
+    """The file's month; ``None`` for a cumulative file (its lines name their own days)."""
     dimension: str | None
 
     @property
@@ -169,6 +179,12 @@ def classify(name: str, generation: str, md5: str | None, family: BucketFamily) 
         return None
     groups = match.groupdict()
     month_text = groups.get("month")
+    if not generation.isdigit():
+        raise BadResponse(f"object {name}: generation is not a number")
+    if family.cumulative:
+        return BucketObject(
+            name, generation, md5, family, groups.get("package"), None, groups.get("dimension")
+        )
     if month_text is None:
         found = _MONTH.findall(base)
         if not found:
@@ -180,8 +196,6 @@ def classify(name: str, generation: str, md5: str | None, family: BucketFamily) 
         month = date(int(year), int(mon), 1)
     except ValueError:
         return None
-    if not generation.isdigit():
-        raise BadResponse(f"object {name}: generation is not a number")
     return BucketObject(name, generation, md5, family, groups.get("package"), month, groups.get("dimension"))
 
 
@@ -243,31 +257,35 @@ def _check_line(family: BucketFamily, fields: Mapping[str, str], where: str) -> 
             raise BadResponse(f"{where}: Star Rating {rating!r} is not 1 to 5")
     if not family.daily:
         return None
-    text = fields.get("Date", "")
+    column = family.date_column
+    text = fields.get(column, "")
     if not _DAY.match(text):
-        raise BadResponse(f"{where}: Date {text[:20]!r} is not a YYYY-MM-DD day")
+        raise BadResponse(f"{where}: {column} {text[:20]!r} is not a YYYY-MM-DD day")
     try:
         return date.fromisoformat(text)
     except ValueError:
-        raise BadResponse(f"{where}: Date {text!r} is not a calendar day") from None
+        raise BadResponse(f"{where}: {column} {text!r} is not a calendar day") from None
 
 
 def object_rows(obj: BucketObject, text: str) -> list[dict[str, Any]]:
     """The raw rows of one object generation in ``BUCKET_SCHEMA``."""
     where = f"{obj.name}#{obj.generation}"
     header, lines = parse_csv(text, where)
-    if obj.family.daily and "Date" not in header:
-        raise BadResponse(f"{where}: the report has no Date column")
+    if obj.family.daily and obj.family.date_column not in header:
+        raise BadResponse(f"{where}: the report has no {obj.family.date_column} column")
     out = []
     for offset, cells in enumerate(lines):
         fields = dict(zip(header, cells, strict=True))
         day = _check_line(obj.family, fields, f"{where} line {offset + 2}")
+        source_date = day or obj.month
+        if source_date is None:  # a cumulative family is daily: every line names its day
+            raise BadResponse(f"{where} line {offset + 2}: no day")
         out.append(
             {
-                "source_date": day or obj.month,
+                "source_date": source_date,
                 "source_tz": BUCKET_TZ,
                 "object_name": obj.name,
-                "report_month": obj.month.strftime("%Y-%m"),
+                "report_month": (obj.month or source_date).strftime("%Y-%m"),
                 "package_name": obj.package,
                 "dimension": obj.dimension,
                 "line_number": offset + 2,

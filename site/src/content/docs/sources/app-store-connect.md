@@ -10,7 +10,7 @@ sidebar:
 **Category:** Stores · **Connected per:** account · **API version:** `v1` · **Credential type:** `jwt_es256`
 
 :::caution
-Use a team key. The Sales and Reports role reads sales and subscription reports; the Finance role also reads the monthly financial report; customer reviews need the Customer Support role; in-app purchase and subscription price schedules and builds need the App Manager role. A key with Admin is needed once for Analytics Reports setup; you can switch to a narrower key afterwards.
+Use a team key. The Sales and Reports role reads sales and subscription reports; the Finance role also reads the monthly financial report; customer reviews need the Customer Support role; in-app purchase and subscription price schedules, builds, custom product pages and product page experiments need the App Manager role. A key with Admin is needed once for Analytics Reports setup; you can switch to a narrower key afterwards.
 :::
 
 Connect it on the App Store Connect card of the project's **Sources** tab (or the setup wizard's sources step). The form asks for the fields below. A saved credential is encrypted with your master key and never shown again; to change it, enter a new one.
@@ -27,7 +27,7 @@ Connect it on the App Store Connect card of the project's **Sources** tab (or th
 ## Step by step
 
 1. In App Store Connect open Users and Access → Integrations → App Store Connect API → Team Keys. ([open](https://appstoreconnect.apple.com/access/integrations/api))
-2. Generate a key with the Sales and Reports role (add Finance, Customer Support and App Manager for the financial report, reviews, and price schedules and builds). Note the Issuer ID and the Key ID. ([open](https://developer.apple.com/documentation/appstoreconnectapi/creating-api-keys-for-app-store-connect-api))
+2. Generate a key with the Sales and Reports role (add Finance, Customer Support and App Manager for the financial report, reviews, and price schedules, builds and product pages). Note the Issuer ID and the Key ID. ([open](https://developer.apple.com/documentation/appstoreconnectapi/creating-api-keys-for-app-store-connect-api))
 3. Download the .p8 file and paste its whole content here. Apple offers the download only once.
 4. Copy the vendor number from Payments and Financial Reports. ([open](https://appstoreconnect.apple.com/itc/payments_and_financial_reports))
 
@@ -51,6 +51,8 @@ Connect it on the App Store Connect card of the project's **Sources** tab (or th
 | `apps` | 0 days | 0 days | not limited |
 | `price_schedules` | 0 days | 0 days | not limited |
 | `builds` | 0 days | 0 days | not limited |
+| `custom_product_pages` | 0 days | 0 days | not limited |
+| `product_page_experiments` | 0 days | 0 days | not limited |
 
 ## Network access
 

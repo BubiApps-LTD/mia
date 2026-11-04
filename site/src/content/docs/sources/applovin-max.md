@@ -45,3 +45,4 @@ MIA calls only these hosts for this source (the connector's egress allowlist):
 
 - `applovin-externalreports.s3.amazonaws.com`
 - `r.applovin.com`
+- `storage.googleapis.com`

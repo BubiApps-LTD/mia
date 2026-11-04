@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# C-01 RevenueCat (docs/connectors/revenuecat.md): a nightly full customer scan of one project (REST), the
+# C-01 RevenueCat (docs/connectors/revenuecat.md): a nightly customer scan of one project (REST; bounded above
+# a 6-hour estimate, P4.21), the
 # Scheduled Data Exports bucket (transactions), optional Charts, optional webhooks and the daily offerings
 # snapshot (P7.13).
 id: revenuecat
@@ -106,23 +107,29 @@ streams:
       publication_lag_days: 0
     retention_window_days: null
     caveats: >-
-      A nightly full scan: the customer list has no updated-since filter, so every customer is read again
-      each night at up to 480 requests a minute (three requests per customer). A large project takes hours;
-      the Scheduled Data Exports path (P4.04) is faster for transactions.
+      The whole customer list every night (no updated-since filter), with three requests per customer for
+      the details at up to 480 requests a minute (about 1 hour per 10,000 customers). Above a 6-hour
+      estimate (about 57,000 customers) the details are read only for new, recently seen and a rolling
+      slice of customers, so every customer is re-read within max(14, customers / nightly read limit) days
+      (19 days at 1,000,000 customers; the connection test states the project's bound) while new and
+      recently seen customers fit; details_read marks the customers read in full that night. Use the Scheduled Data Exports and webhook paths for the changes in between.
   - name: subscriptions
     cursor: full_snapshot
     max_window_days: 1
     backfill_depth_days: 0
     restatement_days: 0
     replacement:
+      # per customer: the newest pull that read the customer in full (a marker row stands for a customer
+      # read without any item); a failed read publishes nothing for that customer (P4.21)
       mode: replace_scope
-      scope: [account]
+      scope: [account, customer_id]
     schedule:
       every: 1d
       publication_lag_days: 0
     retention_window_days: null
     caveats: >-
-      Current state of every subscription as of the last complete scan. total_revenue_in_usd is
+      Current state of every subscription as of its customer's last complete read (every night, or within
+      the refresh bound of a bounded scan of a large project: at least 14 days, 19 at 1,000,000 customers). total_revenue_in_usd is
       RevenueCat's own USD figure.
   - name: purchases
     cursor: full_snapshot
@@ -130,14 +137,16 @@ streams:
     backfill_depth_days: 0
     restatement_days: 0
     replacement:
+      # per customer: the newest pull that read the customer in full (a marker row stands for a customer
+      # read without any item); a failed read publishes nothing for that customer (P4.21)
       mode: replace_scope
-      scope: [account]
+      scope: [account, customer_id]
     schedule:
       every: 1d
       publication_lag_days: 0
     retention_window_days: null
     caveats: >-
-      Non-subscription purchases as of the last complete scan; revenue_in_usd is RevenueCat's own USD
+      Non-subscription purchases as of the customer's last complete read; revenue_in_usd is RevenueCat's own USD
       figure. Store transactions with local prices come from the export path (P4.04).
   - name: customer_attributes
     cursor: full_snapshot
@@ -145,14 +154,16 @@ streams:
     backfill_depth_days: 0
     restatement_days: 0
     replacement:
+      # per customer: the newest pull that read the customer in full (a marker row stands for a customer
+      # read without any item); a failed read publishes nothing for that customer (P4.21)
       mode: replace_scope
-      scope: [account]
+      scope: [account, customer_id]
     schedule:
       every: 1d
       publication_lag_days: 0
     retention_window_days: null
     caveats: >-
-      Reserved ($) and custom subscriber attributes. Apple Ads names arrive only with RevenueCat's Advanced
+      Reserved ($) and custom subscriber attributes as of the customer's last complete read. Apple Ads names arrive only with RevenueCat's Advanced
       Apple Ads integration (Basic reports "Unspecified"); from September 2026 installs from age- or
       gender-targeted Apple Ads ad groups report attribution false.
   - name: products

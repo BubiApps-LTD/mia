@@ -40,7 +40,8 @@ from pathlib import Path
 from mia import sitegen
 from mia.backup import BackupError, create_backup, prune_local, restore_backup
 from mia.connectors.base import ConnectorError, Transport
-from mia.connectors.base.recorder import RecordingRefused, record
+from mia.connectors.base.readonly import skipped_streams
+from mia.connectors.base.recorder import RecordingRefused, account_fixture, record
 from mia.connectors.livecheck import (
     LiveResult,
     choose,
@@ -378,19 +379,25 @@ def _dev_record(
             print(f"mia dev record: environment variable {name} is not set", file=sys.stderr)
             return 1
         secret_values.append(value)
-    out = (
-        Path(args.out)
-        if args.out
-        else Path("tests/fixtures/connectors") / connector.id / f"{start}_{end}.json"
-    )
+    name = f"{start}_{end}.json"
+    if args.out:
+        out = Path(args.out)
+    elif transport is None:  # a network recording holds real account data: outside the repo (P4.14)
+        out = account_fixture(connector.id, name)
+    else:
+        out = Path("tests/fixtures/connectors") / connector.id / name
     try:
         path = asyncio.run(
-            record(connector, start, end, out, secret_values=secret_values, transport=transport)
+            record(
+                connector, start, end, out, secret_values=secret_values, transport=transport, probe=args.probe
+            )
         )
     except (RecordingRefused, ConnectorError) as exc:
         print(f"mia dev record: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 1
     print(f"fixture written (redacted): {path}")
+    for skipped in skipped_streams(connector.id):
+        print(f"skipped (needs a write, read-only guard): {skipped.stream}: {skipped.reason}")
     return 0
 
 
@@ -425,6 +432,8 @@ def _dev_live_check(
     for c in report["connectors"]:
         detail = c["error_kind"] or ("unset " + ",".join(c["missing_env"]) if c["missing_env"] else "")
         print(f"{c['status']:<15} {c['connector']:<20} {detail}".rstrip())
+        for skipped in c["skipped"] if c["status"] != "not_configured" else ():
+            print(f"{'skipped':<15} {c['connector']:<20} {skipped}")
     for m in report["maintenance"]:
         print(f"MAINTENANCE {m['title']} ({m['days_left']} days)")
     if args.json:
@@ -578,7 +587,14 @@ def _parser() -> argparse.ArgumentParser:
         help="environment variable holding a credential value to scrub from the fixture (repeatable)",
     )
     rec.add_argument(
-        "--out", help="fixture file (default: tests/fixtures/connectors/<connector>/<start>_<end>.json)"
+        "--out",
+        help="fixture file (default: <account fixture folder>/<connector>/<start>_<end>.json for a real "
+        "account, $MIA_ACCOUNT_FIXTURES or ~/.config/mia/account-fixtures; never inside the repo)",
+    )
+    rec.add_argument(
+        "--probe",
+        action="store_true",
+        help="record the connector's bounded live probe (the live-check read) instead of the full pull",
     )
     live = dev_commands.add_parser(
         "live-check",

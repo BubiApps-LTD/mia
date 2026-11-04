@@ -28,3 +28,12 @@ ad4e18d07fd4052a2cbff113241d6bde813b5dd4:backend/mia/connectors/tenjin/connector
 # P12 review r2: synthetic PEM fixture for the live-check credential-file test in commit fc36539;
 # the working tree splits the header so the rule no longer matches.
 fc36539404220768d804a02c6868f357d76a61d2:infra/scripts/test_connector_health_routine.py:private-key:105
+# P4 review r1 (K2): Play listing cursors (base64 object names under nextPageToken) in a P4.14 Google Play
+# account recording of commit f18a864. That recording is no longer in the branch history (real-account
+# recordings stay outside the repo), but T3's local checkpoint refs still hold the commit and gitleaks scans them.
+f18a864805a79090075d69fc457d8af1f511de5b:backend/tests/fixtures/connectors/google_play/account/2026-10-31_2026-11-02.json:generic-api-key:338
+f18a864805a79090075d69fc457d8af1f511de5b:backend/tests/fixtures/connectors/google_play/account/2026-10-31_2026-11-02.json:generic-api-key:618
+f18a864805a79090075d69fc457d8af1f511de5b:backend/tests/fixtures/connectors/google_play/account/2026-10-31_2026-11-02.json:generic-api-key:898
+f18a864805a79090075d69fc457d8af1f511de5b:backend/tests/fixtures/connectors/google_play/account/2026-10-31_2026-11-02.json:generic-api-key:1178
+f18a864805a79090075d69fc457d8af1f511de5b:backend/tests/fixtures/connectors/google_play/account/2026-10-31_2026-11-02.json:generic-api-key:1458
+f18a864805a79090075d69fc457d8af1f511de5b:backend/tests/fixtures/connectors/google_play/account/2026-10-31_2026-11-02.json:generic-api-key:1906

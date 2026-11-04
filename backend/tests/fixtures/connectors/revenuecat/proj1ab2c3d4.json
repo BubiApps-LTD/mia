@@ -82,6 +82,166 @@
      "Authorization": "[REDACTED]"
     },
     "method": "GET",
+    "url": "https://api.revenuecat.com/v2/projects/proj1ab2c3d4/customers?starting_after=rc-user-002&limit=2"
+   },
+   "response": {
+    "headers": {
+     "Content-Type": "application/json"
+    },
+    "json": {
+     "items": [
+      {
+       "first_seen_at": 1768039200000,
+       "id": "rc-user-003",
+       "last_seen_app_version": null,
+       "last_seen_at": 1768042800000,
+       "last_seen_country": "DE",
+       "last_seen_platform": "iOS",
+       "last_seen_platform_version": null,
+       "object": "customer",
+       "project_id": "proj1ab2c3d4"
+      }
+     ],
+     "next_page": null,
+     "object": "list",
+     "url": "/v2/projects/proj1ab2c3d4/customers"
+    },
+    "status": 200
+   }
+  },
+  {
+   "request": {
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "[REDACTED]"
+    },
+    "method": "GET",
+    "url": "https://api.revenuecat.com/v2/projects/proj1ab2c3d4/apps?limit=100"
+   },
+   "response": {
+    "headers": {
+     "Content-Type": "application/json"
+    },
+    "json": {
+     "items": [
+      {
+       "created_at": 1748779200000,
+       "id": "app1a2b3c4",
+       "name": "MagicWeather iOS",
+       "object": "app",
+       "project_id": "proj1ab2c3d4",
+       "type": "app_store"
+      },
+      {
+       "created_at": 1748779200000,
+       "id": "app5e6f7g8",
+       "name": "MagicWeather Android",
+       "object": "app",
+       "project_id": "proj1ab2c3d4",
+       "type": "play_store"
+      }
+     ],
+     "next_page": null,
+     "object": "list",
+     "url": "/v2/projects/proj1ab2c3d4/apps"
+    },
+    "status": 200
+   }
+  },
+  {
+   "request": {
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "[REDACTED]"
+    },
+    "method": "GET",
+    "url": "https://api.revenuecat.com/v2/projects/proj1ab2c3d4/products?limit=100"
+   },
+   "response": {
+    "headers": {
+     "Content-Type": "application/json"
+    },
+    "json": {
+     "items": [
+      {
+       "app_id": "app1a2b3c4",
+       "created_at": 1748865600000,
+       "display_name": "Premium Monthly",
+       "id": "prod1a2b3c4d5e",
+       "object": "product",
+       "store_identifier": "mw_premium_monthly",
+       "subscription": {
+        "duration": "P1M",
+        "grace_period_duration": "P3D",
+        "trial_duration": "P1W"
+       },
+       "type": "subscription"
+      },
+      {
+       "app_id": "app5e6f7g8",
+       "created_at": 1748865600000,
+       "display_name": "Premium Annual",
+       "id": "prod6f7g8h9i0j",
+       "object": "product",
+       "store_identifier": "mw_premium_annual:base",
+       "subscription": {
+        "duration": "P1Y",
+        "grace_period_duration": null,
+        "trial_duration": null
+       },
+       "type": "subscription"
+      }
+     ],
+     "next_page": "/v2/projects/proj1ab2c3d4/products?starting_after=prod6f7g8h9i0j&limit=2",
+     "object": "list",
+     "url": "/v2/projects/proj1ab2c3d4/products"
+    },
+    "status": 200
+   }
+  },
+  {
+   "request": {
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "[REDACTED]"
+    },
+    "method": "GET",
+    "url": "https://api.revenuecat.com/v2/projects/proj1ab2c3d4/products?starting_after=prod6f7g8h9i0j&limit=2"
+   },
+   "response": {
+    "headers": {
+     "Content-Type": "application/json"
+    },
+    "json": {
+     "items": [
+      {
+       "app_id": "app1a2b3c4",
+       "created_at": 1752580800000,
+       "display_name": "Lifetime",
+       "id": "prodk1l2m3n4o5",
+       "object": "product",
+       "one_time": {
+        "is_consumable": false
+       },
+       "store_identifier": "mw_lifetime",
+       "subscription": null,
+       "type": "non_consumable"
+      }
+     ],
+     "next_page": null,
+     "object": "list",
+     "url": "/v2/projects/proj1ab2c3d4/products"
+    },
+    "status": 200
+   }
+  },
+  {
+   "request": {
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "[REDACTED]"
+    },
+    "method": "GET",
     "url": "https://api.revenuecat.com/v2/projects/proj1ab2c3d4/customers/rc-user-001/subscriptions?limit=100"
    },
    "response": {
@@ -133,6 +293,79 @@
      "Authorization": "[REDACTED]"
     },
     "method": "GET",
+    "url": "https://api.revenuecat.com/v2/projects/proj1ab2c3d4/customers/rc-user-002/subscriptions?limit=100"
+   },
+   "response": {
+    "headers": {
+     "Content-Type": "application/json"
+    },
+    "json": {
+     "items": [
+      {
+       "auto_renewal_status": "will_not_renew",
+       "country": "TR",
+       "current_period_ends_at": 1767510000000,
+       "current_period_starts_at": 1763103600000,
+       "customer_id": "pii:c8c58350bf64",
+       "ends_at": 1767510000000,
+       "environment": "production",
+       "gives_access": false,
+       "id": "sub6f7g8h9i0j",
+       "object": "subscription",
+       "original_customer_id": "rc-user-002",
+       "ownership": "purchased",
+       "pending_payment": false,
+       "presented_offering_id": null,
+       "product_id": "prod6f7g8h9i0j",
+       "starts_at": 1763103600000,
+       "status": "expired",
+       "store": "play_store",
+       "store_subscription_identifier": "GPA.3345-1234-5678-90123",
+       "total_revenue_in_usd": {
+        "commission": 4.5,
+        "currency": "USD",
+        "gross": 29.99,
+        "proceeds": 20.09,
+        "tax": 5.4
+       }
+      }
+     ],
+     "next_page": null,
+     "object": "list",
+     "url": "/v2/projects/proj1ab2c3d4/customers/rc-user-002/subscriptions"
+    },
+    "status": 200
+   }
+  },
+  {
+   "request": {
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "[REDACTED]"
+    },
+    "method": "GET",
+    "url": "https://api.revenuecat.com/v2/projects/proj1ab2c3d4/customers/rc-user-003/subscriptions?limit=100"
+   },
+   "response": {
+    "headers": {
+     "Content-Type": "application/json"
+    },
+    "json": {
+     "items": [],
+     "next_page": null,
+     "object": "list",
+     "url": "/v2/projects/proj1ab2c3d4/customers/rc-user-003/subscriptions"
+    },
+    "status": 200
+   }
+  },
+  {
+   "request": {
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "[REDACTED]"
+    },
+    "method": "GET",
     "url": "https://api.revenuecat.com/v2/projects/proj1ab2c3d4/customers/rc-user-001/purchases?limit=100"
    },
    "response": {
@@ -144,6 +377,74 @@
      "next_page": null,
      "object": "list",
      "url": "/v2/projects/proj1ab2c3d4/customers/rc-user-001/purchases"
+    },
+    "status": 200
+   }
+  },
+  {
+   "request": {
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "[REDACTED]"
+    },
+    "method": "GET",
+    "url": "https://api.revenuecat.com/v2/projects/proj1ab2c3d4/customers/rc-user-002/purchases?limit=100"
+   },
+   "response": {
+    "headers": {
+     "Content-Type": "application/json"
+    },
+    "json": {
+     "items": [],
+     "next_page": null,
+     "object": "list",
+     "url": "/v2/projects/proj1ab2c3d4/customers/rc-user-002/purchases"
+    },
+    "status": 200
+   }
+  },
+  {
+   "request": {
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "[REDACTED]"
+    },
+    "method": "GET",
+    "url": "https://api.revenuecat.com/v2/projects/proj1ab2c3d4/customers/rc-user-003/purchases?limit=100"
+   },
+   "response": {
+    "headers": {
+     "Content-Type": "application/json"
+    },
+    "json": {
+     "items": [
+      {
+       "country": "DE",
+       "customer_id": "pii:75fc14fd33a9",
+       "environment": "production",
+       "id": "purc1a2b3c4d5e",
+       "object": "purchase",
+       "original_customer_id": "rc-user-003",
+       "ownership": "purchased",
+       "presented_offering_id": "ofrnge1a2b3c4d5",
+       "product_id": "prodk1l2m3n4o5",
+       "purchased_at": 1768039200000,
+       "quantity": 1,
+       "revenue_in_usd": {
+        "commission": 7.5,
+        "currency": "USD",
+        "gross": 49.99,
+        "proceeds": 34.51,
+        "tax": 7.98
+       },
+       "status": "owned",
+       "store": "app_store",
+       "store_purchase_identifier": "2000000845999999"
+      }
+     ],
+     "next_page": null,
+     "object": "list",
+     "url": "/v2/projects/proj1ab2c3d4/customers/rc-user-003/purchases"
     },
     "status": 200
    }
@@ -190,6 +491,70 @@
      "Authorization": "[REDACTED]"
     },
     "method": "GET",
+    "url": "https://api.revenuecat.com/v2/projects/proj1ab2c3d4/customers/rc-user-002/attributes?limit=100"
+   },
+   "response": {
+    "headers": {
+     "Content-Type": "application/json"
+    },
+    "json": {
+     "items": [
+      {
+       "name": "$mediaSource",
+       "object": "customer.attribute",
+       "updated_at": 1763110800000,
+       "value": "Facebook Ads"
+      },
+      {
+       "name": "$campaign",
+       "object": "customer.attribute",
+       "updated_at": 1763110800000,
+       "value": "tr_install_q4"
+      }
+     ],
+     "next_page": "/v2/projects/proj1ab2c3d4/customers/rc-user-002/attributes?starting_after=$campaign&limit=2",
+     "object": "list",
+     "url": "/v2/projects/proj1ab2c3d4/customers/rc-user-002/attributes"
+    },
+    "status": 200
+   }
+  },
+  {
+   "request": {
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "[REDACTED]"
+    },
+    "method": "GET",
+    "url": "https://api.revenuecat.com/v2/projects/proj1ab2c3d4/customers/rc-user-003/attributes?limit=100"
+   },
+   "response": {
+    "headers": {
+     "Content-Type": "application/json"
+    },
+    "json": {
+     "items": [
+      {
+       "name": "$displayName",
+       "object": "customer.attribute",
+       "updated_at": 1768035600000,
+       "value": "Test Person"
+      }
+     ],
+     "next_page": null,
+     "object": "list",
+     "url": "/v2/projects/proj1ab2c3d4/customers/rc-user-003/attributes"
+    },
+    "status": 200
+   }
+  },
+  {
+   "request": {
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "[REDACTED]"
+    },
+    "method": "GET",
     "url": "https://api.revenuecat.com/v2/projects/proj1ab2c3d4/customers/rc-user-001/attributes?starting_after=%24campaign&limit=2"
    },
    "response": {
@@ -225,6 +590,41 @@
      "Authorization": "[REDACTED]"
     },
     "method": "GET",
+    "url": "https://api.revenuecat.com/v2/projects/proj1ab2c3d4/customers/rc-user-002/attributes?starting_after=%24campaign&limit=2"
+   },
+   "response": {
+    "headers": {
+     "Content-Type": "application/json"
+    },
+    "json": {
+     "items": [
+      {
+       "name": "$adGroup",
+       "object": "customer.attribute",
+       "updated_at": 1763110800000,
+       "value": "lookalike_1pct"
+      },
+      {
+       "name": "$ad",
+       "object": "customer.attribute",
+       "updated_at": 1763110800000,
+       "value": "video_15s"
+      }
+     ],
+     "next_page": "/v2/projects/proj1ab2c3d4/customers/rc-user-002/attributes?starting_after=$ad&limit=2",
+     "object": "list",
+     "url": "/v2/projects/proj1ab2c3d4/customers/rc-user-002/attributes"
+    },
+    "status": 200
+   }
+  },
+  {
+   "request": {
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "[REDACTED]"
+    },
+    "method": "GET",
     "url": "https://api.revenuecat.com/v2/projects/proj1ab2c3d4/customers/rc-user-001/attributes?starting_after=%24keyword&limit=2"
    },
    "response": {
@@ -249,6 +649,41 @@
      "next_page": "/v2/projects/proj1ab2c3d4/customers/rc-user-001/attributes?starting_after=$appleAdsAdGroupId&limit=2",
      "object": "list",
      "url": "/v2/projects/proj1ab2c3d4/customers/rc-user-001/attributes"
+    },
+    "status": 200
+   }
+  },
+  {
+   "request": {
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "[REDACTED]"
+    },
+    "method": "GET",
+    "url": "https://api.revenuecat.com/v2/projects/proj1ab2c3d4/customers/rc-user-002/attributes?starting_after=%24ad&limit=2"
+   },
+   "response": {
+    "headers": {
+     "Content-Type": "application/json"
+    },
+    "json": {
+     "items": [
+      {
+       "name": "$creative",
+       "object": "customer.attribute",
+       "updated_at": 1763110800000,
+       "value": "cr_88"
+      },
+      {
+       "name": "$gpsAdId",
+       "object": "customer.attribute",
+       "updated_at": 1763110800000,
+       "value": "38400000-8cf0-11bd-b23e-10b96e40000d"
+      }
+     ],
+     "next_page": null,
+     "object": "list",
+     "url": "/v2/projects/proj1ab2c3d4/customers/rc-user-002/attributes"
     },
     "status": 200
    }
@@ -389,441 +824,6 @@
      "next_page": null,
      "object": "list",
      "url": "/v2/projects/proj1ab2c3d4/customers/rc-user-001/attributes"
-    },
-    "status": 200
-   }
-  },
-  {
-   "request": {
-    "headers": {
-     "Accept": "application/json",
-     "Authorization": "[REDACTED]"
-    },
-    "method": "GET",
-    "url": "https://api.revenuecat.com/v2/projects/proj1ab2c3d4/customers/rc-user-002/subscriptions?limit=100"
-   },
-   "response": {
-    "headers": {
-     "Content-Type": "application/json"
-    },
-    "json": {
-     "items": [
-      {
-       "auto_renewal_status": "will_not_renew",
-       "country": "TR",
-       "current_period_ends_at": 1767510000000,
-       "current_period_starts_at": 1763103600000,
-       "customer_id": "pii:c8c58350bf64",
-       "ends_at": 1767510000000,
-       "environment": "production",
-       "gives_access": false,
-       "id": "sub6f7g8h9i0j",
-       "object": "subscription",
-       "original_customer_id": "rc-user-002",
-       "ownership": "purchased",
-       "pending_payment": false,
-       "presented_offering_id": null,
-       "product_id": "prod6f7g8h9i0j",
-       "starts_at": 1763103600000,
-       "status": "expired",
-       "store": "play_store",
-       "store_subscription_identifier": "GPA.3345-1234-5678-90123",
-       "total_revenue_in_usd": {
-        "commission": 4.5,
-        "currency": "USD",
-        "gross": 29.99,
-        "proceeds": 20.09,
-        "tax": 5.4
-       }
-      }
-     ],
-     "next_page": null,
-     "object": "list",
-     "url": "/v2/projects/proj1ab2c3d4/customers/rc-user-002/subscriptions"
-    },
-    "status": 200
-   }
-  },
-  {
-   "request": {
-    "headers": {
-     "Accept": "application/json",
-     "Authorization": "[REDACTED]"
-    },
-    "method": "GET",
-    "url": "https://api.revenuecat.com/v2/projects/proj1ab2c3d4/customers/rc-user-002/purchases?limit=100"
-   },
-   "response": {
-    "headers": {
-     "Content-Type": "application/json"
-    },
-    "json": {
-     "items": [],
-     "next_page": null,
-     "object": "list",
-     "url": "/v2/projects/proj1ab2c3d4/customers/rc-user-002/purchases"
-    },
-    "status": 200
-   }
-  },
-  {
-   "request": {
-    "headers": {
-     "Accept": "application/json",
-     "Authorization": "[REDACTED]"
-    },
-    "method": "GET",
-    "url": "https://api.revenuecat.com/v2/projects/proj1ab2c3d4/customers/rc-user-002/attributes?limit=100"
-   },
-   "response": {
-    "headers": {
-     "Content-Type": "application/json"
-    },
-    "json": {
-     "items": [
-      {
-       "name": "$mediaSource",
-       "object": "customer.attribute",
-       "updated_at": 1763110800000,
-       "value": "Facebook Ads"
-      },
-      {
-       "name": "$campaign",
-       "object": "customer.attribute",
-       "updated_at": 1763110800000,
-       "value": "tr_install_q4"
-      }
-     ],
-     "next_page": "/v2/projects/proj1ab2c3d4/customers/rc-user-002/attributes?starting_after=$campaign&limit=2",
-     "object": "list",
-     "url": "/v2/projects/proj1ab2c3d4/customers/rc-user-002/attributes"
-    },
-    "status": 200
-   }
-  },
-  {
-   "request": {
-    "headers": {
-     "Accept": "application/json",
-     "Authorization": "[REDACTED]"
-    },
-    "method": "GET",
-    "url": "https://api.revenuecat.com/v2/projects/proj1ab2c3d4/customers/rc-user-002/attributes?starting_after=%24campaign&limit=2"
-   },
-   "response": {
-    "headers": {
-     "Content-Type": "application/json"
-    },
-    "json": {
-     "items": [
-      {
-       "name": "$adGroup",
-       "object": "customer.attribute",
-       "updated_at": 1763110800000,
-       "value": "lookalike_1pct"
-      },
-      {
-       "name": "$ad",
-       "object": "customer.attribute",
-       "updated_at": 1763110800000,
-       "value": "video_15s"
-      }
-     ],
-     "next_page": "/v2/projects/proj1ab2c3d4/customers/rc-user-002/attributes?starting_after=$ad&limit=2",
-     "object": "list",
-     "url": "/v2/projects/proj1ab2c3d4/customers/rc-user-002/attributes"
-    },
-    "status": 200
-   }
-  },
-  {
-   "request": {
-    "headers": {
-     "Accept": "application/json",
-     "Authorization": "[REDACTED]"
-    },
-    "method": "GET",
-    "url": "https://api.revenuecat.com/v2/projects/proj1ab2c3d4/customers/rc-user-002/attributes?starting_after=%24ad&limit=2"
-   },
-   "response": {
-    "headers": {
-     "Content-Type": "application/json"
-    },
-    "json": {
-     "items": [
-      {
-       "name": "$creative",
-       "object": "customer.attribute",
-       "updated_at": 1763110800000,
-       "value": "cr_88"
-      },
-      {
-       "name": "$gpsAdId",
-       "object": "customer.attribute",
-       "updated_at": 1763110800000,
-       "value": "38400000-8cf0-11bd-b23e-10b96e40000d"
-      }
-     ],
-     "next_page": null,
-     "object": "list",
-     "url": "/v2/projects/proj1ab2c3d4/customers/rc-user-002/attributes"
-    },
-    "status": 200
-   }
-  },
-  {
-   "request": {
-    "headers": {
-     "Accept": "application/json",
-     "Authorization": "[REDACTED]"
-    },
-    "method": "GET",
-    "url": "https://api.revenuecat.com/v2/projects/proj1ab2c3d4/customers?starting_after=rc-user-002&limit=2"
-   },
-   "response": {
-    "headers": {
-     "Content-Type": "application/json"
-    },
-    "json": {
-     "items": [
-      {
-       "first_seen_at": 1768039200000,
-       "id": "rc-user-003",
-       "last_seen_app_version": null,
-       "last_seen_at": 1768042800000,
-       "last_seen_country": "DE",
-       "last_seen_platform": "iOS",
-       "last_seen_platform_version": null,
-       "object": "customer",
-       "project_id": "proj1ab2c3d4"
-      }
-     ],
-     "next_page": null,
-     "object": "list",
-     "url": "/v2/projects/proj1ab2c3d4/customers"
-    },
-    "status": 200
-   }
-  },
-  {
-   "request": {
-    "headers": {
-     "Accept": "application/json",
-     "Authorization": "[REDACTED]"
-    },
-    "method": "GET",
-    "url": "https://api.revenuecat.com/v2/projects/proj1ab2c3d4/customers/rc-user-003/subscriptions?limit=100"
-   },
-   "response": {
-    "headers": {
-     "Content-Type": "application/json"
-    },
-    "json": {
-     "items": [],
-     "next_page": null,
-     "object": "list",
-     "url": "/v2/projects/proj1ab2c3d4/customers/rc-user-003/subscriptions"
-    },
-    "status": 200
-   }
-  },
-  {
-   "request": {
-    "headers": {
-     "Accept": "application/json",
-     "Authorization": "[REDACTED]"
-    },
-    "method": "GET",
-    "url": "https://api.revenuecat.com/v2/projects/proj1ab2c3d4/customers/rc-user-003/purchases?limit=100"
-   },
-   "response": {
-    "headers": {
-     "Content-Type": "application/json"
-    },
-    "json": {
-     "items": [
-      {
-       "country": "DE",
-       "customer_id": "pii:75fc14fd33a9",
-       "environment": "production",
-       "id": "purc1a2b3c4d5e",
-       "object": "purchase",
-       "original_customer_id": "rc-user-003",
-       "ownership": "purchased",
-       "presented_offering_id": "ofrnge1a2b3c4d5",
-       "product_id": "prodk1l2m3n4o5",
-       "purchased_at": 1768039200000,
-       "quantity": 1,
-       "revenue_in_usd": {
-        "commission": 7.5,
-        "currency": "USD",
-        "gross": 49.99,
-        "proceeds": 34.51,
-        "tax": 7.98
-       },
-       "status": "owned",
-       "store": "app_store",
-       "store_purchase_identifier": "2000000845999999"
-      }
-     ],
-     "next_page": null,
-     "object": "list",
-     "url": "/v2/projects/proj1ab2c3d4/customers/rc-user-003/purchases"
-    },
-    "status": 200
-   }
-  },
-  {
-   "request": {
-    "headers": {
-     "Accept": "application/json",
-     "Authorization": "[REDACTED]"
-    },
-    "method": "GET",
-    "url": "https://api.revenuecat.com/v2/projects/proj1ab2c3d4/customers/rc-user-003/attributes?limit=100"
-   },
-   "response": {
-    "headers": {
-     "Content-Type": "application/json"
-    },
-    "json": {
-     "items": [
-      {
-       "name": "$displayName",
-       "object": "customer.attribute",
-       "updated_at": 1768035600000,
-       "value": "Test Person"
-      }
-     ],
-     "next_page": null,
-     "object": "list",
-     "url": "/v2/projects/proj1ab2c3d4/customers/rc-user-003/attributes"
-    },
-    "status": 200
-   }
-  },
-  {
-   "request": {
-    "headers": {
-     "Accept": "application/json",
-     "Authorization": "[REDACTED]"
-    },
-    "method": "GET",
-    "url": "https://api.revenuecat.com/v2/projects/proj1ab2c3d4/apps?limit=100"
-   },
-   "response": {
-    "headers": {
-     "Content-Type": "application/json"
-    },
-    "json": {
-     "items": [
-      {
-       "created_at": 1748779200000,
-       "id": "app1a2b3c4",
-       "name": "MagicWeather iOS",
-       "object": "app",
-       "project_id": "proj1ab2c3d4",
-       "type": "app_store"
-      },
-      {
-       "created_at": 1748779200000,
-       "id": "app5e6f7g8",
-       "name": "MagicWeather Android",
-       "object": "app",
-       "project_id": "proj1ab2c3d4",
-       "type": "play_store"
-      }
-     ],
-     "next_page": null,
-     "object": "list",
-     "url": "/v2/projects/proj1ab2c3d4/apps"
-    },
-    "status": 200
-   }
-  },
-  {
-   "request": {
-    "headers": {
-     "Accept": "application/json",
-     "Authorization": "[REDACTED]"
-    },
-    "method": "GET",
-    "url": "https://api.revenuecat.com/v2/projects/proj1ab2c3d4/products?limit=100"
-   },
-   "response": {
-    "headers": {
-     "Content-Type": "application/json"
-    },
-    "json": {
-     "items": [
-      {
-       "app_id": "app1a2b3c4",
-       "created_at": 1748865600000,
-       "display_name": "Premium Monthly",
-       "id": "prod1a2b3c4d5e",
-       "object": "product",
-       "store_identifier": "mw_premium_monthly",
-       "subscription": {
-        "duration": "P1M",
-        "grace_period_duration": "P3D",
-        "trial_duration": "P1W"
-       },
-       "type": "subscription"
-      },
-      {
-       "app_id": "app5e6f7g8",
-       "created_at": 1748865600000,
-       "display_name": "Premium Annual",
-       "id": "prod6f7g8h9i0j",
-       "object": "product",
-       "store_identifier": "mw_premium_annual:base",
-       "subscription": {
-        "duration": "P1Y",
-        "grace_period_duration": null,
-        "trial_duration": null
-       },
-       "type": "subscription"
-      }
-     ],
-     "next_page": "/v2/projects/proj1ab2c3d4/products?starting_after=prod6f7g8h9i0j&limit=2",
-     "object": "list",
-     "url": "/v2/projects/proj1ab2c3d4/products"
-    },
-    "status": 200
-   }
-  },
-  {
-   "request": {
-    "headers": {
-     "Accept": "application/json",
-     "Authorization": "[REDACTED]"
-    },
-    "method": "GET",
-    "url": "https://api.revenuecat.com/v2/projects/proj1ab2c3d4/products?starting_after=prod6f7g8h9i0j&limit=2"
-   },
-   "response": {
-    "headers": {
-     "Content-Type": "application/json"
-    },
-    "json": {
-     "items": [
-      {
-       "app_id": "app1a2b3c4",
-       "created_at": 1752580800000,
-       "display_name": "Lifetime",
-       "id": "prodk1l2m3n4o5",
-       "object": "product",
-       "one_time": {
-        "is_consumable": false
-       },
-       "store_identifier": "mw_lifetime",
-       "subscription": null,
-       "type": "non_consumable"
-      }
-     ],
-     "next_page": null,
-     "object": "list",
-     "url": "/v2/projects/proj1ab2c3d4/products"
     },
     "status": 200
    }

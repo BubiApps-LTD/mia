@@ -101,7 +101,8 @@ def test_declaration_is_a_project_level_api_key_revenue_source() -> None:
     for stream in spec.streams[: len(STREAMS)]:
         assert stream.cursor is Cursor.FULL_SNAPSHOT
         assert stream.replacement.mode is ReplacementMode.REPLACE_SCOPE
-        assert stream.replacement.scope == ("account",)
+        per_customer = stream.name in rc.PER_CUSTOMER_STREAMS  # P4.21: newest complete read per customer
+        assert stream.replacement.scope == (("account", "customer_id") if per_customer else ("account",))
         assert stream.schedule.every.total_seconds() == 86400  # nightly
         assert stream.caveats
 
@@ -136,6 +137,7 @@ async def test_connection_test_checks_every_read_permission() -> None:
         "/v2/projects",
         f"/v2/projects/{PROJECT}/apps",
         f"/v2/projects/{PROJECT}/products",
+        f"/v2/projects/{PROJECT}/customers",  # the size probe reads the list (P4.21)
         f"/v2/projects/{PROJECT}/customers",
         f"/v2/projects/{PROJECT}/customers/rc-user-001/subscriptions",
         f"/v2/projects/{PROJECT}/customers/rc-user-001/purchases",
@@ -144,7 +146,9 @@ async def test_connection_test_checks_every_read_permission() -> None:
         f"/v2/projects/{PROJECT}/offerings",  # optional offerings (P7.13)
         f"/v2/projects/{PROJECT}/offerings/ofrnge1a2b3c4d5/packages",
     ]
-    assert all("limit=1" in u for u in api.seen[1:] if "/charts/" not in u)
+    small = [u for u in api.seen[1:] if "/charts/" not in u and not u.split("?")[0].endswith("customers")]
+    assert all("limit=1" in u for u in small)  # the customer list is the size probe (P4.21)
+    assert "3 customers: a full nightly scan takes under a minute" in check.message
     assert {h["Authorization"] for h in api.headers_seen} == {f"Bearer {CREDENTIAL['secret_key']}"}
 
 
@@ -295,8 +299,8 @@ async def test_pull_to_lake_writes_one_full_snapshot_pull_per_stream(tmp_path: P
     records = await RevenueCatConnector(CREDENTIAL).pull_to_lake(client(FakeRevenueCatApi()), writer, PROJECT)
     assert [(r.stream, r.status, r.rows, r.account_id) for r in records] == [
         ("customers", "written", 3, PROJECT),
-        ("subscriptions", "written", 2, PROJECT),
-        ("purchases", "written", 1, PROJECT),
+        ("subscriptions", "written", 3, PROJECT),  # 2 subscriptions + 1 marker of a customer without one
+        ("purchases", "written", 3, PROJECT),  # 1 purchase + 2 markers (P4.21)
         ("customer_attributes", "written", 21, PROJECT),
         ("products", "written", 3, PROJECT),
     ]

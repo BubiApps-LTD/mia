@@ -13,18 +13,31 @@ Transactions files of the user's bucket that were not read yet, one ``transactio
 **REST path:**
 
 RevenueCat's REST API v2 has no ``updated_since`` filter on the customer list, so the status path reads the
-whole project every night: every customer page, and per customer its subscriptions, purchases and
-attributes (three requests a customer, paced at 480 a minute by the declared rate limit), plus the
-product catalog and the apps it belongs to. One scan becomes five full-snapshot pulls of the project
-(the RevenueCat project id is the stream's account):
+whole customer list every night, and per customer its subscriptions, purchases and attributes (three
+requests a customer), plus the product catalog and the apps it belongs to. Three requests stay in flight,
+started no closer than the declared pace allows (``budget.Pacer``: 8 a second, never more, a retry paced like
+a first attempt). One scan becomes five pulls of the project (the RevenueCat project id is the stream's
+account):
 
 - ``customers`` → ``core.customers``; ``subscriptions`` → ``core.subscriptions``;
   ``customer_attributes`` → ``core.customer_attributes`` and ``link.attribution_claims``;
-  ``products`` → ``core.products``; ``purchases`` stays in ``raw`` until the export path (P4.04) builds
-  ``core.transactions``.
-- **Replacement:** every stream is ``replace_scope`` by account: the newest complete scan is the state. A
-  scan that fails half way writes nothing (all five pulls are written only after the last request), so a
-  truncated scan is never published (V-02); an unchanged scan writes no file (V-08).
+  ``products`` → ``core.products``; ``purchases`` → ``core.transactions`` while the project has no export.
+- **Budget (P4.21, ADR-0032):** when a full scan's estimate at the declared pace exceeds 6 hours, the scan
+  is bounded: the list is still read in full, but the per-customer reads go only to the customers
+  ``budget.select_customers`` picks (overdue for the plan's ``refresh_days`` bound, P4.24: at least 14
+  nights, more when the nightly read limit cannot cover the list in 14; never read, ``last_seen_at`` moved,
+  tonight's rolling share of the oldest of the rest), capped at the requests the budget leaves.
+  ``customers.details_read`` marks the customers read in full tonight; the next night's selection reads
+  that history from the lake.
+- **Replacement:** ``customers`` and ``products`` are ``replace_scope`` by account: the newest complete
+  scan is the list. ``subscriptions``, ``purchases`` and ``customer_attributes`` are ``replace_scope`` by
+  account x customer: per customer the newest pull that read it in full is the state. A customer read in
+  full without any item gets one marker row (every column but ``customer_id`` empty) so that its read still
+  replaces older rows; the models drop the markers, and a customer that a later customer list no longer
+  has (deleted in RevenueCat) leaves ``core``. A per-customer read that fails (a refused or failing
+  request) publishes nothing for that customer, which keeps its previous read and is read again the next
+  night (V-02). A scan whose list, apps or products fail writes nothing; an unchanged pull writes no file
+  (V-08).
 - **T-08:** the pinned version ``v2`` is the first path segment of every request.
 - **Permissions:** a 403 is re-raised as ``PermissionMissing`` naming the RevenueCat permission the call
   needs; ``test_connection`` makes one small call per permission.
@@ -37,8 +50,9 @@ product catalog and the apps it belongs to. One scan becomes five full-snapshot 
 - **Fake API** (``fake.py``): the contract suite and the fixture scenario drive the connector through it.
 """
 
+import asyncio
 import os
-from collections.abc import AsyncGenerator, AsyncIterator, Callable, Collection, Mapping, Sequence
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Collection, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
@@ -56,12 +70,26 @@ from mia.connectors.base import (
     HttpClient,
     PermissionMissing,
     RequestRejected,
+    TransientError,
     Transport,
     load_spec,
     make_client,
 )
 from mia.connectors.base.card import ConnectionCheck, DiscoveredPart
 from mia.connectors.base.spec import RateLimitSpec
+from mia.connectors.revenuecat.budget import (
+    IN_FLIGHT,
+    REREAD_DAYS,
+    CustomerRead,
+    Pacer,
+    ScanPlan,
+    bounded_advice,
+    duration_text,
+    estimate_seconds,
+    plan_scan,
+    read_history,
+    select_customers,
+)
 from mia.connectors.revenuecat.charts import (
     CHARTS,
     CHARTS_RATE_LIMIT,
@@ -100,6 +128,10 @@ BASE_URL: Final = f"{ORIGIN}/{API_VERSION}"
 SOURCE: Final = "revenuecat"
 STREAMS: Final = ("customers", "subscriptions", "purchases", "customer_attributes", "products")
 """The streams of the nightly REST scan."""
+PER_CUSTOMER_STREAMS: Final = ("subscriptions", "purchases", "customer_attributes")
+"""The streams read per customer: ``replace_scope`` by account x customer (P4.21)."""
+SIZE_PROBE_PAGES: Final = 10
+"""Customer list pages the connection test reads to estimate the scan (1,000 customers, a few seconds)."""
 EXPORT_STREAM: Final = "transactions"
 CHARTS_STREAM: Final = "charts"
 PERMISSION_EXPORT: Final = "export bucket: list and read objects"
@@ -111,6 +143,31 @@ SECRET_KEY_ENV: Final = "MIA_REVENUECAT_SECRET_KEY"  # noqa: S105 - a variable n
 """Where ``mia dev record revenuecat`` (no connection) reads the key; pass it with ``--secret-env`` too."""
 _NO_KEY: Final = "no-key-configured"
 """Sent when neither a credential nor the environment names a key: only a fake API accepts it."""
+
+ATTRIBUTION_ATTRIBUTES: Final = frozenset(
+    {
+        "$mediaSource", "$campaign", "$adGroup", "$ad", "$keyword", "$creative", "$appleAdsCampaignId",
+        "$appleAdsAdGroupId", "$appleAdsKeywordId", "$appleAdsAdId", "$appleAdsOrgId",
+        "$appleAdsCountryOrRegion", "$claimType", "$conversionType", "$supplyPlacement",
+        "$attConsentStatus",
+    }
+)  # fmt: skip
+"""Customer attributes a recorded fixture keeps in clear (``link.attribution_claims`` reads them); every
+other attribute value (``$email``, ``$idfa``, push tokens, custom attributes) is pseudonymised (P4.14)."""
+PERSONAL_PATHS: Final = (r"/customers/([^/?#]+)",)
+"""The customer id in a per-customer URL is the developer's app user id: a fixture keeps its pseudonym."""
+
+
+def personal_json(obj: Mapping[str, Any]) -> frozenset[str]:
+    """The personal keys of one RevenueCat v2 object (``mia dev record``, P4.14): a customer's ``id`` (the
+    app user id) and the value of a customer attribute that is not an attribution field."""
+    kind = obj.get("object")
+    if kind == "customer":
+        return frozenset({"id"})
+    if kind == "customer.attribute" and obj.get("name") not in ATTRIBUTION_ATTRIBUTES:
+        return frozenset({"value"})
+    return frozenset()
+
 
 PERMISSION_PROJECTS: Final = "project_configuration:projects:read"
 PERMISSION_APPS: Final = "project_configuration:apps:read"
@@ -139,11 +196,14 @@ SCHEMAS: Final[Mapping[str, pa.Schema]] = {
             ("last_seen_country", pa.string(), True),
             ("last_seen_platform", pa.string(), True),
             ("last_seen_platform_version", pa.string(), True),
+            # MIA's own mark, not a source value: this scan read the customer's subscriptions, purchases and
+            # attributes in full (the bounded scan's history, P4.21)
+            ("details_read", pa.bool_(), True),
         ]
     ),
     "subscriptions": _schema(
         [
-            ("subscription_id", pa.string(), False),
+            ("subscription_id", pa.string(), True),  # empty: a marker row
             ("customer_id", pa.string(), False),
             ("original_customer_id", pa.string(), True),
             ("product_id", pa.string(), True),
@@ -167,7 +227,7 @@ SCHEMAS: Final[Mapping[str, pa.Schema]] = {
     ),
     "purchases": _schema(
         [
-            ("purchase_id", pa.string(), False),
+            ("purchase_id", pa.string(), True),  # empty: a marker row
             ("customer_id", pa.string(), False),
             ("original_customer_id", pa.string(), True),
             ("product_id", pa.string(), True),
@@ -187,7 +247,7 @@ SCHEMAS: Final[Mapping[str, pa.Schema]] = {
     "customer_attributes": _schema(
         [
             ("customer_id", pa.string(), False),
-            ("name", pa.string(), False),
+            ("name", pa.string(), True),  # empty: a marker row
             ("value", pa.string(), True),
             ("updated_at", TS, True),
         ]
@@ -406,6 +466,22 @@ def to_batch(stream: str, rows: Sequence[Row]) -> pa.RecordBatch:
     return pa.RecordBatch.from_pylist(list(rows), schema=SCHEMAS[stream])
 
 
+def with_read_markers(stream: str, rows: Sequence[Row], read: Collection[str]) -> list[Row]:
+    """``rows`` plus one marker row (only ``customer_id`` set) per customer of ``read`` without a row.
+
+    The marker makes a full read of a customer without any item a row of the per-customer scope
+    (``replace_scope`` by account x customer), so it still replaces that customer's older rows (P4.21).
+    """
+    if stream not in PER_CUSTOMER_STREAMS:
+        return list(rows)
+    have = {str(row["customer_id"]) for row in rows}
+    markers = [
+        {name: (cid if name == "customer_id" else None) for name in SCHEMAS[stream].names}
+        for cid in sorted(set(read) - have)
+    ]
+    return [*rows, *markers]
+
+
 def _unique_sorted(stream: str, rows: list[Row]) -> list[Row]:
     """One row per key (the first seen), sorted by key, so equal content gives an equal pull (T-02, V-08)."""
     keys = _KEYS[stream]
@@ -413,6 +489,18 @@ def _unique_sorted(stream: str, rows: list[Row]) -> list[Row]:
     for row in rows:
         seen.setdefault(tuple(str(row[k]) for k in keys), row)
     return [seen[k] for k in sorted(seen)]
+
+
+@dataclass(frozen=True)
+class ScanResult:
+    """One night's scan of a project: its rows, the customers read in full and the plan it followed."""
+
+    snapshot: Snapshot
+    read: frozenset[str]
+    """Customers whose subscriptions, purchases and attributes were all read."""
+    failed: tuple[str, ...]
+    """Selected customers whose read failed: nothing is published for them tonight (V-02)."""
+    plan: ScanPlan
 
 
 @dataclass(frozen=True)
@@ -441,6 +529,18 @@ class RevenueCatConnector:
     RAW_SCHEMAS: Mapping[str, pa.Schema] = RAW_SCHEMAS
     full_snapshot: bool = True
     """``connector:contract`` checks a full-snapshot connector without windows (no date filter)."""
+    account_personal_fields: frozenset[str] = frozenset(
+        {
+            "original_customer_id",
+            "store_subscription_identifier",
+            "store_purchase_identifier",
+            "starting_after",
+        }
+    )
+    """Keys an account recording pseudonymises besides the recorder's defaults (``customer_id`` among
+    them); ``starting_after`` is the list cursor, which names the last customer of a page (P4.14)."""
+    personal_paths: tuple[str, ...] = PERSONAL_PATHS
+    personal_json = staticmethod(personal_json)
 
     def __init__(
         self,
@@ -449,6 +549,8 @@ class RevenueCatConnector:
         transport: Transport | None = None,
         spec_path: Path | None = None,
         now: Callable[[], datetime] | None = None,
+        monotonic: Callable[[], float] | None = None,
+        sleep: Callable[[float], Awaitable[None]] | None = None,
     ) -> None:
         self.spec: ConnectorSpec = load_spec(
             spec_path or Path(__file__).with_name("connector.yaml"), API_VERSION
@@ -459,6 +561,10 @@ class RevenueCatConnector:
         self._credential = dict(credential) if credential is not None else None
         self._transport = transport
         self._now = now
+        self._monotonic = monotonic
+        self._sleep = sleep
+        self.last_plan: ScanPlan | None = None
+        """The plan of the newest ``pull_to_lake`` (its estimate and mode)."""
 
     @staticmethod
     def contract_api(host: str, status: int = 200, next_host: str | None = None) -> object:
@@ -519,15 +625,24 @@ class RevenueCatConnector:
             raise PermissionMissing(str(exc), permission=exc.permission, optional=True) from None
 
     async def _pages(
-        self, client: HttpClient, key: str, path: str, permission: str, *, limit: int = PAGE_LIMIT
+        self,
+        client: HttpClient,
+        key: str,
+        path: str,
+        permission: str,
+        *,
+        limit: int = PAGE_LIMIT,
+        pacer: Pacer | None = None,
     ) -> AsyncGenerator[list[object]]:
         """Every page of a v2 list endpoint, following ``next_page`` to the end."""
         url: str | None = f"{BASE_URL}{path}"
         params: Mapping[str, str] | None = {"limit": str(limit)}
         headers = {"Authorization": f"Bearer {key}", "Accept": "application/json"}
+        pace = pacer.wait if pacer is not None else None
         while url is not None:
             async with self._needs(permission):
-                body = await client.get(url, params=params, headers=headers)
+                # paced per attempt: a retry inside the client is a request too (P4 review r1)
+                body = await client.get(url, params=params, headers=headers, pace=pace)
             items = body.get("items")
             if body.get("object") != "list" or not isinstance(items, list):
                 raise BadResponse(f"answer from {HOST}{path} is not a list object")
@@ -541,9 +656,11 @@ class RevenueCatConnector:
             else:
                 raise BadResponse(f"answer from {HOST}{path} has a malformed next_page")
 
-    async def _all(self, client: HttpClient, key: str, path: str, permission: str) -> list[object]:
+    async def _all(
+        self, client: HttpClient, key: str, path: str, permission: str, pacer: Pacer | None = None
+    ) -> list[object]:
         found: list[object] = []
-        async for page in self._pages(client, key, path, permission):
+        async for page in self._pages(client, key, path, permission, pacer=pacer):
             found += page
         return found
 
@@ -556,32 +673,121 @@ class RevenueCatConnector:
             out.append((project_id, _text(obj, "name", "project") or project_id))
         return sorted(out)
 
+    def pacer(self, client: HttpClient) -> Pacer:
+        """The scan's pacer at the client's rate (a fake transport's unpaced client is not paced)."""
+        kwargs: dict[str, Any] = {}
+        if self._monotonic is not None:
+            kwargs["clock"] = self._monotonic
+        if self._sleep is not None:
+            kwargs["sleep"] = self._sleep
+        return Pacer(client.bucket.policy.requests_per_second, **kwargs)
+
+    def _today(self) -> date:
+        return (datetime.now(UTC) if self._now is None else self._now()).date()
+
     async def scan(self, client: HttpClient, project_id: str, key: str | None = None) -> Snapshot:
-        """The full state of one project: every stream's rows, deduplicated and sorted."""
+        """The state of one project without history: every stream's rows, deduplicated and sorted."""
+        return (await self.scan_project(client, project_id, key)).snapshot
+
+    async def scan_project(
+        self,
+        client: HttpClient,
+        project_id: str,
+        key: str | None = None,
+        *,
+        history: Callable[[], Mapping[str, CustomerRead]] | None = None,
+    ) -> ScanResult:
+        """Read the customer list, plan the night (``budget.plan_scan``), then the selected customers.
+
+        Within the budget every customer is read; a bounded scan reads ``select_customers`` over
+        ``history()`` (asked only then). Per-customer reads keep ``IN_FLIGHT`` requests open at the pace.
+        """
         key = key or self._key()
+        pacer = self.pacer(client)
         p = f"/projects/{quote(project_id, safe='')}"
-        snapshot: Snapshot = {stream: [] for stream in STREAMS}
-        async for page in self._pages(client, key, f"{p}/customers", PERMISSION_CUSTOMERS):
+        listed: dict[str, Row] = {}
+        async for page in self._pages(client, key, f"{p}/customers", PERMISSION_CUSTOMERS, pacer=pacer):
             for item in page:
                 customer = parse_customer(item)
-                snapshot["customers"].append(customer)
-                cid = str(customer["customer_id"])
-                c = f"{p}/customers/{quote(cid, safe='')}"
-                for sub in await self._all(client, key, f"{c}/subscriptions", PERMISSION_SUBSCRIPTIONS):
-                    snapshot["subscriptions"].append(parse_subscription(sub, cid))
-                for buy in await self._all(client, key, f"{c}/purchases", PERMISSION_PURCHASES):
-                    snapshot["purchases"].append(parse_purchase(buy, cid))
-                for attr in await self._all(client, key, f"{c}/attributes", PERMISSION_CUSTOMERS):
-                    snapshot["customer_attributes"].append(parse_attribute(attr, cid))
+                listed.setdefault(str(customer["customer_id"]), customer)
+        customers = [listed[cid] for cid in sorted(listed)]
+        plan = plan_scan(len(customers), self.rate_limit.requests_per_second)
+        if plan.bounded:
+            known = history() if history is not None else {}
+            days = plan.refresh_days or REREAD_DAYS  # no bound: the limit is 0, nothing is selected
+            selected = select_customers(customers, known, self._today(), plan.read_limit, days=days)
+        else:
+            selected = [str(c["customer_id"]) for c in customers]
+
         app_types: dict[str, str] = {}
-        for item in await self._all(client, key, f"{p}/apps", PERMISSION_APPS):
+        for item in await self._all(client, key, f"{p}/apps", PERMISSION_APPS, pacer):
             app = _object(item, "app", "app")
             app_id, app_type = _text(app, "id", "app", required=True), _text(app, "type", "app")
             if app_id is not None and app_type is not None:
                 app_types[app_id] = app_type
-        for item in await self._all(client, key, f"{p}/products", PERMISSION_PRODUCTS):
-            snapshot["products"].append(parse_product(item, app_types))
-        return {stream: _unique_sorted(stream, rows) for stream, rows in snapshot.items()}
+        products = [
+            parse_product(item, app_types)
+            for item in await self._all(client, key, f"{p}/products", PERMISSION_PRODUCTS, pacer)
+        ]
+
+        details, failed = await self._read_customers(client, key, p, selected, pacer)
+        snapshot: Snapshot = {stream: [] for stream in STREAMS}
+        snapshot["customers"] = [{**c, "details_read": str(c["customer_id"]) in details} for c in customers]
+        snapshot["products"] = products
+        for cid in sorted(details):
+            for stream in PER_CUSTOMER_STREAMS:
+                snapshot[stream] += details[cid][stream]
+        return ScanResult(
+            snapshot={stream: _unique_sorted(stream, rows) for stream, rows in snapshot.items()},
+            read=frozenset(details),
+            failed=tuple(sorted(failed)),
+            plan=plan,
+        )
+
+    async def _read_customers(
+        self, client: HttpClient, key: str, p: str, selected: Sequence[str], pacer: Pacer
+    ) -> tuple[dict[str, Snapshot], list[str]]:
+        """The subscriptions, purchases and attributes of every selected customer, ``IN_FLIGHT`` at a time.
+
+        A customer whose read is refused (4xx other than 401/403/429) or keeps failing (5xx, timeouts) is
+        left out (V-02: nothing published for it); a missing permission or credential stops the scan, and so
+        does a night where every read failed.
+        """
+        queue = iter(selected)
+        details: dict[str, Snapshot] = {}
+        failed: list[str] = []
+        last_error: list[Exception] = []
+
+        async def worker() -> None:
+            for cid in queue:
+                c = f"{p}/customers/{quote(cid, safe='')}"
+                try:
+                    subs = await self._all(client, key, f"{c}/subscriptions", PERMISSION_SUBSCRIPTIONS, pacer)
+                    buys = await self._all(client, key, f"{c}/purchases", PERMISSION_PURCHASES, pacer)
+                    attrs = await self._all(client, key, f"{c}/attributes", PERMISSION_CUSTOMERS, pacer)
+                except PermissionMissing:
+                    raise
+                except (RequestRejected, TransientError) as exc:
+                    failed.append(cid)
+                    last_error[:] = [exc]
+                    continue
+                details[cid] = {
+                    "subscriptions": [parse_subscription(item, cid) for item in subs],
+                    "purchases": [parse_purchase(item, cid) for item in buys],
+                    "customer_attributes": [parse_attribute(item, cid) for item in attrs],
+                }
+
+        tasks = [asyncio.ensure_future(worker()) for _ in range(min(IN_FLIGHT, len(selected)))]
+        try:
+            await asyncio.gather(*tasks)
+        except BaseException:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            raise
+        if failed and not details and last_error:
+            raise last_error[0]
+        return details, failed
 
     async def pull(self, client: HttpClient, start: date, end: date) -> list[tuple[str, str]]:
         """``(day, stream:project:key)`` of every row of every project the key reaches.
@@ -643,18 +849,35 @@ class RevenueCatConnector:
                     rows.append(("", f"{stream}:{project_id}:{ident}"))
         return rows
 
-    async def pull_to_lake(self, client: HttpClient, writer: LakeWriter, project_id: str) -> list[PullRecord]:
-        """Scan ``project_id`` and write one full-snapshot pull per stream (V-02, V-08).
+    async def pull_to_lake(
+        self,
+        client: HttpClient,
+        writer: LakeWriter,
+        project_id: str,
+        *,
+        history: Mapping[str, CustomerRead] | None = None,
+    ) -> list[PullRecord]:
+        """Scan ``project_id`` and write one pull per stream (V-02, V-08), in ``STREAMS`` order.
 
-        Nothing is written unless the whole scan succeeded. Only the writer process calls this (T-01).
+        Nothing is written unless the list, apps and products were read; the per-customer streams hold the
+        customers read in full (with marker rows) and are written before ``customers``, whose
+        ``details_read`` is the next night's history (``history`` overrides the lake's, for tests). Only the
+        writer process calls this (T-01).
         """
-        snapshot = await self.scan(client, project_id)
-        records = []
-        for stream in STREAMS:
+
+        def known() -> Mapping[str, CustomerRead]:
+            return history if history is not None else read_history(writer.lake, SOURCE, project_id)
+
+        result = await self.scan_project(client, project_id, history=known)
+        self.last_plan = result.plan
+        written: dict[str, PullRecord] = {}
+        for stream in (*PER_CUSTOMER_STREAMS, "products", "customers"):
             meta = PullMeta(source=SOURCE, stream=stream, account_id=project_id, api_version=API_VERSION)
-            rows = snapshot[stream]
-            records.append(writer.write_pull(meta, SCHEMAS[stream], [to_batch(stream, rows)] if rows else []))
-        return records
+            rows = with_read_markers(stream, result.snapshot[stream], result.read)
+            written[stream] = writer.write_pull(
+                meta, SCHEMAS[stream], [to_batch(stream, rows)] if rows else []
+            )
+        return [written[stream] for stream in STREAMS]
 
     # --- export path (P4.04) ---------------------------------------------------------------------------
 
@@ -801,11 +1024,13 @@ class RevenueCatConnector:
         if not projects:
             raise PermissionMissing("the key reaches no RevenueCat project", permission=PERMISSION_PROJECTS)
         customers_seen = False
-        for project_id, _name in projects:
+        sizes: list[str] = []
+        for project_id, name in projects:
             p = f"/projects/{quote(project_id, safe='')}"
             for path, permission in (("/apps", PERMISSION_APPS), ("/products", PERMISSION_PRODUCTS)):
                 await self._first_page(client, key, f"{p}{path}", permission)
-            first = await self._first_page(client, key, f"{p}/customers", PERMISSION_CUSTOMERS)
+            first, size = await self._size_probe(client, key, p)
+            sizes.append(f"{name}: {size}")
             if first:
                 cid = str(parse_customer(first[0])["customer_id"])
                 c = f"{p}/customers/{quote(cid, safe='')}"
@@ -826,7 +1051,41 @@ class RevenueCatConnector:
         )
         return ConnectionCheck(
             message=f"{len(projects)} RevenueCat project(s): {names}. Read access confirmed for {checked}."
+            + " Nightly scan: "
+            + " ".join(sizes)
             + extras
+        )
+
+    async def _size_probe(self, client: HttpClient, key: str, p: str) -> tuple[list[object], str]:
+        """The first customers and the scan estimate the source card shows (P4.21).
+
+        Reads at most ``SIZE_PROBE_PAGES`` list pages: a smaller project gets its exact estimate, a larger
+        one the lower bound and the bounded-scan advice (the export and webhook paths).
+        """
+        rps = self.rate_limit.requests_per_second
+        first: list[object] = []
+        count = 0
+        pages = self._pages(client, key, f"{p}/customers", PERMISSION_CUSTOMERS)
+        complete = True
+        try:
+            n = 0
+            async for page in pages:
+                first = first or page
+                count += len(page)
+                n += 1
+                if n == SIZE_PROBE_PAGES:
+                    complete = len(page) < PAGE_LIMIT  # a full last page: the list may go on
+                    break
+        finally:
+            await pages.aclose()
+        if complete:
+            return first, plan_scan(count, rps).card_text(rps)
+        lower = duration_text(estimate_seconds(count, rps)).removeprefix("about ")
+        days = plan_scan(count, rps).refresh_days or REREAD_DAYS  # the probe stops far below a 0 limit
+        return first, (
+            f"at least {count:,} customers: a full nightly scan takes over {lower} at "
+            f"RevenueCat's rate limit (about 1 hour per 10,000 customers). "
+            f"{bounded_advice(rps, days, at_least=True)}"
         )
 
     async def _test_optional(

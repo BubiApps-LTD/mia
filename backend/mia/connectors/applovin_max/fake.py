@@ -11,8 +11,9 @@ reaches no network. It answers the way the documented APIs do:
   ``{"code": 200, "results": [...], "count": n}``.
 - ``GET https://r.applovin.com/max/userAdRevenueReport?api_key&date&platform&application&aggregated=true``:
   ``{"status": 200, "ad_revenue_report_url": <presigned CSV link>}``; the link (on
-  ``applovin-externalreports.s3.amazonaws.com``) serves the aggregated CSV (Ad Unit ID, Placement, IDFA,
-  IDFV, User Id, Impressions, Revenue) of that app and day, a header only when the app had no user that day.
+  ``storage.googleapis.com/applovin-externalreports/``, as a real account answers, P5.10) serves the
+  aggregated CSV (Ad Unit ID, Waterfall, Placement, IDFA, IDFV, User ID, Revenue, Impressions) of that app
+  and day as ``application/octet-stream``, a header only when the app had no user that day.
 - A wrong ``api_key`` is HTTP 401; with ``today`` set, a day older than ``retention_days`` before it is HTTP
   400 (AppLovin serves only the last 45 days, V-06) and the day's request is recorded in ``refused``; a day
   in ``outage`` answers the User-Level request with HTTP 404 (an incident at the source).
@@ -36,10 +37,24 @@ from mia.connectors.applovin_max.connector import API_HOST, DOCS_KEY
 from mia.connectors.base.http import Request, Response
 
 JSON: Final = {"Content-Type": "application/json; charset=utf-8"}
-CSV: Final = {"Content-Type": "text/csv; charset=utf-8"}
-CSV_HOST: Final = "applovin-externalreports.s3.amazonaws.com"
+CSV: Final = {"Content-Type": "application/octet-stream"}
+CSV_HOST: Final = "storage.googleapis.com"
+CSV_PREFIX: Final = "/applovin-externalreports"
 METRICS: Final = frozenset({"impressions", "estimated_revenue", "ecpm", "requests", "attempts", "responses"})
-CSV_HEADER: Final = ("Ad Unit ID", "Placement", "IDFA", "IDFV", "User Id", "Impressions", "Revenue")
+LINE_COLUMNS: Final = ("Ad Unit ID", "Placement", "IDFA", "IDFV", "User ID", "Impressions", "Revenue")
+"""The order of a ``FakeMaxAccount.users`` line."""
+CSV_HEADER: Final = (
+    "Ad Unit ID",
+    "Waterfall",
+    "Placement",
+    "IDFA",
+    "IDFV",
+    "User ID",
+    "Revenue",
+    "Impressions",
+)
+"""The header of a real account's aggregated CSV (P5.10)."""
+WATERFALL: Final = "Default Waterfall"
 
 WEATHER_ANDROID: Final = ("com.example.magicweather", "android", "MagicWeather")
 WEATHER_IOS: Final = ("com.example.magicweather.ios", "ios", "MagicWeather iOS")
@@ -93,7 +108,7 @@ class FakeMaxAccount:
     revenue: list[dict[str, Any]] = field(default_factory=list)
     """Revenue Reporting rows at full grain (every ``REVENUE_COLUMNS`` key, values as strings)."""
     users: dict[tuple[str, str, str], list[tuple[str, ...]]] = field(default_factory=dict)
-    """``(day, package name, platform)`` → the aggregated CSV lines (``CSV_HEADER`` order)."""
+    """``(day, package name, platform)`` → the aggregated CSV lines (``LINE_COLUMNS`` order)."""
 
 
 def docs_sample() -> FakeMaxAccount:
@@ -200,8 +215,8 @@ class FakeMaxApi:
             return Response(self.status, b"fake error", {"Content-Type": "text/plain"})
         parts = urlsplit(url)
         q = {k: v[0] for k, v in parse_qs(parts.query, keep_blank_values=True).items()}
-        if parts.hostname == CSV_HOST:
-            return self._csv(parts.path)
+        if parts.hostname == CSV_HOST and parts.path.startswith(f"{CSV_PREFIX}/"):
+            return self._csv(parts.path.removeprefix(CSV_PREFIX))
         if parts.hostname != API_HOST or request.method != "GET":
             return _error(404, "Not Found")
         if q.get("api_key") != (self.account.report_key if self.account else DOCS_KEY):
@@ -257,7 +272,7 @@ class FakeMaxApi:
         if day in self.outage:
             return _error(404, "the report is not available")
         path = f"/max/{day.isoformat()}/{quote(app, safe='')}-{platform}.csv"
-        link = f"https://{CSV_HOST}{path}?X-Amz-Expires=3599&X-Amz-SignedHeaders=host"
+        link = f"https://{CSV_HOST}{CSV_PREFIX}{path}?X-Goog-Expires=3600&X-Goog-SignedHeaders=host"
         return Response(200, {"status": 200, "ad_revenue_report_url": link}, JSON)
 
     def _csv(self, path: str) -> Response:
@@ -269,5 +284,7 @@ class FakeMaxApi:
         out = io.StringIO()
         writer = csv.writer(out, lineterminator="\n")
         writer.writerow(CSV_HEADER)
-        writer.writerows(lines)
+        for line in lines:
+            cells = {**dict(zip(LINE_COLUMNS, line, strict=True)), "Waterfall": WATERFALL}
+            writer.writerow([cells[c] for c in CSV_HEADER])
         return Response(200, out.getvalue().encode("utf-8"), CSV)

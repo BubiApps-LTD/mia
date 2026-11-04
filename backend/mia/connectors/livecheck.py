@@ -42,6 +42,7 @@ from mia.connectors.appsflyer.connector import ENV_APPS as APPSFLYER_APPS
 from mia.connectors.appsflyer.connector import ENV_TOKEN as APPSFLYER_TOKEN
 from mia.connectors.base.errors import ConnectorError
 from mia.connectors.base.http import DEFAULT_RATE_LIMIT, HttpxTransport, Transport, make_client
+from mia.connectors.base.readonly import ReadOnlyTransport, skipped_streams
 from mia.connectors.base.recorder import FixtureRedactor, RecordableConnector
 from mia.connectors.bigquery_bridge.connector import ENV_DATASET as BQ_DATASET
 from mia.connectors.bigquery_bridge.connector import ENV_KEY_FILE as BQ_KEY_FILE
@@ -118,6 +119,8 @@ class LiveResult:
     error_kind: str | None = None
     error: str | None = None
     missing_env: tuple[str, ...] = ()
+    skipped: tuple[str, ...] = ()
+    """``<stream>: <reason>`` of every stream the read-only guard skips because reading it needs a write."""
 
 
 def default_window(today: date) -> tuple[date, date]:
@@ -222,12 +225,17 @@ async def live_check(
     """Pull ``[start, end]`` once from the source; nothing is stored. Errors become a ``fail`` result.
 
     A connector whose ``pull`` has no window (a full snapshot such as the RevenueCat scan) offers a bounded
-    ``live_probe(client, start, end)`` instead; the live check calls it in place of ``pull``."""
+    ``live_probe(client, start, end)`` instead; the live check calls it in place of ``pull``.
+
+    Every request passes the read-only guard (P4.19): a call that is not a read is refused before it is
+    sent (``fail``, ``WriteRefused``), and the streams that need a write are listed in ``skipped``."""
     env = os.environ if env is None else env
     versions = api_versions(connector)
 
+    skipped = tuple(f"{s.stream}: {s.reason}" for s in skipped_streams(connector.id))
+
     def result(status: Status, **extra: Any) -> LiveResult:
-        return LiveResult(connector.id, status, versions, str(start), str(end), **extra)
+        return LiveResult(connector.id, status, versions, str(start), str(end), skipped=skipped, **extra)
 
     missing = missing_env(connector.id, env)
     if missing is None:
@@ -237,7 +245,9 @@ async def live_check(
     network = transport is None
     inner: Transport = HttpxTransport() if transport is None else transport
     rate_limit = getattr(connector, "rate_limit", None) or (DEFAULT_RATE_LIMIT if network else None)
-    client = make_client(connector.egress_domains, inner, rate_limit=rate_limit)
+    # owner accounts are read-only (P4.19): every request passes the guard before it can leave the process
+    guarded = ReadOnlyTransport(inner, connector.id)
+    client = make_client(connector.egress_domains, guarded, rate_limit=rate_limit)
     began = clock()
     try:
         probe = getattr(connector, "live_probe", None)
@@ -354,7 +364,12 @@ def health_report(
             "review_due": sum(1 for r in rows if r["review_due"]),
         },
         "connectors": [
-            {**asdict(r), "api_versions": list(r.api_versions), "missing_env": list(r.missing_env)}
+            {
+                **asdict(r),
+                "api_versions": list(r.api_versions),
+                "missing_env": list(r.missing_env),
+                "skipped": list(r.skipped),
+            }
             for r in results
         ],
         "deprecations": rows,
@@ -399,6 +414,10 @@ def render_markdown(report: Mapping[str, Any]) -> str:
             f"| {_cell(c['connector'])} | {c['status']} | {_cell(', '.join(c['api_versions']))} | "
             f"{c['start']} … {c['end']} | {_cell(c['rows'])} | {_cell(c['seconds'])} | {_cell(error)} |"
         )
+    skipped = [(c["connector"], s) for c in report["connectors"] for s in c.get("skipped") or []]
+    if skipped:
+        lines += ["", "## Skipped streams (read-only guard)", ""]
+        lines += [f"- {_cell(cid)} — {_cell(s)}" for cid, s in skipped]
     lines += ["", "## Deprecations (`docs/deprecations.yaml`)", ""]
     if not report["deprecations_loaded"]:
         lines.append("The deprecations file was not read.")

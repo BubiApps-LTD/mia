@@ -21,6 +21,7 @@ pitfalls:
   - Analytics Reports lines (line_number set) are split by download type, app version, device, source type and territory; Apple omits lines below its 5-user privacy threshold and adds noise (privacy_note), so a sum over lines is a lower bound.
   - Google Play bucket lines (source google_play, line_number set) are the country breakdown of Play Console's install statistics; the other breakdowns (app version, device, language...) stay in raw.google_play__stats_installs and must not be added to them.
   - Analytics Reports updates and restores are not installs and stay in raw (raw.app_store_connect__analytics_downloads_daily).
+  - Neither store reports downloads per custom product page or custom store listing to MIA, and neither has product page experiment results (SP-16).
 columns:
   - {name: source, description: "Connector id of the store: app_store_connect or google_play."}
   - {name: account_id, description: Store account the report belongs to (vendor number or developer account).}

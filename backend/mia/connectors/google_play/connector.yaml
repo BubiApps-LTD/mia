@@ -135,7 +135,8 @@ streams:
       the current and the previous month's files daily; an object is downloaded again only when its GCS
       generation changed and its content (MD5) is new, and the newest generation replaces the older one in
       full (rows it no longer has drop out). Files are UTF-16 CSV mapped by header name; days are taken as
-      UTC days until the live check confirms them (P4.14).
+      UTC days until the live check confirms them (P4.14). There is no breakdown by custom store listing
+      and no store listing experiment report (SP-16).
   - name: bucket_reviews
     cursor: file_listing
     max_window_days: 31

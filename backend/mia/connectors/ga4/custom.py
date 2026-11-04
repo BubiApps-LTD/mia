@@ -66,7 +66,7 @@ TOOL_RESERVE: Final = QuotaReserve(
 
 @dataclass(frozen=True, slots=True)
 class ToolBudget:
-    """The tool's own GA4 quota tokens per property (provisional until SP-04, P5.07)."""
+    """The tool's own GA4 quota tokens per property (kept by SP-04, P5.07; docs/connectors/ga4.md)."""
 
     tokens_per_day: int = 10_000
     """5 % of a standard property's 200,000 daily tokens, per Pacific day."""

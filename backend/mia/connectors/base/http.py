@@ -167,10 +167,13 @@ class HttpClient:
         params: Mapping[str, str] | None = None,
         headers: Mapping[str, str] | None = None,
         content: bytes | None = None,
+        pace: Callable[[], Awaitable[None]] | None = None,
     ) -> Response:
+        """Send ``method url`` with retries and redirects. ``pace``, when given, is awaited before every
+        attempt that goes out (each retry and each redirect hop too), after the client's own bucket."""
         current = Request(method.upper(), _with_params(url, params), dict(headers or {}), content)
         for _hop in range(MAX_REDIRECTS + 1):
-            response = await self._send(current)
+            response = await self._send(current, pace)
             location = response.headers.get("location") or response.headers.get("Location")
             if response.status not in (301, 302, 303, 307, 308) or not location:
                 return response
@@ -178,10 +181,15 @@ class HttpClient:
         raise EgressRefused(f"more than {MAX_REDIRECTS} redirects")
 
     async def get(
-        self, url: str, *, params: Mapping[str, str] | None = None, headers: Mapping[str, str] | None = None
+        self,
+        url: str,
+        *,
+        params: Mapping[str, str] | None = None,
+        headers: Mapping[str, str] | None = None,
+        pace: Callable[[], Awaitable[None]] | None = None,
     ) -> dict[str, object]:
-        """GET a JSON object."""
-        response = await self.request("GET", url, params=params, headers=headers)
+        """GET a JSON object (``pace``: as in :meth:`request`)."""
+        response = await self.request("GET", url, params=params, headers=headers, pace=pace)
         body = response.body
         if isinstance(body, Mapping):
             return dict(body)
@@ -227,12 +235,14 @@ class HttpClient:
             return Request("GET", target, headers, None)
         return Request(previous.method, target, headers, previous.content)
 
-    async def _send(self, request: Request) -> Response:
+    async def _send(self, request: Request, pace: Callable[[], Awaitable[None]] | None = None) -> Response:
         self.check_egress(request.url)
         host = _origin(request.url)[1]
         tries = {outcome: 0 for outcome in Outcome}
         while True:
             await self.bucket.acquire()
+            if pace is not None:
+                await pace()
             try:
                 raw = await self._transport(request)
             except SsrfRejectedError as exc:
