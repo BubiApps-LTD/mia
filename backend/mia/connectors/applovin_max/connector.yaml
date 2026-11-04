@@ -40,6 +40,8 @@ auth:
 egress_domains:
   - r.applovin.com
   - applovin-externalreports.s3.amazonaws.com
+  # the User-Level CSV links of a real account (P5.10); only the applovin-externalreports bucket is followed
+  - storage.googleapis.com
 rate_limit:
   # AppLovin publishes no request quota for the reporting APIs: a conservative pace.
   requests_per_second: 1

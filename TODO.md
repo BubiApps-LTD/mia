@@ -16,7 +16,7 @@ NOT_STARTED · IN_PROGRESS (at least one task done) · BLOCKED (only manual task
 | P2 | DONE | Panel shell and setup wizard | — |
 | P3 | DONE | MCP core | — (MV-03 open) |
 | P4 | IN_PROGRESS | Connector wave 1 | P4.26 (minor review follow-up; P4.17, P4.18, P4.25 ⏸M22; P4.22 ⏸M23; P4.01–P4.16, P4.19–P4.21, P4.23, P4.24 done, phase recorded) |
-| P5 | IN_PROGRESS | Connector wave 2 | P5.10 (P5.09 ⏸M22; P5.01–P5.08 done) |
+| P5 | IN_PROGRESS | Connector wave 2 | phase record (P5.09 ⏸M22; P5.01–P5.08, P5.10 done) |
 | P6 | BLOCKED | Connector wave 3 | P6.09 (⏸M05; P6.10 ⏸M17; P6.01–P6.08, P6.11, P6.12 done, phase recorded) |
 | P7 | DONE | Link layer and automatic assignment | — (P7.01–P7.17 done, phase recorded) |
 | P8 | DONE | GitHub integration | — (P8.01–P8.11 done, phase recorded) |
@@ -145,7 +145,7 @@ The P4 owner-account rule applies: real accounts are read-only, and live calls g
 - [x] **P5.08 — BigQuery bridge connection test tries the configured extract fallback.** `test_connection` (`backend/mia/connectors/bigquery_bridge/connector.py:737`) calls `read_session` unconditionally and reports `PermissionMissing` when Storage Read answers 403, although a connection with a valid extract bucket and extract permissions pulls through the fallback (`read_day` returned four rows on the fake API with the same credential); when an extract bucket is configured, test the fallback and pass with a warning; regression test. Source: P5 phase review (late review, P5-RX-5).
 
 - [ ] ⏸M22 **P5.09 — Account spikes: SP-05 (BigQuery cost), SP-12 (deep-mode storage and query), SP-13 (AdMob).** Split from P5.07: no pilot app has a Firebase → BigQuery export and the AdMob API is not enabled yet (M22); results → ADR or docs; SP-12 fixes the deep-mode p95 target.
-- [ ] ⛓P4.19 **P5.10 — Real-account fixtures and live-check (K4): GA4 and AppLovin MAX.** Re-record the GA4 and MAX fixtures with `mia dev record` and run `mia dev live-check` with the M04 credentials (PX v4 property, MAX report key); fix differences.
+- [x] ⛓P4.19 **P5.10 — Real-account fixtures and live-check (K4): GA4 and AppLovin MAX.** Re-record the GA4 and MAX fixtures with `mia dev record` and run `mia dev live-check` with the M04 credentials (PX v4 property, MAX report key); fix differences. Outcome: account fixtures `tests/fixtures/connectors/ga4/account/2026-10-31_2026-11-02.json` (407 rows) and `tests/fixtures/connectors/applovin_max/account/2026-11-01_2026-11-01.json` (one day, 2,595 rows), `fixture_origin: account`; live check ok for both (ga4 407 rows, applovin_max 7,730 rows). Fixed: the MAX User-Level CSV link is on `storage.googleapis.com/applovin-externalreports/` (allowlist refused it, so every `user_revenue_daily` pull failed); the link is now accepted only on AppLovin's report bucket; the fake serves the real link, `Waterfall`/`User ID` columns and octet-stream type. GA4 matched the docs shape (`Etc/GMT-3` time zone pinned).
 ### Kabul kriterleri
 - Contract and golden tests pass for every wave-2 connector.
 - GA4 quota protection test and MAX missed-day recovery test pass.

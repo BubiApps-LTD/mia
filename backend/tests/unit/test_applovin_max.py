@@ -117,7 +117,9 @@ def test_declaration_is_an_account_level_report_key_source_with_45_day_retention
         ConnectionLevel.ACCOUNT,
         API_VERSION,
     )
-    assert spec.egress_domains == frozenset({"r.applovin.com", "applovin-externalreports.s3.amazonaws.com"})
+    assert spec.egress_domains == frozenset(
+        {"r.applovin.com", "applovin-externalreports.s3.amazonaws.com", "storage.googleapis.com"}
+    )
     assert spec.auth.credential_schema["required"] == ["report_key"]
     assert [s.name for s in spec.streams] == [REVENUE_STREAM, USER_STREAM]
     for stream in spec.streams:
@@ -245,7 +247,7 @@ async def test_user_level_is_one_pull_per_utc_day_with_every_apps_aggregated_csv
     ]
     user_requests = [u for u in api.seen if "/max/userAdRevenueReport" in u]
     assert all(parse_qs(urlsplit(u).query)["aggregated"] == ["true"] for u in user_requests)
-    csv_requests = [u for u in api.seen if "s3.amazonaws.com" in u]
+    csv_requests = [u for u in api.seen if "/applovin-externalreports/" in u]
     assert len(csv_requests) == 6
     assert not any("api_key" in u for u in csv_requests)  # the key stays at AppLovin
     day5 = read(tmp_path, records[0].files)

@@ -8,9 +8,11 @@
   format, network and MAX ad unit with impressions, ``estimated_revenue`` and ``ecpm`` (AppLovin's own value,
   kept as reported, ``vendor_computed``; MIA computes nothing, U-01).
 - **User-Level Ad Revenue** (``GET https://r.applovin.com/max/userAdRevenueReport``): per app and UTC day, a
-  JSON answer whose ``ad_revenue_report_url`` is a presigned CSV link. With ``aggregated=true`` (the default)
-  the CSV has one row per user and ad unit: Ad Unit ID, Placement, IDFA, IDFV, User Id, Impressions, Revenue
-  (USD). A day is ready at 08:00 UTC the next day; both APIs serve only the last 45 days (V-06).
+  JSON answer whose ``ad_revenue_report_url`` is a presigned CSV link on AppLovin's report bucket
+  (``REPORT_BUCKET`` on Google Cloud Storage for a real account, P5.10; the docs name the S3 host). With
+  ``aggregated=true`` (the default) the CSV has one row per user and ad unit: Ad Unit ID, Waterfall,
+  Placement, IDFA, IDFV, User ID, Revenue (USD), Impressions; columns are matched by name and ``Waterfall`` is
+  not kept. A day is ready at 08:00 UTC the next day; both APIs serve only the last 45 days (V-06).
 """
 
 import csv
@@ -21,6 +23,7 @@ from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal, InvalidOperation
 from typing import Any, Final
+from urllib.parse import urlsplit
 
 import pyarrow as pa
 
@@ -50,6 +53,14 @@ REVENUE_COLUMNS: Final = (
 """The ``columns`` of the ``revenue_daily`` request; ``hour`` is not asked (only 30 days are served)."""
 REVENUE_SORT: Final = ("day", "package_name", "platform", "max_ad_unit_id", "network", "country", "ad_format")
 """A total order of the dimension columns, so ``limit``/``offset`` pages never repeat or skip a row."""
+REPORT_BUCKET: Final = "applovin-externalreports"
+"""AppLovin's bucket of the User-Level CSV files; a link anywhere else is refused before it is followed."""
+REPORT_HOSTS: Final = {
+    f"{REPORT_BUCKET}.s3.amazonaws.com": "/",
+    "storage.googleapis.com": f"/{REPORT_BUCKET}/",
+}
+"""Host → path prefix of a User-Level CSV link: the S3 virtual-host form the docs name and the Google Cloud
+Storage path form a real account answers (P5.10)."""
 APP_COLUMNS: Final = ("day", "package_name", "platform")
 """The apps with revenue on a day: whose User-Level reports the ``user_revenue_daily`` pull reads."""
 
@@ -194,6 +205,10 @@ def report_url(body: object) -> str:
     url = decoded.get("ad_revenue_report_url") or decoded.get("url")
     if not isinstance(url, str) or not url.startswith("https://"):
         raise BadResponse(f"{where}: the answer has no report link")
+    parts = urlsplit(url)
+    prefix = REPORT_HOSTS.get((parts.hostname or "").lower())
+    if parts.scheme != "https" or prefix is None or not parts.path.startswith(prefix) or parts.port:
+        raise BadResponse(f"{where}: the report link is not on AppLovin's report bucket ({REPORT_BUCKET})")
     return url
 
 
