@@ -1,0 +1,276 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+
+"""The REST scan budget of a RevenueCat project (P4.21, ADR-0032, SP-03).
+
+RevenueCat's customer list has no ``updated_since`` filter and every customer needs three requests
+(subscriptions, purchases, attributes), so a nightly full scan of a large project does not fit a night even
+at the declared 480 requests a minute (SP-03: 100k customers take 10.5 h). This module holds the parts of
+the bounded scan that do not talk to the network:
+
+- **Pace** (``Pacer``): the scan keeps ``IN_FLIGHT`` (three) requests open and starts them no closer than
+  ``1 / requests_per_second`` apart, so it reaches the declared pace at the measured round trip
+  (0.35 s) and never exceeds it in any one-second window.
+- **Plan** (``plan_scan``): after the customer list is read, the estimate of a full scan at the declared
+  pace (``ceil(n/100) + 3n + 2`` requests) decides the mode. Up to ``BUDGET_SECONDS`` (6 h, about 57,000
+  customers) every customer is read; above it the scan is **bounded**.
+- **Selection** (``select_customers``): a bounded scan reads, in this order and up to the requests left in
+  the budget, customers whose last complete read is ``REREAD_DAYS`` or more days old, customers never read,
+  customers whose ``last_seen_at`` moved since their last complete read, and the day's rolling slice (a
+  stable hash of the customer id modulo ``REREAD_DAYS``), so every customer is read again within
+  ``REREAD_DAYS`` days while the new and moving customers fit the budget.
+- **History** (``read_history``): the last complete read of every customer comes from the lake itself: the
+  newest ``customers`` pull whose row has ``details_read`` true (a pull written before P4.21 has no such
+  column: its full scan read every customer).
+
+Nothing here computes a business metric (U-01): the estimate is a request count over the declared pace.
+"""
+
+import asyncio
+import hashlib
+import math
+import time
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from datetime import date, datetime
+from pathlib import Path
+from typing import Any, Final
+
+import pyarrow.parquet as pq
+
+from mia.lake.manifest import LakeIndex
+from mia.lake.replacement import data_pull_id
+
+IN_FLIGHT: Final = 3
+"""Requests a scan keeps open: three reach 8 a second at the measured 0.35 s round trip (SP-03)."""
+BUDGET_SECONDS: Final = 6 * 3600
+"""A nightly scan whose full-scan estimate at the declared pace exceeds this is bounded (ADR-0032)."""
+REREAD_DAYS: Final = 14
+"""A bounded scan reads every customer again within this many days (the rolling slice is 1/14 a night)."""
+PAGE_LIMIT: Final = 100
+REQUESTS_PER_CUSTOMER: Final = 3
+FIXED_REQUESTS: Final = 2
+"""The apps and products lists (one page each in the estimate)."""
+UNPACED_RPS: Final = 1000.0
+"""A client policy at or above this rate is a fake transport's: the scan does not pace it."""
+
+Monotonic = Callable[[], float]
+Sleep = Callable[[float], Awaitable[None]]
+
+
+def full_scan_requests(customers: int) -> int:
+    """Requests of a full scan when every per-customer list fits one page (SP-03 model)."""
+    return max(1, math.ceil(customers / PAGE_LIMIT)) + REQUESTS_PER_CUSTOMER * customers + FIXED_REQUESTS
+
+
+def estimate_seconds(customers: int, requests_per_second: float) -> float:
+    """Wall time of a full scan at the declared pace (the floor: three in flight reach it)."""
+    return full_scan_requests(customers) / requests_per_second
+
+
+def duration_text(seconds: float) -> str:
+    """``about 20.5 hours`` / ``about 35 minutes`` / ``under a minute``."""
+    if seconds < 60:
+        return "under a minute"
+    if seconds < 3600:
+        return f"about {round(seconds / 60)} minutes"
+    return f"about {seconds / 3600:.1f} hours"
+
+
+def budget_customers(requests_per_second: float) -> int:
+    """The largest project a full scan reads within ``BUDGET_SECONDS`` at the declared pace."""
+    n = int(BUDGET_SECONDS * requests_per_second // (REQUESTS_PER_CUSTOMER + 1))
+    while estimate_seconds(n + 1, requests_per_second) <= BUDGET_SECONDS:
+        n += 1
+    while n > 0 and estimate_seconds(n, requests_per_second) > BUDGET_SECONDS:
+        n -= 1
+    return n
+
+
+@dataclass(frozen=True)
+class ScanPlan:
+    """How one night's scan of a project reads its customers."""
+
+    customers: int
+    """Customers in the list read tonight."""
+    estimated_seconds: float
+    """A full scan of them at the declared pace."""
+    bounded: bool
+    """True when the estimate exceeds ``BUDGET_SECONDS``: per-customer reads go to the selection only."""
+    read_limit: int
+    """The most customers the per-customer reads may cover tonight (all of them when not bounded)."""
+
+    def card_text(self, requests_per_second: float) -> str:
+        """The source card's sentence: the estimate and, for a large project, the export and webhook paths."""
+        took = duration_text(self.estimated_seconds)
+        text = f"{self.customers:,} customers: a full nightly scan takes {took} at RevenueCat's rate limit."
+        if not self.bounded:
+            return text
+        return text + " " + bounded_advice(requests_per_second)
+
+
+def bounded_advice(requests_per_second: float) -> str:
+    return (
+        f"Above {BUDGET_SECONDS // 3600} hours (about {budget_customers(requests_per_second):,} customers) "
+        f"MIA reads the customer list every night but re-reads only new customers, recently seen customers "
+        f"and a rolling slice, so every customer is re-read within {REREAD_DAYS} days. Connect the "
+        f"Scheduled Data Exports bucket (transactions) and the webhook (subscription events) for the changes "
+        f"in between."
+    )
+
+
+def plan_scan(customers: int, requests_per_second: float) -> ScanPlan:
+    """Full scan within the budget, else a bounded one capped at the requests the budget leaves."""
+    seconds = estimate_seconds(customers, requests_per_second)
+    if seconds <= BUDGET_SECONDS:
+        return ScanPlan(customers, seconds, bounded=False, read_limit=customers)
+    left = BUDGET_SECONDS * requests_per_second - max(1, math.ceil(customers / PAGE_LIMIT)) - FIXED_REQUESTS
+    limit = max(0, int(left // REQUESTS_PER_CUSTOMER))
+    return ScanPlan(customers, seconds, bounded=True, read_limit=min(customers, limit))
+
+
+# --- selection ----------------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class CustomerRead:
+    """A customer's last complete read: its ``last_seen_at`` then and when the read was published."""
+
+    last_seen_at: datetime | None
+    read_at: datetime
+
+
+def slice_of(customer_id: str, days: int = REREAD_DAYS) -> int:
+    """The customer's rolling-slice day: a stable hash of its id (T-04: the same on every run)."""
+    digest = hashlib.sha256(customer_id.encode("utf-8")).digest()
+    return int.from_bytes(digest[:8], "big") % days
+
+
+def select_customers(
+    customers: Sequence[Mapping[str, Any]],
+    history: Mapping[str, CustomerRead],
+    today: date,
+    limit: int,
+    *,
+    days: int = REREAD_DAYS,
+) -> list[str]:
+    """The customer ids a bounded scan reads tonight, at most ``limit``, in priority order.
+
+    1. overdue: last complete read ``days`` or more days ago (oldest first), so the bound holds;
+    2. never read (list order);
+    3. ``last_seen_at`` differs from the value at the last complete read (oldest read first);
+    4. today's rolling slice (``slice_of(id) == today's ordinal mod days``, oldest read first).
+    """
+    tiers: list[list[tuple[Any, ...]]] = [[], [], [], []]
+    today_slice = today.toordinal() % days
+    for position, customer in enumerate(customers):
+        cid = str(customer["customer_id"])
+        prev = history.get(cid)
+        if prev is None:
+            tiers[1].append((position, cid))
+            continue
+        order = (prev.read_at, cid)
+        if (today - prev.read_at.date()).days >= days:
+            tiers[0].append((*order, cid))
+        elif customer.get("last_seen_at") != prev.last_seen_at:
+            tiers[2].append((*order, cid))
+        elif slice_of(cid, days) == today_slice:
+            tiers[3].append((*order, cid))
+    chosen: list[str] = []
+    seen: set[str] = set()
+    for tier in tiers:
+        for entry in sorted(tier):
+            cid = entry[-1]
+            if cid in seen:
+                continue
+            if len(chosen) >= limit:
+                return chosen
+            seen.add(cid)
+            chosen.append(cid)
+    return chosen
+
+
+# --- history from the lake ----------------------------------------------------------------------------------
+
+
+def read_history(lake: Path, source: str, project_id: str) -> dict[str, CustomerRead]:
+    """Every customer's last complete read, from the published ``customers`` pulls of ``project_id``.
+
+    A row counts when its ``details_read`` is true, or when its file has no such column (a full scan from
+    before P4.21). An ``unchanged`` pull counts with its own ``pulled_at`` for the rows of its ``same_as``.
+    """
+    index = LakeIndex.read(lake)
+    records = [
+        r
+        for r in index.pulls
+        if r.complete and r.source == source and r.stream == "customers" and r.account_id == project_id
+    ]
+    if not records:
+        return {}
+    published: dict[str, datetime] = {}
+    for r in records:
+        holder = data_pull_id(r)
+        published[holder] = max(published.get(holder, r.pulled_at), r.pulled_at)
+    paths = {f.path for r in records for f in index.live_pull_files(r)}
+    paths |= {
+        c.file.path
+        for c in index.live_compactions()
+        if (c.source, c.stream, c.account_id) == (source, "customers", project_id)
+    }
+    history: dict[str, CustomerRead] = {}
+    for path in sorted(paths):
+        _merge(history, (lake / path), published)
+    return history
+
+
+def _merge(history: dict[str, CustomerRead], path: Path, published: Mapping[str, datetime]) -> None:
+    names = set(pq.read_schema(path).names)
+    flagged = "details_read" in names
+    columns = ["customer_id", "last_seen_at", "pull_id"] + (["details_read"] if flagged else [])
+    table = pq.read_table(path, columns=columns)
+    flags: Iterable[Any] = table.column("details_read").to_pylist() if flagged else [True] * table.num_rows
+    for cid, seen, pid, read in zip(
+        table.column("customer_id").to_pylist(),
+        table.column("last_seen_at").to_pylist(),
+        table.column("pull_id").to_pylist(),
+        flags,
+        strict=True,
+    ):
+        at = published.get(str(pid))
+        if read is not True or at is None or cid is None:
+            continue
+        prev = history.get(str(cid))
+        if prev is None or at > prev.read_at:
+            history[str(cid)] = CustomerRead(last_seen_at=seen, read_at=at)
+
+
+# --- pace ---------------------------------------------------------------------------------------------------
+
+
+class Pacer:
+    """Starts requests no closer than ``1 / requests_per_second`` apart (shared by the scan's workers).
+
+    The reservation has no await in between, so concurrent workers cannot take the same slot; any one-second
+    window therefore holds at most ``requests_per_second`` starts. A rate at or above ``UNPACED_RPS`` (a fake
+    transport) is not paced at all.
+    """
+
+    def __init__(
+        self,
+        requests_per_second: float,
+        *,
+        clock: Monotonic = time.monotonic,
+        sleep: Sleep = asyncio.sleep,
+    ) -> None:
+        self.interval = 0.0 if requests_per_second >= UNPACED_RPS else 1.0 / requests_per_second
+        self._clock = clock
+        self._sleep = sleep
+        self._next = -math.inf
+
+    async def wait(self) -> None:
+        if self.interval == 0.0:
+            return
+        now = self._clock()
+        slot = max(now, self._next)
+        self._next = slot + self.interval
+        if slot > now:
+            await self._sleep(slot - now)

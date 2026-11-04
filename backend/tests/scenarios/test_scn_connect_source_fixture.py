@@ -391,8 +391,9 @@ async def test_scn_connect_source_fixture_revenuecat(data_dir: Path) -> None:
     records = await connector.pull_to_lake(
         make_client(connector.egress_domains, FakeRevenueCatApi(projects=empty)), writer, RC_PROJECT
     )
-    # purchases were already empty after the previous scan (customer 3 gone): that pull is unchanged
-    assert [r.status for r in records] == ["empty", "empty", "unchanged", "empty", "empty"]
+    # every stream is empty now; the previous purchases pull held marker rows of the two customers read
+    # without a purchase (P4.21), so this one is a new, empty pull too
+    assert [r.status for r in records] == ["empty", "empty", "empty", "empty", "empty"]
     assert rc_build(data_dir) == dict.fromkeys(RC_TABLES, 0)
 
 

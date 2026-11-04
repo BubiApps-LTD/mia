@@ -19,7 +19,8 @@ Streams (one schema per stream, the same columns for every ad network in v1):
 - ``revenuecat/customers|subscriptions|purchases|customer_attributes|products``: one nightly full scan per
   RevenueCat project at the end of the demo period in the REST connector's raw format (P4.03), derived from
   the demo's events (customers, one subscription per customer and product, the products) plus synthetic
-  attribution attributes from its own random stream, so the RevenueCat ``core`` tables exist in demo mode.
+  attribution attributes from its own random stream (marker rows for customers without an item, P4.21), so
+  the RevenueCat ``core`` tables exist in demo mode.
 - ``ecb_fx/daily_rates``: synthetic euro reference rates for the demo's other currencies on weekdays, one
   pull per month in the ECB connector's raw format (P4.02), so ``core.fx_rates`` is built in demo mode too.
 
@@ -114,9 +115,14 @@ VERSION_RULES: Final[dict[tuple[str, str], VersionRule]] = {
     **{(n, "conversions_daily"): _DAY_SCOPE for n in ("google_ads", "meta_ads")},
     **{(s, "installs_daily"): _DAY_SCOPE for s in ("app_store_connect", "google_play")},
     ("revenuecat", "events"): VersionRule("append"),
-    # the RevenueCat REST connector's declared rule (connector.yaml: replace_scope by account, full scans)
+    # the RevenueCat REST connector's declared rules (connector.yaml: replace_scope by account for the list
+    # and the catalog, by account x customer for the per-customer streams, P4.21)
     **{
-        (rc.SOURCE, s): VersionRule("replace_scope", scope=("account_id",), revision=False)
+        (rc.SOURCE, s): VersionRule(
+            "replace_scope",
+            scope=("account_id", "customer_id") if s in rc.PER_CUSTOMER_STREAMS else ("account_id",),
+            revision=False,
+        )
         for s in rc.STREAMS
     },
     # the ECB connector's declared rule (connector.yaml: replace_scope by account day, no source revision)
@@ -808,7 +814,7 @@ class _World:
                     },
                 ]
             scan = {
-                "customers": [customers[k] for k in sorted(customers)],
+                "customers": [{**customers[k], "details_read": True} for k in sorted(customers)],
                 "subscriptions": sorted(subs, key=lambda r: r["subscription_id"]),
                 "purchases": [],
                 "customer_attributes": sorted(attributes, key=lambda r: (r["customer_id"], r["name"])),
@@ -821,7 +827,7 @@ class _World:
                     stream,
                     self.rc_projects[project.project_id],
                     rc.SCHEMAS[stream],
-                    scan[stream],
+                    rc.with_read_markers(stream, scan[stream], customers),
                 )
 
     # --- known truths ----------------------------------------------------------------------------------

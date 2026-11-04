@@ -1,16 +1,47 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
 -- grain: one row per provider customer and attribute key
 -- keys: provider, account_id, user_key, key
--- RevenueCat subscriber attributes (reserved $ keys and custom keys) as of the newest complete scan (P4.03).
+-- RevenueCat subscriber attributes (reserved $ keys and custom keys) as of the customer's newest complete read
+-- (P4.03; per customer since P4.21).
 -- Contact details and device or ad identifiers go to personal_value (hashed for agents by default, S-10);
 -- every other value, attribution included, to value. Values are untrusted source text (S-08).
-WITH latest AS (
-    -- the newest published scan of each RevenueCat project; an unchanged scan reads its rows from
-    -- data_pull_id (V-08), an empty one leaves the project without rows (V-02)
+WITH reads AS (
+    -- every customer each published pull read in full: a attribute row or its marker row (P4.21); an unchanged
+    -- pull reads its rows from data_pull_id (V-08)
+    SELECT DISTINCT l.account_id, r.customer_id, l.pull_id, l.data_pull_id, l.pulled_at
+    FROM raw.published_pulls AS l
+    JOIN raw.revenuecat__customer_attributes AS r ON r.account_id = l.account_id AND r.pull_id = l.data_pull_id
+    WHERE l.source = 'revenuecat' AND l.stream = 'customer_attributes'
+),
+latest AS (
+    -- replace_scope by account x customer: the customer's newest complete read is its state
+    SELECT *
+    FROM reads
+    QUALIFY row_number() OVER (
+        PARTITION BY account_id, customer_id ORDER BY pulled_at DESC, pull_id DESC
+    ) = 1
+),
+lists AS (
+    -- every published customer list of the project; an unchanged one reads data_pull_id (V-08)
     SELECT account_id, pull_id, data_pull_id, pulled_at
     FROM raw.published_pulls
-    WHERE source = 'revenuecat' AND stream = 'customer_attributes'
-    QUALIFY row_number() OVER (PARTITION BY account_id ORDER BY pulled_at DESC, pull_id DESC) = 1
+    WHERE source = 'revenuecat' AND stream = 'customers'
+),
+listed AS (
+    -- a customer that a customer list published after its read no longer has (deleted in RevenueCat, or an
+    -- empty project) leaves core; a project without a customer list keeps every read
+    SELECT *
+    FROM latest AS l
+    WHERE NOT EXISTS (
+        SELECT 1
+        FROM lists AS n
+        WHERE n.account_id = l.account_id AND n.pulled_at > l.pulled_at
+            AND NOT EXISTS (
+                SELECT 1
+                FROM raw.revenuecat__customers AS c
+                WHERE c.account_id = n.account_id AND c.pull_id = n.data_pull_id AND c.customer_id = l.customer_id
+            )
+    )
 ),
 rc_projects AS (
     SELECT
@@ -33,6 +64,8 @@ SELECT
     p.project_id AS project_id,
     l.pulled_at AS pulled_at,
     l.pull_id AS pull_id
-FROM latest AS l
-JOIN raw.revenuecat__customer_attributes AS r ON r.account_id = l.account_id AND r.pull_id = l.data_pull_id
+FROM listed AS l
+JOIN raw.revenuecat__customer_attributes AS r
+    ON r.account_id = l.account_id AND r.pull_id = l.data_pull_id AND r.customer_id = l.customer_id
 LEFT JOIN rc_projects AS p ON p.source = 'revenuecat' AND p.account_id = l.account_id
+WHERE r.name IS NOT NULL

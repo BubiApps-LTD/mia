@@ -4,8 +4,8 @@
 -- Store transactions as RevenueCat reports them (C-01). The export path (Scheduled Data Exports) is
 -- keyed_upsert on the store transaction id: a later file can bring a newer revision of a transaction (a
 -- refund sets refunded_at and zeroes price), and the revision with the newest updated_at wins, then the
--- newest pull. A project without export files gets its non-subscription purchases from the newest REST scan
--- instead, so one project never mixes both paths. Amounts are as reported: MIA converts and sums nothing
+-- newest pull. A project without export files gets its non-subscription purchases from each customer's newest
+-- complete REST read instead (per customer since P4.21), so one project never mixes both paths. Amounts are as reported: MIA converts and sums nothing
 -- (U-01, V-04). project_id comes from the rc_project binding (U-09).
 WITH export_rows AS (
     SELECT *
@@ -18,18 +18,50 @@ WITH export_rows AS (
 export_accounts AS (
     SELECT DISTINCT account_id FROM raw.revenuecat__transactions
 ),
+reads AS (
+    -- every customer each published REST pull read in full: a purchase row or its marker row (P4.21); an
+    -- unchanged pull reads data_pull_id (V-08)
+    SELECT DISTINCT l.account_id, r.customer_id, l.pull_id, l.data_pull_id, l.pulled_at
+    FROM raw.published_pulls AS l
+    JOIN raw.revenuecat__purchases AS r ON r.account_id = l.account_id AND r.pull_id = l.data_pull_id
+    WHERE l.source = 'revenuecat' AND l.stream = 'purchases'
+),
 latest_scan AS (
-    -- the newest published REST scan of each project; an unchanged scan reads data_pull_id (V-08)
+    -- replace_scope by account x customer: the customer's newest complete read
+    SELECT *
+    FROM reads
+    QUALIFY row_number() OVER (
+        PARTITION BY account_id, customer_id ORDER BY pulled_at DESC, pull_id DESC
+    ) = 1
+),
+lists AS (
+    -- every published customer list of the project; an unchanged one reads data_pull_id (V-08)
     SELECT account_id, pull_id, data_pull_id, pulled_at
     FROM raw.published_pulls
-    WHERE source = 'revenuecat' AND stream = 'purchases'
-    QUALIFY row_number() OVER (PARTITION BY account_id ORDER BY pulled_at DESC, pull_id DESC) = 1
+    WHERE source = 'revenuecat' AND stream = 'customers'
+),
+listed AS (
+    -- a customer that a customer list published after its read no longer has (deleted in RevenueCat, or an
+    -- empty project) leaves core; a project without a customer list keeps every read
+    SELECT *
+    FROM latest_scan AS l
+    WHERE NOT EXISTS (
+        SELECT 1
+        FROM lists AS n
+        WHERE n.account_id = l.account_id AND n.pulled_at > l.pulled_at
+            AND NOT EXISTS (
+                SELECT 1
+                FROM raw.revenuecat__customers AS c
+                WHERE c.account_id = n.account_id AND c.pull_id = n.data_pull_id AND c.customer_id = l.customer_id
+            )
+    )
 ),
 rest_rows AS (
     SELECT p.*, l.pulled_at AS scan_pulled_at, l.pull_id AS scan_pull_id
-    FROM latest_scan AS l
-    JOIN raw.revenuecat__purchases AS p ON p.account_id = l.account_id AND p.pull_id = l.data_pull_id
-    WHERE l.account_id NOT IN (SELECT account_id FROM export_accounts)
+    FROM listed AS l
+    JOIN raw.revenuecat__purchases AS p
+        ON p.account_id = l.account_id AND p.pull_id = l.data_pull_id AND p.customer_id = l.customer_id
+    WHERE l.account_id NOT IN (SELECT account_id FROM export_accounts) AND p.purchase_id IS NOT NULL
 ),
 rc_projects AS (
     SELECT

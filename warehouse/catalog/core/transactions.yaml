@@ -3,7 +3,7 @@ table: core.transactions
 description: >-
   Store transactions as RevenueCat reports them, newest observation of each: from the Scheduled Data
   Exports Transactions files (keyed_upsert on the store transaction id by updated_at), or, for a project
-  without export files, the non-subscription purchases of the newest REST scan.
+  without export files, the non-subscription purchases of each customer's newest complete REST read.
 grain: one row per provider transaction (its newest observation)
 keys: [provider, account_id, observation_source, transaction_id]
 sources: [revenuecat/transactions, revenuecat/purchases]

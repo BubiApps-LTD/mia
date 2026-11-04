@@ -54,26 +54,64 @@ export_accounts AS (
     FROM raw.revenuecat__transactions
     GROUP BY account_id
 ),
+reads AS (
+    -- every customer each published REST pull read in full (a purchase row or its marker row, P4.21); an
+    -- unchanged pull reads data_pull_id (V-08)
+    SELECT DISTINCT s.account_id, r.customer_id, s.pull_id, s.data_pull_id, s.pulled_at
+    FROM raw.published_pulls AS s
+    JOIN raw.revenuecat__purchases AS r ON r.account_id = s.account_id AND r.pull_id = s.data_pull_id
+    WHERE s.source = 'revenuecat' AND s.stream = 'purchases'
+),
 scans AS (
-    -- every published REST scan of a project in pulled_at order; an unchanged scan reads data_pull_id (V-08)
+    -- replace_scope by account x customer: a read holds the customer's purchases until its next read
     SELECT
-        s.account_id, s.pull_id, s.data_pull_id, s.pulled_at,
+        s.*,
         coalesce(
-            lead(s.pulled_at) OVER (PARTITION BY s.account_id ORDER BY s.pulled_at, s.pull_id),
+            lead(s.pulled_at) OVER (PARTITION BY s.account_id, s.customer_id ORDER BY s.pulled_at, s.pull_id),
             CAST('infinity' AS TIMESTAMPTZ)
         ) AS next_scan_at,
         coalesce(e.export_since, CAST('infinity' AS TIMESTAMPTZ)) AS export_since
-    FROM raw.published_pulls AS s
+    FROM reads AS s
     LEFT JOIN export_accounts AS e ON e.account_id = s.account_id
-    WHERE s.source = 'revenuecat' AND s.stream = 'purchases'
+),
+lists AS (
+    -- every published customer list of the project; an unchanged one reads data_pull_id (V-08)
+    SELECT account_id, pull_id, data_pull_id, pulled_at
+    FROM raw.published_pulls
+    WHERE source = 'revenuecat' AND stream = 'customers'
+),
+delisted AS (
+    -- a read with purchases ends early at the first customer list before the next read that no longer has
+    -- the customer (as in core.transactions)
+    SELECT s.account_id, s.customer_id, s.pull_id, min(n.pulled_at) AS delisted_at
+    FROM scans AS s
+    JOIN lists AS n ON n.account_id = s.account_id AND n.pulled_at > s.pulled_at AND n.pulled_at < s.next_scan_at
+    WHERE EXISTS (
+        SELECT 1
+        FROM raw.revenuecat__purchases AS p
+        WHERE p.account_id = s.account_id AND p.pull_id = s.data_pull_id AND p.customer_id = s.customer_id
+            AND p.purchase_id IS NOT NULL
+    )
+    AND NOT EXISTS (
+        SELECT 1
+        FROM raw.revenuecat__customers AS c
+        WHERE c.account_id = n.account_id AND c.pull_id = n.data_pull_id AND c.customer_id = s.customer_id
+    )
+    GROUP BY s.account_id, s.customer_id, s.pull_id
 ),
 rest_rows AS (
     SELECT
         p.*, l.pulled_at AS scan_pulled_at, l.pull_id AS scan_pull_id,
         CASE WHEN l.pulled_at < l.export_since THEN l.pulled_at END AS valid_from,
-        CASE WHEN l.pulled_at < l.export_since THEN least(l.next_scan_at, l.export_since) END AS valid_to
+        CASE WHEN l.pulled_at < l.export_since THEN least(
+            l.next_scan_at, l.export_since, coalesce(d.delisted_at, CAST('infinity' AS TIMESTAMPTZ))
+        ) END AS valid_to
     FROM scans AS l
-    JOIN raw.revenuecat__purchases AS p ON p.account_id = l.account_id AND p.pull_id = l.data_pull_id
+    LEFT JOIN delisted AS d
+        ON d.account_id = l.account_id AND d.customer_id = l.customer_id AND d.pull_id = l.pull_id
+    JOIN raw.revenuecat__purchases AS p
+        ON p.account_id = l.account_id AND p.pull_id = l.data_pull_id AND p.customer_id = l.customer_id
+    WHERE p.purchase_id IS NOT NULL
 ),
 rc_projects AS (
     SELECT

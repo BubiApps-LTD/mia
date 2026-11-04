@@ -13,17 +13,46 @@ WITH export_copies AS (
     FROM raw.revenuecat__transactions
 ),
 latest_scan AS (
-    SELECT account_id, data_pull_id
+    -- each customer's newest complete REST read (replace_scope by account x customer, P4.21); a purchase
+    -- row or its marker row marks the read
+    SELECT DISTINCT l.account_id, r.customer_id, l.pull_id, l.data_pull_id, l.pulled_at
+    FROM raw.published_pulls AS l
+    JOIN raw.revenuecat__purchases AS r ON r.account_id = l.account_id AND r.pull_id = l.data_pull_id
+    WHERE l.source = 'revenuecat' AND l.stream = 'purchases'
+    QUALIFY row_number() OVER (
+        PARTITION BY l.account_id, r.customer_id ORDER BY l.pulled_at DESC, l.pull_id DESC
+    ) = 1
+),
+lists AS (
+    -- every published customer list of the project; an unchanged one reads data_pull_id (V-08)
+    SELECT account_id, pull_id, data_pull_id, pulled_at
     FROM raw.published_pulls
-    WHERE source = 'revenuecat' AND stream = 'purchases'
-    QUALIFY row_number() OVER (PARTITION BY account_id ORDER BY pulled_at DESC, pull_id DESC) = 1
+    WHERE source = 'revenuecat' AND stream = 'customers'
+),
+listed AS (
+    -- a customer that a customer list published after its read no longer has (deleted in RevenueCat, or an
+    -- empty project) leaves core; a project without a customer list keeps every read
+    SELECT *
+    FROM latest_scan AS l
+    WHERE NOT EXISTS (
+        SELECT 1
+        FROM lists AS n
+        WHERE n.account_id = l.account_id AND n.pulled_at > l.pulled_at
+            AND NOT EXISTS (
+                SELECT 1
+                FROM raw.revenuecat__customers AS c
+                WHERE c.account_id = n.account_id AND c.pull_id = n.data_pull_id AND c.customer_id = l.customer_id
+            )
+    )
 ),
 rest_copies AS (
     SELECT
         p.account_id, 'revenuecat_rest_purchase' AS copy_source, p.purchase_id AS copy_id,
         p.store_purchase_identifier AS store_transaction_id, p.store
-    FROM latest_scan AS l
-    JOIN raw.revenuecat__purchases AS p ON p.account_id = l.account_id AND p.pull_id = l.data_pull_id
+    FROM listed AS l
+    JOIN raw.revenuecat__purchases AS p
+        ON p.account_id = l.account_id AND p.pull_id = l.data_pull_id AND p.customer_id = l.customer_id
+    WHERE p.purchase_id IS NOT NULL
 ),
 webhook_copies AS (
     SELECT DISTINCT

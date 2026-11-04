@@ -666,7 +666,7 @@ Conversion actions of the ad accounts and their settings as the network reports 
 
 ## core.customer_attributes
 
-RevenueCat subscriber attributes per customer and key as of the newest complete nightly scan: reserved attributes ($mediaSource, $campaign, $appleAds*, ...) and the app's custom attributes. Contact details and device or ad identifiers are in personal_value, everything else in value.
+RevenueCat subscriber attributes per customer and key as of the customer's newest complete read: reserved attributes ($mediaSource, $campaign, $appleAds*, ...) and the app's custom attributes. Contact details and device or ad identifiers are in personal_value, everything else in value.
 
 - **Grain:** one row per provider customer and attribute key
 - **Keys:** `provider`, `account_id`, `user_key`, `key`
@@ -694,7 +694,7 @@ RevenueCat subscriber attributes per customer and key as of the newest complete 
 | `personal_value` |  | The value of contact details ($email, $displayName, $phoneNumber, $ip, push tokens) and device or ad identifiers ($idfa, $idfv, $gpsAdId, $androidId, third-party ids); NULL otherwise. | source field customer.attribute.value; personal data: direct; MCP exposure: hash |
 | `updated_at` |  | When the attribute was last set (UTC). | source field customer.attribute.updated_at |
 | `project_id` |  | The project from the RevenueCat project's rc_project binding. |  |
-| `pulled_at` |  | When MIA pulled the scan the row comes from (UTC). |  |
+| `pulled_at` |  | When MIA pulled the read of this customer the row comes from (UTC); a large project's customers are read on different nights. |  |
 | `pull_id` |  | The pull the row comes from. |  |
 
 ## core.customers
@@ -1612,7 +1612,7 @@ App vitals per store app and day exactly as the store computed them: Google Play
 
 ## core.subscriptions
 
-Current state of every RevenueCat subscription as of the newest complete nightly scan (C-01 REST path): status, auto-renewal, current period, store and RevenueCat's own lifetime USD totals.
+Current state of every RevenueCat subscription as of its customer's newest complete read (C-01 REST path): status, auto-renewal, current period, store and RevenueCat's own lifetime USD totals.
 
 - **Grain:** one row per provider subscription
 - **Keys:** `provider`, `account_id`, `subscription_id`
@@ -1626,7 +1626,7 @@ Current state of every RevenueCat subscription as of the newest complete nightly
 
 **Pitfalls**
 
-- The state is that of the last complete nightly scan, not of right now.
+- The state is that of the customer's last complete read, not of right now. A small project reads every customer each night; above a 6-hour scan estimate only new, recently seen and a rolling slice of customers are read (every customer within 14 days), so pulled_at differs per customer.
 - total_revenue_usd_* are RevenueCat's own lifetime figures in USD, not store amounts; they overlap with core.revenue_events and core.transactions and are not summed with them.
 - Sandbox subscriptions are included; environment tells them apart.
 
@@ -1658,12 +1658,12 @@ Current state of every RevenueCat subscription as of the newest complete nightly
 | `total_revenue_usd_proceeds` | DECIMAL(38,9) | RevenueCat's lifetime proceeds of the subscription in USD, as reported. | unit currency; vendor_computed (the source computed it; MIA keeps it raw); additivity overlaps_with:core.revenue_events; source field subscription.total_revenue_in_usd.proceeds |
 | `total_revenue_currency` |  | ISO 4217 code of the total_revenue_usd_* columns (USD). | source field subscription.total_revenue_in_usd.currency |
 | `project_id` |  | The project from the RevenueCat project's rc_project binding. |  |
-| `pulled_at` |  | When MIA pulled the scan the row comes from (UTC). |  |
+| `pulled_at` |  | When MIA pulled the read of this customer the row comes from (UTC). |  |
 | `pull_id` |  | The pull the row comes from. |  |
 
 ## core.transactions
 
-Store transactions as RevenueCat reports them, newest observation of each: from the Scheduled Data Exports Transactions files (keyed_upsert on the store transaction id by updated_at), or, for a project without export files, the non-subscription purchases of the newest REST scan.
+Store transactions as RevenueCat reports them, newest observation of each: from the Scheduled Data Exports Transactions files (keyed_upsert on the store transaction id by updated_at), or, for a project without export files, the non-subscription purchases of each customer's newest complete REST read.
 
 - **Grain:** one row per provider transaction (its newest observation)
 - **Keys:** `provider`, `account_id`, `observation_source`, `transaction_id`
