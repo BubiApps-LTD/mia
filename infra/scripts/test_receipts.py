@@ -37,6 +37,36 @@ def test_summary_check_catches_a_checked_task_left_in_the_ready_list():
     assert summary_problems(todo) == ['P4: P4.19 is listed as ready but checked'], summary_problems(todo)
 
 
+def runlog_row_problems(runlog):
+    """Every RUNLOG row has as many cells as the header and a non-empty Handoff cell."""
+    width, problems = None, []
+    for n, line in enumerate(runlog.splitlines(), 1):
+        if not line.startswith('|') or line.startswith('|---'):
+            continue
+        cells = [c.strip() for c in line.strip().strip('|').split('|')]
+        if width is None:
+            width = len(cells)
+            continue
+        if len(cells) != width:
+            problems.append(f'line {n}: {len(cells)} cells, header has {width}')
+        elif not cells[-1]:
+            problems.append(f'line {n}: empty Handoff cell')
+    return problems
+
+
+def test_every_runlog_row_fills_all_cells():
+    # P4.14 regression: the task row stopped after Verification (no Artifacts, Risk/blocker or Handoff)
+    problems = runlog_row_problems(_read('RUNLOG.md'))
+    assert not problems, problems
+
+
+def test_runlog_row_check_catches_a_truncated_row():
+    runlog = ('| UTC | Task | Verification | Artifacts | Handoff |\n|---|---|---|---|---|\n'
+              '| t | P1.01 | K1 PASS | a.py | Next: P1.02 |\n| t | P1.02 | K1 PASS |\n| t | P1.03 | K1 PASS | b.py |  |\n')
+    assert runlog_row_problems(runlog) == ['line 4: 3 cells, header has 5', 'line 5: empty Handoff cell'], \
+        runlog_row_problems(runlog)
+
+
 def _latest_runlog_stamp(runlog, task):
     stamp = None
     for line in runlog.splitlines():
