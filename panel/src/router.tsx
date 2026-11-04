@@ -5,134 +5,252 @@ import {
   createRootRoute,
   createRoute,
   createRouter,
+  Outlet,
+  redirect,
 } from "@tanstack/react-router";
 
+import { ActionsPage } from "@/actions/actions-page";
+import { ProposalPage } from "@/actions/proposal-page";
+import { ConnectionPage } from "@/connections/connection-page";
+import { ConnectionsList } from "@/connections/connections-list";
+import { DataPage } from "@/data/data-page";
+import { McpPage } from "@/mcp/mcp-page";
+import { OAuthCallbackPage } from "@/oauth/oauth-callback";
 import {
-  ActionsRoute,
-  ConnectionRoute,
-  ConnectionsRoute,
-  DataRoute,
-  McpRoute,
-  OAuthCallbackRoute,
-  ProposalRoute,
-  SettingsRoute,
-  UnassignedRoute,
-} from "@/routes/connections";
+  ProjectAppsTab,
+  ProjectLayout,
+  ProjectOverviewTab,
+  ProjectReposTab,
+  ProjectSettingsTab,
+  ProjectSkanTab,
+  ProjectSourcesTab,
+} from "@/projects/project-page";
 import { HomePage } from "@/routes/home";
 import { LoginPage } from "@/routes/login";
 import { NotFoundPage } from "@/routes/not-found";
-import { ProjectRoute } from "@/routes/project";
 import { RootLayout } from "@/routes/root";
 import { SetupPage } from "@/routes/setup";
+import { SettingsPage } from "@/settings/settings-page";
+import { OuterFrame, ShellGate } from "@/shell/app-shell";
+import { UnassignedPage } from "@/unassigned/unassigned-page";
+
+// The route tree (P13.04, docs/panel/panel.md#app-shell-and-sitemap-target-p13): login and the setup
+// wizard render outside the shell; every signed-in page renders inside it (the pathless "shell" route).
 
 const rootRoute = createRootRoute({
   component: RootLayout,
-  notFoundComponent: NotFoundPage,
+  notFoundComponent: function NotFoundRoute() {
+    return (
+      <ShellGate signedOutFallback>
+        <NotFoundPage />
+      </ShellGate>
+    );
+  },
 });
 
-const homeRoute = createRoute({
+const outsideRoute = createRoute({
   getParentRoute: () => rootRoute,
-  path: "/",
-  component: HomePage,
+  id: "outside",
+  component: function OutsideLayout() {
+    return (
+      <OuterFrame>
+        <Outlet />
+      </OuterFrame>
+    );
+  },
 });
 
 const setupRoute = createRoute({
-  getParentRoute: () => rootRoute,
+  getParentRoute: () => outsideRoute,
   path: "/setup",
   component: SetupPage,
 });
 
 const loginRoute = createRoute({
-  getParentRoute: () => rootRoute,
+  getParentRoute: () => outsideRoute,
   path: "/login",
   component: LoginPage,
 });
 
-const projectRoute = createRoute({
+const shellRoute = createRoute({
   getParentRoute: () => rootRoute,
-  path: "/projects/$projectId",
-  component: function ProjectRouteComponent() {
-    const { projectId } = projectRoute.useParams();
-    return <ProjectRoute projectId={projectId} />;
+  id: "shell",
+  component: function ShellLayout() {
+    return (
+      <ShellGate>
+        <Outlet />
+      </ShellGate>
+    );
   },
+});
+
+const homeRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: "/",
+  component: HomePage,
+});
+
+const projectRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: "/projects/$projectId",
+  component: function ProjectLayoutRoute() {
+    const { projectId } = projectRoute.useParams();
+    return (
+      <ProjectLayout projectId={projectId}>
+        <Outlet />
+      </ProjectLayout>
+    );
+  },
+});
+
+// `/projects/$projectId` itself opens the Overview tab.
+const projectIndexRoute = createRoute({
+  getParentRoute: () => projectRoute,
+  path: "/",
+  beforeLoad: ({ params }) => {
+    // eslint-disable-next-line @typescript-eslint/only-throw-error -- the router's redirect contract
+    throw redirect({
+      to: "/projects/$projectId/overview",
+      params: { projectId: params.projectId },
+      replace: true,
+    });
+  },
+});
+
+const projectOverviewRoute = createRoute({
+  getParentRoute: () => projectRoute,
+  path: "/overview",
+  component: ProjectOverviewTab,
+});
+
+const projectSourcesRoute = createRoute({
+  getParentRoute: () => projectRoute,
+  path: "/sources",
+  component: ProjectSourcesTab,
+});
+
+const projectAppsRoute = createRoute({
+  getParentRoute: () => projectRoute,
+  path: "/apps",
+  component: ProjectAppsTab,
+});
+
+const projectReposRoute = createRoute({
+  getParentRoute: () => projectRoute,
+  path: "/repos",
+  component: ProjectReposTab,
+});
+
+const projectSkanRoute = createRoute({
+  getParentRoute: () => projectRoute,
+  path: "/skan",
+  component: ProjectSkanTab,
+});
+
+const projectSettingsRoute = createRoute({
+  getParentRoute: () => projectRoute,
+  path: "/settings",
+  component: ProjectSettingsTab,
 });
 
 const connectionsRoute = createRoute({
-  getParentRoute: () => rootRoute,
+  getParentRoute: () => shellRoute,
   path: "/connections",
-  component: ConnectionsRoute,
+  component: ConnectionsList,
+});
+
+// "Needs project assignment" (the former /unassigned); a static segment wins over $connectionId.
+const unassignedRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: "/connections/unassigned",
+  component: UnassignedPage,
 });
 
 const connectionRoute = createRoute({
-  getParentRoute: () => rootRoute,
+  getParentRoute: () => shellRoute,
   path: "/connections/$connectionId",
   component: function ConnectionRouteComponent() {
     const { connectionId } = connectionRoute.useParams();
-    return <ConnectionRoute connectionId={connectionId} />;
+    return <ConnectionPage connectionId={connectionId} />;
   },
 });
 
-const unassignedRoute = createRoute({
+// Old links and bookmarks keep working.
+const legacyUnassignedRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/unassigned",
-  component: UnassignedRoute,
+  beforeLoad: () => {
+    // eslint-disable-next-line @typescript-eslint/only-throw-error -- the router's redirect contract
+    throw redirect({ to: "/connections/unassigned", replace: true });
+  },
 });
 
 const dataRoute = createRoute({
-  getParentRoute: () => rootRoute,
+  getParentRoute: () => shellRoute,
   path: "/data",
-  component: DataRoute,
+  component: DataPage,
 });
 
 const settingsRoute = createRoute({
-  getParentRoute: () => rootRoute,
+  getParentRoute: () => shellRoute,
   path: "/settings",
-  component: SettingsRoute,
+  component: SettingsPage,
 });
 
-// The MCP tab lives at /agents: /mcp itself is the MCP endpoint and never reaches the SPA (ADR-0027).
-const mcpRoute = createRoute({
-  getParentRoute: () => rootRoute,
+// Labelled "Agents": /mcp itself is the MCP endpoint and never reaches the SPA (ADR-0027).
+const agentsRoute = createRoute({
+  getParentRoute: () => shellRoute,
   path: "/agents",
-  component: McpRoute,
+  component: McpPage,
 });
 
+// Labelled "Approvals"; the path stays /actions.
 const actionsRoute = createRoute({
-  getParentRoute: () => rootRoute,
+  getParentRoute: () => shellRoute,
   path: "/actions",
-  component: ActionsRoute,
+  component: ActionsPage,
 });
 
-// The review page an agent's proposal links to (actions_propose answers with this panel URL).
+// The review page an agent's proposal links to (actions_propose answers with this panel URL): unchanged.
 const proposalRoute = createRoute({
-  getParentRoute: () => rootRoute,
+  getParentRoute: () => shellRoute,
   path: "/actions/$proposalId",
   component: function ProposalRouteComponent() {
     const { proposalId } = proposalRoute.useParams();
-    return <ProposalRoute proposalId={proposalId} />;
+    return <ProposalPage proposalId={proposalId} />;
   },
 });
 
 const oauthCallbackRoute = createRoute({
-  getParentRoute: () => rootRoute,
+  getParentRoute: () => shellRoute,
   path: "/oauth/callback",
-  component: OAuthCallbackRoute,
+  component: OAuthCallbackPage,
 });
 
 const routeTree = rootRoute.addChildren([
-  homeRoute,
-  setupRoute,
-  loginRoute,
-  projectRoute,
-  connectionsRoute,
-  connectionRoute,
-  unassignedRoute,
-  dataRoute,
-  settingsRoute,
-  mcpRoute,
-  actionsRoute,
-  proposalRoute,
-  oauthCallbackRoute,
+  outsideRoute.addChildren([setupRoute, loginRoute]),
+  shellRoute.addChildren([
+    homeRoute,
+    projectRoute.addChildren([
+      projectIndexRoute,
+      projectOverviewRoute,
+      projectSourcesRoute,
+      projectAppsRoute,
+      projectReposRoute,
+      projectSkanRoute,
+      projectSettingsRoute,
+    ]),
+    connectionsRoute,
+    unassignedRoute,
+    connectionRoute,
+    dataRoute,
+    settingsRoute,
+    agentsRoute,
+    actionsRoute,
+    proposalRoute,
+    oauthCallbackRoute,
+  ]),
+  legacyUnassignedRoute,
 ]);
 
 interface CreateAppRouterOptions {

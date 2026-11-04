@@ -389,9 +389,9 @@ describe("settings page", () => {
     expect(about).toHaveTextContent("Generation 4, published 2026-10-31 09:00 UTC");
   });
 
-  it("is linked from the Projects page", async () => {
+  it("is linked from the sidebar (P13.04)", async () => {
     renderPanel(new FakeSettings(), "/");
-    const nav = await screen.findByRole("navigation", { name: "Panel sections" });
+    const nav = await screen.findByRole("navigation", { name: "Main" });
     expect(within(nav).getByRole("link", { name: "Settings" })).toHaveAttribute(
       "href",
       "/settings",

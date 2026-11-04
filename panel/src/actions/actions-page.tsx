@@ -52,11 +52,6 @@ export function ActionsPage() {
   const list = useActions(view);
   return (
     <section className="space-y-6">
-      <nav aria-label="Breadcrumb" className="text-sm">
-        <Link to="/" className="underline">
-          All projects
-        </Link>
-      </nav>
       <h1 className="text-2xl font-semibold">Actions</h1>
       <p className="text-muted-foreground">
         Changes your agents proposed to ad accounts. Nothing is sent until you approve an action

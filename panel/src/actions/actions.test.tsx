@@ -315,10 +315,13 @@ describe("Actions page", () => {
     expect(await screen.findByRole("link", { name: "Review prop_old" })).toBeInTheDocument();
   });
 
-  it("is linked from the Projects page", async () => {
+  it("is linked from the sidebar (P13.04)", async () => {
     renderPanel(new FakeActions(), "/");
-    const nav = await screen.findByRole("navigation", { name: "Panel sections" });
-    expect(within(nav).getByRole("link", { name: "Actions" })).toHaveAttribute("href", "/actions");
+    const nav = await screen.findByRole("navigation", { name: "Main" });
+    expect(within(nav).getByRole("link", { name: "Approvals" })).toHaveAttribute(
+      "href",
+      "/actions",
+    );
   });
 
   it("shows the platform diff first and the agent's rationale below it as plain text", async () => {

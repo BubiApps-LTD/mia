@@ -23,9 +23,12 @@ const client = createApiClient({
   baseUrl: "http://panel.test",
   fetch: (input: RequestInfo | URL) => {
     const request = input instanceof Request ? input : new Request(input);
-    const body = COMPLETE[new URL(request.url).pathname] ?? { detail: "Not Found" };
+    const body = COMPLETE[new URL(request.url).pathname];
     return Promise.resolve(
-      new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" } }),
+      new Response(JSON.stringify(body ?? { detail: "Not Found" }), {
+        status: body === undefined ? 404 : 200,
+        headers: { "Content-Type": "application/json" },
+      }),
     );
   },
 });

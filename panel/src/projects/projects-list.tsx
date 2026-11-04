@@ -24,26 +24,6 @@ export function ProjectsList() {
   const projects = useProjects();
   return (
     <section className="space-y-6">
-      <nav aria-label="Panel sections" className="flex gap-4 text-sm">
-        <Link to="/connections" className="underline">
-          Connections
-        </Link>
-        <Link to="/unassigned" className="underline">
-          Unassigned
-        </Link>
-        <Link to="/data" className="underline">
-          Data
-        </Link>
-        <Link to="/actions" className="underline">
-          Actions
-        </Link>
-        <Link to="/agents" className="underline">
-          MCP
-        </Link>
-        <Link to="/settings" className="underline">
-          Settings
-        </Link>
-      </nav>
       <h1 className="text-2xl font-semibold">Projects</h1>
       {projects.isError ? <ErrorText>{projects.error.message}</ErrorText> : null}
       {projects.data === undefined ? null : projects.data.length === 0 ? (
@@ -54,7 +34,7 @@ export function ProjectsList() {
             <li key={project.project_id} className="rounded-md border border-border p-4">
               <h2 className="font-semibold">
                 <Link
-                  to="/projects/$projectId"
+                  to="/projects/$projectId/overview"
                   params={{ projectId: project.project_id }}
                   className="underline"
                 >
@@ -99,11 +79,15 @@ function NewProjectForm() {
       return;
     }
     update(data);
-    void navigate({ to: "/projects/$projectId", params: { projectId: data.project.project_id } });
+    void navigate({
+      to: "/projects/$projectId/overview",
+      params: { projectId: data.project.project_id },
+    });
   }
 
   return (
     <form
+      id="new-project"
       className="space-y-3 rounded-md border border-border p-4"
       onSubmit={(event) => void submit(event)}
       noValidate

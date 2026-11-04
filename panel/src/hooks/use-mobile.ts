@@ -3,7 +3,7 @@
 
 import { useSyncExternalStore } from "react";
 
-const MOBILE_QUERY = "(max-width: 767px)";
+const MOBILE_QUERY = "(max-width: 1023px)";
 
 function subscribe(onChange: () => void): () => void {
   if (typeof window.matchMedia !== "function") return () => undefined;
@@ -18,7 +18,7 @@ function isMobileNow(): boolean {
   return typeof window.matchMedia === "function" && window.matchMedia(MOBILE_QUERY).matches;
 }
 
-/** True below 768 px (the sidebar becomes a sheet). */
+/** True below 1024 px: the sidebar becomes a drawer (ADR-0035). */
 export function useIsMobile(): boolean {
   return useSyncExternalStore(subscribe, isMobileNow, () => false);
 }

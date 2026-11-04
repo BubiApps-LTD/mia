@@ -271,9 +271,9 @@ describe("data page", () => {
     await screen.findByText(/Nothing has been pulled into the warehouse yet/);
   });
 
-  it("is linked from the Projects page", async () => {
+  it("is linked from the sidebar (P13.04)", async () => {
     renderPanel(new FakeData(), "/");
-    const nav = await screen.findByRole("navigation", { name: "Panel sections" });
+    const nav = await screen.findByRole("navigation", { name: "Main" });
     expect(within(nav).getByRole("link", { name: "Data" })).toHaveAttribute("href", "/data");
   });
 });

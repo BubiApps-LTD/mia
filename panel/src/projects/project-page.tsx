@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { Link } from "@tanstack/react-router";
-import { type KeyboardEvent, type SyntheticEvent, useId, useRef, useState } from "react";
+import { createContext, type ReactNode, type SyntheticEvent, useContext, useState } from "react";
 
 import type { ProjectDetail } from "@/api/client";
 import { errorMessage, useApi } from "@/api/context";
@@ -15,12 +15,22 @@ import { CvSchemasEditor } from "@/projects/cv-schemas-editor";
 import { ReposEditor } from "@/projects/repos-editor";
 import { useProjectUpdate } from "@/projects/shared";
 import { SourcesEditor } from "@/projects/sources-editor";
+import { PROJECT_TABS } from "@/shell/nav";
 import { SourceCards } from "@/sources/source-cards";
 
-const TABS = ["Apps", "Sources", "Repos", "SKAN schemas"] as const;
-type Tab = (typeof TABS)[number];
+const ProjectContext = createContext<ProjectDetail | null>(null);
 
-export function ProjectPage({ projectId }: { projectId: string }) {
+function useProjectDetail(): ProjectDetail {
+  const detail = useContext(ProjectContext);
+  if (detail === null) throw new Error("A project tab renders inside the project layout.");
+  return detail;
+}
+
+/**
+ * A project's page (P13.04): its name and the URL-backed tabs
+ * `/projects/$projectId/{overview,sources,apps,repos,skan,settings}`; the tab's route renders below.
+ */
+export function ProjectLayout({ projectId, children }: { projectId: string; children: ReactNode }) {
   const project = useProject(projectId);
   if (project.isError) {
     return (
@@ -34,87 +44,127 @@ export function ProjectPage({ projectId }: { projectId: string }) {
     );
   }
   if (project.data === undefined) return <p>Loading the project…</p>;
-  return <ProjectView detail={project.data} />;
-}
-
-function ProjectView({ detail }: { detail: ProjectDetail }) {
-  const [tab, setTab] = useState<Tab>("Apps");
-  const ids = useId();
-  const tabs = useRef<(HTMLButtonElement | null)[]>([]);
-  const { project } = detail;
-
-  function onKey(event: KeyboardEvent<HTMLDivElement>) {
-    const index = TABS.indexOf(tab);
-    let next: number | null = null;
-    if (event.key === "ArrowRight") next = (index + 1) % TABS.length;
-    if (event.key === "ArrowLeft") next = (index + TABS.length - 1) % TABS.length;
-    if (event.key === "Home") next = 0;
-    if (event.key === "End") next = TABS.length - 1;
-    if (next === null) return;
-    event.preventDefault();
-    setTab(TABS[next] ?? "Apps");
-    tabs.current[next]?.focus();
-  }
-
+  const { project: info } = project.data;
   return (
     <section className="space-y-6">
-      <nav aria-label="Breadcrumb" className="text-sm">
-        <Link to="/" className="underline">
-          All projects
-        </Link>
-      </nav>
       <header className="space-y-1">
-        <h1 className="text-2xl font-semibold">{project.name}</h1>
-        {project.aliases.length === 0 ? null : (
-          <p className="text-muted-foreground">Also called: {project.aliases.join(", ")}</p>
+        <h1 className="text-2xl font-semibold">{info.name}</h1>
+        {info.aliases.length === 0 ? null : (
+          <p className="text-muted-foreground">Also called: {info.aliases.join(", ")}</p>
         )}
       </header>
-      <ProjectDetailsForm detail={detail} key={project.project_id} />
-      <div>
-        <div role="tablist" aria-label="Project sections" className="flex gap-2" onKeyDown={onKey}>
-          {TABS.map((name, index) => (
-            <Button
-              key={name}
-              ref={(node) => {
-                tabs.current[index] = node;
-              }}
-              role="tab"
-              id={`${ids}-tab-${String(index)}`}
-              aria-selected={tab === name}
-              aria-controls={`${ids}-panel-${String(index)}`}
-              tabIndex={tab === name ? 0 : -1}
-              variant={tab === name ? "default" : "ghost"}
-              onClick={() => {
-                setTab(name);
-              }}
-            >
-              {name}
-            </Button>
+      <nav aria-label="Project sections" className="border-b-2 border-border">
+        <ul className="-mb-0.5 flex flex-wrap gap-1">
+          {PROJECT_TABS.map(({ tab, label }) => (
+            <li key={tab}>
+              <Link
+                to={`/projects/$projectId/${tab}`}
+                params={{ projectId: info.project_id }}
+                activeOptions={{ exact: true, includeHash: false, includeSearch: false }}
+                className="inline-flex h-9 items-center border-b-2 border-transparent px-3 text-sm font-medium text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none aria-[current=page]:border-primary aria-[current=page]:text-foreground"
+              >
+                {label}
+              </Link>
+            </li>
           ))}
-        </div>
-        <div
-          role="tabpanel"
-          id={`${ids}-panel-${String(TABS.indexOf(tab))}`}
-          aria-labelledby={`${ids}-tab-${String(TABS.indexOf(tab))}`}
-          tabIndex={0}
-          className="pt-4"
-        >
-          {tab === "Apps" ? <AppsEditor detail={detail} /> : null}
-          {tab === "Sources" ? (
-            <div className="space-y-8">
-              <SourcesEditor detail={detail} />
-              <section className="space-y-3" aria-label="Connect a source">
-                <p className="font-medium">Connect a source</p>
-                <SourceCards projectId={detail.project.project_id} />
-              </section>
-            </div>
-          ) : null}
-          {tab === "Repos" ? <ReposEditor projectId={detail.project.project_id} /> : null}
-          {tab === "SKAN schemas" ? <CvSchemasEditor detail={detail} /> : null}
-        </div>
-      </div>
+        </ul>
+      </nav>
+      <ProjectContext.Provider value={project.data}>{children}</ProjectContext.Provider>
     </section>
   );
+}
+
+/** Overview tab: what the project holds; the full overview arrives with P13.08. */
+export function ProjectOverviewTab() {
+  const { project, bindings } = useProjectDetail();
+  const sources = [...new Set(bindings.map((b) => b.source))].sort();
+  return (
+    <div className="space-y-6">
+      {project.description === null ? null : <p>{project.description}</p>}
+      <section className="space-y-2" aria-labelledby="overview-apps">
+        <h2 id="overview-apps" className="text-lg font-semibold">
+          Apps
+        </h2>
+        {project.apps.length === 0 ? (
+          <p className="text-muted-foreground">
+            No apps yet.{" "}
+            <Link
+              to="/projects/$projectId/apps"
+              params={{ projectId: project.project_id }}
+              className="underline"
+            >
+              Add an app
+            </Link>
+          </p>
+        ) : (
+          <ul className="space-y-1" aria-label="Apps of this project">
+            {project.apps.map((app) => (
+              <li key={app.app_id}>
+                {app.name} ({app.platform === "ios" ? "iOS" : "Android"}) ·{" "}
+                <span className="font-mono text-sm">{app.bundle_id ?? app.package_name}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+      <section className="space-y-2" aria-labelledby="overview-sources">
+        <h2 id="overview-sources" className="text-lg font-semibold">
+          Sources
+        </h2>
+        {sources.length === 0 ? (
+          <p className="text-muted-foreground">
+            No source yet.{" "}
+            <Link
+              to="/projects/$projectId/sources"
+              params={{ projectId: project.project_id }}
+              className="underline"
+            >
+              Add a source
+            </Link>
+          </p>
+        ) : (
+          <ul className="flex flex-wrap gap-2" aria-label="Sources of this project">
+            {sources.map((source) => (
+              <li key={source} className="rounded-md border border-border px-2 py-1 text-sm">
+                {source}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    </div>
+  );
+}
+
+export function ProjectSourcesTab() {
+  const detail = useProjectDetail();
+  return (
+    <div className="space-y-8">
+      <SourcesEditor detail={detail} />
+      <section className="space-y-3" aria-label="Connect a source">
+        <p className="font-medium">Connect a source</p>
+        <SourceCards projectId={detail.project.project_id} />
+      </section>
+    </div>
+  );
+}
+
+export function ProjectAppsTab() {
+  return <AppsEditor detail={useProjectDetail()} />;
+}
+
+export function ProjectReposTab() {
+  return <ReposEditor projectId={useProjectDetail().project.project_id} />;
+}
+
+export function ProjectSkanTab() {
+  return <CvSchemasEditor detail={useProjectDetail()} />;
+}
+
+/** Settings tab: the project's name, aliases and description (ux-audit N-09). */
+export function ProjectSettingsTab() {
+  const detail = useProjectDetail();
+  return <ProjectDetailsForm detail={detail} key={detail.project.project_id} />;
 }
 
 function ProjectDetailsForm({ detail }: { detail: ProjectDetail }) {
@@ -152,9 +202,11 @@ function ProjectDetailsForm({ detail }: { detail: ProjectDetail }) {
   }
 
   return (
-    <details className="rounded-md border border-border p-4">
-      <summary className="cursor-pointer font-semibold">Edit name and aliases</summary>
-      <form className="mt-3 space-y-3" onSubmit={(event) => void save(event)} noValidate>
+    <section className="max-w-xl space-y-3" aria-labelledby="project-settings">
+      <h2 id="project-settings" className="text-lg font-semibold">
+        Name and aliases
+      </h2>
+      <form className="space-y-3" onSubmit={(event) => void save(event)} noValidate>
         <Field label="Project name">
           {(id) => (
             <Input
@@ -193,6 +245,6 @@ function ProjectDetailsForm({ detail }: { detail: ProjectDetail }) {
         {saved ? <p role="status">Saved.</p> : null}
         <Button type="submit">Save</Button>
       </form>
-    </details>
+    </section>
   );
 }

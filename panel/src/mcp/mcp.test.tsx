@@ -335,10 +335,10 @@ describe("MCP tab", () => {
     await expect.poll(() => within(screen.getByRole("table")).getAllByRole("row").length).toBe(2);
   });
 
-  it("is linked from the Projects page", async () => {
+  it("is linked from the sidebar (P13.04)", async () => {
     renderPanel(new FakeMcp(), "/");
-    const nav = await screen.findByRole("navigation", { name: "Panel sections" });
-    expect(within(nav).getByRole("link", { name: "MCP" })).toHaveAttribute("href", "/agents");
+    const nav = await screen.findByRole("navigation", { name: "Main" });
+    expect(within(nav).getByRole("link", { name: "Agents" })).toHaveAttribute("href", "/agents");
   });
 });
 

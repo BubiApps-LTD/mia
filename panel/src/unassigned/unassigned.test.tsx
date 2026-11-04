@@ -115,7 +115,7 @@ function json(body: unknown, status = 200): Response {
   });
 }
 
-function renderPanel(server: FakeUnassigned, path = "/unassigned") {
+function renderPanel(server: FakeUnassigned, path = "/connections/unassigned") {
   const client = createApiClient({
     baseUrl: "http://panel.test",
     fetch: server.fetch,
@@ -131,7 +131,7 @@ beforeEach(() => {
 describe("unassigned", () => {
   it("lists unassigned campaigns, store apps and ad units with why they belong to no project", async () => {
     renderPanel(new FakeUnassigned());
-    await screen.findByRole("heading", { level: 1, name: "Unassigned" });
+    await screen.findByRole("heading", { level: 1, name: "Needs project assignment" });
     const campaigns = await screen.findByRole("list", { name: "Campaigns" });
     const rows = within(campaigns).getAllByRole("listitem");
     expect(rows).toHaveLength(2);
@@ -281,12 +281,12 @@ describe("unassigned", () => {
     await screen.findByText(/Nothing has been pulled into the warehouse yet/);
   });
 
-  it("is linked from the Projects page", async () => {
+  it("is linked from the sidebar (P13.04)", async () => {
     renderPanel(new FakeUnassigned(), "/");
-    const nav = await screen.findByRole("navigation", { name: "Panel sections" });
-    expect(within(nav).getByRole("link", { name: "Unassigned" })).toHaveAttribute(
+    const nav = await screen.findByRole("navigation", { name: "Main" });
+    expect(within(nav).getByRole("link", { name: "Needs project assignment" })).toHaveAttribute(
       "href",
-      "/unassigned",
+      "/connections/unassigned",
     );
   });
 });

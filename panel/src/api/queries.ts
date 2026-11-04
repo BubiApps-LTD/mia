@@ -26,6 +26,7 @@ import {
   type QueryRows,
   type SessionInfo,
   type SettingsState,
+  type SystemInfo,
   type UnassignedList,
   type WriteSettings,
   setCsrfToken,
@@ -47,6 +48,7 @@ export const OAUTH_QUERY_KEY = ["mcp-oauth"] as const;
 export const GITHUB_QUERY_KEY = ["github-connections"] as const;
 export const ACTIONS_QUERY_KEY = ["actions"] as const;
 export const WRITE_SETTINGS_QUERY_KEY = ["actions", "settings"] as const;
+export const SYSTEM_QUERY_KEY = ["system"] as const;
 
 export function proposalQueryKey(proposalId: string) {
   return ["actions", "proposal", proposalId] as const;
@@ -77,6 +79,20 @@ export function useAuthStatus() {
       const { data, error } = await client.GET("/api/auth/status");
       if (data === undefined) throw new Error(errorMessage(error, "The panel is not reachable."));
       setCsrfToken(data.csrf_token);
+      return data;
+    },
+  });
+}
+
+/** The product name and the running version (the account menu shows the version). */
+export function useSystemInfo() {
+  const client = useApi();
+  return useQuery({
+    queryKey: SYSTEM_QUERY_KEY,
+    staleTime: Infinity,
+    queryFn: async (): Promise<SystemInfo> => {
+      const { data, error } = await client.GET("/api/system");
+      if (data === undefined) throw new Error(errorMessage(error, "The version is not available."));
       return data;
     },
   });
@@ -192,10 +208,11 @@ export function useConnections() {
 }
 
 /** One connection with its bindings, credential form, streams and recent errors. */
-export function useConnection(connectionId: string) {
+export function useConnection(connectionId: string, enabled = true) {
   const client = useApi();
   return useQuery({
     queryKey: connectionQueryKey(connectionId),
+    enabled,
     retry: false,
     queryFn: async (): Promise<ConnectionDetail> => {
       const { data, error } = await client.GET("/api/connections/{connection_id}", {

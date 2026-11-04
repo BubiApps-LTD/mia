@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { useQueryClient } from "@tanstack/react-query";
-import { Link, useNavigate } from "@tanstack/react-router";
+import { useNavigate } from "@tanstack/react-router";
 import { type SyntheticEvent, useState } from "react";
 
 import type { ActionOutcome, ActionReview, ProposalReview } from "@/api/client";
@@ -416,15 +416,6 @@ export function ProposalPage({ proposalId }: { proposalId: string }) {
   const data = review.data;
   return (
     <section className="space-y-6">
-      <nav aria-label="Breadcrumb" className="flex gap-2 text-sm">
-        <Link to="/" className="underline">
-          All projects
-        </Link>
-        <span aria-hidden="true">/</span>
-        <Link to="/actions" className="underline">
-          Actions
-        </Link>
-      </nav>
       <h1 className="text-2xl font-semibold">Proposal {proposalId}</h1>
       {review.isError ? <ErrorText>{review.error.message}</ErrorText> : null}
       {data === undefined ? null : (

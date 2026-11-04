@@ -1,0 +1,244 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import { expect, type Page, test } from "@playwright/test";
+
+import { blockingFindings } from "./axe";
+
+// P13.04: the app shell in a real browser. The panel API is answered by page.route with a small
+// signed-in fixture, so the spec runs on the static build and on the smoke container alike. From
+// every signed-in page each sidebar item is followed and the browser's Back returns; axe (colour
+// contrast included) audits every page in both themes; below 1024 px the sidebar is a drawer.
+
+const PROJECT = {
+  project_id: "p-1",
+  name: "Snap Notes",
+  aliases: ["notes"],
+  description: null,
+  reporting_currency_hint: null,
+  created_at: "2026-10-31T12:00:00Z",
+  apps: [],
+};
+
+const API: Record<string, unknown> = {
+  "/api/auth/status": {
+    setup_required: false,
+    authenticated: true,
+    totp_enabled: false,
+    csrf_token: "csrf-e2e",
+  },
+  "/api/system": { name: "MIA", version: "0.0.0-e2e" },
+  "/api/setup": { completed: true },
+  "/api/projects": [PROJECT],
+  "/api/projects/p-1": { project: PROJECT, bindings: [], connections: [] },
+  "/api/projects/p-1/repos": [],
+  "/api/projects/p-1/cv-schemas": [],
+  "/api/actions": { pending_approval: 2, proposals: [] },
+  "/api/unassigned": {
+    campaigns: [],
+    store_apps: [],
+    ad_units: [],
+    projects: [],
+    generation: null,
+    published_at: null,
+    truncated: false,
+  },
+};
+
+const PAGES: { path: string; crumb: string; active: string | null }[] = [
+  { path: "/", crumb: "Projects", active: "Projects" },
+  { path: "/projects/p-1/overview", crumb: "Overview", active: "Projects" },
+  { path: "/projects/p-1/sources", crumb: "Sources", active: "Projects" },
+  { path: "/projects/p-1/apps", crumb: "Apps", active: "Projects" },
+  { path: "/projects/p-1/repos", crumb: "Repos", active: "Projects" },
+  { path: "/projects/p-1/skan", crumb: "SKAN", active: "Projects" },
+  { path: "/projects/p-1/settings", crumb: "Settings", active: "Projects" },
+  { path: "/connections", crumb: "Connections", active: "Connections" },
+  {
+    path: "/connections/unassigned",
+    crumb: "Needs project assignment",
+    active: "Needs project assignment",
+  },
+  { path: "/connections/conn-x", crumb: "conn-x", active: "Connections" },
+  { path: "/data", crumb: "Data", active: "Data" },
+  { path: "/actions", crumb: "Approvals", active: "Approvals" },
+  { path: "/actions/prop_1", crumb: "Proposal prop_1", active: "Approvals" },
+  { path: "/agents", crumb: "Agents", active: "Agents" },
+  { path: "/settings", crumb: "Settings", active: "Settings" },
+  { path: "/does-not-exist", crumb: "Page not found", active: null },
+];
+
+const SIDEBAR: [string, string][] = [
+  ["Projects", "/"],
+  ["Approvals", "/actions"],
+  ["Data", "/data"],
+  ["Connections", "/connections"],
+  ["Needs project assignment", "/connections/unassigned"],
+  ["Agents", "/agents"],
+  ["Settings", "/settings"],
+];
+
+async function fakeApi(page: Page): Promise<void> {
+  await page.route("**/api/**", async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    const body = API[path];
+    await route.fulfill({
+      status: body === undefined ? 404 : 200,
+      contentType: "application/json",
+      body: JSON.stringify(body ?? { detail: `not in the e2e fixture: ${path}` }),
+    });
+  });
+}
+
+async function openAt(page: Page, path: string): Promise<void> {
+  await page.goto(path);
+  await expectShell(page, path);
+}
+
+async function expectShell(page: Page, path: string): Promise<void> {
+  const want = PAGES.find((p) => p.path === path);
+  const crumbs = page.getByRole("navigation", { name: "Breadcrumb" });
+  await expect(crumbs.getByRole("listitem").last()).toHaveText(want?.crumb ?? /./);
+  const nav = page.getByRole("navigation", { name: "Main" });
+  await expect(nav).toBeVisible();
+  if (want?.active) {
+    await expect(nav.getByRole("link", { name: want.active, exact: true })).toHaveAttribute(
+      "aria-current",
+      /page|true/,
+    );
+  }
+}
+
+test.beforeEach(async ({ page }) => {
+  await fakeApi(page);
+});
+
+test("every sidebar item is reachable from every signed-in page, and Back returns", async ({
+  page,
+}) => {
+  test.setTimeout(180_000);
+  for (const { path } of PAGES) {
+    await openAt(page, path);
+    for (const [label, target] of SIDEBAR) {
+      await page
+        .getByRole("navigation", { name: "Main" })
+        .getByRole("link", { name: label, exact: true })
+        .click();
+      await expect(page).toHaveURL((url) => url.pathname === target);
+      await expectShell(page, target);
+      if (target === path) continue; // the current page's own item adds no history entry
+      await page.goBack();
+      await expect(page).toHaveURL((url) => url.pathname === path);
+    }
+  }
+});
+
+test("project tabs, the breadcrumb and the redirects move through the URL", async ({ page }) => {
+  await page.goto("/projects/p-1");
+  await expect(page).toHaveURL(/\/projects\/p-1\/overview$/);
+  const tabs = page.getByRole("navigation", { name: "Project sections" });
+  for (const [label, tab] of [
+    ["Sources", "sources"],
+    ["Apps", "apps"],
+    ["Repos", "repos"],
+    ["SKAN", "skan"],
+    ["Settings", "settings"],
+    ["Overview", "overview"],
+  ] as const) {
+    await tabs.getByRole("link", { name: label, exact: true }).click();
+    await expect(page).toHaveURL(new RegExp(`/projects/p-1/${tab}$`));
+    await expect(tabs.getByRole("link", { name: label, exact: true })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+  }
+  await page.goto("/projects/p-1/repos");
+  await page
+    .getByRole("navigation", { name: "Breadcrumb" })
+    .getByRole("link", { name: "Snap Notes" })
+    .click();
+  await expect(page).toHaveURL(/\/projects\/p-1\/overview$/);
+  await expect(page).toHaveTitle("Overview · Snap Notes · MIA");
+
+  await page.goto("/unassigned");
+  await expect(page).toHaveURL(/\/connections\/unassigned$/);
+
+  // the project switcher
+  await page.getByRole("button", { name: /^Project / }).click();
+  await page.getByRole("menuitem", { name: "Snap Notes" }).click();
+  await expect(page).toHaveURL(/\/projects\/p-1\/overview$/);
+});
+
+test("the keyboard reaches the skip link first and the page content through it", async ({
+  page,
+}) => {
+  await openAt(page, "/data");
+  await page.keyboard.press("Tab");
+  const skip = page.getByRole("link", { name: "Skip to main content" });
+  await expect(skip).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("main")).toBeFocused();
+  // Tab from the top walks the sidebar before the page: logo, switcher, then the first nav item.
+  await page.goto("/data");
+  await expectShell(page, "/data");
+  for (let i = 0; i < 4; i += 1) await page.keyboard.press("Tab");
+  await expect(
+    page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Projects" }),
+  ).toBeFocused();
+});
+
+for (const theme of ["light", "dark"] as const) {
+  test(`no critical or serious axe finding on any signed-in page (${theme})`, async ({ page }) => {
+    test.setTimeout(180_000);
+    await page.addInitScript((value) => {
+      // This file is type-checked without the DOM library: reach the page's storage through globalThis.
+      (
+        globalThis as unknown as { localStorage: { setItem: (k: string, v: string) => void } }
+      ).localStorage.setItem("mia.theme", value);
+    }, theme);
+    for (const { path } of PAGES) {
+      await openAt(page, path);
+      expect(await blockingFindings(page), `axe on ${path} (${theme})`).toEqual([]);
+    }
+    // the account menu open, over the page
+    await page.getByRole("button", { name: /^Account/ }).click();
+    await expect(page.getByRole("menu")).toBeVisible();
+    expect(await blockingFindings(page), `axe with the account menu open (${theme})`).toEqual([]);
+  });
+}
+
+test("below 1024 px the sidebar is a drawer opened from the top bar", async ({ page }) => {
+  await page.setViewportSize({ width: 800, height: 900 });
+  await page.goto("/data");
+  await expect(page.getByRole("navigation", { name: "Breadcrumb" })).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "Main" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Toggle sidebar" }).click();
+  const drawer = page.getByRole("dialog");
+  await expect(drawer.getByRole("navigation", { name: "Main" })).toBeVisible();
+  expect(await blockingFindings(page), "axe with the drawer open").toEqual([]);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  // following a link closes the drawer
+  await page.getByRole("button", { name: "Toggle sidebar" }).click();
+  await page.getByRole("dialog").getByRole("link", { name: "Agents" }).click();
+  await expect(page).toHaveURL(/\/agents$/);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+});
+
+test("login renders outside the shell", async ({ page }) => {
+  await page.route("**/api/auth/status", (route) =>
+    route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({
+        setup_required: false,
+        authenticated: false,
+        totp_enabled: false,
+        csrf_token: null,
+      }),
+    }),
+  );
+  await page.goto("/data");
+  await expect(page).toHaveURL(/\/login$/);
+  await expect(page.getByRole("heading", { level: 1, name: "Sign in to MIA" })).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "Main" })).toHaveCount(0);
+  expect(await blockingFindings(page), "axe on the sign-in page").toEqual([]);
+});

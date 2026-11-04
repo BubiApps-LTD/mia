@@ -1,47 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { readFile } from "node:fs/promises";
-import { createRequire } from "node:module";
 
 import { expect, type Page, test } from "@playwright/test";
+
+import { blockingFindings } from "./axe";
 
 // P2.11: the first-launch wizard end to end in demo mode against a real MIA (docs/panel/panel.md#setup-wizard-
 // first-launch). Every step is audited with axe in a real browser, so colour contrast is judged too.
 
-const AXE_PATH = createRequire(import.meta.url).resolve("axe-core");
-// The WCAG 2.2 AA rule set of the unit audit (src/test/axe.ts).
-const TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"];
 const PASSWORD = "e2e-wizard-password-0001";
 const DEMO_LOAD_TIMEOUT = 240_000;
-
-interface AxeFinding {
-  id: string;
-  impact: string | null;
-  help: string;
-  nodes: { html: string }[];
-}
-
-/** Critical and serious axe findings on the current page, one line each. */
-async function blockingFindings(page: Page): Promise<string[]> {
-  // The page's globals are reached through globalThis: this file is type-checked without the DOM library.
-  if (!(await page.evaluate(() => "axe" in globalThis)))
-    await page.addScriptTag({ path: AXE_PATH });
-  const violations = await page.evaluate(async (tags) => {
-    const axe = (globalThis as unknown as { axe: { run: (options: unknown) => Promise<unknown> } })
-      .axe;
-    // Without a context argument axe audits the whole document.
-    const result = (await axe.run({
-      runOnly: { type: "tag", values: tags },
-      resultTypes: ["violations"],
-    })) as { violations: AxeFinding[] };
-    return result.violations;
-  }, TAGS);
-  return violations
-    .filter((v) => v.impact === "critical" || v.impact === "serious")
-    .map(
-      (v) => `${v.impact ?? "?"} ${v.id}: ${v.help} -> ${v.nodes.map((n) => n.html).join(" | ")}`,
-    );
-}
 
 async function expectStep(page: Page, number: number, name: string): Promise<void> {
   await expect(page.getByRole("heading", { level: 1, name })).toBeVisible();

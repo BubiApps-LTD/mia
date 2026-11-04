@@ -368,12 +368,14 @@ def test_smoke(root):
         assert any('MIA_SMOKE_TOKEN=mia_fake_token' in c for c in compose), compose
         assert 'read tools ok' in out, out
         # P2.11: Playwright drives the wizard against the container's published port; P13.01 then runs
-        # the rendered-contrast project against the same container.
+        # the rendered-contrast project and P13.04 the app shell navigation against the same container.
         e2e = [c for c in calls if c.startswith('pnpm ') and ' playwright test ' in f' {c} ']
         assert e2e == [f'pnpm exec playwright test --project wizard base=http://127.0.0.1:{port}',
-                       f'pnpm exec playwright test --project contrast base=http://127.0.0.1:{port}'], calls
+                       f'pnpm exec playwright test --project contrast base=http://127.0.0.1:{port}',
+                       f'pnpm exec playwright test --project navigation base=http://127.0.0.1:{port}'], calls
         assert 'setup wizard completed' in out, out
         assert 'rendered contrast holds' in out, out
+        assert 'app shell navigation works' in out, out
         for fail in ('up', 'exec', 'e2e', 'token', 'mcp'):
             code, out, calls = _smoke(root, fail, port)
             assert code == 1 and 'verify:smoke FAIL' in out, (fail, code, out)

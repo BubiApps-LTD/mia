@@ -11,6 +11,11 @@ export type Theme = "light" | "dark";
 
 export const THEME_STORAGE_KEY = "mia.theme";
 export const THEME_PREFERENCES: readonly ThemePreference[] = ["system", "light", "dark"];
+export const THEME_LABELS: Record<ThemePreference, string> = {
+  system: "System",
+  light: "Light",
+  dark: "Dark",
+};
 const DARK_QUERY = "(prefers-color-scheme: dark)";
 
 function isPreference(value: unknown): value is ThemePreference {

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { useQueryClient } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
 import { useId, useState } from "react";
 
 import type { McpIssuedToken, McpTab, McpTokenInfo } from "@/api/client";
@@ -185,11 +184,6 @@ export function McpPage() {
   const data = tab.data;
   return (
     <section className="space-y-6">
-      <nav aria-label="Breadcrumb" className="text-sm">
-        <Link to="/" className="underline">
-          All projects
-        </Link>
-      </nav>
       <h1 className="text-2xl font-semibold">MCP</h1>
       <p className="text-muted-foreground">
         Your AI agents reach MIA through one MCP server with a bearer token. Each token has its own

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { useQueryClient } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
 import { type ReactNode, type SyntheticEvent, useState } from "react";
 
 import { setCsrfToken, type SettingsState, type TotpEnrollmentInfo } from "@/api/client";
@@ -62,11 +61,6 @@ export function SettingsPage() {
   const settings = useSettings();
   return (
     <section className="space-y-6">
-      <nav aria-label="Breadcrumb" className="text-sm">
-        <Link to="/" className="underline">
-          Projects
-        </Link>
-      </nav>
       <h1 className="text-2xl font-semibold">Settings</h1>
       {settings.isError ? <ErrorText>{settings.error.message}</ErrorText> : null}
       {settings.data === undefined ? null : (

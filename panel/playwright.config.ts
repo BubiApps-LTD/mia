@@ -6,6 +6,8 @@ import { defineConfig, devices } from "@playwright/test";
 //
 // Projects:
 // - "shell": the static panel build under `vite preview` (no backend).
+// - "navigation" (P13.04): the app shell, every page and its navigation, axe in both themes, on the
+//   static build with a page.route API fixture, or on the smoke container when MIA_E2E_BASE_URL is set.
 // - "contrast" (P13.01): the rendered-contrast check (e2e/contrast-rendered.spec.ts) on the static
 //   build, or on the smoke container when MIA_E2E_BASE_URL is set; it sets its own DPR per test.
 // - "wizard" (P2.11): the setup wizard end to end in demo mode against the real backend. Locally
@@ -32,6 +34,13 @@ export default defineConfig({
       name: "contrast",
       testMatch: "contrast-rendered.spec.ts",
       use: { baseURL: external ?? SHELL_URL },
+    },
+    {
+      // P13.04: the app shell with a page.route API fixture, on the static build or the smoke container.
+      // Full Chromium in new headless mode, so axe judges colour contrast.
+      name: "navigation",
+      testMatch: "navigation.spec.ts",
+      use: { ...devices["Desktop Chrome"], channel: "chromium", baseURL: external ?? SHELL_URL },
     },
     {
       name: "wizard",

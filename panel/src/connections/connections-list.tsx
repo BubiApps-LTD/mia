@@ -20,11 +20,6 @@ export function ConnectionsList() {
   const connections = useConnections();
   return (
     <section className="space-y-6">
-      <nav aria-label="Breadcrumb" className="text-sm">
-        <Link to="/" className="underline">
-          All projects
-        </Link>
-      </nav>
       <h1 className="text-2xl font-semibold">Connections</h1>
       <p className="text-muted-foreground">
         A connection is one saved credential of a source. An account-level connection is set up once

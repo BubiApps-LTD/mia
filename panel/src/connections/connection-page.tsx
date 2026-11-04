@@ -33,11 +33,6 @@ function ConnectionView({ detail }: { detail: ConnectionDetail }) {
   const c = detail.connection;
   return (
     <section className="space-y-8">
-      <nav aria-label="Breadcrumb" className="text-sm">
-        <Link to="/connections" className="underline">
-          All connections
-        </Link>
-      </nav>
       <header className="space-y-1">
         <h1 className="text-2xl font-semibold">{c.display_name}</h1>
         <p className="text-muted-foreground">

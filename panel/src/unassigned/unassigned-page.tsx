@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { useQueryClient } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
 import { type SyntheticEvent, useId, useState } from "react";
 
 import type { UnassignedItem, UnassignedList } from "@/api/client";
@@ -199,12 +198,7 @@ export function UnassignedPage() {
   const data = unassigned.data;
   return (
     <section className="space-y-6">
-      <nav aria-label="Breadcrumb" className="text-sm">
-        <Link to="/" className="underline">
-          All projects
-        </Link>
-      </nav>
-      <h1 className="text-2xl font-semibold">Unassigned</h1>
+      <h1 className="text-2xl font-semibold">Needs project assignment</h1>
       <p className="text-muted-foreground">
         Campaigns, store apps and ad units the sources report that belong to no project. Their data
         goes to no project until you assign them; an assignment moves their whole history with the

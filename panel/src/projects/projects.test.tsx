@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
 
 import { App } from "@/app";
@@ -236,6 +236,15 @@ function type(label: string, value: string) {
   fireEvent.change(screen.getByLabelText(label), { target: { value } });
 }
 
+/** Open a project tab: each tab is a link with its own URL (P13.04). */
+async function openTab(name: string) {
+  const tabs = await screen.findByRole("navigation", { name: "Project sections" });
+  fireEvent.click(within(tabs).getByRole("link", { name }));
+  await waitFor(() => {
+    expect(within(tabs).getByRole("link", { name })).toHaveAttribute("aria-current", "page");
+  });
+}
+
 function click(name: string | RegExp) {
   fireEvent.click(screen.getByRole("button", { name }));
 }
@@ -269,6 +278,7 @@ describe("projects", () => {
     click("Create the project");
     await screen.findByRole("heading", { level: 1, name: "Habit Harbor" });
     expect(screen.getByText("Also called: habits, hh")).toBeInTheDocument();
+    await openTab("Apps");
     // a new project is offered the account connection, not another project's project-level one
     expect(screen.getByLabelText("Store connection")).toHaveTextContent("Meta (meta_ads)");
     expect(screen.getByLabelText("Store connection")).not.toHaveTextContent("RevenueCat");
@@ -280,13 +290,17 @@ describe("projects", () => {
     renderPanel(server, "/projects/p-1");
 
     await screen.findByRole("heading", { level: 1, name: "Snap Notes" });
-    const tabs = screen.getByRole("tablist", { name: "Project sections" });
+    const tabs = screen.getByRole("navigation", { name: "Project sections" });
     expect(
       within(tabs)
-        .getAllByRole("tab")
+        .getAllByRole("link")
         .map((t) => t.textContent),
-    ).toEqual(["Apps", "Sources", "Repos", "SKAN schemas"]);
-    expect(screen.getByRole("tab", { name: "Apps" })).toHaveAttribute("aria-selected", "true");
+    ).toEqual(["Overview", "Sources", "Apps", "Repos", "SKAN", "Settings"]);
+    expect(within(tabs).getByRole("link", { name: "Overview" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    await openTab("Apps");
 
     // Apps: an empty key is caught before the request; then an iOS app by bundle ID
     click("Add the app");
@@ -303,10 +317,8 @@ describe("projects", () => {
     await screen.findByText("No apps yet.");
 
     // Sources: the project's own project-level connection and the shared account connection
-    fireEvent.keyDown(screen.getByRole("tab", { name: "Apps" }), { key: "ArrowRight" });
-    expect(screen.getByRole("tab", { name: "Sources" })).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByRole("tab", { name: "Sources" })).toHaveFocus();
-    expect(screen.getByText("No source is bound to this project yet.")).toBeInTheDocument();
+    await openTab("Sources");
+    expect(await screen.findByText("No source is bound to this project yet.")).toBeInTheDocument();
     type("Part ID", "act_1");
     click("Bind to this project");
     const table = await screen.findByRole("table");
@@ -317,7 +329,7 @@ describe("projects", () => {
     expect(server.requests).toContain("DELETE /api/projects/p-1/bindings");
 
     // Repos (P8.01): the GitHub tokens with their expiry; a repository with its role and monorepo paths
-    fireEvent.click(screen.getByRole("tab", { name: "Repos" }));
+    await openTab("Repos");
     expect(await screen.findByText(/No repository is connected/)).toBeInTheDocument();
     expect(await screen.findByRole("list", { name: "GitHub tokens" })).toHaveTextContent(
       "Acme org · expires 2027-01-31",
@@ -351,7 +363,7 @@ describe("projects", () => {
     });
     renderPanel(server, "/projects/p-1");
     await screen.findByRole("heading", { level: 1, name: "Snap Notes" });
-    fireEvent.click(screen.getByRole("tab", { name: "SKAN schemas" }));
+    await openTab("SKAN");
     expect(await screen.findByText("No schemas entered yet.")).toBeInTheDocument();
     click("Save the schema");
     expect(await screen.findByRole("alert")).toHaveTextContent("first day");
@@ -378,7 +390,7 @@ describe("projects", () => {
     server.add("Snap", ["s"]);
     renderPanel(server, "/projects/p-1");
     await screen.findByRole("heading", { level: 1, name: "Snap" });
-    fireEvent.click(screen.getByText("Edit name and aliases"));
+    await openTab("Settings");
     type("Project name", "Snap Notes");
     type("Aliases", "notes, snap");
     click("Save");
@@ -405,8 +417,8 @@ describe("projects accessibility (P2.10)", () => {
     renderPanel(server, "/projects/p-1");
     await screen.findByRole("heading", { level: 1, name: "Snap Notes" });
     await expectAccessible();
-    for (const tab of ["Sources", "Repos", "SKAN schemas"]) {
-      fireEvent.click(screen.getByRole("tab", { name: tab }));
+    for (const tab of ["Sources", "Apps", "Repos", "SKAN", "Settings"]) {
+      await openTab(tab);
       await expectAccessible();
     }
   });

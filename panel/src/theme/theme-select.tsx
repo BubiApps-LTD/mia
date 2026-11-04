@@ -2,13 +2,12 @@
 
 import { useId } from "react";
 
-import { THEME_PREFERENCES, type ThemePreference, useThemePreference } from "@/theme/theme";
-
-const LABELS: Record<ThemePreference, string> = {
-  system: "System",
-  light: "Light",
-  dark: "Dark",
-};
+import {
+  THEME_LABELS,
+  THEME_PREFERENCES,
+  type ThemePreference,
+  useThemePreference,
+} from "@/theme/theme";
 
 export function ThemeSelect() {
   const [preference, choose] = useThemePreference();
@@ -28,7 +27,7 @@ export function ThemeSelect() {
       >
         {THEME_PREFERENCES.map((p) => (
           <option key={p} value={p}>
-            {LABELS[p]}
+            {THEME_LABELS[p]}
           </option>
         ))}
       </select>

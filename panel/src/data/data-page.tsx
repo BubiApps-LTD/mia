@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { Link } from "@tanstack/react-router";
 import { type SyntheticEvent, useId, useState } from "react";
 
 import type { CatalogTable, DataCatalog, QueryRows } from "@/api/client";
@@ -471,11 +470,6 @@ export function DataPage() {
   const data = catalog.data;
   return (
     <section className="space-y-6">
-      <nav aria-label="Breadcrumb" className="text-sm">
-        <Link to="/" className="underline">
-          All projects
-        </Link>
-      </nav>
       <h1 className="text-2xl font-semibold">Data</h1>
       <p className="text-muted-foreground">
         What the warehouse holds: tables and their columns, how fresh each source is, recorded gaps,

@@ -86,6 +86,12 @@ ok "Playwright: setup wizard completed end to end in demo mode, no critical or s
 (cd panel && MIA_E2E_BASE_URL="http://$addr" "${pnpm[@]}" exec playwright test --project contrast) >"$tmp/contrast.log" 2>&1 \
   || { tail -60 "$tmp/contrast.log" | sed 's/^/    /'; fail "Playwright: a control boundary or text pair renders below its contrast minimum"; }
 ok "Playwright: rendered contrast holds at DPR 1, 1.25 and 2 in both themes"
+# P13.04: the app shell of the container's panel: every sidebar item from every signed-in page, Back,
+# project tabs and redirects, the drawer below 1024 px, axe in both themes (panel/e2e/navigation.spec.ts,
+# a page.route API fixture, so the demo data does not matter).
+(cd panel && MIA_E2E_BASE_URL="http://$addr" "${pnpm[@]}" exec playwright test --project navigation) >"$tmp/navigation.log" 2>&1 \
+  || { tail -60 "$tmp/navigation.log" | sed 's/^/    /'; fail "Playwright: the app shell navigation or its axe audit failed"; }
+ok "Playwright: app shell navigation works from every page, no critical or serious axe finding"
 
 out=$(dc exec -T mia mia init 2>&1) || fail "docker exec mia mia init: ${out:-failed}"
 ok "docker exec mia mia init"
