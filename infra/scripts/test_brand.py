@@ -1,13 +1,19 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Acceptance test for P12.06: one set of brand assets (logo, color, typography) shared by site/ and README.
+"""Acceptance test for P12.06 and P13.03: one set of brand assets (logo, color, typography) shared by site/,
+the panel and README.
 
 The canonical assets live in docs/assets/brand/ (docs/product/launch.md, Brand): the mark, the logo for light
 and dark backgrounds and brand.css with the color and font tokens. The logos draw the wordmark as paths (no
 font dependency) and load nothing. Text color pairs meet WCAG AA. The site uses byte-identical copies (logo,
 favicon, tokens) and maps Starlight's accent and font variables to the tokens only; the README shows the logo
 for both color schemes and its animation uses only palette colors and the token monospace stack.
-site_check.brand_problems() is the drift check the site:check gate runs. Run: python3 this file"""
+site_check.brand_problems() is the drift check the site:check gate runs.
+
+P13.03 (ADR-0036): the logo is C "Precise monogram", a paper monoline m with an accent-300 dot on an ink tile,
+with one tile treatment for light and dark grounds: an accent-500 keyline frames the ink tile so the mark
+holds 3:1 against paper and ink alike (no separate dark-ground mark). The panel serves the same files (favicon
+and the lockups its logo component shows). Run: python3 this file"""
 import os
 import re
 import sys
@@ -84,6 +90,66 @@ def test_logos_are_self_contained_and_on_palette():
             assert c.lower() in colors, f'{name}: {c} is not a brand color'
     dark = read(f'{BRAND}/mia-logo-dark.svg')
     assert tokens()['--mia-paper'] in dark, 'the dark-background logo draws the wordmark in paper'
+
+
+def attr_of(root, tag, **match):
+    for el in root.iter(f'{{http://www.w3.org/2000/svg}}{tag}'):
+        if all(el.get(k) == v for k, v in match.items()):
+            return el
+    return None
+
+
+def drawing(text):
+    """The mark's drawing: every element line between the <title> and the wordmark group."""
+    body = text.split('</title>', 1)[1]
+    return body.split('<g ', 1)[0].replace('</svg>', '').strip()
+
+
+def test_logo_c_one_tile_for_light_and_dark_grounds():
+    t = tokens()
+    ink, paper = t['--mia-ink'], t['--mia-paper']
+    mark_text = read(f'{BRAND}/mia-mark.svg')
+    mark = ET.fromstring(mark_text)
+    assert mark.get('viewBox') == '0 0 64 64', 'the mark is the 64-unit square of ADR-0036'
+    tile = attr_of(mark, 'rect', width='64', height='64')
+    assert tile is not None and tile.get('rx') == '14' and tile.get('fill') == ink, 'ink tile, 14-unit radius'
+    keyline = attr_of(mark, 'rect', fill='none')
+    assert keyline is not None, 'one tile treatment: a keyline frames the ink tile on dark grounds'
+    edge = keyline.get('stroke')
+    assert edge == t['--mia-accent-500'], 'the keyline is accent-500'
+    # The keyline is the tile's outer edge: it starts at 0 and is at least 1 px wide at 16 px (4 units of 64).
+    width = float(keyline.get('stroke-width'))
+    assert width >= 4 and float(keyline.get('x')) - width / 2 == 0, 'keyline must be >= 1 px at 16 px, flush'
+    for ground in (paper, ink):
+        ratio = contrast(edge, ground)
+        assert ratio >= 3, f'mark edge on {ground} is {ratio:.2f}:1, below 3:1 (WCAG 1.4.11)'
+    glyph = attr_of(mark, 'path')
+    assert glyph is not None and glyph.get('stroke') == paper and glyph.get('stroke-width') == '6'
+    assert contrast(paper, ink) >= 4.5, 'the paper m must stand out on the ink tile'
+    dot = attr_of(mark, 'circle')
+    assert dot is not None and dot.get('fill') == t['--mia-accent-300'], 'the dot is accent-300'
+    assert 'polyline' not in mark_text, 'the P12.06 placeholder (uppercase M on a violet tile) is gone'
+    # The lockups draw the very same mark (no dark-ground variant) and only the wordmark changes.
+    for name, word, i_dot in (('mia-logo.svg', ink, t['--mia-accent-500']),
+                              ('mia-logo-dark.svg', paper, t['--mia-accent-300'])):
+        text = read(f'{BRAND}/{name}')
+        assert drawing(text) == drawing(mark_text), f'{name}: draws a different mark than mia-mark.svg'
+        root = ET.fromstring(text)
+        group = root.find('{http://www.w3.org/2000/svg}g')
+        assert group is not None, f'{name}: no wordmark group'
+        assert {el.get('stroke') for el in group if el.get('stroke')} == {word}, f'{name}: wordmark colour'
+        assert attr_of(group, 'circle', fill=i_dot) is not None, f'{name}: the i-dot colour'
+    for name in LOGOS:
+        assert 'SPDX-License-Identifier: AGPL-3.0-only' in read(f'{BRAND}/{name}'), f'{name}: no SPDX comment'
+
+
+def test_panel_uses_the_shared_assets():
+    for copy in ('panel/public/favicon.svg', 'panel/public/brand/mia-logo.svg',
+                 'panel/public/brand/mia-logo-dark.svg'):
+        assert copy in site_check.BRAND_COPIES, f'{copy} is not a checked brand copy'
+    assert site_check.BRAND_COPIES['panel/public/favicon.svg'] == f'{BRAND}/mia-mark.svg'
+    index = read('panel/index.html')
+    assert '<link rel="icon" type="image/svg+xml" href="/favicon.svg" />' in index, 'panel favicon not linked'
 
 
 def test_site_uses_the_shared_assets():

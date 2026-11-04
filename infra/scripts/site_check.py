@@ -7,7 +7,8 @@
    give today.
 2. `pnpm build` in site/ (installs from the lockfile first when node_modules is missing). The build fails on
    a broken internal link or anchor (starlight-links-validator).
-3. The brand assets (P12.06): the site's logo, favicon and token copies equal docs/assets/brand/.
+3. The brand assets (P12.06, P13.03): the site's and the panel's logo, favicon and token copies equal
+   docs/assets/brand/.
 4. The session recording (P12.13): the landing's SVG equals a render of its committed transcript, is small and
    self-contained (session_recording.py).
 5. The built site: every required page exists, no script or stylesheet is loaded from another host (no
@@ -34,12 +35,15 @@ REQUIRED = ['index.html', 'install/index.html', 'install/vps/index.html', 'insta
             'sources/index.html', 'reference/data-dictionary/index.html', 'reference/mcp-tools/index.html',
             'writes/index.html', 'backup-upgrade/index.html', 'connector-development/index.html',
             'faq/index.html']
-# Site copy -> canonical brand asset (docs/product/launch.md, Brand). Edit the canonical file, then copy.
+# Site and panel copy -> canonical brand asset (docs/product/launch.md, Brand). Edit the canonical file, then copy.
 BRAND_COPIES = {
     'site/src/assets/mia-logo.svg': 'docs/assets/brand/mia-logo.svg',
     'site/src/assets/mia-logo-dark.svg': 'docs/assets/brand/mia-logo-dark.svg',
     'site/public/favicon.svg': 'docs/assets/brand/mia-mark.svg',
     'site/src/styles/brand.css': 'docs/assets/brand/brand.css',
+    'panel/public/favicon.svg': 'docs/assets/brand/mia-mark.svg',
+    'panel/public/brand/mia-logo.svg': 'docs/assets/brand/mia-logo.svg',
+    'panel/public/brand/mia-logo-dark.svg': 'docs/assets/brand/mia-logo-dark.svg',
 }
 EXTERNAL = re.compile(r'<(?:script|link|iframe|img)\b[^>]*\b(?:src|href)=["\'](?:https?:)?//', re.I)
 

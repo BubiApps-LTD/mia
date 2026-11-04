@@ -79,6 +79,9 @@ const PAIRS: [string, string, number][] = [
   ["sidebar-ring", "sidebar", NON_TEXT],
   ["primary", "card", NON_TEXT],
   ["brand", "card", NON_TEXT],
+  // provider marks (P13.03): monochrome marks on the theme's tile, multi-colour ones on the light tile
+  ["mark-ink", "muted", NON_TEXT],
+  ["mark-ink", "card", NON_TEXT],
 ];
 
 // Decorative separation (no WCAG minimum; O-01 "very hard to see"): card and tile edges and the
@@ -91,13 +94,17 @@ const DECORATIVE: [string, string, number][] = [
   ["sidebar-border", "sidebar", 1.3],
 ];
 
-function sourceFiles(dir: string): string[] {
+function sourceFiles(dir: string, pattern = /\.(ts|tsx)$/): string[] {
   return readdirSync(dir).flatMap((name) => {
     const path = join(dir, name);
-    if (statSync(path).isDirectory()) return name === "test" ? [] : sourceFiles(path);
-    return /\.(ts|tsx)$/.test(name) && !/\.(test|d)\.tsx?$/.test(name) ? [path] : [];
+    if (statSync(path).isDirectory()) return name === "test" ? [] : sourceFiles(path, pattern);
+    return pattern.test(name) && !/\.(test|d)\.tsx?$/.test(name) ? [path] : [];
   });
 }
+
+// Provider marks are third-party files kept as delivered (ADR-0035): the only place in panel/src
+// where a colour value may live outside the token blocks.
+const MARKS_DIR = join(SRC, "sources", "marks");
 
 const PALETTE =
   "red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose|slate|gray|zinc|neutral|stone|black|white";
@@ -227,7 +234,7 @@ describe("theme tokens", () => {
   });
 
   it("keeps raw colour values out of the components (tokens only)", () => {
-    const files = sourceFiles(SRC);
+    const files = sourceFiles(SRC, /\.(ts|tsx|svg)$/).filter((f) => !f.startsWith(MARKS_DIR + "/"));
     expect(files.length).toBeGreaterThan(10);
     const offenders = files.flatMap((file) =>
       readFileSync(file, "utf8")
@@ -237,6 +244,24 @@ describe("theme tokens", () => {
         ),
     );
     expect(offenders).toEqual([]);
+  });
+
+  it("exempts only the provider marks folder from the raw-colour test", () => {
+    // the marks do carry vendor colours, so the exemption is real and nothing else is exempt
+    const marks = readdirSync(MARKS_DIR).filter((f) => f.endsWith(".svg"));
+    expect(marks.length).toBeGreaterThan(10);
+    expect(marks.some((f) => RAW_COLOUR.test(readFileSync(join(MARKS_DIR, f), "utf8")))).toBe(true);
+    const svgElsewhere = sourceFiles(SRC, /\.svg$/).filter((f) => !f.startsWith(MARKS_DIR + "/"));
+    expect(svgElsewhere.filter((f) => RAW_COLOUR.test(readFileSync(f, "utf8")))).toEqual([]);
+  });
+
+  it("draws monochrome provider marks in exactly black or white, never currentColor (ADR-0035)", () => {
+    // AppLovin forbids recolouring and AppsFlyer allows black or white only
+    expect(THEMES.light["mark-ink"]).toBe("oklch(0 0 0)");
+    expect(THEMES.dark["mark-ink"]).toBe("oklch(1 0 0)");
+    // multi-colour marks stay unchanged on a light tile in both themes
+    expect(THEMES.light["mark-tile"]).toBe("oklch(1 0 0)");
+    expect(THEMES.dark["mark-tile"]).toBe("oklch(1 0 0)");
   });
 
   it("contrast helper rejects a failing pair", () => {

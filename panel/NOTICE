@@ -27,3 +27,38 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+Provider marks
+
+The files in src/sources/marks/ identify the services MIA reads (P13.03,
+ADR-0035). For every mark below:
+trademarks belong to their owners; used only to identify the service; no endorsement.
+
+Each mark is the first vector file the source rule yields: tier 1 the official
+vendor file from its brand, press or logo page; tier 2 the Simple Icons
+16.36.0 path (path data CC0-1.0, https://simpleicons.org; the trademark stays
+the owner's); tier 3 the SVG the vendor serves on its own website. Where no
+tier yields a vector file the panel shows a monogram and the reason is listed.
+No mark is traced from a raster, redrawn or invented. The files are kept as
+fetched unless a note says otherwise. Use is accepted by the owner for the
+private internal pilot only; before the repository goes public each mark needs
+the vendor's permission or a swap to a monogram (M08, M07 in TODO.md).
+
+revenuecat: RevenueCat, tier 1, fetched 2026-11-05, https://cdn.sanity.io/images/c3qnx9b0/production/2275814dc065bb66e1d284397eb50b6147ab8c74-512x512.svg (black logomark from https://www.revenuecat.com/press-kit)
+applovin_max: AppLovin MAX, tier 1, fetched 2026-11-05, https://storage.googleapis.com/applovin_assets_us/libraries/logos/company/AppLovin%20Logos.zip (Mark/SVG/mark-applovin-light-bg-clearspace-half-width.svg from https://www.applovin.com/en/brand)
+appsflyer: AppsFlyer, tier 1, fetched 2026-11-05, https://drive.google.com/uc?export=download&id=1mcaijOPnUwaX9bW9d_B1yy91pDnzDbAK (Buttefly symbol_black.svg from the press kit linked by the AppsFlyer newsroom)
+github: GitHub, tier 1, fetched 2026-11-05, https://brand.github.com/GitHub_Logos.zip (SVG/GitHub_Invertocat_Black.svg from https://github.com/logos)
+google_play: Google Play, tier 2, fetched 2026-11-05, https://registry.npmjs.org/simple-icons/-/simple-icons-16.36.0.tgz (package/icons/googleplay.svg)
+ga4: Firebase / GA4, tier 2, fetched 2026-11-05, https://registry.npmjs.org/simple-icons/-/simple-icons-16.36.0.tgz (package/icons/googleanalytics.svg)
+bigquery_bridge: Firebase / BigQuery export, tier 2, fetched 2026-11-05, https://registry.npmjs.org/simple-icons/-/simple-icons-16.36.0.tgz (package/icons/googlebigquery.svg)
+admob: AdMob, tier 2, fetched 2026-11-05, https://registry.npmjs.org/simple-icons/-/simple-icons-16.36.0.tgz (package/icons/googleadmob.svg)
+google_ads: Google Ads, tier 2, fetched 2026-11-05, https://registry.npmjs.org/simple-icons/-/simple-icons-16.36.0.tgz (package/icons/googleads.svg)
+meta_ads: Meta Ads, tier 2, fetched 2026-11-05, https://registry.npmjs.org/simple-icons/-/simple-icons-16.36.0.tgz (package/icons/meta.svg)
+tiktok_ads: TikTok Ads, tier 2, fetched 2026-11-05, https://registry.npmjs.org/simple-icons/-/simple-icons-16.36.0.tgz (package/icons/tiktok.svg)
+app_store_connect: App Store Connect, tier 2, fetched 2026-11-05, https://registry.npmjs.org/simple-icons/-/simple-icons-16.36.0.tgz (package/icons/appstore.svg)
+apple_ads: Apple Ads, tier 2, fetched 2026-11-05, https://registry.npmjs.org/simple-icons/-/simple-icons-16.36.0.tgz (package/icons/apple.svg)
+adapty: Adapty, tier 3, fetched 2026-11-05, https://adapty.io/img/favicon/favicon.svg (SVG favicon)
+superwall: Superwall, tier 3, fetched 2026-11-05, https://superwall.com/favicon.svg (SVG favicon)
+ecb_fx: ECB exchange rates, tier 3, fetched 2026-11-05, https://www.ecb.europa.eu/shared/img/logo/logo_only.svg (site header logo)
+tenjin: Tenjin, tier 3, fetched 2026-11-05, https://tenjin.com/ (inline site header logo; xmlns added and the viewBox cut to the symbol, 0 0 28 28; paths unchanged)
+adjust: Adjust, monogram "AD" (no tier yielded a vector file: Simple Icons 16.36.0 has no Adjust icon, and adjust.com answered 403 or 429 to its brand, press, home page and favicon URLs on 2026-11-05)
