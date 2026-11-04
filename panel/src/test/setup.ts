@@ -8,6 +8,24 @@ import { afterEach } from "vitest";
 window.scrollTo = () => undefined;
 // jsdom has no canvas; axe probes it for icon fonts and copes with null.
 HTMLCanvasElement.prototype.getContext = () => null;
+// Radix overlays and menus (P13.02) measure with ResizeObserver, capture the pointer and scroll the
+// highlighted item into view; jsdom implements none of them.
+class NoopResizeObserver {
+  observe(): void {
+    // jsdom has no layout, so nothing ever resizes
+  }
+  unobserve(): void {
+    // nothing observed
+  }
+  disconnect(): void {
+    // nothing observed
+  }
+}
+window.ResizeObserver = NoopResizeObserver;
+Element.prototype.hasPointerCapture = () => false;
+Element.prototype.releasePointerCapture = () => undefined;
+Element.prototype.setPointerCapture = () => undefined;
+Element.prototype.scrollIntoView = () => undefined;
 
 afterEach(() => {
   cleanup();

@@ -4,7 +4,7 @@
 // only (localStorage) and "system" follows `prefers-color-scheme`. The resolved theme is written to
 // `<html data-theme>`, which selects the token block in index.css; components read tokens only.
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 
 export type ThemePreference = "system" | "light" | "dark";
 export type Theme = "light" | "dark";
@@ -68,4 +68,22 @@ export function useThemePreference(): [ThemePreference, (next: ThemePreference) 
   }, []);
 
   return [preference, choose];
+}
+
+function subscribeToRootTheme(onChange: () => void): () => void {
+  const observer = new MutationObserver(onChange);
+  observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+  return () => {
+    observer.disconnect();
+  };
+}
+
+function rootTheme(): Theme {
+  return document.documentElement.dataset["theme"] === "dark" ? "dark" : "light";
+}
+
+/** The theme the page shows now (`<html data-theme>`), for widgets that pick their own palette
+ * (the toaster). It follows every change, whoever made it; P13.02 replaces `next-themes` with it. */
+export function useResolvedTheme(): Theme {
+  return useSyncExternalStore(subscribeToRootTheme, rootTheme, () => "light");
 }

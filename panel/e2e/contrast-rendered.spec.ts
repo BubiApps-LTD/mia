@@ -8,6 +8,7 @@ import {
   BUTTON_VARIANT_CLASSES,
   INPUT_CLASS,
   SELECT_CLASS,
+  SWITCH_CLASS,
 } from "../src/theme/controls";
 import { decodePng, pixelContrast, type Image } from "./png";
 
@@ -61,6 +62,10 @@ const CONTROLS: [string, string][] = [
     `<select class="${SELECT_CLASS}" style="width:160px" aria-label="Select"><option>One</option></select>`,
   ],
   ["outline button", `<button type="button" class="${BUTTON_OUTLINE}">Cancel</button>`],
+  [
+    "switch",
+    `<button type="button" role="switch" aria-checked="false" data-state="unchecked" data-round class="${SWITCH_CLASS}" aria-label="Switch"></button>`,
+  ],
   ["checkbox", `<input type="checkbox" aria-label="Checkbox">`],
   ["checked checkbox", `<input type="checkbox" checked data-outside-only aria-label="Checked">`],
   ["radio", `<input type="radio" data-round aria-label="Radio">`],

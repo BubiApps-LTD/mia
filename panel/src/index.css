@@ -1,5 +1,7 @@
 /* SPDX-License-Identifier: AGPL-3.0-only */
 @import "tailwindcss";
+/* Overlay enter/exit animations of the component kit (P13.02); CSS only, outside the JS budget. */
+@import "tw-animate-css";
 
 /* Theme tokens (P2.10, P13.01 per ADR-0035 "Instrument"): the only colour values in the panel.
    Components use the token utilities (bg-card, text-muted-foreground, border-input…), never raw
@@ -129,7 +131,14 @@
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-ring: var(--sidebar-ring);
+  --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  /* Brand system stacks (ui-stack §7): no web font is downloaded (U-05). */
+  --font-sans:
+    ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
 }
 
 /* Tailwind's `dark:` variant follows the chosen theme, not only the system setting. */
@@ -137,6 +146,18 @@
 
 body {
   @apply bg-background text-foreground antialiased;
+}
+
+/* All motion is off for people who ask for less (overlays, spinners, skeletons; WCAG 2.3.3). */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
 
 /* Native checkboxes and radios (O-01: they nearly vanished in dark mode): a 2 px token boundary
