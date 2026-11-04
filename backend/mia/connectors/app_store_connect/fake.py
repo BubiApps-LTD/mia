@@ -35,6 +35,11 @@ pre-signed ``url`` on ``SEGMENT_HOST`` (served without a token; a token sent the
   In ``docs_sample()`` MagicWeather has a non-consumable (one manual, two automatic prices) and a monthly
   subscription (three prices, one of them scheduled for later) and three builds, two of them made by Xcode
   Cloud; PocketSky has one build and no product.
+- Product page metadata (P4.23): ``GET /v1/apps/{id}/appCustomProductPages`` and
+  ``/v1/apps/{id}/appStoreVersionExperimentsV2`` (treatments as ``included`` with
+  ``include=appStoreVersionExperimentTreatments``). In ``docs_sample()`` MagicWeather has two custom product
+  pages (one hidden) and two experiments: a completed icon test with two treatments, one of them promoted,
+  and a test still in preparation without treatments; PocketSky has none of either.
 - ``docs_key()`` makes a fresh P-256 key (never committed); ``docs_credential(key)`` is its credential.
 """
 
@@ -142,6 +147,11 @@ class FakeTeam:
     builds: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
     """App id → its builds (id, version, uploadedDate, processingState, preRelease, appStoreVersion)."""
     ci_products: dict[str, dict[str, Any]] = field(default_factory=dict)
+    custom_product_pages: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
+    """App id → its custom product pages (id, name, url, visible)."""
+    page_experiments: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
+    """App id → its product page experiments (id, name, platform, state, trafficProportion, startDate,
+    endDate, treatments: id, name, promotedDate)."""
     """App id → its Xcode Cloud product (id, runs: id, commitSha, builds: build ids)."""
 
 
@@ -203,6 +213,31 @@ def config_sample() -> tuple[dict[str, Any], dict[str, Any], dict[str, Any], dic
         ]},
     }  # fmt: skip
     return purchases, groups, builds, ci
+
+
+def product_page_sample() -> tuple[dict[str, Any], dict[str, Any]]:
+    """MagicWeather's custom product pages and product page experiments (``docs_sample``)."""
+    pages = {
+        "1584931234": [
+            {"id": "cpp-rain", "name": "Rain alerts", "visible": True,
+             "url": "https://apps.apple.com/app/id1584931234?ppid=cpp-rain"},
+            {"id": "cpp-ski", "name": "Ski forecast", "visible": False,
+             "url": "https://apps.apple.com/app/id1584931234?ppid=cpp-ski"},
+        ],
+    }  # fmt: skip
+    experiments = {
+        "1584931234": [
+            {"id": "exp-icon", "name": "Icon test", "platform": "IOS", "state": "COMPLETED",
+             "trafficProportion": 50, "startDate": "2025-12-01T08:00:00-08:00",
+             "endDate": "2025-12-29T08:00:00-08:00", "treatments": [
+                 {"id": "trt-dark", "name": "Dark icon", "promotedDate": "2025-12-30T09:15:00Z"},
+                 {"id": "trt-sun", "name": "Sun icon", "promotedDate": None}]},
+            {"id": "exp-shots", "name": "Screenshots v2", "platform": "IOS",
+             "state": "PREPARE_FOR_SUBMISSION", "trafficProportion": 25, "startDate": None, "endDate": None,
+             "treatments": []},
+        ],
+    }  # fmt: skip
+    return pages, experiments
 
 
 def download_line(day: str, territory: str, kind: str, counts: str, **cells: str) -> dict[str, str]:
@@ -347,6 +382,7 @@ def docs_sample() -> FakeTeam:
     }  # fmt: skip
     requests, reports, instances = analytics_sample()
     purchases, groups, builds, ci = config_sample()
+    pages, experiments = product_page_sample()
     footer = "\nTotal_Rows\t1\nTotal_Amount\t782.88\nTotal_Units\t112\n"
     return FakeTeam(
         apps=[
@@ -380,6 +416,8 @@ def docs_sample() -> FakeTeam:
         subscription_groups=groups,
         builds=builds,
         ci_products=ci,
+        custom_product_pages=pages,
+        page_experiments=experiments,
         reviews={
             "1584931234": [
                 {
@@ -620,6 +658,35 @@ class FakeAppStoreConnectApi:
                               "relationships": {"builds": {"data": [
                                   {"type": "builds", "id": b} for b in run["builds"]]}}})  # fmt: skip
             return self._page(path, q, items, [])
+        return self._product_pages(path, q, team)
+
+    def _product_pages(self, path: str, q: Mapping[str, str], team: FakeTeam) -> Response | None:
+        """The custom product page and experiment endpoints (P4.23); ``None`` for any other path."""
+        parts = path.split("/")
+        if len(parts) == 5 and parts[2] == "apps" and parts[4] == "appCustomProductPages":
+            items = [{"type": "appCustomProductPages", "id": p["id"], "attributes": {
+                "name": p["name"], "url": p["url"], "visible": p["visible"]}}
+                for p in team.custom_product_pages.get(parts[3], [])]  # fmt: skip
+            return self._page(path, q, items, [])
+        if len(parts) == 5 and parts[2] == "apps" and parts[4] == "appStoreVersionExperimentsV2":
+            items, extra = [], []
+            kind = "appStoreVersionExperimentTreatments"
+            for e in team.page_experiments.get(parts[3], []):
+                keys = ("name", "platform", "state", "trafficProportion", "startDate", "endDate")
+                attributes = {k: e[k] for k in keys}
+                attributes["reviewRequired"] = True
+                links = [{"type": kind, "id": t["id"]} for t in e["treatments"]]
+                relationships = {kind: {"data": links}}
+                items.append(
+                    {"type": "appStoreVersionExperiments", "id": e["id"], "attributes": attributes,
+                     "relationships": relationships}
+                )  # fmt: skip
+                extra += [
+                    {"type": kind, "id": t["id"],
+                     "attributes": {"name": t["name"], "promotedDate": t["promotedDate"]}}
+                    for t in e["treatments"]
+                ]  # fmt: skip
+            return self._page(path, q, items, extra if "include" in q else [])
         return None
 
     def _prices(

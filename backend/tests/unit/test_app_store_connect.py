@@ -122,6 +122,8 @@ def test_declaration_is_an_account_level_es256_store_source() -> None:
         "apps",
         "price_schedules",
         "builds",
+        "custom_product_pages",
+        "product_page_experiments",
     ]
     for report in ANALYTICS_REPORTS:
         stream = spec.stream(report.stream)

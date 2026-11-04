@@ -26,6 +26,10 @@
   in-app purchase and subscription price entries and of its builds (with the Xcode Cloud source commit when
   the run names one) → ``hist.product_prices``, ``hist.app_builds``. Reading prices needs the App Manager
   role.
+- **Product page metadata** (``product_pages.py``, P4.23, SP-16): full snapshots of the team's custom
+  product pages and Product Page Optimization experiments with their treatments →
+  ``hist.custom_product_pages``, ``hist.product_page_experiments``. Apple serves no experiment results; the
+  App Manager role reads both.
 - **T-08:** the pinned version ``v1`` is the first path segment of every request; the report versions are
   constants of ``reports.py``.
 - **Fake API** (``fake.py``): the contract suite and the fixture scenario drive the connector through it.
@@ -69,6 +73,17 @@ from mia.connectors.app_store_connect.config import (
     ci_commits,
     price_key,
     price_rows,
+)
+from mia.connectors.app_store_connect.product_pages import (
+    CUSTOM_PRODUCT_PAGES_SCHEMA,
+    CUSTOM_PRODUCT_PAGES_STREAM,
+    PRODUCT_PAGE_EXPERIMENTS_SCHEMA,
+    PRODUCT_PAGE_EXPERIMENTS_STREAM,
+    TREATMENT_LIMIT,
+    experiment_key,
+    experiment_rows,
+    page_key,
+    page_rows,
 )
 from mia.connectors.app_store_connect.reports import (
     FINANCE,
@@ -124,7 +139,8 @@ ROLE_REVIEWS: Final = "Customer Support role"
 ROLE_APPS: Final = "App Store Connect API access to apps"
 ROLE_ADMIN: Final = "Admin role, needed once to create the Analytics Reports requests"
 ROLE_APP_MANAGER: Final = "App Manager role"
-"""Reads in-app purchases, subscriptions and their price schedules, and the builds (P7.11)."""
+"""Reads in-app purchases, subscriptions and their price schedules, the builds (P7.11), and the custom product
+pages and product page experiments (P4.23)."""
 
 ENV_ISSUER: Final = "MIA_ASC_ISSUER_ID"
 ENV_KEY_ID: Final = "MIA_ASC_KEY_ID"
@@ -168,6 +184,8 @@ RAW_SCHEMAS: Final[Mapping[str, pa.Schema]] = {
     APPS_STREAM: APPS_SCHEMA,
     PRICE_SCHEDULES_STREAM: PRICE_SCHEDULES_SCHEMA,
     BUILDS_STREAM: BUILDS_SCHEMA,
+    CUSTOM_PRODUCT_PAGES_STREAM: CUSTOM_PRODUCT_PAGES_SCHEMA,
+    PRODUCT_PAGE_EXPERIMENTS_STREAM: PRODUCT_PAGE_EXPERIMENTS_SCHEMA,
 }
 """Every declared stream's raw schema; the warehouse stands in an empty view for a stream without pulls."""
 
@@ -334,7 +352,8 @@ CAPABILITIES: Final[Sequence[Mapping[str, str]]] = (
         "reason": (
             "Product Page Optimization results (impressions, conversion per treatment) are not in the App "
             "Store Connect API or in the Analytics Reports; the API only lists experiments and treatments "
-            "(name, state, traffic share, dates). SP-16, P4.15."
+            "(name, state, traffic share, dates), which MIA keeps as daily snapshots in "
+            "hist.product_page_experiments. SP-16, P4.15, P4.23."
         ),
         "evidence": "https://developer.apple.com/documentation/appstoreconnectapi/appstoreversionexperimentv2",
     },
@@ -939,6 +958,60 @@ class AppStoreConnectConnector:
         for app_id in await self._team_app_ids(client, tokens, app_ids):
             rows += await self.builds(client, tokens, app_id)
         return self._write_snapshot(writer, BUILDS_STREAM, BUILDS_SCHEMA, sorted(rows, key=build_key))
+
+    # --- product page metadata (P4.23, SP-16) ----------------------------------------------------------
+
+    async def custom_product_pages(self, client: HttpClient, tokens: TokenSource, app_id: str) -> list[Row]:
+        """Every custom product page of the app (name, URL, visible)."""
+        path = f"/apps/{quote(app_id, safe='')}/appCustomProductPages"
+        params = {"limit": str(PAGE_LIMIT), "fields[appCustomProductPages]": "name,url,visible"}
+        rows: list[Row] = []
+        async for page in self._pages(client, tokens, path, params, ROLE_APP_MANAGER):
+            rows += page_rows(page, app_id)
+        return rows
+
+    async def product_page_experiments(
+        self, client: HttpClient, tokens: TokenSource, app_id: str
+    ) -> list[Row]:
+        """Every Product Page Optimization experiment of the app, one row per treatment."""
+        path = f"/apps/{quote(app_id, safe='')}/appStoreVersionExperimentsV2"
+        params = {
+            "limit": str(PAGE_LIMIT),
+            "fields[appStoreVersionExperiments]": (
+                "name,platform,state,trafficProportion,startDate,endDate,appStoreVersionExperimentTreatments"
+            ),
+            "include": "appStoreVersionExperimentTreatments",
+            "limit[appStoreVersionExperimentTreatments]": str(TREATMENT_LIMIT),
+            "fields[appStoreVersionExperimentTreatments]": "name,promotedDate",
+        }
+        rows: list[Row] = []
+        async for page in self._pages(client, tokens, path, params, ROLE_APP_MANAGER):
+            rows += experiment_rows(page, app_id)
+        return rows
+
+    async def pull_custom_product_pages_to_lake(
+        self, client: HttpClient, writer: LakeWriter, app_ids: Sequence[str] | None = None
+    ) -> PullRecord:
+        """The custom product pages of every app of the team (or of ``app_ids``) as one full-snapshot pull
+        (V-02, V-08). Only the writer process calls this (T-01)."""
+        tokens = self._tokens_for(None)
+        rows: list[Row] = []
+        for app_id in await self._team_app_ids(client, tokens, app_ids):
+            rows += await self.custom_product_pages(client, tokens, app_id)
+        return self._write_snapshot(writer, CUSTOM_PRODUCT_PAGES_STREAM, CUSTOM_PRODUCT_PAGES_SCHEMA,
+                                    sorted(rows, key=page_key))  # fmt: skip
+
+    async def pull_product_page_experiments_to_lake(
+        self, client: HttpClient, writer: LakeWriter, app_ids: Sequence[str] | None = None
+    ) -> PullRecord:
+        """The product page experiments of every app of the team (or of ``app_ids``) as one full-snapshot
+        pull (V-02, V-08). Only the writer process calls this (T-01)."""
+        tokens = self._tokens_for(None)
+        rows: list[Row] = []
+        for app_id in await self._team_app_ids(client, tokens, app_ids):
+            rows += await self.product_page_experiments(client, tokens, app_id)
+        return self._write_snapshot(writer, PRODUCT_PAGE_EXPERIMENTS_STREAM, PRODUCT_PAGE_EXPERIMENTS_SCHEMA,
+                                    sorted(rows, key=experiment_key))  # fmt: skip
 
     def _write_snapshot(
         self, writer: LakeWriter, stream: str, schema: pa.Schema, rows: list[Row]
