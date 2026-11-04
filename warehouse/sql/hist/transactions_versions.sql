@@ -62,6 +62,36 @@ reads AS (
     JOIN raw.revenuecat__purchases AS r ON r.account_id = s.account_id AND r.pull_id = s.data_pull_id
     WHERE s.source = 'revenuecat' AND s.stream = 'purchases'
 ),
+lists AS (
+    -- every published customer list of the project; an unchanged one reads data_pull_id (V-08)
+    SELECT account_id, pull_id, data_pull_id, pulled_at
+    FROM raw.published_pulls
+    WHERE source = 'revenuecat' AND stream = 'customers'
+),
+legacy_reads AS (
+    -- a pull right after a customer list without details_read (no other purchases pull in between) is a
+    -- full scan from before P4.21: it read every customer in full and wrote no marker rows, so it replaces
+    -- the older read of every customer it has no row for (P4 review r1)
+    SELECT account_id, pull_id, pulled_at
+    FROM (
+        SELECT
+            e.*,
+            lag(e.legacy_list) OVER (PARTITION BY e.account_id ORDER BY e.pulled_at, e.pull_id) AS after_legacy
+        FROM (
+            SELECT
+                n.account_id, n.pull_id, n.pulled_at,
+                count(c.customer_id) > 0 AND count(c.details_read) = 0 AS legacy_list, false AS is_read
+            FROM lists AS n
+            LEFT JOIN raw.revenuecat__customers AS c ON c.account_id = n.account_id AND c.pull_id = n.data_pull_id
+            GROUP BY n.account_id, n.pull_id, n.pulled_at
+            UNION ALL
+            SELECT account_id, pull_id, pulled_at, NULL AS legacy_list, true AS is_read
+            FROM raw.published_pulls
+            WHERE source = 'revenuecat' AND stream = 'purchases'
+        ) AS e
+    ) AS ordered
+    WHERE is_read AND coalesce(after_legacy, false)
+),
 scans AS (
     -- replace_scope by account x customer: a read holds the customer's purchases until its next read
     SELECT
@@ -70,15 +100,16 @@ scans AS (
             lead(s.pulled_at) OVER (PARTITION BY s.account_id, s.customer_id ORDER BY s.pulled_at, s.pull_id),
             CAST('infinity' AS TIMESTAMPTZ)
         ) AS next_scan_at,
-        coalesce(e.export_since, CAST('infinity' AS TIMESTAMPTZ)) AS export_since
+        coalesce(e.export_since, CAST('infinity' AS TIMESTAMPTZ)) AS export_since,
+        coalesce((
+            -- a newer legacy full scan without a row for the customer ends the read (as in core.transactions)
+            SELECT min(f.pulled_at)
+            FROM legacy_reads AS f
+            WHERE f.account_id = s.account_id
+                AND (f.pulled_at > s.pulled_at OR (f.pulled_at = s.pulled_at AND f.pull_id > s.pull_id))
+        ), CAST('infinity' AS TIMESTAMPTZ)) AS next_full_at
     FROM reads AS s
     LEFT JOIN export_accounts AS e ON e.account_id = s.account_id
-),
-lists AS (
-    -- every published customer list of the project; an unchanged one reads data_pull_id (V-08)
-    SELECT account_id, pull_id, data_pull_id, pulled_at
-    FROM raw.published_pulls
-    WHERE source = 'revenuecat' AND stream = 'customers'
 ),
 delisted AS (
     -- a read with purchases ends early at the first customer list before the next read that no longer has
@@ -104,7 +135,8 @@ rest_rows AS (
         p.*, l.pulled_at AS scan_pulled_at, l.pull_id AS scan_pull_id,
         CASE WHEN l.pulled_at < l.export_since THEN l.pulled_at END AS valid_from,
         CASE WHEN l.pulled_at < l.export_since THEN least(
-            l.next_scan_at, l.export_since, coalesce(d.delisted_at, CAST('infinity' AS TIMESTAMPTZ))
+            l.next_scan_at, l.next_full_at, l.export_since,
+            coalesce(d.delisted_at, CAST('infinity' AS TIMESTAMPTZ))
         ) END AS valid_to
     FROM scans AS l
     LEFT JOIN delisted AS d

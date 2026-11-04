@@ -465,3 +465,116 @@ def test_a_lake_without_the_details_column_counts_every_customer_as_read(tmp_pat
         "old2": CustomerRead(None, record.pulled_at),
     }
     assert read_history(tmp_path / "lake", rc.SOURCE, "other") == {}
+
+
+# --- review r1: legacy full scans and transferred subscriptions -------------------------------------------
+
+
+def _write(
+    writer: LakeWriter, stream: str, rows: list[dict[str, Any]], schema: pa.Schema | None = None
+) -> None:
+    schema = schema or rc.SCHEMAS[stream]
+    batches = [pa.RecordBatch.from_pylist(rows, schema=schema)] if rows else []
+    writer.write_pull(PullMeta(rc.SOURCE, stream, PROJECT), schema, batches)
+
+
+LEGACY_CUSTOMERS = pa.schema([f for f in rc.SCHEMAS["customers"] if f.name != "details_read"])
+
+
+def legacy_scan(writer: LakeWriter, customers: list[str], items: Mapping[str, list[dict[str, Any]]]) -> None:
+    """A full scan as written before P4.21: the list first, no ``details_read``, no marker rows."""
+    _write(writer, "customers", [{"customer_id": c} for c in customers], LEGACY_CUSTOMERS)
+    for stream in rc.PER_CUSTOMER_STREAMS:
+        _write(writer, stream, items.get(stream, []))
+
+
+def new_scan(
+    writer: LakeWriter, customers: list[str], read: set[str], items: Mapping[str, list[dict[str, Any]]]
+) -> None:
+    """A P4.21 scan: the per-customer streams with marker rows first, then the list with ``details_read``."""
+    for stream in rc.PER_CUSTOMER_STREAMS:
+        _write(writer, stream, rc.with_read_markers(stream, items.get(stream, []), read))
+    _write(writer, "customers", [{"customer_id": c, "details_read": c in read} for c in customers])
+
+
+def _s(cid: str, sid: str, status: str = "active") -> dict[str, Any]:
+    return {"customer_id": cid, "subscription_id": sid, "status": status}
+
+
+def _p(cid: str, pid: str) -> dict[str, Any]:
+    return {"customer_id": cid, "purchase_id": pid, "store_purchase_identifier": f"store-{pid}"}
+
+
+def _a(cid: str, name: str) -> dict[str, Any]:
+    return {"customer_id": cid, "name": name, "value": "v"}
+
+
+def per_customer_core(conn: duckdb.DuckDBPyConnection) -> dict[str, list[tuple[Any, ...]]]:
+    return {
+        "subscriptions": core(conn, "SELECT user_key, subscription_id, status FROM core.subscriptions"),
+        "transactions": core(
+            conn,
+            "SELECT rc_last_seen_app_user_id_alias, transaction_id FROM core.transactions"
+            " WHERE observation_source = 'rest'",
+        ),
+        "attributes": core(conn, "SELECT user_key, key FROM core.customer_attributes"),
+        "xref": core(
+            conn, "SELECT copy_id FROM link.transaction_xref WHERE copy_source = 'revenuecat_rest_purchase'"
+        ),
+    }
+
+
+def test_a_legacy_full_scan_without_a_customers_items_still_removes_them(tmp_path: Path) -> None:
+    """A pre-P4.21 scan wrote no marker rows: a listed customer without rows in it has none (P4 review r1)."""
+    clock = Clock(datetime(2026, 10, 1, tzinfo=UTC))
+    writer = LakeWriter(tmp_path / "lake", clock=clock)
+    legacy_scan(
+        writer,
+        ["c1", "c2"],
+        {
+            "subscriptions": [_s("c1", "s1"), _s("c2", "s2")],
+            "purchases": [_p("c1", "p1")],
+            "customer_attributes": [_a("c1", "$campaign")],
+        },
+    )
+    clock.now = datetime(2026, 10, 2, tzinfo=UTC)  # the next night
+    legacy_scan(writer, ["c1", "c2"], {"subscriptions": [_s("c2", "s2")]})
+    conn = build(tmp_path)
+    assert per_customer_core(conn) == {
+        "subscriptions": [("c2", "s2", "active")],
+        "transactions": [],
+        "attributes": [],
+        "xref": [],
+    }
+    conn.close()
+
+    # the first bounded scan after the upgrade reads c2 only: c1 keeps the legacy state (nothing)
+    clock.now = datetime(2026, 10, 3, tzinfo=UTC)  # the next night
+    new_scan(writer, ["c1", "c2"], {"c2"}, {"subscriptions": [_s("c2", "s2", "expired")]})
+    conn = build(tmp_path)
+    assert per_customer_core(conn)["subscriptions"] == [("c2", "s2", "expired")]
+    conn.close()
+
+
+def test_the_first_bounded_scan_after_a_legacy_scan_keeps_the_unread_customers(tmp_path: Path) -> None:
+    clock = Clock(datetime(2026, 10, 1, tzinfo=UTC))
+    writer = LakeWriter(tmp_path / "lake", clock=clock)
+    legacy_scan(
+        writer,
+        ["c1", "c2"],
+        {
+            "subscriptions": [_s("c1", "s1"), _s("c2", "s2")],
+            "purchases": [_p("c1", "p1"), _p("c2", "p2")],
+            "customer_attributes": [_a("c1", "$campaign")],
+        },
+    )
+    clock.now = datetime(2026, 10, 2, tzinfo=UTC)  # the next night
+    new_scan(writer, ["c1", "c2"], {"c2"}, {"subscriptions": [_s("c2", "s2", "expired")]})
+    conn = build(tmp_path)
+    assert per_customer_core(conn) == {
+        "subscriptions": [("c1", "s1", "active"), ("c2", "s2", "expired")],
+        "transactions": [("c1", "p1")],  # c2's read has no purchase: its marker replaced p2
+        "attributes": [("c1", "$campaign")],
+        "xref": [("p1",)],
+    }
+    conn.close()

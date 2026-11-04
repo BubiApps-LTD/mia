@@ -26,11 +26,46 @@ lists AS (
     FROM raw.published_pulls
     WHERE source = 'revenuecat' AND stream = 'customers'
 ),
+legacy_reads AS (
+    -- a pull right after a customer list without details_read (no other subscriptions pull in between) is a
+    -- full scan from before P4.21: it read every customer in full and wrote no marker rows, so it replaces
+    -- the older read of every customer it has no row for (P4 review r1)
+    SELECT account_id, pull_id, pulled_at
+    FROM (
+        SELECT
+            e.*,
+            lag(e.legacy_list) OVER (PARTITION BY e.account_id ORDER BY e.pulled_at, e.pull_id) AS after_legacy
+        FROM (
+            SELECT
+                n.account_id, n.pull_id, n.pulled_at,
+                count(c.customer_id) > 0 AND count(c.details_read) = 0 AS legacy_list, false AS is_read
+            FROM lists AS n
+            LEFT JOIN raw.revenuecat__customers AS c ON c.account_id = n.account_id AND c.pull_id = n.data_pull_id
+            GROUP BY n.account_id, n.pull_id, n.pulled_at
+            UNION ALL
+            SELECT account_id, pull_id, pulled_at, NULL AS legacy_list, true AS is_read
+            FROM raw.published_pulls
+            WHERE source = 'revenuecat' AND stream = 'subscriptions'
+        ) AS e
+    ) AS ordered
+    WHERE is_read AND coalesce(after_legacy, false)
+),
+current AS (
+    -- the customer's newest read, unless a newer legacy full scan has no row for the customer
+    SELECT *
+    FROM latest AS l
+    WHERE NOT EXISTS (
+        SELECT 1
+        FROM legacy_reads AS f
+        WHERE f.account_id = l.account_id
+            AND (f.pulled_at > l.pulled_at OR (f.pulled_at = l.pulled_at AND f.pull_id > l.pull_id))
+    )
+),
 listed AS (
     -- a customer that a customer list published after its read no longer has (deleted in RevenueCat, or an
     -- empty project) leaves core; a project without a customer list keeps every read
     SELECT *
-    FROM latest AS l
+    FROM current AS l
     WHERE NOT EXISTS (
         SELECT 1
         FROM lists AS n
