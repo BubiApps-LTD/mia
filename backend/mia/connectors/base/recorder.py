@@ -49,6 +49,7 @@ from mia.connectors.base.http import (
     Transport,
     make_client,
 )
+from mia.connectors.base.readonly import ReadOnlyTransport
 from mia.vault.redact import Redactor
 
 FORMAT: Final = "mia-connector-fixture"
@@ -565,6 +566,8 @@ async def record(
     """Pull ``[start, end]`` once through the base client and write the redacted exchanges to ``out``.
 
     Without ``transport`` the pull goes to the network under the connector's declared ``rate_limit``.
+    Every request passes the read-only guard (``ReadOnlyTransport``, P4.19): a write raises
+    ``WriteRefused`` before it is sent and no fixture is written.
     The connector may name extra ``secret_fields`` and ``personal_fields``; it cannot name fewer.
     """
     secret_fields = frozenset(getattr(connector, "secret_fields", frozenset()))
@@ -579,7 +582,9 @@ async def record(
     inner: Transport = HttpxTransport() if transport is None else transport
     recording = RecordingTransport(inner, redactor)
     rate_limit = getattr(connector, "rate_limit", None) or (DEFAULT_RATE_LIMIT if network else None)
-    client = make_client(connector.egress_domains, recording, rate_limit=rate_limit)
+    # owner accounts are read-only (P4.19): a refused call is neither sent nor recorded
+    guarded = ReadOnlyTransport(recording, connector.id)
+    client = make_client(connector.egress_domains, guarded, rate_limit=rate_limit)
     try:
         await connector.pull(client, start, end)
     finally:
