@@ -4995,6 +4995,11 @@
             "title": "Feeds Done",
             "type": "integer"
           },
+          "feeds_failed": {
+            "default": 0,
+            "title": "Feeds Failed",
+            "type": "integer"
+          },
           "feeds_total": {
             "title": "Feeds Total",
             "type": "integer"

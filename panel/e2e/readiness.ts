@@ -32,6 +32,7 @@ export function syncOf(readiness: Readiness, sync: Json, clock: Date): Json {
       has_data: false,
       feeds_total: total,
       feeds_done: 1,
+      feeds_failed: 0,
       covered_through: null,
     };
   }
@@ -41,6 +42,7 @@ export function syncOf(readiness: Readiness, sync: Json, clock: Date): Json {
     has_data: true,
     feeds_total: total,
     feeds_done: total,
+    feeds_failed: 0,
     covered_through: "2026-11-04",
     next_run_at: new Date(clock.getTime() + 180 * MINUTE).toISOString(),
     can_sync_now: true,

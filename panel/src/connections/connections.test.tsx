@@ -24,10 +24,12 @@ import {
 } from "@/connections/feeds";
 import { expiryText } from "@/connections/shared";
 import {
+  combinedHealth,
   connectionHealth,
   connectionProjects,
   dataState,
   dayText,
+  firstSyncLine,
   firstSyncText,
   lastSyncText,
   nextRunText,
@@ -62,6 +64,7 @@ class FakeConnections {
     has_data: true,
     feeds_total: 2,
     feeds_done: 2,
+    feeds_failed: 0,
     next_run_at: "2026-10-31T18:00:00Z",
     covered_through: "2026-10-30",
     can_sync_now: true,
@@ -708,6 +711,7 @@ describe("sign in with the user's own OAuth client (P4.08)", () => {
       has_data: false,
       feeds_total: 2,
       feeds_done: 0,
+      feeds_failed: 0,
       next_run_at: null,
       covered_through: null,
       can_sync_now: false,
@@ -1024,6 +1028,7 @@ const IDLE: SyncInfo = {
   has_data: false,
   feeds_total: 2,
   feeds_done: 0,
+  feeds_failed: 0,
   next_run_at: null,
   covered_through: null,
   can_sync_now: true,
@@ -1145,6 +1150,7 @@ describe("data readiness (P13.18)", () => {
         ...IDLE,
         has_data: true,
         feeds_done: 2,
+        feeds_failed: 0,
         covered_through: "2026-10-30",
         next_run_at: "2026-10-31T15:00:00Z",
       },
@@ -1271,6 +1277,59 @@ describe("one source state everywhere (P13.25)", () => {
       noSyncReason({ ...c, sync: { ...IDLE, next_run_at: "2026-10-31T13:00:00Z" } }, now),
     ).toBeNull();
     expect(noSyncReason({ ...c, sync: { ...IDLE, activity: "queued" } }, now)).toBeNull();
+  });
+
+  it("reads Sync failed for the whole connection when a feed's newest pull failed (R-13)", () => {
+    const c = {
+      source: "revenuecat",
+      display_name: "RevenueCat",
+      status: "active",
+      expires_at: null,
+      credential_set: true,
+      needs_sign_in: false,
+      last_sync_at: null,
+      sync: { ...IDLE, feeds_failed: 1 },
+    };
+    const failed = { kind: "failed", text: "Sync failed" };
+    expect(dataState(c.sync)).toEqual(failed);
+    expect(connectionHealth(c, now)).toEqual(failed);
+    // with data too: a failed feed is never "Data available"
+    const stale = { ...c, sync: { ...IDLE, has_data: true, feeds_done: 1, feeds_failed: 1 } };
+    expect(connectionHealth(stale, now)).toEqual(failed);
+    // a retry that runs reads Syncing; a credential problem still comes first
+    expect(connectionHealth({ ...c, sync: { ...c.sync, activity: "running" } }, now).kind).toBe(
+      "syncing",
+    );
+    expect(connectionHealth({ ...c, status: "auth_error" }, now).kind).toBe("attention");
+    expect(connectionHealth({ ...c, status: "untested" }, now).kind).toBe("untested");
+    // a source's combined state names the failure before another connection's data
+    const fine = { ...c, sync: { ...IDLE, has_data: true, feeds_done: 2 } };
+    expect(combinedHealth([fine, c], now)).toEqual(failed);
+    // the sync lines and the Done step say so too
+    expect(syncLine(c, now)?.text).toBe("First sync failed for 1 of 2 data feeds");
+    expect(
+      syncLine({ ...c, sync: { ...c.sync, next_run_at: "2026-10-31T12:30:00Z" } }, now)?.text,
+    ).toMatch(/^First sync failed for 1 of 2 data feeds · next try .+\(in about 30 min\)$/);
+    expect(syncLine({ ...stale, last_sync_at: "2026-10-31T11:00:00Z" }, now)?.text).toBe(
+      "Last sync 1 h ago · 1 data feed failed",
+    );
+    expect(firstSyncLine(c, now)).toBe("First sync failed");
+    expect(firstSyncText(c.sync, now)).toBe(
+      "The first sync failed: open the connection to see why, or use Sync now to try again.",
+    );
+  });
+
+  it("the Connections list shows Sync failed, not Data available (R-13)", async () => {
+    const server = new FakeConnections();
+    server.credential = { token: "x" };
+    server.expiresAt = null;
+    server.sync = { ...server.sync, feeds_failed: 1 };
+    renderPanel(server, "/connections");
+    const table = await screen.findByRole("table", { name: "Saved connections" });
+    await waitFor(() => {
+      expect(within(table).getAllByRole("row")[1]).toHaveTextContent("Sync failed");
+    });
+    expect(within(table).getAllByRole("row")[1]).not.toHaveTextContent("Data available");
   });
 
   it("lists the owning project of a project-only connection; Not assigned only for an unbound shared one (R-03)", () => {

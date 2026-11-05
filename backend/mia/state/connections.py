@@ -114,6 +114,8 @@ class SyncActivity:
 
     ``meta.pulls`` is keyed by source and vendor account, not by connection, so the warehouse alone
     cannot say which connection a day came from (U-09)."""
+    failed_streams: frozenset[str] = frozenset()
+    """Streams whose newest finished data pull failed: no successful pull after it (P13.25, "Sync failed")."""
 
 
 @dataclass(frozen=True)
@@ -240,7 +242,26 @@ class ConnectionStreamStore:
                 )
                 .group_by(j.source_id)
             ).all()
+            finished_rows = conn.execute(
+                select(j.source_id, j.stream, j.status, func.max(j.finished_at))
+                .where(
+                    j.status.in_([JobStatus.DONE.value, JobStatus.FAILED.value]),
+                    j.kind.in_([k.value for k in _DATA_PULLS]),
+                    j.finished_at.is_not(None),
+                )
+                .group_by(j.source_id, j.stream, j.status)
+            ).all()
         pulled = {sid: date.fromisoformat(end) for sid, end in window_rows}
+        # per stream, the newest finished success and failure; a failure newer than any success is "failed"
+        newest: dict[tuple[str, str], dict[str, str]] = {}
+        for source_id, stream, status, finished in finished_rows:
+            newest.setdefault((source_id, stream), {})[status] = finished
+        failed: dict[str, set[str]] = {}
+        for (source_id, stream), by_status in newest.items():
+            lost = by_status.get(JobStatus.FAILED.value)
+            won = by_status.get(JobStatus.DONE.value)
+            if lost is not None and (won is None or from_text(lost) > from_text(won)):
+                failed.setdefault(source_id, set()).add(stream)
         counts: dict[str, dict[str, int]] = {}
         done: dict[str, set[str]] = {}
         per_stream: dict[str, dict[str, Literal["queued", "running"]]] = {}
@@ -264,8 +285,9 @@ class ConnectionStreamStore:
                 streams=per_stream.get(sid, {}),
                 next_due=due.get(sid, {}),
                 pulled_through=pulled.get(sid),
+                failed_streams=frozenset(failed.get(sid, ())),
             )
-            for sid in {*counts, *done, *due, *pulled}
+            for sid in {*counts, *done, *due, *pulled, *failed}
         }
 
     def activity(self, connection_id: str, *, recent_errors: int = RECENT_ERRORS) -> ConnectionActivity:

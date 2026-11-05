@@ -116,6 +116,8 @@ class SyncInfo(_Body):
     """The newest day the published warehouse covers for the connection's source."""
     can_sync_now: bool
     """"Sync now" is offered: a credential is saved and accepted, not expired, and a stream is on."""
+    feeds_failed: int = 0
+    """Streams that are on whose newest finished pull failed, with no successful pull since (P13.25)."""
 
 
 class ConnectionSummary(_Body):
@@ -344,6 +346,7 @@ def _sync(
         can_sync_now=(
             credential_set and not signed_out and c.status != AUTH_ERROR and not expired and bool(enabled)
         ),
+        feeds_failed=sum(1 for s in enabled if s in activity.failed_streams),
     )
 
 

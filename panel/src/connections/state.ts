@@ -8,9 +8,11 @@ import { connectionsState, LEVEL_TEXT } from "@/sources/shared";
  * How a connection's status reads: one icon kind and words, never colour alone (P13.25, R-13: one
  * status model for every screen). The credential state (no credential, needs sign-in, key not tested,
  * rejected, expiring) comes first; an accepted key then reads its data state (P13.18): Key verified →
- * First sync queued → Syncing → Data available. There is no bare "Connected".
+ * First sync queued → Syncing → Data available, or Sync failed while a data feed's newest pull failed
+ * (P13.25). There is no bare "Connected".
  */
 export type HealthKind =
+  | "failed"
   | "data"
   | "syncing"
   | "queued"
@@ -29,6 +31,7 @@ export const STATUS_WORDS = {
   queued: "First sync queued",
   syncing: "Syncing",
   data: "Data available",
+  failed: "Sync failed",
 } as const;
 
 /** The provider an OAuth-user source signs in with ("Sign in with Google"). */
@@ -92,16 +95,23 @@ export function keyState(
 }
 
 /**
- * The data state of an accepted key: data arrived, a sync runs, the first sync is queued (a job waits or
- * the scheduler has set its time), or none of these yet ("Key verified": nothing promises a start).
+ * The data state of an accepted key: a data feed's newest pull failed and no retry runs ("Sync failed",
+ * P13.25), data arrived, a sync runs, the first sync is queued (a job waits or the scheduler has set its
+ * time), or none of these yet ("Key verified": nothing promises a start).
  */
 export function dataState(sync: SyncInfo): Health {
+  if (syncFailed(sync)) return { kind: "failed", text: STATUS_WORDS.failed };
   if (sync.has_data) return { kind: "data", text: STATUS_WORDS.data };
   if (sync.activity === "running") return { kind: "syncing", text: STATUS_WORDS.syncing };
   if (sync.activity === "queued" || sync.next_run_at !== null) {
     return { kind: "queued", text: STATUS_WORDS.queued };
   }
   return { kind: "verified", text: STATUS_WORDS.verified };
+}
+
+/** A data feed's newest pull failed and no pull of the connection runs now (a retry reads "Syncing"). */
+export function syncFailed(sync: SyncInfo): boolean {
+  return sync.feeds_failed > 0 && sync.activity !== "running";
 }
 
 /**
@@ -137,11 +147,12 @@ const HEALTH_RANK: Readonly<Record<HealthKind, number>> = {
   expiring: 1,
   needs_sign_in: 2,
   untested: 3,
-  data: 4,
-  syncing: 5,
-  queued: 6,
-  verified: 7,
-  no_credential: 8,
+  failed: 4,
+  data: 5,
+  syncing: 6,
+  queued: 7,
+  verified: 8,
+  no_credential: 9,
 };
 
 /**
@@ -236,9 +247,20 @@ export function syncLine(
   if (health.kind === "needs_sign_in") {
     return { text: `Syncs after ${signInProvider(c.source)} sign-in` };
   }
-  if (!["data", "syncing", "queued", "verified", "expiring"].includes(health.kind)) return null;
+  if (!["failed", "data", "syncing", "queued", "verified", "expiring"].includes(health.kind)) {
+    return null;
+  }
   const { sync } = c;
   const next = sync.next_run_at === null ? null : nextRunText(sync.next_run_at, now);
+  if (!sync.has_data && syncFailed(sync)) {
+    // P13.25: the badge says "Sync failed"; the line says how much failed and when MIA tries again
+    const failed = `First sync failed for ${String(sync.feeds_failed)} of ${String(sync.feeds_total)} data ${sync.feeds_total === 1 ? "feed" : "feeds"}`;
+    if (sync.activity === "queued") return { text: `${failed} · retry queued` };
+    if (next !== null) {
+      return { text: `${failed} · next try ${next.text}`, ...withTitle(next.title) };
+    }
+    return { text: failed };
+  }
   if (!sync.has_data) {
     if (sync.activity === "running") {
       return {
@@ -255,6 +277,11 @@ export function syncLine(
   const parts: string[] = [];
   if (sync.covered_through !== null) parts.push(`Data through ${dayText(sync.covered_through)}`);
   if (c.last_sync_at !== null) parts.push(`last sync ${lastSyncText(c.last_sync_at, now)}`);
+  if (syncFailed(sync)) {
+    parts.push(
+      `${String(sync.feeds_failed)} data ${sync.feeds_failed === 1 ? "feed" : "feeds"} failed`,
+    );
+  }
   if (sync.activity === "running") parts.push("syncing now");
   else if (sync.activity === "queued") parts.push("sync queued");
   else if (next !== null) parts.push(`next sync ${next.text}`);
@@ -272,6 +299,9 @@ export function syncLine(
  */
 export function firstSyncText(sync: SyncInfo | undefined, now: Date = new Date()): string {
   if (sync === undefined) return "Checking when the first sync starts…";
+  if (!sync.has_data && syncFailed(sync)) {
+    return "The first sync failed: open the connection to see why, or use Sync now to try again.";
+  }
   if (sync.has_data) return "Its data is available.";
   if (sync.activity === "running") return "The first sync is running.";
   if (sync.activity === "queued") return "The first sync is queued and starts in a moment.";
@@ -283,8 +313,8 @@ export function firstSyncText(sync: SyncInfo | undefined, now: Date = new Date()
 
 /**
  * A source's first-sync line on Projects, Overview and Done (P13.25, R-06): "First sync at 2:00 PM
- * (in about 20 min)", "First sync starts in a moment", "First sync running", or `null` once it has
- * data or when the credential is the problem.
+ * (in about 20 min)", "First sync starts in a moment", "First sync running", "First sync failed", or
+ * `null` once it has data or when the credential is the problem.
  */
 export function firstSyncLine(
   c: HealthInput & Pick<ConnectionSummary, "display_name" | "source">,
@@ -292,6 +322,7 @@ export function firstSyncLine(
 ): string | null {
   const health = connectionHealth(c, now);
   if (health.kind === "needs_sign_in") return `Syncs after ${signInProvider(c.source)} sign-in`;
+  if (health.kind === "failed") return c.sync.has_data ? null : "First sync failed";
   if (!["queued", "syncing", "verified"].includes(health.kind)) return null;
   if (c.sync.activity === "running") return "First sync running";
   if (c.sync.activity === "queued") return "First sync starts in a moment";

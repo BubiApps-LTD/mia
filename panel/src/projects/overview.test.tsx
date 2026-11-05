@@ -79,6 +79,7 @@ const WITH_DATA: ConnectionSummary["sync"] = {
   has_data: true,
   feeds_total: 1,
   feeds_done: 1,
+  feeds_failed: 0,
   next_run_at: null,
   covered_through: "2026-10-30",
   can_sync_now: true,
@@ -107,6 +108,7 @@ function connection(
       has_data: false,
       feeds_total: 1,
       feeds_done: 0,
+      feeds_failed: 0,
       next_run_at: null,
       covered_through: null,
       can_sync_now: true,
@@ -346,6 +348,32 @@ describe("overview state", () => {
     ).toEqual([]);
   });
 
+  it("a failed sync needs the owner on Projects and Overview, never a wait (P13.25, R-13)", () => {
+    const withApp = project("p-1", "Kashbok", [app("a1", "Kashbok", "ios")]);
+    const rc = connection({
+      connection_id: "rc",
+      owner_project_id: "p-1",
+      sync: {
+        ...WITH_DATA,
+        has_data: false,
+        feeds_done: 0,
+        feeds_failed: 1,
+        covered_through: null,
+      },
+    });
+    const sources = projectSources("p-1", [rc], NOW);
+    expect(sources.map((x) => x.state)).toEqual([{ kind: "failed", text: "Sync failed" }]);
+    expect(projectStatus(withApp, sources, NOW)).toEqual({
+      kind: "attention",
+      text: "RevenueCat: sync failed",
+    });
+    const items = attentionItems({ connections: [rc], projectId: "p-1", now: NOW });
+    expect(items.map((i) => [i.text, i.action.label])).toEqual([
+      ["RevenueCat: the last sync failed", "See the error"],
+    ]);
+    expect(waitingSyncs([rc], "p-1", NOW)).toEqual([]);
+  });
+
   it("a saved OAuth client without its sign-in needs the owner everywhere (P13.25, R-02)", () => {
     const withApp = project("p-1", "Kashbok", [app("a1", "Kashbok", "ios")]);
     const gads = connection({
@@ -576,6 +604,7 @@ describe("Projects page", () => {
           ...WITH_DATA,
           has_data: false,
           feeds_done: 0,
+          feeds_failed: 0,
           covered_through: null,
           next_run_at: new Date(Date.now() + 20 * 60_000).toISOString(),
         },

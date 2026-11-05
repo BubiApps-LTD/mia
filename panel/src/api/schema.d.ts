@@ -3236,6 +3236,11 @@ export interface components {
             covered_through: string | null;
             /** Feeds Done */
             feeds_done: number;
+            /**
+             * Feeds Failed
+             * @default 0
+             */
+            feeds_failed: number;
             /** Feeds Total */
             feeds_total: number;
             /** Has Data */

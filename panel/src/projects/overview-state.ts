@@ -8,7 +8,13 @@ import type {
   SetupState,
   UnassignedList,
 } from "@/api/client";
-import { combinedHealth, firstSyncLine, type Health, signInProvider } from "@/connections/state";
+import {
+  combinedHealth,
+  firstSyncLine,
+  type Health,
+  signInProvider,
+  syncFailed,
+} from "@/connections/state";
 import { connectionsState, EXPIRY_WARNING_DAYS } from "@/sources/shared";
 
 // The Projects page and a project's Overview tab (P13.08) show setup and sync state only: what is
@@ -99,6 +105,18 @@ export function projectStatus(
   if (signIn !== undefined) return { kind: "sign_in", text: `${signIn.name} needs sign-in` };
   const untested = sources.find((s) => s.state.kind === "untested");
   if (untested !== undefined) return { kind: "expiring", text: `${untested.name}: key not tested` };
+  // P13.25: a failed sync is never "connected" or "waiting"
+  const failing = sources.filter((s) => s.state.kind === "failed");
+  const [firstFailing] = failing;
+  if (firstFailing !== undefined) {
+    return {
+      kind: "attention",
+      text:
+        failing.length === 1
+          ? `${firstFailing.name}: sync failed`
+          : `${String(failing.length)} sources: sync failed`,
+    };
+  }
   const pending = sources.filter((s) => WAITING.includes(s.state.kind));
   if (pending.length > 0) {
     const withData = sources.length - pending.length;
@@ -146,17 +164,20 @@ export function waitingSyncs(
     projectId === undefined
       ? connections.filter((c) => c.credential_set)
       : projectConnections(projectId, connections);
-  return scoped
-    .filter((c) => !c.sync.has_data && !c.needs_sign_in)
-    .map((c) => {
-      const line = firstSyncLine(c, now);
-      // "Waiting for RevenueCat's first sync" names it already; a time reads "RevenueCat · First sync at…"
-      const text =
-        line === null || line.startsWith("Waiting for") ? line : `${c.display_name} · ${line}`;
-      return { connection: c, text };
-    })
-    .filter((w): w is WaitingSync => w.text !== null)
-    .sort((a, b) => a.connection.display_name.localeCompare(b.connection.display_name));
+  return (
+    scoped
+      // a failed first sync is an attention row ("the last sync failed"), not a wait
+      .filter((c) => !c.sync.has_data && !c.needs_sign_in && !syncFailed(c.sync))
+      .map((c) => {
+        const line = firstSyncLine(c, now);
+        // "Waiting for RevenueCat's first sync" names it already; a time reads "RevenueCat · First sync at…"
+        const text =
+          line === null || line.startsWith("Waiting for") ? line : `${c.display_name} · ${line}`;
+        return { connection: c, text };
+      })
+      .filter((w): w is WaitingSync => w.text !== null)
+      .sort((a, b) => a.connection.display_name.localeCompare(b.connection.display_name))
+  );
 }
 
 /** The actions of a project's open proposals that wait for the owner's approval (U-02). */
@@ -315,6 +336,13 @@ export function attentionItems({
         key: `sign-in-${c.connection_id}`,
         text: `${c.display_name}: sign in with ${signInProvider(c.source)} so MIA can sync it`,
         action: fix("Sign in"),
+      });
+    } else if (c.status !== "untested" && syncFailed(c.sync)) {
+      // P13.25: the connection page's Sync errors say why; Sync now there retries at once
+      items.push({
+        key: `sync-failed-${c.connection_id}`,
+        text: `${c.display_name}: the last sync failed`,
+        action: fix("See the error"),
       });
     } else if (projectId === undefined && c.level === "account" && c.projects.length === 0) {
       items.push({

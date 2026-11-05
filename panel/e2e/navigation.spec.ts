@@ -52,6 +52,7 @@ const CONNECTION = {
     has_data: false,
     feeds_total: 1,
     feeds_done: 0,
+    feeds_failed: 0,
     next_run_at: null,
     covered_through: null,
     can_sync_now: false,

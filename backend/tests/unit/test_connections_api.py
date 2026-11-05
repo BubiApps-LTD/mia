@@ -312,6 +312,7 @@ def test_readiness_moves_from_key_verified_to_data_available(client: TestClient)
         "next_run_at": None,
         "covered_through": None,
         "can_sync_now": False,
+        "feeds_failed": 0,
     }
     _put(client, "/api/connections/conn-new/credential", {"values": {"token": "t"}})
     ProjectStore(engine).set_connection_status("conn-new", "active")
@@ -342,6 +343,40 @@ def test_readiness_moves_from_key_verified_to_data_available(client: TestClient)
     _patch(client, "/api/connections/conn-new/streams/insights_daily_country", {"enabled": False})
     off = _sync(client)
     assert (off["feeds_total"], off["feeds_done"], off["next_run_at"]) == (1, 1, "2026-10-31T14:00:00Z")
+
+
+def test_feeds_failed_counts_feeds_whose_newest_pull_failed(client: TestClient) -> None:
+    """P13.25: "Sync failed" is a connection state every screen shows, not only the feed table's."""
+    engine = client.app.state.state_engine  # type: ignore[attr-defined]
+    _fresh(client)
+    _put(client, "/api/connections/conn-new/credential", {"values": {"token": "t"}})
+    queue = JobQueue(engine)
+
+    def pull(stream: str, at: datetime, error: str | None = None) -> None:
+        job = queue.enqueue(JobKind.PULL, "conn-new", stream, priority=Priority.PULL, now=at)
+        assert job is not None
+        assert queue.claim(job, at)
+        if error is None:
+            queue.complete(job, at)
+        else:
+            queue.fail(job, at, error)
+
+    assert _sync(client)["feeds_failed"] == 0
+    # a first pull fails: the feed has failed, with no data yet
+    pull("campaigns", NOW, "500 upstream")
+    failed = _sync(client)
+    assert (failed["feeds_failed"], failed["has_data"]) == (1, False)
+    # the other feed succeeds; the failed one stays failed
+    pull("insights_daily_country", NOW + timedelta(minutes=1))
+    assert _sync(client)["feeds_failed"] == 1
+    # a later success clears the failure
+    pull("campaigns", NOW + timedelta(minutes=2))
+    assert _sync(client)["feeds_failed"] == 0
+    # a failure after the newest success counts again; a feed switched off does not count
+    pull("insights_daily_country", NOW + timedelta(minutes=3), "timeout")
+    assert _sync(client)["feeds_failed"] == 1
+    _patch(client, "/api/connections/conn-new/streams/insights_daily_country", {"enabled": False})
+    assert _sync(client)["feeds_failed"] == 0
 
 
 def test_covered_through_is_per_connection_and_capped_by_the_published_warehouse(client: TestClient) -> None:
