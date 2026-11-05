@@ -13,6 +13,13 @@ export const KEY_LOSS_LINE =
 /** Where Docker Compose mounts its secrets inside the container (deploy/compose.yaml). */
 const COMPOSE_SECRETS_DIR = "/run/secrets/";
 
+/**
+ * The Compose project name in deploy/compose.yaml (`name: mia`). The file sets no `container_name`, so
+ * the container is `<project>-mia-1` and `docker exec mia` finds nothing; `docker compose -p <project>
+ * exec` reaches the `mia` service from any directory (P13 review r1).
+ */
+export const COMPOSE_PROJECT = "mia";
+
 /** True when the key file path is a Docker Compose secret, i.e. a path inside the container (P13.33). */
 export function isContainerKeyPath(path: string): boolean {
   return path.startsWith(COMPOSE_SECRETS_DIR);
@@ -23,7 +30,9 @@ export function isContainerKeyPath(path: string): boolean {
  * path with characters a shell would split or expand is single-quoted. A Docker Compose secret path
  * (`/run/secrets/...`) exists only inside the container, while the host file sits next to the compose
  * file (or where `MIA_MASTER_KEY_FILE` points) and belongs to the container user (P13.33), so for it
- * the line reads the file through the container over ssh instead of a `scp` of a path the host lacks.
+ * the line reads the file through the Compose service over ssh instead of a `scp` of a path the host
+ * lacks. A failed read removes the local file again and still fails, so an empty file never passes for a
+ * backup.
  */
 export function copyKeyCommand(path: string): string {
   const quote = (text: string) =>
@@ -34,7 +43,9 @@ export function copyKeyCommand(path: string): string {
       .filter((part) => part !== "")
       .pop() ?? "mia_master_key";
   if (isContainerKeyPath(path)) {
-    return `ssh you@your-server ${quote(`docker exec mia cat ${quote(path)}`)} > ${quote(`./${name}`)}`;
+    const local = quote(`./${name}`);
+    const read = `docker compose -p ${COMPOSE_PROJECT} exec -T mia cat ${quote(path)}`;
+    return `ssh you@your-server ${quote(read)} > ${local} || { rm -f ${local}; false; }`;
   }
   return `scp ${quote(`you@your-server:${path}`)} ${quote(`./${name}`)}`;
 }
