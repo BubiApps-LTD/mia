@@ -399,3 +399,36 @@ async def test_a_part_bound_later_gets_its_own_backfill_and_only_it_is_pulled(
     # once every bound property holds the window, a backfill chunk of it pulls nothing
     await pulls.handlers()[JobKind.BACKFILL](backfill)
     assert sum(1 for r in LakeIndex.read(lake).pulls if r.stream == "events_daily") == len(pulls_now)
+
+
+def test_a_part_bound_while_a_backfill_chunk_runs_gets_that_chunk_queued_after_it(
+    engine: Engine, data_dir: Path, master_key_file: Path
+) -> None:
+    # property A's oldest backfill chunk is running (its scope holds only A) when property B is bound
+    _connect(engine, master_key_file, "conn-ga4", "ga4", (("ga4_property", ga4_fake.DOCS_PROPERTY),))
+    key = ga4_fake.docs_key()
+    api = ga4_fake.FakeGa4Api(properties=ga4_fake.docs_sample(), public_key=key.public_key())
+    pulls = _pulls(engine, data_dir / "lake", Ga4Connector(), ga4_fake.docs_credential(key), api)
+    pulls.plans()
+    queue = JobQueue(engine)
+    oldest = min(_backfill_of(engine, "conn-ga4", "events_daily"), key=lambda j: j.window_start or date.max)
+    assert queue.claim(oldest.job_id, NOW)
+    ProjectStore(engine).bind(PROJECT, "conn-ga4", "ga4_property", ga4_fake.OTHER_PROPERTY)
+    pulls.plans()  # the running chunk deduplicates its window: B's part of it is still owed
+    pulls.plans()  # a tick while it still runs queues nothing twice
+    window = (oldest.window_start, oldest.window_end)
+    assert [j.status for j in _backfill_of(engine, "conn-ga4", "events_daily")
+            if (j.window_start, j.window_end) == window] == [JobStatus.RUNNING]  # fmt: skip
+
+    # the chunk finishes for A only; the next tick queues its window again for B, once
+    queue.complete(oldest.job_id, NOW)
+    pulls.plans()
+    again = [j for j in _backfill_of(engine, "conn-ga4", "events_daily")
+             if (j.window_start, j.window_end) == window and j.status is JobStatus.QUEUED]  # fmt: skip
+    assert len(again) == 1
+    queue.claim(again[0].job_id, NOW)
+    queue.complete(again[0].job_id, NOW)
+    pulls.plans()
+    _pulls(engine, data_dir / "lake", Ga4Connector(), ga4_fake.docs_credential(key), api).plans()
+    assert not [j for j in _backfill_of(engine, "conn-ga4", "events_daily")
+                if (j.window_start, j.window_end) == window and j.status is JobStatus.QUEUED]  # fmt: skip

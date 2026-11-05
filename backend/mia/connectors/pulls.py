@@ -33,7 +33,10 @@ The app is the writer process: its scheduler runs the saved connections' pulls n
   with ``NothingBound``), and every part bound later gets the history queued again. The parts whose backfill
   was queued are kept in the ``settings`` key ``pulls.backfilled.<connection id>`` (stream → parts), so an
   app restart queues nothing twice. A backfill chunk of a gap-scanned stream reads only the bound parts
-  whose lake days miss its window; when none does, it pulls nothing.
+  whose lake days miss its window; when none does, it pulls nothing. A chunk already running when a part is
+  bound read its scope before the binding and deduplicates the new part's chunk of that window, so the window
+  is owed (``settings`` key ``pulls.backfill_owed.<connection id>``) and queued again once that run ends
+  (P11 review r2).
 - **Gap scan (P11.14).** ``ConnectionPulls`` is the scheduler's ``Coverage``: a stream the connector lists in
   ``gap_streams`` is covered on the days the lake holds for this connection's own accounts
   (``lake_accounts(scope)``, every one of them, ``LakeCoverage``); other streams (snapshots, file listings,
@@ -62,7 +65,16 @@ from mia.connectors.base.spec import ConnectorSpec, Cursor, StreamSpec
 from mia.connectors.base.windows import pull_window
 from mia.lake.coverage import ConnectionLake, LakeCoverage
 from mia.lake.writer import LakeWriter
-from mia.scheduler.model import Clock, Job, JobKind, StreamPlan, utc_now
+from mia.scheduler.model import (
+    Clock,
+    Job,
+    JobKind,
+    JobStatus,
+    Priority,
+    StreamPlan,
+    chunks_newest_first,
+    utc_now,
+)
 from mia.scheduler.queue import JobQueue, day_range
 from mia.scheduler.runner import Handler, StopJob
 from mia.state.connections import ConnectionStreamStore, credential_record_id
@@ -79,6 +91,8 @@ PULL_KINDS: Final = (JobKind.PULL, JobKind.BACKFILL, JobKind.GAP_FILL)
 """The job kinds that write a connection's data to the lake."""
 BACKFILLED_KEY: Final = "pulls.backfilled."
 """``settings`` key prefix: a bound-part connection's backfilled parts by stream (``+ connection id``)."""
+BACKFILL_OWED_KEY: Final = "pulls.backfill_owed."
+"""``settings`` key prefix: chunks to queue again once their run ends, by stream (``+ connection id``)."""
 PLANNED_STATUS: Final = "active"
 """Only a connection whose credential passed its test is pulled on schedule (P13.31); "Sync now" may queue
 an untested one, and its pull then tests the credential the same way."""
@@ -189,7 +203,11 @@ class ConnectionPulls:
         key = BACKFILLED_KEY + connection_id
         stored = get_setting(self._engine, key)
         done: dict[str, list[str]] = dict(stored) if isinstance(stored, dict) else {}
-        changed = False
+        owed_key = BACKFILL_OWED_KEY + connection_id
+        stored_owed = get_setting(self._engine, owed_key)
+        owed: dict[str, list[list[Any]]] = dict(stored_owed) if isinstance(stored_owed, dict) else {}
+        backfills = self._queue.jobs(kind=JobKind.BACKFILL)  # read after ``bound``: see ``_owed_windows``
+        changed = self._requeue_owed(connection_id, owed, {j.job_id: j for j in backfills})
         for plan in planned:
             declared = spec.stream(plan.stream)
             if declared.cursor is not Cursor.DATE_WINDOW or declared.backfill_depth_days <= 0:
@@ -198,19 +216,57 @@ class ConnectionPulls:
             if bound <= had:
                 continue  # every bound part's history is queued already
             # the chunks read every bound part; a part that holds a chunk's days is skipped when it runs
-            self._enqueue_history(connection_id, declared)
+            windows = self._enqueue_history(connection_id, declared)
+            running = {
+                (j.window_start, j.window_end): j.job_id
+                for j in backfills
+                if (j.source_id, j.stream) == (connection_id, declared.name) and j.status is JobStatus.RUNNING
+            }
+            late = [[s.isoformat(), e.isoformat(), running[(s, e)]] for s, e in windows if (s, e) in running]
+            if late:
+                owed[declared.name] = [*owed.get(declared.name, []), *late]
             done[declared.name] = sorted(had | bound)
             changed = True
         if changed:
+            set_setting(self._engine, owed_key, {k: v for k, v in owed.items() if v})
             set_setting(self._engine, key, done)
 
-    def _enqueue_history(self, connection_id: str, declared: StreamSpec) -> None:
+    def _requeue_owed(
+        self, connection_id: str, owed: dict[str, list[list[Any]]], by_id: Mapping[int, Job]
+    ) -> bool:
+        """Queue again each owed chunk whose run (started before a part was bound, so without it) is over.
+
+        A chunk running when a part is bound deduplicates that part's chunk of the same window, and its scope
+        was read before the binding: the window is owed until that run ends. A chunk still queued (or
+        retried) reads the bound parts when it runs, so it needs nothing more."""
+        changed = False
+        for stream, entries in owed.items():
+            keep: list[list[Any]] = []
+            for start, end, job_id in entries:
+                job = by_id.get(int(job_id))
+                if job is not None and job.status is JobStatus.RUNNING:
+                    keep.append([start, end, job_id])
+                    continue
+                self._queue.enqueue(
+                    JobKind.BACKFILL,
+                    connection_id,
+                    stream,
+                    priority=Priority.BACKFILL,
+                    now=self._clock(),
+                    window=(date.fromisoformat(start), date.fromisoformat(end)),
+                )  # an active job of the window (queued, or claimed since) reads the bound parts itself
+                changed = True
+            owed[stream] = keep
+        return changed
+
+    def _enqueue_history(self, connection_id: str, declared: StreamSpec) -> list[tuple[date, date]]:
+        """Queue ``declared``'s history chunks; returns every chunk window (queued now or already active)."""
         now = self._clock()
         today = now.date()
         newest = today - timedelta(days=declared.schedule.publication_lag_days)
         oldest = today - timedelta(days=declared.backfill_depth_days)
         if oldest > newest:
-            return
+            return []
         self._queue.enqueue_backfill(
             connection_id,
             declared.name,
@@ -219,6 +275,7 @@ class ConnectionPulls:
             max_window_days=declared.max_window_days,
             now=now,
         )
+        return chunks_newest_first(oldest, newest, declared.max_window_days)
 
     def held(self) -> Callable[[str], bool]:
         """The scheduler's ``held`` predicate: rejected or disconnected connections wait (J-09)."""
