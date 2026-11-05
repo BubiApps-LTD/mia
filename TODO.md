@@ -24,7 +24,7 @@ NOT_STARTED · IN_PROGRESS (at least one task done) · BLOCKED (only manual task
 | P10 | BLOCKED | Remote access, OAuth, backup | P10.07 (⏸M24 public HTTPS name; P10.01–P10.06, P10.08 done, phase recorded) |
 | P11 | BLOCKED | Pilot | P11.03 (waits on P13 (O-06, closed with G-VISUAL M25) and ⏸M22 owner panel setup; pilot server up 2026-11-04; P11.04–P11.09 wait on P11.03; P11.01, P11.02, P11.10, P11.11, P11.12 done, phase recorded; P11.13 open: connector pulls are not wired into the app's scheduler) |
 | P12 | BLOCKED | Open source launch preparation | P12.12 (⏸M21 waits on the first scheduled routine run; P12.09 ⏸M20 needs a person; P12.07 ⏸M12, P12.08 ⏸M02,M08, P12.10 ⏸M07,M08,M13,M14; P12.01–P12.06, P12.11, P12.13, P12.14 done, phase recorded) |
-| P13 | IN_PROGRESS | Panel UX round | P13.16 (judging round 2 failed on contradicting states; defect closure P13.25–P13.28 done, phase review r0/r1 recorded, minor follow-ups P13.29–P13.30 done, polish P13.31–P13.32 done, review after polish recorded, P13.33 done (host-side key path); P13.16 closes with the owner, M25) |
+| P13 | IN_PROGRESS | Panel UX round | P13.16 (judging round 2 failed on contradicting states; defect closure P13.25–P13.28 done, polish P13.29–P13.32 done, P13.33–P13.34 done, phase review after them recorded (r0–r2); P13.35 open: K2 batch red on the shell axe test timeout; P13.16 closes with the owner, M25) |
 
 ## Next task
 `infra/scripts/gate next` (one task) · `gate next --list` (everything an agent can do) · `gate next --summary` · workflow: `/isler` (chain plan), `/faz zincir`
@@ -312,6 +312,7 @@ infra/scripts/gate verify:smoke
 - [x] ⛓P13.31 **P13.32 — Demo names and copy leftovers.** Spec: [polish round 3](docs/research/panel-ux-2026-11/polish-round3.md#p1332--demo-names-and-copy-leftovers); fixes the defect check's new findings.
 - [x] **P13.33 — Host-side key location in the copy-key command.** Spec: [P13 tasks](docs/research/panel-ux-2026-11/p13-tasks.md#p1333--host-side-key-location-in-the-copy-key-command). Kaynak: P13 faz review.
 - [x] **P13.34 — Log redaction keeps formatter arguments.** Spec: [P13 tasks](docs/research/panel-ux-2026-11/p13-tasks.md#p1334--log-redaction-keeps-formatter-arguments). Kritik yol. Kaynak: P13.16 CEO check.
+- [ ] **P13.35 — Shell axe test fits its time budget.** K2 r2 `verify:batch` red: `panel/src/shell/shell.test.tsx:557` "has no critical or serious axe findings on every signed-in page" times out at 5000 ms (single-test retry 5029 ms), and the next test then fails with "Axe is already running" (`panel/src/test/axe.ts:12`); split the per-page audit or give it an explicit timeout, and make the axe helper finish a timed-out run so one timeout cannot fail the next test. Deferred as preexisting. Kaynak: P13 faz review.
 
 ### Kabul kriterleri
 - Owner items O-01…O-05 visibly closed: sidebar on every page, Back everywhere, the key gate correct, Sources on one screen with a dialog per provider, real provider logos (by the ADR-0035 source rule; each monogram fallback listed with its reason), both themes legible as rendered.
