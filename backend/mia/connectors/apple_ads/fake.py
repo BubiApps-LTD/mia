@@ -13,7 +13,9 @@ and reaches no network. It answers the way the documented API does:
   ``revoke()`` makes every issued token stale (HTTP 401 on its next use).
 - Every API call needs ``Authorization: Bearer <issued token>`` (or ``DOCS_TOKEN``: no credential), else HTTP
   401, and ``X-AP-Context: adAccountId=<id>`` of an account the fake has, else HTTP 403.
-- ``GET /v1/acls``; ``GET /v1/campaigns|adgroups|keywords`` (``limit``/``offset``) and ``GET
+- ``GET /v1/acls`` (``{"result": {"acls": [{"roles", "adAccount": {"id", "name", "orgId"}}]}}``) and ``GET
+  /v1/ad-accounts/<id>`` (``{"result": {"id", "name", "currency", "timezone", ...}}``), the shape of the
+  owner's real account (P11.19); ``GET /v1/campaigns|adgroups|keywords`` (``limit``/``offset``) and ``GET
   /v1/<type>/<id>`` (HTTP 404 for an id of another account or type).
 - ``POST /v1/reports/apps/campaigns/query`` and ``/searchterms/query`` (daily, ``timeZone: ORTZ``, at most 90
   days, ``countryOrRegion`` grouping): one report row per entity and country with its days in
@@ -384,11 +386,21 @@ class FakeAppleAdsApi:
     def _get(self, account: FakeAccount, path: list[str], query: dict[str, str]) -> Response:
         if path == ["acls"]:
             accounts = self.accounts or [account]
-            return self._ok({"data": [
-                {"adAccountId": int(a.account_id), "name": a.name, "currency": a.currency,
-                 "timeZone": a.time_zone, "roleNames": list(a.roles), "paymentModel": "LOC"}
+            return self._ok({"result": {"acls": [
+                {"roles": list(a.roles),
+                 "adAccount": {"id": int(a.account_id), "name": a.name, "orgId": int(a.account_id)}}
                 for a in accounts
-            ]})  # fmt: skip
+            ]}})  # fmt: skip
+        if len(path) == 2 and path[0] == "ad-accounts":
+            accounts = self.accounts or [account]
+            found_account = next((a for a in accounts if a.account_id == path[1]), None)
+            if found_account is None:
+                return _error(404, "NOT_FOUND", f"No ad account with id {path[1]}")
+            return self._ok({"result": {
+                "id": int(found_account.account_id), "name": found_account.name,
+                "orgId": int(found_account.account_id), "currency": found_account.currency,
+                "timezone": found_account.time_zone, "paymentModel": "LOC",
+            }})  # fmt: skip
         lists = {"campaigns": account.campaigns, "adgroups": account.adgroups, "keywords": account.keywords}
         if len(path) == 1 and path[0] in lists:
             return self._page(lists[path[0]], int(query.get("offset", "0")), int(query.get("limit", "20")))

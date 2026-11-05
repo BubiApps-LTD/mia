@@ -16,18 +16,47 @@
      "Content-Type": "application/json"
     },
     "json": {
-     "data": [
-      {
-       "adAccountId": 4000001,
-       "currency": "USD",
-       "name": "MagicWeather Apple Ads",
-       "paymentModel": "LOC",
-       "roleNames": [
-        "API Account Read Only"
-       ],
-       "timeZone": "America/Los_Angeles"
-      }
-     ]
+     "result": {
+      "acls": [
+       {
+        "adAccount": {
+         "id": 4000001,
+         "name": "MagicWeather Apple Ads",
+         "orgId": 4000001
+        },
+        "roles": [
+         "API Account Read Only"
+        ]
+       }
+      ]
+     }
+    },
+    "status": 200
+   }
+  },
+  {
+   "request": {
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "[REDACTED]",
+     "X-AP-Context": "adAccountId=4000001"
+    },
+    "method": "GET",
+    "url": "https://api.ads.apple.com/v1/ad-accounts/4000001"
+   },
+   "response": {
+    "headers": {
+     "Content-Type": "application/json"
+    },
+    "json": {
+     "result": {
+      "currency": "USD",
+      "id": 4000001,
+      "name": "MagicWeather Apple Ads",
+      "orgId": 4000001,
+      "paymentModel": "LOC",
+      "timezone": "America/Los_Angeles"
+     }
     },
     "status": 200
    }

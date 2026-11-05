@@ -6,7 +6,10 @@
   the ES256 private key whose public key the user uploaded, and the ad account ID. MIA signs the client
   secret JWT and trades it for one-hour access tokens (``token.py``), renewing both before they expire; an
   access token Apple refuses (HTTP 401) is traded anew once. Every API call carries ``X-AP-Context:
-  adAccountId=<id>``; the ad account's time zone and currency come from ``GET /v1/acls``.
+  adAccountId=<id>``. ``GET /v1/acls`` (``result.acls[].adAccount.id`` and ``roles``) proves the API user
+  holds a read-capable role on the ad account; its time zone and currency come from ``GET
+  /v1/ad-accounts/{id}`` (``result.timezone``, ``result.currency``), the shape the owner's real account
+  answered (P11.19).
 - **Reports** (``reports.py``): ``campaign_country_daily`` and ``search_terms_daily`` (daily, ad account time
   zone, country or region, at most 90 days per request), ``impression_share`` (UTC days, 30 per request) and
   ``search_term_popularity`` (weekly, per country the account's campaigns target); every window is one pull
@@ -99,9 +102,21 @@ DOCS_TOKEN: Final = "mia-docs-token"  # noqa: S105 - a placeholder only a fake A
 NO_ACCOUNT: Final = "4000001"
 _ACCOUNT: Final = re.compile(r"\A\d{1,20}\Z")
 READ_ROLE: Final = "API Account Read Only"
+READ_ROLES: Final = (
+    "Admin",
+    "API Account Manager",
+    "API Campaign Manager",
+    "API Account Read Only",
+    "Limited Access: API Read & Write",
+    "Limited Access: API Read Only",
+)
+"""Every Apple Ads role that can read through the API. "API Campaign Manager" is missing from Apple's role
+table but the owner's real account returns it (P11.19 probe, 2026-11-05)."""
+_READ_ROLES: Final = frozenset(" ".join(r.split()).casefold() for r in READ_ROLES)
+ACCOUNT_PATH: Final = "ad-accounts"
 PERMISSION_READ: Final = (
-    "the API user needs the API Account Read Only (or Limited Access: API Read Only) role on this ad "
-    "account: Apple Ads → Account Settings → User Management"
+    "the API user needs a role that can read this ad account (API Account Read Only, Limited Access: API "
+    "Read Only or a role above them): Apple Ads → Account Settings → User Management"
 )
 RATE_REMAINING: Final = "RateLimit-Remaining"
 RATE_RESET: Final = "RateLimit-Reset"
@@ -124,6 +139,25 @@ def account_digits(value: str) -> str:
     if not _ACCOUNT.match(text_value):
         raise AuthError("the Apple Ads ad account ID is digits, e.g. 1234567 (Account Settings → Overview)")
     return text_value
+
+
+def _acl_account(acl: Mapping[str, Any]) -> str | None:
+    """The ad account ID of one ACL entry (``adAccount.id``)."""
+    nested = acl.get("adAccount")
+    return text(nested, "id") if isinstance(nested, Mapping) else None
+
+
+def _roles(acl: Mapping[str, Any]) -> tuple[str, ...]:
+    """The role names of one ACL entry (``roles``: names, or objects with a ``name``)."""
+    roles = acl.get("roles")
+    if not isinstance(roles, list):
+        return ()
+    names = (r.get("name") if isinstance(r, Mapping) else r for r in roles)
+    return tuple(" ".join(n.split()) for n in names if isinstance(n, str) and n.strip())
+
+
+def _role_key(role: str) -> str:
+    return " ".join(role.split()).casefold()
 
 
 def _header(headers: Mapping[str, str], name: str) -> str | None:
@@ -306,25 +340,36 @@ class AppleAdsConnector:
                 return out
 
     async def account(self, client: HttpClient, credential: Mapping[str, str] | None = None) -> Account:
-        """The ad account (name, currency, time zone, the API user's roles) from ``GET /v1/acls``."""
+        """The ad account (name, currency, time zone, the API user's roles): the API user's ACL entry for it
+        from ``GET /v1/acls`` must name a read-capable role (``READ_ROLES``), then ``GET
+        /v1/ad-accounts/{id}`` gives its time zone and currency. Test and discovery both start here, so a
+        missing role is the same ``PermissionMissing`` in both."""
         wanted = self.account_id(credential)
         body = await self.call(client, "GET", "acls", credential=credential)
-        for acl in items(body, "data"):
-            if text(acl, "adAccountId") != wanted:
-                continue
-            tz = text(acl, "timeZone")
-            if tz is None:
-                raise BadResponse(f"ad account {wanted}: no time zone")
-            roles = acl.get("roleNames") or []
-            return Account(
-                account_id=wanted,
-                name=text(acl, "name"),
-                currency=text(acl, "currency"),
-                time_zone=tz,
-                roles=tuple(str(r) for r in roles) if isinstance(roles, list) else (),
+        entry = next((a for a in items(body, "result", "acls") if _acl_account(a) == wanted), None)
+        roles = _roles(entry) if entry is not None else ()
+        if entry is None or not any(_role_key(r) in _READ_ROLES for r in roles):
+            held = f"holds {', '.join(roles)}" if roles else "has no role"
+            raise PermissionMissing(
+                f"the API user {held} on ad account {wanted} ({PERMISSION_READ})", permission=READ_ROLE
             )
-        raise PermissionMissing(
-            f"the API user has no role on ad account {wanted} ({PERMISSION_READ})", permission=READ_ROLE
+        answer = await self.call(client, "GET", f"{ACCOUNT_PATH}/{wanted}", credential=credential)
+        found = answer.get("result")
+        if not isinstance(found, Mapping):
+            raise BadResponse(f"ad account {wanted}: the answer has no result object")
+        if text(found, "id") not in (None, wanted):
+            raise BadResponse(f"ad account {wanted}: Apple answered another ad account")
+        tz = text(found, "timezone")
+        if tz is None:
+            raise BadResponse(f"ad account {wanted}: no time zone")
+        nested = entry.get("adAccount")
+        currency = text(found, "currency")
+        return Account(
+            account_id=wanted,
+            name=text(found, "name") or (text(nested, "name") if isinstance(nested, Mapping) else None),
+            currency=currency.upper() if currency else None,
+            time_zone=tz,
+            roles=roles,
         )
 
     async def account_info(self, client: HttpClient) -> Account:

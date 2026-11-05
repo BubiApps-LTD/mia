@@ -15,12 +15,13 @@ import os
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
+from typing import Any
 
 import pyarrow.parquet as pq
 import pytest
 
 from mia.connectors.apple_ads import API_VERSION, REPORT_STREAMS, AppleAdsConnector
-from mia.connectors.apple_ads.connector import account_digits
+from mia.connectors.apple_ads.connector import READ_ROLES, account_digits
 from mia.connectors.apple_ads.entities import ADGROUPS, CAMPAIGNS, KEYWORDS
 from mia.connectors.apple_ads.fake import (
     ADGROUP_IOS,
@@ -57,7 +58,7 @@ from mia.connectors.base import (
     TransientError,
     make_client,
 )
-from mia.connectors.base.card import CardConnector
+from mia.connectors.base.card import CardConnector, readable_error
 from mia.connectors.base.recorder import ReplayTransport, fixture_leaks, load_fixture, record
 from mia.connectors.base.spec import AuthType, Cursor, ReplacementMode
 from mia.connectors.registry import connector_by_id
@@ -65,6 +66,7 @@ from mia.lake.writer import LakeWriter
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
 APPLE_FIXTURE = FIXTURES / "connectors" / "apple_ads" / "2026-01-05_2026-01-07.json"
+APPLE_ACLS = FIXTURES / "connectors" / "apple_ads" / "acls_real_shape.json"
 APPLE_GOLDEN = FIXTURES / "golden" / "apple_ads" / "raw_campaign_country_daily.json"
 WINDOW = (date(2026, 1, 5), date(2026, 1, 7))
 FIXED_SALT = b"apple-ads-docs-fixture"
@@ -465,12 +467,12 @@ async def test_live_get_refuses_unknown_ids_wrong_types_and_bad_names() -> None:
 async def test_rate_limit_remaining_zero_holds_the_next_request_until_the_reset() -> None:
     connector, api, _ = setup(rate_remaining=0, rate_reset=300)
     client = client_for(connector, api)
-    await connector.account_info(client)  # acls answers Remaining 0 and a reset in 300 s
-    with pytest.raises(RateLimited) as caught:
+    with pytest.raises(RateLimited) as caught:  # acls answers Remaining 0 and a reset in 300 s
         await connector.read(client, CAMPAIGN_COUNTRY_DAILY, *WINDOW)
     # the hold is longer than the inline wait: the scheduler gets the job back instead of Apple's 429
     assert caught.value.retry_after is not None
     assert caught.value.retry_after > timedelta(minutes=4)
+    assert api.seen[-1] == f"https://api.ads.apple.com/{API_VERSION}/acls"  # ad-accounts/{id} is held
     assert not [p for p, _ in api.bodies_seen if p.startswith("reports/")]
 
 
@@ -488,6 +490,71 @@ async def test_an_ad_account_without_a_role_is_a_missing_permission() -> None:
     api.accounts = api.accounts[1:]  # the API user lost the role on the documented account
     with pytest.raises(PermissionMissing, match="API Account Read Only"):
         await card.test_connection(docs_credential())
+
+
+async def test_the_account_is_read_from_the_real_acls_and_ad_account_shape() -> None:
+    # P11.19: the owner's real account (redacted) answers in ``result``, roles beside a nested adAccount,
+    # and keeps currency and time zone on GET /v1/ad-accounts/{id}
+    document = load_fixture(APPLE_ACLS)
+    assert fixture_leaks(document) == []
+    connector = AppleAdsConnector()
+    account = await connector.account_info(make_client(connector.egress_domains, ReplayTransport(document)))
+    assert (account.account_id, account.name, account.currency, account.time_zone, account.roles) == (
+        DOCS_ACCOUNT,
+        "Example Studio",
+        "TRY",
+        "Europe/Istanbul",
+        ("API Campaign Manager",),
+    )
+
+
+def test_the_fake_answers_acls_in_the_shape_of_the_redacted_fixture() -> None:
+    recorded = load_fixture(APPLE_ACLS)["exchanges"]
+    acl = recorded[0]["response"]["json"]["result"]["acls"][0]
+    account = recorded[1]["response"]["json"]["result"]
+    api = FakeAppleAdsApi(accounts=[docs_sample()])
+
+    def result(path: list[str]) -> Any:
+        body = api._get(api.accounts[0], path, {}).body
+        assert isinstance(body, dict)
+        return body["result"]
+
+    fake_acl = result(["acls"])["acls"][0]
+    fake_account = result(["ad-accounts", DOCS_ACCOUNT])
+    assert set(fake_acl) == set(acl)
+    assert set(fake_acl["adAccount"]) == set(acl["adAccount"])
+    assert set(account) <= set(fake_account)
+
+
+@pytest.mark.parametrize("role", READ_ROLES)
+async def test_every_read_capable_role_passes_test_and_discovery(role: str) -> None:
+    sample = docs_sample()
+    sample.roles = [role]
+    api = FakeAppleAdsApi(accounts=[sample])
+    card = AppleAdsConnector(transport=api, now=Clock())
+    message = (await card.test_connection(docs_credential())).message
+    assert f"is readable with {role}: 2 campaign(s); currency USD, time zone {LA}" in message
+    parts = await card.discover(docs_credential())
+    assert parts[0].selector_value == DOCS_ACCOUNT
+    assert len(parts) == 3
+
+
+@pytest.mark.parametrize("roles", [[], ["Limited Access: Read Only"], ["Campaign Group Manager"]])
+async def test_test_and_discovery_refuse_a_role_without_api_reads_with_the_same_reason(
+    roles: list[str],
+) -> None:
+    sample = docs_sample()
+    sample.roles = roles
+    card = AppleAdsConnector(transport=FakeAppleAdsApi(accounts=[sample]), now=Clock())
+    with pytest.raises(PermissionMissing) as tested:
+        await card.test_connection(docs_credential())
+    with pytest.raises(PermissionMissing) as discovered:
+        await card.discover(docs_credential())
+    assert str(tested.value) == str(discovered.value)
+    spec = card.spec
+    assert readable_error(tested.value, spec) == readable_error(discovered.value, spec)
+    assert "API Account Read Only" in str(tested.value)
+    assert (f"holds {roles[0]}" if roles else "has no role") in str(tested.value)
 
 
 @pytest.mark.parametrize(
