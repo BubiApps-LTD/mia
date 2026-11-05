@@ -22,14 +22,25 @@ import pytest
 
 from mia.connectors.apple_ads import API_VERSION, REPORT_STREAMS, AppleAdsConnector
 from mia.connectors.apple_ads.connector import READ_ROLES, account_digits
-from mia.connectors.apple_ads.entities import ADGROUPS, CAMPAIGNS, KEYWORDS, query_page
+from mia.connectors.apple_ads.entities import (
+    ADGROUPS,
+    AUDIT_ENTITY_TYPES,
+    CAMPAIGNS,
+    KEYWORDS,
+    audit_body,
+    detail_path,
+    query_page,
+)
 from mia.connectors.apple_ads.fake import (
     ADGROUP_IOS,
     ADGROUP_SKY,
     CAMPAIGN_IOS,
     CAMPAIGN_SKY,
     DOCS_ACCOUNT,
+    KEYWORD_RADAR,
     KEYWORD_WEATHER,
+    USER_API,
+    USER_OTHER,
     FakeAccount,
     FakeAppleAdsApi,
     docs_credential,
@@ -620,16 +631,81 @@ async def test_a_snapshot_is_one_pull_and_an_unchanged_one_writes_no_file(tmp_pa
 
 
 async def test_audit_history_is_read_by_account_days_one_row_per_changed_field() -> None:
+    # P11.22: the change history query of the window, then each changed object's detail for its fields
     connector, api, _ = setup()
     rows = await connector.read_audit(client_for(connector, api), date(2026, 1, 6), date(2026, 1, 6))
-    assert [(r["change_id"], r["field"], r["old_value"], r["new_value"]) for r in rows] == [
-        ("a-2", "bidAmount", '{"amount":"1.80","currency":"USD"}', '{"amount":"2.10","currency":"USD"}'),
-        ("a-3", "bidStrategy", "MANUAL_CPT", "MAX_CONVERSIONS"),
-        ("a-3", "status", "ENABLED", "PAUSED"),
+    assert [
+        (r["object_type"], r["object_id"], r["field"], r["old_value"], r["new_value"], r["actor"])
+        for r in rows
+    ] == [
+        ("Keyword", KEYWORD_WEATHER, "bidAmount.amount", "1.8", "2.1", USER_API),
+        ("Keyword", KEYWORD_RADAR, "status", "ENABLED", "PAUSED", USER_API),
+        ("AdGroup", ADGROUP_SKY, "bidStrategy.bidStrategyType", "MANUAL_CPT", "MAX_CONVERSIONS", USER_OTHER),
+        ("AdGroup", ADGROUP_SKY, "status", "ENABLED", "PAUSED", USER_OTHER),
     ]
-    assert rows[1]["source_date"] == date(2026, 1, 6)  # 07:30 UTC on 01-07 is 23:30 on 01-06 in LA
-    [(_, body)] = [b for b in api.bodies_seen if b[0] == "audit/changes/query"]
-    assert (body["startTime"], body["endTime"]) == ("2026-01-06T08:00:00.000Z", "2026-01-07T08:00:00.000Z")
+    sky = rows[2]
+    assert sky["source_date"] == date(2026, 1, 6)  # 07:30 UTC on 01-07 is 23:30 on 01-06 in LA
+    assert sky["effective_at"] == datetime(2026, 1, 7, 7, 30, tzinfo=UTC)  # no offset in Apple's answer: UTC
+    assert (sky["campaign_id"], sky["adgroup_id"], sky["operation"], sky["actor_source"]) == (
+        CAMPAIGN_SKY, ADGROUP_SKY, "UPDATE", "CUSTOMER"
+    )  # fmt: skip
+    assert sky["change_id"] == f"AdGroup.{ADGROUP_SKY}.0a000001-0000-4000-8000-000000000003"
+    [(_, body)] = [b for b in api.bodies_seen if b[0] == "change-history/query"]
+    assert body == {
+        "filters": [
+            {"field": "eventTime", "operator": "BETWEEN",
+             "value": ["2026-01-06T08:00:00.000Z", "2026-01-07T07:59:59.999Z"]},
+            {"field": "entityType", "operator": "IN", "value": list(AUDIT_ENTITY_TYPES)},
+        ],
+        "sorting": [{"field": "eventTime", "order": "ASC"}],
+        "pagination": {"offset": 0, "pageSize": 1000},
+    }  # fmt: skip
+    # one detail per changed object of the window's events, none for an event outside the account day
+    details = [u.split("/v1/", 1)[1] for u in api.seen if "/v1/change-history/" in u and "query" not in u]
+    assert details == [
+        f"change-history/Keyword.{KEYWORD_WEATHER}.0a000001-0000-4000-8000-000000000002",
+        f"change-history/Keyword.{KEYWORD_RADAR}.0a000001-0000-4000-8000-000000000002",
+        f"change-history/AdGroup.{ADGROUP_SKY}.0a000001-0000-4000-8000-000000000003",
+    ]
+
+
+async def test_audit_values_parents_and_objects_without_fields_follow_the_real_shape() -> None:
+    connector, api, _ = setup()
+    rows = await connector.read_audit(client_for(connector, api), date(2026, 1, 7), date(2026, 1, 9))
+    by_field = {(r["object_type"], r["field"]): r for r in rows}
+    negative = by_field[("NegativeKeyword", "text")]
+    # a campaign-level negative keyword: Apple writes adGroupId "0"; a created field had no old value
+    parents = (negative["campaign_id"], negative["adgroup_id"])
+    values = (negative["old_value"], negative["new_value"])
+    assert (*parents, *values) == (CAMPAIGN_IOS, None, None, "free weather")
+    countries = by_field[("NegativeKeyword", "targeting.countryOrRegion.include")]
+    assert countries["new_value"] == '["TR","US"]'  # several values: a JSON list
+    deleted = by_field[("Ad", None)]  # a detail without changed fields is one row with field NULL
+    assert (deleted["operation"], deleted["old_value"], deleted["new_value"]) == ("DELETE", None, None)
+
+
+async def test_the_audit_query_pages_until_apples_total_and_refuses_odd_detail_ids() -> None:
+    connector, api, _ = setup(page_size=1)
+    rows = await connector.read_audit(client_for(connector, api), *WINDOW)
+    assert len({r["change_id"] for r in rows}) == 5  # 4 events, 5 changed objects, one per page
+    assert [b["pagination"]["offset"] for p, b in api.bodies_seen if p == "change-history/query"] == [
+        0, 1, 2, 3
+    ]  # fmt: skip
+    with pytest.raises(BadResponse, match="detailId"):
+        detail_path("Campaign.1/../../acls")
+    assert detail_path("Campaign.1.0a-b") == "change-history/Campaign.1.0a-b"
+
+
+async def test_the_old_audit_body_is_refused_like_on_the_real_api() -> None:
+    connector, api, _ = setup()
+    client = client_for(connector, api)
+    with pytest.raises(RequestRejected) as missing:
+        await connector.call(client, "POST", "change-history/query", body={"pagination": {"offset": 0}})
+    assert missing.value.status == 400
+    crossing = audit_body(datetime(2026, 1, 6, tzinfo=UTC), datetime(2026, 1, 7, tzinfo=UTC), 0, 10)
+    crossing["filters"][1]["value"] = ["CAMPAIGN", "BUDGETORDER"]
+    with pytest.raises(RequestRejected):
+        await connector.call(client, "POST", "change-history/query", body=crossing)
 
 
 async def test_live_get_reads_a_campaign_an_ad_group_and_a_keyword() -> None:

@@ -17,10 +17,15 @@
   week); every window is one pull that replaces its account days in full (V-02). Backfill runs newest first.
 - **Entities and history** (``entities.py``, ``live.py``): daily snapshots of campaigns, ad groups and
   keywords through ``POST /v1/<entity>/query`` (answers wrapped in ``result``; keywords one query per ad group
-  with an ``adGroupId`` filter, P11.20); Apple's audit history by day windows → ``core.ad_change_events``;
+  with an ``adGroupId`` filter, P11.20); Apple's audit history by day windows (``POST
+  /v1/change-history/query``, then ``GET /v1/change-history/<detailId>`` per changed object for its fields,
+  P11.22) → ``core.ad_change_events``;
   ``live_get`` of one campaign, ad group or keyword for the approval engine (``GET /v1/<type>/<id>`` →
   ``result``; an ad group with its keywords and negative keywords, a campaign with its negative keywords, both
   read through the same queries).
+- **Scheduler** (P11.22): ``pull_stream_to_lake`` dispatches every declared stream for the app's scheduler
+  (``mia.connectors.pulls``: history backfill on the first plan, the daily gap scan of ``gap_streams`` on the
+  credential's ad account, ``lake_accounts``).
 - **Writes** (P9.08, ``writes.py``): the write specs of the action catalog and ``apply_write``, one request
   per approved action sent once with the connection's write credential (the "API Read & Write" role).
 - **Rate limits:** Apple publishes no number. ``Retry-After`` on HTTP 429 is obeyed by the base client;
@@ -54,11 +59,16 @@ from mia.connectors.apple_ads.entities import (
     KEYWORDS,
     NEGATIVES_ENTITY,
     QUERY_PAGE,
+    AuditObject,
     EntityStream,
     Filter,
     audit_body,
     audit_rows,
+    change_detail,
     countries_of,
+    detail_path,
+    event_objects,
+    event_time,
     id_value,
     query_body,
     query_page,
@@ -94,6 +104,7 @@ from mia.connectors.base import (
     PermissionMissing,
     RequestRejected,
     Transport,
+    UnknownStream,
     backfill_windows,
     load_spec,
     make_client,
@@ -101,6 +112,7 @@ from mia.connectors.base import (
 )
 from mia.connectors.base.card import ConnectionCheck, DiscoveredPart
 from mia.connectors.base.live import EntityNotFoundError, LiveEntity
+from mia.connectors.base.scope import PullScope
 from mia.connectors.base.spec import RateLimitSpec
 from mia.lake.manifest import PullRecord
 from mia.lake.writer import LakeWriter, PullMeta
@@ -329,35 +341,6 @@ class AppleAdsConnector:
         except ValueError:
             wait = DEFAULT_RESET
         client.bucket.pause(wait)
-
-    async def paged(
-        self,
-        client: HttpClient,
-        method: str,
-        path: str,
-        rows_of: Sequence[str],
-        body: Callable[[int, int], Mapping[str, Any]] | None = None,
-        credential: Mapping[str, str] | None = None,
-    ) -> list[Mapping[str, Any]]:
-        """Every item of a paged audit query (``selector.pagination`` ``offset``/``limit``,
-        ``pagination.totalResults``; P11.22 moves the audit history to the real shape)."""
-        out: list[Mapping[str, Any]] = []
-        offset = 0
-        while True:
-            if body is None:
-                params = {"limit": str(PAGE_LIMIT), "offset": str(offset)}
-                page = await self.call(client, method, path, params=params, credential=credential)
-            else:
-                page = await self.call(
-                    client, method, path, body=body(offset, PAGE_LIMIT), credential=credential
-                )
-            found = items(page, *rows_of)
-            out += found
-            offset += len(found)
-            pagination = page.get("pagination")
-            total = pagination.get("totalResults") if isinstance(pagination, Mapping) else None
-            if not found or not isinstance(total, int) or isinstance(total, bool) or offset >= total:
-                return out
 
     async def query(
         self,
@@ -610,16 +593,33 @@ class AppleAdsConnector:
         )
 
     async def read_audit(self, client: HttpClient, start: date, end: date) -> list[Row]:
-        """Every change of the ad account days ``[start, end]`` (the account's time zone)."""
+        """Every change of the ad account days ``[start, end]`` (the account's time zone): the paged change
+        history query of the window, then the changed fields of each changed object (P11.22)."""
         account = await self.account_info(client)
         tz = zone(account.time_zone)
         since = datetime(start.year, start.month, start.day, tzinfo=tz)
         after = end + timedelta(days=1)
         until = datetime(after.year, after.month, after.day, tzinfo=tz)
-        results = await self.paged(
-            client, "POST", AUDIT_PATH, ("data",), lambda o, n: audit_body(since, until, o, n)
-        )
-        return audit_rows(results, account, start, end)
+        events: list[Mapping[str, Any]] = []
+        offset = 0
+        while True:
+            answer = await self.call(
+                client, "POST", AUDIT_PATH, body=audit_body(since, until, offset, QUERY_PAGE)
+            )
+            found, total = query_page(answer, f"POST /{AUDIT_PATH}")
+            events += found
+            offset += len(found)
+            if not found or (offset >= total if total is not None else len(found) < QUERY_PAGE):
+                break
+        objects: list[AuditObject] = []
+        for event in events:
+            if not start <= event_time(event).astimezone(tz).date() <= end:
+                continue  # Apple's range is in UTC instants; a day outside the window needs no detail
+            for entry in event_objects(event):
+                detail_id = str(entry["detailId"])
+                answer = await self.call(client, "GET", detail_path(detail_id))
+                objects.append(AuditObject(event, entry, change_detail(answer, detail_id)))
+        return audit_rows(objects, account, start, end)
 
     async def pull_audit_to_lake(
         self, client: HttpClient, writer: LakeWriter, start: date, end: date
@@ -632,6 +632,42 @@ class AppleAdsConnector:
             )
             for a, b in split_window(start, end, window)
         ]
+
+    # --- the app's scheduler (P11.22, like the pilot connectors of P11.14) --------------------------------
+
+    gap_streams: frozenset[str] = frozenset({*(s.name for s in REPORT_STREAMS), AUDIT_STREAM})
+    """The day streams the daily gap scan checks: each pull covers exactly the account days of its window
+    (search term popularity is weekly: a week's pull is dated by its Sunday, so it is not gap-scanned)."""
+
+    def lake_accounts(self, scope: PullScope) -> tuple[str, ...]:
+        """The lake account this connection's pulls write: the credential's ad account."""
+        return (self.account_id(),)
+
+    async def pull_stream_to_lake(
+        self,
+        client: HttpClient,
+        writer: LakeWriter,
+        stream: str,
+        start: date,
+        end: date,
+        *,
+        scope: PullScope | None = None,
+    ) -> list[PullRecord]:
+        """The scheduler's pull of one declared stream of the credential's ad account: a report, an insight
+        and the audit history over ``[start, end]`` (its declared 180-day history stays inside the 183 days
+        Apple answers), an entity stream as a full snapshot. A stream without a pull is ``UnknownStream``.
+        Only the writer process calls this (T-01)."""
+        reports = {s.name: s for s in REPORT_STREAMS}
+        entities = {s.name: s for s in ENTITY_STREAMS}
+        if stream in reports:
+            return await self.pull_window_to_lake(client, writer, reports[stream], start, end)
+        if stream == POPULARITY_STREAM:
+            return await self.pull_popularity_to_lake(client, writer, start, end)
+        if stream in entities:
+            return [await self.pull_snapshot_to_lake(client, writer, entities[stream])]
+        if stream == AUDIT_STREAM:
+            return await self.pull_audit_to_lake(client, writer, start, end)
+        raise UnknownStream(f"{SOURCE} has no stream {stream!r}")
 
     async def live_object(self, kind: str, entity_id: str, client: HttpClient) -> tuple[Account, LiveObject]:
         """The object of ``kind`` of the connection's ad account as read, with its keywords (an ad group),

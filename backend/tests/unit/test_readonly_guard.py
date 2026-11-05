@@ -245,6 +245,9 @@ async def test_every_connector_pulls_its_fake_api_through_the_guard(factory: Any
         ("apple_ads", "POST", "https://api.ads.apple.com/v1/negative-keywords/query", True),
         ("apple_ads", "POST", f"{ASA_INSIGHTS}/impression-share/query", True),  # P11.21
         ("apple_ads", "POST", f"{ASA_INSIGHTS}/search-term-popularity/query", True),
+        ("apple_ads", "POST", "https://api.ads.apple.com/v1/change-history/query", True),  # P11.22
+        ("apple_ads", "GET", "https://api.ads.apple.com/v1/change-history/Campaign.1.0a-b", True),
+        ("apple_ads", "POST", "https://api.ads.apple.com/v1/audit/changes/query", False),
         ("apple_ads", "POST", "https://api.ads.apple.com/v1/insights/search-terms/popularity/query", False),
         ("apple_ads", "POST", "https://api.ads.apple.com/v1/adgroups/1/keywords", False),
         ("apple_ads", "POST", "https://api.ads.apple.com/v1/keywords/bulk-create", False),

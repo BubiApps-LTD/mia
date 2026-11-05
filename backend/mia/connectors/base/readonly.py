@@ -86,7 +86,7 @@ READ_POSTS: Final[Mapping[str, tuple[Call, ...]]] = {
             "/v1/insights/apps/(impression-share|search-term-popularity)/query",
             "impression share and search term popularity query (P11.21)",
         ),
-        Call("POST", "api.ads.apple.com", "/v1/audit/changes/query", "audit history query"),
+        Call("POST", "api.ads.apple.com", "/v1/change-history/query", "change history query (P11.22)"),
         Call(
             "POST",
             "api.ads.apple.com",

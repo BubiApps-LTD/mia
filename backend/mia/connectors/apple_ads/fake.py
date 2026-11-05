@@ -34,8 +34,11 @@ and reaches no network. It answers the way the documented API does:
   /v1/insights/apps/impression-share/query`` (UTC, ``DAILY``, at most 30 days, a ``promotedObjectId``
   filter required, rows with ``day``) and ``POST /v1/insights/apps/search-term-popularity/query``
   (``WEEKLY_SUN_SAT``, rows whose ``week`` Sunday is in the range, optional fields only when asked for in
-  ``fields``, no ``totalCount``). The audit history (``POST /v1/audit/changes/query``, ``startTime``/
-  ``endTime`` UTC) still pages by ``selector.pagination`` with ``pagination.totalResults`` (P11.22).
+  ``fields``, no ``totalCount``). The change history (P11.22): ``POST /v1/change-history/query`` needs an
+  ``eventTime`` ``BETWEEN`` (UTC, both ends inclusive) and an ``entityType`` filter of one domain, answers the
+  events newest first unless sorted ``ASC`` (``metas`` with ``detailId`` and the object's meta, no fields)
+  with ``pagination.totalCount``; ``GET /v1/change-history/<detailId>`` answers the object's changed fields
+  (``details[].changes[]`` with ``oldValues``/``newValues`` lists).
 - Campaign-level negative keywords have no ``adGroupId``.
 - Writes (P9.08): ``PUT /v1/campaigns/<id>`` (``{"campaign": {status, dailyBudgetAmount,
   countriesOrRegions}}``), ``PUT /v1/adgroups/<id>`` (``status``, ``defaultBidAmount``), ``PUT
@@ -57,7 +60,7 @@ import base64
 import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any, Final
 from urllib.parse import parse_qs, urlsplit
 
@@ -86,6 +89,13 @@ NEGATIVE_NEWS: Final = "1400000002"
 ADAM_WEATHER: Final = "1500000001"
 ADAM_SKY: Final = "1500000003"
 CONTRACT_CAMPAIGN: Final = "1100000999"
+USER_OWNER: Final = "7000000001"
+USER_API: Final = "7000000002"
+USER_OTHER: Final = "7000000003"
+AUDIT_QUERY: Final = "change-history/query"
+AUDIT_DOMAIN: Final = frozenset({"CAMPAIGN", "ADGROUP", "KEYWORD", "NEGATIVEKEYWORD", "AD", "CREATIVE", "PRODUCTPAGE",
+                                 "ADACCOUNT"})  # fmt: skip
+AUDIT_OTHER_DOMAINS: Final = frozenset({"BUDGETORDER", "ORG", "USER"})
 DOCS_CLIENT_ID: Final = "SEARCHADS.11111111-2222-3333-4444-555555555555"
 DOCS_TEAM_ID: Final = "SEARCHADS.11111111-2222-3333-4444-555555555555"
 DOCS_KEY_ID: Final = "66666666-7777-8888-9999-000000000000"
@@ -103,6 +113,15 @@ REPORT_FIELDS: Final = frozenset(
 SHARE_FIELDS: Final = frozenset({"timeRange", "filters", "sorting", "pagination", "options", "fields"})
 POPULARITY_FIELDS: Final = frozenset({"timeRange", "filters", "sorting", "pagination", "fields"})
 MAX_SECRET_LIFETIME: Final = timedelta(days=180)
+
+
+def _change(field: str, old: object, new: object) -> dict[str, Any]:
+    """One changed field of a change history detail: Apple lists the values (none when there was none)."""
+
+    def values(value: object) -> list[object]:
+        return [] if value is None else value if isinstance(value, list) else [value]
+
+    return {"field": field, "oldValues": values(old), "newValues": values(new)}
 
 
 def _usd(amount: str) -> dict[str, str]:
@@ -232,22 +251,41 @@ def docs_sample() -> FakeAccount:
              "searchPopularity1to5": 5, "searchPopularity1to100": 87},
         ],
         audit=[
-            {"id": "a-1", "eventTime": "2026-01-05T18:15:00.000Z", "userEmail": "owner@example.com",
-             "source": "UI", "objectType": "CAMPAIGN", "objectId": int(CAMPAIGN_IOS),
-             "campaignId": int(CAMPAIGN_IOS), "action": "UPDATE",
-             "changes": [{"field": "dailyBudgetAmount", "oldValue": _usd("40"), "newValue": _usd("50")}]},
-            {"id": "a-2", "eventTime": "2026-01-06T16:00:00.000Z", "userEmail": "api-user@example.com",
-             "source": "API", "objectType": "KEYWORD", "objectId": int(KEYWORD_WEATHER),
-             "campaignId": int(CAMPAIGN_IOS), "adGroupId": int(ADGROUP_IOS), "action": "UPDATE",
-             "changes": [{"field": "bidAmount", "oldValue": _usd("1.80"), "newValue": _usd("2.10")}]},
-            {"id": "a-3", "eventTime": "2026-01-07T07:30:00.000Z", "userEmail": "other@example.com",
-             "source": "UI", "objectType": "ADGROUP", "objectId": int(ADGROUP_SKY),
-             "campaignId": int(CAMPAIGN_SKY), "adGroupId": int(ADGROUP_SKY), "action": "UPDATE",
-             "changes": [{"field": "status", "oldValue": "ENABLED", "newValue": "PAUSED"},
-                         {"field": "bidStrategy", "oldValue": "MANUAL_CPT", "newValue": "MAX_CONVERSIONS"}]},
-            {"id": "a-4", "eventTime": "2026-01-07T15:00:00.000Z", "source": "SYSTEM",
-             "objectType": "KEYWORD", "objectId": int(KEYWORD_RADAR), "campaignId": int(CAMPAIGN_IOS),
-             "adGroupId": int(ADGROUP_IOS), "action": "CREATE", "changes": []},
+            # the change history in the real shape (P11.22): one event per transaction and entity type, each
+            # changed object with its current meta and (served only by its detail) its changed fields
+            {"transactionId": "0a000001-0000-4000-8000-000000000001", "eventTime": "2026-01-05T18:15:00.000",
+             "userType": "CUSTOMER", "modifiedBy": USER_OWNER, "eventType": "UPDATE", "entityType": "Campaign",
+             "metas": [{"id": CAMPAIGN_IOS, "meta": {"name": "MagicWeather US", "status": "ENABLED",
+                                                     "campaignId": CAMPAIGN_IOS, "adAccountId": DOCS_ACCOUNT},
+                        "changes": [_change("dailyBudget.value.amount", "40.0", "50.0")]}]},
+            {"transactionId": "0a000001-0000-4000-8000-000000000002", "eventTime": "2026-01-06T16:00:00.000",
+             "userType": "CUSTOMER", "modifiedBy": USER_API, "eventType": "UPDATE", "entityType": "Keyword",
+             "metas": [
+                 {"id": KEYWORD_WEATHER, "meta": {"text": "weather app", "campaignId": CAMPAIGN_IOS,
+                                                  "adGroupId": ADGROUP_IOS, "adAccountId": DOCS_ACCOUNT},
+                  "changes": [_change("bidAmount.amount", "1.8", "2.1")]},
+                 {"id": KEYWORD_RADAR, "meta": {"text": "rain radar", "campaignId": CAMPAIGN_IOS,
+                                                "adGroupId": ADGROUP_IOS, "adAccountId": DOCS_ACCOUNT},
+                  "changes": [_change("status", "ENABLED", "PAUSED")]},
+             ]},
+            {"transactionId": "0a000001-0000-4000-8000-000000000003", "eventTime": "2026-01-07T07:30:00.000",
+             "userType": "CUSTOMER", "modifiedBy": USER_OTHER, "eventType": "UPDATE", "entityType": "AdGroup",
+             "metas": [{"id": ADGROUP_SKY, "meta": {"name": "Sky", "campaignId": CAMPAIGN_SKY,
+                                                    "adGroupId": ADGROUP_SKY, "adAccountId": DOCS_ACCOUNT},
+                        "changes": [_change("status", "ENABLED", "PAUSED"),
+                                    _change("bidStrategy.bidStrategyType", "MANUAL_CPT", "MAX_CONVERSIONS")]}]},
+            {"transactionId": "0a000001-0000-4000-8000-000000000004", "eventTime": "2026-01-07T15:00:00.000",
+             "userType": "CUSTOMER", "modifiedBy": USER_API, "eventType": "CREATE",
+             "entityType": "NegativeKeyword",
+             "metas": [{"id": NEGATIVE_FREE, "meta": {"text": "free weather", "campaignId": CAMPAIGN_IOS,
+                                                      "adGroupId": "0", "adAccountId": DOCS_ACCOUNT},
+                        "changes": [_change("text", None, "free weather"),
+                                    _change("targeting.countryOrRegion.include", None, ["TR", "US"])]}]},
+            {"transactionId": "0a000001-0000-4000-8000-000000000005", "eventTime": "2026-01-09T10:00:00.000",
+             "userType": "CUSTOMER", "modifiedBy": USER_OWNER, "eventType": "DELETE", "entityType": "Ad",
+             "metas": [{"id": "1600000001", "meta": {"campaignId": CAMPAIGN_IOS, "adGroupId": ADGROUP_IOS,
+                                                     "adAccountId": DOCS_ACCOUNT},
+                        "changes": []}]},
         ],
     )  # fmt: skip
 
@@ -441,6 +479,8 @@ class FakeAppleAdsApi:
                 "orgId": int(found_account.account_id), "currency": found_account.currency,
                 "timezone": found_account.time_zone, "paymentModel": "LOC",
             }})  # fmt: skip
+        if len(path) == 2 and path[0] == "change-history":
+            return self._change_detail(account, path[1])
         lists = {"campaigns": account.campaigns, "adgroups": account.adgroups, "keywords": account.keywords}
         if len(path) == 2 and path[0] in lists:  # a list GET (one segment) is 404, like the real API
             found = next((o for o in lists[path[0]] if str(o["id"]) == path[1]), None)
@@ -572,13 +612,6 @@ class FakeAppleAdsApi:
             rows[str(item["id"])]["status"] = item["status"]
         return self._ok({"data": [rows[str(i["id"])] for i in items]})
 
-    def _page(self, rows: Sequence[Mapping[str, Any]], offset: int, limit: int) -> Response:
-        size = min(limit, self.page_size)
-        return self._ok({
-            "data": list(rows[offset : offset + size]),
-            "pagination": {"totalResults": len(rows), "startIndex": offset, "itemsPerPage": size},
-        })  # fmt: skip
-
     # --- entity queries (P11.20) -------------------------------------------------------------------------
 
     def _entity_query(self, account: FakeAccount, entity: str, body: Mapping[str, Any]) -> Response:
@@ -622,16 +655,8 @@ class FakeAppleAdsApi:
     # --- queries ---------------------------------------------------------------------------------------------
 
     def _query(self, account: FakeAccount, path: str, body: Mapping[str, Any]) -> Response:
-        pagination = (body.get("selector") or {}).get("pagination") or {}
-        offset, limit = int(pagination.get("offset", 0)), int(pagination.get("limit", 20))
-        if path == "audit/changes/query":
-            since, until = str(body["startTime"]), str(body["endTime"])
-
-            def at(value: str) -> datetime:
-                return datetime.fromisoformat(value.replace("Z", "+00:00"))
-
-            rows = [a for a in account.audit if at(since) <= at(a["eventTime"]) < at(until)]
-            return self._page(rows, offset, limit)
+        if path == AUDIT_QUERY:
+            return self._changes(account, body)
         if path == POPULARITY_QUERY:
             return self._popularity(account, body)
         if path == SHARE_QUERY:
@@ -639,6 +664,76 @@ class FakeAppleAdsApi:
         if path in REPORT_QUERIES:
             return self._report(account, path, body)
         return _error(404, "NOT_FOUND", "Unknown path")
+
+    # --- change history (P11.22) ----------------------------------------------------------------------------
+
+    @staticmethod
+    def _detail_id(event: Mapping[str, Any], entry: Mapping[str, Any]) -> str:
+        return f"{event['entityType']}.{entry['id']}.{event['transactionId']}"
+
+    def _changes(self, account: FakeAccount, body: Mapping[str, Any]) -> Response:
+        """``POST /v1/change-history/query``: an ``eventTime`` ``BETWEEN`` (both ends inclusive) and an
+        ``entityType`` filter of one domain are required, like on the real API."""
+        checked = self._check(body, frozenset({"filters", "sorting", "pagination"}), 5000)
+        if isinstance(checked, Response):
+            return checked
+        offset, size = checked
+        filters = {str(c.get("field")): c for c in body.get("filters") or [] if isinstance(c, Mapping)}
+        window = filters.get("eventTime", {})
+        values = window.get("value")
+        if window.get("operator") != "BETWEEN" or not isinstance(values, list) or len(values) != 2:
+            return _error(400, "VALIDATION_ERROR", "Event Time Range required")
+        since, until = (datetime.fromisoformat(str(v).replace("Z", "+00:00")) for v in values)
+        types = filters.get("entityType", {})
+        wanted = types.get("value")
+        if types.get("operator") not in ("EQUALS", "IN") or not isinstance(wanted, list) or not wanted:
+            return _error(400, "VALIDATION_ERROR", "EntityType required")
+        names = {str(t) for t in wanted}
+        if not names <= AUDIT_DOMAIN | AUDIT_OTHER_DOMAINS:
+            return _error(400, "VALIDATION_ERROR", f"Invalid EntityType {sorted(names)[0]}")
+        if names & AUDIT_DOMAIN and names & AUDIT_OTHER_DOMAINS:
+            return _error(400, "VALIDATION_ERROR", "Entity types should not cross domains")
+
+        def at(event: Mapping[str, Any]) -> datetime:
+            return datetime.fromisoformat(str(event["eventTime"])).replace(tzinfo=UTC)
+
+        rows = [
+            e for e in account.audit
+            if since <= at(e) <= until and str(e["entityType"]).upper() in names
+        ]  # fmt: skip
+        ascending = any(
+            o.get("field") == "eventTime" and o.get("order") == "ASC" for o in body.get("sorting") or []
+        )
+        rows = sorted(rows, key=at, reverse=not ascending)  # newest first unless asked otherwise
+        served = [
+            {**{k: v for k, v in e.items() if k != "metas"}, "count": len(e["metas"]), "metas": [
+                {e["entityType"]: m["id"], "detailId": self._detail_id(e, m), "meta": m["meta"]}
+                for m in e["metas"]
+            ]}
+            for e in rows[offset : offset + min(size, self.page_size)]
+        ]  # fmt: skip
+        pagination = {"offset": offset, "pageSize": size, "totalCount": len(rows)}
+        return self._ok({"pagination": pagination, "result": served, "error": None})
+
+    def _change_detail(self, account: FakeAccount, detail_id: str) -> Response:
+        """``GET /v1/change-history/<detailId>``: the changed object's fields (old and new values)."""
+        for event in account.audit:
+            for entry in event["metas"]:
+                if self._detail_id(event, entry) == detail_id:
+                    detail = {
+                        **{k: v for k, v in event.items() if k != "metas"},
+                        "detailId": detail_id,
+                        "entityId": entry["id"],
+                        "entityMetaData": {k: str(v) for k, v in entry["meta"].items()},
+                        "details": [{"transactionId": event["transactionId"], "changes": entry["changes"]}],
+                    }
+                    pagination = {"offset": 0, "pageSize": 1, "totalCount": 1}
+                    return self._ok({"pagination": pagination, "result": [detail], "error": None})
+        if detail_id.count(".") != 2:
+            return _error(400, "BAD_REQUEST", "Bad Detail Id")
+        return self._ok(
+            {"pagination": {"offset": 0, "pageSize": 1, "totalCount": 0}, "result": [], "error": None}
+        )
 
     # --- reports and insights (P11.21) ---------------------------------------------------------------------
 

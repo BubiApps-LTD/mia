@@ -191,9 +191,9 @@ The ad networks' own change history: who changed which campaign, ad group, budge
 | `effective_at` | TIMESTAMP WITH TIME ZONE | When the change was made (UTC; Meta event_time). | source field change_event.change_date_time |
 | `source_date` |  | The day of the change in source_tz. |  |
 | `source_tz` |  | IANA time zone of the ad account. | source field customer.time_zone |
-| `actor_type` |  | ui, api or automation as grouped from client_type; NULL when the network names no client. |  |
-| `actor` |  | The e-mail (Google, Apple Ads userEmail) or name (Meta actor_name) of the person who made the change; NULL for automated changes. | source field change_event.user_email; personal data: direct; MCP exposure: hash |
-| `client_type` |  | The network's client, e.g. GOOGLE_ADS_WEB_CLIENT, GOOGLE_ADS_API or GOOGLE_ADS_AUTOMATED_RULE; for Meta the app the change came through (application_name, e.g. Ads Manager). | source field change_event.client_type |
+| `actor_type` |  | ui, api or automation as grouped from client_type; NULL when the network names no client (Apple Ads names only the user type). |  |
+| `actor` |  | The e-mail (Google), user ID (Apple Ads modifiedBy) or name (Meta actor_name) of the person who made the change; NULL for automated changes. | source field change_event.user_email; personal data: direct; MCP exposure: hash |
+| `client_type` |  | The network's client, e.g. GOOGLE_ADS_WEB_CLIENT, GOOGLE_ADS_API or GOOGLE_ADS_AUTOMATED_RULE; for Meta the app the change came through (application_name, e.g. Ads Manager); for Apple Ads the user type (userType, e.g. CUSTOMER). | source field change_event.client_type |
 | `entity_type` |  | The changed resource type in lower case, e.g. campaign, campaign_budget or ad_group; for Meta campaign, adset, ad or account; for Apple Ads campaign, adgroup, keyword and the other Apple object types. | source field change_event.change_resource_type |
 | `entity` |  | The changed resource, e.g. customers/123/campaigns/456; for Meta the object id. | source field change_event.change_resource_name |
 | `operation` |  | CREATE, UPDATE or REMOVE. | source field change_event.resource_change_operation |
