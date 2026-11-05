@@ -15,6 +15,7 @@ import {
   type StreamInfo,
   type SyncInfo,
 } from "@/api/client";
+import { feedName, scheduleOptions, scheduleText } from "@/connections/feeds";
 import { expiryText } from "@/connections/shared";
 import {
   connectionHealth,
@@ -140,18 +141,20 @@ class FakeConnections {
         })),
       ],
       streams: this.streams,
-      errors: [
-        {
-          stream: "insights_daily",
-          kind: "backfill",
-          window_start: "2026-01-01",
-          window_end: "2026-01-30",
-          failed_at: "2026-10-31T12:05:00Z",
-          error: "401 token rejected",
-        },
-      ],
+      errors: this.errors,
     };
   }
+
+  errors: ConnectionDetail["errors"] = [
+    {
+      stream: "insights_daily",
+      kind: "backfill",
+      window_start: "2026-01-01",
+      window_end: "2026-01-30",
+      failed_at: "2026-10-31T12:05:00Z",
+      error: "401 token rejected",
+    },
+  ];
 
   fetch = async (input: RequestInfo | URL): Promise<Response> => {
     const request = input instanceof Request ? input : new Request(input);
@@ -216,6 +219,13 @@ class FakeConnections {
         selector_value: sent.selector_value,
       });
       return json({ project: target, bindings: [], connections: [] });
+    }
+    if (url.pathname === "/api/connections/conn-ex" && request.method === "DELETE") {
+      this.credential = null;
+      this.writeCredential = null;
+      this.status = "disconnected";
+      this.sync = { ...this.sync, activity: "idle", next_run_at: null, can_sync_now: false };
+      return json(this.detail());
     }
     if (url.pathname === "/api/connections/conn-ex") return json(this.detail());
     if (url.pathname === "/api/connections/conn-ex/credential" && request.method === "PUT") {
@@ -299,6 +309,8 @@ const PROJECTS: ProjectInfo[] = [
   projectInfo("p-run", "Run Club"),
   projectInfo("p-snap", "Snap Notes"),
 ];
+
+const NO_BACKFILL: StreamInfo["backfill"] = { total: 0, done: 0, failed: 0, pending: 0 };
 
 function stream(name: string, every: string, backfill: StreamInfo["backfill"]): StreamInfo {
   return {
@@ -459,45 +471,173 @@ describe("connections", () => {
     expect(view.container.innerHTML).not.toContain(SECRET);
   });
 
-  it("switches a stream off, reschedules it and shows backfill progress and errors", async () => {
+  it("lists data feeds in one table with human names and saves every schedule at once (P13.19)", async () => {
     const server = new FakeConnections();
+    server.streams[1] = {
+      ...stream("campaigns", "1d", NO_BACKFILL),
+      restatement_days: 0,
+      backfill_depth_days: 0,
+    };
     renderPanel(server, "/connections/conn-ex");
-    const streams = await screen.findByRole("list", { name: "Data feeds" });
-    const insights = within(streams).getAllByRole("listitem")[0];
-    if (insights === undefined) throw new Error("no stream row");
-    expect(within(insights).getByLabelText("History import of insights_daily")).toHaveAttribute(
+    const table = await screen.findByRole("table", { name: "Data feeds" });
+    expect(
+      within(table)
+        .getAllByRole("columnheader")
+        .map((h) => h.textContent),
+    ).toEqual(["Data", "Syncs", "Status", "Last sync", "Schedule"]);
+    const insights = within(table).getByRole("row", { name: /Insights daily/ });
+    // human words, never snake_case or a raw interval
+    expect(table).not.toHaveTextContent("insights_daily");
+    expect(insights).toHaveTextContent("Every 6 hours");
+    expect(insights).toHaveTextContent("Last sync failed");
+    expect(within(table).getByRole("row", { name: /Campaigns/ })).toHaveTextContent("Daily");
+    // one Save for all schedules, behind an expander; no per-feed Save
+    expect(screen.queryByRole("button", { name: /Save schedule/ })).toBeNull();
+    expect(screen.queryByRole("form", { name: "Feed schedules" })).toBeNull();
+
+    fireEvent.click(within(insights).getByRole("switch", { name: "Sync Insights daily" }));
+    await waitFor(() => {
+      expect(within(insights).getByRole("switch", { name: "Sync Insights daily" })).toHaveAttribute(
+        "aria-checked",
+        "false",
+      );
+    });
+    expect(server.requests).toContain("PATCH /api/connections/conn-ex/streams/insights_daily");
+    expect(insights).toHaveTextContent("Off");
+
+    fireEvent.click(screen.getByRole("button", { name: "Edit schedules" }));
+    const form = screen.getByRole("form", { name: "Feed schedules" });
+    expect(within(form).getByLabelText("History import of Insights daily")).toHaveAttribute(
       "value",
       "2",
     );
-    expect(insights).toHaveTextContent("2 of 4 windows done, 1 failed");
-    expect(insights).toHaveTextContent("rereads the last 28 days");
-
-    fireEvent.click(within(insights).getByLabelText("Sync this data feed"));
-    await waitFor(() => {
-      expect(within(insights).getByLabelText("Sync this data feed")).not.toBeChecked();
-    });
-    expect(server.requests).toContain("PATCH /api/connections/conn-ex/streams/insights_daily");
-
-    const schedule = within(insights).getByLabelText("Sync every");
-    fireEvent.change(schedule, { target: { value: "1h" } });
-    fireEvent.click(within(insights).getByRole("button", { name: "Save schedule" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("cannot be shorter");
-
+    expect(form).toHaveTextContent("History import: 2 of 4 parts done, 1 failed");
+    expect(form).toHaveTextContent("Imports the last 1095 days on first sync");
+    expect(form).toHaveTextContent("Reads the last 28 days again on every sync");
+    // zero-day lines are hidden: campaigns imports no history and reads nothing again
+    expect(form).not.toHaveTextContent(/\b0 days\b/);
+    const schedule = within(form).getByLabelText("Schedule of Insights daily");
+    expect(
+      within(schedule)
+        .getAllByRole("option")
+        .map((o) => o.textContent),
+    ).toEqual(["Every 6 hours (default)", "Every 12 hours", "Daily", "Weekly"]);
     fireEvent.change(schedule, { target: { value: "12h" } });
-    fireEvent.click(within(insights).getByRole("button", { name: "Save schedule" }));
-    await within(insights).findByText("every 12h (default: every 6h)");
-    fireEvent.click(within(insights).getByRole("button", { name: "Use default schedule" }));
-    await within(insights).findByText("every 6h");
-    expect(within(insights).getByLabelText("Sync every")).toHaveValue("6h");
+    fireEvent.change(within(form).getByLabelText("Schedule of Campaigns"), {
+      target: { value: "7d" },
+    });
+    const before = server.requests.length;
+    fireEvent.click(within(form).getByRole("button", { name: "Save" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("form", { name: "Feed schedules" })).toBeNull();
+    });
+    expect(server.requests.slice(before)).toEqual([
+      "PATCH /api/connections/conn-ex/streams/insights_daily",
+      "PATCH /api/connections/conn-ex/streams/campaigns",
+    ]);
+    expect(insights).toHaveTextContent("Every 12 hours");
 
-    expect(screen.getByRole("heading", { level: 2, name: "Errors" })).toBeInTheDocument();
-    const errors = screen.getByRole("list", { name: "Errors" });
-    expect(errors).toHaveTextContent("insights_daily · backfill · 2026-01-01 to 2026-01-30");
+    // back to the default: the API gets null, not the interval
+    fireEvent.click(screen.getByRole("button", { name: "Edit schedules" }));
+    fireEvent.change(screen.getByLabelText("Schedule of Insights daily"), {
+      target: { value: "6h" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => {
+      expect(insights).toHaveTextContent("Every 6 hours");
+    });
+  });
+
+  it("shows sync errors at the top with what to do (P13.19)", async () => {
+    const server = new FakeConnections();
+    server.credential = { token: "x" };
+    server.status = "auth_error";
+    renderPanel(server, "/connections/conn-ex");
+    await screen.findByRole("heading", { level: 1, name: "Example Ads (Studio)" });
+    expect(screen.getAllByRole("heading", { level: 2 })[0]).toHaveTextContent("Sync errors");
+    const errors = screen.getByRole("list", { name: "Sync errors" });
+    expect(errors).toHaveTextContent("Insights daily · History import · 2026-01-01 to 2026-01-30");
     expect(errors).toHaveTextContent("401 token rejected");
+    expect(screen.getByRole("link", { name: "Replace key" })).toHaveAttribute(
+      "href",
+      "#connection-credential",
+    );
+    expect(screen.getByLabelText("Status summary")).toHaveTextContent("1 recent error");
+  });
+
+  it("summarizes the key, last and next sync and says when there is no sync error", async () => {
+    const server = new FakeConnections();
+    server.credential = { token: "x" };
+    server.expiresAt = null;
+    server.errors = [];
+    renderPanel(server, "/connections/conn-ex");
+    await screen.findByRole("heading", { level: 1, name: "Example Ads (Studio)" });
+    const summary = screen.getByLabelText("Status summary");
+    expect(summary).toHaveTextContent("KeyNever expires");
+    expect(summary).toHaveTextContent("No sync errors");
+    expect(summary).toHaveTextContent("Last sync");
+    expect(summary).toHaveTextContent("Next sync");
+    expect(screen.queryByRole("list", { name: "Sync errors" })).toBeNull();
+    expect(screen.queryByText("No failed pull.")).toBeNull();
+  });
+
+  it("disconnects after a confirm that names the source and its projects; data stays (P13.19)", async () => {
+    const server = new FakeConnections();
+    server.credential = { token: "x" };
+    server.writeCredential = { token: "w" };
+    renderPanel(server, "/connections/conn-ex");
+    const zone = (await screen.findByRole("heading", { level: 2, name: "Danger zone" })).closest(
+      "section",
+    );
+    if (zone === null) throw new Error("no danger zone");
+    expect(zone).toHaveTextContent("Data already synced stays.");
+    fireEvent.click(within(zone).getByRole("button", { name: "Disconnect" }));
+    const confirm = await screen.findByRole("alertdialog", {
+      name: "Disconnect Example Ads (Studio)?",
+    });
+    expect(confirm).toHaveTextContent(
+      "MIA stops syncing Example Ads (Studio) and deletes its saved key and its write key. Data already synced stays in Run Club and Snap Notes.",
+    );
+    // Cancel changes nothing
+    fireEvent.click(within(confirm).getByRole("button", { name: "Cancel" }));
+    expect(server.requests).not.toContain("DELETE /api/connections/conn-ex");
+
+    fireEvent.click(within(zone).getByRole("button", { name: "Disconnect" }));
+    const again = await screen.findByRole("alertdialog");
+    fireEvent.click(within(again).getByRole("button", { name: "Disconnect" }));
+    await waitFor(() => {
+      expect(document.querySelector("header [data-health]")).toHaveTextContent("Disconnected");
+    });
+    expect(server.requests).toContain("DELETE /api/connections/conn-ex");
+    expect(zone).toHaveTextContent("Save a new key above to connect it again.");
+    expect(within(zone).queryByRole("button", { name: "Disconnect" })).toBeNull();
+    expect(screen.getByLabelText("Status summary")).toHaveTextContent(
+      "Deleted when you disconnected",
+    );
+    expect(screen.getByRole("button", { name: "Add credential" })).toBeInTheDocument();
+  });
+
+  it("names data feeds and schedules in words", () => {
+    expect(feedName("customer_attributes")).toBe("Customer attributes");
+    expect(feedName("skan_postbacks")).toBe("SKAN postbacks");
+    expect(feedName("ios_installs")).toBe("iOS installs");
+    expect(scheduleText("1h")).toBe("Hourly");
+    expect(scheduleText("6h")).toBe("Every 6 hours");
+    expect(scheduleText("24h")).toBe("Daily");
+    expect(scheduleText("1d")).toBe("Daily");
+    expect(scheduleText("30m")).toBe("Every 30 minutes");
+    expect(scheduleText("3d")).toBe("Every 3 days");
+    // never more often than the connector declares; a saved override stays selectable
+    expect(scheduleOptions({ every: "2d", declared_every: "12h" })).toEqual([
+      "12h",
+      "1d",
+      "2d",
+      "7d",
+    ]);
   });
 
   it("shows token expiry in the past as expired", () => {
-    expect(expiryText(null)).toBe("No expiry");
+    expect(expiryText(null)).toBe("Never expires");
     expect(expiryText("2026-01-01T00:00:00Z", new Date("2026-10-31T00:00:00Z"))).toBe(
       "Expired on 2026-01-01 00:00 UTC",
     );
@@ -658,12 +798,14 @@ describe("connection detail header and sections (P13.10)", () => {
         .getAllByRole("button")
         .map((b) => b.textContent),
     ).toEqual(["Sync now", "Test", "Discover", "Assign"]);
+    // P13.19: sync errors first, then the feeds; Credential, Writes and the danger zone below
     expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual([
-      "Assignments",
+      "Sync errors",
       "Data feeds",
+      "Assignments",
       "Credential",
       "Writes",
-      "Errors",
+      "Danger zone",
     ]);
   });
 

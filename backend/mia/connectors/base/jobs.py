@@ -13,6 +13,9 @@
 - a ``PermissionMissing`` marked ``optional`` (a 403 on an optional stream, such as RevenueCat Charts) stops
   only that job: the credential is valid, so the connection keeps its status and its other streams.
 
+A disconnected connection (``disconnected``, P13.19: the panel deleted its credential) is held the same
+way until a new credential is saved.
+
 Renewal ends the hold: saving a new credential sets the status ``untested`` and a passed connection test
 ``active`` (panel, P2.05/P2.06). On the next tick the scheduler gap-scans the connection and the scheduled
 pull re-reads from its last successful day (restatement window), so the window missed in between is pulled
@@ -26,9 +29,11 @@ from mia.connectors.base.errors import AuthError, ConnectorError, PermissionMiss
 from mia.scheduler.model import Job
 from mia.scheduler.runner import Handler
 
-__all__ = ["AUTH_ERROR", "ConnectionStatuses", "credential_guard", "credential_hold"]
+__all__ = ["AUTH_ERROR", "DISCONNECTED", "ConnectionStatuses", "credential_guard", "credential_hold"]
 
 AUTH_ERROR: Final = "auth_error"
+DISCONNECTED: Final = "disconnected"
+"""The panel's "Disconnect" deleted the credential (P13.19); saving a new one sets ``untested``."""
 
 
 class ConnectionStatuses(Protocol):
@@ -60,9 +65,9 @@ def credential_guard(handler: Handler, statuses: ConnectionStatuses) -> Handler:
 
 
 def credential_hold(statuses: ConnectionStatuses) -> Callable[[str], bool]:
-    """The scheduler's ``held`` predicate: a connection whose credential was rejected is not pulled."""
+    """The scheduler's ``held`` predicate: a rejected or disconnected connection is not pulled."""
 
     def held(connection_id: str) -> bool:
-        return statuses.connection_status(connection_id) == AUTH_ERROR
+        return statuses.connection_status(connection_id) in (AUTH_ERROR, DISCONNECTED)
 
     return held

@@ -52,6 +52,7 @@ export const CONFIRMATIONS: Readonly<Record<string, string | null>> = {
   "PATCH /api/connections/{connection_id}/streams/{stream}": "Data feed saved",
   "PUT /api/connections/{connection_id}/writes": "Writes turned on",
   "DELETE /api/connections/{connection_id}/writes": "Writes turned off",
+  "DELETE /api/connections/{connection_id}": "Disconnected",
   "POST /api/sources/{source}/connections": "Connection saved",
   "POST /api/unassigned/assign": "Assigned to the project",
   // the SQL console shows its rows

@@ -165,6 +165,11 @@ describe("provider dialog", () => {
     expect(within(dialog).queryByRole("form")).toBeNull();
     expect(within(dialog).queryByRole("button", { name: "Test and save" })).toBeNull();
     expect(within(dialog).getByText("Studio ads")).toBeInTheDocument();
+    // human labels (P13.19, V-22): a status pill and the key's expiry, never "active" or "No expiry"
+    const status = within(dialog).getByText("Status").nextElementSibling;
+    expect(status?.querySelector("[data-key-state]")).toHaveTextContent("Key verified");
+    expect(within(dialog).getByText("Key").nextElementSibling).toHaveTextContent("Never expires");
+    expect(dialog).not.toHaveTextContent(/\bactive\b/);
     expect(within(dialog).getByRole("link", { name: "Open connection" })).toHaveAttribute(
       "href",
       "/connections/conn-new",
@@ -186,13 +191,14 @@ describe("provider dialog", () => {
     expect(within(dialog).queryByRole("button", { name: "Connect another" })).toBeNull();
   });
 
-  it("closes with Esc and with Back to sources", async () => {
+  it("closes with Esc and with ×, without a second Back to sources exit (V-22)", async () => {
     renderCatalog(new FakeSources());
     const dialog = await openTile(/^Connect Example Ads/);
+    expect(within(dialog).queryByRole("button", { name: "Back to sources" })).toBeNull();
     fireEvent.keyDown(dialog, { key: "Escape" });
     expect(screen.queryByRole("dialog")).toBeNull();
-    await openTile(/^Connect Example Ads/);
-    click("Back to sources");
+    const again = await openTile(/^Connect Example Ads/);
+    fireEvent.click(within(again).getByRole("button", { name: "Close" }));
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 });

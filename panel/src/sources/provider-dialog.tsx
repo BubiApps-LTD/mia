@@ -2,7 +2,7 @@
 
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { ArrowLeft, ChevronDown, ExternalLink, Lock, Share2 } from "lucide-react";
+import { ChevronDown, ExternalLink, Lock, Share2 } from "lucide-react";
 import { type SyntheticEvent, useId, useState } from "react";
 
 import type {
@@ -20,6 +20,7 @@ import {
   useProjects,
 } from "@/api/queries";
 import { ErrorText, Field } from "@/components/form";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import {
@@ -34,7 +35,7 @@ import { Input } from "@/components/ui/input";
 import { SignInSection } from "@/connections/connection-page";
 import { FailureText, SyncNowButton, TestOutcome } from "@/connections/parts";
 import { expiryText } from "@/connections/shared";
-import { firstSyncText } from "@/connections/state";
+import { firstSyncText, keyState } from "@/connections/state";
 import { SELECT_CLASS, SELECTOR_LABELS, useProjectUpdate } from "@/projects/shared";
 import { credentialLabel } from "@/sources/field-label";
 import { ProviderMark } from "@/sources/provider-mark";
@@ -159,12 +160,6 @@ export function ProviderDialog({
             )}
           </>
         )}
-        <div>
-          <Button variant="ghost" size="sm" onClick={onClose}>
-            <ArrowLeft aria-hidden="true" />
-            Back to sources
-          </Button>
-        </div>
       </DialogContent>
     </Dialog>
   );
@@ -631,9 +626,13 @@ function ManageView({
           <dt className="text-muted-foreground">Connection</dt>
           <dd>{current.display_name}</dd>
           <dt className="text-muted-foreground">Status</dt>
-          <dd>{current.status}</dd>
-          <dt className="text-muted-foreground">Token</dt>
-          <dd>{expiryText(current.expires_at)}</dd>
+          <dd>
+            <Badge variant={keyState(current).tone} data-key-state="">
+              {keyState(current).text}
+            </Badge>
+          </dd>
+          <dt className="text-muted-foreground">Key</dt>
+          <dd>{current.credential_set ? expiryText(current.expires_at) : "Not saved"}</dd>
         </dl>
       )}
       {current === undefined ? null : projectId === null ? (

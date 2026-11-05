@@ -539,7 +539,15 @@ export interface paths {
         get: operations["getConnection"];
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Disconnect
+         * @description "Disconnect": stop syncing and delete the saved credentials; synced data stays (P13.19, U-04).
+         *
+         *     The read and write credentials leave the vault (never shown, U-08), queued pulls and the stream
+         *     schedule are dropped and the status ``disconnected`` holds the connection in the scheduler. The
+         *     connection, its assignments and every raw file and job record stay. Repeating it changes nothing.
+         */
+        delete: operations["disconnectConnection"];
         options?: never;
         head?: never;
         patch?: never;
@@ -4170,6 +4178,37 @@ export interface operations {
         };
     };
     getConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                connection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectionDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    disconnectConnection: {
         parameters: {
             query?: never;
             header?: never;

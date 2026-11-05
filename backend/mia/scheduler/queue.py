@@ -229,6 +229,19 @@ class JobQueue:
             value = conn.execute(select(jobs.c.error).where(jobs.c.job_id == job_id)).scalar_one_or_none()
         return None if value is None else str(value)
 
+    def stop_source(self, source_id: str) -> int:
+        """Drop a source's queued jobs and its stream schedule (a disconnected connection, P13.19).
+
+        A running job finishes; finished and failed jobs stay as the record of what was pulled. Returns how
+        many queued jobs were dropped. The scheduler plans the source again once its hold ends.
+        """
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                delete(jobs).where(jobs.c.source_id == source_id, jobs.c.status == JobStatus.QUEUED.value)
+            )
+            conn.execute(delete(stream_schedule).where(stream_schedule.c.source_id == source_id))
+        return int(result.rowcount)
+
     # --- stream schedule -------------------------------------------------------------------------------
 
     def next_due(self, source_id: str, stream: str) -> str | None:

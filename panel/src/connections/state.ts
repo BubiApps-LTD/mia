@@ -26,10 +26,13 @@ export type HealthInput = Pick<
  * A connection's status for the Connections list and the detail header (P13.10, P13.18). It follows
  * the catalog tile's rule (`connectionsState`: a rejected key needs attention, an expired token says
  * so, one expiring within 30 days says in how many days) and adds the states a tile never shows: no
- * credential saved yet, a saved credential that has not passed a test (`untested`), and for an accepted
+ * credential saved yet (or "Disconnected" after Disconnect deleted it, P13.19), a saved credential that has not passed a test (`untested`), and for an accepted
  * key its data state (`dataState`).
  */
 export function connectionHealth(c: HealthInput, now: Date = new Date()): Health {
+  if (c.status === "disconnected" && !c.credential_set) {
+    return { kind: "no_credential", text: "Disconnected" };
+  }
   if (!c.credential_set) return { kind: "no_credential", text: "No credential" };
   const state = connectionsState([c], now);
   if (state === null) return { kind: "no_credential", text: "No credential" };
@@ -37,6 +40,23 @@ export function connectionHealth(c: HealthInput, now: Date = new Date()): Health
   if (state.tone === "warning") return { kind: "expiring", text: state.text };
   if (c.status === "untested") return { kind: "untested", text: "Not tested" };
   return dataState(c.sync);
+}
+
+/**
+ * The key's state where the data state is not at hand (the provider dialog's Manage view, P13.19,
+ * V-22): words with a badge tone, never the raw status ("active").
+ */
+export function keyState(
+  c: Pick<ConnectionSummary, "status" | "expires_at" | "credential_set">,
+  now: Date = new Date(),
+): { text: string; tone: "success" | "warning" | "destructive" | "muted" } {
+  if (!c.credential_set) {
+    return { text: c.status === "disconnected" ? "Disconnected" : "No credential", tone: "muted" };
+  }
+  const state = connectionsState([c], now);
+  if (state !== null && state.tone !== "success") return { text: state.text, tone: state.tone };
+  if (c.status === "untested") return { text: "Not tested", tone: "muted" };
+  return { text: "Key verified", tone: "success" };
 }
 
 /** The data state of an accepted key: data arrived, a first sync is queued or running, or neither yet. */

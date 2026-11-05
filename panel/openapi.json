@@ -6699,6 +6699,50 @@
       }
     },
     "/api/connections/{connection_id}": {
+      "delete": {
+        "description": "\"Disconnect\": stop syncing and delete the saved credentials; synced data stays (P13.19, U-04).\n\nThe read and write credentials leave the vault (never shown, U-08), queued pulls and the stream\nschedule are dropped and the status ``disconnected`` holds the connection in the scheduler. The\nconnection, its assignments and every raw file and job record stay. Repeating it changes nothing.",
+        "operationId": "disconnectConnection",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connection_id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "minLength": 1,
+              "title": "Connection Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Disconnect",
+        "tags": [
+          "panel",
+          "connections"
+        ]
+      },
       "get": {
         "description": "The connection's bindings, credential form, streams and recent errors.",
         "operationId": "getConnection",

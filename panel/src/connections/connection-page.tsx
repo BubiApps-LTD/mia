@@ -1,7 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { Link } from "@tanstack/react-router";
-import { FolderInputIcon, PlugZapIcon, SearchIcon } from "lucide-react";
+import {
+  ChevronDownIcon,
+  FolderInputIcon,
+  PlugZapIcon,
+  SearchIcon,
+  TriangleAlertIcon,
+} from "lucide-react";
 import { type SyntheticEvent, useState } from "react";
 
 import { ErrorState, LoadingState } from "@/components/states";
@@ -28,7 +34,18 @@ import {
   EmptyHeader,
   EmptyTitle,
 } from "@/components/ui/empty";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Input } from "@/components/ui/input";
+import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
+import { Switch } from "@/components/ui/switch";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
 import { AssignDialog } from "@/connections/assign";
 import { type Discovery, partLabel, useConnectionTest, useDiscovery } from "@/connections/checks";
 import {
@@ -39,7 +56,17 @@ import {
   SyncNowButton,
   TestOutcome,
 } from "@/connections/parts";
+import {
+  feedName,
+  feedStatus,
+  historyText,
+  pullKindText,
+  refreshText,
+  scheduleOptions,
+  scheduleText,
+} from "@/connections/feeds";
 import { expiryText, formatUtc, useConnectionUpdate } from "@/connections/shared";
+import { lastSyncText, nextRunText } from "@/connections/state";
 import { credentialLabel } from "@/sources/field-label";
 import { ProviderMark } from "@/sources/provider-mark";
 import { isProviderId } from "@/sources/shared";
@@ -124,29 +151,30 @@ function ConnectionView({ detail }: { detail: ConnectionDetail }) {
             </Button>
           </div>
         </div>
-        <p className="text-sm text-muted-foreground">
-          {expiryText(c.expires_at)}
-          {canCheck
-            ? ""
-            : detail.connector_available
-              ? " · Save a credential to test, discover and assign."
-              : " · MIA can't sync this source yet, so test, discover and assign are off."}
-        </p>
+        <StatusSummary detail={detail} />
+        {canCheck ? null : (
+          <p className="text-sm text-muted-foreground">
+            {detail.connector_available
+              ? "Save a credential to test, discover and assign."
+              : "MIA can't sync this source yet, so test, discover and assign are off."}
+          </p>
+        )}
         <TestOutcome test={tester.result} />
         {tester.error === null ? null : <ErrorText>{tester.error}</ErrorText>}
       </header>
+      <ErrorsSection detail={detail} />
+      <StreamsSection detail={detail} key={`feeds-${c.connection_id}`} />
       <AssignmentsSection
         detail={detail}
         discovery={discovery}
         canAssign={canCheck}
         onAssign={openAssign}
       />
-      <StreamsSection detail={detail} />
       <CredentialSection detail={detail} key={`cred-${c.connection_id}`} />
       {c.writes_available && detail.connector_available ? (
         <WritesSection detail={detail} key={`writes-${c.connection_id}`} />
       ) : null}
-      <ErrorsSection detail={detail} />
+      <DangerZone detail={detail} />
       {assigning === undefined ? null : (
         <AssignDialog
           connection={c}
@@ -159,6 +187,63 @@ function ConnectionView({ detail }: { detail: ConnectionDetail }) {
         />
       )}
     </section>
+  );
+}
+
+/**
+ * The status summary under the header (P13.19, V-03): the key, the last and next sync and whether
+ * a sync failed, each in words. Queue state only, never a metric (U-01).
+ */
+function StatusSummary({ detail }: { detail: ConnectionDetail }) {
+  const c = detail.connection;
+  const next = c.sync.next_run_at === null ? null : nextRunText(c.sync.next_run_at);
+  const failures = detail.errors.length;
+  const items: { term: string; value: string; title?: string }[] = [
+    {
+      term: "Key",
+      value: c.credential_set
+        ? expiryText(c.expires_at)
+        : c.status === "disconnected"
+          ? "Deleted when you disconnected"
+          : "Not saved yet",
+    },
+    {
+      term: "Last sync",
+      value: lastSyncText(c.last_sync_at),
+      ...(c.last_sync_at === null ? {} : { title: formatUtc(c.last_sync_at) }),
+    },
+    {
+      term: "Next sync",
+      value:
+        c.sync.activity === "running"
+          ? "Syncing now"
+          : c.sync.activity === "queued"
+            ? "Queued"
+            : next === null
+              ? "Not scheduled"
+              : next.text,
+      ...(next?.title === undefined ? {} : { title: next.title }),
+    },
+    {
+      term: "Sync errors",
+      value:
+        failures === 0
+          ? "No sync errors"
+          : `${String(failures)} recent ${failures === 1 ? "error" : "errors"}`,
+    },
+  ];
+  return (
+    <dl
+      aria-label="Status summary"
+      className="grid grid-cols-2 gap-x-6 gap-y-2 rounded-md border border-border p-3 text-sm sm:grid-cols-4"
+    >
+      {items.map((item) => (
+        <div key={item.term} className="space-y-0.5">
+          <dt className="text-muted-foreground">{item.term}</dt>
+          <dd {...(item.title === undefined ? {} : { title: item.title })}>{item.value}</dd>
+        </div>
+      ))}
+    </dl>
   );
 }
 
@@ -652,17 +737,21 @@ function DisableWrites({ onConfirm }: { onConfirm: () => void }) {
   );
 }
 
+/**
+ * Data feeds as one compact table (P13.19, V-03): human name, an on/off switch, status, last sync and
+ * schedule. The schedules and each feed's history settings sit behind "Edit schedules" with one Save.
+ */
 function StreamsSection({ detail }: { detail: ConnectionDetail }) {
   const client = useApi();
   const update = useConnectionUpdate();
   const [error, setError] = useState<string | null>(null);
-  const connectionId = detail.connection.connection_id;
+  const [editing, setEditing] = useState(false);
+  const c = detail.connection;
 
   async function change(stream: string, body: { enabled?: boolean; every?: string | null }) {
-    setError(null);
     const { data, error: failure } = await client.PATCH(
       "/api/connections/{connection_id}/streams/{stream}",
-      { params: { path: { connection_id: connectionId, stream } }, body },
+      { params: { path: { connection_id: c.connection_id, stream } }, body },
     );
     if (data === undefined) {
       setError(errorMessage(failure, "Couldn't change the data feed. Try again."));
@@ -673,12 +762,12 @@ function StreamsSection({ detail }: { detail: ConnectionDetail }) {
   }
 
   return (
-    <section className="space-y-2" aria-labelledby="connection-streams">
+    <section className="space-y-3" aria-labelledby="connection-streams">
       <h2 id="connection-streams" className="text-lg font-semibold">
         Data feeds
       </h2>
       <p className="text-sm text-muted-foreground">
-        Each feed is one kind of data MIA syncs from this source on its own schedule.
+        What MIA pulls from {c.display_name} and how often.
       </p>
       {detail.streams.length === 0 ? (
         <p className="text-muted-foreground">
@@ -687,148 +776,293 @@ function StreamsSection({ detail }: { detail: ConnectionDetail }) {
             : "No data feed yet: MIA can't sync this source yet."}
         </p>
       ) : (
-        <ul className="space-y-3" aria-label="Data feeds">
-          {detail.streams.map((s) => (
-            <StreamRow key={s.name} stream={s} onChange={change} />
-          ))}
-        </ul>
+        <>
+          <div className="overflow-x-auto rounded-md border border-border">
+            <Table aria-label="Data feeds">
+              <TableHeader className="bg-muted/50">
+                <TableRow>
+                  {["Data", "Syncs", "Status", "Last sync", "Schedule"].map((name) => (
+                    <TableHead key={name} scope="col" className="px-3">
+                      {name}
+                    </TableHead>
+                  ))}
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {detail.streams.map((s) => (
+                  <TableRow key={s.name}>
+                    <TableCell className="px-3 font-medium">{feedName(s.name)}</TableCell>
+                    <TableCell className="px-3">
+                      <Switch
+                        checked={s.enabled}
+                        aria-label={`Sync ${feedName(s.name)}`}
+                        onCheckedChange={(checked) => {
+                          setError(null);
+                          void change(s.name, { enabled: checked });
+                        }}
+                      />
+                    </TableCell>
+                    <TableCell className="px-3">{feedStatus(s, detail.errors)}</TableCell>
+                    <TableCell
+                      className="px-3"
+                      {...(s.last_success_at === null
+                        ? {}
+                        : { title: formatUtc(s.last_success_at) })}
+                    >
+                      {lastSyncText(s.last_success_at)}
+                    </TableCell>
+                    <TableCell className="px-3">{scheduleText(s.every)}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </div>
+          <Collapsible open={editing} onOpenChange={setEditing}>
+            <CollapsibleTrigger asChild>
+              <Button variant="outline">
+                <ChevronDownIcon
+                  aria-hidden="true"
+                  className={editing ? "rotate-180 transition-transform" : "transition-transform"}
+                />
+                Edit schedules
+              </Button>
+            </CollapsibleTrigger>
+            <CollapsibleContent>
+              {editing ? (
+                <ScheduleForm
+                  streams={detail.streams}
+                  onSave={async (changes) => {
+                    setError(null);
+                    for (const [stream, every] of changes) {
+                      if (!(await change(stream, { every }))) return;
+                    }
+                    setEditing(false);
+                  }}
+                  onCancel={() => {
+                    setError(null);
+                    setEditing(false);
+                  }}
+                />
+              ) : null}
+            </CollapsibleContent>
+          </Collapsible>
+        </>
       )}
       {error === null ? null : <ErrorText>{error}</ErrorText>}
     </section>
   );
 }
 
-function StreamRow({
-  stream,
-  onChange,
+/**
+ * Every feed's schedule as one select and its history settings in words (zero-day lines hidden), saved
+ * together with one Save. The default schedule is the connector's own interval; never more often.
+ */
+function ScheduleForm({
+  streams,
+  onSave,
+  onCancel,
 }: {
-  stream: StreamInfo;
-  onChange: (
-    stream: string,
-    body: { enabled?: boolean; every?: string | null },
-  ) => Promise<boolean>;
+  streams: StreamInfo[];
+  onSave: (changes: [string, string | null][]) => Promise<void>;
+  onCancel: () => void;
 }) {
-  const [every, setEvery] = useState(stream.every);
-  const b = stream.backfill;
+  const [chosen, setChosen] = useState<Record<string, string>>(() =>
+    Object.fromEntries(streams.map((s) => [s.name, s.every])),
+  );
+  const [busy, setBusy] = useState(false);
   return (
-    <li className="space-y-2 rounded-md border border-border p-4">
-      <h3 className="font-mono font-semibold">{stream.name}</h3>
-      <label className="flex items-center gap-2 text-sm">
-        <input
-          type="checkbox"
-          checked={stream.enabled}
-          onChange={(event) => {
-            void onChange(stream.name, { enabled: event.target.checked });
-          }}
-        />
-        Sync this data feed
-      </label>
-      <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-sm">
-        <dt className="text-muted-foreground">Schedule</dt>
-        <dd>
-          every {stream.every}
-          {stream.overridden ? ` (default: every ${stream.declared_every})` : ""}
-        </dd>
-        <dt className="text-muted-foreground">Recent data refresh window</dt>
-        <dd>rereads the last {String(stream.restatement_days)} days on every sync</dd>
-        <dt className="text-muted-foreground">History depth</dt>
-        <dd>
-          {String(stream.backfill_depth_days)} days
-          {stream.retention_window_days === null
-            ? ""
-            : `; the source keeps ${String(stream.retention_window_days)} days`}
-        </dd>
-        <dt className="text-muted-foreground">History import</dt>
-        <dd>
-          {b.total === 0 ? (
-            "not started"
-          ) : (
-            <>
-              <progress
-                className="mr-2 align-middle"
-                max={b.total}
-                value={b.done}
-                aria-label={`History import of ${stream.name}`}
-              />
-              {`${String(b.done)} of ${String(b.total)} windows done`}
-              {b.failed > 0 ? `, ${String(b.failed)} failed` : ""}
-            </>
-          )}
-        </dd>
-        <dt className="text-muted-foreground">Last success</dt>
-        <dd>{stream.last_success_at === null ? "never" : formatUtc(stream.last_success_at)}</dd>
-      </dl>
-      <form
-        className="flex flex-wrap items-end gap-2"
-        aria-label={`Schedule of ${stream.name}`}
-        noValidate
-        onSubmit={(event) => {
-          event.preventDefault();
-          void onChange(stream.name, { every: every.trim() });
-        }}
-      >
-        <Field
-          label="Sync every"
-          hint={`For example 12h or 1d; not more often than ${stream.declared_every}.`}
-        >
-          {(id, hintId) => (
-            <Input
-              id={id}
-              className="w-32"
-              aria-describedby={hintId}
-              value={every}
-              onChange={(event) => {
-                setEvery(event.target.value);
-              }}
-            />
-          )}
-        </Field>
-        <Button type="submit" variant="outline">
-          Save schedule
+    <form
+      aria-label="Feed schedules"
+      className="mt-3 space-y-4 rounded-md border border-border p-4"
+      noValidate
+      onSubmit={(event) => {
+        event.preventDefault();
+        const changes: [string, string | null][] = streams
+          .filter((s) => chosen[s.name] !== undefined && chosen[s.name] !== s.every)
+          .map((s) => {
+            const every = chosen[s.name] ?? s.every;
+            return [s.name, every === s.declared_every ? null : every];
+          });
+        setBusy(true);
+        void onSave(changes).finally(() => {
+          setBusy(false);
+        });
+      }}
+    >
+      <ul className="space-y-4">
+        {streams.map((s) => {
+          const lines = [historyText(s), refreshText(s)].filter((l): l is string => l !== null);
+          const b = s.backfill;
+          return (
+            <li key={s.name} className="space-y-1">
+              <Field label={`Schedule of ${feedName(s.name)}`}>
+                {(id) => (
+                  <NativeSelect
+                    id={id}
+                    value={chosen[s.name] ?? s.every}
+                    onChange={(event) => {
+                      setChosen({ ...chosen, [s.name]: event.target.value });
+                    }}
+                  >
+                    {scheduleOptions(s).map((every) => (
+                      <NativeSelectOption key={every} value={every}>
+                        {scheduleText(every)}
+                        {every === s.declared_every ? " (default)" : ""}
+                      </NativeSelectOption>
+                    ))}
+                  </NativeSelect>
+                )}
+              </Field>
+              {lines.map((line) => (
+                <p key={line} className="text-sm text-muted-foreground">
+                  {line}
+                </p>
+              ))}
+              {b.total === 0 ? null : (
+                <p className="text-sm text-muted-foreground">
+                  <progress
+                    className="mr-2 align-middle"
+                    max={b.total}
+                    value={b.done}
+                    aria-label={`History import of ${feedName(s.name)}`}
+                  />
+                  {`History import: ${String(b.done)} of ${String(b.total)} parts done`}
+                  {b.failed > 0 ? `, ${String(b.failed)} failed` : ""}
+                </p>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      <div className="flex gap-2">
+        <Button type="submit" disabled={busy}>
+          Save
         </Button>
-        {stream.overridden ? (
-          <Button
-            type="button"
-            variant="outline"
-            onClick={() => {
-              void onChange(stream.name, { every: null }).then((ok) => {
-                if (ok) setEvery(stream.declared_every);
-              });
-            }}
-          >
-            Use default schedule
-          </Button>
-        ) : null}
-      </form>
-    </li>
+        <Button type="button" variant="outline" onClick={onCancel}>
+          Cancel
+        </Button>
+      </div>
+    </form>
   );
 }
 
+/**
+ * Sync errors at the top of the page (P13.19, V-03), only when a pull failed: what failed, when, the
+ * source's words and what to do. A rejected key points at the credential; anything else can retry.
+ */
 function ErrorsSection({ detail }: { detail: ConnectionDetail }) {
+  const c = detail.connection;
+  if (detail.errors.length === 0) return null;
   return (
-    <section className="space-y-2" aria-labelledby="connection-errors">
-      <h2 id="connection-errors" className="text-lg font-semibold">
-        Errors
+    <section
+      className="space-y-3 rounded-md border-2 border-destructive p-4"
+      aria-labelledby="connection-errors"
+    >
+      <h2 id="connection-errors" className="flex items-center gap-2 text-lg font-semibold">
+        <TriangleAlertIcon aria-hidden="true" className="size-5 text-destructive" />
+        Sync errors
       </h2>
-      {detail.errors.length === 0 ? (
-        <p className="text-muted-foreground">No failed pull.</p>
-      ) : (
-        <ul className="space-y-2 text-sm" aria-label="Errors">
-          {detail.errors.map((e, index) => (
-            <li
-              key={`${e.stream}/${String(index)}`}
-              className="rounded-md border border-border p-3"
-            >
-              <p className="font-medium">
-                {e.stream} · {e.kind}
-                {e.window_start === null ? "" : ` · ${e.window_start} to ${e.window_end ?? "…"}`}
-                {e.failed_at === null ? "" : ` · ${formatUtc(e.failed_at)}`}
-              </p>
-              <p className="font-mono break-words">{e.error}</p>
-            </li>
-          ))}
-        </ul>
-      )}
+      <p className="text-sm">
+        {c.status === "auth_error"
+          ? `${c.display_name} rejected the saved key, so MIA stopped syncing it. Replace the key below; MIA then fills in the days it missed.`
+          : "MIA retries a failed sync on its own. Use Sync now to try again at once."}
+      </p>
+      {c.status === "auth_error" ? (
+        <Button variant="outline" asChild>
+          <a href="#connection-credential">Replace key</a>
+        </Button>
+      ) : null}
+      <ul className="space-y-2 text-sm" aria-label="Sync errors">
+        {detail.errors.map((e, index) => (
+          <li key={`${e.stream}/${String(index)}`} className="rounded-md border border-border p-3">
+            <p className="font-medium">
+              {feedName(e.stream)} · {pullKindText(e.kind)}
+              {e.window_start === null ? "" : ` · ${e.window_start} to ${e.window_end ?? "…"}`}
+              {e.failed_at === null ? "" : ` · ${formatUtc(e.failed_at)}`}
+            </p>
+            <p className="font-mono break-words">{e.error}</p>
+          </li>
+        ))}
+      </ul>
     </section>
   );
+}
+
+/**
+ * "Disconnect" (P13.19, V-08) in a danger-zone card: the confirm names the source and the projects it
+ * is in. MIA stops syncing and deletes the saved keys; data already synced stays (U-04).
+ */
+function DangerZone({ detail }: { detail: ConnectionDetail }) {
+  const client = useApi();
+  const update = useConnectionUpdate();
+  const c = detail.connection;
+  const [error, setError] = useState<string | null>(null);
+  const connected = c.credential_set || c.writes_enabled;
+  const projectNames = c.projects.map((p) => p.name);
+
+  async function disconnect() {
+    setError(null);
+    const { data, error: failure } = await client.DELETE("/api/connections/{connection_id}", {
+      params: { path: { connection_id: c.connection_id } },
+    });
+    if (data === undefined) {
+      setError(errorMessage(failure, "The connection could not be disconnected."));
+      return;
+    }
+    update(data);
+  }
+
+  return (
+    <section
+      className="space-y-3 rounded-md border-2 border-destructive/60 p-4"
+      aria-labelledby="connection-danger"
+    >
+      <h2 id="connection-danger" className="text-lg font-semibold">
+        Danger zone
+      </h2>
+      {connected ? (
+        <>
+          <p className="text-sm">
+            Disconnect {c.display_name}: MIA stops syncing it and deletes the saved key. Data
+            already synced stays.
+          </p>
+          <AlertDialog>
+            <AlertDialogTrigger asChild>
+              <Button variant="destructive">Disconnect</Button>
+            </AlertDialogTrigger>
+            <AlertDialogContent>
+              <AlertDialogHeader>
+                <AlertDialogTitle>Disconnect {c.display_name}?</AlertDialogTitle>
+                <AlertDialogDescription>
+                  MIA stops syncing {c.display_name} and deletes its saved key
+                  {c.writes_enabled ? " and its write key" : ""}. Data already synced stays
+                  {projectNames.length === 0 ? "." : ` in ${joinNames(projectNames)}.`} To connect
+                  it again, save a new key on this page.
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogCancel>Cancel</AlertDialogCancel>
+                <AlertDialogAction variant="destructive" onClick={() => void disconnect()}>
+                  Disconnect
+                </AlertDialogAction>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
+        </>
+      ) : (
+        <p className="text-sm text-muted-foreground">
+          {c.status === "disconnected"
+            ? "Disconnected: MIA doesn't sync this source. Data already synced stays. Save a new key above to connect it again."
+            : "Nothing to disconnect: no key is saved."}
+        </p>
+      )}
+      {error === null ? null : <ErrorText>{error}</ErrorText>}
+    </section>
+  );
+}
+
+/** "Run Club", "Run Club and Snap Notes", "A, B and C". */
+function joinNames(names: string[]): string {
+  if (names.length <= 1) return names.join("");
+  return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1] ?? ""}`;
 }

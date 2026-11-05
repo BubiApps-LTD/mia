@@ -1,0 +1,125 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import type { ErrorInfo, StreamInfo } from "@/api/client";
+
+/**
+ * How the connection page names and describes a data feed (P13.19, V-03): human words, never the
+ * connector's snake_case stream name, and no line for a setting that is zero.
+ */
+
+/** Words a feed name keeps in their own spelling. */
+const WORDS: Record<string, string> = {
+  api: "API",
+  cv: "CV",
+  ga4: "GA4",
+  iap: "IAP",
+  id: "ID",
+  ids: "IDs",
+  ios: "iOS",
+  skan: "SKAN",
+  sku: "SKU",
+  skus: "SKUs",
+  url: "URL",
+};
+
+/** "customer_attributes" → "Customer attributes", "skan_postbacks" → "SKAN postbacks". */
+export function feedName(stream: string): string {
+  const words = stream
+    .split(/[_\s]+/)
+    .filter((w) => w !== "")
+    .map((w) => WORDS[w.toLowerCase()] ?? w.toLowerCase());
+  const first = words[0];
+  if (first === undefined) return stream;
+  words[0] =
+    WORDS[first.toLowerCase()] === undefined
+      ? first.charAt(0).toUpperCase() + first.slice(1)
+      : first;
+  return words.join(" ");
+}
+
+const UNIT_SECONDS = { m: 60, h: 3600, d: 86400 } as const;
+
+/** "6h" → seconds; `null` for a value the API never sends. */
+export function everySeconds(every: string): number | null {
+  const match = /^(\d+)([mhd])$/.exec(every);
+  if (match === null) return null;
+  return Number(match[1]) * UNIT_SECONDS[match[2] as keyof typeof UNIT_SECONDS];
+}
+
+/** "1h" → "Hourly", "6h" → "Every 6 hours", "1d" → "Daily", "30m" → "Every 30 minutes". */
+export function scheduleText(every: string): string {
+  const match = /^(\d+)([mhd])$/.exec(every);
+  if (match === null) return `Every ${every}`;
+  const n = Number(match[1]);
+  const unit = match[2];
+  if (unit === "m") return n === 1 ? "Every minute" : `Every ${String(n)} minutes`;
+  if (unit === "h") {
+    if (n === 1) return "Hourly";
+    return n % 24 === 0 ? scheduleText(`${String(n / 24)}d`) : `Every ${String(n)} hours`;
+  }
+  if (n === 1) return "Daily";
+  return n === 7 ? "Weekly" : `Every ${String(n)} days`;
+}
+
+/** The schedules a feed can take: its own interval and the common longer ones (never more often). */
+const COMMON = ["1h", "6h", "12h", "1d", "7d"] as const;
+
+export function scheduleOptions(stream: Pick<StreamInfo, "every" | "declared_every">): string[] {
+  const floor = everySeconds(stream.declared_every) ?? 0;
+  const seen = new Map<number, string>();
+  for (const every of [stream.declared_every, ...COMMON, stream.every]) {
+    const seconds = everySeconds(every);
+    if (seconds === null || seconds < floor || seen.has(seconds)) continue;
+    seen.set(seconds, every);
+  }
+  return [...seen.entries()].sort((a, b) => a[0] - b[0]).map(([, every]) => every);
+}
+
+/** The history a feed imports on its first sync; `null` when it imports none (the line is hidden). */
+export function historyText(stream: StreamInfo): string | null {
+  if (stream.backfill_depth_days <= 0) return null;
+  const kept =
+    stream.retention_window_days === null
+      ? ""
+      : `; the source keeps ${String(stream.retention_window_days)} days`;
+  return `Imports the last ${String(stream.backfill_depth_days)} days on first sync${kept}`;
+}
+
+/** The recent days a feed reads again on every sync; `null` when it reads none again (hidden). */
+export function refreshText(stream: StreamInfo): string | null {
+  if (stream.restatement_days <= 0) return null;
+  const days = stream.restatement_days;
+  return `Reads the last ${String(days)} ${days === 1 ? "day" : "days"} again on every sync, because the source still corrects them`;
+}
+
+/** A feed's state in the table: off, importing its history, waiting, failing or synced. */
+export function feedStatus(stream: StreamInfo, errors: readonly ErrorInfo[]): string {
+  if (!stream.enabled) return "Off";
+  const failed = errors.find(
+    (e) =>
+      e.stream === stream.name &&
+      e.failed_at !== null &&
+      (stream.last_success_at === null || e.failed_at > stream.last_success_at),
+  );
+  if (failed !== undefined) return "Last sync failed";
+  const b = stream.backfill;
+  if (b.pending > 0) {
+    return `Importing history (${String(b.done)} of ${String(b.total)} parts)`;
+  }
+  if (stream.last_success_at === null) return "Waiting for first sync";
+  return "Synced";
+}
+
+/** What kind of pull failed, in words (the job kinds of the scheduler). */
+export function pullKindText(kind: string): string {
+  switch (kind) {
+    case "backfill":
+      return "History import";
+    case "gap_fill":
+      return "Missing-day refill";
+    case "pull":
+      return "Scheduled sync";
+    default:
+      return feedName(kind);
+  }
+}

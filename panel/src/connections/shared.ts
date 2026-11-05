@@ -10,9 +10,9 @@ export function formatUtc(value: string): string {
   return `${value.slice(0, 10)} ${value.slice(11, 16)} UTC`;
 }
 
-/** The token expiry line: none, a date, or that it has passed. */
+/** The key's expiry, shown under "Key" (V-03, V-22): never, the date it expires, or that it has passed. */
 export function expiryText(expiresAt: string | null, now: Date = new Date()): string {
-  if (expiresAt === null) return "No expiry";
+  if (expiresAt === null) return "Never expires";
   const when = new Date(expiresAt);
   return when.getTime() <= now.getTime()
     ? `Expired on ${formatUtc(expiresAt)}`

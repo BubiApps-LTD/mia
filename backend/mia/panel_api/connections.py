@@ -19,6 +19,12 @@
   not queued twice. Refused without a saved credential, while the source rejects it (J-09: renew it
   first), for an expired credential and when every stream is off.
 
+- ``DELETE /api/connections/{id}``: "Disconnect" (P13.19). MIA stops syncing the connection and deletes
+  its saved credential and write credential; its queued pulls and schedule are dropped and the scheduler
+  holds it (status ``disconnected``). Data already synced stays: raw data is never deleted by this (U-04;
+  erasure keeps its own path), and the connection and its assignments stay so that data keeps its
+  project (U-09). Saving a new credential reconnects it (status ``untested``).
+
 Every summary carries ``sync`` (P13.18): the data state next to the credential state. Whether a sync is
 queued or running, whether data arrived (a successful pull, or the newest day the published warehouse
 covers for the source), how many of the streams that are on have finished a pull, and the next scheduled
@@ -40,7 +46,7 @@ from sqlalchemy import Engine
 
 from mia.actions.catalog import PLATFORMS
 from mia.connectors.base.card import CardConnector
-from mia.connectors.base.jobs import AUTH_ERROR
+from mia.connectors.base.jobs import AUTH_ERROR, DISCONNECTED
 from mia.connectors.base.spec import AuthType, ConnectorSpec, StreamSpec
 from mia.connectors.registry import CONNECTORS
 from mia.panel_api.auth import require_session
@@ -577,4 +583,24 @@ async def sync_now(connection_id: ConnectionId, request: Request) -> ConnectionD
     queue = JobQueue(engine)
     for stream in enabled:
         queue.enqueue(JobKind.PULL, connection_id, stream, priority=Priority.MANUAL, now=now)
+    return connection_detail(request, connection_id)
+
+
+@router.delete("/{connection_id}", operation_id="disconnectConnection")
+async def disconnect(connection_id: ConnectionId, request: Request) -> ConnectionDetail:
+    """ "Disconnect": stop syncing and delete the saved credentials; synced data stays (P13.19, U-04).
+
+    The read and write credentials leave the vault (never shown, U-08), queued pulls and the stream
+    schedule are dropped and the status ``disconnected`` holds the connection in the scheduler. The
+    connection, its assignments and every raw file and job record stay. Repeating it changes nothing.
+    """
+    engine = state_engine(request)
+    store = ProjectStore(engine)
+    _connection(store.snapshot(), connection_id)
+    vault = vault_of(request)
+    vault.delete(credential_record_id(connection_id))
+    vault.delete(write_credential_record_id(connection_id))
+    if store.connection_status(connection_id) != DISCONNECTED:
+        store.set_connection_status(connection_id, DISCONNECTED)
+    JobQueue(engine).stop_source(connection_id)
     return connection_detail(request, connection_id)

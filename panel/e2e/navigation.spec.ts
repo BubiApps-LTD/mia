@@ -402,16 +402,21 @@ test("Connections lists the mark, kind, status, last sync and projects (P13.10)"
   await expect(row.locator("[data-mark-tone]")).toBeVisible();
   await expect(row).toContainText("Project-only");
   await expect(row).toContainText("Needs attention");
-  await expect(row).toContainText("Never");
+  // P13.18: a rejected key reads "Not syncing", never "Never"
+  await expect(row).toContainText("Not syncing");
   await expect(row).toContainText("Not assigned");
   await row.getByRole("link", { name: "RevenueCat" }).click();
   await expect(page).toHaveURL(/\/connections\/conn-rc$/);
+  // P13.19: sync errors at the top, the feeds, then Assignments, Credential and the danger zone
   await expect(page.getByRole("heading", { level: 2 })).toHaveText([
-    "Assignments",
+    "Sync errors",
     "Data feeds",
+    "Assignments",
     "Credential",
-    "Errors",
+    "Danger zone",
   ]);
+  await expect(page.getByRole("table", { name: "Data feeds" })).toContainText("Subscriptions");
+  await expect(page.getByRole("link", { name: "Replace key" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Assign to a project" })).toBeVisible();
 });
 

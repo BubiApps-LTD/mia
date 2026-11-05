@@ -18,13 +18,14 @@ import pytest
 from fastapi.testclient import TestClient
 
 from mia.app import create_app
+from mia.connectors.base.jobs import credential_hold
 from mia.connectors.base.spec import ConnectorSpec, load_spec
 from mia.panel_api.security import CSRF_HEADER, SESSION_COOKIE, csrf_token
 from mia.scheduler import JobKind, JobQueue, Priority
 from mia.state import SqliteRecordStore
-from mia.state.connections import ConnectionStreamStore, credential_record_id
+from mia.state.connections import ConnectionStreamStore, credential_record_id, write_credential_record_id
 from mia.state.projects import ProjectStore
-from mia.vault import Vault
+from mia.vault import Secret, Vault
 
 PASSWORD = "correct horse battery staple"  # noqa: S105 - a test password
 EXAMPLE = Path(__file__).resolve().parents[1] / "fixtures" / "connectors" / "example" / "connector.yaml"
@@ -454,3 +455,57 @@ def test_sync_now_needs_a_session_and_csrf(data_dir: Path) -> None:
         assert c.post("/api/connections/conn-ex/sync").status_code == 401
         assert c.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
         assert c.post("/api/connections/conn-ex/sync").status_code == 403
+
+
+def test_disconnect_stops_syncing_deletes_the_credentials_and_keeps_the_data(client: TestClient) -> None:
+    """P13.19 (V-08): Disconnect deletes both credentials and the queued pulls; synced data stays (U-04)."""
+    engine = client.app.state.state_engine  # type: ignore[attr-defined]
+    _fresh(client)
+    store = ProjectStore(engine)
+    store.bind("p-snap", "conn-new", "ad_account", "act_9")
+    _put(client, "/api/connections/conn-new/credential", {"values": {"token": "t"}})
+    store.set_connection_status("conn-new", "active")
+    vault = Vault(client.app.state.master_key.key, SqliteRecordStore(engine))  # type: ignore[attr-defined]
+    vault.put(write_credential_record_id("conn-new"), Secret('{"token": "w"}'))
+    queue = JobQueue(engine)
+    done = queue.enqueue(JobKind.PULL, "conn-new", "campaigns", priority=Priority.PULL, now=NOW)
+    assert done is not None
+    queue.claim(done, NOW)
+    queue.complete(done, NOW)
+    queue.enqueue(JobKind.PULL, "conn-new", "insights_daily_country", priority=Priority.PULL, now=NOW)
+    queue.set_next_due("conn-new", "campaigns", NOW + timedelta(hours=6))
+    queue.enqueue(JobKind.PULL, "conn-ex", "campaigns", priority=Priority.PULL, now=NOW)
+
+    assert client.delete("/api/connections/conn-new").status_code == 403  # CSRF
+    assert client.delete("/api/connections/nope", headers=_headers(client)).status_code == 404
+    response = client.delete("/api/connections/conn-new", headers=_headers(client))
+    assert response.status_code == 200
+    c = response.json()["connection"]
+    assert (c["status"], c["credential_set"], c["writes_enabled"]) == ("disconnected", False, False)
+    assert c["sync"]["activity"] == "idle"
+    assert c["sync"]["next_run_at"] is None
+    assert c["sync"]["can_sync_now"] is False
+    assert not vault.exists(credential_record_id("conn-new"))
+    assert not vault.exists(write_credential_record_id("conn-new"))
+    # the queued pull is gone, the finished one (and its data) stays; another connection is untouched
+    assert [(j.source_id, j.status.value) for j in queue.jobs(kind=JobKind.PULL)] == [
+        ("conn-new", "done"),
+        ("conn-ex", "queued"),
+    ]
+    assert c["sync"]["has_data"] is True
+    # the connection and its assignments stay, so the synced data keeps its project (U-04, U-09)
+    detail = client.get("/api/connections/conn-new").json()
+    assert [b["selector_value"] for b in detail["bindings"]] == ["act_9"]
+    assert _post(client, "/api/connections/conn-new/sync").status_code == 409
+    # held in the scheduler until a new credential is saved
+    assert credential_hold(store)("conn-new") is True
+    # disconnecting again is harmless; saving a new key reconnects it as "untested"
+    assert client.delete("/api/connections/conn-new", headers=_headers(client)).status_code == 200
+    renewed = _put(client, "/api/connections/conn-new/credential", {"values": {"token": "t2"}}).json()
+    assert renewed["connection"]["status"] == "untested"
+    assert credential_hold(store)("conn-new") is False
+
+
+def test_disconnect_needs_a_session(data_dir: Path) -> None:
+    with TestClient(create_app()) as c:
+        assert c.delete("/api/connections/conn-ex").status_code == 401
