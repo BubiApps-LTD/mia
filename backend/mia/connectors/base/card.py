@@ -41,6 +41,10 @@ class DiscoveredPart:
     selector_type: str
     selector_value: str
     label: str
+    name: str | None = None
+    """The name the source gives the part on its own (no ID), e.g. a Google Ads account name; optional."""
+    detail: str | None = None
+    """A short fact the source reports with it, e.g. the account currency; optional."""
 
 
 @runtime_checkable

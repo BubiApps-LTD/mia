@@ -14,7 +14,7 @@ import { type SyntheticEvent, useState } from "react";
 import { ErrorState, LoadingState } from "@/components/states";
 import type { ConnectionDetail, DiscoveredPartInfo, StreamInfo } from "@/api/client";
 import { errorMessage, useApi } from "@/api/context";
-import { useConnection, useProjects } from "@/api/queries";
+import { useConnection, useProjects, useWriteSettings } from "@/api/queries";
 import { ErrorText, Field } from "@/components/form";
 import {
   AlertDialog,
@@ -113,7 +113,8 @@ function ConnectionView({ detail }: { detail: ConnectionDetail }) {
     <section className="space-y-8">
       {c.needs_sign_in ? <SignInBanner detail={detail} /> : null}
       <header className="space-y-3">
-        <div className="flex flex-wrap items-start justify-between gap-4">
+        {/* one header template for every connection page (R-12): title block, then the actions row */}
+        <div className="space-y-3">
           <div className="flex items-center gap-3">
             <ConnectionMark source={c.source} />
             <div className="space-y-1">
@@ -141,7 +142,7 @@ function ConnectionView({ detail }: { detail: ConnectionDetail }) {
               onClick={() => void discovery.run()}
             >
               <SearchIcon aria-hidden="true" />
-              Discover
+              Find apps and campaigns
             </Button>
             {c.level === "account" ? (
               // a project-only connection belongs to its project: nothing to assign (P13.20, V-04)
@@ -163,8 +164,8 @@ function ConnectionView({ detail }: { detail: ConnectionDetail }) {
         {canCheck ? null : (
           <p className="text-sm text-muted-foreground">
             {detail.connector_available
-              ? "Save a credential to test, discover and assign."
-              : "MIA can't sync this source yet, so test, discover and assign are off."}
+              ? "Save a credential to test it, find apps and campaigns, and assign them."
+              : "MIA can't sync this source yet, so testing, finding apps and campaigns, and assigning are off."}
           </p>
         )}
         <TestOutcome test={tester.result} />
@@ -570,7 +571,7 @@ export function SignInSection({ connectionId, source }: { connectionId: string; 
     <div className="space-y-2 rounded-md border border-border p-4">
       <p className="text-sm">
         This source reads with your own OAuth client. Sign in with a {provider} user that can read
-        the account; MIA keeps the token sealed and never shows it.
+        the account. MIA stores the sign-in encrypted and never shows it.
       </p>
       <Button onClick={() => void start()}>Sign in with {provider}</Button>
       {error === null ? null : <ErrorText>{error}</ErrorText>}
@@ -678,16 +679,20 @@ function WritesSection({ detail }: { detail: ConnectionDetail }) {
     window.location.assign(data.authorization_url);
   }
 
+  const readsWork = c.credential_set && !c.needs_sign_in;
   return (
     <section className="space-y-2" aria-labelledby="connection-writes">
       <h2 id="connection-writes" className="text-lg font-semibold">
-        Writes
+        Ad changes (optional)
       </h2>
       <p>
         {c.writes_enabled
-          ? "Writes are enabled: a separate write credential is saved. Every change still needs your approval on the Approvals page."
-          : "This connection is read-only. MIA asks for a credential that can change the ad account only when you enable writes here; reading keeps its own credential."}
+          ? `Your agent can suggest changes to this account. A second ${detail.user_oauth ? "sign-in" : "key"} with edit access is saved apart from the read one, and every change still waits for your approval in Approvals.`
+          : detail.user_oauth
+            ? `MIA only reads this account. To let your agent suggest changes for you to approve, connect a second ${provider} sign-in with edit access. It's stored separately and never shown.`
+            : "MIA only reads this account. To let your agent suggest changes for you to approve, add a second key with edit access. MIA tests it first, stores it separately and never shows it."}
       </p>
+      <MasterSwitchNote />
       {notice === null ? null : (
         <p role="status" className="text-sm">
           {notice}
@@ -696,17 +701,13 @@ function WritesSection({ detail }: { detail: ConnectionDetail }) {
       {c.writes_enabled ? (
         <DisableWrites onConfirm={() => void disable()} />
       ) : detail.user_oauth ? (
-        c.credential_set ? (
-          <div className="space-y-2 rounded-md border border-border p-4">
-            <p className="text-sm">
-              Sign in with a {provider} user that may change this account. The token is kept apart
-              from the read token, sealed and never shown.
-            </p>
-            <Button onClick={() => void signIn()}>Sign in with {provider} for writing</Button>
-          </div>
+        readsWork ? (
+          <Button variant="outline" onClick={() => void signIn()}>
+            Sign in with {provider} for ad changes
+          </Button>
         ) : (
           <p className="text-sm text-muted-foreground">
-            Save the OAuth client of this connection first.
+            Finish the read sign-in first. Ad changes use a second sign-in after that.
           </p>
         )
       ) : open ? (
@@ -769,6 +770,24 @@ function WritesSection({ detail }: { detail: ConnectionDetail }) {
       )}
       {error === null ? null : <ErrorText>{error}</ErrorText>}
     </section>
+  );
+}
+
+/**
+ * While the Guardrails master switch is off, the Ad changes section says so (R-09): a saved edit sign-in
+ * changes nothing until ad account changes are turned on there.
+ */
+function MasterSwitchNote() {
+  const settings = useWriteSettings();
+  if (settings.data === undefined || settings.data.master_switch) return null;
+  return (
+    <p className="text-sm text-muted-foreground" data-master-switch-note="">
+      Ad account changes are off in{" "}
+      <Link to="/actions/guardrails" className="font-medium text-foreground underline">
+        Guardrails
+      </Link>
+      , so nothing can be changed until you turn them on there.
+    </p>
   );
 }
 

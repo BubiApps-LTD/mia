@@ -74,6 +74,9 @@ function settings(): WriteSettings {
             connection_id: "conn-meta",
             display_name: "Shared Meta",
             daily_budget_increase_limit: null,
+            account_id: "act_1",
+            account_name: "Run Club Meta",
+            campaigns: [{ campaign_id: "c1", name: "Run Club iOS" }],
           },
         ],
       },
@@ -346,10 +349,11 @@ describe("Approvals page", () => {
     server.pending = 0;
     server.proposals = {};
     renderPanel(server);
-    expect(await screen.findByText("Ad account changes: Off")).toBeInTheDocument();
+    // the title says it once; the text does not repeat it (R-07)
+    expect(await screen.findByText("Ad account changes are off")).toBeInTheDocument();
     expect(
       screen.getByText(
-        "Ad account changes are off. Your agent can't suggest changes and nothing is sent. Turn them on in Guardrails.",
+        "Your agent can't suggest changes and nothing is sent. Turn them on in Guardrails.",
       ),
     ).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Review guardrails" })).toHaveAttribute(
@@ -513,7 +517,9 @@ describe("Approvals page", () => {
     await screen.findByRole("heading", { level: 1, name: "Guardrails" });
     const master = await screen.findByRole("switch", { name: /Allow ad account changes/ });
     expect(master).not.toBeChecked();
-    expect(screen.getByText("Ad account changes: Off")).toBeInTheDocument();
+    // the pill next to the "Ad account changes" heading says only the state (R-07)
+    const heading = screen.getByRole("heading", { level: 2, name: "Ad account changes" });
+    expect(heading.parentElement).toHaveTextContent(/^Ad account changesOff$/);
 
     fireEvent.click(master);
     const dialog = await screen.findByRole("alertdialog", { name: "Allow ad account changes?" });
@@ -530,7 +536,7 @@ describe("Approvals page", () => {
     await waitFor(() => {
       expect(screen.getByRole("switch", { name: /Allow ad account changes/ })).toBeChecked();
     });
-    expect(screen.getByText("Ad account changes: On")).toBeInTheDocument();
+    expect(heading.parentElement).toHaveTextContent(/^Ad account changesOn$/);
 
     // off is the kill switch: no dialog
     fireEvent.click(screen.getByRole("switch", { name: /Allow ad account changes/ }));
@@ -610,6 +616,88 @@ describe("Approvals page", () => {
     );
   });
 
+  it("names action types, accounts and campaigns in plain words, never params or IDs (P13.26, R-07, R-08)", async () => {
+    const server = new FakeActions();
+    const google = server.settings.platforms[1];
+    if (google === undefined) throw new Error("fixture");
+    google.constraints = [
+      "The budget is an average daily budget: daily spend can reach 2 times this amount.",
+    ];
+    google.actions[0] = {
+      ...(google.actions[0] as (typeof google.actions)[number]),
+      description: "Pause or start an entity (params: status = paused | active).",
+    };
+    google.accounts = [
+      {
+        connection_id: "conn-gads",
+        display_name: "Google Ads",
+        daily_budget_increase_limit: null,
+        account_id: "1234567890",
+        account_name: "Snap Notes Ads",
+        campaigns: [],
+      },
+    ];
+    renderPanel(server, "/actions/guardrails");
+    await screen.findByRole("switch", { name: /Allow ad account changes/ });
+    const page = document.body.textContent;
+    expect(page).not.toMatch(/params|entity|campaign\/ID/);
+    expect(
+      screen.getByRole("switch", { name: /Google Ads: Pause or resume a campaign/ }),
+    ).toHaveAccessibleDescription("Pause or resume a campaign, ad group or ad.");
+    expect(
+      screen.getByText(
+        "Google treats the budget as an average. Spend on a single day can reach twice the daily budget.",
+      ),
+    ).toBeInTheDocument();
+    // the refusal sentence matches the form next to it
+    expect(
+      screen.getByText(
+        "Daily budget increase limit for Snap Notes Ads (123-456-7890): not set. Your agent can't suggest budget increases until you set one.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByLabelText("Daily increase limit for Snap Notes Ads (123-456-7890)"),
+    ).toBeInTheDocument();
+    // the account select names the account; the campaign is picked from synced campaigns
+    const account = screen.getByLabelText("Ad account");
+    expect(
+      within(account)
+        .getAllByRole("option")
+        .map((o) => o.textContent),
+    ).toEqual(["Run Club Meta (act_1)", "Snap Notes Ads (123-456-7890)"]);
+    expect(
+      within(screen.getByLabelText("Campaign")).getByRole("option", { name: "Run Club iOS" }),
+    ).toBeInTheDocument();
+    fireEvent.change(account, { target: { value: "conn-gads" } });
+    expect(
+      await screen.findByText("Campaigns appear here after Google Ads syncs."),
+    ).toBeInTheDocument();
+    expect(screen.queryByLabelText("Campaign")).toBeNull();
+    expect(screen.getByRole("button", { name: "Save ceiling" })).toBeDisabled();
+
+    // a switch saves at once and says so; the account limit saves with its button and says so
+    fireEvent.click(screen.getByRole("switch", { name: /Meta Ads: Pause or resume a campaign/ }));
+    expect(
+      await within(screen.getByRole("group", { name: /for Meta Ads/ })).findByText("Saved."),
+    ).toBeInTheDocument();
+    fireEvent.change(
+      screen.getByLabelText("Daily increase limit for Snap Notes Ads (123-456-7890)"),
+      {
+        target: { value: "40" },
+      },
+    );
+    fireEvent.click(screen.getAllByRole("button", { name: "Save limit" })[1] as HTMLElement);
+    await expect.poll(() => server.requests.length).toBe(2);
+    expect(server.requests[1]).toEqual({
+      method: "PUT",
+      path: "/api/actions/settings/account-limit",
+      body: { connection_id: "conn-gads", amount: "40", currency: "USD" },
+    });
+    expect(
+      await within(screen.getByRole("list", { name: "Account limits" })).findByText("Saved."),
+    ).toBeInTheDocument();
+  });
+
   it("changes the master switch, an action type, a limit and a budget ceiling", async () => {
     const server = new FakeActions();
     renderPanel(server, "/actions/guardrails");
@@ -619,14 +707,14 @@ describe("Approvals page", () => {
     await waitFor(() => {
       expect(screen.getByRole("switch", { name: /Allow ad account changes/ })).toBeChecked();
     });
-    expect(screen.getByRole("switch", { name: /Meta Ads: Set bid target/ })).toBeDisabled();
-    fireEvent.click(screen.getByRole("switch", { name: /Meta Ads: Set status/ }));
+    expect(screen.getByRole("switch", { name: /Meta Ads: Change a bid target/ })).toBeDisabled();
+    fireEvent.click(screen.getByRole("switch", { name: /Meta Ads: Pause or resume a campaign/ }));
     fireEvent.change(screen.getByLabelText("Max budget increase per change (%)"), {
       target: { value: "20" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Save limits" }));
     await screen.findByText("Limits saved.");
-    fireEvent.change(screen.getByLabelText("Campaign"), { target: { value: "campaign/c1" } });
+    fireEvent.change(screen.getByLabelText("Campaign"), { target: { value: "c1" } });
     fireEvent.change(screen.getByLabelText("Ceiling per day"), { target: { value: "150" } });
     fireEvent.click(screen.getByRole("button", { name: "Save ceiling" }));
     await expect.poll(() => server.requests.length).toBe(4);
@@ -655,7 +743,7 @@ describe("Approvals accessibility (P2.10)", () => {
   it("has no critical or serious axe findings on the list", async () => {
     renderPanel(new FakeActions());
     await screen.findByRole("list", { name: "Suggested changes" });
-    await screen.findByText("Ad account changes: Off");
+    await screen.findByText("Ad account changes are off");
     await expectAccessible();
   });
 

@@ -1708,6 +1708,15 @@ export interface components {
         };
         /** AccountInfo */
         AccountInfo: {
+            /** Account Id */
+            account_id?: string | null;
+            /** Account Name */
+            account_name?: string | null;
+            /**
+             * Campaigns
+             * @default []
+             */
+            campaigns: components["schemas"]["CampaignChoice"][];
             /** Connection Id */
             connection_id: string;
             daily_budget_increase_limit: components["schemas"]["BudgetAmount"] | null;
@@ -1992,6 +2001,8 @@ export interface components {
              * @enum {string}
              */
             method: "auto" | "manual";
+            /** Name */
+            name?: string | null;
             /** Selector Type */
             selector_type: string;
             /** Selector Value */
@@ -2005,6 +2016,13 @@ export interface components {
             amount: string;
             /** Currency */
             currency: string;
+        };
+        /** CampaignChoice */
+        CampaignChoice: {
+            /** Campaign Id */
+            campaign_id: string;
+            /** Name */
+            name: string | null;
         };
         /**
          * CardConnection
@@ -2341,8 +2359,12 @@ export interface components {
         };
         /** DiscoveredPartInfo */
         DiscoveredPartInfo: {
+            /** Detail */
+            detail?: string | null;
             /** Label */
             label: string;
+            /** Name */
+            name?: string | null;
             /** Project Id */
             project_id: string | null;
             /** Project Name */

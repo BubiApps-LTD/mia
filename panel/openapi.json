@@ -85,6 +85,36 @@
       "AccountInfo": {
         "additionalProperties": false,
         "properties": {
+          "account_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account Id"
+          },
+          "account_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account Name"
+          },
+          "campaigns": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/CampaignChoice"
+            },
+            "title": "Campaigns",
+            "type": "array"
+          },
           "connection_id": {
             "title": "Connection Id",
             "type": "string"
@@ -981,6 +1011,17 @@
             "title": "Method",
             "type": "string"
           },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
           "selector_type": {
             "title": "Selector Type",
             "type": "string"
@@ -1021,6 +1062,32 @@
           "currency"
         ],
         "title": "BudgetAmount",
+        "type": "object"
+      },
+      "CampaignChoice": {
+        "additionalProperties": false,
+        "properties": {
+          "campaign_id": {
+            "title": "Campaign Id",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "required": [
+          "campaign_id",
+          "name"
+        ],
+        "title": "CampaignChoice",
         "type": "object"
       },
       "CardConnection": {
@@ -2120,9 +2187,31 @@
       "DiscoveredPartInfo": {
         "additionalProperties": false,
         "properties": {
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
           "label": {
             "title": "Label",
             "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
           },
           "project_id": {
             "anyOf": [

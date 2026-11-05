@@ -222,6 +222,11 @@ class ProjectStore:
         self._engine = engine
         self._clock = clock or (lambda: datetime.now(UTC))
 
+    @property
+    def engine(self) -> Engine:
+        """The ``state.sqlite`` engine, for the stores that sit next to the project model."""
+        return self._engine
+
     # --- projects -----------------------------------------------------------------------------------------
 
     def create_project(

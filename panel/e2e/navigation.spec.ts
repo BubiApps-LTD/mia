@@ -139,7 +139,12 @@ const API: Record<string, unknown> = {
           },
         ],
         accounts: [
-          { connection_id: "conn-meta", display_name: "Meta", daily_budget_increase_limit: null },
+          {
+            connection_id: "conn-meta",
+            display_name: "Meta",
+            daily_budget_increase_limit: null,
+            campaigns: [],
+          },
         ],
       },
       { platform: "google_ads", constraints: [], actions: [], accounts: [] },
@@ -496,7 +501,9 @@ test("Guardrails turns writes on only through the confirm dialog; Settings has s
   expect(writes).toEqual([]);
   await page.getByRole("switch", { name: /Allow ad account changes/ }).click();
   await page.getByRole("button", { name: "Turn on" }).click();
-  await expect(page.getByText("Ad account changes: On")).toBeVisible();
+  await expect(
+    page.getByRole("heading", { level: 2, name: "Ad account changes" }).locator(".."),
+  ).toContainText("On");
   expect(writes).toEqual([{ on: true }]);
 
   await page.goto("/settings");

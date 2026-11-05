@@ -100,6 +100,7 @@ export type ActionOutcome = components["schemas"]["ActionOutcome"];
 export type WriteSettings = components["schemas"]["WriteSettings"];
 export type PlatformSettings = components["schemas"]["PlatformSettings"];
 export type LimitInfo = components["schemas"]["LimitInfo"];
+export type AccountInfo = components["schemas"]["AccountInfo"];
 
 let currentCsrfToken: string | null = null;
 

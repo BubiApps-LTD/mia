@@ -233,8 +233,18 @@ test("Connections opens the catalog in a dialog that Esc closes", async ({ page 
 // state, so the project's "Connected to this project" list reads what the dialog saved and assigned. Like
 // the real connector, discovery fails until the Google sign-in brought a token (P13 review r1).
 const CUSTOMERS = [
-  { id: "1234567890", label: "Snap Notes Ads (1234567890, USD)" },
-  { id: "9876543210", label: "Other Studio Ads (9876543210, EUR)" },
+  {
+    id: "1234567890",
+    label: "Snap Notes Ads (1234567890, USD)",
+    name: "Snap Notes Ads",
+    detail: "USD",
+  },
+  {
+    id: "9876543210",
+    label: "Other Studio Ads (9876543210, EUR)",
+    name: "Other Studio Ads",
+    detail: "EUR",
+  },
 ];
 
 async function fakeGoogleAdsApi(
@@ -306,6 +316,8 @@ async function fakeGoogleAdsApi(
             selector_type: "ad_account",
             selector_value: c.id,
             label: c.label,
+            name: c.name,
+            detail: c.detail,
             project_id: state.bound.includes(c.id) ? "p-1" : null,
             project_name: state.bound.includes(c.id) ? "Snap Notes" : null,
           })),
@@ -382,14 +394,16 @@ test("Google Ads: connect the shared account, sign in, discover two customers, a
   await manage.getByRole("button", { name: "Find apps and campaigns" }).click();
   const table = manage.getByRole("table");
   await expect(table.getByRole("row")).toHaveCount(1 + CUSTOMERS.length);
-  for (const c of CUSTOMERS) await expect(table).toContainText(c.label);
+  // R-10: the account name with a muted "123-456-7890 · USD" line, no Part or ID column
+  for (const c of CUSTOMERS) await expect(table).toContainText(c.name);
+  await expect(table).toContainText("123-456-7890 · USD");
   expect(await blockingFindings(page), "axe on the Manage dialog").toEqual([]);
   await manage
-    .getByRole("button", { name: `Assign to this project: ${CUSTOMERS[0]?.label ?? ""}` })
+    .getByRole("button", { name: `Add to Snap Notes: ${CUSTOMERS[0]?.name ?? ""}` })
     .click();
   await expect(table.getByRole("row", { name: /Snap Notes Ads/ })).toContainText("This project");
   await expect(
-    manage.getByRole("button", { name: `Assign to this project: ${CUSTOMERS[1]?.label ?? ""}` }),
+    manage.getByRole("button", { name: `Add to Snap Notes: ${CUSTOMERS[1]?.name ?? ""}` }),
   ).toBeVisible();
   expect(state.bound).toEqual([CUSTOMERS[0]?.id]);
   await page.keyboard.press("Escape");
@@ -397,6 +411,6 @@ test("Google Ads: connect the shared account, sign in, discover two customers, a
   const connected = page.getByRole("list", { name: "Connected to this project" });
   await expect(connected.getByRole("listitem")).toHaveCount(1);
   await expect(connected).toContainText("Google Ads");
-  await expect(connected).toContainText(/1234567890/);
-  await expect(connected).not.toContainText("9876543210");
+  await expect(connected).toContainText(/123-456-7890/);
+  await expect(connected).not.toContainText("987-654-3210");
 });

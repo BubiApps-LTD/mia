@@ -146,11 +146,11 @@ describe("provider dialog", () => {
     const table = await screen.findByRole("table");
     const rows = within(table).getAllByRole("row").slice(1);
     expect(rows.map((r) => r.textContent)).toEqual([
-      "Snap Notes adsAd accountact_1Assign to this project",
-      "Run Club adsAd accountact_2Run Club",
+      "Snap Notes adsAd account · act_1Add to Snap Notes",
+      "Run Club adsAd account · act_2Run Club",
     ]);
     // the visible text starts the name (WCAG 2.5.3, axe label-content-name-mismatch; P13.24)
-    click("Assign to this project: Snap Notes ads");
+    click("Add to Snap Notes: Snap Notes ads");
     expect(await within(table).findByText("This project")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled();
     expect(
@@ -228,6 +228,40 @@ describe("provider dialog", () => {
     // a shared source can add another account on purpose; that is the only way to a new Connect
     click("Connect another");
     expect(screen.getByRole("form", { name: "Connect Example Ads" })).toBeInTheDocument();
+  });
+
+  it("names Google Ads accounts with a muted ID line and closes Manage with Done (P13.26, R-10)", async () => {
+    const fake = new FakeSources();
+    fake.cards = [{ ...adsCard([connection()]), source: "google_ads", display_name: "Google Ads" }];
+    fake.parts = [
+      {
+        selector_type: "ad_account",
+        selector_value: "1234567890",
+        label: "Snap Notes Ads (1234567890, USD)",
+        name: "Snap Notes Ads",
+        detail: "USD",
+        project_id: null,
+        project_name: null,
+      },
+    ];
+    renderCatalog(fake);
+    const dialog = await openTile(/^Manage Google Ads/);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Find apps and campaigns" }));
+    const table = await within(dialog).findByRole("table");
+    expect(
+      within(table)
+        .getAllByRole("columnheader")
+        .map((h) => h.textContent),
+    ).toEqual(["Name", "Project"]); // no "Part" or ID column
+    const [row] = within(table).getAllByRole("row").slice(1);
+    expect(row?.querySelector("[data-part-detail]")).toHaveTextContent("123-456-7890 · USD");
+    expect(row).toHaveTextContent(/^Snap Notes Ads123-456-7890 · USDAdd to Snap Notes$/);
+    expect(dialog).not.toHaveTextContent(/\bPart\b|Assign to this project/);
+    // one primary in the footer: Done closes the dialog; Open connection stays secondary
+    const done = within(dialog).getByRole("button", { name: "Done" });
+    expect(done.className).toMatch(/bg-primary/);
+    fireEvent.click(done);
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("assigns a part by its ID from a shared source's Manage view (P13.20)", async () => {

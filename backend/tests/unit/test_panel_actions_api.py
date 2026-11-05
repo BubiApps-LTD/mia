@@ -16,6 +16,7 @@ import hashlib
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -29,8 +30,10 @@ from mia.actions.store import ProposalStore
 from mia.app import create_app
 from mia.panel_api import actions as panel_actions
 from mia.panel_api.security import CSRF_HEADER, SESSION_COOKIE, csrf_token, totp_code
+from mia.state.part_names import PartNameStore
 from mia.state.projects import ProjectStore
 from mia.state.schema import action_approvals, action_dispatches
+from mia.supervisor import NoGeneration, QueryResult
 from tests.unit.test_action_proposals import ALL, CONN, LINK, Clock, enable_writes
 from tests.unit.test_approval_service import (
     ALL_SPECS,
@@ -355,7 +358,14 @@ def test_guardrail_settings_are_changed_and_audited(panel: Panel) -> None:
     assert settings["master_switch"] is True
     meta = next(p for p in settings["platforms"] if p["platform"] == "meta_ads")
     assert meta["accounts"] == [
-        {"connection_id": CONN, "display_name": "Shared Meta", "daily_budget_increase_limit": None}
+        {
+            "connection_id": CONN,
+            "display_name": "Shared Meta",
+            "daily_budget_increase_limit": None,
+            "account_id": None,
+            "account_name": None,
+            "campaigns": [],
+        }
     ]
     toggles = {a["action_type"]: a for a in meta["actions"]}
     assert toggles["set_status"] == {
@@ -399,3 +409,71 @@ def test_guardrail_settings_are_changed_and_audited(panel: Panel) -> None:
     assert negative.status_code == 422
     foreign = panel.put("/api/actions/settings/account-limit", {**account, "connection_id": "conn-gone"})
     assert foreign.status_code == 422
+
+
+class _Campaigns:
+    """A query worker that answers the Guardrails campaign read with fixed rows."""
+
+    def __init__(self, rows: tuple[tuple[Any, ...], ...]) -> None:
+        self.rows = rows
+        self.sql: list[str] = []
+
+    def query(self, sql: str, **_: Any) -> QueryResult:
+        self.sql.append(sql)
+        return QueryResult(("platform", "account_id", "campaign_id", "name"), self.rows, False, Path("g1"))
+
+
+class _NoGeneration:
+    def query(self, sql: str, **_: Any) -> QueryResult:
+        raise NoGeneration("no_generation", "no generation yet")
+
+
+def test_guardrails_name_the_account_and_list_its_synced_campaigns(panel: Panel) -> None:
+    """P13.26 (R-08): account options carry the account name and ID; the campaign picker lists synced ones."""
+    projects = ProjectStore(panel.engine)
+    projects.add_connection("conn-gads", source="google_ads", level="account", display_name="Google Ads")
+    PartNameStore(panel.engine).save("conn-gads", [("ad_account", "1234567890", "Snap Notes Ads", "USD")])
+    PartNameStore(panel.engine).save("conn-gads", [("ad_account", "1234567890", "Snap Notes Ads", "USD")])
+    panel.client.app.state.query_worker = lambda: _NoGeneration()  # type: ignore[attr-defined]
+    google = next(
+        p
+        for p in panel.client.get("/api/actions/settings").json()["platforms"]
+        if p["platform"] == "google_ads"
+    )
+    [account] = google["accounts"]
+    assert (account["account_id"], account["account_name"], account["campaigns"]) == (
+        "1234567890",
+        "Snap Notes Ads",
+        [],  # before the first sync: the panel says campaigns appear after Google Ads syncs
+    )
+
+    worker = _Campaigns(
+        (
+            ("google_ads", "1234567890", "111", "Kashbok iOS"),
+            ("google_ads", "9999999999", "222", "Another account"),
+            ("meta_ads", "1234567890", "333", "Same ID, other platform"),
+        )
+    )
+    panel.client.app.state.query_worker = lambda: worker  # type: ignore[attr-defined]
+    google = next(
+        p
+        for p in panel.client.get("/api/actions/settings").json()["platforms"]
+        if p["platform"] == "google_ads"
+    )
+    assert google["accounts"][0]["campaigns"] == [{"campaign_id": "111", "name": "Kashbok iOS"}]
+    assert worker.sql == [panel_actions._CAMPAIGNS_SQL]  # fixed SQL, no user text
+
+
+def test_an_assigned_account_is_used_when_discovery_never_ran(panel: Panel) -> None:
+    projects = ProjectStore(panel.engine)
+    projects.add_connection("conn-gads", source="google_ads", level="account", display_name="Google Ads")
+    projects.bind("p1", "conn-gads", "ad_account", "5550001111")
+    google = next(
+        p
+        for p in panel.client.get("/api/actions/settings").json()["platforms"]
+        if p["platform"] == "google_ads"
+    )
+    assert (google["accounts"][0]["account_id"], google["accounts"][0]["account_name"]) == (
+        "5550001111",
+        None,
+    )

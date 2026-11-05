@@ -38,6 +38,7 @@ import { keyWorksText } from "@/connections/feeds";
 import { FailureText, StatusBadge, SyncNowButton, TestOutcome } from "@/connections/parts";
 import { expiryText } from "@/connections/shared";
 import { firstSyncText, keyState } from "@/connections/state";
+import { formatAccountId } from "@/lib/ad-account";
 import { SELECT_CLASS, SELECTOR_LABELS, useProjectUpdate } from "@/projects/shared";
 import { credentialLabel } from "@/sources/field-label";
 import { ProviderMark } from "@/sources/provider-mark";
@@ -129,6 +130,7 @@ export function ProviderDialog({
             card={card}
             projectId={projectId}
             initialConnectionId={initialConnectionId}
+            onDone={onClose}
             onConnectAnother={
               // A project-only source in a project has its one key; elsewhere another can be added.
               shared || projectId === null
@@ -655,11 +657,13 @@ function ManageView({
   projectId,
   initialConnectionId,
   onConnectAnother,
+  onDone,
 }: {
   card: SourceCard;
   projectId: string | null;
   initialConnectionId: string | undefined;
   onConnectAnother: (() => void) | null;
+  onDone: () => void;
 }) {
   const connections = card.connections;
   const [connectionId, setConnectionId] = useState(
@@ -737,6 +741,7 @@ function ManageView({
             </Link>
           </Button>
         )}
+        <Button onClick={onDone}>Done</Button>
       </DialogFooter>
     </div>
   );
@@ -797,6 +802,9 @@ function ConnectionChecks({
   const updateProject = useProjectUpdate();
   const tester = useConnectionTest(connectionId);
   const captionId = useId();
+  const projects = useProjects();
+  const projectName =
+    projects.data?.find((p) => p.project_id === projectId)?.name ?? "this project";
   const [parts, setParts] = useState<DiscoveredPartInfo[] | null>(null);
   const [discoveryError, setDiscoveryError] = useState<CardError | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -872,7 +880,7 @@ function ConnectionChecks({
           {card.display_name} shows nothing to this credential yet.
         </p>
       ) : (
-        <table className="w-full text-left text-sm" aria-describedby={captionId}>
+        <table className="w-full table-fixed text-left text-sm" aria-describedby={captionId}>
           <caption id={captionId} className="sr-only">
             What the {card.display_name} credential sees
           </caption>
@@ -881,47 +889,66 @@ function ConnectionChecks({
               <th scope="col" className="py-2">
                 Name
               </th>
-              <th scope="col">Part</th>
-              <th scope="col">ID</th>
-              <th scope="col">Project</th>
+              <th scope="col" className="w-48 py-2 pl-4">
+                Project
+              </th>
             </tr>
           </thead>
           <tbody>
-            {parts.map((part) => (
-              <tr
-                key={`${part.selector_type}/${part.selector_value}`}
-                className="border-b border-border"
-              >
-                <td className="py-2">{part.label}</td>
-                <td>
-                  {part.selector_type in SELECTOR_LABELS
-                    ? SELECTOR_LABELS[part.selector_type as keyof typeof SELECTOR_LABELS]
-                    : part.selector_type}
-                </td>
-                <td className="font-mono">{part.selector_value}</td>
-                <td>
-                  {part.project_id === projectId ? (
-                    "This project"
-                  ) : part.project_id !== null ? (
-                    (part.project_name ?? part.project_id)
-                  ) : (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      aria-label={`Assign to this project: ${part.label}`}
-                      onClick={() => void mark(part)}
-                    >
-                      Assign to this project
-                    </Button>
-                  )}
-                </td>
-              </tr>
-            ))}
+            {parts.map((part) => {
+              const name = part.name ?? part.label;
+              return (
+                <tr
+                  key={`${part.selector_type}/${part.selector_value}`}
+                  className="border-b border-border align-middle"
+                >
+                  <td className="py-2 pr-2">
+                    <span className="block break-words">{name}</span>
+                    <span className="block text-xs text-muted-foreground" data-part-detail="">
+                      {partDetail(card.source, part)}
+                    </span>
+                  </td>
+                  <td className="py-2 pl-4">
+                    {part.project_id === projectId ? (
+                      "This project"
+                    ) : part.project_id !== null ? (
+                      (part.project_name ?? part.project_id)
+                    ) : (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        aria-label={`Add to ${projectName}: ${name}`}
+                        onClick={() => void mark(part)}
+                      >
+                        Add to {projectName}
+                      </Button>
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       )}
     </div>
   );
+}
+
+/**
+ * The muted line under a found part's name (R-10): the account ID in the network's format and what the
+ * source reports with it ("123-456-7890 · USD"), else what kind of part it is and its ID.
+ */
+function partDetail(source: string, part: DiscoveredPartInfo): string {
+  const id =
+    part.selector_type === "ad_account"
+      ? formatAccountId(source, part.selector_value)
+      : part.selector_value;
+  if (part.detail !== null && part.detail !== undefined) return `${id} · ${part.detail}`;
+  const kind =
+    part.selector_type in SELECTOR_LABELS
+      ? SELECTOR_LABELS[part.selector_type as keyof typeof SELECTOR_LABELS]
+      : null;
+  return kind === null ? id : `${kind} · ${id}`;
 }
 
 type SelectorType = BindingCreate["selector_type"];

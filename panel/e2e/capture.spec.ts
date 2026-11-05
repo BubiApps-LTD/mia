@@ -48,8 +48,18 @@ const GADS = {
   customerId: "123-456-7890",
 };
 const GADS_CUSTOMERS = [
-  { id: "1234567890", label: "Snap Notes Ads (1234567890, USD)" },
-  { id: "9876543210", label: "Other Studio Ads (9876543210, EUR)" },
+  {
+    id: "1234567890",
+    label: "Snap Notes Ads (1234567890, USD)",
+    name: "Snap Notes Ads",
+    detail: "USD",
+  },
+  {
+    id: "9876543210",
+    label: "Other Studio Ads (9876543210, EUR)",
+    name: "Other Studio Ads",
+    detail: "EUR",
+  },
 ];
 
 interface Shot {
@@ -170,6 +180,8 @@ function discovered(source: string | undefined) {
           selector_type: "ad_account",
           selector_value: c.id,
           label: c.label,
+          name: c.name,
+          detail: c.detail,
         }))
       : [{ selector_type: "rc_project", selector_value: RC_PROJECT.id, label: RC_PROJECT.label }];
   return {
@@ -344,7 +356,7 @@ async function walkGoogleAds(page: Page, p: string): Promise<void> {
     ready: table.getByRole("row").nth(GADS_CUSTOMERS.length),
   });
   await manage
-    .getByRole("button", { name: `Assign to this project: ${GADS_CUSTOMERS[0]?.label ?? ""}` })
+    .getByRole("button", { name: new RegExp(`^Add to .+: ${GADS_CUSTOMERS[0]?.name ?? ""}$`) })
     .click();
   await expect(table.getByRole("row", { name: /Snap Notes Ads/ })).toContainText("This project");
   await shoot(page, "dialog-google-ads-assigned", "dialog");

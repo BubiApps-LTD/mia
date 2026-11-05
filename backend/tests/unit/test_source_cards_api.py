@@ -113,7 +113,7 @@ class FakeCardConnector:
         self._check(credential)
         return [
             DiscoveredPart("ad_account", "act_2", "Run Club ads"),
-            DiscoveredPart("ad_account", "act_1", "Snap Notes ads"),
+            DiscoveredPart("ad_account", "act_1", "Snap Notes ads", name="Snap Notes Ads", detail="USD"),
             DiscoveredPart("ad_account", "act_1", "duplicate"),
             DiscoveredPart("pixel", "px_1", "not a binding type"),
         ]
@@ -345,6 +345,8 @@ def test_discovery_lists_parts_with_their_project(client: TestClient) -> None:
             "selector_type": "ad_account",
             "selector_value": "act_1",
             "label": "Snap Notes ads",
+            "name": "Snap Notes Ads",
+            "detail": "USD",
             "project_id": "p-snap",
             "project_name": "Snap Notes",
         },
@@ -352,10 +354,15 @@ def test_discovery_lists_parts_with_their_project(client: TestClient) -> None:
             "selector_type": "ad_account",
             "selector_value": "act_2",
             "label": "Run Club ads",
+            "name": None,
+            "detail": None,
             "project_id": None,
             "project_name": None,
         },
     ]
+    # P13.26 (R-27): the reported name is kept, so the project's Sources tab names the account.
+    detail = client.get("/api/projects/p-snap").json()
+    assert [(b["selector_value"], b["name"]) for b in detail["bindings"]] == [("act_1", "Snap Notes Ads")]
     failed = _post(client, f"/api/connections/{_connect(client, 'bad')}/discover").json()
     assert (failed["ok"], failed["parts"], failed["error"]["fix_url"]) == (False, [], GUIDE)
 

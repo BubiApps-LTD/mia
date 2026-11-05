@@ -4,6 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 
 import type { BindingCreate, ProjectDetail } from "@/api/client";
 import { CONNECTIONS_QUERY_KEY, PROJECTS_QUERY_KEY, projectQueryKey } from "@/api/queries";
+import { formatAccountId } from "@/lib/ad-account";
 
 export { SELECT_CLASS } from "@/theme/controls";
 
@@ -51,21 +52,38 @@ const ASSIGNED_WORDS: Record<BindingCreate["selector_type"], string> = {
   repo: "Repository",
 };
 
-/** One assigned part in plain words with its ID apart, e.g. `{ words: "Campaigns in", id: "act_123" }`. */
+/**
+ * One assigned part in plain words with its ID apart, e.g. `{ words: "Campaigns in", name: null,
+ * id: "act_123" }`; with the name the source reported (P13.26, R-27) `name` is "Snap Notes Ads" and `id`
+ * is written the network's way ("123-456-7890").
+ */
 export interface AssignedPart {
   words: string;
+  name: string | null;
   id: string;
 }
 
-/** The parts of a connection assigned to a project, in plain words ("Campaigns in act_123", "App …"). */
+/**
+ * The parts of a connection assigned to a project, in plain words ("Campaigns in Snap Notes Ads
+ * (123-456-7890)", "Campaigns in act_123", "App …").
+ */
 export function assignedParts(
-  bindings: readonly { selector_type: string; selector_value: string }[],
+  bindings: readonly {
+    source?: string;
+    selector_type: string;
+    selector_value: string;
+    name?: string | null;
+  }[],
 ): AssignedPart[] {
   return bindings.map((b) => ({
     words:
       b.selector_type in ASSIGNED_WORDS
         ? ASSIGNED_WORDS[b.selector_type as BindingCreate["selector_type"]]
         : "Part",
-    id: b.selector_value,
+    name: b.name ?? null,
+    id:
+      b.selector_type === "ad_account"
+        ? formatAccountId(b.source ?? "", b.selector_value)
+        : b.selector_value,
   }));
 }

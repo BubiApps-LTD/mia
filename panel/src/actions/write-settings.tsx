@@ -4,10 +4,18 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { type SyntheticEvent, useState } from "react";
 
-import type { LimitInfo, PlatformSettings, WriteSettings } from "@/api/client";
+import type { AccountInfo, LimitInfo, PlatformSettings, WriteSettings } from "@/api/client";
 import { errorMessage, useApi } from "@/api/context";
 import { WRITE_SETTINGS_QUERY_KEY, useWriteSettings } from "@/api/queries";
-import { platformLabel, UNDO_NOTICE, words } from "@/actions/shared";
+import {
+  actionHint,
+  actionLabel,
+  constraintText,
+  platformLabel,
+  UNDO_NOTICE,
+  words,
+} from "@/actions/shared";
+import { accountLabel } from "@/lib/ad-account";
 import { QueryFallback } from "@/components/states";
 import { ErrorText, Field } from "@/components/form";
 import { SwitchField } from "@/components/switch-field";
@@ -45,16 +53,43 @@ export const MASTER_OFF_TEXT =
 export const MASTER_ON_TEXT =
   "On. Your agent can suggest the changes you allow below. Nothing is sent until you approve it.";
 
-/** "Ad account changes: On/Off" as a badge; the state is in the words, never in the colour alone. */
-export function MasterSwitchBadge({ on }: { on: boolean }) {
-  return <Badge variant={on ? "warning" : "muted"}>Ad account changes: {on ? "On" : "Off"}</Badge>;
+/**
+ * "On"/"Off" as a badge; the state is in the words, never in the colour alone. Next to the "Ad account
+ * changes" heading it says only On or Off (R-07); elsewhere `named` adds what is on.
+ */
+export function MasterSwitchBadge({ on, named = false }: { on: boolean; named?: boolean }) {
+  const state = on ? "On" : "Off";
+  return (
+    <Badge variant={on ? "warning" : "muted"}>
+      {named ? `Ad account changes: ${state}` : state}
+    </Badge>
+  );
+}
+
+/** "Saved." after a change went through: the one save indicator every card uses (R-19). */
+function SavedNote({ text = "Saved." }: { text?: string }) {
+  return (
+    <p role="status" className="text-sm text-muted-foreground">
+      {text}
+    </p>
+  );
+}
+
+/** The account in the panel's words: "Snap Notes Ads (123-456-7890)" (R-08). */
+function accountName(platform: string, account: AccountInfo): string {
+  return accountLabel({
+    source: platform,
+    id: account.account_id,
+    name: account.account_name,
+    fallback: account.display_name,
+  });
 }
 
 /**
  * The write master switch (S-05; off by default). Turning it on asks first in a confirm dialog
  * (persona finding E-20); turning it off is immediate, because it is the kill switch.
  */
-function MasterSwitch({ on }: { on: boolean }) {
+function MasterSwitch({ on, reauthentication }: { on: boolean; reauthentication: string }) {
   const client = useApi();
   const change = useSettingsChange();
   const [confirming, setConfirming] = useState(false);
@@ -87,6 +122,9 @@ function MasterSwitch({ on }: { on: boolean }) {
         }}
         hint={on ? MASTER_ON_TEXT : MASTER_OFF_TEXT}
       />
+      <p className="text-sm text-muted-foreground">
+        MIA asks for your password again before these changes: {reauthentication}.
+      </p>
       {error === null ? null : <ErrorText>{error}</ErrorText>}
       <AlertDialog open={confirming} onOpenChange={setConfirming}>
         <AlertDialogContent>
@@ -107,41 +145,38 @@ function MasterSwitch({ on }: { on: boolean }) {
   );
 }
 
-function AccountLimit({
-  connectionId,
-  label,
-  current,
-}: {
-  connectionId: string;
-  label: string;
-  current: { amount: string; currency: string } | null;
-}) {
+function AccountLimit({ platform, account }: { platform: string; account: AccountInfo }) {
   const client = useApi();
   const change = useSettingsChange();
+  const current = account.daily_budget_increase_limit;
+  const label = accountName(platform, account);
   const [amount, setAmount] = useState(current?.amount ?? "");
   const [currency, setCurrency] = useState(current?.currency ?? "USD");
   const [error, setError] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
   async function save(clear: boolean) {
-    setError(
-      await change(
-        client.PUT("/api/actions/settings/account-limit", {
-          body: {
-            connection_id: connectionId,
-            amount: clear ? null : amount.trim(),
-            currency: clear ? null : currency.trim(),
-          },
-        }),
-        "The account limit could not be saved.",
-      ),
+    setSaved(false);
+    const failure = await change(
+      client.PUT("/api/actions/settings/account-limit", {
+        body: {
+          connection_id: account.connection_id,
+          amount: clear ? null : amount.trim(),
+          currency: clear ? null : currency.trim(),
+        },
+      }),
+      "The account limit could not be saved.",
     );
+    setError(failure);
+    setSaved(failure === null);
+    if (clear && failure === null) setAmount("");
   }
   return (
     <li className="space-y-2">
       <p className="text-sm">
-        {label}:{" "}
+        Daily budget increase limit for {label}:{" "}
         {current === null
-          ? "no daily budget increase limit; budget increases are refused"
-          : `daily budget increases up to ${current.amount} ${current.currency}`}
+          ? "not set. Your agent can't suggest budget increases until you set one."
+          : `up to ${current.amount} ${current.currency} a day in total.`}
       </p>
       <form
         className="flex flex-wrap items-end gap-2"
@@ -157,6 +192,7 @@ function AccountLimit({
               inputMode="decimal"
               value={amount}
               onChange={(e) => {
+                setSaved(false);
                 setAmount(e.target.value);
               }}
             />
@@ -170,6 +206,7 @@ function AccountLimit({
               maxLength={3}
               value={currency}
               onChange={(e) => {
+                setSaved(false);
                 setCurrency(e.target.value);
               }}
             />
@@ -185,7 +222,32 @@ function AccountLimit({
         )}
       </form>
       {error === null ? null : <ErrorText>{error}</ErrorText>}
+      {saved && error === null ? <SavedNote /> : null}
     </li>
+  );
+}
+
+/** The daily budget increase limit of every connected ad account, one card (R-07, R-19). */
+function AccountLimits({ platforms }: { platforms: PlatformSettings[] }) {
+  const accounts = platforms.flatMap((p) => p.accounts.map((a) => ({ platform: p.platform, a })));
+  if (accounts.length === 0) return null;
+  return (
+    <section
+      aria-labelledby="account-limits-heading"
+      className="space-y-3 rounded-lg border border-border bg-card p-4"
+    >
+      <h2 id="account-limits-heading" className="text-lg font-semibold">
+        Daily budget increase limit per account
+      </h2>
+      <p className="text-sm text-muted-foreground">
+        The most all budget increases in one account may add in a day.
+      </p>
+      <ul className="space-y-4" aria-label="Account limits">
+        {accounts.map(({ platform, a }) => (
+          <AccountLimit key={a.connection_id} platform={platform} account={a} />
+        ))}
+      </ul>
+    </section>
   );
 }
 
@@ -199,16 +261,18 @@ function Platform({ platform }: { platform: PlatformSettings }) {
   const client = useApi();
   const change = useSettingsChange();
   const [error, setError] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
   const name = platformLabel(platform.platform);
   async function toggle(actionType: string, enabled: boolean) {
-    setError(
-      await change(
-        client.PUT("/api/actions/settings/enablement", {
-          body: { platform: platform.platform, action_type: actionType, enabled },
-        }),
-        "The action type could not be changed.",
-      ),
+    setSaved(false);
+    const failure = await change(
+      client.PUT("/api/actions/settings/enablement", {
+        body: { platform: platform.platform, action_type: actionType, enabled },
+      }),
+      "The action type could not be changed.",
     );
+    setError(failure);
+    setSaved(failure === null);
   }
   // A platform with no connection has nothing to change; one with a type still on keeps its switches,
   // so it can be turned off.
@@ -227,14 +291,18 @@ function Platform({ platform }: { platform: PlatformSettings }) {
   return (
     <li>
       <fieldset className="space-y-3 rounded-lg border border-border bg-card p-4">
-        <legend className="px-1 font-semibold">Changes your agent may suggest for {name}</legend>
+        <legend className="sr-only">Changes your agent may suggest for {name}</legend>
+        <h3 aria-hidden="true" className="font-semibold">
+          Changes your agent may suggest for {name}
+        </h3>
+        <p className="text-sm text-muted-foreground">Each switch saves as soon as you flip it.</p>
         <ul className="space-y-2" aria-label={`${name} action types`}>
           {platform.actions.map((action) => (
             <li key={action.action_type}>
               <SwitchField
                 label={
                   <>
-                    <span className="sr-only">{name}:</span> {sentence(action.action_type)}
+                    <span className="sr-only">{name}:</span> {actionLabel(action.action_type)}
                     {action.supported ? null : (
                       <span className="font-normal text-muted-foreground">
                         {" "}
@@ -246,32 +314,21 @@ function Platform({ platform }: { platform: PlatformSettings }) {
                 checked={action.enabled}
                 disabled={!action.supported && !action.enabled}
                 onCheckedChange={(next) => void toggle(action.action_type, next)}
-                hint={action.description}
+                hint={actionHint(action.action_type, action.description)}
               />
             </li>
           ))}
         </ul>
         {error === null ? null : <ErrorText>{error}</ErrorText>}
+        {saved && error === null ? <SavedNote /> : null}
         <details className="text-sm">
           <summary className="cursor-pointer font-medium">Built-in limits (always on)</summary>
           <ul className="mt-1 list-disc pl-5">
             {platform.constraints.map((c) => (
-              <li key={c}>{c}</li>
+              <li key={c}>{constraintText(c)}</li>
             ))}
           </ul>
         </details>
-        {platform.accounts.length === 0 ? null : (
-          <ul className="space-y-3" aria-label={`${name} accounts`}>
-            {platform.accounts.map((account) => (
-              <AccountLimit
-                key={account.connection_id}
-                connectionId={account.connection_id}
-                label={account.display_name}
-                current={account.daily_budget_increase_limit}
-              />
-            ))}
-          </ul>
-        )}
       </fieldset>
     </li>
   );
@@ -371,31 +428,57 @@ function LimitsForm({ limits }: { limits: LimitInfo[] }) {
   );
 }
 
+/** A ceiling's entity in words: the synced campaign's name, else "Campaign 123". */
+function entityName(entity: string, campaigns: Map<string, string | null>): string {
+  const slash = entity.indexOf("/");
+  if (slash < 0) return entity;
+  const kind = entity.slice(0, slash);
+  const id = entity.slice(slash + 1);
+  const name = kind === "campaign" ? campaigns.get(id) : undefined;
+  if (name !== undefined && name !== null) return name;
+  return `${ENTITY_WORDS[kind] ?? sentence(kind)} ${id}`;
+}
+
+const ENTITY_WORDS: Record<string, string> = {
+  campaign: "Campaign",
+  adset: "Ad set",
+  adgroup: "Ad group",
+};
+
+/**
+ * Daily budget ceilings (R-08): the account as "Snap Notes Ads (123-456-7890)" and a campaign picker fed by
+ * the account's synced campaigns; before the first sync it says when they appear. No typed IDs.
+ */
 function Ceilings({ settings }: { settings: WriteSettings }) {
   const client = useApi();
   const change = useSettingsChange();
   const accounts = settings.platforms.flatMap((p) =>
-    p.accounts.map((a) => ({ ...a, platform: p.platform })),
+    p.accounts.map((a) => ({ ...a, platform: p.platform, label: accountName(p.platform, a) })),
   );
   const [connectionId, setConnectionId] = useState(accounts[0]?.connection_id ?? "");
-  const [entity, setEntity] = useState("");
+  const selected = accounts.find((a) => a.connection_id === connectionId) ?? accounts[0];
+  const campaigns = selected?.campaigns ?? [];
+  const [campaign, setCampaign] = useState("");
   const [amount, setAmount] = useState("");
   const [currency, setCurrency] = useState("USD");
   const [error, setError] = useState<string | null>(null);
-  const nameOf = (id: string) => accounts.find((a) => a.connection_id === id)?.display_name ?? id;
+  const [saved, setSaved] = useState<string | null>(null);
+  const nameOf = (id: string) => accounts.find((a) => a.connection_id === id)?.label ?? id;
+  const campaignNames = new Map(
+    accounts.flatMap((a) => a.campaigns.map((c) => [c.campaign_id, c.name] as const)),
+  );
 
-  async function save(body: {
-    connection_id: string;
-    entity: string;
-    amount: string | null;
-    currency: string | null;
-  }) {
-    setError(
-      await change(
-        client.PUT("/api/actions/settings/budget-ceiling", { body }),
-        "The ceiling could not be saved.",
-      ),
+  async function save(
+    body: { connection_id: string; entity: string; amount: string | null; currency: string | null },
+    done: string,
+  ) {
+    setSaved(null);
+    const failure = await change(
+      client.PUT("/api/actions/settings/budget-ceiling", { body }),
+      "The ceiling could not be saved.",
     );
+    setError(failure);
+    if (failure === null) setSaved(done);
   }
 
   return (
@@ -414,45 +497,58 @@ function Ceilings({ settings }: { settings: WriteSettings }) {
         <p className="text-sm">No ceiling yet.</p>
       ) : (
         <ul className="space-y-1 text-sm" aria-label="Budget ceilings">
-          {settings.ceilings.map((c) => (
-            <li
-              key={`${c.connection_id}/${c.entity}`}
-              className="flex flex-wrap items-center gap-2"
-            >
-              {nameOf(c.connection_id)} · <span className="font-mono">{c.entity}</span>: at most{" "}
-              {c.amount} {c.currency} a day
-              <Button
-                size="sm"
-                variant="outline"
-                aria-label={`Remove ceiling for ${c.entity}`}
-                onClick={() =>
-                  void save({
-                    connection_id: c.connection_id,
-                    entity: c.entity,
-                    amount: null,
-                    currency: null,
-                  })
-                }
+          {settings.ceilings.map((c) => {
+            const what = entityName(c.entity, campaignNames);
+            return (
+              <li
+                key={`${c.connection_id}/${c.entity}`}
+                className="flex flex-wrap items-center gap-2"
               >
-                Remove
-              </Button>
-            </li>
-          ))}
+                {what} in {nameOf(c.connection_id)}: at most {c.amount} {c.currency} a day
+                <Button
+                  size="sm"
+                  variant="outline"
+                  aria-label={`Remove ceiling for ${what}`}
+                  onClick={() =>
+                    void save(
+                      {
+                        connection_id: c.connection_id,
+                        entity: c.entity,
+                        amount: null,
+                        currency: null,
+                      },
+                      "Ceiling removed.",
+                    )
+                  }
+                >
+                  Remove
+                </Button>
+              </li>
+            );
+          })}
         </ul>
       )}
-      {accounts.length === 0 ? (
+      {selected === undefined ? (
         <p className="text-sm text-muted-foreground">Connect an ad account to set a ceiling.</p>
       ) : (
         <form
-          className="flex flex-wrap items-end gap-2"
+          className="flex flex-wrap items-start gap-2"
           onSubmit={(e: SyntheticEvent) => {
             e.preventDefault();
-            void save({
-              connection_id: connectionId,
-              entity: entity.trim(),
-              amount: amount.trim(),
-              currency: currency.trim(),
-            });
+            if (campaign === "") {
+              setSaved(null);
+              setError("Choose a campaign.");
+              return;
+            }
+            void save(
+              {
+                connection_id: selected.connection_id,
+                entity: `campaign/${campaign}`,
+                amount: amount.trim(),
+                currency: currency.trim(),
+              },
+              "Ceiling saved.",
+            );
           }}
         >
           <Field label="Ad account">
@@ -460,31 +556,47 @@ function Ceilings({ settings }: { settings: WriteSettings }) {
               <select
                 id={id}
                 className={SELECT_CLASS}
-                value={connectionId}
+                value={selected.connection_id}
                 onChange={(e) => {
                   setConnectionId(e.target.value);
+                  setCampaign("");
+                  setSaved(null);
                 }}
               >
                 {accounts.map((a) => (
                   <option key={a.connection_id} value={a.connection_id}>
-                    {`${a.display_name} (${platformLabel(a.platform)})`}
+                    {a.label}
                   </option>
                 ))}
               </select>
             )}
           </Field>
-          <Field label="Campaign" hint="Write it as campaign/ID, for example campaign/123">
-            {(id, hintId) => (
-              <Input
-                id={id}
-                aria-describedby={hintId}
-                value={entity}
-                onChange={(e) => {
-                  setEntity(e.target.value);
-                }}
-              />
-            )}
-          </Field>
+          {campaigns.length === 0 ? (
+            <p className="max-w-xs self-center text-sm text-muted-foreground">
+              Campaigns appear here after {platformLabel(selected.platform)} syncs.
+            </p>
+          ) : (
+            <Field label="Campaign">
+              {(id) => (
+                <select
+                  id={id}
+                  className={SELECT_CLASS}
+                  value={campaign}
+                  onChange={(e) => {
+                    setCampaign(e.target.value);
+                    setSaved(null);
+                  }}
+                >
+                  <option value="">Choose a campaign</option>
+                  {campaigns.map((c) => (
+                    <option key={c.campaign_id} value={c.campaign_id}>
+                      {c.name ?? `Campaign ${c.campaign_id}`}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </Field>
+          )}
           <Field label="Ceiling per day">
             {(id) => (
               <Input
@@ -492,6 +604,7 @@ function Ceilings({ settings }: { settings: WriteSettings }) {
                 inputMode="decimal"
                 value={amount}
                 onChange={(e) => {
+                  setSaved(null);
                   setAmount(e.target.value);
                 }}
               />
@@ -505,17 +618,19 @@ function Ceilings({ settings }: { settings: WriteSettings }) {
                 maxLength={3}
                 value={currency}
                 onChange={(e) => {
+                  setSaved(null);
                   setCurrency(e.target.value);
                 }}
               />
             )}
           </Field>
-          <Button type="submit" size="sm">
+          <Button type="submit" size="sm" className="mt-6" disabled={campaigns.length === 0}>
             Save ceiling
           </Button>
         </form>
       )}
       {error === null ? null : <ErrorText>{error}</ErrorText>}
+      {saved !== null && error === null ? <SavedNote text={saved} /> : null}
     </section>
   );
 }
@@ -544,10 +659,7 @@ export function GuardrailsPage() {
       <QueryFallback query={settings} label="the write settings" shape="detail" />
       {data === undefined ? null : (
         <>
-          <MasterSwitch on={data.master_switch} />
-          <p className="text-sm">
-            MIA asks for your password again before these changes: {data.reauthentication}.
-          </p>
+          <MasterSwitch on={data.master_switch} reauthentication={data.reauthentication} />
           <section aria-labelledby="platforms-heading" className="space-y-3">
             <h2 id="platforms-heading" className="text-lg font-semibold">
               Platforms
@@ -567,6 +679,7 @@ export function GuardrailsPage() {
             </h2>
             <LimitsForm limits={data.limits} />
           </section>
+          <AccountLimits platforms={data.platforms} />
           <Ceilings settings={data} />
           <p className="text-sm text-muted-foreground">{UNDO_NOTICE}</p>
           <details className="text-sm">

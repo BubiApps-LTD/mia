@@ -56,7 +56,7 @@ function ProposalRow({ proposal }: { proposal: ProposalListItem }) {
 }
 
 export const MASTER_OFF_CALLOUT =
-  "Ad account changes are off. Your agent can't suggest changes and nothing is sent. Turn them on in Guardrails.";
+  "Your agent can't suggest changes and nothing is sent. Turn them on in Guardrails.";
 
 /**
  * The guardrails' state with the way to them (V-10): when ad account changes are off, a callout says
@@ -69,7 +69,7 @@ function GuardrailsSummary() {
     return (
       <Alert variant="info" role="status">
         <ShieldCheck aria-hidden="true" />
-        <AlertTitle>Ad account changes: Off</AlertTitle>
+        <AlertTitle>Ad account changes are off</AlertTitle>
         <AlertDescription className="space-y-2">
           <p>{MASTER_OFF_CALLOUT}</p>
           <Button asChild size="sm" variant="outline">
@@ -81,7 +81,7 @@ function GuardrailsSummary() {
   }
   return (
     <div className="flex flex-wrap items-center gap-3 rounded-lg border border-border bg-card px-4 py-3">
-      <MasterSwitchBadge on />
+      <MasterSwitchBadge on named />
       <Link
         to="/actions/guardrails"
         className="inline-flex items-center gap-1 text-sm font-medium underline"

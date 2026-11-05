@@ -177,6 +177,7 @@ def test_apps_by_store_key_and_through_a_connection(client: TestClient, store: P
             "selector_type": "store_app",
             "selector_value": "6450000001",
             "method": "manual",
+            "name": None,
         }
     ]
     # the same store key again, by any key, is a conflict

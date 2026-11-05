@@ -50,6 +50,8 @@ class FakeConnections {
   userOAuth = false;
   /** P13.25: a saved OAuth client whose read sign-in has not happened yet. */
   needsSignIn = false;
+  /** P13.26: the Guardrails master switch the Ad changes section reads. */
+  masterSwitch = false;
   completed: unknown = null;
   requests: string[] = [];
   /** P13.10: the list's connections (`null`: the one example connection), discovery and bindings. */
@@ -302,6 +304,17 @@ class FakeConnections {
     }
     if (url.pathname.startsWith("/api/connections/")) {
       return json({ detail: "connection nope does not exist" }, 404);
+    }
+    if (url.pathname === "/api/actions/settings") {
+      return json({
+        master_switch: this.masterSwitch,
+        platforms: [],
+        limits: [],
+        ceilings: [],
+        events: [],
+        reauthentication: "",
+        notice: "",
+      });
     }
     return json({ detail: `unexpected ${request.method} ${url.pathname}` }, 500);
   };
@@ -793,8 +806,8 @@ describe("enable writes (P9.05, D-13)", () => {
     const server = new FakeConnections();
     server.credential = { token: "read" };
     const view = renderPanel(server, "/connections/conn-ex");
-    await screen.findByRole("heading", { level: 2, name: "Writes" });
-    expect(screen.getByText(/This connection is read-only/)).toBeInTheDocument();
+    await screen.findByRole("heading", { level: 2, name: "Ad changes (optional)" });
+    expect(screen.getByText(/^MIA only reads this account\./)).toBeInTheDocument();
     expect(screen.queryByLabelText("Write: API token")).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "Enable writes" }));
@@ -832,17 +845,48 @@ describe("enable writes (P9.05, D-13)", () => {
     expect(server.requests).toContain("DELETE /api/connections/conn-ex/writes");
   });
 
-  it("signs in a second time for writing on an OAuth source", async () => {
+  it("offers the ad-changes sign-in as an outline button only after the read sign-in (P13.26, R-09)", async () => {
     const server = new FakeConnections();
     server.userOAuth = true;
     server.credential = { client_id: "x" };
+    server.needsSignIn = true;
     const assign = vi.fn();
     vi.stubGlobal("location", { origin: "http://127.0.0.1:8484", assign });
     try {
-      renderPanel(server, "/connections/conn-ex");
-      fireEvent.click(
-        await screen.findByRole("button", { name: "Sign in with Google for writing" }),
+      const view = renderPanel(server, "/connections/conn-ex");
+      const section = (
+        await screen.findByRole("heading", { level: 2, name: "Ad changes (optional)" })
+      ).closest("section");
+      if (section === null) throw new Error("no section");
+      expect(section).toHaveTextContent(
+        "MIA only reads this account. To let your agent suggest changes for you to approve, connect a second Google sign-in with edit access. It's stored separately and never shown.",
       );
+      // before the read sign-in: no button, a reason
+      expect(within(section).queryByRole("button")).toBeNull();
+      expect(section).toHaveTextContent("Finish the read sign-in first.");
+      // the master switch is off: the section says so and links to Guardrails
+      expect(
+        await within(section).findByText(/so nothing can be changed until you turn them on there/),
+      ).toBeInTheDocument();
+      expect(within(section).getByRole("link", { name: "Guardrails" })).toHaveAttribute(
+        "href",
+        "/actions/guardrails",
+      );
+      expect(view.container.textContent).not.toMatch(/sealed/);
+      view.unmount();
+
+      server.needsSignIn = false;
+      server.masterSwitch = true;
+      renderPanel(server, "/connections/conn-ex");
+      const button = await screen.findByRole("button", {
+        name: "Sign in with Google for ad changes",
+      });
+      expect(button.className).toMatch(/border/); // the outline variant, never the filled primary
+      expect(button.className).not.toMatch(/bg-primary/);
+      await waitFor(() => {
+        expect(document.querySelector("[data-master-switch-note]")).toBeNull();
+      });
+      fireEvent.click(button);
       await waitFor(() => {
         expect(assign).toHaveBeenCalled();
       });
@@ -859,7 +903,7 @@ describe("enable writes (P9.05, D-13)", () => {
     server.writesAvailable = false;
     renderPanel(server, "/connections/conn-ex");
     await screen.findByRole("heading", { level: 1, name: "Example Ads (Studio)" });
-    expect(screen.queryByRole("heading", { level: 2, name: "Writes" })).toBeNull();
+    expect(screen.queryByRole("heading", { level: 2, name: "Ad changes (optional)" })).toBeNull();
   });
 });
 
@@ -893,14 +937,14 @@ describe("connection detail header and sections (P13.10)", () => {
       within(actions)
         .getAllByRole("button")
         .map((b) => b.textContent),
-    ).toEqual(["Sync now", "Test", "Discover", "Assign"]);
+    ).toEqual(["Sync now", "Test", "Find apps and campaigns", "Assign"]);
     // P13.19: sync errors first, then the feeds; Credential, Writes and the danger zone below
     expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual([
       "Sync errors",
       "Data feeds",
       "Assignments",
       "Credential",
-      "Writes",
+      "Ad changes (optional)",
       "Danger zone",
     ]);
   });
@@ -926,7 +970,7 @@ describe("connection detail header and sections (P13.10)", () => {
     server.credential = { token: "x" };
     renderPanel(server, "/connections/conn-ex");
     await screen.findByRole("heading", { level: 1, name: "Example Ads (Studio)" });
-    fireEvent.click(screen.getByRole("button", { name: "Discover" }));
+    fireEvent.click(screen.getByRole("button", { name: "Find apps and campaigns" }));
     const found = await screen.findByRole("table", { name: "Found with this credential" });
     expect(within(found).getByRole("row", { name: /Studio main/ })).toHaveTextContent("Snap Notes");
     fireEvent.click(within(found).getByRole("button", { name: "Assign Studio spare" }));
@@ -973,15 +1017,17 @@ describe("connection detail header and sections (P13.10)", () => {
     expect(server.bindingBodies).toEqual([]);
   });
 
-  it("disables Test, Discover and Assign until a credential is saved and says why", async () => {
+  it("disables Test, Find apps and campaigns and Assign until a credential is saved and says why", async () => {
     renderPanel(new FakeConnections(), "/connections/conn-ex");
     await screen.findByRole("heading", { level: 1, name: "Example Ads (Studio)" });
-    for (const name of ["Test", "Discover", "Assign"]) {
+    for (const name of ["Test", "Find apps and campaigns", "Assign"]) {
       expect(screen.getByRole("button", { name })).toBeDisabled();
     }
     expect(
-      screen.getByText(/Save a credential to test, discover and assign\./),
+      screen.getByText(/Save a credential to test it, find apps and campaigns, and assign them\./),
     ).toBeInTheDocument();
+    // R-12: "Discover" is gone from every connection page
+    expect(screen.queryByRole("button", { name: "Discover" })).toBeNull();
   });
 
   it("gives a project-only connection no Assign: it belongs to its project (P13.20)", async () => {

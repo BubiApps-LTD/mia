@@ -50,7 +50,9 @@ from mia.actions.proposals import EVIDENCE_ACCESS, ProposalError, ProposalServic
 from mia.actions.store import ActionRecord, ProposalStore
 from mia.panel_api.auth import reauthenticate, require_session
 from mia.panel_api.security import PASSWORD_MAX, PanelSession
+from mia.state.part_names import PartName, PartNameStore
 from mia.state.projects import ProjectSnapshot, ProjectStore
+from mia.supervisor import NoGeneration, QueryError
 
 __all__ = ["APPROVE_ALL_MAX", "router"]
 
@@ -212,10 +214,22 @@ class ActionToggle(_Body):
     enabled: bool
 
 
+class CampaignChoice(_Body):
+    campaign_id: str
+    name: str | None
+    """The campaign name the network reported (untrusted text, S-08); ``None`` when it reports none."""
+
+
 class AccountInfo(_Body):
     connection_id: str
     display_name: str
     daily_budget_increase_limit: BudgetAmount | None
+    account_id: str | None = None
+    """The ad account this connection reads (its discovered or assigned ``ad_account``), if known (P13.26)."""
+    account_name: str | None = None
+    """The account name the source reported at the last discovery (untrusted text, S-08)."""
+    campaigns: list[CampaignChoice] = []
+    """The account's synced campaigns from the published generation (empty before the first sync)."""
 
 
 class PlatformSettings(_Body):
@@ -623,10 +637,56 @@ def _undo_key(service: ProposalService, store: ProposalStore, action: ActionReco
 # --- guardrail settings ----------------------------------------------------------------------------------
 
 
+_CAMPAIGNS_SQL: Final = (
+    "SELECT platform, account_id, campaign_id, name FROM core.ad_campaigns "
+    "WHERE platform IN ('google_ads', 'meta_ads', 'apple_ads', 'tiktok_ads') "
+    "ORDER BY platform, account_id, name, campaign_id"
+)
+"""Fixed SQL with no user text; read through the query worker on the published generation (T-01)."""
+CAMPAIGNS_READ: Final = 5_000
+
+
+def _synced_campaigns(request: Request) -> dict[tuple[str, str], list[CampaignChoice]]:
+    """``(platform, account_id) -> campaigns`` of the published generation; empty before the first sync."""
+    getter = getattr(request.app.state, "query_worker", None)
+    worker = getter() if callable(getter) else None
+    if worker is None:
+        return {}
+    try:
+        result = worker.query(_CAMPAIGNS_SQL, timeout=30.0, max_rows=CAMPAIGNS_READ, interrupt_after=15.0)
+    except (NoGeneration, QueryError):
+        return {}  # no generation yet, or the table is not built: the panel says campaigns appear later
+    found: dict[tuple[str, str], list[CampaignChoice]] = {}
+    for platform, account, campaign, name in result.rows:
+        if account is None or campaign is None:
+            continue
+        found.setdefault((str(platform), str(account)), []).append(
+            CampaignChoice(campaign_id=str(campaign), name=None if name is None else str(name))
+        )
+    return found
+
+
+def _account_of(
+    snapshot: ProjectSnapshot, names: Mapping[tuple[str, str, str], PartName], connection_id: str
+) -> str | None:
+    """The ad account a connection reads: its discovered ``ad_account`` part, else an assigned one."""
+    discovered = sorted(v for (c, t, v) in names if c == connection_id and t == "ad_account")
+    if discovered:
+        return discovered[0]
+    bound = sorted(
+        b.selector_value
+        for b in snapshot.bindings
+        if b.connection_id == connection_id and b.selector_type == "ad_account"
+    )
+    return bound[0] if bound else None
+
+
 def _settings(request: Request) -> WriteSettings:
     service, engine = _proposals(request), _engine(request)
     rules = service.guardrails().settings()
     snapshot = ProjectStore(engine).snapshot()
+    names = PartNameStore(engine).all()
+    campaigns = _synced_campaigns(request)
     platforms = []
     for source in catalog.PLATFORMS:
         actions = [
@@ -652,9 +712,17 @@ def _settings(request: Request) -> WriteSettings:
                     if c.connection_id in rules.account_limits
                     else None
                 ),
+                account_id=account,
+                account_name=(
+                    named.name
+                    if account is not None and (named := names.get((c.connection_id, "ad_account", account)))
+                    else None
+                ),
+                campaigns=campaigns.get((source, account), []) if account is not None else [],
             )
             for c in sorted(snapshot.connections, key=lambda c: (c.display_name, c.connection_id))
             if c.source == source
+            for account in (_account_of(snapshot, names, c.connection_id),)
         ]
         platforms.append(
             PlatformSettings(

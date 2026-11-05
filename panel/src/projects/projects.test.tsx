@@ -384,6 +384,7 @@ describe("projects", () => {
         selector_type: "ad_account",
         selector_value: "act_123",
         method: "manual",
+        name: "Snap Notes Meta",
       },
       {
         connection_id: "conn-meta",
@@ -446,7 +447,7 @@ describe("projects", () => {
     const [meta, rc] = rows as [HTMLElement, HTMLElement];
     expect(meta).toHaveTextContent("Shared");
     expect(meta.querySelector("[data-assigned]")).toHaveTextContent(
-      "Campaigns in act_123 · App com.example.notes",
+      "Campaigns in Snap Notes Meta (act_123) · App com.example.notes", // R-27: the account by name
     );
     expect(meta.querySelector("[data-health]")).toHaveTextContent("Key verified");
     expect(meta.querySelector("[data-sync-line]")).toHaveTextContent("Waiting for first sync");

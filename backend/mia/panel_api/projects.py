@@ -25,6 +25,7 @@ Rows go to ``state.sqlite``; the next warehouse run copies them into ``core.proj
 project-level connection of another project cannot be bound, and a store key belongs to one project.
 """
 
+from collections.abc import Mapping
 from datetime import UTC, date, datetime, time
 from typing import Annotated, Literal
 
@@ -33,6 +34,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import Engine
 
 from mia.panel_api.auth import require_session
+from mia.state.part_names import PartName, PartNameStore
 from mia.state.projects import (
     App,
     Binding,
@@ -98,6 +100,8 @@ class BindingInfo(_Body):
     selector_type: str
     selector_value: str
     method: Literal["auto", "manual"]
+    name: str | None = None
+    """The name the source reported for the part at the last discovery (P13.26); untrusted text (S-08)."""
 
 
 class ConnectionInfo(_Body):
@@ -230,13 +234,15 @@ def _project(p: Project, snapshot: ProjectSnapshot) -> ProjectInfo:
     )
 
 
-def _binding(b: Binding) -> BindingInfo:
+def _binding(b: Binding, names: Mapping[tuple[str, str, str], PartName]) -> BindingInfo:
+    named = names.get((b.connection_id, b.selector_type, b.selector_value))
     return BindingInfo(
         connection_id=b.connection_id,
         source=b.source,
         selector_type=b.selector_type,
         selector_value=b.selector_value,
         method=b.method,  # type: ignore[arg-type]  # the store admits only METHODS
+        name=None if named is None else named.name,
     )
 
 
@@ -255,9 +261,10 @@ def _detail(store: ProjectStore, project_id: str) -> ProjectDetail:
     project = snapshot.project(project_id)
     if project is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"project {project_id} does not exist")
+    names = PartNameStore(store.engine).all()
     return ProjectDetail(
         project=_project(project, snapshot),
-        bindings=[_binding(b) for b in snapshot.bindings if b.project_id == project_id],
+        bindings=[_binding(b, names) for b in snapshot.bindings if b.project_id == project_id],
         connections=[
             _connection(c)
             for c in snapshot.connections

@@ -43,6 +43,7 @@ from mia.panel_api.connections import (
 )
 from mia.panel_api.forms import CredentialField, credential_fields, validate_credential
 from mia.state.connections import credential_record_id
+from mia.state.part_names import PartNameStore
 from mia.state.projects import SELECTOR_TYPES, Connection, ProjectModelError, ProjectStore
 from mia.vault import REDACTOR, Secret
 
@@ -135,6 +136,10 @@ class DiscoveredPartInfo(_Body):
     selector_type: str
     selector_value: str
     label: str
+    name: str | None = None
+    """The name the source gives the part without its ID (P13.26); ``None`` when it reports none."""
+    detail: str | None = None
+    """A short fact the source reports with it, e.g. the account currency (P13.26)."""
     project_id: str | None
     """The project this part is bound to, if any."""
     project_name: str | None
@@ -363,9 +368,14 @@ async def discover_connection(connection_id: ConnectionId, request: Request) -> 
                 selector_type=part.selector_type,
                 selector_value=part.selector_value,
                 label=REDACTOR.redact(part.label),
+                name=None if part.name is None else REDACTOR.redact(part.name),
+                detail=None if part.detail is None else REDACTOR.redact(part.detail),
                 project_id=owner,
                 project_name=names.get(owner) if owner is not None else None,
             )
+        PartNameStore(state_engine(request)).save(
+            connection_id, ((p.selector_type, p.selector_value, p.name, p.detail) for p in parts.values())
+        )
         _status_after(store, connection, None)
         return DiscoveryResult(ok=True, parts=[parts[k] for k in sorted(parts)], error=None)
     _status_after(store, connection, failure)

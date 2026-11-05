@@ -166,7 +166,14 @@ function SourceRow({
             : parts.map((part, index) => (
                 <span key={`${part.words}/${part.id}`}>
                   {index === 0 ? null : " · "}
-                  {part.words} <span className="font-mono text-muted-foreground">{part.id}</span>
+                  {part.words}{" "}
+                  {part.name === null ? (
+                    <span className="font-mono text-muted-foreground">{part.id}</span>
+                  ) : (
+                    <>
+                      {part.name} <span className="text-muted-foreground">({part.id})</span>
+                    </>
+                  )}
                 </span>
               ))}
         </p>
