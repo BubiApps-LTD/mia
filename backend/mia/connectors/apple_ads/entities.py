@@ -22,9 +22,11 @@
   Apple wrote it, several as a compact JSON list. ``effective_at`` is UTC, ``source_date`` its day in the ad
   account's time zone.
 
-**Entity queries** (P11.20, the shape of the owner's real account): the body carries ``filters`` (``{field,
-operator, values}``), ``sorting`` (``{field, sortOrder}``) and ``pagination: {offset, pageSize,
-fetchTotalCount}``; the answer is wrapped in ``result`` (the page's objects) with ``pagination`` (the total in
+**Entity queries** (P11.20, keys corrected by the P11.24 real-account probe): the body carries
+``filters`` (``{field, operator, value: [...]}``; ``IS_NULL`` without a value), ``sorting`` (``{field, order:
+ASC}``; Apple refuses ``sortOrder`` and ``values`` with HTTP 400 ``REQUEST_UNRECOGNIZED_PROPERTY``) and
+``pagination: {offset, pageSize, fetchTotalCount}``; ``negative-keywords/query`` needs an ``adGroupId``
+condition. The answer is wrapped in ``result`` (the page's objects) with ``pagination`` (the total in
 ``totalCount``). ``query_page`` also takes the objects under ``result.data``/``result.items`` and the total
 under ``totalResults`` or inside ``result``: the exact page keys were not in the probe.
 """
@@ -66,6 +68,8 @@ QUERY: Final = "query"
 QUERY_PAGE: Final = 1000
 """Objects asked per entity query page."""
 EQUALS: Final = "EQUALS"
+IS_NULL: Final = "IS_NULL"
+"""A condition without a value: ``("adGroupId", IS_NULL, ())`` asks for campaign-level negative keywords."""
 NEGATIVES_ENTITY: Final = "negative-keywords"
 
 Row = dict[str, Any]
@@ -113,6 +117,14 @@ Filter = tuple[str, str, Sequence[object]]
 """``(field, operator, values)`` of an entity query: ``("adGroupId", "EQUALS", [1200000001])``."""
 
 
+def condition(field: str, operator: str, values: Sequence[object]) -> dict[str, Any]:
+    """One entity query filter ``{field, operator, value: [...]}``; ``IS_NULL`` carries no value."""
+    found: dict[str, Any] = {"field": field, "operator": operator}
+    if operator != IS_NULL:
+        found["value"] = list(values)
+    return found
+
+
 def query_path(entity: str) -> str:
     """``campaigns`` → ``campaigns/query`` (``POST /v1/<entity>/query``)."""
     return f"{entity}/{QUERY}"
@@ -128,8 +140,8 @@ def query_body(
 ) -> dict[str, Any]:
     """One page of an entity query: filters, a stable ascending sort and the page."""
     return {
-        "filters": [{"field": f, "operator": op, "values": list(values)} for f, op, values in filters],
-        "sorting": [{"field": sort, "sortOrder": "ASCENDING"}],
+        "filters": [condition(f, op, values) for f, op, values in filters],
+        "sorting": [{"field": sort, "order": "ASC"}],
         "pagination": {"offset": offset, "pageSize": page_size, "fetchTotalCount": True},
     }
 

@@ -56,6 +56,7 @@ from mia.connectors.apple_ads.entities import (
     CAMPAIGNS,
     ENTITY_STREAMS,
     EQUALS,
+    IS_NULL,
     KEYWORDS,
     NEGATIVES_ENTITY,
     QUERY_PAGE,
@@ -349,7 +350,7 @@ class AppleAdsConnector:
         filters: Sequence[Filter] = (),
         credential: Mapping[str, str] | None = None,
     ) -> list[Mapping[str, Any]]:
-        """Every object of ``POST /v1/<entity>/query`` (P11.20): filters, an ascending ``id`` sort and
+        """Every object of ``POST /v1/<entity>/query`` (P11.20): filters, an ``id`` sort (``order: ASC``) and
         ``pagination: {offset, pageSize, fetchTotalCount}`` in the body, the page in ``result``. Paging stops
         at Apple's total, or at an empty or short page when the answer names none."""
         out: list[Mapping[str, Any]] = []
@@ -690,7 +691,8 @@ class AppleAdsConnector:
         if owner is not None and owner != account.account_id:
             raise EntityNotFoundError(f"{entity} belongs to another ad account")
         if kind == "campaign":
-            parent = [("campaignId", EQUALS, [id_value(entity_id)])]
+            # Apple needs an adGroupId condition here; IS_NULL keeps the campaign's own negatives
+            parent = [("campaignId", EQUALS, [id_value(entity_id)]), ("adGroupId", IS_NULL, ())]
             negatives = await self.query(client, NEGATIVES_ENTITY, parent)
             campaign_level = [n for n in negatives if n.get("adGroupId") is None]
             return account, LiveObject(result, negatives=campaign_level)

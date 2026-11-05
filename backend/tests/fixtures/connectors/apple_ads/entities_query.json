@@ -74,7 +74,7 @@
       "sorting": [
        {
         "field": "id",
-        "sortOrder": "ASCENDING"
+        "order": "ASC"
        }
       ]
      }
@@ -169,7 +169,7 @@
       "sorting": [
        {
         "field": "id",
-        "sortOrder": "ASCENDING"
+        "order": "ASC"
        }
       ]
      }
@@ -259,7 +259,7 @@
       "sorting": [
        {
         "field": "id",
-        "sortOrder": "ASCENDING"
+        "order": "ASC"
        }
       ]
      }
@@ -344,7 +344,7 @@
        {
         "field": "adGroupId",
         "operator": "EQUALS",
-        "values": [
+        "value": [
          1200000001
         ]
        }
@@ -357,7 +357,7 @@
       "sorting": [
        {
         "field": "id",
-        "sortOrder": "ASCENDING"
+        "order": "ASC"
        }
       ]
      }
@@ -421,7 +421,7 @@
        {
         "field": "adGroupId",
         "operator": "EQUALS",
-        "values": [
+        "value": [
          1200000003
         ]
        }
@@ -434,7 +434,7 @@
       "sorting": [
        {
         "field": "id",
-        "sortOrder": "ASCENDING"
+        "order": "ASC"
        }
       ]
      }

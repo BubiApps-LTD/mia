@@ -17,9 +17,10 @@ and reaches no network. It answers the way the documented API does:
   /v1/ad-accounts/<id>`` (``{"result": {"id", "name", "currency", "timezone", ...}}``), the shape of the
   owner's real account (P11.19). Entities the way the real account answered (P11.20): ``POST
   /v1/campaigns|adgroups|keywords|negative-keywords/query`` with ``filters`` (``{field, operator EQUALS|IN,
-  values}``), ``sorting`` (``{field, sortOrder}``) and ``pagination: {offset, pageSize, fetchTotalCount}``,
-  answered ``{"result": [...], "pagination": {"offset", "pageSize", "totalCount"}}``; a keyword query without
-  an ``adGroupId`` filter is HTTP 400, ``GET /v1/campaigns`` (any list GET) HTTP 404. ``GET
+  value}`` or ``{field, operator IS_NULL}``), ``sorting`` (``{field, order}``) and ``pagination: {offset,
+  pageSize, fetchTotalCount}``, answered ``{"result": [...], "pagination": {"offset", "pageSize",
+  "totalCount"}}``; ``sortOrder`` or ``values`` is HTTP 400 ``REQUEST_UNRECOGNIZED_PROPERTY`` (the P11.24
+  probe), a keyword or negative keyword query without an ``adGroupId`` condition HTTP 400, ``GET /v1/campaigns`` (any list GET) HTTP 404. ``GET
   /v1/<type>/<id>`` answers ``{"result": {...}}`` (HTTP 404 for an id of another account or type).
 - Reports and insights the way the real account answered (P11.21): ``POST /v1/reports/apps/campaigns/query``
   and ``/searchterms/query`` take ``timeRange`` (``start``, ``end``, ``timeZone``, optional ``granularity``
@@ -80,6 +81,7 @@ KEYWORDS: Final = "keywords"
 NEGATIVES: Final = "negative-keywords"
 BULK: Final = ("bulk-create", "bulk-update")
 ENTITY_QUERIES: Final = ("campaigns", "adgroups", KEYWORDS, NEGATIVES)
+ENTITY_FILTER_KEYS: Final = frozenset({"field", "operator", "value"})
 DOCS_ACCOUNT: Final = NO_ACCOUNT
 CAMPAIGN_IOS: Final = "1100000001"
 CAMPAIGN_SKY: Final = "1100000003"
@@ -671,26 +673,34 @@ class FakeAppleAdsApi:
         if not isinstance(offset, int) or not isinstance(size, int) or offset < 0 or not 0 < size <= 1000:
             return _error(400, "INVALID_PAGINATION", "pagination needs offset and a pageSize of 1-1000")
         filters = body.get("filters") or []
+        sorting = body.get("sorting") or []
+        if not isinstance(filters, list) or not isinstance(sorting, list):
+            return _error(400, "INVALID_BODY", "filters and sorting are lists")
+        for part, keys in ((filters, ENTITY_FILTER_KEYS), (sorting, frozenset({"field", "order"}))):
+            for item in part:
+                if not isinstance(item, Mapping):
+                    return _error(400, "INVALID_BODY", "A filter or sort is an object")
+                unknown = sorted(set(item) - keys)
+                if unknown:  # the real account refused sortOrder and values this way (P11.24 probe)
+                    return _error(400, "REQUEST_UNRECOGNIZED_PROPERTY", f"Unrecognized field [{unknown[0]}]")
         for condition in filters:
-            if not isinstance(condition, Mapping):
-                return _error(400, "INVALID_FILTER", "A filter is {field, operator EQUALS|IN, values}")
-            values = condition.get("values")
-            if (
-                condition.get("operator") not in ("EQUALS", "IN")
-                or not isinstance(values, list)
-                or not values
-            ):
-                return _error(400, "INVALID_FILTER", "A filter is {field, operator EQUALS|IN, values}")
-            wanted = {str(v) for v in values}
+            operator, values = condition.get("operator"), condition.get("value")
             name = str(condition.get("field"))
+            if operator == "IS_NULL" and values is None:
+                rows = [r for r in rows if r.get(name) is None]
+                continue
+            if operator not in ("EQUALS", "IN") or not isinstance(values, list) or not values:
+                return _error(400, "INVALID_FILTER", "A filter is {field, operator EQUALS|IN|IS_NULL, value}")
+            wanted = {str(v) for v in values}
             rows = [r for r in rows if str(r.get(name)) in wanted]
-        if entity == KEYWORDS and not any(c.get("field") == "adGroupId" for c in filters):
-            return _error(400, "INVALID_FILTER", "A keyword query needs an adGroupId filter")
-        for order in reversed(body.get("sorting") or []):
+        if entity in (KEYWORDS, NEGATIVES) and not any(c.get("field") == "adGroupId" for c in filters):
+            message = "adGroupId condition is required"
+            return _error(400, "INVALID_FILTER", message)
+        for order in reversed(sorting):
+            if order.get("order") not in ("ASC", "DESC"):
+                return _error(400, "INVALID_SORTING", "A sort is {field, order ASC|DESC}")
             key = str(order.get("field"))
-            rows = sorted(
-                rows, key=lambda r: _sort_key(r.get(key)), reverse=order.get("sortOrder") == "DESCENDING"
-            )
+            rows = sorted(rows, key=lambda r: _sort_key(r.get(key)), reverse=order.get("order") == "DESC")
         served = rows[offset : offset + min(size, self.page_size)]
         pagination: dict[str, Any] = {"offset": offset, "pageSize": len(served)}
         if page.get("fetchTotalCount") is True:

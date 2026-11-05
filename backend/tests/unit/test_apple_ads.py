@@ -29,6 +29,7 @@ from mia.connectors.apple_ads.entities import (
     KEYWORDS,
     audit_body,
     detail_path,
+    query_body,
     query_page,
 )
 from mia.connectors.apple_ads.fake import (
@@ -547,7 +548,8 @@ async def test_entities_are_read_through_post_query_in_the_result_envelope() -> 
     queries = [(p, b) for p, b in api.bodies_seen if p.endswith("/query")]
     assert {p for p, _ in queries} == {"campaigns/query", "adgroups/query", "keywords/query"}
     for _, body in queries:
-        assert body["sorting"] == [{"field": "id", "sortOrder": "ASCENDING"}]
+        # P11 review r1: the real account refuses sortOrder and a filter's values (HTTP 400)
+        assert body["sorting"] == [{"field": "id", "order": "ASC"}]
         assert set(body["pagination"]) == {"offset", "pageSize", "fetchTotalCount"}
         assert body["pagination"]["fetchTotalCount"] is True
     # page by page (the fake serves one object a page) until Apple's totalCount
@@ -555,9 +557,50 @@ async def test_entities_are_read_through_post_query_in_the_result_envelope() -> 
     # keywords: one query per ad group, each with its adGroupId filter
     keyword_filters = [b["filters"] for p, b in queries if p == "keywords/query"]
     assert {json.dumps(f) for f in keyword_filters} == {
-        json.dumps([{"field": "adGroupId", "operator": "EQUALS", "values": [int(ADGROUP_IOS)]}]),
-        json.dumps([{"field": "adGroupId", "operator": "EQUALS", "values": [int(ADGROUP_SKY)]}]),
+        json.dumps([{"field": "adGroupId", "operator": "EQUALS", "value": [int(ADGROUP_IOS)]}]),
+        json.dumps([{"field": "adGroupId", "operator": "EQUALS", "value": [int(ADGROUP_SKY)]}]),
     }
+
+
+@pytest.mark.parametrize(
+    ("change", "field"),
+    [
+        ({"sorting": [{"field": "id", "sortOrder": "ASCENDING"}]}, "sortOrder"),
+        ({"filters": [{"field": "campaignId", "operator": "EQUALS", "values": [1]}]}, "values"),
+    ],
+)
+async def test_the_fake_refuses_the_entity_query_keys_the_real_account_refused(
+    change: dict[str, Any], field: str
+) -> None:
+    # P11 review r1: the real account answers sortOrder and values with HTTP 400 REQUEST_UNRECOGNIZED_PROPERTY
+    connector, api, _ = setup()
+    client = client_for(connector, api)
+    body = {**query_body(0, 10), **change}
+    with pytest.raises(RequestRejected) as refused:
+        await connector.call(client, "POST", "campaigns/query", body=body)
+    assert refused.value.status == 400
+    answer = json.dumps(refused.value.body)
+    assert "REQUEST_UNRECOGNIZED_PROPERTY" in answer
+    assert f"[{field}]" in answer
+
+
+async def test_a_campaigns_negative_keywords_are_asked_with_a_null_ad_group() -> None:
+    # P11 review r1: negative-keywords/query needs an adGroupId condition (real account, HTTP 400);
+    # a campaign's own negatives are campaignId EQUALS plus adGroupId IS_NULL
+    connector, api, _ = setup()
+    client = client_for(connector, api)
+    with pytest.raises(RequestRejected) as refused:
+        await connector.query(client, "negative-keywords", [("campaignId", "EQUALS", [int(CAMPAIGN_IOS)])])
+    assert refused.value.status == 400
+    assert "adGroupId condition is required" in json.dumps(refused.value.body)
+    campaign = await connector.live_get(f"campaign/{CAMPAIGN_IOS}", client)
+    assert campaign.fields["negative_keyword:BROAD:free weather"] == "ACTIVE"
+    assert "negative_keyword:EXACT:weather news" not in campaign.fields
+    asked = [b["filters"] for p, b in api.bodies_seen if p == "negative-keywords/query"]
+    assert asked[-1] == [
+        {"field": "campaignId", "operator": "EQUALS", "value": [int(CAMPAIGN_IOS)]},
+        {"field": "adGroupId", "operator": "IS_NULL"},
+    ]
 
 
 async def test_the_fake_refuses_list_gets_and_keyword_queries_without_an_ad_group() -> None:
