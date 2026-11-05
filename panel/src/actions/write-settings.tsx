@@ -428,13 +428,16 @@ function LimitsForm({ limits }: { limits: LimitInfo[] }) {
   );
 }
 
-/** A ceiling's entity in words: the synced campaign's name, else "Campaign 123". */
-function entityName(entity: string, campaigns: Map<string, string | null>): string {
+/**
+ * A ceiling's entity in words: the synced campaign's name, else "Campaign 123". `campaigns` is the ceiling's
+ * own connection's campaigns, as two platforms can share a campaign ID (P13.29).
+ */
+function entityName(entity: string, campaigns: Map<string, string | null> | undefined): string {
   const slash = entity.indexOf("/");
   if (slash < 0) return entity;
   const kind = entity.slice(0, slash);
   const id = entity.slice(slash + 1);
-  const name = kind === "campaign" ? campaigns.get(id) : undefined;
+  const name = kind === "campaign" ? campaigns?.get(id) : undefined;
   if (name !== undefined && name !== null) return name;
   return `${ENTITY_WORDS[kind] ?? sentence(kind)} ${id}`;
 }
@@ -480,7 +483,9 @@ function Ceilings({ settings }: { settings: WriteSettings }) {
   const [saved, setSaved] = useState<string | null>(null);
   const nameOf = (id: string) => accounts.find((a) => a.connection_id === id)?.label ?? id;
   const campaignNames = new Map(
-    accounts.flatMap((a) => a.campaigns.map((c) => [c.campaign_id, c.name] as const)),
+    accounts.map(
+      (a) => [a.connection_id, new Map(a.campaigns.map((c) => [c.campaign_id, c.name]))] as const,
+    ),
   );
 
   async function save(
@@ -513,7 +518,7 @@ function Ceilings({ settings }: { settings: WriteSettings }) {
       ) : (
         <ul className="space-y-1 text-sm" aria-label="Budget ceilings">
           {settings.ceilings.map((c) => {
-            const what = entityName(c.entity, campaignNames);
+            const what = entityName(c.entity, campaignNames.get(c.connection_id));
             return (
               <li
                 key={`${c.connection_id}/${c.entity}`}

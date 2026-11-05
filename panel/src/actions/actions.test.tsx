@@ -737,6 +737,51 @@ describe("Approvals page", () => {
       },
     ]);
   });
+  it("names a ceiling's campaign from its own connection when two share a campaign ID (P13.29)", async () => {
+    const server = new FakeActions();
+    const meta = server.settings.platforms[0];
+    const google = server.settings.platforms[1];
+    if (meta === undefined || google === undefined) throw new Error("fixture");
+    const account = meta.accounts[0];
+    if (account === undefined) throw new Error("fixture");
+    account.campaigns = [{ campaign_id: "123", name: "Meta Spring" }];
+    google.accounts = [
+      {
+        connection_id: "conn-gads",
+        display_name: "Google Ads",
+        daily_budget_increase_limit: null,
+        account_id: "1234567890",
+        account_name: "Snap Notes Ads",
+        campaigns: [{ campaign_id: "123", name: "Google Spring" }],
+      },
+    ];
+    server.settings.ceilings = [
+      { connection_id: "conn-meta", entity: "campaign/123", amount: "50", currency: "USD" },
+      { connection_id: "conn-gads", entity: "campaign/123", amount: "70", currency: "USD" },
+    ];
+    renderPanel(server, "/actions/guardrails");
+    await screen.findByRole("switch", { name: /Allow ad account changes/ });
+    const list = screen.getByRole("list", { name: "Budget ceilings" });
+    expect(
+      within(list)
+        .getAllByRole("listitem")
+        .map((li) => li.textContent),
+    ).toEqual([
+      "Meta Spring in Run Club Meta (act_1): at most 50 USD a dayRemove",
+      "Google Spring in Snap Notes Ads (123-456-7890): at most 70 USD a dayRemove",
+    ]);
+    fireEvent.click(within(list).getByRole("button", { name: "Remove ceiling for Meta Spring" }));
+    await expect.poll(() => server.requests.length).toBe(1);
+    expect(server.requests[0]).toEqual({
+      method: "PUT",
+      path: "/api/actions/settings/budget-ceiling",
+      body: { connection_id: "conn-meta", entity: "campaign/123", amount: null, currency: null },
+    });
+    expect(
+      within(list).getByRole("button", { name: "Remove ceiling for Google Spring" }),
+    ).toBeInTheDocument();
+  });
+
   it("sets a ceiling on an ad set or ad group the budget change targets (P13 review r1)", async () => {
     const server = new FakeActions();
     const meta = server.settings.platforms[0];
