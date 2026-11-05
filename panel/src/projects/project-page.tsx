@@ -16,7 +16,7 @@ import { ReposEditor } from "@/projects/repos-editor";
 import { useProjectUpdate } from "@/projects/shared";
 import { SourcesEditor } from "@/projects/sources-editor";
 import { PROJECT_TABS } from "@/shell/nav";
-import { SourceCards } from "@/sources/source-cards";
+import { SourceCatalog } from "@/sources/source-catalog";
 
 const ProjectContext = createContext<ProjectDetail | null>(null);
 
@@ -139,11 +139,13 @@ export function ProjectOverviewTab() {
 export function ProjectSourcesTab() {
   const detail = useProjectDetail();
   return (
-    <div className="space-y-8">
+    <div className="space-y-6">
       <SourcesEditor detail={detail} />
-      <section className="space-y-3" aria-label="Connect a source">
-        <p className="font-medium">Connect a source</p>
-        <SourceCards projectId={detail.project.project_id} />
+      <section className="space-y-3" aria-labelledby="add-a-source">
+        <h2 id="add-a-source" className="text-lg font-semibold">
+          Add a source
+        </h2>
+        <SourceCatalog projectId={detail.project.project_id} />
       </section>
     </div>
   );

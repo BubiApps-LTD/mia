@@ -9,6 +9,7 @@ connection_level: project
 api_version: v5
 auth:
   type: api_key
+  setup_minutes: 2
   credential_schema:
     type: object
     required: [api_token, app_ids]

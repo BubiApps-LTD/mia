@@ -8,6 +8,7 @@ connection_level: account
 api_version: max
 auth:
   type: api_key
+  setup_minutes: 2
   credential_schema:
     type: object
     required: [report_key]
@@ -22,7 +23,7 @@ auth:
         format: password
       account_name:
         type: string
-        title: Account name (optional)
+        title: Account name
         description: >-
           A short name for this AppLovin account, kept with every row (letters, digits, - and _). Give each
           AppLovin account a different name when you connect several; default max.

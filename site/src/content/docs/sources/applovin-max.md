@@ -20,7 +20,7 @@ Connect it on the AppLovin MAX card of the project's **Sources** tab (or the set
 | Field | Required | What to enter |
 |---|---|---|
 | Report Key (`report_key`) | yes | The Report Key of your AppLovin account (AppLovin dashboard → Account → Keys). It reads the MAX Revenue Reporting and User-Level Ad Revenue APIs. |
-| Account name (optional) (`account_name`) | no | A short name for this AppLovin account, kept with every row (letters, digits, - and _). Give each AppLovin account a different name when you connect several; default max. |
+| Account name (`account_name`) | no | A short name for this AppLovin account, kept with every row (letters, digits, - and _). Give each AppLovin account a different name when you connect several; default max. |
 
 ## Step by step
 

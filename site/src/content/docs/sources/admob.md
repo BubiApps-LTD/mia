@@ -21,8 +21,8 @@ Connect it on the AdMob card of the project's **Sources** tab (or the setup wiza
 |---|---|---|
 | OAuth client ID (`client_id`) | yes | The client ID of the OAuth client you created in your own Google Cloud project (type Desktop app for a local MIA, Web application with the redirect URI &lt;public URL&gt;/oauth/callback for a remote one). |
 | OAuth client secret (`client_secret`) | yes | The client secret of the same OAuth client. |
-| AdMob publisher ID (optional) (`publisher_id`) | no | Only when the signed-in Google user reaches several AdMob accounts: the one to read, e.g. pub-1234567890123456 (AdMob → Settings → Account information). |
-| Refresh token (optional) (`refresh_token`) | no | Filled by "Sign in with Google" after you save the connection. Paste one only when the browser cannot reach MIA's address. |
+| AdMob publisher ID (`publisher_id`) | no | Only when the signed-in Google user reaches several AdMob accounts: the one to read, e.g. pub-1234567890123456 (AdMob → Settings → Account information). |
+| Refresh token (`refresh_token`) | no | Filled by "Sign in with Google" after you save the connection. Paste one only when the browser cannot reach MIA's address. |
 
 ## Step by step
 

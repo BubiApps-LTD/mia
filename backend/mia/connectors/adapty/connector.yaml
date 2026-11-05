@@ -9,6 +9,7 @@ connection_level: project
 api_version: v1
 auth:
   type: api_key
+  setup_minutes: 2
   credential_schema:
     type: object
     required: [app_id]
@@ -22,7 +23,7 @@ auth:
         pattern: "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
       secret_key:
         type: string
-        title: Secret API key (optional)
+        title: Secret API key
         description: >-
           Only for the optional Analytics Export API and paywall configuration history: the app's secret
           key from App settings → General → API keys. It starts with secret_.
@@ -41,7 +42,7 @@ auth:
         description: The bucket Adapty writes the export files to.
       export_prefix:
         type: string
-        title: Folder inside the bucket (optional)
+        title: Folder inside the bucket
         description: The folder you entered in Adapty's export settings, if any.
       export_region:
         type: string

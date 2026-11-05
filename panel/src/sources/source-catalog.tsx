@@ -1,0 +1,339 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import {
+  CircleAlert,
+  CircleCheck,
+  Lock,
+  type LucideIcon,
+  Plus,
+  Search,
+  Share2,
+  TriangleAlert,
+} from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+
+import type { SourceCard } from "@/api/client";
+import { useSourceCards } from "@/api/queries";
+import { ErrorText } from "@/components/form";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Kbd } from "@/components/ui/kbd";
+import { cn } from "@/lib/utils";
+import { ProviderDialog } from "@/sources/provider-dialog";
+import { ProviderMark } from "@/sources/provider-mark";
+import {
+  CARD_CATEGORIES,
+  categoryLabel,
+  connectedOf,
+  isProviderId,
+  LEVEL_TEXT,
+  matchesSearch,
+  type TileTone,
+  tileState,
+} from "@/sources/shared";
+import { CONTROL_BOUNDARY_CLASS, FOCUS_RING_CLASS } from "@/theme/controls";
+
+type Filter = SourceCard["category"] | "all";
+
+const TONE: Record<TileTone, { icon: LucideIcon; className: string }> = {
+  success: { icon: CircleCheck, className: "text-success" },
+  warning: { icon: TriangleAlert, className: "text-warning" },
+  destructive: { icon: CircleAlert, className: "text-destructive" },
+};
+
+/** The built-in ECB reference rates: no credential, always on, so a tile without a dialog. */
+const ECB_WORDS = ["ecb", "european central bank", "exchange rates", "currency", "built in"];
+
+function isTyping(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  return (
+    target.isContentEditable ||
+    target instanceof HTMLInputElement ||
+    target instanceof HTMLTextAreaElement ||
+    target instanceof HTMLSelectElement
+  );
+}
+
+/**
+ * The source catalog (P13.07, ADR-0035): one component for the wizard's Sources step, the project's
+ * Sources tab and Connections. Search ("/" focuses it), category chips with counts, the Shared /
+ * Project-only legend, one tile per shipped source with its mark and state, and the built-in ECB tile.
+ * A tile opens that provider's dialog, so exactly one provider form is ever on screen. With a project
+ * the cards carry only its own project-level connections (U-09); without one, every connection.
+ */
+export function SourceCatalog({ projectId }: { projectId: string | null }) {
+  const cards = useSourceCards(projectId);
+  const search = useRef<HTMLInputElement>(null);
+  const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState<Filter>("all");
+  const [open, setOpen] = useState<string | null>(null);
+
+  useEffect(() => {
+    function onKey(event: KeyboardEvent) {
+      if (event.key !== "/" || event.ctrlKey || event.metaKey || event.altKey) return;
+      if (isTyping(event.target) || open !== null) return;
+      event.preventDefault();
+      search.current?.focus();
+    }
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
+  if (cards.isError) return <ErrorText>{cards.error.message}</ErrorText>;
+  if (cards.data === undefined) return <p>Loading the sources…</p>;
+  const all = cards.data;
+  const total = all.length + 1; // and the built-in ECB tile
+  const connectedCount = all.filter((c) => connectedOf(c).length > 0).length;
+  const shown = all
+    .filter((c) => (filter === "all" || c.category === filter) && matchesSearch(c, query))
+    .sort((a, b) => Number(connectedOf(b).length > 0) - Number(connectedOf(a).length > 0));
+  const q = query.trim().toLowerCase();
+  const showEcb = filter === "all" && (q === "" || ECB_WORDS.some((w) => w.includes(q)));
+  const selected = all.find((c) => c.source === open);
+  const filterLabel = filter === "all" ? null : categoryLabel(filter);
+
+  return (
+    <section className="@container space-y-3" aria-label="Source catalog">
+      <div className="relative">
+        <Search
+          aria-hidden="true"
+          className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground"
+        />
+        <Input
+          ref={search}
+          type="search"
+          aria-label="Search sources"
+          placeholder={`Search ${String(total)} sources, e.g. RevenueCat or ads`}
+          className="pr-10 pl-9"
+          value={query}
+          onChange={(event) => {
+            setQuery(event.target.value);
+          }}
+        />
+        <Kbd className="absolute top-1/2 right-3 -translate-y-1/2" aria-hidden="true">
+          /
+        </Kbd>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <div role="group" aria-label="Categories" className="flex flex-wrap gap-2">
+          <Chip
+            label="All"
+            count={total}
+            pressed={filter === "all"}
+            onClick={() => {
+              setFilter("all");
+            }}
+          />
+          {CARD_CATEGORIES.map((category) => (
+            <Chip
+              key={category.id}
+              label={category.label}
+              count={all.filter((c) => c.category === category.id).length}
+              pressed={filter === category.id}
+              onClick={() => {
+                setFilter(category.id);
+              }}
+            />
+          ))}
+        </div>
+        <p className="ml-auto text-sm text-muted-foreground">
+          <strong className="text-foreground">{String(connectedCount)} connected</strong>
+          {projectId === null ? "" : " to this project"}
+        </p>
+      </div>
+      <p className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted-foreground">
+        <span className="inline-flex items-center gap-1.5">
+          <Share2 aria-hidden="true" className="size-3.5" />
+          {LEVEL_TEXT.account.legend}
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <Lock aria-hidden="true" className="size-3.5" />
+          {LEVEL_TEXT.project.legend}
+        </span>
+      </p>
+      {shown.length === 0 && !showEcb ? (
+        <div className="space-y-2 rounded-md border border-border p-4 text-sm" role="status">
+          <p>
+            No sources match &ldquo;{query.trim()}&rdquo;
+            {filterLabel === null ? "" : ` in ${filterLabel}`}.
+          </p>
+          {filterLabel === null ? null : (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setFilter("all");
+              }}
+            >
+              Search all categories
+            </Button>
+          )}
+        </div>
+      ) : (
+        <ul
+          aria-label="Sources"
+          className="grid gap-2 @lg:grid-cols-2 @2xl:grid-cols-3 @4xl:grid-cols-4"
+        >
+          {shown.map((card) => (
+            <li key={card.source}>
+              <Tile
+                card={card}
+                onOpen={() => {
+                  setOpen(card.source);
+                }}
+              />
+            </li>
+          ))}
+          {showEcb ? (
+            <li>
+              <EcbTile />
+            </li>
+          ) : null}
+        </ul>
+      )}
+      {selected === undefined ? null : (
+        <ProviderDialog
+          key={selected.source}
+          card={selected}
+          projectId={projectId}
+          onClose={() => {
+            setOpen(null);
+          }}
+        />
+      )}
+    </section>
+  );
+}
+
+function Chip({
+  label,
+  count,
+  pressed,
+  onClick,
+}: {
+  label: string;
+  count: number;
+  pressed: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      aria-pressed={pressed}
+      onClick={onClick}
+      className={cn(
+        "inline-flex h-8 items-center gap-1.5 rounded-md px-3 text-sm",
+        FOCUS_RING_CLASS,
+        pressed
+          ? "border-2 border-primary bg-primary text-primary-foreground"
+          : CONTROL_BOUNDARY_CLASS,
+      )}
+    >
+      {label}
+      <span className={pressed ? "" : "text-muted-foreground"}>{String(count)}</span>
+    </button>
+  );
+}
+
+const TILE_CLASS = `flex h-full w-full items-center gap-2.5 rounded-lg ${CONTROL_BOUNDARY_CLASS} p-2 text-left`;
+
+function Tile({ card, onOpen }: { card: SourceCard; onOpen: () => void }) {
+  const state = tileState(card);
+  const shared = card.connection_level === "account";
+  const level = LEVEL_TEXT[card.connection_level];
+  const tone = state === null ? null : TONE[state.tone];
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      className={cn(TILE_CLASS, FOCUS_RING_CLASS, "hover:bg-accent")}
+      data-source={card.source}
+    >
+      {isProviderId(card.source) ? <ProviderMark provider={card.source} /> : null}
+      <span className="min-w-0 flex-1">
+        <span className="block truncate font-medium" title={card.display_name}>
+          <span className="sr-only">{state === null ? "Connect" : "Manage"}</span>{" "}
+          {card.display_name}
+        </span>
+        {state === null || tone === null ? (
+          <span className="flex items-center gap-1 text-xs whitespace-nowrap text-muted-foreground">
+            {shared ? (
+              <Share2 aria-hidden="true" className="size-3.5 shrink-0" />
+            ) : (
+              <Lock aria-hidden="true" className="size-3.5 shrink-0" />
+            )}
+            <span className="truncate">
+              {level.name}
+              {card.setup_minutes === null ? "" : ` · ~${String(card.setup_minutes)} min`}
+            </span>
+          </span>
+        ) : (
+          <span className={cn("flex items-center gap-1 text-xs font-medium", tone.className)}>
+            <tone.icon aria-hidden="true" className="size-3.5 shrink-0" />
+            <span className="truncate">
+              {state.tone === "warning" ? (
+                <>
+                  <span className="sr-only">Connected,</span>{" "}
+                </>
+              ) : null}
+              {state.text}
+            </span>
+          </span>
+        )}
+      </span>
+    </button>
+  );
+}
+
+function EcbTile() {
+  return (
+    <div className={TILE_CLASS} data-source="ecb_fx">
+      <ProviderMark provider="ecb_fx" />
+      <span className="min-w-0 flex-1">
+        <span className="block truncate font-medium">ECB exchange rates</span>
+        <span className="flex items-center gap-1 text-xs font-medium whitespace-nowrap text-success">
+          <CircleCheck aria-hidden="true" className="size-3.5 shrink-0" />
+          <span className="truncate">Built in · no setup</span>
+        </span>
+      </span>
+    </div>
+  );
+}
+
+/**
+ * The catalog in a dialog with Close and Esc, opened by "Connect a source" where the page has
+ * its own content (Connections). A tile's provider dialog opens on top of it.
+ */
+export function SourceCatalogDialog({ projectId }: { projectId: string | null }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <Button
+        onClick={() => {
+          setOpen(true);
+        }}
+      >
+        <Plus aria-hidden="true" />
+        Connect a source
+      </Button>
+      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-5xl">
+        <DialogHeader>
+          <DialogTitle>Connect a source</DialogTitle>
+          <DialogDescription>
+            Each source opens its own short setup. <Kbd>Esc</Kbd> closes this list.
+          </DialogDescription>
+        </DialogHeader>
+        {open ? <SourceCatalog projectId={projectId} /> : null}
+      </DialogContent>
+    </Dialog>
+  );
+}

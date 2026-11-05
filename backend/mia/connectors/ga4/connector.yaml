@@ -9,6 +9,7 @@ connection_level: account
 api_version: v1beta
 auth:
   type: service_account
+  setup_minutes: 10
   credential_schema:
     type: object
     required: [service_account_json]

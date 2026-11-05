@@ -8,6 +8,7 @@ connection_level: account
 api_version: v26
 auth:
   type: oauth2_user
+  setup_minutes: 15
   credential_schema:
     type: object
     required: [client_id, client_secret, customer_id]
@@ -31,12 +32,12 @@ auth:
         pattern: "^[0-9]{3}-?[0-9]{3}-?[0-9]{4}$"
       login_customer_id:
         type: string
-        title: Manager account ID (optional)
+        title: Manager account ID
         description: Only when you reach the account through a manager account (MCC); its ID, e.g. 111-222-3333.
         pattern: "^[0-9]{3}-?[0-9]{3}-?[0-9]{4}$"
       refresh_token:
         type: string
-        title: Refresh token (optional)
+        title: Refresh token
         description: >-
           Filled by "Sign in with Google" after you save the connection. Paste one only when the browser
           cannot reach MIA's address.

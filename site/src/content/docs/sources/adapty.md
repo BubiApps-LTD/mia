@@ -16,10 +16,10 @@ Connect it on the Adapty card of the project's **Sources** tab (or the setup wiz
 | Field | Required | What to enter |
 |---|---|---|
 | Adapty app ID (`app_id`) | yes | The ID of the Adapty app this connection reads (App settings → General). One connection reads one app: Adapty's keys and exports are per app. |
-| Secret API key (optional) (`secret_key`) | no | Only for the optional Analytics Export API and paywall configuration history: the app's secret key from App settings → General → API keys. It starts with secret_. |
+| Secret API key (`secret_key`) | no | Only for the optional Analytics Export API and paywall configuration history: the app's secret key from App settings → General → API keys. It starts with secret_. |
 | Export bucket provider (`export_provider`) | no | Where Adapty's daily export arrives: s3 (Amazon S3) or gcs (Google Cloud Storage). Leave empty only when you use the Analytics Export API alone. One of: `s3`, `gcs`. |
 | Export bucket (`export_bucket`) | no | The bucket Adapty writes the export files to. |
-| Folder inside the bucket (optional) (`export_prefix`) | no | The folder you entered in Adapty's export settings, if any. |
+| Folder inside the bucket (`export_prefix`) | no | The folder you entered in Adapty's export settings, if any. |
 | S3 region (`export_region`) | no | The AWS region of an S3 bucket, e.g. us-east-1. Not used for GCS. |
 | Read-only access key id (S3) or HMAC access id (GCS) (`export_access_id`) | no | A key that can only list and read the export bucket. |
 | Read-only secret (`export_secret`) | no | The secret of that key. |

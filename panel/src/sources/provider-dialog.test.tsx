@@ -1,0 +1,232 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import { fireEvent, screen, within } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
+
+import { credentialLabel } from "@/sources/field-label";
+import { SourceCatalog } from "@/sources/source-catalog";
+import { expectAccessible } from "@/test/axe";
+import {
+  adsCard,
+  connection,
+  FakeSources,
+  GUIDE,
+  renderWithApi,
+  revenueCard,
+} from "@/test/sources";
+
+// P13.07: a catalog tile opens that provider's dialog (Connect → Assign → Done, or Manage). The P2.06
+// card behaviour carries over: the guide, the notice, the generated form, the test, discovery and
+// marking a part for the project.
+
+function renderCatalog(fake: FakeSources) {
+  renderWithApi(fake, <SourceCatalog projectId={fake.projectId} />);
+}
+
+function click(name: string | RegExp) {
+  fireEvent.click(screen.getByRole("button", { name }));
+}
+
+async function openTile(name: RegExp) {
+  fireEvent.click(await screen.findByRole("button", { name }));
+  return screen.findByRole("dialog");
+}
+
+describe("provider dialog", () => {
+  it("shows the notice, only the required fields, and folds the guide and the optional fields", async () => {
+    renderCatalog(new FakeSources());
+    const dialog = await openTile(/^Connect Example Ads/);
+    expect(within(dialog).getByRole("heading", { name: "Connect Example Ads" })).toBeVisible();
+    expect(within(dialog).getAllByRole("form")).toHaveLength(1); // exactly one provider form
+    expect(within(dialog).getByText(/accepts company accounts only/)).toBeInTheDocument();
+    expect(within(dialog).getByRole("list", { name: "Steps" })).toHaveTextContent(
+      "1Connect→2Assign→3Done",
+    );
+    expect(within(dialog).getByLabelText("API token")).toHaveAttribute("type", "password");
+    const region = within(dialog).getByLabelText("Region");
+    expect(region.tagName).toBe("SELECT");
+    expect(
+      within(region)
+        .getAllByRole("option")
+        .map((o) => o.textContent),
+    ).toEqual(["Choose…", "eu", "us"]);
+    expect(region).toHaveAccessibleDescription("Where the account lives.");
+    // the optional field and the connection name wait under "More options"
+    expect(within(dialog).queryByLabelText("Key file (optional)")).toBeNull();
+    expect(within(dialog).queryByLabelText("Connection name")).toBeNull();
+    fireEvent.click(within(dialog).getByRole("button", { name: "More options" }));
+    expect(within(dialog).getByLabelText("Key file (optional)").tagName).toBe("TEXTAREA");
+    expect(within(dialog).getByLabelText("Connection name")).toHaveValue("Example Ads");
+    // "How to get the key" is collapsed, with the effort next to it
+    const how = within(dialog).getByRole("button", { name: /How to get the key/ });
+    expect(how).toHaveAttribute("aria-expanded", "false");
+    expect(how).toHaveTextContent("About 2 min");
+    fireEvent.click(how);
+    expect(within(dialog).getByRole("link", { name: /Open the console/ })).toHaveAttribute(
+      "href",
+      "https://console.example.com/",
+    );
+    expect(within(dialog).getByText(/Create an API token/)).toBeInTheDocument();
+    expect(within(dialog).getByRole("link", { name: "Official setup guide" })).toHaveAttribute(
+      "href",
+      GUIDE,
+    );
+  });
+
+  it("asks for the required fields before saving", async () => {
+    const fake = new FakeSources();
+    renderCatalog(fake);
+    await openTile(/^Connect Example Ads/);
+    click("Test and save");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Fill in: API token, Region.");
+    expect(fake.posts()).toEqual([]);
+  });
+
+  it("tests on save, keeps a failed connection for a retry, then assigns a part to the project", async () => {
+    const fake = new FakeSources();
+    fake.tests.push({ ok: true, message: "Reached 2 ad accounts.", error: null, status: "active" });
+    renderCatalog(fake);
+    await openTile(/^Connect Example Ads/);
+    fireEvent.change(screen.getByLabelText("API token"), { target: { value: "tok-secret" } });
+    fireEvent.change(screen.getByLabelText("Region"), { target: { value: "eu" } });
+    click("Test and save");
+
+    const failure = await screen.findByRole("alert");
+    expect(failure).toHaveTextContent("lacks the permission ads_read");
+    expect(within(failure).getByRole("link", { name: "How to fix this" })).toHaveAttribute(
+      "href",
+      GUIDE,
+    );
+    expect(fake.posts().map((r) => r.route)).toEqual([
+      "POST /api/sources/example_ads/connections",
+      "POST /api/connections/conn-new/test",
+    ]);
+    expect(fake.posts()[0]?.body).toEqual({
+      display_name: "Example Ads",
+      values: { token: "tok-secret", region: "eu" },
+    }); // an account-level connection belongs to no project
+    expect(screen.queryByDisplayValue("tok-secret")).toBeNull(); // U-08: cleared once sent
+
+    // the retry replaces the saved connection's credential instead of creating a second connection
+    fireEvent.change(screen.getByLabelText("API token"), { target: { value: "tok-fixed" } });
+    fireEvent.change(screen.getByLabelText("Region"), { target: { value: "eu" } });
+    click("Test and save");
+    await screen.findByText(/Mark what belongs to this project/);
+    expect(fake.posts().map((r) => r.route)).toEqual([
+      "POST /api/sources/example_ads/connections",
+      "POST /api/connections/conn-new/test",
+      "PUT /api/connections/conn-new/credential",
+      "POST /api/connections/conn-new/test",
+    ]);
+    expect(screen.getByRole("list", { name: "Steps" })).toHaveTextContent("Assign");
+
+    click("Discover accounts and apps");
+    const table = await screen.findByRole("table");
+    const rows = within(table).getAllByRole("row").slice(1);
+    expect(rows.map((r) => r.textContent)).toEqual([
+      "Snap Notes adsAd accountact_1Mark for this project",
+      "Run Club adsAd accountact_2Run Club",
+    ]);
+    click("Mark Snap Notes ads for this project");
+    expect(await within(table).findByText("This project")).toBeInTheDocument();
+    expect(
+      fake.requests.find((r) => r.route === "POST /api/projects/p-snap/bindings")?.body,
+    ).toEqual({ connection_id: "conn-new", selector_type: "ad_account", selector_value: "act_1" });
+    click("Continue");
+    expect(await screen.findByText(/Example Ads is connected/)).toBeInTheDocument();
+    click("Done");
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("sends a project-only source with its owner project", async () => {
+    const fake = new FakeSources();
+    fake.cards = [revenueCard()];
+    fake.tests = [{ ok: true, message: "Reached 1 project.", error: null, status: "active" }];
+    renderCatalog(fake);
+    await openTile(/^Connect RevenueCat/);
+    fireEvent.change(screen.getByLabelText("Secret API key"), { target: { value: "sk_1" } });
+    click("Test and save");
+    await screen.findByText(/Mark what belongs to this project/);
+    expect(fake.posts()[0]).toEqual({
+      route: "POST /api/sources/revenuecat/connections",
+      body: { display_name: "RevenueCat", values: { api_key: "sk_1" }, project_id: "p-snap" },
+    });
+  });
+
+  it("opens a connected source in Manage mode, never a second Connect", async () => {
+    const fake = new FakeSources();
+    fake.cards = [adsCard([connection()])];
+    fake.tests = [{ ok: true, message: "Reached 2 ad accounts.", error: null, status: "active" }];
+    renderCatalog(fake);
+    const dialog = await openTile(/^Manage Example Ads/);
+    expect(within(dialog).getByRole("heading", { name: "Manage Example Ads" })).toBeVisible();
+    expect(within(dialog).queryByRole("form")).toBeNull();
+    expect(within(dialog).queryByRole("button", { name: "Test and save" })).toBeNull();
+    expect(within(dialog).getByText("Studio ads")).toBeInTheDocument();
+    expect(within(dialog).getByRole("link", { name: "Open the connection" })).toHaveAttribute(
+      "href",
+      "/connections/conn-new",
+    );
+    click("Test the connection");
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "Connection works. Reached 2 ad accounts.",
+    );
+    // a shared source can add another account on purpose; that is the only way to a new Connect
+    click("Connect another");
+    expect(screen.getByRole("form", { name: "Connect Example Ads" })).toBeInTheDocument();
+  });
+
+  it("offers no second key for a project-only source of the project", async () => {
+    const fake = new FakeSources();
+    fake.cards = [revenueCard([connection({ level: "project", owner_project_id: "p-snap" })])];
+    renderCatalog(fake);
+    const dialog = await openTile(/^Manage RevenueCat/);
+    expect(within(dialog).queryByRole("button", { name: "Connect another" })).toBeNull();
+  });
+
+  it("closes with Esc and with Back to sources", async () => {
+    renderCatalog(new FakeSources());
+    const dialog = await openTile(/^Connect Example Ads/);
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await openTile(/^Connect Example Ads/);
+    click("Back to sources");
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+});
+
+// E-05 / U-26 regression: a manifest title that already said "(optional)" rendered twice.
+describe("optional field labels", () => {
+  it("marks an optional field once and a required one never", () => {
+    expect(credentialLabel({ title: "Folder inside the bucket", required: false })).toBe(
+      "Folder inside the bucket (optional)",
+    );
+    expect(credentialLabel({ title: "Secret API key (optional)", required: false })).toBe(
+      "Secret API key (optional)",
+    );
+    expect(credentialLabel({ title: "API token", required: true })).toBe("API token");
+  });
+
+  it("never renders (optional) twice in a provider dialog", async () => {
+    const fake = new FakeSources();
+    const card = revenueCard();
+    card.credential_fields = card.credential_fields.map((f) =>
+      f.required ? f : { ...f, title: `${f.title} (optional)` },
+    );
+    fake.cards = [card];
+    renderCatalog(fake);
+    const dialog = await openTile(/^Connect RevenueCat/);
+    fireEvent.click(within(dialog).getByRole("button", { name: "More options" }));
+    expect(within(dialog).getByLabelText("Folder inside the bucket (optional)")).toBeVisible();
+    expect(dialog.textContent).not.toMatch(/\(optional\)\s*\(optional\)/);
+  });
+});
+
+describe("provider dialog accessibility", () => {
+  it("has no critical or serious axe findings", async () => {
+    renderCatalog(new FakeSources());
+    await openTile(/^Connect Example Ads/);
+    fireEvent.click(screen.getByRole("button", { name: "More options" }));
+    await expectAccessible();
+  });
+});

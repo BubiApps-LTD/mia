@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import { ChevronDown } from "lucide-react";
 import { type SyntheticEvent, useState } from "react";
 
 import type { BindingCreate, BindingInfo, ProjectDetail } from "@/api/client";
 import { errorMessage, useApi } from "@/api/context";
 import { ErrorText, Field } from "@/components/form";
 import { Button } from "@/components/ui/button";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Input } from "@/components/ui/input";
 import { SELECT_CLASS, SELECTOR_LABELS, useProjectUpdate } from "@/projects/shared";
 
@@ -122,72 +124,82 @@ export function SourcesEditor({ detail }: { detail: ProjectDetail }) {
       {error === null ? null : <ErrorText>{error}</ErrorText>}
       {detail.connections.length === 0 ? (
         <p className="text-sm text-muted-foreground">
-          No connection is available to this project yet. Once a source is connected, mark here the
-          part of it that belongs to this project.
+          No connection is available to this project yet. Connect a source below; its dialog marks
+          the part that belongs to this project.
         </p>
       ) : (
-        <form
-          className="space-y-3 rounded-md border border-border p-4"
-          onSubmit={(event) => void bind(event)}
-          noValidate
-          aria-label="Bind a source"
-        >
-          <h3 className="font-semibold">Bind a source</h3>
-          <Field label="Connection">
-            {(id) => (
-              <select
-                id={id}
-                className={SELECT_CLASS}
-                value={connection}
-                onChange={(event) => {
-                  setConnection(event.target.value);
-                }}
+        <Collapsible>
+          <CollapsibleTrigger asChild>
+            <Button variant="outline" size="sm">
+              <ChevronDown aria-hidden="true" />
+              Bind a part by its ID
+            </Button>
+          </CollapsibleTrigger>
+          <CollapsibleContent className="pt-3">
+            <form
+              className="space-y-3 rounded-md border border-border p-4"
+              onSubmit={(event) => void bind(event)}
+              noValidate
+              aria-label="Bind a source"
+            >
+              <h3 className="font-semibold">Bind a source</h3>
+              <Field label="Connection">
+                {(id) => (
+                  <select
+                    id={id}
+                    className={SELECT_CLASS}
+                    value={connection}
+                    onChange={(event) => {
+                      setConnection(event.target.value);
+                    }}
+                  >
+                    {detail.connections.map((c) => (
+                      <option key={c.connection_id} value={c.connection_id}>
+                        {c.display_name} ({c.source}, {c.level}-level)
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </Field>
+              <Field label="Part">
+                {(id) => (
+                  <select
+                    id={id}
+                    className={SELECT_CLASS}
+                    value={selector}
+                    onChange={(event) => {
+                      setSelector(event.target.value as SelectorType);
+                    }}
+                  >
+                    {SELECTOR_TYPES.map((type) => (
+                      <option key={type} value={type}>
+                        {SELECTOR_LABELS[type]}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </Field>
+              <Field
+                label="Part ID"
+                hint="The ID the source uses, for example act_1234 for an ad account."
               >
-                {detail.connections.map((c) => (
-                  <option key={c.connection_id} value={c.connection_id}>
-                    {c.display_name} ({c.source}, {c.level}-level)
-                  </option>
-                ))}
-              </select>
-            )}
-          </Field>
-          <Field label="Part">
-            {(id) => (
-              <select
-                id={id}
-                className={SELECT_CLASS}
-                value={selector}
-                onChange={(event) => {
-                  setSelector(event.target.value as SelectorType);
-                }}
-              >
-                {SELECTOR_TYPES.map((type) => (
-                  <option key={type} value={type}>
-                    {SELECTOR_LABELS[type]}
-                  </option>
-                ))}
-              </select>
-            )}
-          </Field>
-          <Field
-            label="Part ID"
-            hint="The ID the source uses, for example act_1234 for an ad account."
-          >
-            {(id, hintId) => (
-              <Input
-                id={id}
-                aria-describedby={hintId}
-                autoComplete="off"
-                spellCheck={false}
-                value={value}
-                onChange={(event) => {
-                  setValue(event.target.value);
-                }}
-              />
-            )}
-          </Field>
-          <Button type="submit">Bind to this project</Button>
-        </form>
+                {(id, hintId) => (
+                  <Input
+                    id={id}
+                    aria-describedby={hintId}
+                    autoComplete="off"
+                    spellCheck={false}
+                    value={value}
+                    onChange={(event) => {
+                      setValue(event.target.value);
+                    }}
+                  />
+                )}
+              </Field>
+              <Button type="submit">Bind to this project</Button>
+            </form>
+          </CollapsibleContent>
+        </Collapsible>
       )}
     </div>
   );

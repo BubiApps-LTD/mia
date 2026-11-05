@@ -993,6 +993,17 @@
             "title": "Display Name",
             "type": "string"
           },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
           "level": {
             "enum": [
               "account",
@@ -1023,7 +1034,8 @@
           "level",
           "owner_project_id",
           "status",
-          "credential_set"
+          "credential_set",
+          "expires_at"
         ],
         "title": "CardConnection",
         "type": "object"
@@ -4516,6 +4528,17 @@
             ],
             "title": "Notice"
           },
+          "setup_minutes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Setup Minutes"
+          },
           "source": {
             "title": "Source",
             "type": "string"
@@ -4528,6 +4551,7 @@
           "connection_level",
           "auth_type",
           "notice",
+          "setup_minutes",
           "guide",
           "guides",
           "credential_fields",

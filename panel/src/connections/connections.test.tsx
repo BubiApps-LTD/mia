@@ -226,6 +226,12 @@ describe("connections", () => {
     expect(row).toHaveTextContent("Not saved");
     expect(row).toHaveTextContent("Expires on 2026-12-01 00:00 UTC");
     expect(row).toHaveTextContent("2 of 2");
+    // P13.07 (U-10): the catalog opens from here too, in a dialog with Close and Esc
+    fireEvent.click(screen.getByRole("button", { name: "Connect a source" }));
+    const catalog = await screen.findByRole("dialog", { name: "Connect a source" });
+    expect(within(catalog).getByRole("button", { name: "Close" })).toBeInTheDocument();
+    fireEvent.keyDown(catalog, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("replaces the credential without ever showing it", async () => {

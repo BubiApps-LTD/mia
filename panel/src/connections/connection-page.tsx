@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { expiryText, formatUtc, useConnectionUpdate } from "@/connections/shared";
 import { SELECTOR_LABELS } from "@/projects/shared";
+import { credentialLabel } from "@/sources/field-label";
 
 export function ConnectionPage({ connectionId }: { connectionId: string }) {
   const connection = useConnection(connectionId);
@@ -174,7 +175,7 @@ function CredentialSection({ detail }: { detail: ConnectionDetail }) {
           {detail.credential_fields.map((f) => (
             <Field
               key={f.name}
-              label={f.required ? f.title : `${f.title} (optional)`}
+              label={credentialLabel(f)}
               {...(f.description === null ? {} : { hint: f.description })}
             >
               {(id, hintId) => (
@@ -227,7 +228,7 @@ function CredentialSection({ detail }: { detail: ConnectionDetail }) {
 const SIGN_IN_PROVIDERS: Record<string, string> = { tiktok_ads: "TikTok" };
 
 /** User-OAuth sources (Google Ads, TikTok Ads): the token comes from a browser sign-in, never from a form. */
-function SignInSection({ connectionId, source }: { connectionId: string; source: string }) {
+export function SignInSection({ connectionId, source }: { connectionId: string; source: string }) {
   const provider = SIGN_IN_PROVIDERS[source] ?? "Google";
   const client = useApi();
   const [error, setError] = useState<string | null>(null);
@@ -379,7 +380,7 @@ function WritesSection({ detail }: { detail: ConnectionDetail }) {
           {detail.credential_fields.map((f) => (
             <Field
               key={f.name}
-              label={`Write: ${f.required ? f.title : `${f.title} (optional)`}`}
+              label={`Write: ${credentialLabel(f)}`}
               {...(f.description === null ? {} : { hint: f.description })}
             >
               {(id, hintId) => (

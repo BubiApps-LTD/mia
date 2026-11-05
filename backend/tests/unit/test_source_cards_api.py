@@ -29,7 +29,7 @@ from mia.connectors.base.errors import (
     RequestRejected,
     TransientError,
 )
-from mia.connectors.base.spec import ConnectorSpec, SpecError, parse_spec
+from mia.connectors.base.spec import AuthType, ConnectorSpec, SpecError, load_spec, parse_spec
 from mia.panel_api.security import CSRF_HEADER, SESSION_COOKIE, csrf_token
 from mia.state import SqliteRecordStore
 from mia.state.connections import credential_record_id
@@ -54,6 +54,7 @@ def ads_spec() -> ConnectorSpec:
         {"text": "Create an API token with the ads_read permission."},
     ]
     raw["auth"]["notice"] = "Example Ads accepts company accounts only."
+    raw["auth"]["setup_minutes"] = 2
     return parse_spec(raw, "ads")
 
 
@@ -199,6 +200,7 @@ def test_cards_follow_the_category_order_with_guide_and_generated_form(client: T
     assert ads["connection_level"] == "account"
     assert ads["auth_type"] == "api_key"
     assert ads["notice"] == "Example Ads accepts company accounts only."
+    assert (ads["setup_minutes"], revenue["setup_minutes"]) == (2, None)  # the catalog tile's "~2 min"
     assert ads["guide"] == [
         {"text": "Open the developer console and sign in.", "url": "https://console.example.com/"},
         {"text": "Create an API token with the ads_read permission.", "url": None},
@@ -237,7 +239,9 @@ def test_a_card_creates_an_account_connection_with_its_credential_sealed(client:
     vault = Vault(app.state.master_key.key, SqliteRecordStore(app.state.state_engine))  # type: ignore[attr-defined]
     assert TOKEN in vault.get(credential_record_id(connection_id)).reveal()
     card = next(c for c in client.get("/api/sources").json() if c["source"] == "example_ads")
-    assert [(c["connection_id"], c["credential_set"]) for c in card["connections"]] == [(connection_id, True)]
+    assert [(c["connection_id"], c["credential_set"], c["expires_at"]) for c in card["connections"]] == [
+        (connection_id, True, None)
+    ]
     # an account-level source is connected once, not per project
     refused = _post(
         client,
@@ -398,6 +402,18 @@ def test_readable_errors(error: ConnectorError, needle: str, fixed: bool) -> Non
         ({"steps": [{"url": "https://console.example.com"}]}, "auth.steps[0].text: is required"),
         ({"steps": "open the console"}, "auth.steps: must be a list"),
         ({"notice": ""}, "auth.notice: must be a non-empty string"),
+        ({"setup_minutes": 0}, "auth.setup_minutes: must be between 1 and 120"),
+        ({"setup_minutes": "2 min"}, "auth.setup_minutes: must be an integer"),
+        (
+            # E-05 / U-26: the panel appends "(optional)" itself, so a manifest title never says it
+            {
+                "credential_schema": {
+                    "type": "object",
+                    "properties": {"n": {"type": "string", "title": "Folder inside the bucket (Optional)"}},
+                }
+            },
+            "properties.n.title: must not say (optional)",
+        ),
         (
             {"credential_schema": {"type": "object", "properties": {"n": {"type": "integer"}}}},
             "properties.n: must be a mapping with type: string",
@@ -427,3 +443,21 @@ def test_guide_steps_and_form_schema_are_validated(patch: dict[str, Any], needle
     with pytest.raises(SpecError) as caught:
         parse_spec(raw, "t")
     assert any(needle in p for p in caught.value.problems), caught.value.problems
+
+
+def test_no_shipped_manifest_title_says_optional() -> None:
+    """E-05 regression ("Secret API key (optional) (optional)"): no shipped manifest title says it."""
+    manifests = sorted((Path(__file__).resolve().parents[2] / "mia" / "connectors").glob("*/connector.yaml"))
+    specs = [load_spec(path) for path in manifests]
+    assert specs
+    titles = [
+        str(prop.get("title", ""))
+        for spec in specs
+        for prop in (spec.auth.credential_schema.get("properties") or {}).values()
+    ]
+    assert titles
+    assert not [t for t in titles if "(optional)" in t.lower()]
+    cards = [s for s in specs if s.auth.type is not AuthType.NONE and s.category.value != "reference"]
+    assert all(s.auth.setup_minutes is not None for s in cards), [
+        s.id for s in cards if s.auth.setup_minutes is None
+    ]

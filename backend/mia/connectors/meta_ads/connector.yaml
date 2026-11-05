@@ -8,6 +8,7 @@ connection_level: account
 api_version: v26.0
 auth:
   type: api_key
+  setup_minutes: 10
   credential_schema:
     type: object
     required: [access_token, ad_account_id]

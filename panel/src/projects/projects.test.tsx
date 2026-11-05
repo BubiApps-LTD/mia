@@ -319,6 +319,9 @@ describe("projects", () => {
     // Sources: the project's own project-level connection and the shared account connection
     await openTab("Sources");
     expect(await screen.findByText("No source is bound to this project yet.")).toBeInTheDocument();
+    // P13.07: binding by ID is folded away under the catalog-first Sources tab
+    expect(screen.queryByLabelText("Part ID")).toBeNull();
+    click("Bind a part by its ID");
     type("Part ID", "act_1");
     click("Bind to this project");
     const table = await screen.findByRole("table");

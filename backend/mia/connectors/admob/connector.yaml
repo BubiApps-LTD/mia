@@ -8,6 +8,7 @@ connection_level: account
 api_version: v1
 auth:
   type: oauth2_user
+  setup_minutes: 15
   credential_schema:
     type: object
     required: [client_id, client_secret]
@@ -26,14 +27,14 @@ auth:
         writeOnly: true
       publisher_id:
         type: string
-        title: AdMob publisher ID (optional)
+        title: AdMob publisher ID
         description: >-
           Only when the signed-in Google user reaches several AdMob accounts: the one to read, e.g.
           pub-1234567890123456 (AdMob → Settings → Account information).
         pattern: "^pub-[0-9]{1,20}$"
       refresh_token:
         type: string
-        title: Refresh token (optional)
+        title: Refresh token
         description: >-
           Filled by "Sign in with Google" after you save the connection. Paste one only when the browser
           cannot reach MIA's address.

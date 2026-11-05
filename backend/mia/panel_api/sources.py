@@ -23,6 +23,7 @@ import asyncio
 import json
 import secrets
 from collections.abc import Mapping
+from datetime import UTC
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, status
@@ -78,6 +79,8 @@ class CardConnection(_Body):
     owner_project_id: str | None
     status: str
     credential_set: bool
+    expires_at: str | None
+    """When the saved token expires, if the source reports it (the catalog tile says "expires in N days")."""
 
 
 class SourceCard(_Body):
@@ -88,6 +91,8 @@ class SourceCard(_Body):
     auth_type: Literal["oauth2_user", "service_account", "api_key", "jwt_es256"]
     notice: str | None
     """A constraint stated before anything is entered (e.g. TikTok accepts companies only, R-03)."""
+    setup_minutes: int | None
+    """About how long getting the required fields takes (``auth.setup_minutes``); the tile says "~N min"."""
     guide: list[GuideStepInfo]
     guides: list[str]
     """The official setup guides (https)."""
@@ -219,6 +224,9 @@ async def list_source_cards(
                 owner_project_id=c.owner_project_id,
                 status=c.status,
                 credential_set=vault.exists(credential_record_id(c.connection_id)),
+                expires_at=(
+                    c.expires_at.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ") if c.expires_at else None
+                ),
             )
             for c in snapshot.connections
             if c.source == spec.id
@@ -232,6 +240,7 @@ async def list_source_cards(
                 connection_level=spec.connection_level.value,
                 auth_type=spec.auth.type.value,  # type: ignore[arg-type]  # NONE is filtered out
                 notice=spec.auth.notice,
+                setup_minutes=spec.auth.setup_minutes,
                 guide=[GuideStepInfo(text=s.text, url=s.url) for s in spec.auth.steps],
                 guides=list(spec.auth.guides),
                 credential_fields=credential_fields(spec),

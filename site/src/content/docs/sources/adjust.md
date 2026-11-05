@@ -21,9 +21,9 @@ Connect it on the Adjust card of the project's **Sources** tab (or the setup wiz
 |---|---|---|
 | API token (`api_token`) | yes | The Adjust API token of a user who can see this project's apps (Account settings → My profile → API token). Resetting it in Adjust invalidates the old one. MIA only reads reports with it. |
 | App tokens (`app_tokens`) | yes | The Adjust app tokens of this project's apps, separated by commas (AppView → app settings, e.g. docsapp00001). |
-| Upload bucket provider (optional) (`export_provider`) | no | Only for raw installs and events: where Adjust's cloud storage upload writes its CSV files, s3 (Amazon S3) or gcs (Google Cloud Storage). Leave empty to read the Report Service only. One of: `s3`, `gcs`. |
+| Upload bucket provider (`export_provider`) | no | Only for raw installs and events: where Adjust's cloud storage upload writes its CSV files, s3 (Amazon S3) or gcs (Google Cloud Storage). Leave empty to read the Report Service only. One of: `s3`, `gcs`. |
 | Upload bucket (`export_bucket`) | no | The bucket Adjust uploads the raw data CSV files to. |
-| Folder inside the bucket (optional) (`export_prefix`) | no | The folder of the uploads inside the bucket, if any. |
+| Folder inside the bucket (`export_prefix`) | no | The folder of the uploads inside the bucket, if any. |
 | S3 region (`export_region`) | no | The AWS region of an S3 bucket, e.g. us-east-1. Not used for GCS. |
 | Read-only access key id (S3) or HMAC access id (GCS) (`export_access_id`) | no | A key that can only list and read the upload bucket. |
 | Read-only secret (`export_secret`) | no | The secret of that key. |

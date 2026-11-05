@@ -8,6 +8,7 @@ connection_level: account
 api_version: v1.3
 auth:
   type: oauth2_user
+  setup_minutes: 15
   credential_schema:
     type: object
     required: [app_id, secret, advertiser_id]
@@ -31,7 +32,7 @@ auth:
         pattern: "^[0-9]{6,25}$"
       access_token:
         type: string
-        title: Access token (optional)
+        title: Access token
         description: >-
           Filled by "Sign in with TikTok" after you save the connection. Paste one only when TikTok cannot
           redirect to MIA's address (the long-term token of the same app for this advertiser).

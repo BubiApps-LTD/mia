@@ -16,13 +16,13 @@ Connect it on the RevenueCat card of the project's **Sources** tab (or the setup
 | Field | Required | What to enter |
 |---|---|---|
 | Secret API key (v2) (`secret_key`) | yes | A v2 secret key of one RevenueCat project with read access to customer information and project configuration. It starts with sk_. |
-| Export bucket provider (optional) (`export_provider`) | no | Where RevenueCat's Scheduled Data Exports arrive: s3 (Amazon S3), gcs (Google Cloud Storage) or azure (Azure Blob Storage). Leave empty without an export plan; transactions then come from the nightly scan. One of: `s3`, `gcs`, `azure`. |
+| Export bucket provider (`export_provider`) | no | Where RevenueCat's Scheduled Data Exports arrive: s3 (Amazon S3), gcs (Google Cloud Storage) or azure (Azure Blob Storage). Leave empty without an export plan; transactions then come from the nightly scan. One of: `s3`, `gcs`, `azure`. |
 | Export bucket or container (`export_bucket`) | no | The bucket (S3, GCS) or container (Azure) RevenueCat writes the export files to. |
-| Export path prefix (optional) (`export_prefix`) | no | The folder inside the bucket that holds the export files, if any. |
+| Export path prefix (`export_prefix`) | no | The folder inside the bucket that holds the export files, if any. |
 | S3 region (`export_region`) | no | The AWS region of an S3 bucket, e.g. us-east-1. Not used for GCS or Azure. |
 | Read-only access key id (S3, GCS HMAC) or storage account name (Azure) (`export_access_id`) | no | A key that can only list and read the export bucket: an IAM access key id (S3), an HMAC access id (GCS) or the storage account name (Azure). |
 | Read-only secret (S3, GCS HMAC) or SAS token (Azure) (`export_secret`) | no | The secret of that key, or for Azure a container SAS token with read and list rights only. |
-| Webhook authorization value (optional) (`webhook_authorization`) | no | Only with a public MIA URL: the Authorization header value you set for the RevenueCat webhook. MIA accepts a webhook delivery only with this value. |
+| Webhook authorization value (`webhook_authorization`) | no | Only with a public MIA URL: the Authorization header value you set for the RevenueCat webhook. MIA accepts a webhook delivery only with this value. |
 
 ## Step by step
 

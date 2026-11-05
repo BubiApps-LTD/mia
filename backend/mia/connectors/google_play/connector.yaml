@@ -9,6 +9,7 @@ connection_level: account
 api_version: v3
 auth:
   type: service_account
+  setup_minutes: 15
   credential_schema:
     type: object
     required: [service_account_json, bucket_uri]

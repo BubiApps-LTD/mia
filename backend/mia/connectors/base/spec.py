@@ -84,6 +84,7 @@ class AuthSpec:
         GuideStep, ...
     ] = ()  # the step-by-step guide to the official console (credential setup only)
     notice: str | None = None  # a constraint the source card states up front (e.g. R-03 for TikTok)
+    setup_minutes: int | None = None  # about how long the credential setup takes; the catalog tile shows it
 
 
 @dataclass(frozen=True, slots=True)
@@ -252,6 +253,9 @@ def _credential_form(c: _Checker, schema: Mapping[str, Any]) -> None:
         if not isinstance(prop, Mapping) or prop.get("type") != "string":
             c.fail(path, "must be a mapping with type: string (the panel form has text fields only)")
             continue
+        if "(optional)" in str(prop.get("title", "")).lower():
+            # The panel appends " (optional)" to every field not listed in `required` (E-05, U-26).
+            c.fail(f"{path}.title", "must not say (optional); the panel marks optional fields itself")
         enum = prop.get("enum")
         if enum is not None and (
             not isinstance(enum, list) or not enum or not all(isinstance(v, str) and v for v in enum)
@@ -269,7 +273,10 @@ def _credential_form(c: _Checker, schema: Mapping[str, Any]) -> None:
 
 
 def _auth(c: _Checker, raw: object) -> AuthSpec:
-    m = c.mapping(raw, "auth", {"type"}, {"credential_schema", "guides", "steps", "notice"}) or {}
+    m = (
+        c.mapping(raw, "auth", {"type"}, {"credential_schema", "guides", "steps", "notice", "setup_minutes"})
+        or {}
+    )
     kind = c.choice(m.get("type"), "auth.type", AuthType)
     schema = m.get("credential_schema", {})
     if not isinstance(schema, Mapping):
@@ -304,12 +311,14 @@ def _auth(c: _Checker, raw: object) -> AuthSpec:
     notice = m.get("notice")
     if notice is not None:
         notice = c.text(notice, "auth.notice")
+    setup_minutes = c.optional_integer(m.get("setup_minutes"), "auth.setup_minutes", 1, 120)
     return AuthSpec(
         type=kind,
         credential_schema=dict(schema),
         guides=guides,
         steps=tuple(steps),
         notice=notice,
+        setup_minutes=setup_minutes,
     )
 
 

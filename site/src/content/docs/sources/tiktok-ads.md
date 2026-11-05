@@ -22,7 +22,7 @@ Connect it on the TikTok Ads card of the project's **Sources** tab (or the setup
 | Developer app ID (`app_id`) | yes | The App ID of the developer app you created in TikTok API for Business (My Apps → your app). Its advertiser redirect URL must be &lt;panel address&gt;/oauth/callback. |
 | Developer app secret (`secret`) | yes | The Secret of the same developer app. |
 | Advertiser ID (`advertiser_id`) | yes | The ad account to read, e.g. 7012345678901234567 (TikTok Ads Manager → account menu). |
-| Access token (optional) (`access_token`) | no | Filled by "Sign in with TikTok" after you save the connection. Paste one only when TikTok cannot redirect to MIA's address (the long-term token of the same app for this advertiser). |
+| Access token (`access_token`) | no | Filled by "Sign in with TikTok" after you save the connection. Paste one only when TikTok cannot redirect to MIA's address (the long-term token of the same app for this advertiser). |
 
 ## Step by step
 

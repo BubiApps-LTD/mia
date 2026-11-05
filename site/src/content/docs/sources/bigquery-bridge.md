@@ -20,8 +20,8 @@ Connect it on the Firebase / BigQuery export card of the project's **Sources** t
 | Field | Required | What to enter |
 |---|---|---|
 | Service account JSON key (`service_account_json`) | yes | The whole content of the service account's JSON key file (type service_account), as Google Cloud downloaded it. |
-| Extract bucket (optional) (`extract_bucket`) | no | A Cloud Storage bucket for the fallback path, e.g. gs://my-mia-exports. Only used when the BigQuery Storage Read API is not available; MIA writes Parquet files under mia-bigquery-bridge/ and never deletes them, so give the bucket a short lifecycle rule. |
-| GA4 property time zone (optional) (`property_time_zone`) | no | The GA4 property's reporting time zone, e.g. Europe/Istanbul. Leave empty when the service account is a Viewer on the GA4 property; MIA then reads it from the property. |
+| Extract bucket (`extract_bucket`) | no | A Cloud Storage bucket for the fallback path, e.g. gs://my-mia-exports. Only used when the BigQuery Storage Read API is not available; MIA writes Parquet files under mia-bigquery-bridge/ and never deletes them, so give the bucket a short lifecycle rule. |
+| GA4 property time zone (`property_time_zone`) | no | The GA4 property's reporting time zone, e.g. Europe/Istanbul. Leave empty when the service account is a Viewer on the GA4 property; MIA then reads it from the property. |
 
 ## Step by step
 

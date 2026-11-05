@@ -40,7 +40,7 @@ import {
   STEPS,
   type StepNumber,
 } from "@/setup/steps";
-import { SourceCards } from "@/sources/source-cards";
+import { SourceCatalog } from "@/sources/source-catalog";
 
 const PASSWORD_MIN = 12;
 const AGENT_QUESTION = "What's connected in MIA and how fresh is the data?";
@@ -632,19 +632,11 @@ function ModeStep({
 function SourcesStep({ projectId, onNext }: { projectId: string | null; onNext: () => void }) {
   return (
     <>
-      <p>
-        Connect the project&apos;s sources in this order. A project-level source takes a key; an
-        account-level source is connected once (or an existing connection is chosen) and the part
-        that belongs to this project is marked.
-      </p>
       {projectId === null ? (
         <ErrorText>Create the first project before its sources.</ErrorText>
       ) : (
-        <SourceCards projectId={projectId} />
+        <SourceCatalog projectId={projectId} />
       )}
-      <p className="text-sm text-muted-foreground">
-        You can add sources at any time on the project&apos;s Sources tab.
-      </p>
       <div>
         <Button onClick={onNext}>Continue</Button>
       </div>

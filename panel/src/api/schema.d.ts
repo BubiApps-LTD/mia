@@ -1926,6 +1926,8 @@ export interface components {
             credential_set: boolean;
             /** Display Name */
             display_name: string;
+            /** Expires At */
+            expires_at: string | null;
             /**
              * Level
              * @enum {string}
@@ -3015,6 +3017,8 @@ export interface components {
             guides: string[];
             /** Notice */
             notice: string | null;
+            /** Setup Minutes */
+            setup_minutes: number | null;
             /** Source */
             source: string;
         };

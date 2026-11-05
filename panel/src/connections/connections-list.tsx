@@ -6,6 +6,7 @@ import type { ConnectionSummary } from "@/api/client";
 import { useConnections } from "@/api/queries";
 import { ErrorText } from "@/components/form";
 import { expiryText } from "@/connections/shared";
+import { SourceCatalogDialog } from "@/sources/source-catalog";
 
 function projectsText(connection: ConnectionSummary): string {
   if (connection.projects.length === 0) return "Not bound to a project";
@@ -20,7 +21,10 @@ export function ConnectionsList() {
   const connections = useConnections();
   return (
     <section className="space-y-6">
-      <h1 className="text-2xl font-semibold">Connections</h1>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-2xl font-semibold">Connections</h1>
+        <SourceCatalogDialog projectId={null} />
+      </div>
       <p className="text-muted-foreground">
         A connection is one saved credential of a source. An account-level connection is set up once
         and shared: each project marks the part of it that belongs to it on its Sources tab.
@@ -28,7 +32,7 @@ export function ConnectionsList() {
       {connections.isError ? <ErrorText>{connections.error.message}</ErrorText> : null}
       {connections.data === undefined ? null : connections.data.length === 0 ? (
         <p className="text-muted-foreground">
-          No connection yet. Sources are connected from a project&apos;s source cards.
+          No connections yet. Connect a source to start pulling data.
         </p>
       ) : (
         <table className="w-full text-left text-sm">

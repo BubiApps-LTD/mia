@@ -227,13 +227,14 @@ export function useConnection(connectionId: string, enabled = true) {
 }
 
 /** The source cards of the shipped connectors in category order; project-level connections of `projectId`. */
-export function useSourceCards(projectId: string) {
+/** The source cards; with a project, its own project-level connections only (U-09), else all of them. */
+export function useSourceCards(projectId: string | null) {
   const client = useApi();
   return useQuery({
     queryKey: [...SOURCES_QUERY_KEY, projectId] as const,
     queryFn: async (): Promise<SourceCard[]> => {
       const { data, error } = await client.GET("/api/sources", {
-        params: { query: { project_id: projectId } },
+        params: { query: projectId === null ? {} : { project_id: projectId } },
       });
       if (data === undefined)
         throw new Error(errorMessage(error, "The source cards are not available."));

@@ -9,6 +9,7 @@ connection_level: account
 api_version: v1
 auth:
   type: service_account
+  setup_minutes: 20
   credential_schema:
     type: object
     required: [service_account_json]
@@ -23,7 +24,7 @@ auth:
         writeOnly: true
       extract_bucket:
         type: string
-        title: Extract bucket (optional)
+        title: Extract bucket
         description: >-
           A Cloud Storage bucket for the fallback path, e.g. gs://my-mia-exports. Only used when the
           BigQuery Storage Read API is not available; MIA writes Parquet files under mia-bigquery-bridge/
@@ -31,7 +32,7 @@ auth:
         pattern: "^((gs://)?[a-z0-9][a-z0-9._-]{1,220}[a-z0-9]/?)?$"
       property_time_zone:
         type: string
-        title: GA4 property time zone (optional)
+        title: GA4 property time zone
         description: >-
           The GA4 property's reporting time zone, e.g. Europe/Istanbul. Leave empty when the service account
           is a Viewer on the GA4 property; MIA then reads it from the property.

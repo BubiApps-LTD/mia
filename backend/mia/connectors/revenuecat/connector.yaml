@@ -10,6 +10,7 @@ connection_level: project
 api_version: v2
 auth:
   type: api_key
+  setup_minutes: 2
   credential_schema:
     type: object
     required: [secret_key]
@@ -24,7 +25,7 @@ auth:
         format: password
       export_provider:
         type: string
-        title: Export bucket provider (optional)
+        title: Export bucket provider
         description: >-
           Where RevenueCat's Scheduled Data Exports arrive: s3 (Amazon S3), gcs (Google Cloud Storage) or
           azure (Azure Blob Storage). Leave empty without an export plan; transactions then come from the
@@ -36,7 +37,7 @@ auth:
         description: The bucket (S3, GCS) or container (Azure) RevenueCat writes the export files to.
       export_prefix:
         type: string
-        title: Export path prefix (optional)
+        title: Export path prefix
         description: The folder inside the bucket that holds the export files, if any.
       export_region:
         type: string
@@ -56,7 +57,7 @@ auth:
         format: password
       webhook_authorization:
         type: string
-        title: Webhook authorization value (optional)
+        title: Webhook authorization value
         description: >-
           Only with a public MIA URL: the Authorization header value you set for the RevenueCat webhook.
           MIA accepts a webhook delivery only with this value.

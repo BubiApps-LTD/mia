@@ -10,6 +10,7 @@ connection_level: account
 api_version: v1
 auth:
   type: jwt_es256
+  setup_minutes: 5
   credential_schema:
     type: object
     required: [issuer_id, key_id, private_key, vendor_number]

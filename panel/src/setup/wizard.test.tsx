@@ -48,6 +48,7 @@ class FakePanel {
     owner_project_id: string;
     status: string;
     credential_set: boolean;
+    expires_at: string | null;
   }[] = [];
   github: {
     connection_id: string;
@@ -198,6 +199,7 @@ class FakePanel {
             connection_level: "project",
             auth_type: "api_key",
             notice: null,
+            setup_minutes: 2,
             guide: [{ text: "Create a secret key.", url: "https://console.example.com/keys" }],
             guides: ["https://docs.example.com/keys"],
             credential_fields: [
@@ -227,6 +229,7 @@ class FakePanel {
           owner_project_id: "p-abc",
           status: "untested",
           credential_set: true,
+          expires_at: null,
         });
         return json({ connection: { connection_id: "conn-rev" } }, 201);
       case "POST /api/connections/conn-rev/test":
@@ -555,21 +558,29 @@ describe("setup wizard", () => {
     click("Connect a source");
 
     await step("Sources");
-    const categories = await screen.findByRole("list", { name: "Source categories" });
+    // P13.07: the catalog; a tile opens that provider's dialog, which tests on save
+    await screen.findByRole("searchbox", { name: "Search sources" });
     expect(
-      within(categories)
-        .getAllByRole("heading", { level: 2 })
-        .map((h) => h.textContent),
-    ).toEqual(["Revenue", "Store", "Ads", "Analytics", "Ad revenue", "MMP"]);
-    const card = screen.getByRole("article", { name: "Example Revenue" });
-    expect(within(card).getByRole("link", { name: /Open the console/ })).toHaveAttribute(
+      within(screen.getByRole("group", { name: "Categories" }))
+        .getAllByRole("button")
+        .map((b) => b.textContent),
+    ).toEqual(["All2", "Revenue1", "Store0", "Ads0", "Analytics0", "Ad revenue0", "MMP0"]);
+    click(/^Connect Example Revenue/);
+    const dialog = await screen.findByRole("dialog", { name: "Connect Example Revenue" });
+    fireEvent.click(within(dialog).getByRole("button", { name: /How to get the key/ }));
+    expect(within(dialog).getByRole("link", { name: /Open the console/ })).toHaveAttribute(
       "href",
       "https://console.example.com/keys",
     );
     type("Secret key", "sk_test_1");
-    click("Save the connection");
-    fireEvent.click(await screen.findByRole("button", { name: "Test the connection" }));
-    expect(await screen.findByText(/Connection works\. Reached 1 project\./)).toBeInTheDocument();
+    click("Test and save");
+    expect(await screen.findByText(/Mark what belongs to this project/)).toBeInTheDocument();
+    click("Continue");
+    expect(await screen.findByText(/Example Revenue is connected/)).toBeInTheDocument();
+    click("Done");
+    expect(
+      await screen.findByRole("button", { name: /^Manage Example Revenue/ }),
+    ).toHaveTextContent("Connected");
     click("Continue");
 
     // step 7: the same editor as the project's Repos tab; skippable until a repository is added
