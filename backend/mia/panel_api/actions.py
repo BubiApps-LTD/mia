@@ -637,33 +637,78 @@ def _undo_key(service: ProposalService, store: ProposalStore, action: ActionReco
 # --- guardrail settings ----------------------------------------------------------------------------------
 
 
-_CAMPAIGNS_SQL: Final = (
-    "SELECT platform, account_id, campaign_id, name FROM core.ad_campaigns "
-    "WHERE platform IN ('google_ads', 'meta_ads', 'apple_ads', 'tiktok_ads') "
-    "ORDER BY platform, account_id, name, campaign_id"
-)
-"""Fixed SQL with no user text; read through the query worker on the published generation (T-01)."""
-CAMPAIGNS_READ: Final = 5_000
+CAMPAIGNS_PAGE: Final = 5_000
+"""Rows per page of the campaign read; a full page reads the next one."""
+CAMPAIGN_PAGES: Final = 20
+"""Pages read per platform at most (100,000 campaigns), so one huge account cannot stall the settings page."""
+
+
+def _campaigns_sql(platform: str, offset: int) -> str:
+    """One page of one platform's synced campaigns (P13.30): fixed SQL, the platform from the catalog and an
+    integer offset, never user text; read through the query worker on the published generation (T-01).
+
+    Paged per platform so a platform with a full page (5,000 Apple Ads campaigns) never hides another
+    platform's campaigns, and a full page reads the next one so a later account of the same platform is
+    listed too. ``LIMIT`` is one past the page so the worker's ``truncated`` says whether a next page exists.
+    """
+    if platform not in catalog.PLATFORMS or offset < 0:
+        raise ValueError(f"no campaign read for {platform!r} at {offset}")
+    return (
+        "SELECT platform, account_id, campaign_id, name FROM core.ad_campaigns "  # noqa: S608 - catalog name
+        f"WHERE platform = '{platform}' ORDER BY platform, account_id, name, campaign_id "
+        f"LIMIT {CAMPAIGNS_PAGE + 1} OFFSET {int(offset)}"
+    )
 
 
 def _synced_campaigns(request: Request) -> dict[tuple[str, str], list[CampaignChoice]]:
-    """``(platform, account_id) -> campaigns`` of the published generation; empty before the first sync."""
+    """``(platform, account_id) -> campaigns`` of the published generation; empty before the first sync.
+
+    Every platform is read page by page until a page is not full (at most ``CAMPAIGN_PAGES``). When a new
+    generation is published between two pages the read starts over once, so one answer never mixes two
+    generations; if it moves again the platform lists the pages read before the move.
+    """
     getter = getattr(request.app.state, "query_worker", None)
     worker = getter() if callable(getter) else None
     if worker is None:
         return {}
-    try:
-        result = worker.query(_CAMPAIGNS_SQL, timeout=30.0, max_rows=CAMPAIGNS_READ, interrupt_after=15.0)
-    except (NoGeneration, QueryError):
-        return {}  # no generation yet, or the table is not built: the panel says campaigns appear later
     found: dict[tuple[str, str], list[CampaignChoice]] = {}
-    for platform, account, campaign, name in result.rows:
-        if account is None or campaign is None:
-            continue
-        found.setdefault((str(platform), str(account)), []).append(
-            CampaignChoice(campaign_id=str(campaign), name=None if name is None else str(name))
-        )
+    for platform in catalog.PLATFORMS:
+        try:
+            rows = _platform_campaigns(worker, platform)
+        except (NoGeneration, QueryError):
+            return {}  # no generation yet, or the table is not built: the panel says campaigns appear later
+        for account, campaign, name in rows:
+            found.setdefault((platform, account), []).append(CampaignChoice(campaign_id=campaign, name=name))
     return found
+
+
+def _platform_campaigns(worker: Any, platform: str) -> list[tuple[str, str, str | None]]:
+    """``(account_id, campaign_id, name)`` of one platform, read page by page (see ``_synced_campaigns``)."""
+    for _attempt in range(2):
+        rows: list[tuple[str, str, str | None]] = []
+        generation = None
+        moved = False
+        for page in range(CAMPAIGN_PAGES):
+            result = worker.query(
+                _campaigns_sql(platform, page * CAMPAIGNS_PAGE),
+                timeout=30.0,
+                max_rows=CAMPAIGNS_PAGE,
+                interrupt_after=15.0,
+            )
+            if generation is None:
+                generation = result.generation
+            elif result.generation != generation:
+                moved = True
+                break
+            for _platform, account, campaign, name in result.rows:
+                if account is None or campaign is None:
+                    continue
+                rows.append((str(account), str(campaign), None if name is None else str(name)))
+            if not result.truncated:
+                break
+        if not moved:
+            return rows
+    return rows
 
 
 def _account_of(
