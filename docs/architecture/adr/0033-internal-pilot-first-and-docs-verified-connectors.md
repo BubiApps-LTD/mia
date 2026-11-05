@@ -1,6 +1,6 @@
 # ADR-0033: Internal pilot first; connectors without a BubiApps account ship docs-verified
 
-> Last updated: 2026-11-04 — plan change by the product owner · Status: Accepted · Amends the P4–P6, P10 and P11 task plan in `TODO.md`; pilot scope in [pilot apps](../../product/pilot-apps.md)
+> Last updated: 2026-11-05 — P11.24 · Status: Accepted · Amends the P4–P6, P10 and P11 task plan in `TODO.md`; pilot scope in [pilot apps](../../product/pilot-apps.md)
 
 ## Context
 Every connector is built and tested against fixtures written from the official API documentation (`fixture_origin: docs`). The plan then asked for a real-account check of every source (live-check, re-recorded fixtures and account spikes) and made the pilot (P11.03) wait for all remaining credentials (M22), TikTok onboarding (M05) and paid/trial accounts of vendors BubiApps does not use (M17). On 2026-11-04 every open task waited on a manual item, so the `/faz` chain had nothing to run.
@@ -24,6 +24,9 @@ BubiApps has no account for several sources: AdMob (the PX v4 account closed on 
 - P5 and P6 close; P4 keeps only the Google Ads and App Store Connect real-account tasks; P11.03 waits only on M22 (the owner's panel setup) instead of M06, M10 and M22.
 - The pilot cannot answer Apple Ads (Q-05) or Meta and TikTok questions; the Q sessions state those parts as unsupported.
 - A label for docs-verified connectors in the README, the site and the panel, and a connector-report issue template, become a P12 task (P12.15).
+
+## Note 2026-11-05: Apple Ads joins the pilot
+The owner gave the agent Apple Ads API access on 2026-11-05 (the first trigger below). Apple Ads leaves the docs-verified list: P11.19–P11.23 moved the connector to the shape the owner's real account answered (read-only checks), P11.25 follows for the entity queries, and Simple Kashbok pilots `apple_ads`, so the Q sessions answer Q-05 ([pilot apps](../../product/pilot-apps.md), [Apple Ads](../../connectors/apple-ads.md)). No real Apple Ads write is sent without the owner's approval (U-02).
 
 ## Revisit when
 - BubiApps opens an account for one of the docs-verified sources; its skipped real-account task is reopened as a new task.

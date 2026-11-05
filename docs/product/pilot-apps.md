@@ -1,6 +1,6 @@
 # Pilot app proposal (P11)
 
-> Last updated: 2026-11-04 — M06, M10 ([ADR-0033](../architecture/adr/0033-internal-pilot-first-and-docs-verified-connectors.md)) · Source: blueprint §25 M-06, §28 open question 1 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-11-05 — P11.24 (M06, M10, [ADR-0033](../architecture/adr/0033-internal-pilot-first-and-docs-verified-connectors.md)) · Source: blueprint §25 M-06, §28 open question 1 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 The P11 pilot proves v1 on BubiApps' own apps ([core questions](core-questions.md)) before the repo goes public. The product owner confirmed the list in **M06** on 2026-11-04: PX v4, Simple Kashbok and VPN Atlantica (added by the owner). Sources BubiApps has no account for are not part of the pilot ([ADR-0033](../architecture/adr/0033-internal-pilot-first-and-docs-verified-connectors.md)).
 
@@ -9,10 +9,10 @@ The P11 pilot proves v1 on BubiApps' own apps ([core questions](core-questions.m
 | App | Store IDs | Platforms | Sources in the pilot | Not in the pilot |
 |---|---|---|---|---|
 | PX v4 (PX Clip Downloader) | Android `com.example.clipdownloader` | Android | `revenuecat`, `google_play`, `ga4`, `applovin_max`, `google_ads`, `ecb_fx`, `github` | `admob` (account closed) |
-| Simple Kashbok | iOS `com.example.simplekashbok.jp`, Android `com.example.simplekashbok` | iOS, Android | `revenuecat`, `app_store_connect`, `google_play`, `ga4`, `google_ads`, `ecb_fx`, `github` | `apple_ads` (no API access), `admob` |
+| Simple Kashbok | iOS `com.example.simplekashbok.jp`, Android `com.example.simplekashbok` | iOS, Android | `revenuecat`, `app_store_connect`, `google_play`, `ga4`, `google_ads`, `apple_ads` (API access given by the owner on 2026-11-05), `ecb_fx`, `github` | `admob` |
 | VPN Atlantica | iOS `example.atlantica.vpn`, Android `example.atlantica.vpn` | iOS, Android | `revenuecat`, `app_store_connect`, `google_play`, `ga4`, `google_ads` if it has campaigns, `ecb_fx`, `github` (`example-org/vpn-atlantica`) | `admob` (the app uses `google_mobile_ads`; no account access) |
 
-The owner connects these sources in the panel (M22); the agent then checks the syncs and runs the Q sessions over MCP (P11.03–P11.05). Q-05 (Apple Ads keywords) and every Meta, TikTok, MMP and paywall-vendor part is stated as unsupported.
+The owner connects these sources in the panel (M22); the agent then checks the syncs and runs the Q sessions over MCP (P11.03–P11.05). Q-05 (Apple Ads keywords) is answered from Simple Kashbok's Apple Ads data; every Meta, TikTok, MMP and paywall-vendor part is stated as unsupported.
 
 <a id="pilot-server"></a>
 ## Pilot server

@@ -88,8 +88,8 @@ streams:
       view-through installs, each in its own column); new downloads and redownloads are Apple's split of
       the same installs, never to be added to them. Days are the ad account's time zone days (ORTZ,
       source_tz). The last 7 days are read again on every pull; the newest pull of an account day replaces
-      it in full. At most 90 days per request; the last 90 days are read first. History depth is not
-      documented (2 years assumed until SP-10).
+      it in full. At most 90 days per request; the last 90 days are read first. Apple answers daily reports
+      without a depth limit (a real account answered windows back to 2020); MIA reads 2 years.
   - name: search_terms_daily
     cursor: date_window
     max_window_days: 90
@@ -121,9 +121,10 @@ streams:
       publication_lag_days: 1
     retention_window_days: 84
     caveats: >-
-      Apple's own impression share range (low and high, fractions of 1), rank and search popularity (1-5)
-      per app, UTC day, country or region and search term, as Apple computes them (vendor_computed). Days
-      are UTC days, not the ad account's time zone. At most 30 days per request.
+      Apple's own first-slot impression share (low and high, fractions of 1: equal from 0 to 0.9, 0.91 and 1
+      for Apple's above-90% bucket), rank (1 is the highest share) and search popularity (1-5) per app, UTC
+      day, country or region and search term, as Apple computes them (vendor_computed). Days are UTC days,
+      not the ad account's time zone. At most 30 days per request.
   - name: search_term_popularity
     cursor: date_window
     max_window_days: 28
@@ -139,8 +140,8 @@ streams:
     caveats: >-
       Apple's weekly rank and popularity (1-5 and 1-100 scales) of App Store search terms per country or
       region and genre, read for the countries the ad account's campaigns target; source_date is the week's
-      first day (UTC). For keyword candidates outside the existing campaigns; Apple's own computation
-      (vendor_computed). The endpoint's exact shape is verified with SP-10.
+      first day, a Sunday (UTC), and rank is the term's rank in its genre. For keyword candidates outside
+      the existing campaigns; Apple's own computation (vendor_computed).
   - name: campaigns
     cursor: full_snapshot
     max_window_days: 1

@@ -4,8 +4,12 @@
 process.env.TZ = "UTC";
 
 import "@testing-library/jest-dom/vitest";
-import { cleanup } from "@testing-library/react";
-import { afterEach } from "vitest";
+import { cleanup, configure } from "@testing-library/react";
+import { afterAll, afterEach } from "vitest";
+
+// findBy* and waitFor default to 1 s, which a lazy route's first render can exceed on a loaded host
+// (P11 review r2); a wrong page still fails, only later.
+configure({ asyncUtilTimeout: 10_000 });
 
 // jsdom does not implement scrolling; the router restores scroll positions on navigation.
 window.scrollTo = () => undefined;
@@ -32,4 +36,11 @@ Element.prototype.scrollIntoView = () => undefined;
 
 afterEach(() => {
   cleanup();
+});
+
+// A dismissed sonner toast removes itself 200 ms later on a plain timer that unmount does not clear. On a
+// loaded host that timer could fire after the file's jsdom was torn down ("window is not defined", an
+// unhandled error that fails the run), so the last one settles while the window still exists (P11 review r2).
+afterAll(async () => {
+  await new Promise((resolve) => setTimeout(resolve, 300));
 });

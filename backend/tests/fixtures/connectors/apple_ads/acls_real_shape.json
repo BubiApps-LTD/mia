@@ -1,0 +1,79 @@
+{
+ "connector": "apple_ads",
+ "exchanges": [
+  {
+   "request": {
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "[REDACTED]",
+     "X-AP-Context": "adAccountId=4000001"
+    },
+    "method": "GET",
+    "url": "https://api.ads.apple.com/v1/acls"
+   },
+   "response": {
+    "headers": {
+     "Content-Type": "application/json"
+    },
+    "json": {
+     "result": {
+      "acls": [
+       {
+        "adAccount": {
+         "id": 4000001,
+         "name": "Example Studio",
+         "orgId": 4000101
+        },
+        "roles": [
+         "API Campaign Manager"
+        ]
+       },
+       {
+        "adAccount": {
+         "id": 4000002,
+         "name": "Example Agency",
+         "orgId": 4000102
+        },
+        "roles": [
+         "Limited Access: Read Only"
+        ]
+       }
+      ]
+     }
+    },
+    "status": 200
+   }
+  },
+  {
+   "request": {
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "[REDACTED]",
+     "X-AP-Context": "adAccountId=4000001"
+    },
+    "method": "GET",
+    "url": "https://api.ads.apple.com/v1/ad-accounts/4000001"
+   },
+   "response": {
+    "headers": {
+     "Content-Type": "application/json"
+    },
+    "json": {
+     "result": {
+      "currency": "TRY",
+      "id": 4000001,
+      "name": "Example Studio",
+      "orgId": 4000101,
+      "timezone": "Europe/Istanbul"
+     }
+    },
+    "status": 200
+   }
+  }
+ ],
+ "fixture_origin": "redacted_probe",
+ "format": "mia-connector-fixture",
+ "note": "The shape of the owner's real ad account (P11.19 read-only probe, 2026-11-05) with invented names and IDs.",
+ "redacted": true,
+ "version": 1
+}
