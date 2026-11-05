@@ -583,7 +583,9 @@ describe("connections", () => {
     await waitFor(() => {
       expect(screen.queryByRole("form", { name: "Feed schedules" })).toBeNull();
     });
-    expect(server.requests.slice(before)).toEqual([
+    // only the writes are counted: on a loaded host the shell's own reads (actions, system) can land in
+    // this window too (P11 review r2)
+    expect(server.requests.slice(before).filter((r) => !r.startsWith("GET "))).toEqual([
       "PATCH /api/connections/conn-ex/streams/insights_daily",
       "PATCH /api/connections/conn-ex/streams/campaigns",
     ]);
