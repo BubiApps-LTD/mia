@@ -284,11 +284,17 @@ export function ConnectTab({
   tab,
   issued,
   onIssued,
+  onSignsIn,
   tryAsking = true,
 }: {
   tab: McpTab;
   issued: McpIssuedToken | null;
   onIssued: (issued: McpIssuedToken | null) => void;
+  /**
+   * Whether the chosen client signs in to MIA with OAuth instead of a token (ChatGPT), so nothing here
+   * waits for a token; the wizard's Finish setup reads it (P13 review r1).
+   */
+  onSignsIn?: (signsIn: boolean) => void;
   /** The Agents page ends with questions to try; the wizard's Done step has its own. */
   tryAsking?: boolean;
 }) {
@@ -299,6 +305,10 @@ export function ConnectTab({
   const shown = offered.some((c) => c.id === client) ? client : "claude_desktop";
   const label = CLIENTS.find((c) => c.id === shown)?.label ?? shown;
   const blocked = place === "remote" && tab.public_url === null;
+  const signsIn = !blocked && !usesToken(shown);
+  useEffect(() => {
+    onSignsIn?.(signsIn);
+  }, [onSignsIn, signsIn]);
   return (
     <div className="space-y-6">
       <section className="space-y-3" aria-labelledby={`${id}-place`}>

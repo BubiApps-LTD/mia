@@ -723,7 +723,10 @@ function AgentStep({ setup, onNext }: { setup: SetupState; onNext: () => void })
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const hintId = useId();
+  // ChatGPT signs in with OAuth (its tokens live outside the panel's token list): it needs no token
+  const [signsIn, setSignsIn] = useState(false);
   const hasToken = token !== null || (tab.data?.tokens.some((t) => t.active) ?? false);
+  const ready = hasToken || signsIn;
 
   async function finish() {
     setError(null);
@@ -757,6 +760,7 @@ function AgentStep({ setup, onNext }: { setup: SetupState; onNext: () => void })
           tab={tab.data}
           issued={token}
           tryAsking={false}
+          onSignsIn={setSignsIn}
           onIssued={(issued) => {
             setToken(issued);
             if (issued !== null) void queryClient.invalidateQueries({ queryKey: MCP_QUERY_KEY });
@@ -766,13 +770,13 @@ function AgentStep({ setup, onNext }: { setup: SetupState; onNext: () => void })
       {error === null ? null : <ErrorText>{error}</ErrorText>}
       <StepActions>
         <Button
-          disabled={!hasToken || busy}
-          aria-describedby={hasToken ? undefined : hintId}
+          disabled={!ready || busy}
+          aria-describedby={ready ? undefined : hintId}
           onClick={() => void finish()}
         >
           Finish setup
         </Button>
-        {hasToken ? null : (
+        {ready ? null : (
           <p id={hintId} className="text-sm text-muted-foreground">
             Create a token first: your agent can&apos;t read anything without one.
           </p>
@@ -826,9 +830,10 @@ const LINK_CLASS = "text-primary underline-offset-4 hover:underline";
  * created · waiting for your agent's first call" until the call log has a call.
  */
 function AgentChecklistItem({ tokens }: { tokens: number }) {
-  const calls = useMcpCalls("", tokens > 0 ? CALLS_POLL_MS : false);
+  // An OAuth agent (ChatGPT) has no panel token but its calls arrive all the same (P13 review r1)
+  const calls = useMcpCalls("", CALLS_POLL_MS);
   const last = calls.data?.calls[0] ?? null;
-  if (tokens === 0) {
+  if (tokens === 0 && last === null) {
     return (
       <ChecklistItem
         done={false}

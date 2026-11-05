@@ -37,6 +37,8 @@ class FakePanel {
   projectId: string | null = null;
   completed = false;
   tokens = 0;
+  /** The panel's public HTTPS URL; null keeps remote agents (and ChatGPT) blocked. */
+  publicUrl: string | null = null;
   /** Every POST /api/setup/project, whatever its body. */
   projectPosts = 0;
   /** The MCP call log: empty until the agent's first call arrives. */
@@ -289,7 +291,7 @@ class FakePanel {
       case "GET /api/mcp":
         return json({
           endpoint: "http://127.0.0.1:8080/mcp",
-          public_url: null,
+          public_url: this.publicUrl,
           tokens: Array.from({ length: this.tokens }, (_, index) => ({
             token_id: `tok_${String(index + 1)}`,
             name: "setup wizard",
@@ -903,6 +905,32 @@ describe("setup wizard", () => {
     click("Create token");
     await screen.findByText(/Copy this token now/);
     expect(button("Finish setup")).toBeEnabled();
+  });
+
+  // Regression (P13 review r1): ChatGPT signs in with OAuth and gets no token to create, yet Finish setup
+  // waited for a panel token, so an OAuth-only agent could not finish the setup.
+  it("enables Finish setup for an agent that signs in with OAuth instead of a token", async () => {
+    const panel = projectPanel();
+    panel.mode = "demo";
+    panel.demo = "done";
+    panel.publicUrl = "https://mia.example.com";
+    // its call arrives with its OAuth token, which the panel's token list never shows
+    panel.calls = [{ called_at: new Date().toISOString(), token_name: "ChatGPT" }];
+    renderPanel(panel);
+    await step("Connect your agent");
+    await screen.findByLabelText("Token name");
+    expect(button("Finish setup")).toBeDisabled();
+    fireEvent.click(screen.getByRole("radio", { name: "ChatGPT" }));
+    expect(screen.queryByLabelText("Token name")).toBeNull();
+    expect(await screen.findByText(/signs in to MIA with your panel password/)).toBeInTheDocument();
+    expect(button("Finish setup")).toBeEnabled();
+    expect(panel.tokenRequests).toEqual([]);
+    click("Finish setup");
+    await step("Done");
+    expect(panel.completed).toBe(true);
+    const checklist = screen.getByRole("region", { name: "Setup checklist" });
+    expect(await within(checklist).findByText(/^Agent connected · last call/)).toBeInTheDocument();
+    expect(within(checklist).queryByText("Agent: no token yet")).toBeNull();
   });
 
   it("enables Finish setup for a token made earlier", async () => {
