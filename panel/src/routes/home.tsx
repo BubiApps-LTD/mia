@@ -5,12 +5,18 @@ import { Navigate } from "@tanstack/react-router";
 import { useSetupState } from "@/api/queries";
 import { ErrorState, LoadingState } from "@/components/states";
 import { ProjectsList } from "@/projects/projects-list";
+import { finishLaterStep } from "@/setup/finish-later";
 
-/** The Projects page; an unfinished setup sends the owner back to the wizard. */
+/**
+ * The Projects page; an unfinished setup sends the owner back to the wizard, unless they left it with
+ * "Finish later" in this browser session (P11.18): then Projects opens with "Continue setup".
+ */
 export function HomePage() {
   const setup = useSetupState(true);
-  if (setup.data !== undefined && !setup.data.completed) return <Navigate to="/setup" />;
-  if (setup.data?.completed) return <ProjectsList />;
+  if (setup.data !== undefined) {
+    if (setup.data.completed || finishLaterStep() !== null) return <ProjectsList />;
+    return <Navigate to="/setup" />;
+  }
   if (setup.isError) {
     return (
       <ErrorState

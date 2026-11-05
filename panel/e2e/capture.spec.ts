@@ -317,10 +317,11 @@ async function walkSetup(page: Page): Promise<void> {
   await shoot(page, "dialog-connect-revenuecat-guide", "dialog");
   await source.getByLabel(/^Secret API key \(v2\)/).fill(RC_KEY);
   await source.getByRole("button", { name: "Test and save" }).click();
-  // P13.20 (V-04): a project-only source belongs to this project, so it goes Connect → Done
-  await expect(source.getByText(/RevenueCat is connected/)).toBeVisible();
+  // P13.20 (V-04): a project-only source belongs to this project, so it goes Connect → Done;
+  // P11.17: "Connected · key works" shows for a second, then the dialog closes by itself
+  await expect(source.getByText("Connected · key works")).toBeVisible();
   await shoot(page, "dialog-connect-revenuecat-done", "dialog");
-  await source.getByRole("button", { name: "Done" }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(page.getByRole("button", { name: /^Manage RevenueCat/ })).toBeVisible();
   await shoot(page, "setup-sources-connected");
   await page.getByRole("button", { name: "Continue" }).click();

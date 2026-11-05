@@ -30,7 +30,6 @@ import { LoadingState, QueryFallback } from "@/components/states";
 import { ErrorText, Field } from "@/components/form";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { useSignOut } from "@/components/use-sign-out";
 import { firstSyncLine } from "@/connections/state";
 import { CHECK_DRAW_CLASS, stepMotion, useDirection } from "@/lib/motion";
 import { cn, splitList } from "@/lib/utils";
@@ -40,6 +39,7 @@ import { AppsEditor } from "@/projects/apps-editor";
 import { projectConnections } from "@/projects/overview-state";
 import { ReposEditor } from "@/projects/repos-editor";
 import { BackContext } from "@/setup/back-context";
+import { finishLaterStep, finishSetupLater, forgetFinishLater } from "@/setup/finish-later";
 import { KeyStep } from "@/setup/key-step";
 import { StepActions } from "@/setup/step-actions";
 import {
@@ -192,24 +192,29 @@ function StepperItem({
   );
 }
 
-function SaveAndExit() {
-  const { signOut, busy, error } = useSignOut();
+/**
+ * "Finish later" (P11.18): leaves the wizard for the Projects page and keeps the session; the page's
+ * checklist leads with "Continue setup" back to this step. Signing out is the frame's Sign out only.
+ */
+function FinishLater({ step }: { step: StepNumber }) {
+  const navigate = useNavigate();
   const hintId = useId();
   return (
     <div className="space-y-1 border-t border-border pt-4">
       <Button
         variant="outline"
         size="sm"
-        disabled={busy}
         aria-describedby={hintId}
-        onClick={() => void signOut()}
+        onClick={() => {
+          finishSetupLater(step);
+          void navigate({ to: "/" });
+        }}
       >
-        Save and exit
+        Finish later
       </Button>
       <p id={hintId} className="text-xs text-muted-foreground">
-        Your progress is saved. Sign in again to continue where you left off.
+        Your progress is saved. Continue setup from the Projects page whenever you like.
       </p>
-      {error === null ? null : <ErrorText>{error}</ErrorText>}
     </div>
   );
 }
@@ -1037,7 +1042,8 @@ export function SetupWizard({
   const navigate = useNavigate();
   const search: { step?: unknown } = useSearch({ strict: false });
   const requested = parseStep(search.step);
-  const [reached, setReached] = useState<StepNumber>(1);
+  // back from "Finish later" (P11.18): the step the owner left counts as reached, so the link returns there
+  const [reached, setReached] = useState<StepNumber>(() => finishLaterStep() ?? 1);
   // the two-factor offer after the password is saved has its own heading (U-16)
   const [totpOffer, setTotpOffer] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -1056,6 +1062,11 @@ export function SetupWizard({
   const step = shownStep(requested ?? fallback, furthest, demo);
   const direction = useDirection(step);
   const passedOver = usePassedOverSteps(setup, furthest, demo);
+
+  useEffect(() => {
+    // Back in the wizard: the home page sends an unfinished setup here again until the next "Finish later".
+    forgetFinishLater();
+  }, []);
 
   useEffect(() => {
     // Move focus to the new step's heading so keyboard and screen reader users follow the wizard.
@@ -1176,7 +1187,7 @@ export function SetupWizard({
     <div className="grid gap-8 md:grid-cols-[15rem_1fr]">
       <aside className="space-y-4">
         <Stepper step={step} furthest={furthest} demo={demo} passedOver={passedOver} />
-        {signedIn && setup !== null && !setup.completed ? <SaveAndExit /> : null}
+        {signedIn && setup !== null && !setup.completed ? <FinishLater step={step} /> : null}
       </aside>
       <section className="min-w-0 space-y-6" aria-labelledby="setup-step-heading">
         <header className="space-y-2">

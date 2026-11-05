@@ -27,8 +27,11 @@ code or by a tool MIA cannot read). Each entry names a postback window (1-3), a 
 only) and/or a coarse value (low, medium, high) and the user's meaning (untrusted text, S-08). A version is
 valid until the app's next entered version; an app has at most one version per ``valid_from``.
 
-Connection rows hold no secret: the credential lives in the vault (U-08). ``snapshot`` returns every row
-in a fixed order, which is what the writer copies into the warehouse (``mia.warehouse.projects``).
+Connection rows hold no secret: the credential lives in the vault (U-08). A sealed credential given to
+``add_connection`` or ``set_connection_status`` is saved in the same transaction as the row or the status
+(P11.17-P11.18 review r2), so a saved key never outlives a failed status write, nor a row its refused key.
+``snapshot`` returns every row in a fixed order, which is what the writer copies into the warehouse
+(``mia.warehouse.projects``).
 """
 
 import json
@@ -43,7 +46,9 @@ from sqlalchemy import ColumnElement, Engine, Table, and_, delete, func, insert,
 from sqlalchemy import Connection as SAConnection
 from sqlalchemy.exc import IntegrityError
 
+from mia.state.records import credential_record_id, save_in
 from mia.state.schema import apps, connections, cv_schemas, project_bindings, project_repos, projects
+from mia.vault import SealedRecord
 
 LEVELS: Final = ("account", "project")
 SELECTOR_TYPES: Final = (
@@ -209,6 +214,15 @@ def _check(condition: bool, message: str) -> None:
 def _identifier(value: str, what: str) -> str:
     _check(isinstance(value, str) and _ID.fullmatch(value) is not None, f"{what} must match {_ID.pattern}")
     return value
+
+
+def _check_credential(connection_id: str, credential: SealedRecord | None) -> None:
+    """A credential saved with a connection's row is that connection's record, never another's (U-09)."""
+    if credential is not None:
+        _check(
+            credential.record_id == credential_record_id(connection_id),
+            f"the credential is not the record of connection {connection_id}",
+        )
 
 
 def _label(value: str, what: str) -> str:
@@ -517,7 +531,10 @@ class ProjectStore:
         owner_project_id: str | None = None,
         status: str = "active",
         expires_at: datetime | None = None,
+        credential: SealedRecord | None = None,
     ) -> str:
+        """Add a connection; with ``credential`` (its sealed key) the row and the key commit together, and a
+        key the vault's fence refuses (``VaultError``) leaves no row behind."""
         _identifier(connection_id, "connection_id")
         _check(_SOURCE.fullmatch(source) is not None, f"source must match {_SOURCE.pattern}")
         _check(level in LEVELS, f"level must be one of {', '.join(LEVELS)}")
@@ -535,9 +552,16 @@ class ProjectStore:
             "expires_at": _iso(expires_at) if expires_at is not None else None,
             "created_at": _iso(self._clock()),
         }
-        self._insert(
-            connections, values, f"connection {connection_id} already exists or its owner is unknown"
-        )
+        _check_credential(connection_id, credential)
+        try:
+            with self._engine.begin() as conn:
+                conn.execute(insert(connections).values(values))
+                if credential is not None:
+                    save_in(conn, credential)
+        except IntegrityError as exc:
+            raise ProjectConflictError(
+                f"connection {connection_id} already exists or its owner is unknown"
+            ) from exc
         return connection_id
 
     def connection_status(self, connection_id: str) -> str | None:
@@ -548,15 +572,24 @@ class ProjectStore:
             ).scalar_one_or_none()
         return None if value is None else str(value)
 
-    def set_connection_status(self, connection_id: str, status: str) -> None:
-        """Record what the last connection test found (``active``, ``auth_error``...; J-02, J-09)."""
+    def set_connection_status(
+        self, connection_id: str, status: str, *, credential: SealedRecord | None = None
+    ) -> None:
+        """Record what the last connection test found (``active``, ``auth_error``...; J-02, J-09).
+
+        With ``credential`` (a replaced key, sealed) the key and this status commit together or not at all
+        (P11.17-P11.18 review r2): a failed status write keeps the saved key, a refused key keeps the status.
+        """
         value = _label(status, "the connection status")
+        _check_credential(connection_id, credential)
         with self._engine.begin() as conn:
             result = conn.execute(
                 update(connections).where(connections.c.connection_id == connection_id).values(status=value)
             )
-        if result.rowcount == 0:
-            raise ProjectNotFoundError(f"connection {connection_id} does not exist")
+            if result.rowcount == 0:
+                raise ProjectNotFoundError(f"connection {connection_id} does not exist")
+            if credential is not None:
+                save_in(conn, credential)
 
     def renew_connection(self, connection_id: str, *, status: str, expires_at: datetime | None) -> None:
         """A replaced credential was tested: record its status and its expiry (``None`` = none reported)."""

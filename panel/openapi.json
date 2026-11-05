@@ -4793,6 +4793,63 @@
         "title": "SourceConnect",
         "type": "object"
       },
+      "SourceTestAndSave": {
+        "additionalProperties": false,
+        "description": "The typed credential of \"Test and save\"; nothing is persisted unless the source accepts it.",
+        "properties": {
+          "connection_id": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Connection Id"
+          },
+          "display_name": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "project_id": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Id"
+          },
+          "values": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "maxProperties": 50,
+            "title": "Values",
+            "type": "object"
+          }
+        },
+        "required": [
+          "values"
+        ],
+        "title": "SourceTestAndSave",
+        "type": "object"
+      },
       "SqlRequest": {
         "additionalProperties": false,
         "properties": {
@@ -5262,6 +5319,55 @@
           "columns"
         ],
         "title": "TableDetail",
+        "type": "object"
+      },
+      "TestAndSaveResult": {
+        "additionalProperties": false,
+        "properties": {
+          "connection_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Connection Id"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CardError"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "message",
+          "error",
+          "connection_id"
+        ],
+        "title": "TestAndSaveResult",
         "type": "object"
       },
       "TotpCode": {
@@ -9706,6 +9812,62 @@
           }
         },
         "summary": "List Source Cards",
+        "tags": [
+          "panel",
+          "sources"
+        ]
+      }
+    },
+    "/api/sources/{source}/connect": {
+      "post": {
+        "description": "Test the typed credential, then save it only if the source accepts it (P11.17 review, U-08, U-09).",
+        "operationId": "testAndSaveSourceConnection",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "source",
+            "required": true,
+            "schema": {
+              "maxLength": 41,
+              "minLength": 1,
+              "title": "Source",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SourceTestAndSave"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TestAndSaveResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Test And Save",
         "tags": [
           "panel",
           "sources"

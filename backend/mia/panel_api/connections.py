@@ -10,7 +10,8 @@
   last success) and its most recent errors.
 - ``PUT /api/connections/{id}/credential``: replace the saved credential. The value goes into the vault
   and is never returned, listed or logged afterwards (U-08, S-01): the page only says that one is saved.
-  The status becomes ``untested``, which also ends the hold of a rejected credential (J-09).
+  The status becomes ``untested``, which also ends the hold of a rejected credential (J-09); the credential
+  and that status commit in one transaction (P11.17-P11.18 review r2), so a failed write keeps both old.
 - ``PATCH /api/connections/{id}/streams/{stream}``: switch a stream on or off, or pull it less often
   than the connector declares (``every`` like ``12h``; ``null`` restores the declared interval).
 - ``POST /api/connections/{id}/sync``: "Sync now" (P13.18). Queues a manual-priority pull of every stream
@@ -601,9 +602,14 @@ async def replace_credential(
             status.HTTP_409_CONFLICT, f"the connector for {c.source} has not shipped yet; no credential form"
         )
     values = validate_credential(spec, body.values)
-    vault_of(request).put(credential_record_id(connection_id), Secret(json.dumps(values, sort_keys=True)))
-    if c.status != "untested":
-        store.set_connection_status(connection_id, "untested")
+    credential = vault_of(request).sealed(
+        credential_record_id(connection_id), Secret(json.dumps(values, sort_keys=True))
+    )
+    try:
+        # one transaction (review r2): never a saved credential behind a failed status write
+        store.set_connection_status(connection_id, "untested", credential=credential)
+    except ProjectNotFoundError as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from None
     return connection_detail(request, connection_id)
 
 

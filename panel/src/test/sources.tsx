@@ -122,6 +122,7 @@ export function revenueCard(connections: CardConnection[] = []): SourceCard {
 export class FakeSources {
   cards: SourceCard[] = [adsCard()];
   projectId: string | null = "p-snap";
+  projects = [{ project_id: "p-snap", name: "Snap Notes", apps: [] as unknown[] }];
   requests: { route: string; body: unknown }[] = [];
   tests: ConnectionTestResult[] = [
     {
@@ -152,6 +153,30 @@ export class FakeSources {
     },
   ];
 
+  /** A route held until its promise settles (P11.17: the busy states of "Test and save"). */
+  holds = new Map<string, Promise<void>>();
+
+  /**
+   * Routes that fail (P11.17-P11.18 review r2): a status answers with it (a 5xx in plain text, like the
+   * server's own error page; a 4xx with its `detail`), `"network"` gets no answer at all.
+   */
+  failures = new Map<string, { status: number; detail?: string } | "network">();
+
+  /** Holds `route`'s answers until the returned release is called. */
+  hold(route: string): () => void {
+    let release = () => {};
+    this.holds.set(
+      route,
+      new Promise<void>((resolve) => {
+        release = resolve;
+      }),
+    );
+    return () => {
+      this.holds.delete(route);
+      release();
+    };
+  }
+
   fetch = async (input: RequestInfo | URL): Promise<Response> => {
     const request = input instanceof Request ? input : new Request(input);
     const url = new URL(request.url);
@@ -159,13 +184,26 @@ export class FakeSources {
     const text = request.method === "GET" ? "" : await request.text();
     const body: unknown = text === "" ? null : JSON.parse(text);
     this.requests.push({ route, body });
+    await this.holds.get(route);
+    const failure = this.failures.get(route);
+    if (failure === "network") throw new TypeError("Failed to fetch");
+    if (failure !== undefined) {
+      return failure.status >= 500
+        ? new Response("Internal Server Error", {
+            status: failure.status,
+            headers: { "Content-Type": "text/plain" },
+          })
+        : json({ detail: failure.detail ?? "refused" }, failure.status);
+    }
     switch (route) {
       case "GET /api/sources":
         // U-09: a project's catalog asks for that project's connections only
         expect(url.searchParams.get("project_id")).toBe(this.projectId);
         return json(this.cards);
+      case "GET /api/connections":
+        return json([]);
       case "GET /api/projects":
-        return json([{ project_id: "p-snap", name: "Snap Notes", apps: [] }]);
+        return json(this.projects);
       case "POST /api/sources/example_ads/connections":
         // the saved card keeps its other fields (an OAuth variant stays OAuth)
         this.cards = this.cards.map((c) =>
@@ -175,12 +213,43 @@ export class FakeSources {
         );
         return json({ connection: { connection_id: "conn-new" } }, 201);
       case "POST /api/sources/revenuecat/connections":
+        this.cards = this.cards.map((c) =>
+          c.source === "revenuecat"
+            ? {
+                ...c,
+                connections: [
+                  connection({
+                    connection_id: "conn-rc",
+                    display_name: "RevenueCat",
+                    level: "project",
+                    owner_project_id: "p-snap",
+                    status: "untested",
+                  }),
+                ],
+              }
+            : c,
+        );
         return json({ connection: { connection_id: "conn-rc" } }, 201);
+      case "POST /api/sources/example_ads/connect":
+      case "POST /api/sources/revenuecat/connect":
+        return json(this.testAndSave(url.pathname.split("/")[3] ?? "", body));
       case "PUT /api/connections/conn-new/credential":
         return json({ connection: { connection_id: "conn-new" } });
+      case "PUT /api/connections/conn-rc/credential":
+        return json({ connection: { connection_id: "conn-rc" } });
       case "POST /api/connections/conn-new/test":
-      case "POST /api/connections/conn-rc/test":
-        return json(this.tests.length > 1 ? this.tests.shift() : this.tests[0]);
+      case "POST /api/connections/conn-rc/test": {
+        const result = this.tests.length > 1 ? this.tests.shift() : this.tests[0];
+        // like the API, the tested connection takes the test's status
+        const id = url.pathname.split("/")[3];
+        this.cards = this.cards.map((c) => ({
+          ...c,
+          connections: c.connections.map((k) =>
+            k.connection_id === id && result !== undefined ? { ...k, status: result.status } : k,
+          ),
+        }));
+        return json(result);
+      }
       case "POST /api/connections/conn-new/discover":
         return json({ ok: true, parts: this.parts, error: null });
       case "POST /api/projects/p-snap/bindings":
@@ -189,6 +258,41 @@ export class FakeSources {
         return json({ detail: `unexpected ${route}` }, 500);
     }
   };
+
+  /**
+   * `POST /api/sources/{source}/connect` (P11.17 review): the next test result; like the API, a failed key
+   * saves nothing, and a working one is saved as a new connection or over the named one.
+   */
+  private testAndSave(source: string, body: unknown) {
+    const result = this.tests.length > 1 ? this.tests.shift() : this.tests[0];
+    const sent = body as { connection_id?: string; display_name?: string; project_id?: string };
+    if (result === undefined || !result.ok) {
+      return { ok: false, message: null, error: result?.error ?? null, connection_id: null };
+    }
+    const id = sent.connection_id ?? (source === "revenuecat" ? "conn-rc" : "conn-new");
+    this.cards = this.cards.map((c) => {
+      if (c.source !== source) return c;
+      if (sent.connection_id !== undefined) {
+        return {
+          ...c,
+          connections: c.connections.map((k) =>
+            k.connection_id === id ? { ...k, status: "active" } : k,
+          ),
+        };
+      }
+      const made =
+        source === "revenuecat"
+          ? connection({
+              connection_id: id,
+              display_name: sent.display_name ?? "RevenueCat",
+              level: "project",
+              owner_project_id: sent.project_id ?? null,
+            })
+          : connection({ connection_id: id, display_name: sent.display_name ?? "Example Ads" });
+      return { ...c, connections: [...c.connections, made] };
+    });
+    return { ok: true, message: result.message, error: null, connection_id: id };
+  }
 
   posts(): { route: string; body: unknown }[] {
     return this.requests.filter((r) => !r.route.startsWith("GET"));

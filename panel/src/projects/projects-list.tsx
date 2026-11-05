@@ -42,6 +42,7 @@ import {
 } from "@/projects/overview-state";
 import { useProjectUpdate } from "@/projects/shared";
 import { ProviderMark } from "@/sources/provider-mark";
+import { finishLaterStep } from "@/setup/finish-later";
 import { isProviderId } from "@/sources/shared";
 
 /** The Projects page (the panel's home, P13.08): setup checklist, problems to fix, project cards, "New project". */
@@ -66,6 +67,7 @@ export function ProjectsList() {
           projects: list,
           connections: connected,
           mcp: mcp.data,
+          resume: finishLaterStep(),
         });
   return (
     <section className="space-y-8">

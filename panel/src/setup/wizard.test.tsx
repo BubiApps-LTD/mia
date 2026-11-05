@@ -14,6 +14,7 @@ import {
 } from "@/api/client";
 import { KEY_LOSS_LINE } from "@/lib/key-loss";
 import { createAppRouter } from "@/router";
+import { forgetFinishLater } from "@/setup/finish-later";
 import {
   FOUNDER_QUESTION,
   HEALTH_QUESTION,
@@ -238,7 +239,8 @@ class FakePanel {
             connections: this.connections,
           },
         ]);
-      case "POST /api/sources/example_revenue/connections":
+      // P11.17 review: "Test and save" is one call that saves the key only once it works
+      case "POST /api/sources/example_revenue/connect":
         expect(body).toEqual({
           display_name: "Example Revenue",
           values: { key: "sk_test_1" },
@@ -249,15 +251,17 @@ class FakePanel {
           display_name: "Example Revenue",
           level: "project",
           owner_project_id: "p-abc",
-          status: "untested",
+          status: "active",
           credential_set: true,
           needs_sign_in: false,
           expires_at: null,
         });
-        return json({ connection: { connection_id: "conn-rev" } }, 201);
-      case "POST /api/connections/conn-rev/test":
-        for (const c of this.connections) c.status = "active";
-        return json({ ok: true, message: "Reached 1 project.", error: null, status: "active" });
+        return json({
+          ok: true,
+          message: "Reached 1 project.",
+          error: null,
+          connection_id: "conn-rev",
+        });
       case "GET /api/connections":
         return json(
           this.connections.map((c) => ({
@@ -387,6 +391,21 @@ class FakePanel {
           })),
           limit: 50,
         });
+      // the Projects page, where "Finish later" leads (P11.18)
+      case "GET /api/projects":
+        return json(this.projectId === null ? [] : [this.project().project]);
+      case "GET /api/actions":
+        return json({ pending_approval: 0, proposals: [] });
+      case "GET /api/unassigned":
+        return json({
+          campaigns: [],
+          store_apps: [],
+          ad_units: [],
+          projects: [],
+          generation: 1,
+          published_at: null,
+          truncated: false,
+        });
       case "POST /api/setup/complete":
         this.completed = true;
         return json(this.setup());
@@ -473,6 +492,7 @@ const writeText = vi.fn<(text: string) => Promise<void>>(() => Promise.resolve()
 beforeEach(() => {
   setCsrfToken(null);
   window.sessionStorage.clear();
+  forgetFinishLater(); // the page view's own "Finish later" step outlives a cleared storage
   saved = [];
   URL.createObjectURL = vi.fn((blob: Blob) => {
     saved.push(blob);
@@ -703,10 +723,12 @@ describe("setup wizard", () => {
     );
     type("Secret key", "sk_test_1");
     click("Test and save");
-    // P13.20: a project-only source belongs to the project, so Connect → Done without Assign
-    expect(await screen.findByText(/Example Revenue is connected/)).toBeInTheDocument();
-    expect(screen.getByText(/^Key works/)).toBeInTheDocument();
-    click("Done");
+    // P13.20: a project-only source belongs to the project, so Connect → Done without Assign;
+    // P11.17: one click shows "Connected · key works", then the dialog closes by itself
+    expect(await screen.findByText("Connected · key works")).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
     // P13.25: the tile reads the one status model, never "Connected"
     const tile = await screen.findByRole("button", { name: /^Manage Example Revenue/ });
     await waitFor(() => {
@@ -753,8 +775,10 @@ describe("setup wizard", () => {
     await screen.findByRole("dialog", { name: "Connect Example Revenue" });
     type("Secret key", "sk_test_1");
     click("Test and save");
-    expect(await screen.findByText(/Example Revenue is connected/)).toBeInTheDocument();
-    click("Done");
+    expect(await screen.findByText("Connected · key works")).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
     await screen.findByRole("button", { name: /^Manage Example Revenue/ });
     click("Continue");
     await step("GitHub");
@@ -1097,15 +1121,53 @@ describe("setup wizard", () => {
     expect(button("Sign out")).toBeInTheDocument();
   });
 
-  it("saves and exits to the sign-in page, and resumes there after signing in", async () => {
+  // Regression (P11.18, owner's pilot run): "Save and exit" signed out, so signing in again only
+  // reopened the same step. "Finish later" keeps the session and opens the panel instead.
+  it("finishes later: keeps the session and opens Projects with Continue setup", async () => {
     const panel = projectPanel();
+    panel.mode = "connect";
     const router = renderPanel(panel);
-    await step(CHOICE);
-    click("Save and exit");
-    await waitFor(() => {
-      expect(router.state.location.pathname).toBe("/login");
-    });
-    expect(panel.signOuts).toBe(1);
+    await step("Sources");
+    expect(screen.queryByRole("button", { name: "Save and exit" })).toBeNull();
+    click("Skip for now");
+    await step("GitHub");
+    // Sign out stays in the wizard's frame; "Finish later" is not a sign-out
+    expect(button("Sign out")).toBeInTheDocument();
+    expect(button("Finish later")).toHaveAccessibleDescription(
+      "Your progress is saved. Continue setup from the Projects page whenever you like.",
+    );
+    click("Finish later");
+
+    expect(await screen.findByRole("heading", { level: 1, name: "Projects" })).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe("/");
+    expect(panel.signOuts).toBe(0);
+    expect(panel.signedIn).toBe(true);
+    await expectAccessible();
+    // "Continue setup" is the first item of the checklist and returns to the step the owner left
+    const checklist = await screen.findByRole("list", { name: "Setup steps" });
+    const [first] = within(checklist).getAllByRole("listitem");
+    if (first === undefined) throw new Error("the setup checklist is empty");
+    expect(first).toHaveTextContent("Setup wizard: step 7 of 9, GitHub");
+    const resume = within(first).getByRole("link", { name: "Continue setup" });
+    expect(resume).toHaveAttribute("href", "/setup?step=7");
+    fireEvent.click(resume);
+    await step("GitHub");
+    expect(router.state.location.search).toEqual({ step: 7 });
+  });
+
+  it("sends the home page back to the wizard once the owner continued the setup", async () => {
+    const panel = projectPanel();
+    panel.mode = "connect";
+    const router = renderPanel(panel);
+    await step("Sources");
+    click("Finish later");
+    await screen.findByRole("link", { name: "Continue setup" });
+    fireEvent.click(screen.getByRole("link", { name: "Continue setup" }));
+    await step("Sources");
+    // back in the wizard, the home page sends an unfinished setup to the wizard again
+    void router.navigate({ to: "/" });
+    await step("Sources");
+    expect(router.state.location.pathname).toBe("/setup");
   });
 
   it("asks a signed-out owner to sign in, then resumes where the setup stands", async () => {

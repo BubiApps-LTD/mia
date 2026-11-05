@@ -17,6 +17,7 @@ from typing import Any
 import pytest
 import yaml
 from fastapi.testclient import TestClient
+from sqlalchemy.exc import DBAPIError
 
 from mia.app import create_app
 from mia.connectors.base.card import CardConnector, ConnectionCheck, DiscoveredPart, readable_error
@@ -37,7 +38,7 @@ from mia.scheduler.model import from_text
 from mia.state import SqliteRecordStore
 from mia.state.connections import credential_record_id
 from mia.state.projects import ProjectStore
-from mia.vault import Vault
+from mia.vault import KeyFence, Vault, VaultError
 
 PASSWORD = "correct horse battery staple"  # noqa: S105 - a test password
 EXAMPLE = Path(__file__).resolve().parents[1] / "fixtures" / "connectors" / "example" / "connector.yaml"
@@ -442,6 +443,253 @@ def test_test_and_discovery_need_a_shipped_connector_and_a_saved_credential(clie
     assert _post(client, "/api/connections/conn-old/test").status_code == 404
     assert _post(client, "/api/connections/conn-empty/test").status_code == 409
     assert _post(client, "/api/connections/conn-empty/discover").status_code == 409
+
+
+# --- P11.17 review fix: test first, persist only a key that works (U-08, U-09) ----------------------------
+
+
+def _connect_tested(client: TestClient, source: str, body: dict[str, Any]) -> Any:
+    response = _post(client, f"/api/sources/{source}/connect", body)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def _sealed(client: TestClient, connection_id: str) -> str:
+    app = client.app
+    vault = Vault(app.state.master_key.key, SqliteRecordStore(app.state.state_engine))  # type: ignore[attr-defined]
+    return vault.get(credential_record_id(connection_id)).reveal()
+
+
+def _connection_ids(client: TestClient) -> list[str]:
+    store = ProjectStore(client.app.state.state_engine)  # type: ignore[attr-defined]
+    return sorted(c.connection_id for c in store.snapshot().connections)
+
+
+def test_test_and_save_keeps_nothing_of_a_key_that_fails(
+    client: TestClient, connectors: dict[str, FakeCardConnector]
+) -> None:
+    """P11.17 review (blocker, U-08): a failed key was saved first, then stayed in the form; now nothing is
+    saved until the source accepts it, so the panel never holds a saved credential in a field."""
+    result = _connect_tested(
+        client, "example_ads", {"display_name": "Studio ads", "values": {"token": "noperm"}}
+    )
+    assert result["ok"] is False
+    assert result["connection_id"] is None
+    assert result["error"]["kind"] == "PermissionMissing"
+    assert result["error"]["fix_url"] == GUIDE
+    assert _connection_ids(client) == []
+    assert connectors["example_ads"].calls == ["test"]
+    # a credential the source echoes back is redacted in the reason
+    secret = "leak-" + "echo" * 4
+    leaked = _post(
+        client, "/api/sources/example_ads/connect", {"display_name": "x", "values": {"token": secret}}
+    )
+    assert secret not in leaked.text
+    assert "[REDACTED]" in leaked.json()["error"]["reason"]
+    assert _connection_ids(client) == []
+
+
+def test_test_and_save_creates_an_active_connection_once_the_key_works(client: TestClient) -> None:
+    client.app.state.pulls_connectors = True  # type: ignore[attr-defined]
+    result = _connect_tested(
+        client, "example_ads", {"display_name": "Studio ads", "values": {"token": TOKEN}}
+    )
+    assert (result["ok"], result["message"], result["error"]) == (True, "Reached 2 ad accounts.", None)
+    connection_id = result["connection_id"]
+    assert _connection_ids(client) == [connection_id]
+    detail = client.get(f"/api/connections/{connection_id}").json()["connection"]
+    assert (detail["status"], detail["display_name"], detail["level"]) == ("active", "Studio ads", "account")
+    assert TOKEN in _sealed(client, connection_id)
+    assert detail["sync"]["next_run_at"] is not None  # the first sync is planned like a passed test (P13.31)
+    # a project-only source keeps its owner project
+    owned = _connect_tested(
+        client,
+        "example_revenue",
+        {"display_name": "RC", "project_id": "p-snap", "values": {"key": "sk_live_abc", "region": "eu"}},
+    )
+    assert owned["ok"] is True
+    store = ProjectStore(client.app.state.state_engine)  # type: ignore[attr-defined]
+    made = next(c for c in store.snapshot().connections if c.connection_id == owned["connection_id"])
+    assert (made.level, made.owner_project_id, made.status) == ("project", "p-snap", "active")
+
+
+def test_test_and_save_replaces_a_key_only_once_the_new_one_works(client: TestClient) -> None:
+    created = _connect_tested(
+        client,
+        "example_revenue",
+        {"display_name": "RC", "project_id": "p-snap", "values": {"key": "sk_old", "region": "eu"}},
+    )
+    connection_id = created["connection_id"]
+    body = {
+        "connection_id": connection_id,
+        "project_id": "p-snap",
+        "values": {"key": "sk_ok", "region": "eu"},
+    }
+    replaced = _connect_tested(client, "example_revenue", body)
+    assert replaced == {
+        "ok": True,
+        "message": "Reached 2 ad accounts.",
+        "error": None,
+        "connection_id": connection_id,
+    }
+    assert "sk_ok" in _sealed(client, connection_id)
+    assert _connection_ids(client) == [connection_id]  # the same connection, never a second one
+
+
+def test_a_failed_replacement_keeps_the_saved_key_and_status(client: TestClient) -> None:
+    connection_id = _connect_tested(
+        client, "example_ads", {"display_name": "Studio ads", "values": {"token": TOKEN}}
+    )["connection_id"]
+    failed = _connect_tested(
+        client, "example_ads", {"connection_id": connection_id, "values": {"token": "bad"}}
+    )
+    assert (failed["ok"], failed["connection_id"], failed["error"]["kind"]) == (False, None, "AuthError")
+    assert TOKEN in _sealed(client, connection_id)
+    assert client.get(f"/api/connections/{connection_id}").json()["connection"]["status"] == "active"
+
+
+# --- P11.17-P11.18 review r2: a tested key and the status it earned are one unit (U-08) -----------------
+
+
+def fail_status_writes(engine: Any) -> None:
+    """A status write that fails in the database (a full disk, a broken file): every status UPDATE aborts."""
+    with engine.begin() as conn:
+        conn.exec_driver_sql(
+            "CREATE TRIGGER fail_status_writes BEFORE UPDATE OF status ON connections"
+            " BEGIN SELECT RAISE(ABORT, 'status write failed'); END"
+        )
+
+
+def test_a_replacement_whose_status_write_fails_keeps_the_saved_key(client: TestClient) -> None:
+    """Review r2 (blocker, U-08): the vault committed the new key before the status write; when that write
+    failed the route answered 500 with the key already saved (and the panel kept it in the form). Now the
+    key and its status commit together or not at all."""
+    engine = client.app.state.state_engine  # type: ignore[attr-defined]
+    connection_id = _connect(client, "tok-old-1234567890")  # saved untested, so a passed test changes it
+    saved = SqliteRecordStore(engine).load(credential_record_id(connection_id))
+    fail_status_writes(engine)
+    with pytest.raises(DBAPIError, match="status write failed"):
+        _post(
+            client,
+            "/api/sources/example_ads/connect",
+            {"connection_id": connection_id, "values": {"token": "tok-new-1234567890"}},
+        )
+    assert SqliteRecordStore(engine).load(credential_record_id(connection_id)) == saved
+    assert "tok-old-1234567890" in _sealed(client, connection_id)
+    assert ProjectStore(engine).connection_status(connection_id) == "untested"
+
+
+def test_a_new_connection_whose_key_is_not_saved_leaves_no_connection(client: TestClient) -> None:
+    """Review r2: the connection row committed before its key; a vault write the key fence refuses left an
+    ``active`` connection without a credential. Now neither is saved."""
+    engine = client.app.state.state_engine  # type: ignore[attr-defined]
+    SqliteRecordStore(engine).set_fence(KeyFence(active_key_id="another-master-key"))
+    with pytest.raises(VaultError, match="was not saved"):
+        _post(client, "/api/sources/example_ads/connect", {"display_name": "Ads", "values": {"token": TOKEN}})
+    with pytest.raises(VaultError, match="was not saved"):
+        _post(
+            client,
+            "/api/sources/example_ads/connections",
+            {"display_name": "Ads", "values": {"token": TOKEN}},
+        )
+    assert _connection_ids(client) == []
+    assert SqliteRecordStore(engine).record_ids() == []
+
+
+def test_a_replacement_takes_its_status_from_this_test(
+    client: TestClient, connectors: dict[str, FakeCardConnector], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review r2 (major): the replacement compared a status read before the remote test; another request's
+    ``auth_error`` set during the test survived a passed replacement that answered ok. The status now comes
+    from this test and is written with the key."""
+    engine = client.app.state.state_engine  # type: ignore[attr-defined]
+    connection_id = _connect_tested(
+        client, "example_ads", {"display_name": "Studio ads", "values": {"token": TOKEN}}
+    )["connection_id"]
+    fake = connectors["example_ads"]
+    passing = fake.test_connection
+
+    async def racing(credential: Mapping[str, str]) -> ConnectionCheck:
+        # meanwhile a test of the old key (another request) finds it rejected
+        ProjectStore(engine).set_connection_status(connection_id, "auth_error")
+        return await passing(credential)
+
+    monkeypatch.setattr(fake, "test_connection", racing)
+    replaced = _connect_tested(
+        client, "example_ads", {"connection_id": connection_id, "values": {"token": "tok-new-1234567890"}}
+    )
+    assert (replaced["ok"], replaced["connection_id"]) == (True, connection_id)
+    assert "tok-new-1234567890" in _sealed(client, connection_id)
+    assert ProjectStore(engine).connection_status(connection_id) == "active"
+
+
+def test_a_refused_request_saves_nothing_even_after_the_test(
+    client: TestClient, connectors: dict[str, FakeCardConnector], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review r2: the panel keeps a typed key only after ``ok: false`` or a 4xx, which must mean nothing was
+    saved. A connection gone while its new key was tested is a 404 that leaves no key behind."""
+    engine = client.app.state.state_engine  # type: ignore[attr-defined]
+    with engine.begin() as conn:  # a connection row the API never deletes, so the test removes it itself
+        conn.exec_driver_sql(
+            "INSERT INTO connections (connection_id, source, level, display_name, status, created_at)"
+            " VALUES ('conn-gone', 'example_ads', 'account', 'Gone', 'active', '2026-11-01T00:00:00Z')"
+        )
+    fake = connectors["example_ads"]
+    passing = fake.test_connection
+
+    async def removed(credential: Mapping[str, str]) -> ConnectionCheck:
+        with engine.begin() as conn:
+            conn.exec_driver_sql("DELETE FROM connections WHERE connection_id = 'conn-gone'")
+        return await passing(credential)
+
+    monkeypatch.setattr(fake, "test_connection", removed)
+    response = _post(
+        client, "/api/sources/example_ads/connect", {"connection_id": "conn-gone", "values": {"token": TOKEN}}
+    )
+    assert response.status_code == 404
+    assert SqliteRecordStore(engine).record_ids() == []
+
+
+def test_test_and_save_refuses_a_connection_of_another_project_or_source(
+    client: TestClient, connectors: dict[str, FakeCardConnector]
+) -> None:
+    """P11.17 review (U-09): a key typed for project B never lands in project A's connection."""
+    snap = _connect_tested(
+        client,
+        "example_revenue",
+        {"display_name": "RC", "project_id": "p-snap", "values": {"key": "sk_snap", "region": "eu"}},
+    )["connection_id"]
+    ads = _connect_tested(client, "example_ads", {"display_name": "Ads", "values": {"token": TOKEN}})[
+        "connection_id"
+    ]
+    connectors["example_revenue"].calls.clear()
+    path = "/api/sources/example_revenue/connect"
+    good = {"key": "sk_run", "region": "eu"}
+    for body, code in (
+        ({"connection_id": snap, "project_id": "p-run", "values": good}, 422),  # another project's connection
+        ({"connection_id": snap, "values": good}, 422),  # a project-only replacement names its project
+        ({"connection_id": ads, "project_id": "p-snap", "values": good}, 422),  # another source's connection
+        ({"connection_id": "nope", "project_id": "p-snap", "values": good}, 404),
+        ({"display_name": "RC", "values": good}, 422),  # a new project-only connection needs its project
+        ({"display_name": "RC", "project_id": "nope", "values": good}, 404),
+        ({"project_id": "p-run", "values": good}, 422),  # a new connection needs its name
+        ({"display_name": "RC", "project_id": "p-run", "values": {"key": "pk_x", "region": "eu"}}, 422),
+    ):
+        assert _post(client, path, body).status_code == code, body
+    assert connectors["example_revenue"].calls == []  # refused before the source is called
+    assert "sk_snap" in _sealed(client, snap)
+    # an account-level source has no owner project
+    refused = _post(
+        client,
+        "/api/sources/example_ads/connect",
+        {"display_name": "x", "project_id": "p-snap", "values": {"token": TOKEN}},
+    )
+    assert refused.status_code == 422
+    assert _post(client, "/api/sources/nope/connect", {"display_name": "x", "values": {}}).status_code == 404
+    assert (
+        _post(client, "/api/sources/example_fx/connect", {"display_name": "x", "values": {}}).status_code
+        == 404
+    )
 
 
 # --- the framework pieces ----------------------------------------------------------------------------

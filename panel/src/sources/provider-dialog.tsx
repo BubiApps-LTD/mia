@@ -2,8 +2,8 @@
 
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { ChevronDown, CircleCheck, ExternalLink, Lock, Share2 } from "lucide-react";
-import { type SyntheticEvent, useId, useState } from "react";
+import { ChevronDown, CircleCheck, ExternalLink, LoaderCircle, Lock, Share2 } from "lucide-react";
+import { type SyntheticEvent, useEffect, useId, useRef, useState } from "react";
 
 import type {
   BindingCreate,
@@ -22,6 +22,16 @@ import {
   useProjects,
 } from "@/api/queries";
 import { ErrorText, Field } from "@/components/form";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import {
@@ -45,7 +55,8 @@ import { ProviderMark } from "@/sources/provider-mark";
 import { connectedOf, isProviderId, LEVEL_TEXT } from "@/sources/shared";
 import { TEXTAREA_CLASS } from "@/theme/controls";
 
-type Step = "connect" | "assign" | "done";
+/** `connected`: the short-lived inline result of a key source that needs no Assign (P11.17). */
+type Step = "connect" | "assign" | "connected" | "done";
 
 const STEPS: readonly { id: Step; label: string }[] = [
   { id: "connect", label: "Connect" },
@@ -53,16 +64,37 @@ const STEPS: readonly { id: Step; label: string }[] = [
   { id: "done", label: "Done" },
 ];
 
-function useSourcesRefresh() {
+/**
+ * Refetches what a saved connection changes; the promise settles once the shown lists have their new
+ * data, so the dialog can close onto a list that already has the source (P11.17).
+ */
+function useSourcesRefresh(): () => Promise<void> {
   const queryClient = useQueryClient();
-  return () => {
-    void queryClient.invalidateQueries({ queryKey: SOURCES_QUERY_KEY });
-    void queryClient.invalidateQueries({ queryKey: CONNECTIONS_QUERY_KEY, exact: true });
-    // R-01: the project list and each project's detail (not exact) carry the bindings and the
-    // project-only connections, so Done and the wizard rail count the source just connected
-    void queryClient.invalidateQueries({ queryKey: PROJECTS_QUERY_KEY });
+  return async () => {
+    const refetched = Promise.all([
+      queryClient.invalidateQueries({ queryKey: SOURCES_QUERY_KEY }),
+      queryClient.invalidateQueries({ queryKey: CONNECTIONS_QUERY_KEY, exact: true }),
+      // R-01: the project list and each project's detail (not exact) carry the bindings and the
+      // project-only connections, so Done and the wizard rail count the source just connected
+      queryClient.invalidateQueries({ queryKey: PROJECTS_QUERY_KEY }),
+    ]);
+    // a refetch that fails is retried with back-off; the dialog does not wait for that
+    let timer = 0;
+    await Promise.race([
+      refetched,
+      new Promise<void>((resolve) => {
+        timer = window.setTimeout(resolve, REFRESH_WAIT_MS);
+      }),
+    ]);
+    window.clearTimeout(timer);
   };
 }
+
+/** The longest "Saving…" waits for the lists behind the dialog before it moves on (P11.17). */
+export const REFRESH_WAIT_MS = 3000;
+
+/** How long the inline "Connected · key works" result shows before the dialog closes (P11.17). */
+export const CONNECTED_CLOSE_MS = 1000;
 
 /**
  * One provider's dialog, opened from its catalog tile (P13.07, ADR-0035). A source without a saved
@@ -75,6 +107,12 @@ function useSourcesRefresh() {
  * a project (Connections) a project-only source asks which project owns it. An OAuth source skips Assign
  * too: discovery needs the browser sign-in on Done, and assigning follows on the connection page the
  * sign-in returns to, or in Manage.
+ *
+ * P11.17 (pilot friction): "Test and save" is one click with a visible result. A key source that needs
+ * no Assign shows "Connected · key works" with its mark for `CONNECTED_CLOSE_MS` and the dialog closes
+ * by itself onto a list that already has the source; a shared source goes on to Assign instead. A
+ * project-only source of a project keeps one connection: Manage offers "Replace key" for the connection
+ * it shows, and saving over an existing one asks first, then replaces that connection's credential.
  */
 export function ProviderDialog({
   card,
@@ -94,6 +132,8 @@ export function ProviderDialog({
   );
   const [step, setStep] = useState<Step>("connect");
   const [connectionId, setConnectionId] = useState<string | null>(null);
+  // P11.17 review: "Replace key" replaces the connection Manage shows, not the project's first one
+  const [replacing, setReplacing] = useState<string | null>(null);
   const [assigned, setAssigned] = useState(false);
   const shared = card.connection_level === "account";
   const level = LEVEL_TEXT[card.connection_level];
@@ -135,6 +175,17 @@ export function ProviderDialog({
               // A project-only source in a project has its one key; elsewhere another can be added.
               shared || projectId === null
                 ? () => {
+                    setReplacing(null);
+                    setMode("connect");
+                    setStep("connect");
+                  }
+                : null
+            }
+            onReplaceKey={
+              // P11.17: its one key is replaced in place, after a confirm, never a second connection
+              !shared && projectId !== null && !oauth
+                ? (id: string) => {
+                    setReplacing(id);
                     setMode("connect");
                     setStep("connect");
                   }
@@ -143,17 +194,19 @@ export function ProviderDialog({
           />
         ) : (
           <>
-            <StepList current={step} withAssign={withAssign} />
+            <StepList current={step === "connected" ? "done" : step} withAssign={withAssign} />
             {step === "connect" ? (
               <ConnectStep
                 card={card}
                 projectId={projectId}
-                connectionId={connectionId}
+                replacing={replacing}
                 onSaved={setConnectionId}
                 onPassed={() => {
-                  setStep(withAssign ? "assign" : "done");
+                  setStep(withAssign ? "assign" : oauth ? "done" : "connected");
                 }}
               />
+            ) : step === "connected" ? (
+              <ConnectedView card={card} onClose={onClose} />
             ) : step === "assign" && connectionId !== null && projectId !== null ? (
               <div className="space-y-3">
                 <div role="status">
@@ -396,20 +449,41 @@ function CredentialFields({
 }
 
 /**
- * Connect: the form generated from the connector's credential schema, then the test. The values are
- * cleared once sent and never shown again (U-08). A failed test keeps the saved connection; the next
- * attempt replaces its credential instead of creating a second connection.
+ * How a save of the typed key ended (P11.17-P11.18 review r2): `refused` is a definite "nothing was saved"
+ * (`ok: false` or a 4xx); `unknown` is any other failure, after which the key may be saved.
+ */
+type SaveOutcome =
+  { kind: "saved"; connectionId: string } | { kind: "refused" } | { kind: "unknown" };
+
+/** Shown when the server did not answer whether it saved the key; the form no longer holds the key. */
+export const UNCONFIRMED_SAVE =
+  "MIA could not confirm whether the key was saved, so it was cleared from the form. Check the source's status before you enter it again.";
+
+/**
+ * Connect: the form generated from the connector's credential schema, then "Test and save". The typed key
+ * is tested first and saved only once the source accepts it (`POST /api/sources/{source}/connect`, P11.17
+ * review): a failed key saves nothing, so it may stay in its field with the reason under it, ready to
+ * correct, and a retry never makes a second connection. A saved key is dropped from the form at once and
+ * never shown again (U-08). So is a key whose save is not certain (P11.17-P11.18 review r2): only a definite
+ * refusal (the source refused the key, or the API refused the request with a 4xx) keeps the typed key; a
+ * 5xx or no answer at all may follow a saved key, so the form is cleared and says so. While it runs the
+ * button says what happens ("Testing the key…", then "Saving…" while the lists behind the dialog refresh),
+ * the fields are disabled and a second submit is ignored (P11.17). Replacing a key asks first and names its
+ * connection: the one Manage showed ("Replace key"), or the chosen project's own connection of a
+ * project-only source; the API refuses a connection of another project (U-09). An OAuth source has nothing
+ * to test before its browser sign-in, so it is saved as typed.
  */
 function ConnectStep({
   card,
   projectId,
-  connectionId,
+  replacing,
   onSaved,
   onPassed,
 }: {
   card: SourceCard;
   projectId: string | null;
-  connectionId: string | null;
+  /** The connection whose key is replaced ("Replace key" in Manage); `null` for a new one. */
+  replacing: string | null;
   onSaved: (connectionId: string) => void;
   onPassed: () => void;
 }) {
@@ -421,7 +495,11 @@ function ConnectStep({
   const [values, setValues] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
   const [failure, setFailure] = useState<CardError | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [phase, setPhase] = useState<"idle" | "testing" | "saving">("idle");
+  const [confirming, setConfirming] = useState(false);
+  // P11.17: state updates land after the click, so a ref is what stops a second submit in between
+  const running = useRef(false);
+  const busy = phase !== "idle";
   const required = card.credential_fields.filter((f) => f.required);
   const optional = card.credential_fields.filter((f) => !f.required && !isExportField(f));
   // V-18: an export bucket (S3, GCS HMAC, Azure SAS) is its own advanced group, not part of the key guide
@@ -429,20 +507,49 @@ function ConnectStep({
   const oauth = card.auth_type === "oauth2_user";
   const askOwner = card.connection_level === "project" && projectId === null;
   const ownerId = projectId ?? owner;
+  // P11.17: the connection whose key is replaced: the one Manage showed, else the chosen project's own
+  // connection of a project-only source (recomputed when the project changes, so never another's, U-09)
+  const existing =
+    replacing !== null
+      ? card.connections.find((c) => c.connection_id === replacing)
+      : card.connection_level === "project" && ownerId !== ""
+        ? card.connections.find((c) => c.level === "project" && c.owner_project_id === ownerId)
+        : undefined;
+  const target = existing?.connection_id ?? null;
 
-  async function save(): Promise<string | null> {
-    if (connectionId !== null) {
-      const { data, error: refused } = await client.PUT(
-        "/api/connections/{connection_id}/credential",
-        { params: { path: { connection_id: connectionId } }, body: { values } },
-      );
-      if (data === undefined) {
-        setError(errorMessage(refused, "The credential could not be saved."));
-        return null;
-      }
-      return connectionId;
+  /**
+   * A request that answered without saving: a 4xx is the API's refusal, made before anything is saved
+   * (the key stays, ready to correct); any other answer may follow a saved key (review r2, U-08).
+   */
+  function notSaved(response: Response, refused: unknown, fallback: string): SaveOutcome {
+    if (response.status >= 400 && response.status < 500) {
+      setError(errorMessage(refused, fallback));
+      return { kind: "refused" };
     }
-    const { data, error: refused } = await client.POST("/api/sources/{source}/connections", {
+    return { kind: "unknown" };
+  }
+
+  /** An OAuth source: saved as typed, the test follows its browser sign-in. */
+  async function save(): Promise<SaveOutcome> {
+    if (target !== null) {
+      const {
+        data,
+        error: refused,
+        response,
+      } = await client.PUT("/api/connections/{connection_id}/credential", {
+        params: { path: { connection_id: target } },
+        body: { values },
+      });
+      if (data === undefined) {
+        return notSaved(response, refused, "The credential could not be saved.");
+      }
+      return { kind: "saved", connectionId: target };
+    }
+    const {
+      data,
+      error: refused,
+      response,
+    } = await client.POST("/api/sources/{source}/connections", {
       params: { path: { source: card.source } },
       body: {
         display_name: name.trim(),
@@ -451,149 +558,240 @@ function ConnectStep({
       },
     });
     if (data === undefined) {
-      setError(errorMessage(refused, "The connection could not be saved."));
-      return null;
+      return notSaved(response, refused, "The connection could not be saved.");
     }
-    onSaved(data.connection.connection_id);
-    return data.connection.connection_id;
+    return { kind: "saved", connectionId: data.connection.connection_id };
   }
 
-  async function submit(event: SyntheticEvent) {
+  /** "Test and save" of a key source: the API saves the key only if the source accepts it. */
+  async function testAndSave(): Promise<SaveOutcome> {
+    const {
+      data,
+      error: refused,
+      response,
+    } = await client.POST("/api/sources/{source}/connect", {
+      params: { path: { source: card.source } },
+      body: {
+        values,
+        ...(target === null ? { display_name: name.trim() } : { connection_id: target }),
+        ...(card.connection_level === "project" ? { project_id: ownerId } : {}),
+      },
+    });
+    if (data === undefined) {
+      return notSaved(response, refused, "The key could not be tested. Nothing was saved.");
+    }
+    if (!data.ok || data.connection_id === null) {
+      // nothing was saved, so the typed key may stay in its field, ready to correct (P11.17, U-08)
+      if (data.error === null) setError("The key did not work. Nothing was saved.");
+      else setFailure(data.error);
+      return { kind: "refused" };
+    }
+    return { kind: "saved", connectionId: data.connection_id };
+  }
+
+  async function run() {
+    running.current = true;
+    setPhase(oauth ? "saving" : "testing");
+    try {
+      let outcome: SaveOutcome;
+      try {
+        outcome = oauth ? await save() : await testAndSave();
+      } catch {
+        outcome = { kind: "unknown" }; // no answer at all: the server may still have saved the key
+      }
+      // U-08: a saved key, and one that may be saved, is dropped at once and never shown again; only a
+      // definite refusal keeps it (review r2)
+      if (outcome.kind !== "refused") setValues({});
+      if (outcome.kind === "unknown") {
+        setError(UNCONFIRMED_SAVE);
+        void refresh(); // a key that was saved after all shows on its source
+        return;
+      }
+      if (outcome.kind === "refused") return;
+      setPhase("saving");
+      onSaved(outcome.connectionId);
+      await refresh();
+      onPassed();
+    } finally {
+      running.current = false;
+      setPhase("idle");
+    }
+  }
+
+  function submit(event: SyntheticEvent) {
     event.preventDefault();
+    if (running.current) return;
     setError(null);
     setFailure(null);
     const empty = [
       ...(askOwner && owner === "" ? ["Project"] : []),
       ...required.filter((f) => (values[f.name] ?? "").trim() === "").map((f) => f.title),
-      ...(name.trim() === "" ? ["Connection name"] : []),
+      ...(target === null && name.trim() === "" ? ["Connection name"] : []),
     ];
     if (empty.length > 0) {
       setError(`Enter ${empty.join(", ")}.`);
       return;
     }
-    setBusy(true);
-    const saved = await save();
-    if (saved === null) {
-      setBusy(false);
+    if (existing !== undefined) {
+      setConfirming(true);
       return;
     }
-    setValues({});
-    refresh();
-    if (oauth) {
-      // The token comes from the browser sign-in; the test runs once it is there.
-      setBusy(false);
-      onPassed();
-      return;
-    }
-    const { data, error: refused } = await client.POST("/api/connections/{connection_id}/test", {
-      params: { path: { connection_id: saved } },
-    });
-    setBusy(false);
-    refresh();
-    if (data === undefined) {
-      setError(errorMessage(refused, "The connection was saved but could not be tested."));
-      return;
-    }
-    if (data.ok) {
-      onPassed();
-      return;
-    }
-    setFailure(data.error);
+    void run();
   }
 
+  const label = oauth ? "Save and continue" : "Test and save";
+  const busyLabel = phase === "testing" ? "Testing the key…" : "Saving…";
   return (
     <form
       className="space-y-3"
-      onSubmit={(event) => void submit(event)}
+      onSubmit={submit}
       noValidate
       aria-label={`Connect ${card.display_name}`}
+      aria-busy={busy}
       data-provider-form={card.source}
     >
-      {card.notice === null ? null : (
-        <p className="rounded-md border border-border bg-muted p-3 text-sm">
-          <strong>Before you start:</strong> {card.notice}
+      {/* P11.17: one fieldset, so every field and button is off while the key is tested and saved */}
+      <fieldset disabled={busy} className="m-0 min-w-0 space-y-3 border-0 p-0">
+        {card.notice === null ? null : (
+          <p className="rounded-md border border-border bg-muted p-3 text-sm">
+            <strong>Before you start:</strong> {card.notice}
+          </p>
+        )}
+        {askOwner ? (
+          <Field label="Project" hint="A project-only source belongs to one project.">
+            {(id, hintId) => (
+              <select
+                id={id}
+                aria-describedby={hintId}
+                className={SELECT_CLASS}
+                value={owner}
+                onChange={(event) => {
+                  setOwner(event.target.value);
+                }}
+              >
+                <option value="">Choose…</option>
+                {(projects.data ?? []).map((p) => (
+                  <option key={p.project_id} value={p.project_id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+            )}
+          </Field>
+        ) : null}
+        <CredentialFields fields={required} values={values} onChange={setValues} />
+        <Guide card={card} />
+        <Collapsible>
+          <CollapsibleTrigger asChild>
+            <Button type="button" variant="ghost" size="sm" className="px-0">
+              <ChevronDown
+                aria-hidden="true"
+                className="transition-transform [[data-state=closed]>&]:-rotate-90"
+              />
+              More options
+            </Button>
+          </CollapsibleTrigger>
+          <CollapsibleContent className="space-y-3 pt-2">
+            {target === null ? (
+              <Field
+                label="Connection name"
+                hint="How the panel and your agent refer to this connection."
+              >
+                {(id, hintId) => (
+                  <Input
+                    id={id}
+                    aria-describedby={hintId}
+                    value={name}
+                    onChange={(event) => {
+                      setName(event.target.value);
+                    }}
+                  />
+                )}
+              </Field>
+            ) : null}
+            <CredentialFields fields={optional} values={values} onChange={setValues} />
+            {exportFields.length === 0 ? null : (
+              <fieldset className="space-y-3 rounded-md border border-border p-3">
+                <legend className="px-1 text-sm font-medium">Advanced: export bucket</legend>
+                <CredentialFields fields={exportFields} values={values} onChange={setValues} />
+              </fieldset>
+            )}
+          </CollapsibleContent>
+        </Collapsible>
+        <p className="flex items-center gap-2 text-sm text-muted-foreground">
+          <Lock aria-hidden="true" className="size-4" />
+          Credentials are encrypted on your server and never shown again.
         </p>
-      )}
-      {askOwner ? (
-        <Field label="Project" hint="A project-only source belongs to one project.">
-          {(id, hintId) => (
-            <select
-              id={id}
-              aria-describedby={hintId}
-              className={SELECT_CLASS}
-              value={owner}
-              onChange={(event) => {
-                setOwner(event.target.value);
+        {error === null ? null : <ErrorText>{error}</ErrorText>}
+        {failure === null ? null : (
+          <>
+            <FailureText error={failure} />
+            <p className="text-sm">Nothing was saved; correct the key and test again.</p>
+          </>
+        )}
+        <DialogFooter>
+          <Button type="submit" data-phase={phase}>
+            {busy ? <LoaderCircle aria-hidden="true" className="animate-spin" /> : null}
+            {busy ? busyLabel : label}
+          </Button>
+        </DialogFooter>
+      </fieldset>
+      <AlertDialog open={confirming} onOpenChange={setConfirming}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Replace the {card.display_name} key?</AlertDialogTitle>
+            <AlertDialogDescription>
+              {existing?.display_name ?? card.display_name} already has a key for this project.
+              Saving replaces it; the project keeps one {card.display_name} connection.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => {
+                void run();
               }}
             >
-              <option value="">Choose…</option>
-              {(projects.data ?? []).map((p) => (
-                <option key={p.project_id} value={p.project_id}>
-                  {p.name}
-                </option>
-              ))}
-            </select>
-          )}
-        </Field>
-      ) : null}
-      <CredentialFields fields={required} values={values} onChange={setValues} />
-      <Guide card={card} />
-      <Collapsible>
-        <CollapsibleTrigger asChild>
-          <Button type="button" variant="ghost" size="sm" className="px-0">
-            <ChevronDown
-              aria-hidden="true"
-              className="transition-transform [[data-state=closed]>&]:-rotate-90"
-            />
-            More options
-          </Button>
-        </CollapsibleTrigger>
-        <CollapsibleContent className="space-y-3 pt-2">
-          {connectionId === null ? (
-            <Field
-              label="Connection name"
-              hint="How the panel and your agent refer to this connection."
-            >
-              {(id, hintId) => (
-                <Input
-                  id={id}
-                  aria-describedby={hintId}
-                  value={name}
-                  onChange={(event) => {
-                    setName(event.target.value);
-                  }}
-                />
-              )}
-            </Field>
-          ) : null}
-          <CredentialFields fields={optional} values={values} onChange={setValues} />
-          {exportFields.length === 0 ? null : (
-            <fieldset className="space-y-3 rounded-md border border-border p-3">
-              <legend className="px-1 text-sm font-medium">Advanced: export bucket</legend>
-              <CredentialFields fields={exportFields} values={values} onChange={setValues} />
-            </fieldset>
-          )}
-        </CollapsibleContent>
-      </Collapsible>
-      <p className="flex items-center gap-2 text-sm text-muted-foreground">
-        <Lock aria-hidden="true" className="size-4" />
-        Credentials are encrypted on your server and never shown again.
-      </p>
-      {error === null ? null : <ErrorText>{error}</ErrorText>}
-      {failure === null ? null : (
-        <>
-          <FailureText error={failure} />
-          <p className="text-sm">
-            The connection is saved; enter a corrected credential and test again.
-          </p>
-        </>
-      )}
-      <DialogFooter>
-        <Button type="submit" disabled={busy}>
-          {oauth ? "Save and continue" : "Test and save"}
-        </Button>
-      </DialogFooter>
+              Replace key
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </form>
+  );
+}
+
+/**
+ * The passed "Test and save" of a key source without Assign (P11.17): the source's mark and
+ * "Connected · key works" in place of the form, then the dialog closes by itself; the list behind it
+ * already shows the source with its readiness.
+ */
+function ConnectedView({ card, onClose }: { card: SourceCard; onClose: () => void }) {
+  // the parents pass a new closure on every render; the timer starts once and calls the latest one
+  const close = useRef(onClose);
+  useEffect(() => {
+    close.current = onClose;
+  });
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      close.current();
+    }, CONNECTED_CLOSE_MS);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, []);
+  return (
+    <div
+      role="status"
+      className="flex items-center gap-3 rounded-md border border-border p-4"
+      data-connected=""
+    >
+      {isProviderId(card.source) ? <ProviderMark provider={card.source} /> : null}
+      <p className="flex items-center gap-2 font-medium">
+        <CircleCheck aria-hidden="true" className="size-4 shrink-0 text-success" />
+        Connected · key works
+      </p>
+    </div>
   );
 }
 
@@ -657,12 +855,18 @@ function ManageView({
   projectId,
   initialConnectionId,
   onConnectAnother,
+  onReplaceKey,
   onDone,
 }: {
   card: SourceCard;
   projectId: string | null;
   initialConnectionId: string | undefined;
   onConnectAnother: (() => void) | null;
+  /**
+   * A project-only source of a project: the shown connection's key is replaced, never joined by a second
+   * (P11.17).
+   */
+  onReplaceKey: ((connectionId: string) => void) | null;
   onDone: () => void;
 }) {
   const connections = card.connections;
@@ -748,6 +952,16 @@ function ManageView({
             Connect another
           </Button>
         )}
+        {onReplaceKey === null || current === undefined ? null : (
+          <Button
+            variant="outline"
+            onClick={() => {
+              onReplaceKey(current.connection_id);
+            }}
+          >
+            Replace key
+          </Button>
+        )}
         {current === undefined ? null : (
           <Button variant="outline" asChild>
             <Link to="/connections/$connectionId" params={{ connectionId: current.connection_id }}>
@@ -779,7 +993,7 @@ function useConnectionTest(connectionId: string) {
       return;
     }
     setTest(data);
-    refresh();
+    void refresh();
   }
   return { test, error, busy, run };
 }
@@ -1040,7 +1254,7 @@ function AssignById({ connectionId, projectId }: { connectionId: string; project
     setDone(`${SELECTOR_LABELS[selector]} ${value.trim()} is assigned to this project.`);
     setValue("");
     update(data);
-    refresh();
+    void refresh();
   }
 
   return (

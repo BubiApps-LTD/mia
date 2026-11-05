@@ -33,7 +33,7 @@ from sqlalchemy.dialects.sqlite import insert
 
 from mia.scheduler.model import JobKind, JobStatus, StreamPlan, from_text
 from mia.state.projects import ProjectModelError, ProjectNotFoundError
-from mia.state.records import SqliteRecordStore
+from mia.state.records import SqliteRecordStore, credential_record_id
 from mia.state.schema import connection_streams, connections, jobs, stream_schedule
 
 __all__ = [
@@ -52,11 +52,6 @@ __all__ = [
 RECENT_ERRORS: Final = 10
 _DATA_PULLS: Final = (JobKind.PULL, JobKind.BACKFILL, JobKind.GAP_FILL)
 """Job kinds that write a source's data to the lake (not gap scans, maintenance or repo syncs)."""
-
-
-def credential_record_id(connection_id: str) -> str:
-    """The vault record that holds the connection's credential (U-08: replaced, never shown)."""
-    return f"connection.{connection_id}"
 
 
 def write_credential_record_id(connection_id: str) -> str:

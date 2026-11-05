@@ -15,6 +15,7 @@ import {
   signInProvider,
   syncFailed,
 } from "@/connections/state";
+import { STEPS, type StepNumber } from "@/setup/steps";
 import { connectionsState, EXPIRY_WARNING_DAYS } from "@/sources/shared";
 
 // The Projects page and a project's Overview tab (P13.08) show setup and sync state only: what is
@@ -239,12 +240,13 @@ export type FixTarget =
   | { to: "/agents" }
   | { to: "/actions" }
   | { to: "/connections/unassigned" }
+  | { to: "/setup"; step?: StepNumber }
   | { to: "/"; hash: "new-project" }
   | { to: "/connections/$connectionId"; connectionId: string }
   | { to: "/projects/$projectId/apps" | "/projects/$projectId/sources"; projectId: string };
 
 export interface ChecklistItem {
-  id: "key" | "project" | "app" | "source" | "agent";
+  id: "wizard" | "key" | "project" | "app" | "source" | "agent";
   label: string;
   done: boolean;
   action: { label: string; target: FixTarget };
@@ -255,6 +257,8 @@ export interface ChecklistInput {
   projects: readonly ProjectInfo[];
   connections: readonly ConnectionSummary[];
   mcp: McpTab;
+  /** The step left with "Finish later" (P11.18); an unfinished wizard leads the list with "Continue setup". */
+  resume?: StepNumber | null;
 }
 
 /**
@@ -267,6 +271,7 @@ export function setupChecklist({
   projects,
   connections,
   mcp,
+  resume = null,
 }: ChecklistInput): ChecklistItem[] {
   const key = setup.master_key;
   const keySaved = !key.generated || key.downloaded_at !== null;
@@ -277,7 +282,24 @@ export function setupChecklist({
   const withoutSource =
     projects.find((p) => projectConnections(p.project_id, connections).length === 0) ?? first;
   const newProject: FixTarget = { to: "/", hash: "new-project" };
+  const wizard: ChecklistItem[] = setup.completed
+    ? []
+    : [
+        {
+          id: "wizard",
+          label:
+            resume === null
+              ? "Setup wizard"
+              : `Setup wizard: step ${String(resume)} of ${String(STEPS.length)}, ${STEPS[resume - 1] ?? ""}`,
+          done: false,
+          action: {
+            label: "Continue setup",
+            target: resume === null ? { to: "/setup" } : { to: "/setup", step: resume },
+          },
+        },
+      ];
   return [
+    ...wizard,
     {
       id: "key",
       label: "Back up encryption key",
