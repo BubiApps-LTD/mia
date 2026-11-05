@@ -72,3 +72,19 @@ A Playwright + MCP client e2e on a fresh instance: setup with the key backup (do
 ## P13.17 — App-edit test picks apps by id.
 
 `test_projects_api.py:332` read `apps[1]` of a list sorted by random `app_id`, so K2 failed at random; fixed in 4f194d8 (both id orders pinned). Kaynak: P13 faz review.
+
+## P13.29 — Scope ceiling campaign names to the ceiling's connection.
+
+`campaignNames` in `panel/src/actions/write-settings.tsx:467` keys only by `campaign_id`, so with Google Ads and Meta Ads campaigns that share an ID (123) the later account overwrites the earlier name and an existing ceiling (and its Remove button) shows the other platform's campaign name; resolve names by the ceiling's `connection_id` and campaign ID, with a test of two connections sharing a campaign ID. Kaynak: P13 faz review.
+
+## P13.30 — Ceiling campaign picker survives a truncated campaign list.
+
+`backend/mia/panel_api/actions.py:656` ignores `truncated`: with 5,000 Apple Ads campaigns and one Google Ads campaign the platform-ordered query returns only Apple rows, so the Google account gets an empty picker, a disabled Save ceiling and a "wait for sync" note although it has synced data, and manual entity entry was removed; page the lookup or scope it per connection, with a test at the cap. Kaynak: P13 faz review.
+
+## P13.33 — Host-side key location in the copy-key command.
+
+`copyKeyCommand(key.path)` in `panel/src/settings/settings-page.tsx:435` builds the `scp` line from the in-container path: with the supplied Docker Compose deployment `key.path` is `/run/secrets/mia_master_key`, while the host file is `./mia_master_key` beside `deploy/compose.yaml` (or `MIA_MASTER_KEY_FILE`), so the `scp` line fails on the host; resolve the host location or give container-aware steps (`docker cp`), with a test for the Compose secret path. Kaynak: P13 faz review.
+
+## P13.34 — Log redaction keeps formatter arguments.
+
+`scrub_record` (`backend/mia/vault/redact.py:84`) sets `record.args = None` once any secret is registered, so uvicorn's access formatter (`recordcopy.args` unpacked into five fields) raises `TypeError` and prints "--- Logging error ---" for every request after the first saved credential (seen in the P13 capture runs); keep the record's argument tuple with each string argument redacted (and the template redacted) when a formatter needs it, never let a secret through; regression test: with a registered secret, a `uvicorn.access` record formats without error and contains no secret, plus the existing redaction tests. Kritik yol. Kaynak: P13.16 CEO check.
