@@ -9,6 +9,7 @@ import { errorMessage, useApi } from "@/api/context";
 import { ACTIONS_QUERY_KEY, useProposalReview } from "@/api/queries";
 import { platformLabel, statusLabel, valueText, words } from "@/actions/shared";
 import { StatusBadge } from "@/actions/status-badge";
+import { QueryFallback } from "@/components/states";
 import { ErrorText, Field } from "@/components/form";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -435,7 +436,7 @@ export function ProposalPage({ proposalId }: { proposalId: string }) {
       <h1 className="text-2xl font-semibold">
         Proposal <span className="font-mono">{proposalId}</span>
       </h1>
-      {review.isError ? <ErrorText>{review.error.message}</ErrorText> : null}
+      <QueryFallback query={review} label="the proposal" shape="detail" />
       {data === undefined ? null : (
         <>
           <p className="text-muted-foreground">

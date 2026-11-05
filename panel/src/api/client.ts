@@ -2,6 +2,7 @@
 
 import createClient, { type Middleware } from "openapi-fetch";
 
+import { confirmationMiddleware } from "@/api/confirmations";
 import type { components, paths } from "@/api/schema";
 
 /** The header the backend checks on every state-changing request of a session (S-06, P2.02). */
@@ -34,6 +35,8 @@ export function createApiClient(
     ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
   });
   client.use(csrfMiddleware(options.csrfToken ?? (() => null)));
+  // P13.13: every successful state-changing request confirms itself with a toast.
+  client.use(confirmationMiddleware());
   return client;
 }
 

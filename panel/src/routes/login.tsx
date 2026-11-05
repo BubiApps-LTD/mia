@@ -3,6 +3,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Navigate, useNavigate } from "@tanstack/react-router";
 
+import { QueryFallback } from "@/components/states";
 import { AUTH_QUERY_KEY, useAuthStatus } from "@/api/queries";
 import { LoginForm } from "@/components/login-form";
 
@@ -11,8 +12,7 @@ export function LoginPage() {
   const navigate = useNavigate();
   const auth = useAuthStatus();
 
-  if (auth.isError) return <p role="alert">{auth.error.message}</p>;
-  if (auth.data === undefined) return <p role="status">Loading…</p>;
+  if (auth.data === undefined) return <QueryFallback query={auth} label="the sign-in state" />;
   if (auth.data.setup_required) return <Navigate to="/setup" />;
   if (auth.data.authenticated) return <Navigate to="/" />;
   return (

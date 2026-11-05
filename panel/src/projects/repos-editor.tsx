@@ -18,6 +18,7 @@ import {
   useGitHubConnections,
   useProjectRepos,
 } from "@/api/queries";
+import { QueryFallback } from "@/components/states";
 import { ErrorText, Field } from "@/components/form";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -47,10 +48,10 @@ export function ReposEditor({ projectId }: { projectId: string }) {
   return (
     <div className="space-y-8">
       <section className="space-y-3" aria-label="Repositories">
-        {repos.isError ? <ErrorText>{repos.error.message}</ErrorText> : null}
+        <QueryFallback query={repos} label="repositories" />
         {repos.data === undefined ? null : <RepoTable projectId={projectId} repos={repos.data} />}
       </section>
-      {connections.isError ? <ErrorText>{connections.error.message}</ErrorText> : null}
+      <QueryFallback query={connections} label="GitHub connections" />
       {connections.data === undefined ? null : (
         <>
           {connections.data.length === 0 ? null : (

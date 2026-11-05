@@ -6,7 +6,7 @@ import { useEffect, useId, useState } from "react";
 
 import type { McpIssuedToken, McpTab } from "@/api/client";
 import { useMcpCalls } from "@/api/queries";
-import { ErrorText } from "@/components/form";
+import { QueryFallback } from "@/components/states";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -76,8 +76,9 @@ function useNow(intervalMs: number): Date {
 function CallStatus() {
   const calls = useMcpCalls("", CALLS_POLL_MS);
   const now = useNow(CLOCK_MS);
-  if (calls.isError) return <ErrorText>{calls.error.message}</ErrorText>;
-  if (calls.data === undefined) return null;
+  if (calls.data === undefined) {
+    return <QueryFallback query={calls} label="the call status" count={1} />;
+  }
   const last = calls.data.calls[0] ?? null;
   const text = lastCallText(last?.called_at ?? null, now);
   return (

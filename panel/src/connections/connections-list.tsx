@@ -5,16 +5,8 @@ import { InboxIcon, PlugIcon } from "lucide-react";
 
 import type { ConnectionSummary } from "@/api/client";
 import { useConnections, useUnassigned } from "@/api/queries";
-import { ErrorText } from "@/components/form";
+import { EmptyState, QueryState } from "@/components/states";
 import { Badge } from "@/components/ui/badge";
-import {
-  Empty,
-  EmptyContent,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyMedia,
-  EmptyTitle,
-} from "@/components/ui/empty";
 import { HealthBadge, KindBadge } from "@/connections/parts";
 import { formatUtc } from "@/connections/shared";
 import { lastSyncText, unassignedCount } from "@/connections/state";
@@ -86,71 +78,69 @@ export function ConnectionsList() {
           </Link>
         </div>
       )}
-      {connections.isError ? <ErrorText>{connections.error.message}</ErrorText> : null}
-      {connections.data === undefined ? null : empty ? (
-        <Empty className="border-2 border-dashed border-border">
-          <EmptyHeader>
-            <EmptyMedia variant="icon">
-              <PlugIcon aria-hidden="true" />
-            </EmptyMedia>
-            <EmptyTitle>No connections yet</EmptyTitle>
-            <EmptyDescription>
+      <QueryState query={connections} label="connections">
+        {(list) =>
+          list.length === 0 ? (
+            <EmptyState
+              icon={PlugIcon}
+              title="No connections yet"
+              action={<SourceCatalogDialog projectId={null} />}
+            >
               Connect a source to start pulling its data. A shared account is connected once and
               then assigned to your projects.
-            </EmptyDescription>
-          </EmptyHeader>
-          <EmptyContent>
-            <SourceCatalogDialog projectId={null} />
-          </EmptyContent>
-        </Empty>
-      ) : (
-        <table className="w-full text-left text-sm">
-          <caption className="sr-only">Saved connections</caption>
-          <thead>
-            <tr className="border-b-2 border-border">
-              <th scope="col" className="py-2">
-                Connection
-              </th>
-              <th scope="col">Kind</th>
-              <th scope="col">Status</th>
-              <th scope="col">Last sync</th>
-              <th scope="col">Projects</th>
-            </tr>
-          </thead>
-          <tbody>
-            {connections.data.map((c) => (
-              <tr key={c.connection_id} className="border-b border-border">
-                <td className="py-2 pr-3">
-                  <span className="flex items-center gap-3">
-                    <ConnectionMark connection={c} />
-                    <Link
-                      to="/connections/$connectionId"
-                      params={{ connectionId: c.connection_id }}
-                      className="font-medium underline-offset-4 hover:underline"
-                    >
-                      {c.display_name}
-                    </Link>
-                  </span>
-                </td>
-                <td className="pr-3">
-                  <KindBadge level={c.level} />
-                </td>
-                <td className="pr-3">
-                  <HealthBadge connection={c} />
-                </td>
-                <td className="pr-3">
-                  <span {...(c.last_sync_at === null ? {} : { title: formatUtc(c.last_sync_at) })}>
-                    {lastSyncText(c.last_sync_at)}
-                  </span>
-                </td>
-                <td>
-                  <AssignedProjects connection={c} />
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
+            </EmptyState>
+          ) : (
+            <table className="w-full text-left text-sm">
+              <caption className="sr-only">Saved connections</caption>
+              <thead>
+                <tr className="border-b-2 border-border">
+                  <th scope="col" className="py-2">
+                    Connection
+                  </th>
+                  <th scope="col">Kind</th>
+                  <th scope="col">Status</th>
+                  <th scope="col">Last sync</th>
+                  <th scope="col">Projects</th>
+                </tr>
+              </thead>
+              <tbody>
+                {list.map((c) => (
+                  <tr key={c.connection_id} className="border-b border-border">
+                    <td className="py-2 pr-3">
+                      <span className="flex items-center gap-3">
+                        <ConnectionMark connection={c} />
+                        <Link
+                          to="/connections/$connectionId"
+                          params={{ connectionId: c.connection_id }}
+                          className="font-medium underline-offset-4 hover:underline"
+                        >
+                          {c.display_name}
+                        </Link>
+                      </span>
+                    </td>
+                    <td className="pr-3">
+                      <KindBadge level={c.level} />
+                    </td>
+                    <td className="pr-3">
+                      <HealthBadge connection={c} />
+                    </td>
+                    <td className="pr-3">
+                      <span
+                        {...(c.last_sync_at === null ? {} : { title: formatUtc(c.last_sync_at) })}
+                      >
+                        {lastSyncText(c.last_sync_at)}
+                      </span>
+                    </td>
+                    <td>
+                      <AssignedProjects connection={c} />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )
+        }
+      </QueryState>
     </section>
   );
 }

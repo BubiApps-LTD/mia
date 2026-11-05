@@ -9,7 +9,7 @@ import { useActions, useWriteSettings } from "@/api/queries";
 import { MasterSwitchBadge } from "@/actions/write-settings";
 import { platformLabel, words } from "@/actions/shared";
 import { StatusBadge } from "@/actions/status-badge";
-import { ErrorText } from "@/components/form";
+import { QueryFallback } from "@/components/states";
 import { Button } from "@/components/ui/button";
 import { formatUtc } from "@/connections/shared";
 
@@ -115,7 +115,7 @@ export function ActionsPage() {
             </Button>
           </div>
         </div>
-        {list.isError ? <ErrorText>{list.error.message}</ErrorText> : null}
+        <QueryFallback query={list} label="changes" />
         {list.data === undefined ? null : (
           <>
             {waiting === null ? null : <p className="text-sm font-medium">{waiting}.</p>}

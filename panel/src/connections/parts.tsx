@@ -10,6 +10,7 @@ import {
   TriangleAlertIcon,
 } from "lucide-react";
 
+import { STATUS_SWAP_MOTION } from "@/lib/motion";
 import type { CardError, ConnectionSummary, ConnectionTestResult } from "@/api/client";
 import { Badge } from "@/components/ui/badge";
 import { connectionHealth, type HealthKind, kindText } from "@/connections/state";
@@ -34,7 +35,13 @@ export function HealthBadge({
   const health = connectionHealth(connection);
   const { icon: Icon, variant } = HEALTH[health.kind];
   return (
-    <Badge variant={variant} data-health={health.kind}>
+    // keyed by the state, so a change (Testing → Connected) cross-fades in (P13.13)
+    <Badge
+      key={health.kind}
+      variant={variant}
+      data-health={health.kind}
+      className={STATUS_SWAP_MOTION}
+    >
       <Icon aria-hidden="true" />
       {health.text}
     </Badge>

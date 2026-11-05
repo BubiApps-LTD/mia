@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { Fragment, type ReactNode, useEffect, useId } from "react";
 
+import { QueryFallback } from "@/components/states";
 import {
   useActions,
   useAuthStatus,
@@ -134,11 +135,7 @@ export function ShellGate({
     <OuterFrame>
       <section className="space-y-2">
         <h1 className="text-2xl font-semibold">MIA</h1>
-        {auth.isError ? (
-          <p role="alert">{auth.error.message}</p>
-        ) : (
-          <p className="text-muted-foreground">Loading the panel…</p>
-        )}
+        <QueryFallback query={auth} label="the panel" />
       </section>
     </OuterFrame>
   );

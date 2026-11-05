@@ -8,6 +8,7 @@ import { type SyntheticEvent, useId, useState } from "react";
 import type { UnassignedItem, UnassignedList } from "@/api/client";
 import { errorMessage, useApi } from "@/api/context";
 import { PROJECTS_QUERY_KEY, UNASSIGNED_QUERY_KEY, useUnassigned } from "@/api/queries";
+import { QueryFallback } from "@/components/states";
 import { ErrorText } from "@/components/form";
 import { Button } from "@/components/ui/button";
 import {
@@ -246,7 +247,7 @@ export function UnassignedPage() {
         Campaigns, apps and ad units MIA found that aren&apos;t in a project yet. Assign them and
         their full history moves over on the next warehouse run.
       </p>
-      {unassigned.isError ? <ErrorText>{unassigned.error.message}</ErrorText> : null}
+      <QueryFallback query={unassigned} label="items without a project" />
       {data === undefined ? null : data.generation === null ? (
         <UnassignedEmpty
           icon="inbox"

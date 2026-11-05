@@ -21,10 +21,11 @@ export const SELECT_CLASS = `flex h-9 w-full rounded-md ${CONTROL_BOUNDARY_CLASS
 // in the boundary colour while off, so the state is never carried by the fill alone.
 export const SWITCH_CLASS = `peer inline-flex h-5 w-9 shrink-0 items-center rounded-full ${CONTROL_BOUNDARY_CLASS} transition-colors ${FOCUS_RING_CLASS} disabled:cursor-not-allowed disabled:opacity-50 data-[state=checked]:border-primary data-[state=checked]:bg-primary`;
 
-export const BUTTON_BASE_CLASS = `inline-flex shrink-0 items-center justify-center gap-2 rounded-md text-sm font-medium whitespace-nowrap transition-colors ${FOCUS_RING_CLASS} disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-destructive [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4`;
+export const BUTTON_BASE_CLASS = `inline-flex shrink-0 items-center justify-center gap-2 rounded-md text-sm font-medium whitespace-nowrap transition-[color,background-color,border-color,scale] duration-120 ease-out ${FOCUS_RING_CLASS} disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-destructive [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4`;
 
 export const BUTTON_VARIANT_CLASSES = {
-  default: "bg-primary text-primary-foreground hover:bg-primary/90",
+  // The press scale is on primary buttons only, never under reduced motion (P13.13).
+  default: "bg-primary text-primary-foreground hover:bg-primary/90 motion-safe:active:scale-[0.98]",
   destructive: "bg-destructive text-destructive-foreground hover:bg-destructive/90",
   outline: `${CONTROL_BOUNDARY_CLASS} hover:bg-accent hover:text-accent-foreground`,
   secondary: "bg-secondary text-secondary-foreground hover:bg-secondary/80",

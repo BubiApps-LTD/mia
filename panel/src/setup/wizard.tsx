@@ -21,10 +21,12 @@ import {
   useProject,
   useProjectRepos,
 } from "@/api/queries";
+import { LoadingState, QueryFallback } from "@/components/states";
 import { ErrorText, Field } from "@/components/form";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useSignOut } from "@/components/use-sign-out";
+import { CHECK_DRAW_CLASS, stepMotion, useDirection } from "@/lib/motion";
 import { cn, splitList } from "@/lib/utils";
 import { IssuedToken, TokenCreateForm } from "@/mcp/token-flow";
 import { AppsEditor } from "@/projects/apps-editor";
@@ -106,7 +108,11 @@ function StepperItem({
         number === step && !completed ? "border-primary" : null,
       )}
     >
-      {completed ? <CheckIcon className="size-3" strokeWidth={3} /> : number}
+      {completed ? (
+        <CheckIcon className={cn("size-3", CHECK_DRAW_CLASS)} strokeWidth={3} />
+      ) : (
+        number
+      )}
     </span>
   );
   const row = "flex items-center gap-2 rounded-md px-2 py-1 text-sm";
@@ -500,7 +506,7 @@ function FirstProjectApps({ projectId, onNext }: { projectId: string; onNext: ()
         Add the project&apos;s iOS and Android apps, from a store connection or by bundle/package
         name. You can add more later on the project&apos;s Apps tab.
       </p>
-      {project.isError ? <ErrorText>{project.error.message}</ErrorText> : null}
+      <QueryFallback query={project} label="the project" />
       {project.data === undefined ? null : <AppsEditor detail={project.data} />}
       <div>
         <Button onClick={onNext}>Continue</Button>
@@ -708,7 +714,7 @@ function AgentStep({ setup, onNext }: { setup: SetupState; onNext: () => void })
         Create a token for your agent and paste the configuration into your client. The Agents page
         manages tokens later (create more, revoke, recent calls).
       </p>
-      {tab.isError ? <ErrorText>{tab.error.message}</ErrorText> : null}
+      <QueryFallback query={tab} label="the agent settings" />
       {token !== null ? (
         <IssuedToken issued={token} />
       ) : tab.data === undefined ? null : (
@@ -949,6 +955,7 @@ export function SetupWizard({
   // a fresh install opens on Welcome; otherwise the wizard resumes at the furthest step
   const fallback: StepNumber = auth.setup_required && reached < 2 ? 1 : furthest;
   const step = shownStep(requested ?? fallback, furthest, demo);
+  const direction = useDirection(step);
 
   useEffect(() => {
     // Move focus to the new step's heading so keyboard and screen reader users follow the wizard.
@@ -972,7 +979,11 @@ export function SetupWizard({
   }
 
   if (waiting) {
-    return setupError === null ? <p role="status">Loading…</p> : <p role="alert">{setupError}</p>;
+    return setupError === null ? (
+      <LoadingState label="the setup" shape="detail" />
+    ) : (
+      <ErrorText>{setupError}</ErrorText>
+    );
   }
 
   let body: ReactNode;
@@ -1074,7 +1085,15 @@ export function SetupWizard({
             {STEPS[step - 1]}
           </h1>
         </header>
-        <div className="space-y-4">{body}</div>
+        {/* P13.13: the step content cross-fades with an 8 px slide in the direction of travel. */}
+        <div
+          key={step}
+          data-motion="step"
+          data-direction={direction}
+          className={cn("space-y-4", stepMotion(direction))}
+        >
+          {body}
+        </div>
         <BackBar step={step} demo={demo} onBack={goTo} />
       </section>
     </div>

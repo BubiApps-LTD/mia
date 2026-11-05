@@ -8,6 +8,7 @@ import type { LimitInfo, PlatformSettings, WriteSettings } from "@/api/client";
 import { errorMessage, useApi } from "@/api/context";
 import { WRITE_SETTINGS_QUERY_KEY, useWriteSettings } from "@/api/queries";
 import { platformLabel, words } from "@/actions/shared";
+import { QueryFallback } from "@/components/states";
 import { ErrorText, Field } from "@/components/form";
 import { SwitchField } from "@/components/switch-field";
 import {
@@ -497,7 +498,7 @@ export function GuardrailsPage() {
           .
         </p>
       </header>
-      {settings.isError ? <ErrorText>{settings.error.message}</ErrorText> : null}
+      <QueryFallback query={settings} label="the write settings" shape="detail" />
       {data === undefined ? null : (
         <>
           <MasterSwitch on={data.master_switch} />

@@ -15,16 +15,9 @@ import {
   useUnassigned,
 } from "@/api/queries";
 import { ErrorText, Field } from "@/components/form";
+import { EmptyState, ErrorState, LoadingState } from "@/components/states";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  Empty,
-  EmptyContent,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyMedia,
-  EmptyTitle,
-} from "@/components/ui/empty";
 import { Input } from "@/components/ui/input";
 import { splitList } from "@/lib/utils";
 import { AppChip, AttentionList, SetupChecklist, StatusLine } from "@/projects/overview-parts";
@@ -66,8 +59,24 @@ export function ProjectsList() {
   return (
     <section className="space-y-8">
       <h1 className="text-2xl font-semibold">Projects</h1>
-      {projects.isError ? <ErrorText>{projects.error.message}</ErrorText> : null}
-      {connections.isError ? <ErrorText>{connections.error.message}</ErrorText> : null}
+      {projects.isError && list === undefined ? (
+        <ErrorState
+          title="Couldn't load projects"
+          message={projects.error.message}
+          onRetry={() => {
+            void projects.refetch();
+          }}
+        />
+      ) : null}
+      {connections.isError && connected === undefined ? (
+        <ErrorState
+          title="Couldn't load connections"
+          message={connections.error.message}
+          onRetry={() => {
+            void connections.refetch();
+          }}
+        />
+      ) : null}
       {checklist === null ? null : <SetupChecklist items={checklist} />}
       {connected === undefined ? null : (
         <AttentionList
@@ -78,32 +87,31 @@ export function ProjectsList() {
           })}
         />
       )}
-      {list === undefined ? null : list.length === 0 ? (
-        <Empty className="border-2 border-dashed border-border">
-          <EmptyHeader>
-            <EmptyMedia variant="icon">
-              <BoxesIcon aria-hidden="true" />
-            </EmptyMedia>
-            <EmptyTitle>Create your first project</EmptyTitle>
-            <EmptyDescription>
-              A project groups the apps whose data your agent should see together.
-            </EmptyDescription>
-          </EmptyHeader>
-          <EmptyContent>
+      {projects.data === undefined ? (
+        projects.isError ? null : (
+          <LoadingState label="projects" shape="cards" />
+        )
+      ) : projects.data.length === 0 ? (
+        <EmptyState
+          icon={BoxesIcon}
+          title="Create your first project"
+          action={
             <Button asChild>
               <Link to="/" hash="new-project">
                 New project
               </Link>
             </Button>
-          </EmptyContent>
-        </Empty>
+          }
+        >
+          A project groups the apps whose data your agent should see together.
+        </EmptyState>
       ) : (
         <section aria-labelledby="your-projects" className="space-y-3">
           <h2 id="your-projects" className="text-lg font-semibold">
             Your projects
           </h2>
           <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3" aria-label="Projects">
-            {list.map((project) => (
+            {projects.data.map((project) => (
               <ProjectCard
                 key={project.project_id}
                 project={project}

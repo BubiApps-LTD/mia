@@ -14,7 +14,7 @@ import { useEffect, useRef, useState } from "react";
 
 import type { SourceCard } from "@/api/client";
 import { useSourceCards } from "@/api/queries";
-import { ErrorText } from "@/components/form";
+import { QueryFallback } from "@/components/states";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -25,6 +25,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Kbd } from "@/components/ui/kbd";
+import { STATUS_PULSE_CLASS, STATUS_SWAP_MOTION, useJustChanged } from "@/lib/motion";
 import { cn } from "@/lib/utils";
 import { ProviderDialog } from "@/sources/provider-dialog";
 import { ProviderMark } from "@/sources/provider-mark";
@@ -88,8 +89,9 @@ export function SourceCatalog({ projectId }: { projectId: string | null }) {
     };
   }, [open]);
 
-  if (cards.isError) return <ErrorText>{cards.error.message}</ErrorText>;
-  if (cards.data === undefined) return <p>Loading the sources…</p>;
+  if (cards.data === undefined) {
+    return <QueryFallback query={cards} label="the sources" shape="cards" count={9} />;
+  }
   const all = cards.data;
   const total = all.length + 1; // and the built-in ECB tile
   const connectedCount = all.filter((c) => connectedOf(c).length > 0).length;
@@ -251,11 +253,18 @@ function Tile({ card, onOpen }: { card: SourceCard; onOpen: () => void }) {
   const shared = card.connection_level === "account";
   const level = LEVEL_TEXT[card.connection_level];
   const tone = state === null ? null : TONE[state.tone];
+  // P13.13: when the state changes (Testing → Connected) the tile's border pulses once
+  const changed = useJustChanged(state === null ? "none" : state.text);
   return (
     <button
       type="button"
       onClick={onOpen}
-      className={cn(TILE_CLASS, FOCUS_RING_CLASS, "hover:bg-accent")}
+      className={cn(
+        TILE_CLASS,
+        FOCUS_RING_CLASS,
+        "hover:bg-accent",
+        changed ? STATUS_PULSE_CLASS : null,
+      )}
       data-source={card.source}
     >
       {isProviderId(card.source) ? <ProviderMark provider={card.source} /> : null}
@@ -277,7 +286,14 @@ function Tile({ card, onOpen }: { card: SourceCard; onOpen: () => void }) {
             </span>
           </span>
         ) : (
-          <span className={cn("flex items-center gap-1 text-xs font-medium", tone.className)}>
+          <span
+            key={state.text}
+            className={cn(
+              "flex items-center gap-1 text-xs font-medium",
+              tone.className,
+              STATUS_SWAP_MOTION,
+            )}
+          >
             <tone.icon aria-hidden="true" className="size-3.5 shrink-0" />
             <span className="truncate">
               {state.tone === "warning" ? (

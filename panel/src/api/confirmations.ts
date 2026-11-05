@@ -1,0 +1,107 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import type { Middleware } from "openapi-fetch";
+import { toast } from "sonner";
+
+// Toasts confirm something the user just did (P13.13, design-mobbin §2.11): sonner, bottom-right,
+// 4 s, paused on hover. One table names the confirmation of every state-changing panel request, so
+// every page confirms its actions the same way. A request whose answer the page shows in place (a
+// connection test, a SQL result, an approval's outcome, a setup step) is listed with `null`. Errors
+// are never toasts: the page shows them inline with what to do. These are in-panel confirmations, not
+// notifications (ADR-0020): no browser Notification API, sound, email or push.
+
+/** The toast's lifetime: 4 s, paused while the pointer is over it (sonner's default). */
+export const TOAST_DURATION_MS = 4000;
+
+/** `METHOD /schema/path` → the confirmation, or `null` when the page shows the result itself. */
+export const CONFIRMATIONS: Readonly<Record<string, string | null>> = {
+  // approvals: the outcome of approve/execute is shown on the proposal itself
+  "POST /api/actions/proposals/{proposal_id}/approve-all": null,
+  "POST /api/actions/{action_id}/approve": null,
+  "POST /api/actions/{action_id}/execute": null,
+  "POST /api/actions/{action_id}/verify-manual": null,
+  "POST /api/actions/{action_id}/reject": "Change rejected",
+  "POST /api/actions/{action_id}/undo": "Undo proposed",
+  "POST /api/actions/{action_id}/dismiss-manual": "Marked as not done",
+  "PUT /api/actions/settings/account-limit": "Account limit saved",
+  "PUT /api/actions/settings/budget-ceiling": "Budget ceiling saved",
+  "PUT /api/actions/settings/enablement": "Change types saved",
+  "PUT /api/actions/settings/limits": "Limit saved",
+  "PUT /api/actions/settings/master-switch": "Write switch saved",
+  // sign-in and the setup wizard move to the next screen instead
+  "POST /api/auth/login": null,
+  "POST /api/auth/logout": null,
+  "POST /api/auth/setup": null,
+  "POST /api/auth/totp/setup": null,
+  "POST /api/setup/complete": null,
+  "POST /api/setup/master-key": null,
+  "POST /api/setup/master-key/confirm": null,
+  "POST /api/setup/mode": null,
+  "POST /api/setup/project": null,
+  "POST /api/oauth/complete": null,
+  "POST /api/auth/password": "Password changed",
+  "POST /api/auth/totp/enable": "Two-step sign-in turned on",
+  "POST /api/auth/totp/disable": "Two-step sign-in turned off",
+  "DELETE /api/auth/sessions/{session_id}": "Session signed out",
+  // connections: a test or discovery shows its result next to the button
+  "POST /api/connections/{connection_id}/test": null,
+  "POST /api/connections/{connection_id}/discover": null,
+  "POST /api/connections/{connection_id}/oauth/start": null,
+  "PUT /api/connections/{connection_id}/credential": "Credential saved",
+  "PATCH /api/connections/{connection_id}/streams/{stream}": "Data feed saved",
+  "PUT /api/connections/{connection_id}/writes": "Writes turned on",
+  "DELETE /api/connections/{connection_id}/writes": "Writes turned off",
+  "POST /api/sources/{source}/connections": "Connection saved",
+  "POST /api/unassigned/assign": "Assigned to the project",
+  // the SQL console shows its rows
+  "POST /api/data/sql": null,
+  // repositories
+  "POST /api/github/connections": "GitHub connected",
+  "PUT /api/github/connections/{connection_id}/token": "GitHub token saved",
+  "PUT /api/github/read-deny": "Read-deny list saved",
+  // agents: a new token or client secret is shown once on the page
+  "POST /api/mcp/tokens": null,
+  "POST /api/mcp/oauth/clients": null,
+  "POST /api/mcp/tokens/{token_id}/revoke": "Token revoked",
+  "POST /api/mcp/oauth/clients/{client_id}/revoke": "Client revoked",
+  "POST /api/mcp/oauth/grants/{grant_id}/revoke": "Access revoked",
+  "PUT /api/mcp/oauth/dcr": "Client registration saved",
+  // projects
+  "POST /api/projects": "Project created",
+  "PATCH /api/projects/{project_id}": "Project saved",
+  "POST /api/projects/{project_id}/apps": "App added",
+  "PATCH /api/projects/{project_id}/apps/{app_id}": "App saved",
+  "DELETE /api/projects/{project_id}/apps/{app_id}": "App removed",
+  "POST /api/projects/{project_id}/bindings": "Added to the project",
+  "DELETE /api/projects/{project_id}/bindings": "Removed from the project",
+  "POST /api/projects/{project_id}/cv-schemas": "Conversion value schema saved",
+  "DELETE /api/projects/{project_id}/cv-schemas/{schema_id}": "Conversion value schema removed",
+  "POST /api/projects/{project_id}/repos": "Repository added",
+  "PATCH /api/projects/{project_id}/repos/{owner}/{name}": "Repository saved",
+  "DELETE /api/projects/{project_id}/repos/{owner}/{name}": "Repository removed",
+  // settings
+  "PUT /api/settings/backups": "Backup settings saved",
+  "PUT /api/settings/public-url": "Public address saved",
+  "PUT /api/settings/retention": "Retention saved",
+  "PUT /api/settings/update-check": "Update check saved",
+};
+
+const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
+
+/** The confirmation of a finished request, or null (a read, a failure or an in-place result). */
+export function confirmationFor(method: string, schemaPath: string, ok: boolean): string | null {
+  const verb = method.toUpperCase();
+  if (!ok || SAFE_METHODS.has(verb)) return null;
+  return CONFIRMATIONS[`${verb} ${schemaPath}`] ?? null;
+}
+
+/** Shows the confirmation toast of every successful state-changing request. */
+export function confirmationMiddleware(): Middleware {
+  return {
+    onResponse({ request, response, schemaPath }) {
+      const message = confirmationFor(request.method, schemaPath, response.ok);
+      if (message !== null) toast.success(message, { duration: TOAST_DURATION_MS });
+      return undefined;
+    },
+  };
+}

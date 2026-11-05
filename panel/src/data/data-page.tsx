@@ -6,6 +6,7 @@ import { type SyntheticEvent, useId, useState } from "react";
 import type { CatalogTable, DataCatalog, QueryRows } from "@/api/client";
 import { errorMessage, useApi } from "@/api/context";
 import { useDataCatalog, useDataFreshness, useDataTable, useTablePreview } from "@/api/queries";
+import { QueryFallback } from "@/components/states";
 import { ErrorText } from "@/components/form";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -221,7 +222,7 @@ function TablePanel({ table, project }: { table: string; project: string }) {
       <h2 id="data-table-heading" className="font-mono text-lg font-semibold">
         {table}
       </h2>
-      {detail.isError ? <ErrorText>{detail.error.message}</ErrorText> : null}
+      <QueryFallback query={detail} label="the table" shape="detail" />
       {d === undefined ? null : (
         <>
           <p className="text-sm text-muted-foreground">{d.provenance}</p>
@@ -306,7 +307,7 @@ function TablePanel({ table, project }: { table: string; project: string }) {
       )}
       <div className="space-y-1">
         <h3 className="font-semibold">Preview</h3>
-        {preview.isError ? <ErrorText>{preview.error.message}</ErrorText> : null}
+        <QueryFallback query={preview} label="the preview" />
         {preview.data === undefined ? null : (
           <ResultTable result={preview.data} label={`Preview of ${table}`} />
         )}
@@ -323,7 +324,7 @@ function FreshnessPanel({ project }: { project: string }) {
       <h2 id="data-freshness-heading" className="text-lg font-semibold">
         Freshness
       </h2>
-      {freshness.isError ? <ErrorText>{freshness.error.message}</ErrorText> : null}
+      <QueryFallback query={freshness} label="freshness" />
       {f === undefined ? null : (
         <>
           <p className="text-sm text-muted-foreground">{f.provenance}</p>
@@ -496,7 +497,7 @@ export function DataPage() {
         What the warehouse holds: tables and their columns, how fresh each source is, recorded gaps,
         and a read-only SQL console that reads exactly what an agent would.
       </p>
-      {catalog.isError ? <ErrorText>{catalog.error.message}</ErrorText> : null}
+      <QueryFallback query={catalog} label="the data catalog" />
       {data === undefined ? null : data.generation === null ? (
         <div className="space-y-3 rounded-lg border-2 border-dashed border-border p-6 text-center">
           <p className="text-muted-foreground">

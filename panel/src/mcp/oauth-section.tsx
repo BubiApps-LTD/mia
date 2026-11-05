@@ -11,6 +11,7 @@ import type {
 } from "@/api/client";
 import { errorMessage, useApi } from "@/api/context";
 import { OAUTH_QUERY_KEY, useOAuthSection } from "@/api/queries";
+import { QueryFallback } from "@/components/states";
 import { ErrorText, Field } from "@/components/form";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -285,7 +286,7 @@ export function OAuthClientsSection() {
       <h2 id={`${id}-oauth`} className="text-lg font-semibold">
         Remote clients (OAuth)
       </h2>
-      {section.isError ? <ErrorText>{section.error.message}</ErrorText> : null}
+      <QueryFallback query={section} label="OAuth clients" />
       {data === undefined ? null : (
         <>
           <p className="text-sm text-muted-foreground">

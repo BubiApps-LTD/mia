@@ -4,6 +4,7 @@ import { Link } from "@tanstack/react-router";
 import { FolderInputIcon, PlugZapIcon, SearchIcon } from "lucide-react";
 import { type SyntheticEvent, useState } from "react";
 
+import { ErrorState, LoadingState } from "@/components/states";
 import type { ConnectionDetail, DiscoveredPartInfo, StreamInfo } from "@/api/client";
 import { errorMessage, useApi } from "@/api/context";
 import { useConnection, useProjects } from "@/api/queries";
@@ -43,14 +44,22 @@ export function ConnectionPage({ connectionId }: { connectionId: string }) {
     return (
       <section className="space-y-2">
         <h1 className="text-2xl font-semibold">Connection</h1>
-        <ErrorText>{connection.error.message}</ErrorText>
+        <ErrorState
+          title="Couldn't load the connection"
+          message={connection.error.message}
+          onRetry={() => {
+            void connection.refetch();
+          }}
+        />
         <Link to="/connections" className="underline">
           All connections
         </Link>
       </section>
     );
   }
-  if (connection.data === undefined) return <p>Loading the connection…</p>;
+  if (connection.data === undefined) {
+    return <LoadingState label="the connection" shape="detail" />;
+  }
   return <ConnectionView detail={connection.data} />;
 }
 

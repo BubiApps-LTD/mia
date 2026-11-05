@@ -6,6 +6,7 @@ import { useId, useState } from "react";
 import type { McpIssuedToken, McpTab, McpTokenInfo } from "@/api/client";
 import { errorMessage, useApi } from "@/api/context";
 import { MCP_QUERY_KEY, useMcpCalls, useMcpTab } from "@/api/queries";
+import { QueryFallback } from "@/components/states";
 import { ErrorText } from "@/components/form";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -122,7 +123,7 @@ function RecentCalls({ tokens }: { tokens: McpTokenInfo[] }) {
           Refresh
         </Button>
       </div>
-      {calls.isError ? <ErrorText>{calls.error.message}</ErrorText> : null}
+      <QueryFallback query={calls} label="recent calls" />
       {calls.data === undefined ? null : calls.data.calls.length === 0 ? (
         <p className="text-muted-foreground">No MCP call yet.</p>
       ) : (
@@ -195,7 +196,7 @@ export function McpPage() {
       <p className="text-muted-foreground">
         Give each agent its own access token. Limit what it can see, and revoke it any time.
       </p>
-      {tab.isError ? <ErrorText>{tab.error.message}</ErrorText> : null}
+      <QueryFallback query={tab} label="the agent settings" shape="detail" />
       {data === undefined ? null : (
         <Tabs
           value={section}

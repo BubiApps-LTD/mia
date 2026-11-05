@@ -6,6 +6,7 @@ import { type SyntheticEvent, useState } from "react";
 import type { AppInfo, CvEntry, CvSchemaInfo, ProjectDetail } from "@/api/client";
 import { errorMessage, useApi } from "@/api/context";
 import { cvSchemasQueryKey, useCvSchemas } from "@/api/queries";
+import { QueryFallback } from "@/components/states";
 import { ErrorText, Field } from "@/components/form";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -80,7 +81,7 @@ export function CvSchemasEditor({ detail }: { detail: ProjectDetail }) {
         AppsFlyer) holds the schema, for example when the app sets them in its own code. A version
         holds from its start day until the app&apos;s next version.
       </p>
-      {schemas.isError ? <ErrorText>{schemas.error.message}</ErrorText> : null}
+      <QueryFallback query={schemas} label="conversion value schemas" />
       {schemas.data === undefined ? null : (
         <SchemaList projectId={projectId} apps={iosApps} schemas={schemas.data} />
       )}

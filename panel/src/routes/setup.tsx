@@ -2,6 +2,7 @@
 
 import { useQueryClient } from "@tanstack/react-query";
 
+import { QueryFallback } from "@/components/states";
 import { AUTH_QUERY_KEY, useAuthStatus, useSetupState } from "@/api/queries";
 import { LoginForm } from "@/components/login-form";
 import { SetupWizard } from "@/setup/wizard";
@@ -16,8 +17,7 @@ export function SetupPage() {
   const signedIn = auth.data !== undefined && auth.data.authenticated && !auth.data.setup_required;
   const setup = useSetupState(signedIn);
 
-  if (auth.isError) return <p role="alert">{auth.error.message}</p>;
-  if (auth.data === undefined) return <p role="status">Loading…</p>;
+  if (auth.data === undefined) return <QueryFallback query={auth} label="the sign-in state" />;
   if (!auth.data.setup_required && !auth.data.authenticated) {
     return (
       <section className="space-y-4">

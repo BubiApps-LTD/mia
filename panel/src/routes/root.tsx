@@ -2,7 +2,13 @@
 
 import { Outlet } from "@tanstack/react-router";
 
-/** The document root: the skip link, then the shell (signed in) or the outer frame (login, setup). */
+import { TOAST_DURATION_MS } from "@/api/confirmations";
+import { Toaster } from "@/components/ui/sonner";
+
+/**
+ * The document root: the skip link, then the shell (signed in) or the outer frame (login, setup), and
+ * the one toast region (bottom-right, 4 s, paused on hover; P13.13).
+ */
 export function RootLayout() {
   return (
     <>
@@ -14,6 +20,7 @@ export function RootLayout() {
         Skip to main content
       </a>
       <Outlet />
+      <Toaster position="bottom-right" duration={TOAST_DURATION_MS} />
     </>
   );
 }

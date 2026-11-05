@@ -17,6 +17,7 @@ import {
   useSessions,
   useSettings,
 } from "@/api/queries";
+import { QueryFallback, QueryState } from "@/components/states";
 import { ErrorText, Field } from "@/components/form";
 import { SwitchField } from "@/components/switch-field";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -92,9 +93,11 @@ export function SettingsLayout({ children }: { children: ReactNode }) {
 /** Renders its children once the settings are loaded, or the error. */
 function WithSettings({ children }: { children: (state: SettingsState) => ReactNode }) {
   const settings = useSettings();
-  if (settings.isError) return <ErrorText>{settings.error.message}</ErrorText>;
-  if (settings.data === undefined) return null;
-  return <div className="space-y-6">{children(settings.data)}</div>;
+  return (
+    <QueryState query={settings} label="the settings" shape="detail">
+      {(state) => <div className="space-y-6">{children(state)}</div>}
+    </QueryState>
+  );
 }
 
 /** General: the public URL (remote access) and the update check. */
@@ -654,7 +657,7 @@ function SessionsList() {
 
   return (
     <div className="space-y-2">
-      {sessions.isError ? <ErrorText>{sessions.error.message}</ErrorText> : null}
+      <QueryFallback query={sessions} label="sessions" />
       {sessions.data === undefined ? null : (
         <ul aria-label="Sessions" className="space-y-1 text-sm">
           {sessions.data.map((session) => (
@@ -750,7 +753,7 @@ function RepoReadDenySection() {
         Agents never read, search or list these files in connected repositories. The built-in list
         covers environment files, keys, certificates and keystores; add your own patterns below.
       </p>
-      {deny.isError ? <ErrorText>{deny.error.message}</ErrorText> : null}
+      <QueryFallback query={deny} label="the read-deny list" />
       {deny.data === undefined ? null : (
         <ReadDenyForm built={deny.data.built_in} extra={deny.data.extra} />
       )}
@@ -840,7 +843,7 @@ function LogsSection() {
           Refresh
         </Button>
       </div>
-      {logs.isError ? <ErrorText>{logs.error.message}</ErrorText> : null}
+      <QueryFallback query={logs} label="logs" />
       {logs.data === undefined ? null : logs.data.records.length === 0 ? (
         <p className="text-sm text-muted-foreground">No log records at this level.</p>
       ) : (

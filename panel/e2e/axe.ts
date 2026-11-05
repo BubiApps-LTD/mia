@@ -31,7 +31,9 @@ export async function blockingFindings(page: Page): Promise<string[]> {
         document: { getAnimations: () => { finished: Promise<unknown> }[] };
       }
     ).document;
-    await Promise.all(doc.getAnimations().map((a) => a.finished));
+    // A cancelled animation (a hover or press transition reversed mid-way, P13.13) rejects `finished`
+    // with an AbortError; it has stopped all the same.
+    await Promise.all(doc.getAnimations().map((a) => a.finished.catch(() => undefined)));
   });
   if (!(await page.evaluate(() => "axe" in globalThis)))
     await page.addScriptTag({ path: AXE_PATH });

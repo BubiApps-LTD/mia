@@ -759,11 +759,11 @@ describe("component kit gates", () => {
     }
   });
 
-  it("turns motion off under prefers-reduced-motion", () => {
+  it("drops every transform under prefers-reduced-motion (P13.13: 100 ms opacity only)", () => {
     const css = readFileSync(join(SRC, "index.css"), "utf8");
     expect(css).toContain('@import "tw-animate-css";');
     expect(css).toMatch(
-      /@media \(prefers-reduced-motion: reduce\) \{[^}]*\{[^}]*animation-duration: 0\.01ms !important;[^}]*transition-duration: 0\.01ms !important;/,
+      /@media \(prefers-reduced-motion: reduce\) \{[^}]*\{[^}]*--tw-enter-scale: 1 !important;[^}]*--tw-animation-duration: 100ms !important;[^}]*transition-duration: 100ms !important;/,
     );
   });
 });

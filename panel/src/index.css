@@ -156,15 +156,63 @@ body {
   @apply bg-background text-foreground antialiased;
 }
 
-/* All motion is off for people who ask for less (overlays, spinners, skeletons; WCAG 2.3.3). */
+/* Motion that is not a tw-animate-css utility (P13.13, design-mobbin §1.8): the stepper's check mark
+   draws in and a tile's border pulses once when its status changes. Both run only for people who
+   have not asked for less motion. */
+@keyframes motion-check-draw {
+  from {
+    stroke-dashoffset: 24;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+@keyframes motion-status-pulse {
+  0% {
+    box-shadow: 0 0 0 0 var(--ring);
+  }
+  100% {
+    box-shadow: 0 0 0 6px transparent;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .motion-check-draw path,
+  .motion-check-draw polyline {
+    stroke-dasharray: 24;
+    animation: motion-check-draw 200ms ease-out both;
+  }
+  .motion-status-pulse {
+    animation: motion-status-pulse 600ms ease-out 1;
+  }
+}
+
+/* Reduced motion (WCAG 2.3.3; design-mobbin §1.8): every transform is dropped and only a 100 ms
+   opacity change is kept. The enter/exit keyframes of tw-animate-css read their scale, translate and
+   rotate from these variables, so pinning them leaves a plain fade; transitions shorten to 100 ms;
+   looping motion (spinner, skeleton pulse) stops. The press scale on buttons is `motion-safe:` only. */
 @media (prefers-reduced-motion: reduce) {
   *,
   ::before,
   ::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
+    --tw-enter-scale: 1 !important;
+    --tw-exit-scale: 1 !important;
+    --tw-enter-translate-x: 0 !important;
+    --tw-enter-translate-y: 0 !important;
+    --tw-exit-translate-x: 0 !important;
+    --tw-exit-translate-y: 0 !important;
+    --tw-enter-rotate: 0 !important;
+    --tw-exit-rotate: 0 !important;
+    --tw-enter-blur: 0 !important;
+    --tw-exit-blur: 0 !important;
+    --tw-animation-duration: 100ms !important;
+    transition-duration: 100ms !important;
     scroll-behavior: auto !important;
+  }
+  .animate-spin,
+  .animate-pulse,
+  .animate-ping,
+  .animate-bounce {
+    animation: none !important;
   }
 }
 

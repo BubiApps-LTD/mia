@@ -3,6 +3,7 @@
 import { Link } from "@tanstack/react-router";
 import { createContext, type ReactNode, type SyntheticEvent, useContext, useState } from "react";
 
+import { ErrorState, LoadingState, QueryFallback } from "@/components/states";
 import type { ProjectDetail } from "@/api/client";
 import { errorMessage, useApi } from "@/api/context";
 import { useActions, useConnections, useProject } from "@/api/queries";
@@ -50,14 +51,20 @@ export function ProjectLayout({ projectId, children }: { projectId: string; chil
     return (
       <section className="space-y-2">
         <h1 className="text-2xl font-semibold">Project</h1>
-        <ErrorText>{project.error.message}</ErrorText>
+        <ErrorState
+          title="Couldn't load the project"
+          message={project.error.message}
+          onRetry={() => {
+            void project.refetch();
+          }}
+        />
         <Link to="/" className="underline">
           All projects
         </Link>
       </section>
     );
   }
-  if (project.data === undefined) return <p>Loading the project…</p>;
+  if (project.data === undefined) return <LoadingState label="the project" shape="detail" />;
   const { project: info } = project.data;
   return (
     <section className="space-y-6">
@@ -103,7 +110,7 @@ export function ProjectOverviewTab() {
   return (
     <div className="space-y-8">
       {project.description === null ? null : <p>{project.description}</p>}
-      {connections.isError ? <ErrorText>{connections.error.message}</ErrorText> : null}
+      <QueryFallback query={connections} label="sources" />
       {sources === undefined ? null : (
         <div className="flex flex-wrap items-center gap-3">
           <StatusLine status={projectStatus(project, sources)} />
