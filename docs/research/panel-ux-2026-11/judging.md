@@ -60,3 +60,16 @@ Cells: mean · lowest dimension · rank.
 | A Convergence (three streams into one node) | 5.4 · 4 · 3rd: organic misreading; the edge bleeds into the ground | "I'd be mocked on Twitter" | **8.0 · 7 · 1st**: best tells "source to store" |
 
 Three evaluators picked three different candidates; only A touched the threshold, and only with Codex. By the two-round rule the candidates went to the owner with their scores. The CEO recommended C (the target user's trust reaction, best 16 px legibility, an ink tile stands out in a crowded violet market); the owner chose **C** ([ADR-0036](../../architecture/adr/0036-logo-precise-monogram.md)). Defect carried into P13.03: one tile treatment that reads on light and dark grounds. The trademark search stays with M09.
+
+## Built panel, round 1 (P13.16, 2026-11-05)
+
+On the P13.15 captures (light and dark), blind, with the old panel as calibration. Gate: mean ≥ 8 and lowest dimension ≥ 6 with an empty defect list, in two judges, one from another model family.
+
+| Judge | task-clarity | exits-and-states | hierarchy | consistency | accessibility | visual-craft | brand-fit | Mean | Gate |
+|---|---|---|---|---|---|---|---|---|---|
+| Claude ux-1 (product design) | 7 | 7 | 6 | 6 | 6 | 6.5 | 7.5 | 6.57 | fail (17 defects) |
+| Claude ux-2 (usability) | 7 | 6 | 6 | 6 | 6 | 7 | 8 | 6.57 | fail (16 defects) |
+| Codex GPT-6.1 Sol (cross-family) | 7 | 7 | 7 | 8 | 7 | 7 | 8 | 7.29 | fail (6 major, 14 minor) |
+
+All three call it usable for a guided internal pilot and not yet an 8. The persona ("Jake") would keep setting it up the same evening. Common to all: connection versus data readiness, the connection detail page, where the agent runs, and honest completion states. The issues are in [verify-round1.md](verify-round1.md); the polish round is P13.18–P13.24, then round 2.
+

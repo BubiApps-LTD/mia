@@ -27,6 +27,7 @@ The approved direction C ("Instrument") exists as static mockups in the working 
 | [followup/master-key-download.md](followup/master-key-download.md) | Reproduction of the key-step failures (gate bug, false success, swallowed network error) and contract options A–D |
 | [followup/provider-marks.md](followup/provider-marks.md) | Each provider's official brand terms and assets, with quotes |
 | [followup/app-icons.md](followup/app-icons.md) | Where real app icons could come from (App Store Connect, iTunes Lookup, Play) and why the pilot uses monograms with an icon endpoint |
+| [verify-round1.md](verify-round1.md) | P13.16 round 1 on the built panel: old-finding status (26 fixed, 24 partly, 8 open) and 42 new issues V-01…V-42 that drive P13.18–P13.24 |
 
 ## Where a decision overrides the research
 
