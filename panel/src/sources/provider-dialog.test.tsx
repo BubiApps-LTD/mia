@@ -122,7 +122,12 @@ describe("provider dialog", () => {
     ]);
     expect(screen.getByRole("list", { name: "Steps" })).toHaveTextContent("Assign");
 
-    click("Discover accounts and apps");
+    // P13.20 (V-04): Continue waits until a part is assigned to the project
+    expect(screen.getByRole("button", { name: "Continue" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Continue" })).toHaveAccessibleDescription(
+      "Assign at least one account or app to continue.",
+    );
+    click("Find apps and campaigns");
     const table = await screen.findByRole("table");
     const rows = within(table).getAllByRole("row").slice(1);
     expect(rows.map((r) => r.textContent)).toEqual([
@@ -131,6 +136,7 @@ describe("provider dialog", () => {
     ]);
     click("Assign Snap Notes ads to this project");
     expect(await within(table).findByText("This project")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled();
     expect(
       fake.requests.find((r) => r.route === "POST /api/projects/p-snap/bindings")?.body,
     ).toEqual({ connection_id: "conn-new", selector_type: "ad_account", selector_value: "act_1" });
@@ -140,15 +146,19 @@ describe("provider dialog", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("sends a project-only source with its owner project", async () => {
+  it("sends a project-only source with its owner project and skips the Assign step (P13.20)", async () => {
     const fake = new FakeSources();
     fake.cards = [revenueCard()];
     fake.tests = [{ ok: true, message: "Reached 1 project.", error: null, status: "active" }];
     renderCatalog(fake);
     await openTile(/^Connect RevenueCat/);
+    // it belongs to this project, so the steps are Connect → Done
+    expect(screen.getByRole("list", { name: "Steps" })).toHaveTextContent("1Connect→2Done");
     fireEvent.change(screen.getByLabelText("Secret API key"), { target: { value: "sk_1" } });
     click("Test and save");
-    await screen.findByText(/Assign what belongs to this project/);
+    expect(await screen.findByText(/RevenueCat is connected/)).toBeInTheDocument();
+    expect(screen.queryByText(/Assign what belongs to this project/)).toBeNull();
+    expect(fake.requests.some((r) => r.route.endsWith("/discover"))).toBe(false);
     expect(fake.posts()[0]).toEqual({
       route: "POST /api/sources/revenuecat/connections",
       body: { display_name: "RevenueCat", values: { api_key: "sk_1" }, project_id: "p-snap" },
@@ -183,12 +193,35 @@ describe("provider dialog", () => {
     expect(screen.getByRole("form", { name: "Connect Example Ads" })).toBeInTheDocument();
   });
 
+  it("assigns a part by its ID from a shared source's Manage view (P13.20)", async () => {
+    const fake = new FakeSources();
+    fake.cards = [adsCard([connection()])];
+    renderCatalog(fake);
+    const dialog = await openTile(/^Manage Example Ads/);
+    expect(within(dialog).queryByLabelText("ID")).toBeNull();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Advanced: assign by ID" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Assign to this project" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      "Enter the ID the source uses.",
+    );
+    fireEvent.change(within(dialog).getByLabelText("ID"), { target: { value: " act_7 " } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Assign to this project" }));
+    expect(
+      await within(dialog).findByText("Ad account act_7 is assigned to this project."),
+    ).toBeInTheDocument();
+    expect(
+      fake.requests.find((r) => r.route === "POST /api/projects/p-snap/bindings")?.body,
+    ).toEqual({ connection_id: "conn-new", selector_type: "ad_account", selector_value: "act_7" });
+  });
+
   it("offers no second key for a project-only source of the project", async () => {
     const fake = new FakeSources();
     fake.cards = [revenueCard([connection({ level: "project", owner_project_id: "p-snap" })])];
     renderCatalog(fake);
     const dialog = await openTile(/^Manage RevenueCat/);
     expect(within(dialog).queryByRole("button", { name: "Connect another" })).toBeNull();
+    // everything its key reads is the project's: no assign by ID either
+    expect(within(dialog).queryByRole("button", { name: "Advanced: assign by ID" })).toBeNull();
   });
 
   it("closes with Esc and with ×, without a second Back to sources exit (V-22)", async () => {

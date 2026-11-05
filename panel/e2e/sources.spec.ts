@@ -168,7 +168,8 @@ for (const scheme of ["light", "dark"] as const) {
     await fakeApi(page, DONE);
     await page.goto("/projects/p-1/sources");
     const catalog = page.getByRole("region", { name: "Source catalog" });
-    await expect(catalog.getByRole("listitem")).toHaveCount(17); // 16 sources and the ECB tile
+    // 16 sources, the ECB tile and the GitHub tile (P13.20: "Code")
+    await expect(catalog.getByRole("listitem")).toHaveCount(18);
     await expect(catalog.getByRole("button", { name: "Manage RevenueCat" })).toContainText(
       /Connected, Expires in [34] days/,
     );
@@ -214,7 +215,7 @@ test("Connections opens the catalog in a dialog that Esc closes", async ({ page 
   await page.goto("/connections");
   await page.getByRole("button", { name: "Connect a source" }).first().click();
   const catalog = page.getByRole("dialog", { name: "Connect a source" });
-  await expect(catalog.getByRole("listitem")).toHaveCount(17);
+  await expect(catalog.getByRole("listitem")).toHaveCount(18);
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog")).toHaveCount(0);
 });

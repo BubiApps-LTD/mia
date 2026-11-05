@@ -140,15 +140,18 @@ function ConnectionView({ detail }: { detail: ConnectionDetail }) {
               <SearchIcon aria-hidden="true" />
               Discover
             </Button>
-            <Button
-              disabled={!canCheck}
-              onClick={() => {
-                openAssign(null);
-              }}
-            >
-              <FolderInputIcon aria-hidden="true" />
-              Assign
-            </Button>
+            {c.level === "account" ? (
+              // a project-only connection belongs to its project: nothing to assign (P13.20, V-04)
+              <Button
+                disabled={!canCheck}
+                onClick={() => {
+                  openAssign(null);
+                }}
+              >
+                <FolderInputIcon aria-hidden="true" />
+                Assign
+              </Button>
+            ) : null}
           </div>
         </div>
         <StatusSummary detail={detail} />
@@ -166,6 +169,11 @@ function ConnectionView({ detail }: { detail: ConnectionDetail }) {
       <StreamsSection detail={detail} key={`feeds-${c.connection_id}`} />
       <AssignmentsSection
         detail={detail}
+        ownerName={
+          c.owner_project_id === null
+            ? null
+            : (projects.data?.find((p) => p.project_id === c.owner_project_id)?.name ?? null)
+        }
         discovery={discovery}
         canAssign={canCheck}
         onAssign={openAssign}
@@ -263,11 +271,13 @@ function ConnectionMark({ source }: { source: string }) {
 /** Assignments: the parts bound to projects, and what discovery found with an Assign per free part. */
 function AssignmentsSection({
   detail,
+  ownerName,
   discovery,
   canAssign,
   onAssign,
 }: {
   detail: ConnectionDetail;
+  ownerName: string | null;
   discovery: Discovery;
   canAssign: boolean;
   onAssign: (part: DiscoveredPartInfo | null) => void;
@@ -278,7 +288,23 @@ function AssignmentsSection({
       <h2 id="connection-assignments" className="text-lg font-semibold">
         Assignments
       </h2>
-      {detail.bindings.length === 0 ? (
+      {detail.bindings.length === 0 && detail.connection.level === "project" ? (
+        <p className="text-sm" data-owner-project="">
+          Belongs to{" "}
+          {detail.connection.owner_project_id === null ? (
+            "its project"
+          ) : (
+            <Link
+              to="/projects/$projectId/sources"
+              params={{ projectId: detail.connection.owner_project_id }}
+              className="underline"
+            >
+              {ownerName ?? "its project"}
+            </Link>
+          )}
+          . Everything this key reads goes to that project, so there is nothing to assign.
+        </p>
+      ) : detail.bindings.length === 0 ? (
         <Empty className="border-2 border-dashed border-border p-6">
           <EmptyHeader>
             <EmptyTitle>Not assigned to a project yet</EmptyTitle>

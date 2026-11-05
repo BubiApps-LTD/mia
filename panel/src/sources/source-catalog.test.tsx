@@ -33,23 +33,25 @@ describe("source catalog", () => {
   it("shows search, category chips with counts, the legend, tiles and the built-in ECB tile", async () => {
     renderCatalog(catalogFake());
     const search = await screen.findByRole("searchbox", { name: "Search sources" });
-    expect(search).toHaveAttribute("placeholder", "Search 3 sources, e.g. RevenueCat or ads");
+    expect(search).toHaveAttribute("placeholder", "Search 4 sources, e.g. RevenueCat or ads");
     const chips = within(screen.getByRole("group", { name: "Categories" })).getAllByRole("button");
+    // P13.20 (V-29): the glossary's words, and "Code" for the GitHub tile
     expect(chips.map((c) => c.textContent)).toEqual([
-      "All3",
+      "All4",
       "Revenue1",
-      "Store0",
+      "Stores0",
       "Ads1",
+      "Ad monetization0",
       "Analytics0",
-      "Ad revenue0",
-      "MMP0",
+      "Attribution0",
+      "Code1",
     ]);
     expect(chips[0]).toHaveAttribute("aria-pressed", "true");
     expect(
       screen.getByText("Shared: connect once, assign to the projects you choose"),
     ).toBeInTheDocument();
     expect(screen.getByText("Project-only: a key for this project alone")).toBeInTheDocument();
-    expect(tileNames()).toEqual(["revenuecat", "example_ads", "ecb_fx"]);
+    expect(tileNames()).toEqual(["revenuecat", "example_ads", "ecb_fx", "github"]);
     const rc = screen.getByRole("button", { name: /^Connect RevenueCat/ });
     expect(rc).toHaveTextContent("Project-only · ~2 min");
     expect(screen.getByRole("button", { name: /^Connect Example Ads/ })).toHaveTextContent(
@@ -73,6 +75,34 @@ describe("source catalog", () => {
     expect(screen.getByRole("status")).toHaveTextContent("No sources match “ads” in Revenue.");
     fireEvent.click(screen.getByRole("button", { name: "Search all categories" }));
     expect(tileNames()).toEqual(["example_ads"]);
+  });
+
+  it("shows GitHub under Code as a link to the project's Repositories tab (P13.20)", async () => {
+    renderCatalog(catalogFake());
+    await screen.findByRole("list", { name: "Sources" });
+    fireEvent.click(screen.getByRole("button", { name: "Code1" }));
+    expect(tileNames()).toEqual(["github"]);
+    expect(screen.getByRole("link", { name: /GitHub/ })).toHaveAttribute(
+      "href",
+      "/projects/p-snap/repos",
+    );
+  });
+
+  it("leaves out the sources listed above it and the connected count (P13.20)", async () => {
+    const fake = catalogFake();
+    renderWithApi(fake, <SourceCatalog projectId="p-snap" exclude={["revenuecat"]} />);
+    await screen.findByRole("list", { name: "Sources" });
+    expect(tileNames()).toEqual(["example_ads", "ecb_fx", "github"]);
+    expect(screen.getByRole("button", { name: "Revenue0" })).toBeInTheDocument();
+    expect(screen.queryByText(/connected to this project/)).toBeNull();
+  });
+
+  it("leaves GitHub and the Code chip out of the wizard, whose next step is GitHub", async () => {
+    renderWithApi(catalogFake(), <SourceCatalog projectId="p-snap" inWizard />);
+    await screen.findByRole("list", { name: "Sources" });
+    expect(tileNames()).toEqual(["revenuecat", "example_ads", "ecb_fx"]);
+    expect(screen.queryByRole("button", { name: /^Code/ })).toBeNull();
+    expect(screen.getByRole("button", { name: "All3" })).toBeInTheDocument();
   });
 
   it('focuses the search with "/" unless the owner is typing', async () => {

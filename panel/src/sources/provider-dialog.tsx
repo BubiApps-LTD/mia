@@ -6,6 +6,7 @@ import { ChevronDown, ExternalLink, Lock, Share2 } from "lucide-react";
 import { type SyntheticEvent, useId, useState } from "react";
 
 import type {
+  BindingCreate,
   CardError,
   ConnectionTestResult,
   CredentialField,
@@ -63,17 +64,22 @@ function useSourcesRefresh() {
  * connection opens on Connect → Assign → Done: only the required fields are visible, "How to get the
  * key" and "More options" (the connection name and the optional fields) are collapsed, and saving tests
  * the credential. A connected source opens in Manage mode instead, never a second Connect; a shared source
- * can still add another account from there. With a project the Assign step marks the parts that belong
- * to it (U-09); without one (Connections) a project-only source asks which project owns it.
+ * can still add another account from there. With a project the Assign step of a shared source marks
+ * the parts that belong to it (U-09) and Continue waits until one is assigned; a project-only source
+ * skips it, because everything its key reads belongs to its project (ADR-0021; P13.20, V-04). Without
+ * a project (Connections) a project-only source asks which project owns it.
  */
 export function ProviderDialog({
   card,
   projectId,
   onClose,
+  initialConnectionId,
 }: {
   card: SourceCard;
   projectId: string | null;
   onClose: () => void;
+  /** Manage opens on this connection (a row of the project's Sources tab). */
+  initialConnectionId?: string;
 }) {
   const connected = connectedOf(card);
   const [mode, setMode] = useState<"connect" | "manage">(
@@ -81,8 +87,10 @@ export function ProviderDialog({
   );
   const [step, setStep] = useState<Step>("connect");
   const [connectionId, setConnectionId] = useState<string | null>(null);
+  const [assigned, setAssigned] = useState(false);
   const shared = card.connection_level === "account";
   const level = LEVEL_TEXT[card.connection_level];
+  const withAssign = projectId !== null && shared;
 
   const title = mode === "manage" ? `Manage ${card.display_name}` : `Connect ${card.display_name}`;
   return (
@@ -111,6 +119,7 @@ export function ProviderDialog({
           <ManageView
             card={card}
             projectId={projectId}
+            initialConnectionId={initialConnectionId}
             onConnectAnother={
               // A project-only source in a project has its one key; elsewhere another can be added.
               shared || projectId === null
@@ -123,7 +132,7 @@ export function ProviderDialog({
           />
         ) : (
           <>
-            <StepList current={step} withAssign={projectId !== null} />
+            <StepList current={step} withAssign={withAssign} />
             {step === "connect" ? (
               <ConnectStep
                 card={card}
@@ -131,7 +140,7 @@ export function ProviderDialog({
                 connectionId={connectionId}
                 onSaved={setConnectionId}
                 onPassed={() => {
-                  setStep(projectId === null ? "done" : "assign");
+                  setStep(withAssign ? "assign" : "done");
                 }}
               />
             ) : step === "assign" && connectionId !== null && projectId !== null ? (
@@ -144,9 +153,19 @@ export function ProviderDialog({
                   connectionId={connectionId}
                   projectId={projectId}
                   withTest={false}
+                  onAssigned={() => {
+                    setAssigned(true);
+                  }}
                 />
-                <DialogFooter>
+                <DialogFooter className="items-center">
+                  {assigned ? null : (
+                    <p id="assign-continue-reason" className="text-sm text-muted-foreground">
+                      Assign at least one account or app to continue.
+                    </p>
+                  )}
                   <Button
+                    disabled={!assigned}
+                    {...(assigned ? {} : { "aria-describedby": "assign-continue-reason" })}
                     onClick={() => {
                       setStep("done");
                     }}
@@ -587,15 +606,20 @@ function DoneView({
 function ManageView({
   card,
   projectId,
+  initialConnectionId,
   onConnectAnother,
 }: {
   card: SourceCard;
   projectId: string | null;
+  initialConnectionId: string | undefined;
   onConnectAnother: (() => void) | null;
 }) {
   const connections = card.connections;
   const [connectionId, setConnectionId] = useState(
-    connectedOf(card)[0]?.connection_id ?? connections[0]?.connection_id ?? "",
+    connections.find((c) => c.connection_id === initialConnectionId)?.connection_id ??
+      connectedOf(card)[0]?.connection_id ??
+      connections[0]?.connection_id ??
+      "",
   );
   const current = connections.find((c) => c.connection_id === connectionId);
   return (
@@ -644,6 +668,13 @@ function ManageView({
           connectionId={current.connection_id}
           projectId={projectId}
           withTest
+        />
+      )}
+      {current === undefined || projectId === null || card.connection_level !== "account" ? null : (
+        <AssignById
+          key={`by-id-${current.connection_id}`}
+          connectionId={current.connection_id}
+          projectId={projectId}
         />
       )}
       <DialogFooter>
@@ -706,11 +737,14 @@ function ConnectionChecks({
   connectionId,
   projectId,
   withTest,
+  onAssigned,
 }: {
   card: SourceCard;
   connectionId: string;
   projectId: string;
   withTest: boolean;
+  /** Called once a part of this connection belongs to the project (found so, or just assigned). */
+  onAssigned?: () => void;
 }) {
   const client = useApi();
   const updateProject = useProjectUpdate();
@@ -735,6 +769,7 @@ function ConnectionChecks({
     }
     setParts(data.ok ? data.parts : null);
     setDiscoveryError(data.error);
+    if (data.ok && data.parts.some((p) => p.project_id === projectId)) onAssigned?.();
   }
 
   async function mark(part: DiscoveredPartInfo) {
@@ -752,6 +787,7 @@ function ConnectionChecks({
       return;
     }
     updateProject(data);
+    onAssigned?.();
     setParts(
       (parts ?? []).map((p) =>
         p === part ? { ...p, project_id: projectId, project_name: data.project.name } : p,
@@ -771,8 +807,13 @@ function ConnectionChecks({
             Test connection
           </Button>
         ) : null}
-        <Button variant="outline" disabled={busy} onClick={() => void discover()}>
-          Discover accounts and apps
+        <Button
+          variant="outline"
+          disabled={busy}
+          title="Look up what this account can see so you can add it to a project."
+          onClick={() => void discover()}
+        >
+          Find apps and campaigns
         </Button>
       </div>
       <TestOutcome test={tester.test} />
@@ -833,5 +874,110 @@ function ConnectionChecks({
         </table>
       )}
     </div>
+  );
+}
+
+type SelectorType = BindingCreate["selector_type"];
+const SELECTOR_TYPES = Object.keys(SELECTOR_LABELS) as SelectorType[];
+
+/**
+ * "Advanced: assign by ID" (P13.20, V-05): for a part discovery cannot list, the part and its ID as the
+ * source writes it. It lives in the shared source's Manage dialog, not on the Sources tab.
+ */
+function AssignById({ connectionId, projectId }: { connectionId: string; projectId: string }) {
+  const client = useApi();
+  const update = useProjectUpdate();
+  const refresh = useSourcesRefresh();
+  const [selector, setSelector] = useState<SelectorType>("ad_account");
+  const [value, setValue] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [done, setDone] = useState<string | null>(null);
+
+  async function assign(event: SyntheticEvent) {
+    event.preventDefault();
+    setError(null);
+    setDone(null);
+    if (value.trim() === "") {
+      setError("Enter the ID the source uses.");
+      return;
+    }
+    const { data, error: failure } = await client.POST("/api/projects/{project_id}/bindings", {
+      params: { path: { project_id: projectId } },
+      body: { connection_id: connectionId, selector_type: selector, selector_value: value.trim() },
+    });
+    if (data === undefined) {
+      setError(
+        errorMessage(failure, "Couldn't assign it to this project. Check the ID and try again."),
+      );
+      return;
+    }
+    setDone(`${SELECTOR_LABELS[selector]} ${value.trim()} is assigned to this project.`);
+    setValue("");
+    update(data);
+    refresh();
+  }
+
+  return (
+    <Collapsible>
+      <CollapsibleTrigger asChild>
+        <Button type="button" variant="ghost" size="sm" className="px-0">
+          <ChevronDown
+            aria-hidden="true"
+            className="transition-transform [[data-state=closed]>&]:-rotate-90"
+          />
+          Advanced: assign by ID
+        </Button>
+      </CollapsibleTrigger>
+      <CollapsibleContent className="pt-2">
+        <form
+          className="space-y-3 rounded-md border border-border p-3"
+          onSubmit={(event) => void assign(event)}
+          noValidate
+          aria-label="Assign by ID"
+        >
+          <Field label="What it is">
+            {(id) => (
+              <select
+                id={id}
+                className={SELECT_CLASS}
+                value={selector}
+                onChange={(event) => {
+                  setSelector(event.target.value as SelectorType);
+                }}
+              >
+                {SELECTOR_TYPES.map((type) => (
+                  <option key={type} value={type}>
+                    {SELECTOR_LABELS[type]}
+                  </option>
+                ))}
+              </select>
+            )}
+          </Field>
+          <Field label="ID" hint="The ID the source uses, for example act_1234 for an ad account.">
+            {(id, hintId) => (
+              <Input
+                id={id}
+                aria-describedby={hintId}
+                autoComplete="off"
+                spellCheck={false}
+                value={value}
+                onChange={(event) => {
+                  setValue(event.target.value);
+                }}
+              />
+            )}
+          </Field>
+          {error === null ? null : <ErrorText>{error}</ErrorText>}
+          {done === null ? null : (
+            <p role="status" className="text-sm">
+              {done}
+            </p>
+          )}
+          <Button type="submit" variant="outline">
+            Assign to this project
+          </Button>
+        </form>
+      </CollapsibleContent>
+    </Collapsible>
   );
 }

@@ -10,6 +10,7 @@ import {
   Share2,
   TriangleAlert,
 } from "lucide-react";
+import { Link } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 
 import type { SourceCard } from "@/api/client";
@@ -41,7 +42,7 @@ import {
 } from "@/sources/shared";
 import { CONTROL_BOUNDARY_CLASS, FOCUS_RING_CLASS } from "@/theme/controls";
 
-type Filter = SourceCard["category"] | "all";
+type Filter = SourceCard["category"] | "code" | "all";
 
 const TONE: Record<TileTone, { icon: LucideIcon; className: string }> = {
   success: { icon: CircleCheck, className: "text-success" },
@@ -51,6 +52,9 @@ const TONE: Record<TileTone, { icon: LucideIcon; className: string }> = {
 
 /** The built-in ECB reference rates: no credential, always on, so a tile without a dialog. */
 const ECB_WORDS = ["ecb", "european central bank", "exchange rates", "currency", "built in"];
+
+/** GitHub is read through the Repositories tab (P8.01), so its tile is a link, not a dialog. */
+const GITHUB_WORDS = ["github", "code", "repositories", "repository", "repo"];
 
 function isTyping(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -68,8 +72,18 @@ function isTyping(target: EventTarget | null): boolean {
  * Project-only legend, one tile per shipped source with its mark and state, and the built-in ECB tile.
  * A tile opens that provider's dialog, so exactly one provider form is ever on screen. With a project
  * the cards carry only its own project-level connections (U-09); without one, every connection.
+ * `exclude` drops sources already listed above the catalog (the project's Sources tab, P13.20); the
+ * GitHub tile ("Code") links to the Repositories tab; the wizard leaves it out (GitHub is its next step).
  */
-export function SourceCatalog({ projectId }: { projectId: string | null }) {
+export function SourceCatalog({
+  projectId,
+  exclude = [],
+  inWizard = false,
+}: {
+  projectId: string | null;
+  exclude?: readonly string[];
+  inWizard?: boolean;
+}) {
   const cards = useSourceCards(projectId);
   const search = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
@@ -92,14 +106,20 @@ export function SourceCatalog({ projectId }: { projectId: string | null }) {
   if (cards.data === undefined) {
     return <QueryFallback query={cards} label="the sources" shape="cards" count={9} />;
   }
-  const all = cards.data;
-  const total = all.length + 1; // and the built-in ECB tile
+  const all = cards.data.filter((c) => !exclude.includes(c.source));
+  // the wizard's next step is GitHub itself, so its catalog has no GitHub tile and no "Code" chip
+  const categories = inWizard ? CARD_CATEGORIES.filter((c) => c.id !== "code") : CARD_CATEGORIES;
+  const total = all.length + (inWizard ? 1 : 2); // and the built-in ECB (and GitHub) tiles
   const connectedCount = all.filter((c) => connectedOf(c).length > 0).length;
   const shown = all
     .filter((c) => (filter === "all" || c.category === filter) && matchesSearch(c, query))
     .sort((a, b) => Number(connectedOf(b).length > 0) - Number(connectedOf(a).length > 0));
   const q = query.trim().toLowerCase();
   const showEcb = filter === "all" && (q === "" || ECB_WORDS.some((w) => w.includes(q)));
+  const showGithub =
+    !inWizard &&
+    (filter === "all" || filter === "code") &&
+    (q === "" || GITHUB_WORDS.some((w) => w.includes(q)));
   const selected = all.find((c) => c.source === open);
   const filterLabel = filter === "all" ? null : categoryLabel(filter);
 
@@ -126,7 +146,7 @@ export function SourceCatalog({ projectId }: { projectId: string | null }) {
         </Kbd>
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        <div role="group" aria-label="Categories" className="flex flex-wrap gap-2">
+        <div role="group" aria-label="Categories" className="flex flex-wrap gap-1.5">
           <Chip
             label="All"
             count={total}
@@ -135,11 +155,13 @@ export function SourceCatalog({ projectId }: { projectId: string | null }) {
               setFilter("all");
             }}
           />
-          {CARD_CATEGORIES.map((category) => (
+          {categories.map((category) => (
             <Chip
               key={category.id}
               label={category.label}
-              count={all.filter((c) => c.category === category.id).length}
+              count={
+                category.id === "code" ? 1 : all.filter((c) => c.category === category.id).length
+              }
               pressed={filter === category.id}
               onClick={() => {
                 setFilter(category.id);
@@ -147,12 +169,8 @@ export function SourceCatalog({ projectId }: { projectId: string | null }) {
             />
           ))}
         </div>
-        <p className="ml-auto text-sm text-muted-foreground">
-          <strong className="text-foreground">{String(connectedCount)} connected</strong>
-          {projectId === null ? "" : " to this project"}
-        </p>
       </div>
-      <p className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted-foreground">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted-foreground">
         <span className="inline-flex items-center gap-1.5">
           <Share2 aria-hidden="true" className="size-3.5" />
           {LEVEL_TEXT.account.legend}
@@ -161,8 +179,14 @@ export function SourceCatalog({ projectId }: { projectId: string | null }) {
           <Lock aria-hidden="true" className="size-3.5" />
           {LEVEL_TEXT.project.legend}
         </span>
-      </p>
-      {shown.length === 0 && !showEcb ? (
+        {exclude.length > 0 ? null : (
+          <span className="ml-auto">
+            <strong className="text-foreground">{String(connectedCount)} connected</strong>
+            {projectId === null ? "" : " to this project"}
+          </span>
+        )}
+      </div>
+      {shown.length === 0 && !showEcb && !showGithub ? (
         <div className="space-y-2 rounded-md border border-border p-4 text-sm" role="status">
           <p>
             No sources match &ldquo;{query.trim()}&rdquo;
@@ -200,6 +224,11 @@ export function SourceCatalog({ projectId }: { projectId: string | null }) {
               <EcbTile />
             </li>
           ) : null}
+          {showGithub ? (
+            <li>
+              <GithubTile projectId={projectId} />
+            </li>
+          ) : null}
         </ul>
       )}
       {selected === undefined ? null : (
@@ -233,7 +262,7 @@ function Chip({
       aria-pressed={pressed}
       onClick={onClick}
       className={cn(
-        "inline-flex h-8 items-center gap-1.5 rounded-md px-3 text-sm",
+        "inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-sm",
         FOCUS_RING_CLASS,
         pressed
           ? "border-2 border-primary bg-primary text-primary-foreground"
@@ -322,6 +351,35 @@ function EcbTile() {
         </span>
       </span>
     </div>
+  );
+}
+
+function GithubTile({ projectId }: { projectId: string | null }) {
+  const className = cn(TILE_CLASS, FOCUS_RING_CLASS, "hover:bg-accent");
+  const body = (
+    <>
+      <ProviderMark provider="github" />
+      <span className="min-w-0 flex-1">
+        <span className="block truncate font-medium">GitHub</span>
+        <span className="block truncate text-xs text-muted-foreground">
+          Code · add repositories
+        </span>
+      </span>
+    </>
+  );
+  return projectId === null ? (
+    <Link to="/settings/repos" className={className} data-source="github">
+      {body}
+    </Link>
+  ) : (
+    <Link
+      to="/projects/$projectId/repos"
+      params={{ projectId }}
+      className={className}
+      data-source="github"
+    >
+      {body}
+    </Link>
   );
 }
 

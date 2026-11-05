@@ -888,6 +888,32 @@ describe("connection detail header and sections (P13.10)", () => {
     ).toBeInTheDocument();
   });
 
+  it("gives a project-only connection no Assign: it belongs to its project (P13.20)", async () => {
+    const server = new FakeConnections();
+    server.credential = { token: "x" };
+    server.detail = ((original) => () => {
+      const d = original();
+      return {
+        ...d,
+        connection: { ...d.connection, level: "project", owner_project_id: "p-snap" },
+        bindings: [],
+      };
+    })(server.detail.bind(server));
+    renderPanel(server, "/connections/conn-ex");
+    const heading = await screen.findByRole("heading", { level: 1, name: "Example Ads (Studio)" });
+    const actions = within(heading.closest("header") ?? document.body).getByRole("group", {
+      name: "Connection actions",
+    });
+    expect(within(actions).queryByRole("button", { name: "Assign" })).toBeNull();
+    const owner = await screen.findByText(/Everything this key reads goes to that project/);
+    expect(within(owner).getByRole("link", { name: "Snap Notes" })).toHaveAttribute(
+      "href",
+      "/projects/p-snap/sources",
+    );
+    expect(screen.queryByText("Not assigned to a project yet")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Assign to a project" })).toBeNull();
+  });
+
   it("gives an unassigned connection an empty state with Assign to a project", async () => {
     const server = new FakeConnections();
     server.credential = { token: "x" };

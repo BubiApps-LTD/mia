@@ -417,7 +417,9 @@ test("Connections lists the mark, kind, status, last sync and projects (P13.10)"
   ]);
   await expect(page.getByRole("table", { name: "Data feeds" })).toContainText("Subscriptions");
   await expect(page.getByRole("link", { name: "Replace key" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Assign to a project" })).toBeVisible();
+  // P13.20: a project-only connection belongs to its project; there is nothing to assign
+  await expect(page.getByText(/Everything this key reads goes to that project/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Assign to a project" })).toHaveCount(0);
 });
 
 test("an app row keeps its monogram when the icon endpoint answers 404 (P13.09)", async ({

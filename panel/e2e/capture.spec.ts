@@ -206,16 +206,7 @@ async function walkSetup(page: Page): Promise<void> {
   await shoot(page, "dialog-connect-revenuecat-guide", "dialog");
   await source.getByLabel(/^Secret API key \(v2\)/).fill(RC_KEY);
   await source.getByRole("button", { name: "Test and save" }).click();
-  await expect(source.getByText(/Assign what belongs to this project/)).toBeVisible();
-  await shoot(page, "dialog-connect-revenuecat-tested", "dialog");
-  await source.getByRole("button", { name: "Discover accounts and apps" }).click();
-  const assign = source.getByRole("button", { name: `Assign ${RC_PROJECT.label} to this project` });
-  await expect(assign).toBeVisible();
-  await shoot(page, "dialog-connect-revenuecat-discovered", "dialog");
-  await assign.click();
-  await expect(source.getByRole("cell", { name: "This project", exact: true })).toBeVisible();
-  await shoot(page, "dialog-connect-revenuecat-assigned", "dialog");
-  await source.getByRole("button", { name: "Continue" }).click();
+  // P13.20 (V-04): a project-only source belongs to this project, so it goes Connect → Done
   await expect(source.getByText(/RevenueCat is connected/)).toBeVisible();
   await shoot(page, "dialog-connect-revenuecat-done", "dialog");
   await source.getByRole("button", { name: "Done" }).click();

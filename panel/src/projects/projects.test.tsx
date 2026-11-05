@@ -9,6 +9,7 @@ import {
   type AppUpdate,
   type BindingInfo,
   type ConnectionInfo,
+  type ConnectionSummary,
   createApiClient,
   type CvSchemaCreate,
   type CvSchemaInfo,
@@ -22,6 +23,7 @@ import {
 } from "@/api/client";
 import { createAppRouter } from "@/router";
 import { expectAccessible } from "@/test/axe";
+import { adsCard, connection as cardConnection, revenueCard } from "@/test/sources";
 
 /** An in-memory stand-in for the P2.04 projects API (one shared account connection, one project-level). */
 class FakeProjects {
@@ -92,6 +94,43 @@ class FakeProjects {
     };
   }
 
+  /** `GET /api/connections`: each connection with the projects its parts are bound to (P13.20). */
+  summaries(): ConnectionSummary[] {
+    return this.connections.map((c) => ({
+      connection_id: c.connection_id,
+      source: c.source,
+      display_name: c.display_name,
+      level: c.level,
+      owner_project_id: c.owner,
+      status: c.status,
+      credential_set: true,
+      expires_at: null,
+      last_sync_at: null,
+      writes_available: false,
+      writes_enabled: false,
+      streams_on: 1,
+      streams_total: 1,
+      projects: this.projects
+        .map((p) => ({
+          project_id: p.project_id,
+          name: p.name,
+          parts: (this.bindings.get(p.project_id) ?? []).filter(
+            (b) => b.connection_id === c.connection_id,
+          ).length,
+        }))
+        .filter((p) => p.parts > 0),
+      sync: {
+        activity: "idle",
+        has_data: false,
+        feeds_total: 1,
+        feeds_done: 0,
+        next_run_at: null,
+        covered_through: null,
+        can_sync_now: true,
+      },
+    }));
+  }
+
   fetch = async (input: RequestInfo | URL): Promise<Response> => {
     const request = input instanceof Request ? input : new Request(input);
     const url = new URL(request.url);
@@ -108,6 +147,25 @@ class FakeProjects {
       });
     }
     if (url.pathname === "/api/setup") return json({ completed: true });
+    if (url.pathname === "/api/connections") return json(this.summaries());
+    if (url.pathname === "/api/sources") {
+      // the project's catalog (U-09): the shared Meta card and the project's own RevenueCat card
+      return json([
+        {
+          ...adsCard([cardConnection({ connection_id: "conn-meta", display_name: "Meta" })]),
+          source: "meta_ads",
+          display_name: "Meta Ads",
+        },
+        revenueCard([
+          cardConnection({
+            connection_id: "conn-rc",
+            display_name: "RevenueCat",
+            level: "project",
+            owner_project_id: "p-1",
+          }),
+        ]),
+      ]);
+    }
     if (url.pathname === "/api/github/connections") return json(this.github);
     if (url.pathname === "/api/github/connections/github-1/repos") {
       return json(
@@ -306,6 +364,22 @@ describe("projects", () => {
   it("adds and removes apps, binds sources and binds repositories", async () => {
     const server = new FakeProjects();
     server.add("Snap Notes");
+    server.bindings.set("p-1", [
+      {
+        connection_id: "conn-meta",
+        source: "meta_ads",
+        selector_type: "ad_account",
+        selector_value: "act_123",
+        method: "manual",
+      },
+      {
+        connection_id: "conn-meta",
+        source: "meta_ads",
+        selector_type: "store_app",
+        selector_value: "com.example.notes",
+        method: "auto",
+      },
+    ]);
     renderPanel(server, "/projects/p-1");
 
     await screen.findByRole("heading", { level: 1, name: "Snap Notes" });
@@ -349,22 +423,78 @@ describe("projects", () => {
     click("Remove Snap Notes (iOS)");
     await screen.findByText("No apps yet.");
 
-    // Sources: the project's own project-level connection and the shared account connection
+    // Sources (P13.20): one row per connected source in plain words, no slug, "Part" or "By you"
     await openTab("Sources");
+    const listed = await screen.findByRole("list", { name: "Connected to this project" });
+    const rows = within(listed).getAllByRole("listitem");
     expect(
-      await screen.findByText("No source is assigned to this project yet."),
-    ).toBeInTheDocument();
-    // P13.07: binding by ID is folded away under the catalog-first Sources tab
-    expect(screen.queryByLabelText("Part ID")).toBeNull();
-    click("Assign by ID");
-    type("Part ID", "act_1");
-    click("Assign to this project");
-    const table = await screen.findByRole("table");
-    expect(within(table).getByText("act_1")).toBeInTheDocument();
-    expect(within(table).getByText("Ad account")).toBeInTheDocument();
-    click("Remove assignment Ad account act_1");
-    await screen.findByText("No source is assigned to this project yet.");
-    expect(server.requests).toContain("DELETE /api/projects/p-1/bindings");
+      rows.map((r) => r.querySelector("[data-connection]")?.getAttribute("data-connection")),
+    ).toEqual(["conn-meta", "conn-rc"]);
+    const [meta, rc] = rows as [HTMLElement, HTMLElement];
+    expect(meta).toHaveTextContent("Shared");
+    expect(meta.querySelector("[data-assigned]")).toHaveTextContent(
+      "Campaigns in act_123 · App com.example.notes",
+    );
+    expect(meta.querySelector("[data-health]")).toHaveTextContent("Key verified");
+    expect(meta.querySelector("[data-sync-line]")).toHaveTextContent("Waiting for first sync");
+    expect(rc).toHaveTextContent("Project-only");
+    expect(rc.querySelector("[data-assigned]")).toHaveTextContent(
+      "Everything this key reads belongs to this project.",
+    );
+    const tab = screen.getByRole("heading", { name: "Connected to this project" }).closest("div");
+    for (const word of [/\bPart\b/, /By you/, /meta_ads/, /\(revenuecat\)/, /Assign by ID/]) {
+      expect(tab).not.toHaveTextContent(word);
+    }
+    // the browse grid leaves out what is listed above: only the built-in tiles stay
+    const grid = await screen.findByRole("list", { name: "Sources" });
+    expect(
+      within(grid)
+        .getAllByRole("listitem")
+        .map((li) => li.querySelector("[data-source]")?.getAttribute("data-source")),
+    ).toEqual(["ecb_fx", "github"]);
+
+    // a project-only source has no "Remove from project"; Manage opens its provider dialog
+    fireEvent.keyDown(within(rc).getByRole("button", { name: "More for RevenueCat" }), {
+      key: "Enter",
+    });
+    let menu = await screen.findByRole("menu");
+    expect(
+      within(menu)
+        .getAllByRole("menuitem")
+        .map((m) => m.textContent),
+    ).toEqual(["Manage", "Open connection"]);
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "Manage" }));
+    expect(await screen.findByRole("dialog", { name: "Manage RevenueCat" })).toBeInTheDocument();
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    // removing a shared source asks first, names the source and the project, then unbinds its parts
+    fireEvent.keyDown(within(meta).getByRole("button", { name: "More for Meta" }), {
+      key: "Enter",
+    });
+    menu = await screen.findByRole("menu");
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "Remove from project…" }));
+    const confirm = await screen.findByRole("alertdialog", {
+      name: "Remove Meta from Snap Notes?",
+    });
+    expect(confirm).toHaveTextContent(
+      "MIA stops pulling its data into this project. Data already synced stays.",
+    );
+    expect(server.requests).not.toContain("DELETE /api/projects/p-1/bindings");
+    fireEvent.click(within(confirm).getByRole("button", { name: "Remove from project" }));
+    await waitFor(() => {
+      expect(
+        within(screen.getByRole("list", { name: "Connected to this project" })).getAllByRole(
+          "listitem",
+        ),
+      ).toHaveLength(1);
+    });
+    expect(server.requests.filter((r) => r === "DELETE /api/projects/p-1/bindings")).toHaveLength(
+      2,
+    );
+    expect(server.bindings.get("p-1")).toEqual([]);
 
     // Repos (P8.01): the GitHub tokens with their expiry; a repository with its role and monorepo paths
     await openTab("Repositories");

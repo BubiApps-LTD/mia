@@ -31,3 +31,37 @@ export function useProjectUpdate(onChange?: (detail: ProjectDetail) => void) {
     onChange?.(detail);
   };
 }
+
+/** How one assigned part reads on the Sources tab: what it brings, then its ID (P13.20, V-05). */
+const ASSIGNED_WORDS: Record<BindingCreate["selector_type"], string> = {
+  store_app: "App",
+  ad_account: "Campaigns in",
+  campaign: "Campaign",
+  rc_project: "RevenueCat project",
+  adapty_app: "Adapty app",
+  superwall_app: "Superwall application",
+  ga4_property: "GA4 property",
+  bq_dataset: "BigQuery dataset",
+  ad_unit: "Ad unit",
+  mmp_app: "App",
+  repo: "Repository",
+};
+
+/** One assigned part in plain words with its ID apart, e.g. `{ words: "Campaigns in", id: "act_123" }`. */
+export interface AssignedPart {
+  words: string;
+  id: string;
+}
+
+/** The parts of a connection assigned to a project, in plain words ("Campaigns in act_123", "App …"). */
+export function assignedParts(
+  bindings: readonly { selector_type: string; selector_value: string }[],
+): AssignedPart[] {
+  return bindings.map((b) => ({
+    words:
+      b.selector_type in ASSIGNED_WORDS
+        ? ASSIGNED_WORDS[b.selector_type as BindingCreate["selector_type"]]
+        : "Part",
+    id: b.selector_value,
+  }));
+}

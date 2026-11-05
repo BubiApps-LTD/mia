@@ -641,7 +641,7 @@ function SourcesStep({ projectId, onNext }: { projectId: string | null; onNext: 
       {projectId === null ? (
         <ErrorText>Create the first project before its sources.</ErrorText>
       ) : (
-        <SourceCatalog projectId={projectId} />
+        <SourceCatalog projectId={projectId} inWizard />
       )}
       <div>
         <Button onClick={onNext}>Continue</Button>

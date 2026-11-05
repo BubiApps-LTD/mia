@@ -24,7 +24,7 @@ NOT_STARTED · IN_PROGRESS (at least one task done) · BLOCKED (only manual task
 | P10 | BLOCKED | Remote access, OAuth, backup | P10.07 (⏸M24 public HTTPS name; P10.01–P10.06, P10.08 done, phase recorded) |
 | P11 | BLOCKED | Pilot | P11.03 (waits on P13 (O-06, closed with G-VISUAL M25) and ⏸M22 owner panel setup; pilot server up 2026-11-04; P11.04–P11.09 wait on P11.03; P11.01, P11.02, P11.10, P11.11, P11.12 done, phase recorded; P11.13 open: connector pulls are not wired into the app's scheduler) |
 | P12 | BLOCKED | Open source launch preparation | P12.12 (⏸M21 waits on the first scheduled routine run; P12.09 ⏸M20 needs a person; P12.07 ⏸M12, P12.08 ⏸M02,M08, P12.10 ⏸M07,M08,M13,M14; P12.01–P12.06, P12.11, P12.13, P12.14 done, phase recorded) |
-| P13 | IN_PROGRESS | Panel UX round | P13.20 (verification round 1: polish P13.18–P13.24, then P13.16 round 2; P13.01–P13.15, P13.17–P13.19 done) |
+| P13 | IN_PROGRESS | Panel UX round | P13.21 (verification round 1: polish P13.18–P13.24, then P13.16 round 2; P13.01–P13.15, P13.17–P13.20 done) |
 
 ## Next task
 `infra/scripts/gate next` (one task) · `gate next --list` (everything an agent can do) · `gate next --summary` · workflow: `/isler` (chain plan), `/faz zincir`
@@ -295,7 +295,7 @@ infra/scripts/gate verify:smoke
 - [x] **P13.17 — App-edit test picks apps by id.** Spec: [P13 tasks](docs/research/panel-ux-2026-11/p13-tasks.md#p1317--app-edit-test-picks-apps-by-id). Kaynak: P13 faz review.
 - [x] **P13.18 — Data readiness instead of a bare "Connected".** Spec: [polish round 1](docs/research/panel-ux-2026-11/polish-round1.md#p1318--data-readiness-instead-of-a-bare-connected); fixes V-01.
 - [x] **P13.19 — Connection detail page as a status summary.** Spec: [polish round 1](docs/research/panel-ux-2026-11/polish-round1.md#p1319--connection-detail-page-as-a-status-summary); fixes V-03, V-08, V-22.
-- [ ] ⛓P13.18 **P13.20 — Project Sources tab without internal terms.** Spec: [polish round 1](docs/research/panel-ux-2026-11/polish-round1.md#p1320--project-sources-tab-without-internal-terms); fixes V-04, V-05, V-29.
+- [x] ⛓P13.18 **P13.20 — Project Sources tab without internal terms.** Spec: [polish round 1](docs/research/panel-ux-2026-11/polish-round1.md#p1320--project-sources-tab-without-internal-terms); fixes V-04, V-05, V-29.
 - [ ] **P13.21 — Agent connection starts with where the agent runs.** Spec: [polish round 1](docs/research/panel-ux-2026-11/polish-round1.md#p1321--agent-connection-starts-with-where-the-agent-runs); fixes V-02, V-06, V-07, V-16, V-19, V-26.
 - [ ] ⛓P13.21 **P13.22 — Wizard and sign-in fixes.** Spec: [polish round 1](docs/research/panel-ux-2026-11/polish-round1.md#p1322--wizard-and-sign-in-fixes); fixes V-09, V-13, V-14, V-23, V-24, V-25, V-31, V-32, V-33, V-21.
 - [ ] ⛓P13.22 **P13.23 — Copy and visual polish across the panel.** Spec: [polish round 1](docs/research/panel-ux-2026-11/polish-round1.md#p1323--copy-and-visual-polish-across-the-panel); fixes V-10, V-11, V-12, V-15, V-17, V-18, V-20, V-27, V-28, V-30, V-34–V-41.

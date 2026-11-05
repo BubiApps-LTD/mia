@@ -19,17 +19,18 @@ import {
 import { Input } from "@/components/ui/input";
 import { splitList } from "@/lib/utils";
 import { AppsEditor } from "@/projects/apps-editor";
+import { ConnectedSources } from "@/projects/connected-sources";
 import { CvSchemasEditor } from "@/projects/cv-schemas-editor";
 import { AppChip, AttentionList, FixLink, SourceRow, StatusLine } from "@/projects/overview-parts";
 import {
   attentionItems,
   pendingApprovals,
+  projectConnections,
   projectSources,
   projectStatus,
 } from "@/projects/overview-state";
 import { ReposEditor } from "@/projects/repos-editor";
 import { useProjectUpdate } from "@/projects/shared";
-import { SourcesEditor } from "@/projects/sources-editor";
 import { PROJECT_TABS } from "@/shell/nav";
 import { SourceCatalog } from "@/sources/source-catalog";
 
@@ -208,16 +209,26 @@ export function ProjectOverviewTab() {
   );
 }
 
+/**
+ * Sources tab (P13.20): what is connected to this project, then the catalog of the sources not listed
+ * there. Managing a listed source opens its provider dialog from its row.
+ */
 export function ProjectSourcesTab() {
   const detail = useProjectDetail();
+  const connections = useConnections();
+  const projectId = detail.project.project_id;
+  const listed =
+    connections.data === undefined
+      ? []
+      : [...new Set(projectConnections(projectId, connections.data).map((c) => c.source))];
   return (
     <div className="space-y-6">
-      <SourcesEditor detail={detail} />
+      <ConnectedSources detail={detail} />
       <section className="space-y-3" aria-labelledby="add-a-source">
         <h2 id="add-a-source" className="text-lg font-semibold">
-          Browse sources
+          Add more sources
         </h2>
-        <SourceCatalog projectId={detail.project.project_id} />
+        <SourceCatalog projectId={projectId} exclude={listed} />
       </section>
     </div>
   );

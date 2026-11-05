@@ -4,17 +4,21 @@ import type { SourceCard } from "@/api/client";
 
 import { PROVIDER_MARKS, type ProviderId } from "./provider-marks";
 
-/** The catalog's category order (docs/panel/panel.md#source-cards). */
-export const CARD_CATEGORIES: readonly { id: SourceCard["category"]; label: string }[] = [
+/**
+ * The catalog's category chips in the glossary's words (docs/panel/panel.md#source-cards; P13.20, V-29).
+ * "Code" holds the GitHub tile, which leads to the Repositories tab instead of a provider dialog.
+ */
+export const CARD_CATEGORIES: readonly { id: SourceCard["category"] | "code"; label: string }[] = [
   { id: "revenue", label: "Revenue" },
-  { id: "store", label: "Store" },
+  { id: "store", label: "Stores" },
   { id: "ads", label: "Ads" },
+  { id: "ad_revenue", label: "Ad monetization" },
   { id: "analytics", label: "Analytics" },
-  { id: "ad_revenue", label: "Ad revenue" },
-  { id: "mmp", label: "MMP" },
+  { id: "mmp", label: "Attribution" },
+  { id: "code", label: "Code" },
 ];
 
-export function categoryLabel(category: SourceCard["category"]): string {
+export function categoryLabel(category: SourceCard["category"] | "code"): string {
   return CARD_CATEGORIES.find((c) => c.id === category)?.label ?? category;
 }
 

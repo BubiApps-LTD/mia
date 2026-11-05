@@ -567,7 +567,15 @@ describe("setup wizard", () => {
       within(screen.getByRole("group", { name: "Categories" }))
         .getAllByRole("button")
         .map((b) => b.textContent),
-    ).toEqual(["All2", "Revenue1", "Store0", "Ads0", "Analytics0", "Ad revenue0", "MMP0"]);
+    ).toEqual([
+      "All2",
+      "Revenue1",
+      "Stores0",
+      "Ads0",
+      "Ad monetization0",
+      "Analytics0",
+      "Attribution0",
+    ]);
     click(/^Connect Example Revenue/);
     const dialog = await screen.findByRole("dialog", { name: "Connect Example Revenue" });
     fireEvent.click(within(dialog).getByRole("button", { name: /How to get the key/ }));
@@ -576,8 +584,7 @@ describe("setup wizard", () => {
     ).toHaveAttribute("href", "https://console.example.com/keys");
     type("Secret key", "sk_test_1");
     click("Test and save");
-    expect(await screen.findByText(/Assign what belongs to this project/)).toBeInTheDocument();
-    click("Continue");
+    // P13.20: a project-only source belongs to the project, so Connect → Done without Assign
     expect(await screen.findByText(/Example Revenue is connected/)).toBeInTheDocument();
     click("Done");
     expect(
