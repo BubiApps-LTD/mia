@@ -95,7 +95,8 @@ def _sources(cell: str) -> set[str]:
 
 def test_apple_ads_is_in_the_pilot_for_simple_kashbok() -> None:
     """P11.24: the owner gave Apple Ads API access on 2026-11-05, so Simple Kashbok pilots ``apple_ads``,
-    Q-05 is no longer stated as unsupported and Apple Ads leaves the docs-verified list (ADR-0033 note)."""
+    Q-05 is no longer stated as unsupported, Apple Ads leaves the docs-verified list (ADR-0033 note) and
+    ``docs/connectors/apple-ads.md`` replaces its "Not verified yet" lists with the real-account check."""
     confirmed = {app["App"]: app for app in _table("## Confirmed pilot (2026-11-04)")}
     kashbok = confirmed["Simple Kashbok"]
     assert "apple_ads" in _sources(kashbok["Sources in the pilot"])
@@ -115,3 +116,6 @@ def test_apple_ads_is_in_the_pilot_for_simple_kashbok() -> None:
     adr_dir = REPO / "docs" / "architecture" / "adr"
     adr = (adr_dir / "0033-internal-pilot-first-and-docs-verified-connectors.md").read_text(encoding="utf-8")
     assert "## Note 2026-11-05: Apple Ads joins the pilot" in adr
+    connector_doc = (REPO / "docs" / "connectors" / "apple-ads.md").read_text(encoding="utf-8")
+    assert "not verified" not in connector_doc.lower(), "apple-ads.md still has a 'Not verified yet' list"
+    assert "**Real-account check (SP-10, P11.19\u2013P11.24, read-only, 2026-11-05):**" in connector_doc
