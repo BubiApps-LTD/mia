@@ -9,7 +9,7 @@ import json
 import logging
 import secrets
 import threading
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -30,6 +30,7 @@ from mia.actions.proposals import ProposalService
 from mia.actions.recovery import recover
 from mia.backup import daily_backup
 from mia.connectors.base.live import LiveEntity
+from mia.connectors.pulls import ConnectionPulls, shipped_connectors
 from mia.connectors.registry import connector_by_id
 from mia.datadir import service_lock
 from mia.mcp.action_tools import ActionToolService
@@ -54,7 +55,7 @@ from mia.panel_api.spa import mount_spa
 from mia.panel_api.spa import panel_dir as configured_panel_dir
 from mia.repos import REPO_BUCKET, RepoSync
 from mia.repos.read import RepoReader
-from mia.scheduler import Handler, JobKind, JobQueue, Scheduler
+from mia.scheduler import Handler, JobKind, JobQueue, Scheduler, StreamPlan
 from mia.state import data_dir as configured_data_dir
 from mia.state import open_state, state_path
 from mia.state.connections import credential_record_id, write_credential_record_id
@@ -101,7 +102,8 @@ def create_app(
     (default ``$MIA_PANEL_DIR``); without one only the API, ``/healthz`` and ``/mcp`` are served.
     ``trusted_proxies`` (default ``$MIA_TRUSTED_PROXIES``, empty) lists the reverse proxies whose forwarded
     client address and scheme are honoured (P2.15); a malformed entry stops startup. ``scheduler`` (default
-    ``RUN_SCHEDULER``) runs the in-process scheduler (ADR-0004) with the hourly repo syncs (P8.02).
+    ``RUN_SCHEDULER``) runs the in-process scheduler (ADR-0004) with the hourly repo syncs (P8.02) and the
+    saved connections' pulls (P11.13).
     """
     install_log_redaction()  # S-01: every log record of the process is scrubbed of known secrets
     proxies = (
@@ -193,6 +195,28 @@ def create_app(
         except Exception:
             log.exception("planning the repo syncs failed")
             return 0
+
+    shipped: dict[str, object] = {}
+
+    def pull_connectors() -> dict[str, object]:
+        # P11.13: the panel's connectors (``app.state.source_connectors`` in tests), else the shipped ones.
+        configured = getattr(getattr(app_ref.get("app"), "state", None), "source_connectors", None)
+        if configured is not None:
+            return dict(configured)
+        if not shipped:
+            shipped.update(shipped_connectors())
+        return shipped
+
+    def planned_pulls(pulls: ConnectionPulls) -> Callable[[], list[StreamPlan]]:
+        def plans() -> list[StreamPlan]:
+            # A failing tick (state busy) plans nothing; queued work still runs and the next tick plans again.
+            try:
+                return pulls.plans()
+            except Exception:
+                log.exception("planning the connector pulls failed")
+                return []
+
+        return plans
 
     async def run_scheduler_loop(running: Scheduler, stop: asyncio.Event) -> None:
         while not stop.is_set():
@@ -354,16 +378,27 @@ def create_app(
         update_task: asyncio.Task[None] | None = None
         rebuild_task: asyncio.Task[None] | None = None
         # Whether this process's scheduler pulls connectors: only then does a passed connection test plan
-        # the first sync (P13.31). Connector pulls are not wired in yet (P11.13), so it stays False.
+        # the first sync (P13.31).
         app.state.pulls_connectors = False
         if run_scheduler:
             # ADR-0004: the scheduler runs in this process. It runs only the kinds it has a handler for: the
-            # repo syncs (P8.02: first clone, hourly fetch, removal of clones no project binds any more).
-            handlers: dict[JobKind, Handler] = {JobKind.REPO_SYNC: repo_sync.handle}
+            # repo syncs (P8.02: first clone, hourly fetch, removal of clones no project binds any more) and
+            # the connections' pulls (P11.13: scheduled, "Sync now", backfill and gap fill), each followed by
+            # the warehouse run; the credential is decrypted here, in the writer (T-01, U-06, U-08).
+            pulls = ConnectionPulls(
+                app.state.state_engine,
+                folder / "lake",
+                credential,
+                pull_connectors,
+                lambda engine: refresh_warehouse(folder, engine),
+            )
+            handlers: dict[JobKind, Handler] = {JobKind.REPO_SYNC: repo_sync.handle, **pulls.handlers()}
             app.state.pulls_connectors = JobKind.PULL in handlers
             repo_scheduler = Scheduler(
                 JobQueue(app.state.state_engine),
                 handlers,
+                plans=planned_pulls(pulls),
+                held=pulls.held(),
                 planners=[plan_repo_syncs],
                 default_bucket=REPO_BUCKET,
                 only_handled=True,
