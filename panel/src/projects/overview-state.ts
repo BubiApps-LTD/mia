@@ -283,6 +283,11 @@ export function appInitials(name: string): string {
   return letters.toUpperCase() || "?";
 }
 
+/** The path of an app's stored icon (P13.09); MIA serves it, the browser never contacts a store (U-05). */
+export function appIconPath(projectId: string, appId: string): string {
+  return `/api/projects/${encodeURIComponent(projectId)}/apps/${encodeURIComponent(appId)}/icon`;
+}
+
 export function platformLabel(platform: string): string {
   return platform === "ios" ? "iOS" : "Android";
 }

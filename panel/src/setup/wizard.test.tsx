@@ -474,7 +474,7 @@ describe("setup wizard", () => {
     type("Project name", "Snap Notes");
     type("Aliases", "notes, snap");
     click("Create the project");
-    await screen.findByRole("form", { name: "Add an app" });
+    await screen.findByRole("button", { name: "Add app" });
     click("Continue");
 
     // 5. demo or your data: demo data loads in the background next to the project
@@ -525,7 +525,7 @@ describe("setup wizard", () => {
     expect(panel.completed).toBe(true);
     expect(panel.mode).toBe("demo");
     expect(panel.csrfMissing).toEqual([]);
-  });
+  }, 15_000); // nine steps and a 4 s demo-load wait: the 5 s default times out under a loaded suite
 
   it("walks the project, source and GitHub steps in connect mode with a supplied key", async () => {
     const panel = signedInPanel();
@@ -543,11 +543,14 @@ describe("setup wizard", () => {
     click("Create the project");
 
     // still step 4: the project's apps, with the same editor as the project's Apps tab
-    await screen.findByRole("form", { name: "Add an app" });
-    expect(screen.getByRole("heading", { level: 1, name: "First project" })).toBeInTheDocument();
-    expect(screen.getByLabelText("App name")).toHaveValue("Snap Notes");
+    fireEvent.click(await screen.findByRole("button", { name: "Add app" }));
+    expect(
+      screen.getByRole("heading", { level: 1, name: "First project", hidden: true }),
+    ).toBeInTheDocument();
+    await screen.findByRole("dialog", { name: "Add an app" });
+    type("App name", "Snap Notes");
     type("Bundle ID", "com.example.snapnotes");
-    click("Add the app");
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Add app" }));
     expect(await screen.findByText("com.example.snapnotes")).toBeInTheDocument();
     expect(panel.apps).toEqual([
       { platform: "ios", name: "Snap Notes", bundle_id: "com.example.snapnotes" },

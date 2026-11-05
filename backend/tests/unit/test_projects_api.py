@@ -301,3 +301,98 @@ def test_the_demo_world_registers_its_apps(tmp_path: Path) -> None:
         assert app.connection_id is not None
         ref = app.apple_adam_id if app.platform == "ios" else app.package_name
         assert (app.project_id, ref) in store_apps
+
+
+def _patch(client: TestClient, path: str, body: object) -> Any:
+    return client.patch(path, json=body, headers=_headers(client))
+
+
+def test_edit_an_app_keeps_the_platform_and_moves_the_store_binding(
+    client: TestClient, store: ProjectStore
+) -> None:
+    """P13.09: the Apps dialog edits an app; the key stays unique (U-09) and a store binding follows it."""
+    p1 = _post(client, "/api/projects", {"name": "One"}).json()["project"]["project_id"]
+    p2 = _post(client, "/api/projects", {"name": "Two"}).json()["project"]["project_id"]
+    store.add_connection("asc", source="app_store_connect", level="account", display_name="ASC")
+    picked = _post(
+        client,
+        f"/api/projects/{p1}/apps",
+        {
+            "platform": "ios",
+            "name": "Snap",
+            "bundle_id": "com.a.snap",
+            "apple_adam_id": "111",
+            "connection_id": "asc",
+        },
+    ).json()["project"]["apps"][0]
+    android = _post(
+        client,
+        f"/api/projects/{p1}/apps",
+        {"platform": "android", "name": "Snap", "package_name": "com.a.snap"},
+    ).json()["project"]["apps"][1]
+    _post(
+        client, f"/api/projects/{p2}/apps", {"platform": "ios", "name": "Other", "bundle_id": "com.b.other"}
+    )
+    path = f"/api/projects/{p1}/apps/{picked['app_id']}"
+
+    assert client.patch(path, json={"name": "X"}).status_code == 403  # CSRF
+    edited = _patch(
+        client, path, {"name": " Snap Notes ", "store_key": "com.a.notes", "apple_adam_id": "222"}
+    )
+    assert edited.status_code == 200
+    app = next(a for a in edited.json()["project"]["apps"] if a["app_id"] == picked["app_id"])
+    assert (app["name"], app["platform"], app["bundle_id"], app["apple_adam_id"], app["connection_id"]) == (
+        "Snap Notes",
+        "ios",
+        "com.a.notes",
+        "222",
+        "asc",
+    )
+    assert [b["selector_value"] for b in edited.json()["bindings"]] == ["222"]
+
+    # refused: a key of another project's app (U-09), an empty or invalid value, a picked app without its
+    # App Store ID, an App Store ID on Android, an unknown field, another project's app
+    assert _patch(client, path, {"store_key": "com.b.other"}).status_code == 409
+    for body in (
+        {"name": None},
+        {"store_key": "not a bundle"},
+        {"apple_adam_id": "12x"},
+        {"apple_adam_id": None},
+        {"platform": "android"},
+        {"connection_id": None},
+    ):
+        assert _patch(client, path, body).status_code == 422, body
+    android_path = f"/api/projects/{p1}/apps/{android['app_id']}"
+    assert _patch(client, android_path, {"apple_adam_id": "333"}).status_code == 422
+    assert _patch(client, android_path, {"store_key": "1bad"}).status_code == 422
+    assert (
+        _patch(client, android_path, {"store_key": "com.a.snap2"}).json()["project"]["apps"][1][
+            "package_name"
+        ]
+        == "com.a.snap2"
+    )
+    assert _patch(client, f"/api/projects/{p2}/apps/{picked['app_id']}", {"name": "Y"}).status_code == 404
+
+    # an app entered by hand may clear its App Store ID
+    manual = _post(
+        client,
+        f"/api/projects/{p2}/apps",
+        {"platform": "ios", "name": "M", "bundle_id": "com.b.m", "apple_adam_id": "9"},
+    ).json()["project"]["apps"][1]
+    cleared = _patch(client, f"/api/projects/{p2}/apps/{manual['app_id']}", {"apple_adam_id": None})
+    assert cleared.json()["project"]["apps"][1]["apple_adam_id"] is None
+
+
+def test_the_app_icon_is_404_until_a_connector_supplies_one(client: TestClient) -> None:
+    """P13.09, ADR-0035: no icon is stored yet, so the panel always falls back to the monogram."""
+    pid = _post(client, "/api/projects", {"name": "One"}).json()["project"]["project_id"]
+    app = _post(
+        client, f"/api/projects/{pid}/apps", {"platform": "ios", "name": "Snap", "bundle_id": "com.a.snap"}
+    ).json()["project"]["apps"][0]
+    icon = client.get(f"/api/projects/{pid}/apps/{app['app_id']}/icon")
+    assert icon.status_code == 404
+    assert icon.json() == {"detail": "no icon is stored for this app"}
+    assert client.get(f"/api/projects/{pid}/apps/nope/icon").status_code == 404
+    assert client.get(f"/api/projects/other/apps/{app['app_id']}/icon").json()["detail"].startswith("app ")
+    client.cookies.clear()
+    assert client.get(f"/api/projects/{pid}/apps/{app['app_id']}/icon").status_code == 401

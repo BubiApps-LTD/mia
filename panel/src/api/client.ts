@@ -47,6 +47,7 @@ export type ReadDenyInfo = components["schemas"]["ReadDenyInfo"];
 export type ProjectDetail = components["schemas"]["ProjectDetail"];
 export type AppInfo = components["schemas"]["AppInfo"];
 export type AppCreate = components["schemas"]["AppCreate"];
+export type AppUpdate = components["schemas"]["AppUpdate"];
 export type CvSchemaInfo = components["schemas"]["CvSchemaInfo"];
 export type CvSchemaCreate = components["schemas"]["CvSchemaCreate"];
 export type CvEntry = components["schemas"]["CvEntryBody"];

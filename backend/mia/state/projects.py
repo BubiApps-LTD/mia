@@ -351,6 +351,73 @@ class ProjectStore:
                 self._bind_store_app(conn, project_id, connection_id, store_ref)
         return aid
 
+    def update_app(
+        self,
+        project_id: str,
+        app_id: str,
+        *,
+        name: str | None = None,
+        store_key: str | None = None,
+        apple_adam_id: str | None = None,
+        clear_adam_id: bool = False,
+    ) -> None:
+        """Edit an app's name, its store key (bundle ID or package name) or its App Store ID (P13.09).
+
+        The platform and the connection stay. A store key already registered for another app is refused
+        (U-09); when the app was picked through a connection, its ``store_app`` binding follows the new
+        App Store ID (iOS) or package name (Android), and an iOS app keeps an App Store ID.
+        """
+        a = apps.c
+        with self._engine.begin() as conn:
+            row = conn.execute(select(apps).where(a.app_id == app_id, a.project_id == project_id)).first()
+            if row is None:
+                raise ProjectNotFoundError(f"app {app_id} does not exist in project {project_id}")
+            values: dict[str, str | None] = {}
+            if name is not None:
+                values["name"] = _label(name, "the app name")
+            ios = row.platform == "ios"
+            if store_key is not None:
+                if ios:
+                    values["bundle_id"] = _store_key(store_key, _BUNDLE_ID, "the bundle ID")
+                else:
+                    values["package_name"] = _store_key(store_key, _PACKAGE_NAME, "the package name")
+            if apple_adam_id is not None or clear_adam_id:
+                _check(ios, "an Android app has a package name only")
+                adam = None if clear_adam_id else _store_key(apple_adam_id, _ADAM_ID, "the App Store ID")
+                _check(
+                    adam is not None or row.connection_id is None,
+                    "an iOS app picked through a connection needs its App Store ID",
+                )
+                values["apple_adam_id"] = adam
+            keys = [
+                getattr(a, column) == value
+                for column, value in values.items()
+                if column in ("bundle_id", "package_name", "apple_adam_id") and value is not None
+            ]
+            if keys:
+                taken = conn.execute(select(a.project_id).where(a.app_id != app_id, or_(*keys))).first()
+                if taken is not None:
+                    where = "this project" if taken.project_id == project_id else "another project"
+                    raise ProjectConflictError(f"this app is already registered for {where}")
+            if not values:
+                return
+            conn.execute(update(apps).where(a.app_id == app_id).values(values))
+            old_ref = row.apple_adam_id if ios else row.package_name
+            new_ref = values.get("apple_adam_id" if ios else "package_name", old_ref)
+            if row.connection_id is not None and new_ref != old_ref:
+                b = project_bindings.c
+                if old_ref is not None:
+                    conn.execute(
+                        delete(project_bindings).where(
+                            b.project_id == project_id,
+                            b.connection_id == row.connection_id,
+                            b.selector_type == "store_app",
+                            b.selector_value == old_ref,
+                        )
+                    )
+                if new_ref is not None:
+                    self._bind_store_app(conn, project_id, row.connection_id, new_ref)
+
     def remove_app(self, project_id: str, app_id: str) -> None:
         """Remove the app; the ``store_app`` binding it created through a connection goes with it."""
         a = apps.c

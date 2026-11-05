@@ -56,7 +56,7 @@ test("the setup wizard completes end to end in demo mode", async ({ page }) => {
   await expectStep(page, 4, "First project");
   await page.getByLabel("Project name").fill("Snap Notes");
   await page.getByRole("button", { name: "Create the project" }).click();
-  await expect(page.getByRole("form", { name: "Add an app" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Add app" })).toBeVisible();
   await page.getByRole("button", { name: "Continue" }).click();
 
   // 5. Demo data: loaded in the background next to the project while the page polls.
@@ -94,7 +94,8 @@ test("the setup wizard completes end to end in demo mode", async ({ page }) => {
   );
   await page.getByRole("link", { name: "Open the panel" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Projects" })).toBeVisible();
-  await expect(page.getByRole("list", { name: "Projects" }).getByRole("listitem")).toHaveCount(4);
+  // the cards only: each card holds its own nested lists (apps, source marks; P13.08)
+  await expect(page.getByRole("list", { name: "Projects" }).locator(":scope > li")).toHaveCount(4);
   expect(await blockingFindings(page), "axe on the projects page").toEqual([]);
 
   // A reload of /setup resumes at the last step instead of starting over.

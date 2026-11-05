@@ -629,6 +629,52 @@
         "title": "AppInfo",
         "type": "object"
       },
+      "AppUpdate": {
+        "additionalProperties": false,
+        "description": "Only the fields sent change; ``apple_adam_id: null`` clears the App Store ID (P13.09).\n\n``store_key`` is the bundle ID of an iOS app or the package name of an Android app; the platform and\nthe connection an app was picked through do not change (remove and add the app instead).",
+        "properties": {
+          "apple_adam_id": {
+            "anyOf": [
+              {
+                "maxLength": 20,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Apple Adam Id"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "store_key": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Store Key"
+          }
+        },
+        "title": "AppUpdate",
+        "type": "object"
+      },
       "ApproveAllRequest": {
         "additionalProperties": false,
         "properties": {
@@ -8116,6 +8162,121 @@
           }
         },
         "summary": "Remove App",
+        "tags": [
+          "panel",
+          "projects"
+        ]
+      },
+      "patch": {
+        "description": "Edit the app's name, store key or App Store ID; 409 when the key belongs to another app (U-09).",
+        "operationId": "updateProjectApp",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "app_id",
+            "required": true,
+            "schema": {
+              "title": "App Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AppUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update App",
+        "tags": [
+          "panel",
+          "projects"
+        ]
+      }
+    },
+    "/api/projects/{project_id}/apps/{app_id}/icon": {
+      "get": {
+        "description": "The app's stored icon. No connector stores icons yet, so this is 404 for every app (ADR-0035).",
+        "operationId": "getProjectAppIcon",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "app_id",
+            "required": true,
+            "schema": {
+              "title": "App Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "No stored icon: the panel draws the monogram"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "App Icon",
         "tags": [
           "panel",
           "projects"

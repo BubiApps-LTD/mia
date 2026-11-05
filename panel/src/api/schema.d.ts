@@ -1142,6 +1142,30 @@ export interface paths {
         delete: operations["removeProjectApp"];
         options?: never;
         head?: never;
+        /**
+         * Update App
+         * @description Edit the app's name, store key or App Store ID; 409 when the key belongs to another app (U-09).
+         */
+        patch: operations["updateProjectApp"];
+        trace?: never;
+    };
+    "/api/projects/{project_id}/apps/{app_id}/icon": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * App Icon
+         * @description The app's stored icon. No connector stores icons yet, so this is 404 for every app (ADR-0035).
+         */
+        get: operations["getProjectAppIcon"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
         patch?: never;
         trace?: never;
     };
@@ -1796,6 +1820,21 @@ export interface components {
              * @enum {string}
              */
             platform: "ios" | "android";
+        };
+        /**
+         * AppUpdate
+         * @description Only the fields sent change; ``apple_adam_id: null`` clears the App Store ID (P13.09).
+         *
+         *     ``store_key`` is the bundle ID of an iOS app or the package name of an Android app; the platform and
+         *     the connection an app was picked through do not change (remove and add the app instead).
+         */
+        AppUpdate: {
+            /** Apple Adam Id */
+            apple_adam_id?: string | null;
+            /** Name */
+            name?: string | null;
+            /** Store Key */
+            store_key?: string | null;
         };
         /** ApproveAllRequest */
         ApproveAllRequest: {
@@ -5132,6 +5171,81 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ProjectDetail"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    updateProjectApp: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                app_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AppUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getProjectAppIcon: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                app_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description No stored icon: the panel draws the monogram */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

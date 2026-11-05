@@ -245,6 +245,25 @@ test("the keyboard reaches the skip link first and the page content through it",
   ).toBeFocused();
 });
 
+test("an app row keeps its monogram when the icon endpoint answers 404 (P13.09)", async ({
+  page,
+}) => {
+  const icon = page.waitForResponse((r) => r.url().endsWith("/api/projects/p-1/apps/a-1/icon"));
+  await openAt(page, "/projects/p-1/apps");
+  expect((await icon).status()).toBe(404);
+  const row = page.getByRole("list", { name: "Apps" }).getByRole("listitem").first();
+  await expect(row.locator("[data-app-monogram]")).toHaveText("SN");
+  await expect(row.locator("img[data-app-icon]")).toHaveCount(0);
+  // a pasted Play link switches the dialog to Android and fills the package name
+  await page.getByRole("button", { name: "Add app" }).click();
+  const dialog = page.getByRole("dialog", { name: "Add an app" });
+  await dialog
+    .getByLabel("Store link (optional)")
+    .fill("https://play.google.com/store/apps/details?id=com.example.notes");
+  await expect(dialog.getByRole("radio", { name: /Android/ })).toBeChecked();
+  await expect(dialog.getByLabel("Package name")).toHaveValue("com.example.notes");
+});
+
 for (const theme of ["light", "dark"] as const) {
   test(`no critical or serious axe finding on any signed-in page (${theme})`, async ({ page }) => {
     test.setTimeout(180_000);
@@ -258,6 +277,12 @@ for (const theme of ["light", "dark"] as const) {
       await openAt(page, path);
       expect(await blockingFindings(page), `axe on ${path} (${theme})`).toEqual([]);
     }
+    // P13.09: the app dialog open over the Apps tab
+    await openAt(page, "/projects/p-1/apps");
+    await page.getByRole("button", { name: "Add app" }).click();
+    await expect(page.getByRole("dialog", { name: "Add an app" })).toBeVisible();
+    expect(await blockingFindings(page), `axe with the app dialog open (${theme})`).toEqual([]);
+    await page.keyboard.press("Escape");
     // the account menu open, over the page
     await page.getByRole("button", { name: /^Account/ }).click();
     await expect(page.getByRole("menu")).toBeVisible();

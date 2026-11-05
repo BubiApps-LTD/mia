@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { App } from "@/app";
 import {
   type AppInfo,
+  type AppUpdate,
   type BindingInfo,
   type ConnectionInfo,
   createApiClient,
@@ -45,6 +46,7 @@ class FakeProjects {
     },
   ];
   requests: string[] = [];
+  patches: AppUpdate[] = [];
   github: GitHubConnectionInfo[] = [
     {
       connection_id: "github-1",
@@ -146,6 +148,19 @@ class FakeProjects {
       });
       return json(this.detail(id), 201);
     }
+    if (parts[3] === "apps" && request.method === "PATCH") {
+      const app = project.apps.find((a) => a.app_id === parts[4]);
+      if (app === undefined) return json({ detail: `app ${parts[4] ?? ""} does not exist` }, 404);
+      const change = body as AppUpdate;
+      if (change.name !== undefined && change.name !== null) app.name = change.name;
+      if (change.store_key !== undefined && change.store_key !== null) {
+        if (app.platform === "ios") app.bundle_id = change.store_key;
+        else app.package_name = change.store_key;
+      }
+      if (change.apple_adam_id !== undefined) app.apple_adam_id = change.apple_adam_id;
+      this.patches.push(change);
+      return json(this.detail(id));
+    }
     if (parts[3] === "apps" && request.method === "DELETE") {
       project.apps = project.apps.filter((a) => a.app_id !== parts[4]);
       return json(this.detail(id));
@@ -245,8 +260,9 @@ async function openTab(name: string) {
   });
 }
 
-function click(name: string | RegExp) {
-  fireEvent.click(screen.getByRole("button", { name }));
+function click(name: string | RegExp, inside?: "dialog") {
+  const scope = inside === undefined ? screen : within(screen.getByRole(inside));
+  fireEvent.click(scope.getByRole("button", { name }));
 }
 
 beforeEach(() => {
@@ -281,9 +297,10 @@ describe("projects", () => {
     await screen.findByRole("heading", { level: 1, name: "Habit Harbor" });
     expect(screen.getByText("Also called: habits, hh")).toBeInTheDocument();
     await openTab("Apps");
-    // a new project is offered the account connection, not another project's project-level one
-    expect(screen.getByLabelText("Store connection")).toHaveTextContent("Meta (meta_ads)");
-    expect(screen.getByLabelText("Store connection")).not.toHaveTextContent("RevenueCat");
+    // no store account yet: the dialog says what connecting one brings and offers no dropdown (U-20)
+    click("Add app");
+    expect(await screen.findByText(/Once you connect App Store Connect/)).toBeInTheDocument();
+    expect(screen.queryByLabelText("Store account")).toBeNull();
   });
 
   it("adds and removes apps, binds sources and binds repositories", async () => {
@@ -304,17 +321,31 @@ describe("projects", () => {
     );
     await openTab("Apps");
 
-    // Apps: an empty key is caught before the request; then an iOS app by bundle ID
-    click("Add the app");
+    // Apps: the dialog opens empty; an empty key is caught before the request; then an iOS app
+    click("Add app");
+    await screen.findByRole("dialog", { name: "Add an app" });
+    expect(screen.getByLabelText("App name")).toHaveValue("");
+    type("App name", "Snap Notes");
+    click("Add app", "dialog");
     expect(await screen.findByRole("alert")).toHaveTextContent("bundle ID");
     type("Bundle ID", "com.example.snap");
-    click("Add the app");
+    click("Add app", "dialog");
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
     const apps = await screen.findByRole("list", { name: "Apps" });
     expect(within(apps).getByText("com.example.snap")).toBeInTheDocument();
-    // the same bundle ID in another project is refused by the server and the reason is shown
+    // the same bundle ID again is refused by the server and the reason is shown in the dialog
+    click("Add app");
+    await screen.findByRole("dialog", { name: "Add an app" });
+    type("App name", "Snap Notes");
     type("Bundle ID", "com.example.snap");
-    click("Add the app");
+    click("Add app", "dialog");
     expect(await screen.findByRole("alert")).toHaveTextContent("already registered");
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
     click("Remove Snap Notes (iOS)");
     await screen.findByText("No apps yet.");
 
@@ -426,5 +457,125 @@ describe("projects accessibility (P2.10)", () => {
       await openTab(tab);
       await expectAccessible();
     }
+  });
+});
+
+describe("apps dialog (P13.09)", () => {
+  function withStoreAccounts(server: FakeProjects) {
+    server.connections.push(
+      {
+        connection_id: "conn-asc",
+        source: "app_store_connect",
+        level: "account",
+        display_name: "Acme App Store",
+        status: "active",
+        owner: null,
+      },
+      {
+        connection_id: "conn-play",
+        source: "google_play",
+        level: "account",
+        display_name: "Acme Play",
+        status: "active",
+        owner: null,
+      },
+    );
+  }
+
+  it("fills the IDs from a pasted store link and lists only the platform's store accounts", async () => {
+    const server = new FakeProjects();
+    withStoreAccounts(server);
+    server.add("Snap Notes");
+    renderPanel(server, "/projects/p-1/apps");
+
+    fireEvent.click(await screen.findByRole("button", { name: "Add app" }));
+    const dialog = await screen.findByRole("dialog", { name: "Add an app" });
+    // platform cards: iOS first and chosen; only App Store Connect accounts are offered for iOS
+    expect(within(dialog).getByRole("radio", { name: /iOS/ })).toBeChecked();
+    const accounts = () => within(dialog).getByLabelText("Store account");
+    expect(
+      within(accounts())
+        .getAllByRole("option")
+        .map((o) => o.textContent),
+    ).toEqual(["No store account: enter details manually", "Acme App Store"]);
+
+    // a Google Play link switches to Android and fills the package name
+    type(
+      "Store link (optional)",
+      "https://play.google.com/store/apps/details?id=com.acme.snap&hl=en",
+    );
+    expect(within(dialog).getByRole("radio", { name: /Android/ })).toBeChecked();
+    expect(screen.getByLabelText("Package name")).toHaveValue("com.acme.snap");
+    expect(
+      within(accounts())
+        .getAllByRole("option")
+        .map((o) => o.textContent),
+    ).toEqual(["No store account: enter details manually", "Acme Play"]);
+
+    // an App Store link switches back and fills the App Store ID; the bundle ID is typed
+    type("Store link (optional)", "apps.apple.com/us/app/snap-notes/id6450000001");
+    expect(within(dialog).getByRole("radio", { name: /iOS/ })).toBeChecked();
+    expect(screen.getByLabelText("App Store ID (optional)")).toHaveValue("6450000001");
+    expect(within(dialog).getByRole("status")).toHaveTextContent("Enter the bundle ID");
+    type("Store link (optional)", "https://example.com/app/id1");
+    expect(within(dialog).getByRole("status")).toHaveTextContent("not an App Store or Google Play");
+
+    // through a store account the App Store ID is required; then the app is added with its binding
+    fireEvent.change(accounts(), { target: { value: "conn-asc" } });
+    type("App Store ID", "");
+    type("App name", "Snap Notes");
+    type("Bundle ID", "com.acme.snap");
+    click("Add app", "dialog");
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("App Store ID");
+    type("App Store ID", "6450000001");
+    click("Add app", "dialog");
+    const apps = await screen.findByRole("list", { name: "Apps" });
+    expect(within(apps).getByText(/from Acme App Store/)).toBeInTheDocument();
+    expect(server.projects[0]?.apps[0]).toMatchObject({
+      platform: "ios",
+      name: "Snap Notes",
+      bundle_id: "com.acme.snap",
+      apple_adam_id: "6450000001",
+      connection_id: "conn-asc",
+    });
+  });
+
+  it("edits an app in the dialog, sending only what changed, and keeps the platform", async () => {
+    const server = new FakeProjects();
+    const project = server.add("Snap Notes");
+    project.apps.push({
+      app_id: "a-1",
+      name: "Snap",
+      platform: "android",
+      bundle_id: null,
+      package_name: "com.acme.snap",
+      apple_adam_id: null,
+      connection_id: null,
+    });
+    renderPanel(server, "/projects/p-1/apps");
+
+    const apps = await screen.findByRole("list", { name: "Apps" });
+    // the row shows a monogram until the icon endpoint answers with an icon
+    expect(apps.querySelector("[data-app-monogram]")).toHaveTextContent("SN");
+    expect(apps.querySelector("img[data-app-icon]")).toHaveAttribute(
+      "src",
+      "/api/projects/p-1/apps/a-1/icon",
+    );
+    click("Edit Snap (Android)");
+    const dialog = await screen.findByRole("dialog", { name: "Edit Snap" });
+    expect(within(dialog).getByRole("radio", { name: /Android/ })).toBeDisabled();
+    expect(screen.getByLabelText("App name")).toHaveValue("Snap");
+    expect(screen.getByLabelText("Package name")).toHaveValue("com.acme.snap");
+    expect(screen.queryByLabelText(/App Store ID/)).toBeNull();
+    // a link of the other platform is refused, not applied
+    type("Store link (optional)", "https://apps.apple.com/app/id12");
+    expect(within(dialog).getByRole("status")).toHaveTextContent("this app is Android");
+    type("App name", "Snap Notes");
+    click("Save", "dialog");
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    expect(server.patches).toEqual([{ name: "Snap Notes" }]);
+    expect(within(apps).getByText("Snap Notes")).toBeInTheDocument();
   });
 });

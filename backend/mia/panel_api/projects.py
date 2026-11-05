@@ -9,7 +9,11 @@
 - ``PATCH /api/projects/{id}``: edit the name, aliases, description or currency hint.
 - ``POST /api/projects/{id}/apps``: an iOS app by bundle ID or an Android app by package name; through an
   account connection the connection's ``store_app`` part is bound to the project as well.
+- ``PATCH /api/projects/{id}/apps/{app_id}``: edit an app's name, bundle ID/package name or App Store ID
+  (P13.09); the platform and the connection stay, a connection's ``store_app`` binding follows the key.
 - ``DELETE /api/projects/{id}/apps/{app_id}``: remove an app (and the store binding it created).
+- ``GET /api/projects/{id}/apps/{app_id}/icon``: the app's stored icon; 404 until a connector supplies one,
+  and the panel then draws the monogram (ADR-0035). The browser never contacts a store host (U-05).
 - ``POST /api/projects/{id}/bindings``, ``DELETE /api/projects/{id}/bindings``: mark or unmark the part of a
   connection that belongs to the project (an ad account, a RevenueCat project...).
 - ``GET /api/projects/{id}/cv-schemas``, ``POST`` and ``DELETE /api/projects/{id}/cv-schemas/{schema_id}``:
@@ -24,7 +28,7 @@ project-level connection of another project cannot be bound, and a store key bel
 from datetime import UTC, date, datetime, time
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import Engine
 
@@ -137,6 +141,18 @@ class AppCreate(_Body):
     apple_adam_id: str | None = Field(default=None, max_length=20)
     connection_id: str | None = Field(default=None, max_length=64)
     """Pick the app through this connection (its ``store_app`` part is bound to the project)."""
+
+
+class AppUpdate(_Body):
+    """Only the fields sent change; ``apple_adam_id: null`` clears the App Store ID (P13.09).
+
+    ``store_key`` is the bundle ID of an iOS app or the package name of an Android app; the platform and
+    the connection an app was picked through do not change (remove and add the app instead).
+    """
+
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+    store_key: str | None = Field(default=None, min_length=1, max_length=255)
+    apple_adam_id: str | None = Field(default=None, max_length=20)
 
 
 class BindingCreate(_Body):
@@ -363,6 +379,42 @@ async def add_app(project_id: str, body: AppCreate, request: Request) -> Project
     except ProjectModelError as exc:
         raise _refused(exc) from None
     return _detail(store, project_id)
+
+
+@router.patch("/{project_id}/apps/{app_id}", operation_id="updateProjectApp")
+async def update_app(project_id: str, app_id: str, body: AppUpdate, request: Request) -> ProjectDetail:
+    """Edit the app's name, store key or App Store ID; 409 when the key belongs to another app (U-09)."""
+    store = _store(request)
+    sent = body.model_fields_set
+    for field in ("name", "store_key"):
+        if field in sent and getattr(body, field) is None:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, f"{field} must not be empty")
+    adam = body.apple_adam_id.strip() if body.apple_adam_id is not None else None
+    try:
+        store.update_app(
+            project_id,
+            app_id,
+            name=body.name,
+            store_key=body.store_key,
+            apple_adam_id=adam or None,
+            clear_adam_id="apple_adam_id" in sent and not adam,
+        )
+    except ProjectModelError as exc:
+        raise _refused(exc) from None
+    return _detail(store, project_id)
+
+
+@router.get(
+    "/{project_id}/apps/{app_id}/icon",
+    operation_id="getProjectAppIcon",
+    responses={status.HTTP_404_NOT_FOUND: {"description": "No stored icon: the panel draws the monogram"}},
+)
+async def app_icon(project_id: str, app_id: str, request: Request) -> Response:
+    """The app's stored icon. No connector stores icons yet, so this is 404 for every app (ADR-0035)."""
+    snapshot = _store(request).snapshot()
+    if not any(a.app_id == app_id and a.project_id == project_id for a in snapshot.apps):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, f"app {app_id} does not exist in project {project_id}")
+    raise HTTPException(status.HTTP_404_NOT_FOUND, "no icon is stored for this app")
 
 
 @router.delete("/{project_id}/apps/{app_id}", operation_id="removeProjectApp")
