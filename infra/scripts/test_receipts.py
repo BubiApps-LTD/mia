@@ -76,10 +76,36 @@ def _latest_runlog_stamp(runlog, task):
     return stamp
 
 
+def _runlog_history(root):
+    """The RUNLOG with its rotated months (docs/run-log/YYYY-MM.md, oldest first), in append order."""
+    folder = os.path.join(root, 'docs', 'run-log')
+    months = sorted(f for f in os.listdir(folder) if re.fullmatch(r'\d{4}-\d{2}\.md', f)) if os.path.isdir(folder) else []
+    parts = [open(os.path.join(folder, f), encoding='utf-8').read() for f in months]
+    parts.append(open(os.path.join(root, 'RUNLOG.md'), encoding='utf-8').read())
+    return '\n'.join(parts)
+
+
+def test_runlog_history_finds_a_row_moved_by_rotation():
+    # P13 review r2 regression: `doc_budget.py --rotate-runlog` moved the P12.13 rows to docs/run-log/2026-11.md
+    # and the stamp check, reading RUNLOG.md only, reported "no RUNLOG row for P12.13"
+    import tempfile
+    with tempfile.TemporaryDirectory() as root:
+        os.makedirs(os.path.join(root, 'docs', 'run-log'))
+        head = '| UTC | Session | Task | Result | Handoff |\n|---|---|---|---|---|\n'
+        with open(os.path.join(root, 'docs', 'run-log', '2026-11.md'), 'w', encoding='utf-8') as f:
+            f.write(head + '| 2026-11-02T23:59Z | s | P12.13 | DONE | x |\n| 2026-11-03T09:02Z | s | P12.13 | DONE | x |\n')
+        with open(os.path.join(root, 'docs', 'run-log', '2026-10.md'), 'w', encoding='utf-8') as f:
+            f.write(head + '| 2026-10-30T10:00Z | s | P12.13 | DONE | x |\n')
+        with open(os.path.join(root, 'RUNLOG.md'), 'w', encoding='utf-8') as f:
+            f.write(head + '| 2026-11-05T03:40Z | s | P13.01 | DONE | x |\n')
+        history = _runlog_history(root)
+    assert _latest_runlog_stamp(history, 'P12.13') == '2026-11-03T09:02Z', _latest_runlog_stamp(history, 'P12.13')
+
+
 def test_recording_runlog_row_is_not_stamped_before_the_session():
     transcript = _read('site/recordings/demo-session.json')
     session = max(re.findall(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}', transcript))
-    stamp = _latest_runlog_stamp(_read('RUNLOG.md'), 'P12.13')
+    stamp = _latest_runlog_stamp(_runlog_history(ROOT), 'P12.13')
     assert stamp, 'no RUNLOG row for P12.13'
     assert stamp[:16] >= session, f'RUNLOG P12.13 row {stamp} is earlier than the recorded session {session}Z'
     json.loads(transcript)
