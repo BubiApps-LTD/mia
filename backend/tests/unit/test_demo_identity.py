@@ -44,7 +44,7 @@ def test_same_seed_gives_byte_identical_output() -> None:
 def test_default_seed_is_pinned() -> None:
     # The generator, golden files and eval pack depend on these exact IDs; a change must be deliberate.
     digest = hashlib.sha256(build_identity().to_json().encode()).hexdigest()
-    assert digest == "492c1ef243c188925368763046ec0218bf0b8b22dffbc86e00ed18f125436647"
+    assert digest == "059697e4a4b85a26b7b87800e50eef453386e74a570684753080a256baea0113"
 
 
 @settings(max_examples=20, deadline=None)

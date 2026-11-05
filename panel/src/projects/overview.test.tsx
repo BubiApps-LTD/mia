@@ -487,16 +487,18 @@ describe("overview state", () => {
       truncated,
     });
     expect(unassignedText(list(0, 0, 0))).toBeNull();
-    expect(unassignedText(list(1, 0, 0))).toBe("1 campaign has no project yet");
-    expect(unassignedText(list(2, 0, 0))).toBe("2 campaigns have no project yet");
-    expect(unassignedText(list(1, 1, 0))).toBe("1 campaign and 1 store app have no project yet");
-    expect(unassignedText(list(2, 1, 3))).toBe(
-      "2 campaigns, 1 store app and 3 ad units have no project yet",
+    expect(unassignedText(list(1, 0, 0))).toBe("1 campaign isn't in a project yet");
+    expect(unassignedText(list(2, 0, 0))).toBe("2 campaigns aren't in a project yet");
+    expect(unassignedText(list(1, 1, 0))).toBe(
+      "1 campaign and 1 store app aren't in a project yet",
     );
-    expect(unassignedText(list(0, 0, 1, true))).toBe("At least 1 ad unit has no project yet");
+    expect(unassignedText(list(2, 1, 3))).toBe(
+      "2 campaigns, 1 store app and 3 ad units aren't in a project yet",
+    );
+    expect(unassignedText(list(0, 0, 1, true))).toBe("At least 1 ad unit isn't in a project yet");
     const items = attentionItems({ connections: [], unassigned: list(2, 0, 0), now: NOW });
     expect(items.map((i) => [i.text, i.action.label])).toEqual([
-      ["2 campaigns have no project yet", "Assign"],
+      ["2 campaigns aren't in a project yet", "Assign"],
     ]);
   });
 
@@ -754,7 +756,7 @@ describe("Projects page", () => {
       within(attention)
         .getAllByRole("listitem")
         .map((r) => r.textContent),
-    ).toEqual(["2 campaigns have no project yetAssign"]);
+    ).toEqual(["2 campaigns aren't in a project yetAssign"]);
     await expectAccessible();
   });
 

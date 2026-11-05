@@ -356,6 +356,10 @@ describe("a dialog opening dismisses the toast of the step before", () => {
     const toaster = document.querySelector("[data-sonner-toaster]");
     expect(toaster).toHaveAttribute("data-y-position", "top");
     expect(toaster).toHaveAttribute("data-x-position", "right");
+    // P13.32: below the header bar (56 px in the shell, shorter on setup), on desktop and on a phone
+    const style = (toaster as HTMLElement).style;
+    expect(style.getPropertyValue("--offset-top")).toBe("72px");
+    expect(style.getPropertyValue("--mobile-offset-top")).toBe("72px");
   });
 
   for (const kind of ["dialog", "alert dialog"] as const) {

@@ -18,6 +18,12 @@ export const TOAST_DURATION_MS = 4000;
 /** The one toast region's corner (P13.28, R-14): top-right, so it never covers a footer or a grid. */
 export const TOAST_POSITION = "top-right";
 
+/**
+ * The toast region's distance from the top (P13.32): below the header bar (the shell's 56 px bar, the
+ * setup and sign-in header), so a toast never covers the theme switch, Sign out or the breadcrumb.
+ */
+export const TOAST_OFFSET = { top: 72 } as const;
+
 /** `METHOD /schema/path` → the confirmation, or `null` when the page shows the result itself. */
 export const CONFIRMATIONS: Readonly<Record<string, string | null>> = {
   // approvals: the outcome of approve/execute is shown on the proposal itself

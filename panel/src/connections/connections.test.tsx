@@ -485,7 +485,8 @@ describe("connections", () => {
     server.unassignedCampaigns = 3;
     renderPanel(server, "/connections");
     const banner = await screen.findByRole("region", { name: "Needs project assignment" });
-    expect(banner).toHaveTextContent("3 items aren't in a project yet.");
+    // P13.32: the words Projects' "Needs your attention" uses
+    expect(banner).toHaveTextContent("3 campaigns aren't in a project yet.");
     expect(within(banner).getByRole("link", { name: "Review" })).toHaveAttribute(
       "href",
       "/connections/unassigned",

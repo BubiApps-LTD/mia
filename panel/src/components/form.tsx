@@ -11,13 +11,19 @@ export function ErrorText({ children }: { children: ReactNode }) {
   );
 }
 
-/** A labelled form control with an optional hint linked through `aria-describedby`. */
+/**
+ * A labelled form control with an optional hint linked through `aria-describedby`. `hiddenLabel` is read
+ * after the visible label by screen readers only: it tells repeated rows apart without the visible label
+ * repeating the sentence above it (P13.32).
+ */
 export function Field({
   label,
+  hiddenLabel,
   children,
   hint,
 }: {
   label: string;
+  hiddenLabel?: string;
   hint?: string;
   children: (id: string, hintId: string | undefined) => ReactNode;
 }) {
@@ -27,6 +33,7 @@ export function Field({
     <div className="space-y-1">
       <label htmlFor={id} className="block text-sm font-medium">
         {label}
+        {hiddenLabel === undefined ? null : <span className="sr-only"> {hiddenLabel}</span>}
       </label>
       {children(id, hintId)}
       {hint === undefined ? null : (

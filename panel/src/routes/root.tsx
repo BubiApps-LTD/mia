@@ -3,7 +3,12 @@
 import { Outlet, useRouterState } from "@tanstack/react-router";
 import { useEffect } from "react";
 
-import { dismissStaleConfirmations, TOAST_DURATION_MS, TOAST_POSITION } from "@/api/confirmations";
+import {
+  dismissStaleConfirmations,
+  TOAST_DURATION_MS,
+  TOAST_OFFSET,
+  TOAST_POSITION,
+} from "@/api/confirmations";
 import { Toaster } from "@/components/ui/sonner";
 
 /**
@@ -27,7 +32,13 @@ export function RootLayout() {
         Skip to main content
       </a>
       <Outlet />
-      <Toaster position={TOAST_POSITION} duration={TOAST_DURATION_MS} visibleToasts={1} />
+      <Toaster
+        position={TOAST_POSITION}
+        offset={TOAST_OFFSET}
+        mobileOffset={TOAST_OFFSET}
+        duration={TOAST_DURATION_MS}
+        visibleToasts={1}
+      />
     </>
   );
 }

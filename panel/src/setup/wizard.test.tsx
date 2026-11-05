@@ -627,10 +627,12 @@ describe("setup wizard", () => {
     expect(within(checklist).queryByRole("link", { name: "Connect a source" })).toBeNull();
     expect(panel.projectId).toBeNull();
     // R-23: the demo has data, so Done asks the founder's question; Done has no Back
-    expect(screen.getByRole("region", { name: "Question for your agent" })).toHaveTextContent(
+    expect(screen.getByRole("region", { name: "Ask your agent" })).toHaveTextContent(
       FOUNDER_QUESTION,
     );
-    click("Copy Question for your agent");
+    click("Copy Ask your agent");
+    // P13.32: one label for the question
+    expect(screen.queryByText(/Question for your agent/)).toBeNull();
     expect(writeText).toHaveBeenCalledWith(FOUNDER_QUESTION);
     expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
     expect(screen.getByRole("link", { name: "Go to projects" })).toHaveAttribute("href", "/");
@@ -691,15 +693,7 @@ describe("setup wizard", () => {
       within(screen.getByRole("group", { name: "Categories" }))
         .getAllByRole("button")
         .map((b) => b.textContent),
-    ).toEqual([
-      "All2",
-      "Revenue1",
-      "Stores0",
-      "Ads0",
-      "Ad monetization0",
-      "Analytics0",
-      "Attribution0",
-    ]);
+    ).toEqual(["All2", "Revenue1"]);
     click(/^Connect Example Revenue/);
     const dialog = await screen.findByRole("dialog", { name: "Connect Example Revenue" });
     fireEvent.click(within(dialog).getByRole("button", { name: /How to get the key/ }));
@@ -787,7 +781,7 @@ describe("setup wizard", () => {
     expect(checklist.queryByText("Sources: none connected yet")).toBeNull();
     expect(screen.queryByText(/Connect a source so your agent has data/)).toBeNull();
     // R-23: no data yet, so Done asks the health check, not the founder's question
-    expect(screen.getByRole("region", { name: "Question for your agent" })).toHaveTextContent(
+    expect(screen.getByRole("region", { name: "Ask your agent" })).toHaveTextContent(
       HEALTH_QUESTION,
     );
   });

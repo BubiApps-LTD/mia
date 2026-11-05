@@ -62,6 +62,8 @@ from mia.demo.identity import (
     DemoCampaign,
     DemoIdentity,
     build_identity,
+    demo_account_name,
+    demo_project_connection_name,
 )
 from mia.demo.truths import (
     CohortRevenueTruth,
@@ -953,10 +955,18 @@ def register_projects(store: ProjectStore, world: DemoWorld) -> int:
         (c.connection_id, c.source, "account", c.display_name, None) for c in identity.connections
     ]
     connections += [
-        (s.connection_id, s.source, "account", f"Demo Studio {s.source}", None) for s in world.store_accounts
+        (s.connection_id, s.source, "account", demo_account_name(s.source), None)
+        for s in world.store_accounts
     ]
+    project_names = {p.project_id: p.name for p in identity.projects}
     connections += [
-        (f"conn-revenuecat-{pid.removeprefix('prj-')}", REVENUE_SOURCE, "project", f"RevenueCat {pid}", pid)
+        (
+            f"conn-revenuecat-{pid.removeprefix('prj-')}",
+            REVENUE_SOURCE,
+            "project",
+            demo_project_connection_name(REVENUE_SOURCE, project_names[pid]),
+            pid,
+        )
         for pid in sorted(world.rc_projects)
     ]
     for cid, source, level, name, owner in connections:

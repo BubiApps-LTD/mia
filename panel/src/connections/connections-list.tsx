@@ -9,6 +9,7 @@ import { EmptyState, QueryState } from "@/components/states";
 import { Badge } from "@/components/ui/badge";
 import { HealthBadge, KindBadge, SyncLine } from "@/connections/parts";
 import { connectionProjects, noSyncReason, unassignedCount } from "@/connections/state";
+import { unassignedText } from "@/projects/overview-state";
 import { ProviderMark } from "@/sources/provider-mark";
 import { isProviderId } from "@/sources/shared";
 import { SourceCatalogDialog } from "@/sources/source-catalog";
@@ -80,7 +81,8 @@ export function ConnectionsList() {
         >
           <InboxIcon aria-hidden="true" className="size-4 text-warning" />
           <span>
-            {waiting} {waiting === 1 ? "item isn't" : "items aren't"} in a project yet.
+            {/* the words Projects uses too (P13.32) */}
+            {unassigned.data === undefined ? null : unassignedText(unassigned.data)}.
           </span>
           <Link to="/connections/unassigned" className="font-medium text-primary underline">
             Review

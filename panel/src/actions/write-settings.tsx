@@ -2,7 +2,7 @@
 
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { type SyntheticEvent, useState } from "react";
+import { type SyntheticEvent, useId, useState } from "react";
 
 import type { AccountInfo, LimitInfo, PlatformSettings, WriteSettings } from "@/api/client";
 import { errorMessage, useApi } from "@/api/context";
@@ -185,7 +185,8 @@ function AccountLimit({ platform, account }: { platform: string; account: Accoun
           void save(false);
         }}
       >
-        <Field label={`Daily increase limit for ${label}`}>
+        {/* the sentence above names the account; the labels only name the field (P13.32) */}
+        <Field label="Amount per day" hiddenLabel={`for ${label}`}>
           {(id) => (
             <Input
               id={id}
@@ -198,7 +199,7 @@ function AccountLimit({ platform, account }: { platform: string; account: Accoun
             />
           )}
         </Field>
-        <Field label={`Currency for ${label}`}>
+        <Field label="Currency" hiddenLabel={`for ${label}`}>
           {(id) => (
             <Input
               id={id}
@@ -212,11 +213,10 @@ function AccountLimit({ platform, account }: { platform: string; account: Accoun
             />
           )}
         </Field>
-        <Button type="submit" size="sm">
-          Save limit
-        </Button>
+        {/* the buttons are as tall as the inputs, so their edges line up (P13.32) */}
+        <Button type="submit">Save limit</Button>
         {current === null ? null : (
-          <Button type="button" size="sm" variant="outline" onClick={() => void save(true)}>
+          <Button type="button" variant="outline" onClick={() => void save(true)}>
             Clear limit
           </Button>
         )}
@@ -240,7 +240,7 @@ function AccountLimits({ platforms }: { platforms: PlatformSettings[] }) {
         Daily budget increase limit per account
       </h2>
       <p className="text-sm text-muted-foreground">
-        The most all budget increases in one account may add in a day.
+        The most that all budget increases in one account may add together in one day.
       </p>
       <ul className="space-y-4" aria-label="Account limits">
         {accounts.map(({ platform, a }) => (
@@ -475,6 +475,9 @@ function Ceilings({ settings }: { settings: WriteSettings }) {
   const [kindChoice, setKind] = useState("campaign");
   const kind = kinds.includes(kindChoice) ? kindChoice : (kinds[0] ?? "campaign");
   const kindWord = ENTITY_WORDS[kind] ?? sentence(kind);
+  // no campaign to pick yet: the inputs wait too and say why (P13.32)
+  const waiting = kind === "campaign" && campaigns.length === 0;
+  const waitingId = useId();
   const [campaign, setCampaign] = useState("");
   const [entityId, setEntityId] = useState("");
   const [amount, setAmount] = useState("");
@@ -632,8 +635,8 @@ function Ceilings({ settings }: { settings: WriteSettings }) {
                 />
               )}
             </Field>
-          ) : campaigns.length === 0 ? (
-            <p className="max-w-xs self-center text-sm text-muted-foreground">
+          ) : waiting ? (
+            <p id={waitingId} className="mt-6 max-w-xs text-sm text-muted-foreground">
               Campaigns appear here after {platformLabel(selected.platform)} syncs.
             </p>
           ) : (
@@ -662,6 +665,8 @@ function Ceilings({ settings }: { settings: WriteSettings }) {
             {(id) => (
               <Input
                 id={id}
+                disabled={waiting}
+                aria-describedby={waiting ? waitingId : undefined}
                 inputMode="decimal"
                 value={amount}
                 onChange={(e) => {
@@ -675,6 +680,8 @@ function Ceilings({ settings }: { settings: WriteSettings }) {
             {(id) => (
               <Input
                 id={id}
+                disabled={waiting}
+                aria-describedby={waiting ? waitingId : undefined}
                 className="w-20"
                 maxLength={3}
                 value={currency}
@@ -687,9 +694,9 @@ function Ceilings({ settings }: { settings: WriteSettings }) {
           </Field>
           <Button
             type="submit"
-            size="sm"
             className="mt-6"
-            disabled={kind === "campaign" && campaigns.length === 0}
+            disabled={waiting}
+            aria-describedby={waiting ? waitingId : undefined}
           >
             Save ceiling
           </Button>

@@ -73,17 +73,9 @@ describe("source catalog", () => {
       expect((tile.firstElementChild as HTMLElement).className).toContain("h-full");
     }
     const chips = within(screen.getByRole("group", { name: "Categories" })).getAllByRole("button");
-    // P13.20 (V-29): the glossary's words, and "Code" for the GitHub tile
-    expect(chips.map((c) => c.textContent)).toEqual([
-      "All4",
-      "Revenue1",
-      "Stores0",
-      "Ads1",
-      "Ad monetization0",
-      "Analytics0",
-      "Attribution0",
-      "Code1",
-    ]);
+    // P13.20 (V-29): the glossary's words, and "Code" for the GitHub tile; P13.32: a category with no
+    // source on this screen has no chip
+    expect(chips.map((c) => c.textContent)).toEqual(["All4", "Revenue1", "Ads1", "Code1"]);
     expect(chips[0]).toHaveAttribute("aria-pressed", "true");
     expect(
       screen.getByText("Shared: connect once, assign to the projects you choose"),
@@ -131,7 +123,9 @@ describe("source catalog", () => {
     renderWithApi(fake, <SourceCatalog projectId="p-snap" exclude={["revenuecat"]} />);
     await screen.findByRole("list", { name: "Sources" });
     expect(tileNames()).toEqual(["example_ads", "ecb_fx", "github"]);
-    expect(screen.getByRole("button", { name: "Revenue0" })).toBeInTheDocument();
+    // P13.32: its only source is listed above, so the Revenue chip is gone, not "Revenue 0"
+    expect(screen.queryByRole("button", { name: /^Revenue/ })).toBeNull();
+    expect(screen.getByRole("button", { name: "Ads1" })).toBeInTheDocument();
     expect(screen.queryByText(/connected to this project/)).toBeNull();
   });
 

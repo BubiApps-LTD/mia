@@ -431,9 +431,9 @@ const UNASSIGNED_KINDS = [
 ] as const;
 
 /**
- * "Needs your attention" names what has no project (P13.27, R-04): "2 campaigns have no project yet",
- * "1 campaign and 1 store app have no project yet"; "At least …" when the list was cut short. `null`
- * when everything has a project.
+ * "Needs your attention" names what has no project (P13.27, R-04): "2 campaigns aren't in a project yet",
+ * "1 campaign and 1 store app aren't in a project yet"; "At least …" when the list was cut short. `null`
+ * when everything has a project. Projects and Connections both say it in these words (P13.32).
  */
 export function unassignedText(
   unassigned: Pick<UnassignedList, "campaigns" | "store_apps" | "ad_units" | "truncated">,
@@ -448,7 +448,7 @@ export function unassignedText(
   const last = texts.pop() ?? "";
   const listed = texts.length === 0 ? last : `${texts.join(", ")} and ${last}`;
   const subject = unassigned.truncated ? `At least ${listed}` : listed;
-  return `${subject} ${total === 1 ? "has" : "have"} no project yet`;
+  return `${subject} ${total === 1 ? "isn't" : "aren't"} in a project yet`;
 }
 
 /**

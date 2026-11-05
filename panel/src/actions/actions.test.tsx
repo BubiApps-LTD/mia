@@ -656,7 +656,7 @@ describe("Approvals page", () => {
       ),
     ).toBeInTheDocument();
     expect(
-      screen.getByLabelText("Daily increase limit for Snap Notes Ads (123-456-7890)"),
+      screen.getByLabelText("Amount per day for Snap Notes Ads (123-456-7890)"),
     ).toBeInTheDocument();
     // the account select names the account; the campaign is picked from synced campaigns
     const account = screen.getByLabelText("Ad account");
@@ -674,18 +674,37 @@ describe("Approvals page", () => {
     ).toBeInTheDocument();
     expect(screen.queryByLabelText("Campaign")).toBeNull();
     expect(screen.getByRole("button", { name: "Save ceiling" })).toBeDisabled();
+    // P13.32: the ceiling inputs wait with the button and say why
+    for (const name of ["Ceiling per day", "Ceiling currency"]) {
+      const input = screen.getByLabelText(name);
+      expect(input).toBeDisabled();
+      expect(input).toHaveAccessibleDescription("Campaigns appear here after Google Ads syncs.");
+    }
+    // P13.32: grammatical helper copy; the field labels don't repeat the sentence above them, and the
+    // limit's buttons are as tall as its inputs
+    expect(
+      screen.getByText(
+        "The most that all budget increases in one account may add together in one day.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/^Daily increase limit for/)).toBeNull();
+    expect(screen.getAllByText(/^Amount per day/).length).toBeGreaterThan(0);
+    for (const button of screen.getAllByRole("button", { name: "Save limit" })) {
+      expect(button).toHaveAttribute("data-size", "default");
+    }
+    expect(screen.getByRole("button", { name: "Save ceiling" })).toHaveAttribute(
+      "data-size",
+      "default",
+    );
 
     // a switch saves at once and says so; the account limit saves with its button and says so
     fireEvent.click(screen.getByRole("switch", { name: /Meta Ads: Pause or resume a campaign/ }));
     expect(
       await within(screen.getByRole("group", { name: /for Meta Ads/ })).findByText("Saved."),
     ).toBeInTheDocument();
-    fireEvent.change(
-      screen.getByLabelText("Daily increase limit for Snap Notes Ads (123-456-7890)"),
-      {
-        target: { value: "40" },
-      },
-    );
+    fireEvent.change(screen.getByLabelText("Amount per day for Snap Notes Ads (123-456-7890)"), {
+      target: { value: "40" },
+    });
     fireEvent.click(screen.getAllByRole("button", { name: "Save limit" })[1] as HTMLElement);
     await expect.poll(() => server.requests.length).toBe(2);
     expect(server.requests[1]).toEqual({

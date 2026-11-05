@@ -294,8 +294,9 @@ function ProjectDetailsForm({ detail }: { detail: ProjectDetail }) {
 
   return (
     <section className="max-w-xl space-y-3" aria-labelledby="project-settings">
+      {/* the heading names all three fields below it (P13.32) */}
       <h2 id="project-settings" className="text-lg font-semibold">
-        Name
+        Name and description
       </h2>
       <form className="space-y-3" onSubmit={(event) => void save(event)} noValidate>
         <Field label="Project name">

@@ -28,6 +28,28 @@ from zoneinfo import ZoneInfo
 
 DEFAULT_SEED = 20260101
 AD_NETWORKS: tuple[str, ...] = ("apple_ads", "google_ads", "meta_ads", "tiktok_ads")
+DEMO_ACCOUNT_OWNER = "Demo Studio"
+SOURCE_LABELS: dict[str, str] = {
+    "apple_ads": "Apple Ads",
+    "google_ads": "Google Ads",
+    "meta_ads": "Meta Ads",
+    "tiktok_ads": "TikTok Ads",
+    "app_store_connect": "App Store Connect",
+    "google_play": "Google Play",
+    "revenuecat": "RevenueCat",
+}
+"""The product name the panel shows for each demo source (P13.32): connection names never show raw keys."""
+
+
+def demo_account_name(source: str) -> str:
+    """The display name of the demo studio's account-level connection to ``source``."""
+    return f"{DEMO_ACCOUNT_OWNER} · {SOURCE_LABELS[source]}"
+
+
+def demo_project_connection_name(source: str, project_name: str) -> str:
+    """The display name of a project-level demo connection, e.g. "RevenueCat · Habit Harbor"."""
+    return f"{SOURCE_LABELS[source]} · {project_name}"
+
 
 Platform = Literal["ios", "android"]
 Level = Literal["account", "project"]
@@ -274,7 +296,7 @@ def build_identity(seed: int = DEFAULT_SEED, *, projects_count: int = DEFAULT_PR
         )
 
     connections = tuple(
-        DemoConnection(f"conn-{source}", source, "account", f"Demo Studio {source}", None)
+        DemoConnection(f"conn-{source}", source, "account", demo_account_name(source), None)
         for source in AD_NETWORKS
     )
     accounts: list[DemoAdAccount] = []

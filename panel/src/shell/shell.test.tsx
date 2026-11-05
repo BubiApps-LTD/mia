@@ -403,7 +403,9 @@ describe("project switcher and tabs (P13.04)", () => {
 
   it("opens a deep link to a tab directly (BUG-08)", async () => {
     renderAt(new FakePanel(), "/projects/p-1/settings");
-    expect(await screen.findByRole("heading", { level: 2, name: "Name" })).toBeInTheDocument();
+    expect(
+      await screen.findByRole("heading", { level: 2, name: "Name and description" }),
+    ).toBeInTheDocument();
   });
 });
 

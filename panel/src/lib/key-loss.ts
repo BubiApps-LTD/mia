@@ -9,3 +9,18 @@
  */
 export const KEY_LOSS_LINE =
   "If you lose it, your data and backups are safe, but you'll need to re-enter every source key, on this server or a new one.";
+
+/**
+ * The scp line that copies the key file shown above it (P13.32): the real path, never a placeholder; a
+ * path with characters a shell would split or expand is single-quoted.
+ */
+export function copyKeyCommand(path: string): string {
+  const quote = (text: string) =>
+    /^[\w@%+=:,./-]+$/.test(text) ? text : `'${text.replaceAll("'", "'\\''")}'`;
+  const name =
+    path
+      .split("/")
+      .filter((part) => part !== "")
+      .pop() ?? "mia_master_key";
+  return `scp ${quote(`you@your-server:${path}`)} ${quote(`./${name}`)}`;
+}

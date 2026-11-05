@@ -981,14 +981,11 @@ function DoneStep({ setup }: { setup: SetupState }) {
           )}
         </ul>
       </section>
-      <p>
-        {sourcesReady
-          ? "Ask your agent:"
-          : "Connect a source so your agent has data to read, then ask your agent:"}
-      </p>
+      {/* one label for the question (P13.32): the block's own "Ask your agent" */}
+      {sourcesReady ? null : <p>Connect a source so your agent has data to read first.</p>}
       <CodeBlock
         code={{
-          label: "Question for your agent",
+          label: "Ask your agent",
           text: hasData ? FOUNDER_QUESTION : HEALTH_QUESTION,
         }}
       />

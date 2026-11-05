@@ -12,7 +12,7 @@ import {
   setCsrfToken,
   type SettingsState,
 } from "@/api/client";
-import { KEY_LOSS_LINE } from "@/lib/key-loss";
+import { copyKeyCommand, KEY_LOSS_LINE } from "@/lib/key-loss";
 import { createAppRouter } from "@/router";
 import { expectAccessible } from "@/test/axe";
 
@@ -244,6 +244,15 @@ describe("settings sub-pages (P13.12)", () => {
     expect(screen.queryByRole("region", { name: "Public URL" })).toBeNull();
   });
 
+  it("quotes a key file path a shell would split in the copy command (P13.32)", () => {
+    expect(copyKeyCommand("/data/mia_master_key")).toBe(
+      "scp you@your-server:/data/mia_master_key ./mia_master_key",
+    );
+    expect(copyKeyCommand("/srv/my keys/it's.key")).toBe(
+      "scp 'you@your-server:/srv/my keys/it'\\''s.key' './it'\\''s.key'",
+    );
+  });
+
   it("shows the master key file path and how to copy it off the server", async () => {
     renderPanel(new FakeSettings(), "/settings/security");
     const key = await section("Encryption key");
@@ -251,7 +260,11 @@ describe("settings sub-pages (P13.12)", () => {
     expect(
       within(key).getByRole("heading", { name: "Copy key file off the server" }),
     ).toBeInTheDocument();
-    expect(key).toHaveTextContent("scp you@your-server:/path/to/mia_master_key");
+    // P13.32: the copy command uses the path shown above it, not a placeholder
+    expect(key).toHaveTextContent(
+      "scp you@your-server:/run/secrets/mia_master_key ./mia_master_key",
+    );
+    expect(key).not.toHaveTextContent("/path/to/");
     // P13.28 (R-21): plain words for where the key lives and how to copy it
     expect(key).toHaveTextContent("Kept inA key file on this server");
     expect(key).toHaveTextContent(

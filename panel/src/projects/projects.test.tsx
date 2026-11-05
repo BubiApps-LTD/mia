@@ -587,8 +587,11 @@ describe("projects", () => {
     renderPanel(server, "/projects/p-1");
     await screen.findByRole("heading", { level: 1, name: "Snap" });
     await openTab("Settings");
-    // V-39: a plain heading and a description that says what it is for
-    expect(screen.getByRole("heading", { level: 2, name: "Name" })).toBeInTheDocument();
+    // V-39: a plain heading and a description that says what it is for; P13.32: the heading matches
+    // the section's fields (name, other names, description)
+    expect(
+      screen.getByRole("heading", { level: 2, name: "Name and description" }),
+    ).toBeInTheDocument();
     expect(screen.getByLabelText("Description (optional)")).toHaveAccessibleDescription(
       "A sentence your agent sees about this project.",
     );

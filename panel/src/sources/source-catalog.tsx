@@ -80,7 +80,7 @@ export function SourceCatalog({
   const summaries = useConnections().data;
   const search = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
-  const [filter, setFilter] = useState<Filter>("all");
+  const [chosen, setFilter] = useState<Filter>("all");
   const [open, setOpen] = useState<string | null>(null);
 
   useEffect(() => {
@@ -101,7 +101,14 @@ export function SourceCatalog({
   }
   const all = cards.data.filter((c) => !exclude.includes(c.source));
   // the wizard's next step is GitHub itself, so its catalog has no GitHub tile and no "Code" chip
-  const categories = inWizard ? CARD_CATEGORIES.filter((c) => c.id !== "code") : CARD_CATEGORIES;
+  // a category with no source on this screen has no chip (P13.32); a chosen one that empties falls back
+  const categories = (inWizard ? CARD_CATEGORIES.filter((c) => c.id !== "code") : CARD_CATEGORIES)
+    .map((c) => ({
+      ...c,
+      count: c.id === "code" ? 1 : all.filter((s) => s.category === c.id).length,
+    }))
+    .filter((c) => c.count > 0);
+  const filter: Filter = categories.some((c) => c.id === chosen) ? chosen : "all";
   const total = all.length + (inWizard ? 1 : 2); // and the built-in ECB (and GitHub) tiles
   const connectedCount = all.filter((c) => connectedOf(c).length > 0).length;
   const recommended = (card: SourceCard) => inWizard && RECOMMENDED.includes(card.source);
@@ -160,9 +167,7 @@ export function SourceCatalog({
             <Chip
               key={category.id}
               label={category.label}
-              count={
-                category.id === "code" ? 1 : all.filter((c) => c.category === category.id).length
-              }
+              count={category.count}
               pressed={filter === category.id}
               onClick={() => {
                 setFilter(category.id);
