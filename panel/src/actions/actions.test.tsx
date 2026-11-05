@@ -737,6 +737,51 @@ describe("Approvals page", () => {
       },
     ]);
   });
+  it("sets a ceiling on an ad set or ad group the budget change targets (P13 review r1)", async () => {
+    const server = new FakeActions();
+    const meta = server.settings.platforms[0];
+    if (meta === undefined) throw new Error("fixture");
+    meta.actions.push({
+      action_type: "set_daily_budget",
+      entity_kinds: ["campaign", "adset"],
+      description: "Change a daily budget.",
+      supported: true,
+      enabled: true,
+    });
+    const account = meta.accounts[0];
+    if (account === undefined) throw new Error("fixture");
+    account.campaigns = []; // an ad set ceiling needs no synced campaign
+    server.settings.ceilings = [
+      { connection_id: "conn-meta", entity: "adset/s7", amount: "80", currency: "USD" },
+    ];
+    renderPanel(server, "/actions/guardrails");
+    await screen.findByRole("switch", { name: /Allow ad account changes/ });
+    expect(
+      within(screen.getByRole("list", { name: "Budget ceilings" })).getByText(/Ad set s7/),
+    ).toBeInTheDocument();
+    const appliesTo = screen.getByLabelText("Applies to");
+    expect(
+      within(appliesTo)
+        .getAllByRole("option")
+        .map((o) => o.textContent),
+    ).toEqual(["Campaign", "Ad set"]);
+    fireEvent.change(appliesTo, { target: { value: "adset" } });
+    expect(screen.queryByText(/Campaigns appear here/)).toBeNull();
+    const save = screen.getByRole("button", { name: "Save ceiling" });
+    expect(save).toBeEnabled();
+    fireEvent.click(save);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Enter the ad set ID.");
+    expect(server.requests).toEqual([]);
+    fireEvent.change(screen.getByLabelText("Ad set ID"), { target: { value: " 2385 " } });
+    fireEvent.change(screen.getByLabelText("Ceiling per day"), { target: { value: "90" } });
+    fireEvent.click(save);
+    await expect.poll(() => server.requests.length).toBe(1);
+    expect(server.requests[0]).toEqual({
+      method: "PUT",
+      path: "/api/actions/settings/budget-ceiling",
+      body: { connection_id: "conn-meta", entity: "adset/2385", amount: "90", currency: "USD" },
+    });
+  });
 });
 
 describe("Approvals accessibility (P2.10)", () => {

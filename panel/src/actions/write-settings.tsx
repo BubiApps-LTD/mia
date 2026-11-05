@@ -445,9 +445,19 @@ const ENTITY_WORDS: Record<string, string> = {
   adgroup: "Ad group",
 };
 
+/** The entity kinds a daily budget change targets on `platform` (Meta ad sets, TikTok ad groups too). */
+function budgetKinds(settings: WriteSettings, platform: string | undefined): string[] {
+  const kinds = settings.platforms
+    .find((p) => p.platform === platform)
+    ?.actions.find((a) => a.action_type === "set_daily_budget")?.entity_kinds;
+  return kinds !== undefined && kinds.length > 0 ? kinds : ["campaign"];
+}
+
 /**
  * Daily budget ceilings (R-08): the account as "Snap Notes Ads (123-456-7890)" and a campaign picker fed by
- * the account's synced campaigns; before the first sync it says when they appear. No typed IDs.
+ * the account's synced campaigns; before the first sync it says when they appear. Where a budget sits on an
+ * ad set or ad group (Meta ad set budgets, TikTok with CBO off), "Applies to" picks that level and its ID
+ * is typed, as no ad set list is synced (P13 review r1).
  */
 function Ceilings({ settings }: { settings: WriteSettings }) {
   const client = useApi();
@@ -458,7 +468,12 @@ function Ceilings({ settings }: { settings: WriteSettings }) {
   const [connectionId, setConnectionId] = useState(accounts[0]?.connection_id ?? "");
   const selected = accounts.find((a) => a.connection_id === connectionId) ?? accounts[0];
   const campaigns = selected?.campaigns ?? [];
+  const kinds = budgetKinds(settings, selected?.platform);
+  const [kindChoice, setKind] = useState("campaign");
+  const kind = kinds.includes(kindChoice) ? kindChoice : (kinds[0] ?? "campaign");
+  const kindWord = ENTITY_WORDS[kind] ?? sentence(kind);
   const [campaign, setCampaign] = useState("");
+  const [entityId, setEntityId] = useState("");
   const [amount, setAmount] = useState("");
   const [currency, setCurrency] = useState("USD");
   const [error, setError] = useState<string | null>(null);
@@ -535,15 +550,20 @@ function Ceilings({ settings }: { settings: WriteSettings }) {
           className="flex flex-wrap items-start gap-2"
           onSubmit={(e: SyntheticEvent) => {
             e.preventDefault();
-            if (campaign === "") {
+            const id = kind === "campaign" ? campaign : entityId.trim();
+            if (id === "") {
               setSaved(null);
-              setError("Choose a campaign.");
+              setError(
+                kind === "campaign"
+                  ? "Choose a campaign."
+                  : `Enter the ${kindWord.toLowerCase()} ID.`,
+              );
               return;
             }
             void save(
               {
                 connection_id: selected.connection_id,
-                entity: `campaign/${campaign}`,
+                entity: `${kind}/${id}`,
                 amount: amount.trim(),
                 currency: currency.trim(),
               },
@@ -560,6 +580,7 @@ function Ceilings({ settings }: { settings: WriteSettings }) {
                 onChange={(e) => {
                   setConnectionId(e.target.value);
                   setCampaign("");
+                  setEntityId("");
                   setSaved(null);
                 }}
               >
@@ -571,7 +592,42 @@ function Ceilings({ settings }: { settings: WriteSettings }) {
               </select>
             )}
           </Field>
-          {campaigns.length === 0 ? (
+          {kinds.length > 1 ? (
+            <Field label="Applies to">
+              {(id) => (
+                <select
+                  id={id}
+                  className={SELECT_CLASS}
+                  value={kind}
+                  onChange={(e) => {
+                    setKind(e.target.value);
+                    setEntityId("");
+                    setSaved(null);
+                  }}
+                >
+                  {kinds.map((k) => (
+                    <option key={k} value={k}>
+                      {ENTITY_WORDS[k] ?? sentence(k)}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </Field>
+          ) : null}
+          {kind !== "campaign" ? (
+            <Field label={`${kindWord} ID`}>
+              {(id) => (
+                <Input
+                  id={id}
+                  value={entityId}
+                  onChange={(e) => {
+                    setSaved(null);
+                    setEntityId(e.target.value);
+                  }}
+                />
+              )}
+            </Field>
+          ) : campaigns.length === 0 ? (
             <p className="max-w-xs self-center text-sm text-muted-foreground">
               Campaigns appear here after {platformLabel(selected.platform)} syncs.
             </p>
@@ -624,7 +680,12 @@ function Ceilings({ settings }: { settings: WriteSettings }) {
               />
             )}
           </Field>
-          <Button type="submit" size="sm" className="mt-6" disabled={campaigns.length === 0}>
+          <Button
+            type="submit"
+            size="sm"
+            className="mt-6"
+            disabled={kind === "campaign" && campaigns.length === 0}
+          >
             Save ceiling
           </Button>
         </form>
