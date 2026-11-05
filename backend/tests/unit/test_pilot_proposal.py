@@ -87,3 +87,31 @@ def test_runlog_row_carries_the_commit_time_and_stays_in_order() -> None:
     stamp = re.search(r"^> Last updated: (\d{4}-\d{2}-\d{2})", DOC.read_text(encoding="utf-8"), re.M)
     assert stamp, "no Last updated stamp"
     assert stamp.group(1) >= p11[0][:10], f"stamp {stamp.group(1)} predates the P11.01 row {p11[0]}"
+
+
+def _sources(cell: str) -> set[str]:
+    return set(re.findall(r"`([a-z0-9_]+)`", cell))
+
+
+def test_apple_ads_is_in_the_pilot_for_simple_kashbok() -> None:
+    """P11.24: the owner gave Apple Ads API access on 2026-11-05, so Simple Kashbok pilots ``apple_ads``,
+    Q-05 is no longer stated as unsupported and Apple Ads leaves the docs-verified list (ADR-0033 note)."""
+    confirmed = {app["App"]: app for app in _table("## Confirmed pilot (2026-11-04)")}
+    kashbok = confirmed["Simple Kashbok"]
+    assert "apple_ads" in _sources(kashbok["Sources in the pilot"])
+    assert "apple_ads" not in _sources(kashbok["Not in the pilot"])
+    shipped = {path.name for path in CONNECTORS.iterdir() if (path / "__init__.py").exists()}
+    for app in confirmed.values():
+        missing = _sources(app["Sources in the pilot"]) - shipped
+        assert not missing, f"{app['App']}: {sorted(missing)}"
+    todo = (REPO / "TODO.md").read_text(encoding="utf-8")
+    p1105 = next(line for line in todo.splitlines() if "**P11.05 —" in line)
+    unsupported = [part for part in re.split(r"[.;] ", p1105) if "unsupported" in part]
+    assert unsupported, p1105
+    assert not any("Apple Ads" in part or "Q-05" in part for part in unsupported), p1105
+    readme = (REPO / "docs" / "connectors" / "README.md").read_text(encoding="utf-8")
+    docs_verified = next(line for line in readme.splitlines() if "**docs-verified**" in line)
+    assert "Apple Ads" not in docs_verified.split("**docs-verified**", 1)[1], docs_verified
+    adr_dir = REPO / "docs" / "architecture" / "adr"
+    adr = (adr_dir / "0033-internal-pilot-first-and-docs-verified-connectors.md").read_text(encoding="utf-8")
+    assert "## Note 2026-11-05: Apple Ads joins the pilot" in adr

@@ -1,6 +1,6 @@
 # Source catalog
 
-> Last updated: 2026-11-04 — ADR-0033 · Source: blueprint §10, §10.1, §10.2 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-11-05 — P11.24 · Source: blueprint §10, §10.1, §10.2 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 The information in this section was verified against official documentation on 2026-10-30 (references [§29](../reference/bibliography.md)). The "(SP-xx)" mark indicates a point that could not be verified and will be closed by a spike. Each connector's `connector.yaml` file is generated from this section; changes require an ADR.
 
@@ -28,7 +28,7 @@ The information in this section was verified against official documentation on 2
 
 ## Real-account verification
 
-Every connector is tested against fixtures written from the official API documentation. Checked on a real BubiApps account (live-check and re-recorded fixtures): RevenueCat, Google Play, GA4, AppLovin MAX, ECB FX; App Store Connect and Google Ads follow in the pilot (P4.25, P4.17). The rest ship **docs-verified** because BubiApps has no account for them: AdMob, Meta Ads, Apple Ads, TikTok Ads, Adapty, Superwall, AppsFlyer, Adjust, Tenjin and the BigQuery bridge ([ADR-0033](../architecture/adr/0033-internal-pilot-first-and-docs-verified-connectors.md)). User reports from real accounts close the gap after launch (P12.15).
+Every connector is tested against fixtures written from the official API documentation. Checked on a real BubiApps account (live-check and re-recorded fixtures): RevenueCat, Google Play, GA4, AppLovin MAX, ECB FX, Apple Ads (reads, P11.19–P11.24; no real write sent yet); App Store Connect and Google Ads follow in the pilot (P4.25, P4.17). The rest ship **docs-verified** because BubiApps has no account for them: AdMob, Meta Ads, TikTok Ads, Adapty, Superwall, AppsFlyer, Adjust, Tenjin and the BigQuery bridge ([ADR-0033](../architecture/adr/0033-internal-pilot-first-and-docs-verified-connectors.md)). User reports from real accounts close the gap after launch (P12.15).
 
 ## Common notes
 
