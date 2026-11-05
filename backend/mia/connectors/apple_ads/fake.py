@@ -40,13 +40,15 @@ and reaches no network. It answers the way the documented API does:
   with ``pagination.totalCount``; ``GET /v1/change-history/<detailId>`` answers the object's changed fields
   (``details[].changes[]`` with ``oldValues``/``newValues`` lists).
 - Campaign-level negative keywords have no ``adGroupId``.
-- Writes (P9.08): ``PUT /v1/campaigns/<id>`` (``{"campaign": {status, dailyBudgetAmount,
-  countriesOrRegions}}``), ``PUT /v1/adgroups/<id>`` (``status``, ``defaultBidAmount``), ``PUT
-  /v1/keywords/<id>`` (``status``, ``bidAmount``); ``POST`` (create) and ``PUT`` (``[{id, status}]``) of
-  ``/v1/adgroups/<id>/keywords`` and ``.../negative-keywords`` (ad group or campaign), ``{"data": [...]}``.
-  A bulk create answers the created items and an ``error`` per refused item (``refuse_texts`` or a keyword
-  the parent has), so a bulk call can apply only in part. A field the object does not take, a wrong status or
-  currency is HTTP 400; ``write_failure`` forces an error without applying, ``answer_after_apply`` applies
+- Writes (P9.08, Platform API shape P11.23): ``PUT /v1/campaigns/<id>`` (``status``, ``dailyBudgetAmount``,
+  ``countriesOrRegions``), ``PUT /v1/adgroups/<id>`` (``status``, ``defaultBidAmount``), ``PUT
+  /v1/keywords/<id>`` (``status``, ``bidAmount``), the fields themselves (a ``campaign`` wrapper or any other
+  field is HTTP 400); ``POST /v1/keywords|negative-keywords/bulk-create`` (``data`` names ``campaignId`` and,
+  for a keyword or an ad group's negative keyword, ``adGroupId``) and ``.../bulk-update`` (``data`` ``{id,
+  status}``), ``{"items": [{"correlationId", "data"}]}``; the v5 nested paths (``/adgroups/<id>/keywords``)
+  are HTTP 404 and a ``{"data": [...]}`` body HTTP 400. A bulk create answers ``{"result": [{correlationId,
+  data | error}]}``, an ``error`` per refused item (``refuse_texts`` or a keyword the parent has), so a bulk
+  call can apply only in part; a bulk update applies all or nothing. A wrong status or currency is HTTP 400; ``write_failure`` forces an error without applying, ``answer_after_apply`` applies
   and then answers that HTTP status (a lost response). Every write is kept in ``writes``.
 - ``rate_remaining`` adds ``RateLimit-Remaining``/``RateLimit-Reset`` to every answer.
 
@@ -76,6 +78,7 @@ from mia.connectors.base.http import Request, Response
 JSON: Final = {"Content-Type": "application/json"}
 KEYWORDS: Final = "keywords"
 NEGATIVES: Final = "negative-keywords"
+BULK: Final = ("bulk-create", "bulk-update")
 ENTITY_QUERIES: Final = ("campaigns", "adgroups", KEYWORDS, NEGATIVES)
 DOCS_ACCOUNT: Final = NO_ACCOUNT
 CAMPAIGN_IOS: Final = "1100000001"
@@ -326,6 +329,28 @@ def _error(status: int, code: str, message: str) -> Response:
     )
 
 
+def _bulk_items(body: Mapping[str, Any]) -> list[tuple[str, dict[str, Any]]] | Response:
+    """A Platform API bulk body ``{"items": [{"correlationId", "data"}]}`` (P11.23) as (correlation ID,
+    data) pairs; anything else (the v5 ``{"data": [...]}``, a missing or repeated correlation ID) HTTP 400."""
+    items = body.get("items")
+    if set(body) != {"items"} or not isinstance(items, list) or not items:
+        return _error(400, "INVALID_BODY", "A bulk request is {items: [{correlationId, data}]}")
+    out: list[tuple[str, dict[str, Any]]] = []
+    for item in items:
+        if (
+            not isinstance(item, Mapping)
+            or set(item) != {"correlationId", "data"}
+            or not isinstance(item["correlationId"], str)
+            or not item["correlationId"]
+            or not isinstance(item["data"], dict)
+        ):
+            return _error(400, "INVALID_BODY", "A bulk item is {correlationId, data}")
+        out.append((item["correlationId"], item["data"]))
+    if len({c for c, _ in out}) != len(out):
+        return _error(400, "INVALID_BODY", "A correlationId is repeated")
+    return out
+
+
 def _unb64(part: str) -> bytes:
     return base64.urlsafe_b64decode(part + "=" * (-len(part) % 4))
 
@@ -413,7 +438,11 @@ class FakeAppleAdsApi:
         if request.method == "GET":
             return self._get(account, path, query)
         body = json.loads(request.content or b"{}")
-        if request.method == "PUT" or path[-1] in (KEYWORDS, NEGATIVES):
+        if (
+            request.method == "PUT"
+            or path[-1] in BULK
+            or (len(path) == 3 and path[-1] in (KEYWORDS, NEGATIVES))
+        ):
             return self._write(account, request.method, path, body)
         self.bodies_seen.append(("/".join(path), body))
         if len(path) == 2 and path[1] == "query" and path[0] in ENTITY_QUERIES:
@@ -518,16 +547,20 @@ class FakeAppleAdsApi:
         if self.write_failure is not None:
             status, code, message = self.write_failure
             return _error(status, code, message)
-        obj = self._find(account, path[0], path[1]) if len(path) >= 2 else None
-        if obj is None:
-            return _error(404, "NOT_FOUND", f"No object at {'/'.join(path)}")
-        if len(path) == 2 and method == "PUT":
+        if method == "POST" and len(path) == 2 and path[0] in (KEYWORDS, NEGATIVES) and path[1] in BULK:
+            items = _bulk_items(body)
+            if isinstance(items, Response):
+                answer = items
+            elif path[1] == "bulk-create":
+                answer = self._create(account, path[0], items)
+            else:
+                answer = self._bulk_update(account, path[0], items)
+        elif method == "PUT" and len(path) == 2 and path[0] in ("campaigns", "adgroups", KEYWORDS):
+            obj = self._find(account, path[0], path[1])
+            if obj is None:
+                return _error(404, "NOT_FOUND", f"No object at {'/'.join(path)}")
             answer = self._update(account, path[0], obj, body)
-        elif len(path) == 3 and method == "POST":
-            answer = self._create(account, path[0], obj, path[2], body)
-        elif len(path) == 3 and method == "PUT":
-            answer = self._bulk_update(account, path[0], path[1], path[2], body)
-        else:
+        else:  # the Campaign Management v5 nested keyword paths are not the Platform API's
             answer = _error(404, "NOT_FOUND", "Unknown path")
         if answer.status == 200 and self.answer_after_apply is not None:
             return Response(
@@ -540,21 +573,16 @@ class FakeAppleAdsApi:
                 and isinstance(value.get("amount"), str) and float(value["amount"]) > 0)  # fmt: skip
 
     def _update(self, account: FakeAccount, kind: str, obj: dict[str, Any], body: dict[str, Any]) -> Response:
+        """``PUT /v1/<type>/<id>`` with the changed fields themselves (P11.23: no ``campaign`` wrapper)."""
         if kind == "campaigns":
-            fields = body.get("campaign")
-            if not isinstance(fields, dict) or set(body) - {
-                "campaign",
-                "clearGeoTargetingOnCountryOrRegionChange",
-            }:
-                return _error(400, "INVALID_BODY", "A campaign update is {campaign: {...}}")
             allowed, statuses = {"status", "dailyBudgetAmount", "countriesOrRegions"}, ("ENABLED", "PAUSED")
         elif kind == "adgroups":
-            fields, allowed, statuses = body, {"status", "defaultBidAmount"}, ("ENABLED", "PAUSED")
+            allowed, statuses = {"status", "defaultBidAmount"}, ("ENABLED", "PAUSED")
         else:
-            fields, allowed, statuses = body, {"status", "bidAmount"}, ("ACTIVE", "PAUSED")
-        if not fields or set(fields) - allowed:
-            return _error(400, "INVALID_ATTRIBUTE", f"Invalid fields {sorted(set(fields) - allowed)}")
-        for name, value in fields.items():
+            allowed, statuses = {"status", "bidAmount"}, ("ACTIVE", "PAUSED")
+        if not body or set(body) - allowed:
+            return _error(400, "INVALID_ATTRIBUTE", f"Unrecognized field {sorted(set(body) - allowed)}")
+        for name, value in body.items():
             if name == "status" and value not in statuses:
                 return _error(400, "INVALID_STATUS", f"Invalid status {value}")
             if name.endswith("Amount") and not self._money_ok(account, value):
@@ -563,54 +591,71 @@ class FakeAppleAdsApi:
                 )
             if name == "countriesOrRegions" and (not isinstance(value, list) or not value):
                 return _error(400, "INVALID_COUNTRIES", "A campaign needs a country or region")
-        obj.update(fields)
-        return self._ok({"data": obj})
+        obj.update(body)
+        return self._ok({"result": obj})
 
-    def _create(
-        self, account: FakeAccount, kind: str, parent: dict[str, Any], child: str, body: dict[str, Any]
-    ) -> Response:
-        items = body.get("data")
-        if not isinstance(items, list) or not items or (child == KEYWORDS and kind != "adgroups"):
-            return _error(400, "INVALID_BODY", "A bulk create is {data: [...]}")
-        rows = self._children(account, kind, str(parent["id"]), child)
-        created: list[dict[str, Any]] = []
-        errors: list[dict[str, str]] = []
-        for item in items:
-            text, match = item.get("text"), item.get("matchType")
+    def _parent_of(
+        self, account: FakeAccount, child: str, data: Mapping[str, Any]
+    ) -> tuple[dict[str, Any], list[dict[str, Any]]] | None:
+        """The parent a created keyword names (``campaignId``, ``adGroupId``) and its keywords of ``child``."""
+        campaign = self._find(account, "campaigns", str(data.get("campaignId")))
+        if campaign is None:
+            return None
+        if data.get("adGroupId") is None:
+            if child == KEYWORDS:
+                return None
+            return campaign, self._children(account, "campaigns", str(campaign["id"]), child)
+        group = self._find(account, "adgroups", str(data.get("adGroupId")))
+        if group is None or str(group["campaignId"]) != str(campaign["id"]):
+            return None
+        return group, self._children(account, "adgroups", str(group["id"]), child)
+
+    def _create(self, account: FakeAccount, child: str, items: list[tuple[str, dict[str, Any]]]) -> Response:
+        """``POST /v1/keywords|negative-keywords/bulk-create``: each item created or refused on its own."""
+        allowed = {"campaignId", "adGroupId", "text", "matchType", "status"}
+        if child == KEYWORDS:
+            allowed.add("bidAmount")
+        answered: list[dict[str, Any]] = []
+        for correlation, data in items:
+            if set(data) - allowed:
+                return _error(400, "INVALID_ATTRIBUTE", f"Unrecognized field {sorted(set(data) - allowed)}")
+            found = self._parent_of(account, child, data)
+            if found is None:
+                return _error(400, "INVALID_PARENT", "campaignId (and for a keyword adGroupId) must name it")
+            parent, rows = found
+            if "bidAmount" in data and not self._money_ok(account, data["bidAmount"]):
+                return _error(400, "INVALID_AMOUNT", "bidAmount must be a positive amount")
+            text, match = data.get("text"), data.get("matchType")
             exists = any(r["text"].lower() == str(text).lower() and r["matchType"] == match for r in rows)
             if text in self.refuse_texts or exists or match not in ("EXACT", "BROAD"):
-                errors.append({"messageCode": "INVALID_KEYWORD", "message": f"{text} was not created",
-                               "field": "text"})  # fmt: skip
+                answered.append({"correlationId": correlation, "error": {"errors": [
+                    {"messageCode": "INVALID_KEYWORD", "message": f"{text} was not created", "field": "text"}
+                ]}})  # fmt: skip
                 continue
-            if "bidAmount" in item and not self._money_ok(account, item["bidAmount"]):
-                return _error(400, "INVALID_AMOUNT", "bidAmount must be a positive amount")
-            campaign = parent["id"] if kind == "campaigns" else parent["campaignId"]
-            row: dict[str, Any] = {"id": self.next_id, "campaignId": campaign, "adAccountId": int(account.account_id),
-                                   "text": text, "matchType": match, "status": item.get("status", "ACTIVE"),
-                                   "deleted": False}  # fmt: skip
-            if kind == "adgroups":
+            row: dict[str, Any] = {"id": self.next_id, "campaignId": parent.get("campaignId", parent["id"]),
+                                   "adAccountId": int(account.account_id), "text": text, "matchType": match,
+                                   "status": data.get("status", "ACTIVE"), "deleted": False}  # fmt: skip
+            if data.get("adGroupId") is not None:
                 row["adGroupId"] = parent["id"]
-            if "bidAmount" in item:
-                row["bidAmount"] = item["bidAmount"]
+            if "bidAmount" in data:
+                row["bidAmount"] = data["bidAmount"]
             self.next_id += 1
             (account.keywords if child == KEYWORDS else account.negatives).append(row)
-            rows.append(row)
-            created.append(row)
-        return self._ok({"data": created, "error": {"errors": errors} if errors else None})
+            answered.append({"correlationId": correlation, "data": row})
+        return self._ok({"result": answered})
 
     def _bulk_update(
-        self, account: FakeAccount, kind: str, parent_id: str, child: str, body: dict[str, Any]
+        self, account: FakeAccount, child: str, items: list[tuple[str, dict[str, Any]]]
     ) -> Response:
-        items = body.get("data")
-        rows = {str(r["id"]): r for r in self._children(account, kind, parent_id, child)}
-        if not isinstance(items, list) or not items:
-            return _error(400, "INVALID_BODY", "A bulk update is {data: [{id, status}]}")
-        for item in items:
-            if str(item.get("id")) not in rows or item.get("status") not in ("ACTIVE", "PAUSED"):
-                return _error(400, "INVALID_KEYWORD", f"Keyword {item.get('id')} cannot be updated")
-        for item in items:
-            rows[str(item["id"])]["status"] = item["status"]
-        return self._ok({"data": [rows[str(i["id"])] for i in items]})
+        """``POST /v1/keywords|negative-keywords/bulk-update`` of ``{id, status}``: all or nothing."""
+        rows = {str(r["id"]): r for r in (account.keywords if child == KEYWORDS else account.negatives)}
+        for _, data in items:
+            known = set(data) == {"id", "status"} and str(data["id"]) in rows
+            if not known or data["status"] not in ("ACTIVE", "PAUSED"):
+                return _error(400, "INVALID_KEYWORD", f"Keyword {data.get('id')} cannot be updated")
+        for _, data in items:
+            rows[str(data["id"])]["status"] = data["status"]
+        return self._ok({"result": [{"correlationId": c, "data": rows[str(d["id"])]} for c, d in items]})
 
     # --- entity queries (P11.20) -------------------------------------------------------------------------
 

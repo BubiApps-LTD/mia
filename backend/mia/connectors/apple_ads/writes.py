@@ -1,31 +1,34 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""C-10 Apple Ads writes (P9.08): the write specs of the v1 action catalog and the Platform API request.
+"""C-10 Apple Ads writes (P9.08, Platform API shape P11.23): the write specs of the v1 action catalog and the
+request.
 
 docs/writes/action-catalog.md, docs/connectors/apple-ads.md. One approved action is one request, sent once
-with the connection's write credential (the "API Read & Write" role):
+with the connection's write credential (the "API Read & Write" role). An update is ``PUT /v1/<type>/<id>``
+with the changed fields themselves (no ``campaign`` wrapper); keywords and negative keywords are created and
+changed in bulk on their own collection, ``POST /v1/keywords|negative-keywords/bulk-create|bulk-update`` with
+``{"items": [{"correlationId", "data"}]}`` (the parent ``campaignId``/``adGroupId`` in ``data``):
 
 - ``set_status``: a campaign or ad group (``paused`` → ``PAUSED``, ``active`` → ``ENABLED``; ``PUT
   /campaigns/<id>``, ``PUT /adgroups/<id>``) or a keyword (``ACTIVE``/``PAUSED``; ``PUT /keywords/<id>``).
   With ``params.keywords`` (an ad group) or ``params.negative_keywords`` (a campaign or ad group) it changes
-  the status of those keywords of the entity instead, in one bulk ``PUT .../keywords`` or
-  ``.../negative-keywords``; this is also the undo of an add (MIA's catalog has no keyword delete, so an
-  added keyword is paused).
+  the status of those keywords of the entity instead, in one ``bulk-update`` of ``{id, status}``; this is
+  also the undo of an add (MIA's catalog has no keyword delete, so an added keyword is paused).
 - ``set_daily_budget`` (campaign): ``dailyBudgetAmount`` in the campaign currency, at most 2 decimals.
 - ``set_bid_target``: ``field`` ``bid``; on an ad group its ``defaultBidAmount``, only under ``MANUAL_CPT``
   (the strategy is never changed); on a keyword its own ``bidAmount``. A keyword bid under an ad group on
   ``MAX_CONVERSIONS`` is proposed with a warning: Apple ignores it while that strategy is on.
 - ``targeting_countries`` (campaign): ``add``/``remove`` in ``countriesOrRegions``; a change that leaves none
-  is refused. ``clearGeoTargetingOnCountryOrRegionChange`` is false: Apple refuses the change when an ad
-  group's location targeting needs a removed country, and nothing else is cleared.
-- ``keywords_add`` (ad group): ``keywords`` ``[{text, match_type, bid?}]`` created ``ACTIVE`` in one bulk
-  ``POST /adgroups/<id>/keywords``; a keyword the ad group already has (in any status) is refused.
-- ``negative_keywords_add`` (campaign or ad group): ``keywords`` ``[{text, match_type}]`` in one bulk ``POST
-  .../negative-keywords``.
+  is refused. MIA sends no geo clearing flag (the Platform API refuses fields it does not know), so Apple
+  refuses the change when an ad group's location targeting needs a removed country, and nothing is cleared.
+- ``keywords_add`` (ad group): ``keywords`` ``[{text, match_type, bid?}]`` created ``ACTIVE`` in one
+  ``keywords/bulk-create``; a keyword the ad group already has (in any status) is refused.
+- ``negative_keywords_add`` (campaign or ad group): ``keywords`` ``[{text, match_type}]`` in one
+  ``negative-keywords/bulk-create`` (a campaign-level one names no ``adGroupId``).
 
-Answers: 2xx → read-back (a bulk call where Apple refused some items reads back ``partially_applied``);
-HTTP 400/401/403/404/409/422/429 → ``failed``, nothing applied; any other answer or a lost connection →
-``unknown`` (reconciled by a live read, never resent). Apple has no idempotency key.
+Answers: 2xx with the Platform API's ``result`` → read-back (a bulk call where Apple refused some items reads
+back ``partially_applied``); HTTP 400/401/403/404/409/422/429 → ``failed``, nothing applied; any other answer
+or a lost connection → ``unknown`` (reconciled by a live read, never resent). Apple has no idempotency key.
 """
 
 import json
@@ -36,6 +39,7 @@ from typing import Any, Final
 from mia.actions.dispatch import DispatchRejectedError, DispatchRequest
 from mia.actions.spec import ActionRejectedError, Change, Impact, WriteSpec
 from mia.connectors.apple_ads.live import (
+    ENTITY_PATHS,
     MAX_CONVERSIONS,
     LiveObject,
     keyword_key,
@@ -48,6 +52,8 @@ from mia.connectors.base.live import LiveEntity
 SOURCE: Final = "apple_ads"
 KEYWORDS: Final = "keywords"
 NEGATIVES: Final = "negative-keywords"
+BULK_CREATE: Final = "bulk-create"
+BULK_UPDATE: Final = "bulk-update"
 ENTITY_STATUS: Final = {"paused": "PAUSED", "active": "ENABLED"}
 """Campaign and ad group status."""
 KEYWORD_STATUS: Final = {"paused": "PAUSED", "active": "ACTIVE"}
@@ -480,70 +486,80 @@ def _ids(rows: Sequence[Mapping[str, Any]], key_of: Any, wanted: Mapping[str, An
     return out
 
 
-def _path(kind: str, entity_id: str) -> str:
-    return f"{'campaigns' if kind == 'campaign' else 'adgroups'}/{entity_id}"
+def _bulk(data: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """A Platform API bulk body: ``{"items": [{"correlationId", "data"}]}``, numbered from 1 in order."""
+    return {"items": [{"correlationId": str(n), "data": dict(d)} for n, d in enumerate(data, start=1)]}
+
+
+def _parent(kind: str, live: LiveObject) -> dict[str, Any]:
+    """The ``campaignId`` (and for an ad group ``adGroupId``) a created keyword names, as Apple read them."""
+    own = live.result.get("id")
+    if own is None:
+        raise DispatchRejectedError("the object read has no id")
+    if kind == "campaign":
+        return {"campaignId": own}
+    campaign = live.result.get("campaignId")
+    if campaign is None:
+        raise DispatchRejectedError("the ad group read names no campaign")
+    return {"campaignId": campaign, "adGroupId": own}
 
 
 def request_of(
     request: DispatchRequest, kind: str, entity_id: str, live: LiveObject
 ) -> tuple[str, str, dict[str, Any]]:
     """(method, path under ``/v1/``, JSON body) of the action; ``live`` is the object as read just before.
-    ``DispatchRejectedError`` if it cannot be built (nothing is sent)."""
+    ``DispatchRejectedError`` if it cannot be built (nothing is sent).
+
+    The Platform API shape (P11.23): an update is ``PUT /<type>/<id>`` with the changed fields themselves (no
+    ``campaign`` wrapper); keywords and negative keywords are created and changed in bulk on their own
+    collection (``POST /keywords|negative-keywords/bulk-create|bulk-update``) with ``items`` of
+    ``{correlationId, data}``, the parent named in ``data``."""
     after, params, action = request.after, request.params, request.action_type
     if action == "set_status":
         if "keywords" in params:
-            return (
-                "PUT",
-                f"adgroups/{entity_id}/{KEYWORDS}",
-                {"data": _ids(live.keywords, keyword_key, after)},
-            )
+            return "POST", f"{KEYWORDS}/{BULK_UPDATE}", _bulk(_ids(live.keywords, keyword_key, after))
         if "negative_keywords" in params:
-            body = {"data": _ids(live.negatives, negative_key, after)}
-            return "PUT", f"{_path(kind, entity_id)}/{NEGATIVES}", body
+            return "POST", f"{NEGATIVES}/{BULK_UPDATE}", _bulk(_ids(live.negatives, negative_key, after))
         status = str(after.get("status"))
         if status not in _statuses(kind).values():
             raise DispatchRejectedError(f"unexpected status {status}")
-        if kind == "campaign":
-            return "PUT", f"campaigns/{entity_id}", {"campaign": {"status": status}}
-        return "PUT", f"{'adgroups' if kind == 'adgroup' else 'keywords'}/{entity_id}", {"status": status}
+        return "PUT", f"{ENTITY_PATHS[kind]}/{entity_id}", {"status": status}
     if action == "set_daily_budget":
         budget = _money(after.get("daily_budget"), str(params.get("currency") or "").upper() or None)
         held = live.result.get("dailyBudgetAmount")
         own = held.get("currency") if isinstance(held, Mapping) else None
         if own is not None and str(own).upper() != budget["currency"]:
             raise DispatchRejectedError("the campaign currency changed")
-        return "PUT", f"campaigns/{entity_id}", {"campaign": {"dailyBudgetAmount": budget}}
+        return "PUT", f"campaigns/{entity_id}", {"dailyBudgetAmount": budget}
     if action == "set_bid_target":
         field, name = ("defaultBidAmount", "default_bid") if kind == "adgroup" else ("bidAmount", "bid")
         held = live.result.get(field)
         own = held.get("currency") if isinstance(held, Mapping) else None
         amount = _money(after.get(name), own)
-        return "PUT", f"{'adgroups' if kind == 'adgroup' else 'keywords'}/{entity_id}", {field: amount}
+        return "PUT", f"{ENTITY_PATHS[kind]}/{entity_id}", {field: amount}
     if action == "targeting_countries":
         countries = after.get("countries")
         if not isinstance(countries, list) or not countries:
             raise DispatchRejectedError("no countries to send")
-        update: dict[str, Any] = {
-            "campaign": {"countriesOrRegions": [str(c) for c in countries]},
-            "clearGeoTargetingOnCountryOrRegionChange": False,
-        }
-        return "PUT", f"campaigns/{entity_id}", update
+        return "PUT", f"campaigns/{entity_id}", {"countriesOrRegions": [str(c) for c in countries]}
     if action == "keywords_add":
         held = live.result.get("defaultBidAmount")
         own = held.get("currency") if isinstance(held, Mapping) else None
+        parent = _parent(kind, live)
         items: list[dict[str, Any]] = []
         for match, text, bid in keywords_of(params, "keywords", bids=True):
-            item: dict[str, Any] = {"text": text, "matchType": match, "status": "ACTIVE"}
+            item: dict[str, Any] = {**parent, "text": text, "matchType": match, "status": "ACTIVE"}
             if bid is not None:
                 item["bidAmount"] = _money(bid, own)
             items.append(item)
-        return "POST", f"adgroups/{entity_id}/{KEYWORDS}", {"data": items}
+        return "POST", f"{KEYWORDS}/{BULK_CREATE}", _bulk(items)
     if action == "negative_keywords_add":
+        parent = _parent(kind, live)
         items = [
-            {"text": text, "matchType": match, "status": "ACTIVE"}
+            {**parent, "text": text, "matchType": match, "status": "ACTIVE"}
             for match, text, _ in keywords_of(params, "keywords", bids=False)
         ]
-        return "POST", f"{_path(kind, entity_id)}/{NEGATIVES}", {"data": items}
+        return "POST", f"{NEGATIVES}/{BULK_CREATE}", _bulk(items)
     raise DispatchRejectedError(f"{action} is not an Apple Ads write")
 
 
@@ -566,9 +582,9 @@ def check_answer(response: Response) -> None:
         except (UnicodeDecodeError, ValueError):
             body = None
     if 200 <= status < 300:
-        if isinstance(body, Mapping) and "data" in body:
+        if isinstance(body, Mapping) and "result" in body:
             return
-        raise BadResponse("the write answer is not a JSON object with data")
+        raise BadResponse("the write answer is not a JSON object with result")
     reason = _reason(body)
     if status == 401:
         raise DispatchRejectedError(f"Apple Ads refused the write access token, nothing applied ({reason})")
