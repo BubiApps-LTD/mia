@@ -24,7 +24,7 @@ NOT_STARTED · IN_PROGRESS (at least one task done) · BLOCKED (only manual task
 | P10 | BLOCKED | Remote access, OAuth, backup | P10.07 (⏸M24 public HTTPS name; P10.01–P10.06, P10.08 done, phase recorded) |
 | P11 | BLOCKED | Pilot | P11.03 (waits on P13 (O-06, closed with G-VISUAL M25) and ⏸M22 owner panel setup; pilot server up 2026-11-04; P11.04–P11.09 wait on P11.03; P11.01, P11.02, P11.10, P11.11, P11.12 done, phase recorded; P11.13 open: connector pulls are not wired into the app's scheduler) |
 | P12 | BLOCKED | Open source launch preparation | P12.12 (⏸M21 waits on the first scheduled routine run; P12.09 ⏸M20 needs a person; P12.07 ⏸M12, P12.08 ⏸M02,M08, P12.10 ⏸M07,M08,M13,M14; P12.01–P12.06, P12.11, P12.13, P12.14 done, phase recorded) |
-| P13 | IN_PROGRESS | Panel UX round | P13.16 (judging round 2 failed on contradicting states; defect closure P13.25–P13.28 done, polish P13.29–P13.32 done, P13.33–P13.34 done, phase review after them recorded (r0–r2); P13.35 done: shell axe audit runs one test per page and axe runs are serialized; P13.16 next, closes with the owner, M25) |
+| P13 | DONE | Panel UX round | — (P13.01–P13.35 done; G-JUDGE waived by the owner, M25 done; phase recorded) |
 
 ## Next task
 `infra/scripts/gate next` (one task) · `gate next --list` (everything an agent can do) · `gate next --summary` · workflow: `/isler` (chain plan), `/faz zincir`
@@ -273,61 +273,7 @@ infra/scripts/gate verify:smoke
 
 ## P13 — Panel UX round
 
-- **Durum:** IN_PROGRESS
-- **Bağımlılık:** P10
-- **Amaç:** The panel becomes a product a founder finishes in one evening (setup → project → first source → agent → first question), legible in both themes, before the pilot continues (O-06); [research](docs/research/panel-ux-2026-11/README.md), [ADR-0034](docs/architecture/adr/0034-master-key-backup-confirm-to-close.md), [ADR-0035](docs/architecture/adr/0035-panel-visual-language-shell-and-provider-marks.md), [ADR-0036](docs/architecture/adr/0036-logo-precise-monogram.md).
-
-### Tasks
-- [x] **P13.01 — Theme tokens and rendered contrast.** Spec: [P13 tasks](docs/research/panel-ux-2026-11/p13-tasks.md#p1301--theme-tokens-and-rendered-contrast).
-- [x] ⛓P13.01 **P13.02 — Component kit and icons.** Spec: [P13 tasks](docs/research/panel-ux-2026-11/p13-tasks.md#p1302--component-kit-and-icons).
-- [x] ⛓P13.02 **P13.03 — Brand logo C and provider marks.** Spec: [P13 tasks](docs/research/panel-ux-2026-11/p13-tasks.md#p1303--brand-logo-c-and-provider-marks).
-- [x] ⛓P13.02,P13.03 **P13.04 — App shell and routes.** Spec: [P13 tasks](docs/research/panel-ux-2026-11/p13-tasks.md#p1304--app-shell-and-routes).
-- [x] **P13.05 — Master-key backup contract B (backend).** Spec: [P13 tasks](docs/research/panel-ux-2026-11/p13-tasks.md#p1305--master-key-backup-contract-b-backend).
-- [x] ⛓P13.04,P13.05 **P13.06 — Setup wizard.** Spec: [P13 tasks](docs/research/panel-ux-2026-11/p13-tasks.md#p1306--setup-wizard).
-- [x] ⛓P13.03,P13.04 **P13.07 — SourceCatalog and provider dialog.** Spec: [P13 tasks](docs/research/panel-ux-2026-11/p13-tasks.md#p1307--sourcecatalog-and-provider-dialog).
-- [x] ⛓P13.07 **P13.08 — Home and project overview.** Spec: [P13 tasks](docs/research/panel-ux-2026-11/p13-tasks.md#p1308--home-and-project-overview).
-- [x] ⛓P13.04 **P13.09 — Apps.** Spec: [P13 tasks](docs/research/panel-ux-2026-11/p13-tasks.md#p1309--apps).
-- [x] ⛓P13.07 **P13.10 — Connections.** Spec: [P13 tasks](docs/research/panel-ux-2026-11/p13-tasks.md#p1310--connections).
-- [x] ⛓P13.04 **P13.11 — Agents page.** Spec: [P13 tasks](docs/research/panel-ux-2026-11/p13-tasks.md#p1311--agents-page).
-- [x] ⛓P13.04 **P13.12 — Approvals, Data and Settings in the new shell.** Spec: [P13 tasks](docs/research/panel-ux-2026-11/p13-tasks.md#p1312--approvals-data-and-settings-in-the-new-shell).
-- [x] ⛓P13.06,P13.07,P13.08,P13.09,P13.10,P13.11,P13.12 **P13.13 — States and motion.** Spec: [P13 tasks](docs/research/panel-ux-2026-11/p13-tasks.md#p1313--states-and-motion).
-- [x] ⛓P13.13 **P13.14 — Copy pass.** Spec: [P13 tasks](docs/research/panel-ux-2026-11/p13-tasks.md#p1314--copy-pass).
-- [x] ⛓P13.14 **P13.15 — Screen capture harness.** Spec: [P13 tasks](docs/research/panel-ux-2026-11/p13-tasks.md#p1315--screen-capture-harness).
-- [ ] ⛓P13.34 **P13.16 — End-to-end persona flow and round gates.** Spec: [P13 tasks](docs/research/panel-ux-2026-11/p13-tasks.md#p1316--end-to-end-persona-flow-and-round-gates).
-- [x] **P13.17 — App-edit test picks apps by id.** Spec: [P13 tasks](docs/research/panel-ux-2026-11/p13-tasks.md#p1317--app-edit-test-picks-apps-by-id). Kaynak: P13 faz review.
-- [x] **P13.18 — Data readiness instead of a bare "Connected".** Spec: [polish round 1](docs/research/panel-ux-2026-11/polish-round1.md#p1318--data-readiness-instead-of-a-bare-connected); fixes V-01.
-- [x] **P13.19 — Connection detail page as a status summary.** Spec: [polish round 1](docs/research/panel-ux-2026-11/polish-round1.md#p1319--connection-detail-page-as-a-status-summary); fixes V-03, V-08, V-22.
-- [x] ⛓P13.18 **P13.20 — Project Sources tab without internal terms.** Spec: [polish round 1](docs/research/panel-ux-2026-11/polish-round1.md#p1320--project-sources-tab-without-internal-terms); fixes V-04, V-05, V-29.
-- [x] **P13.21 — Agent connection starts with where the agent runs.** Spec: [polish round 1](docs/research/panel-ux-2026-11/polish-round1.md#p1321--agent-connection-starts-with-where-the-agent-runs); fixes V-02, V-06, V-07, V-16, V-19, V-26.
-- [x] **P13.22 — Wizard and sign-in fixes.** Spec: [polish round 1](docs/research/panel-ux-2026-11/polish-round1.md#p1322--wizard-and-sign-in-fixes); fixes V-09, V-13, V-14, V-23, V-24, V-25, V-31, V-32, V-33, V-21.
-- [x] ⛓P13.22 **P13.23 — Copy and visual polish across the panel.** Spec: [polish round 1](docs/research/panel-ux-2026-11/polish-round1.md#p1323--copy-and-visual-polish-across-the-panel); fixes V-10, V-11, V-12, V-15, V-17, V-18, V-20, V-27, V-28, V-30, V-34–V-41.
-- [x] ⛓P13.23 **P13.24 — Capture harness and e2e completeness.** Spec: [polish round 1](docs/research/panel-ux-2026-11/polish-round1.md#p1324--capture-harness-and-e2e-completeness); fixes V-42.
-- [x] **P13.25 — One source state everywhere.** Spec: [polish round 2](docs/research/panel-ux-2026-11/polish-round2.md#p1325--one-source-state-everywhere); fixes R-01, R-02, R-03, R-05, R-06, R-13, R-25.
-- [x] ⛓P13.25 **P13.26 — Google Ads, writes and guardrails in plain words.** Spec: [polish round 2](docs/research/panel-ux-2026-11/polish-round2.md#p1326--google-ads-writes-and-guardrails-in-plain-words); fixes R-07–R-10, R-12, R-27.
-- [x] ⛓P13.25 **P13.27 — Demo path and agent placement.** Spec: [polish round 2](docs/research/panel-ux-2026-11/polish-round2.md#p1327--demo-path-and-agent-placement); fixes R-04, R-11, R-23, R-24.
-- [x] ⛓P13.26,P13.27 **P13.28 — Accessibility and copy polish.** Spec: [polish round 2](docs/research/panel-ux-2026-11/polish-round2.md#p1328--accessibility-and-copy-polish); fixes R-14–R-22, R-26.
-- [x] **P13.29 — Scope ceiling campaign names to the ceiling's connection.** Spec: [P13 tasks](docs/research/panel-ux-2026-11/p13-tasks.md#p1329--scope-ceiling-campaign-names-to-the-ceilings-connection). Kaynak: P13 faz review.
-- [x] **P13.30 — Ceiling campaign picker survives a truncated campaign list.** Spec: [P13 tasks](docs/research/panel-ux-2026-11/p13-tasks.md#p1330--ceiling-campaign-picker-survives-a-truncated-campaign-list). Kaynak: P13 faz review.
-- [x] **P13.31 — Account names, first sync and the last state gaps.** Spec: [polish round 3](docs/research/panel-ux-2026-11/polish-round3.md#p1331--account-names-first-sync-and-the-last-state-gaps); fixes R-06, R-08, R-27, V-01, V-05 leftovers.
-- [x] ⛓P13.31 **P13.32 — Demo names and copy leftovers.** Spec: [polish round 3](docs/research/panel-ux-2026-11/polish-round3.md#p1332--demo-names-and-copy-leftovers); fixes the defect check's new findings.
-- [x] **P13.33 — Host-side key location in the copy-key command.** Spec: [P13 tasks](docs/research/panel-ux-2026-11/p13-tasks.md#p1333--host-side-key-location-in-the-copy-key-command). Kaynak: P13 faz review.
-- [x] **P13.34 — Log redaction keeps formatter arguments.** Spec: [P13 tasks](docs/research/panel-ux-2026-11/p13-tasks.md#p1334--log-redaction-keeps-formatter-arguments). Kritik yol. Kaynak: P13.16 CEO check.
-- [x] **P13.35 — Shell axe test fits its time budget.** K2 r2 `verify:batch` red: `panel/src/shell/shell.test.tsx:557` "has no critical or serious axe findings on every signed-in page" times out at 5000 ms (single-test retry 5029 ms), and the next test then fails with "Axe is already running" (`panel/src/test/axe.ts:12`); split the per-page audit or give it an explicit timeout, and make the axe helper finish a timed-out run so one timeout cannot fail the next test. Deferred as preexisting. Kaynak: P13 faz review.
-
-### Kabul kriterleri
-- Owner items O-01…O-05 visibly closed: sidebar on every page, Back everywhere, the key gate correct, Sources on one screen with a dialog per provider, real provider logos (by the ADR-0035 source rule; each monogram fallback listed with its reason), both themes legible as rendered.
-- Every persona finding marked "this round" in [persona-consolidated](docs/research/panel-ux-2026-11/persona-consolidated.md) is closed or listed with a reason.
-- Bundle ≤ 300 KB; axe and the rendered-contrast e2e pass; `secrets:test`, `isolation:test`, `writes:guard`, `metrics:guard`, `lang:check` pass; no business metric added (U-01).
-- The end-to-end persona flow of P13.16 passes, including the real MCP client call and the first question.
-- The persona verification tour finds no open "this round" finding; G-JUDGE passes (two judges, one from another model family: mean ≥ 8, lowest ≥ 6, empty defect list; or the owner's chosen version with its defects closed), recorded in [judging](docs/research/panel-ux-2026-11/judging.md).
-- G-VISUAL: the owner approved the light and dark walkthrough captures (M25 DONE, approval point 2). The pilot (P11) does not resume until every line above holds.
-
-### Doğrulama
-```bash
-infra/scripts/gate verify:batch
-infra/scripts/gate verify:smoke
-cd panel && pnpm budget
-```
+- **Durum:** DONE · 35 iş · ayrıntı: [docs/todo/archive.md](docs/todo/archive.md#p13)
 
 ## Manual tasks — outside the system
 
@@ -357,7 +303,7 @@ cd panel && pnpm budget
 | M22 | Pilot setup by the owner (narrowed 2026-11-04, [ADR-0033](docs/architecture/adr/0033-internal-pilot-first-and-docs-verified-connectors.md)): in the panel at `https://mia-pilot.example.ts.net:8790` set the admin password, create the projects PX v4, Simple Kashbok and VPN Atlantica, add their apps and connect the sources you have (RevenueCat, App Store Connect with the vendor number, Google Play, GA4, AppLovin MAX, Google Ads), then tell the agent "done"; give the agent the Google Ads refresh token + customer ID and the ASC vendor number for `live.env`; approve the one real write in the panel (P11.06). AdMob, Meta, Apple Ads and the BigQuery export are not provided | Pilot install, Google Ads and ASC real-account checks, the real write | P4.17, P4.18, P4.25, P9.12, P11.03, P11.06 | OPEN |
 | M23 | Allow one write on the Exampleco App Store Connect team for SP-06: MIA creates one `ONGOING` and one `ONE_TIME_SNAPSHOT` Analytics Reports request for one app you name (Apple then generates reports daily; the requests can be left running or stop by themselves when nobody reads them). Name the app, or answer "no" to keep SP-06 on the documentation | The team has no Analytics Reports request, so the real history depth, instance cadence, segment host and inactivity stop cannot be read (P4.15, owner accounts are read-only) | P4.22 | OPEN |
 | M24 | A public HTTPS name for the MIA server (Tailscale Funnel, Cloudflare Tunnel or Caddy, [remote access](docs/operations/remote-access.md)) — before going public | claude.ai and ChatGPT connect from the internet | P10.07 | OPEN |
-| M25 | Review the light and dark walkthrough captures of the new panel (P13.16) and approve them or list what to change (G-VISUAL, approval point 2 of the panel UX round) | The round closes only with the owner's visual approval; the chain cannot judge taste for the owner | P13 phase close, P11.03 | OPEN |
+| M25 | Review the light and dark walkthrough captures of the new panel (P13.16) and approve them or list what to change (G-VISUAL, approval point 2 of the panel UX round) | The round closes only with the owner's visual approval; the chain cannot judge taste for the owner | P13 phase close, P11.03 | DONE (2026-11-05: owner approved the captures and waived the G-JUDGE threshold after two rounds, [judging](docs/research/panel-ux-2026-11/judging.md)) |
 
 ## Manual verification queue
 

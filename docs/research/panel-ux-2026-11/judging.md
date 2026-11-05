@@ -83,3 +83,7 @@ All three call it usable for a guided internal pilot and not yet an 8. The perso
 
 Round 1 issues V-01…V-42: 33 fixed, 9 partly, none open or regressed. The judges' drop in exits-and-states comes from states that contradict each other across screens (Done vs project, Connections vs project, header vs feed rows, demo projects), listed as R-01…R-28 in [verify-round2.md](verify-round2.md). The judging limit of two rounds is reached; the concrete defects are fixed in P13.25–P13.28 and checked by a defect checker, and the owner decides on the gate (M25).
 
+## Owner decision (2026-11-05)
+
+After the two judging rounds and the defect closure (P13.25–P13.35, independent defect check: 25 closed, 11 partly, 1 deferred by design, the rest fixed in P13.31–P13.32), the owner approved the light and dark captures (M25, G-VISUAL) and waived the G-JUDGE threshold. The owner's own tour on the reset pilot server is the next measure (P11.03).
+
