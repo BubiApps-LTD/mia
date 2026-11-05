@@ -22,7 +22,7 @@ NOT_STARTED · IN_PROGRESS (at least one task done) · BLOCKED (only manual task
 | P8 | DONE | GitHub integration | — (P8.01–P8.11 done, phase recorded) |
 | P9 | BLOCKED | Approved write engine | P9.12 (⏸M22; P9.01–P9.11, P9.13–P9.17 done, phase recorded) |
 | P10 | BLOCKED | Remote access, OAuth, backup | P10.07 (⏸M24 public HTTPS name; P10.01–P10.06, P10.08 done, phase recorded) |
-| P11 | BLOCKED | Pilot | P11.03 (waits on P13 (O-06, closed with G-VISUAL M25) and ⏸M22 owner panel setup; pilot server up 2026-11-04; P11.04–P11.09 wait on P11.03; P11.01, P11.02, P11.10, P11.11, P11.12 done, phase recorded; P11.13 done: the app's scheduler pulls connections; P11.14 done: pilot connectors pull through the app with backfill and gap scan; P11.15 done: Superwall paywall_configs pulls through the app; P11.16 done; phase recorded after P11.13) |
+| P11 | BLOCKED | Pilot | P11.03 (waits on P13 (O-06, closed with G-VISUAL M25) and ⏸M22 owner panel setup; pilot server up 2026-11-04; P11.04–P11.09 wait on P11.03; P11.01, P11.02, P11.10, P11.11, P11.12 done, phase recorded; P11.13 done: the app's scheduler pulls connections; P11.14 done: pilot connectors pull through the app with backfill and gap scan; P11.15 done: Superwall paywall_configs pulls through the app; P11.16 done; phase recorded after P11.13 and again after P11.14–P11.16, K2 PASS) |
 | P12 | BLOCKED | Open source launch preparation | P12.12 (⏸M21 waits on the first scheduled routine run; P12.09 ⏸M20 needs a person; P12.07 ⏸M12, P12.08 ⏸M02,M08, P12.10 ⏸M07,M08,M13,M14; P12.01–P12.06, P12.11, P12.13, P12.14 done, phase recorded) |
 | P13 | DONE | Panel UX round | — (P13.01–P13.35 done; G-JUDGE waived by the owner, M25 done; phase recorded) |
 
