@@ -24,7 +24,7 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { CopyCommand } from "@/components/copy-command";
-import { copyKeyCommand, KEY_LOSS_LINE } from "@/lib/key-loss";
+import { copyKeyCommand, isContainerKeyPath, KEY_LOSS_LINE } from "@/lib/key-loss";
 import { PasswordInput } from "@/components/password-input";
 import { describeUserAgent } from "@/lib/user-agent";
 import { SETTINGS_PAGES } from "@/shell/nav";
@@ -428,10 +428,16 @@ function MasterKeySection({ state }: { state: SettingsState }) {
       {fromFile && key.path !== null ? (
         <div className="space-y-1 text-sm">
           <h3 className="font-semibold">Copy key file off the server</h3>
-          <p data-copy-key-line="">
-            To copy the key file to your computer (Docker Compose keeps it next to{" "}
-            <code className="font-mono">docker-compose.yml</code>):
-          </p>
+          {isContainerKeyPath(key.path) ? (
+            <p data-copy-key-line="">
+              This path is inside the MIA container. On the server the file sits next to{" "}
+              <code className="font-mono">compose.yaml</code> (or where{" "}
+              <code className="font-mono">MIA_MASTER_KEY_FILE</code> points). Run this on your
+              computer to copy it:
+            </p>
+          ) : (
+            <p data-copy-key-line="">Run this on your computer to copy the key file:</p>
+          )}
           <CopyCommand label="the copy command" command={copyKeyCommand(key.path)} />
           <p className="text-muted-foreground">
             Store it in a password manager or on a drive you keep safe.

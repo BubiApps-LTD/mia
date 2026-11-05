@@ -10,9 +10,20 @@
 export const KEY_LOSS_LINE =
   "If you lose it, your data and backups are safe, but you'll need to re-enter every source key, on this server or a new one.";
 
+/** Where Docker Compose mounts its secrets inside the container (deploy/compose.yaml). */
+const COMPOSE_SECRETS_DIR = "/run/secrets/";
+
+/** True when the key file path is a Docker Compose secret, i.e. a path inside the container (P13.33). */
+export function isContainerKeyPath(path: string): boolean {
+  return path.startsWith(COMPOSE_SECRETS_DIR);
+}
+
 /**
- * The scp line that copies the key file shown above it (P13.32): the real path, never a placeholder; a
- * path with characters a shell would split or expand is single-quoted.
+ * The line that copies the key file shown above it (P13.32): the real path, never a placeholder; a
+ * path with characters a shell would split or expand is single-quoted. A Docker Compose secret path
+ * (`/run/secrets/...`) exists only inside the container, while the host file sits next to the compose
+ * file (or where `MIA_MASTER_KEY_FILE` points) and belongs to the container user (P13.33), so for it
+ * the line reads the file through the container over ssh instead of a `scp` of a path the host lacks.
  */
 export function copyKeyCommand(path: string): string {
   const quote = (text: string) =>
@@ -22,5 +33,8 @@ export function copyKeyCommand(path: string): string {
       .split("/")
       .filter((part) => part !== "")
       .pop() ?? "mia_master_key";
+  if (isContainerKeyPath(path)) {
+    return `ssh you@your-server ${quote(`docker exec mia cat ${quote(path)}`)} > ${quote(`./${name}`)}`;
+  }
   return `scp ${quote(`you@your-server:${path}`)} ${quote(`./${name}`)}`;
 }

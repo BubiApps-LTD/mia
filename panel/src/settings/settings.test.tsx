@@ -253,6 +253,19 @@ describe("settings sub-pages (P13.12)", () => {
     );
   });
 
+  it("copies a Docker Compose secret through the container, not by its in-container path (P13.33)", () => {
+    // /run/secrets/... exists only inside the container; the host file sits next to compose.yaml and
+    // belongs to the container user, so a scp of the in-container path fails on the host
+    const command = copyKeyCommand("/run/secrets/mia_master_key");
+    expect(command).toBe(
+      "ssh you@your-server 'docker exec mia cat /run/secrets/mia_master_key' > ./mia_master_key",
+    );
+    expect(command).not.toMatch(/^scp /);
+    expect(copyKeyCommand("/run/secrets/my key")).toBe(
+      "ssh you@your-server 'docker exec mia cat '\\''/run/secrets/my key'\\''' > './my key'",
+    );
+  });
+
   it("shows the master key file path and how to copy it off the server", async () => {
     renderPanel(new FakeSettings(), "/settings/security");
     const key = await section("Encryption key");
@@ -260,15 +273,16 @@ describe("settings sub-pages (P13.12)", () => {
     expect(
       within(key).getByRole("heading", { name: "Copy key file off the server" }),
     ).toBeInTheDocument();
-    // P13.32: the copy command uses the path shown above it, not a placeholder
+    // P13.32/P13.33: the copy command uses the path shown above it, read through the container
     expect(key).toHaveTextContent(
-      "scp you@your-server:/run/secrets/mia_master_key ./mia_master_key",
+      "ssh you@your-server 'docker exec mia cat /run/secrets/mia_master_key' > ./mia_master_key",
     );
+    expect(key).not.toHaveTextContent("scp you@your-server:/run/secrets/");
     expect(key).not.toHaveTextContent("/path/to/");
     // P13.28 (R-21): plain words for where the key lives and how to copy it
     expect(key).toHaveTextContent("Kept inA key file on this server");
     expect(key).toHaveTextContent(
-      "To copy the key file to your computer (Docker Compose keeps it next to docker-compose.yml):",
+      "This path is inside the MIA container. On the server the file sits next to compose.yaml (or where MIA_MASTER_KEY_FILE points). Run this on your computer to copy it:",
     );
     expect(key).not.toHaveTextContent(/The path is where|SourceKey file/);
     // P13.22 (V-09): the one key-loss line, the same as the wizard's key step; a restore needs no key
