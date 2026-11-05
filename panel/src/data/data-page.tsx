@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import { Link } from "@tanstack/react-router";
 import { type SyntheticEvent, useId, useState } from "react";
 
 import type { CatalogTable, DataCatalog, QueryRows } from "@/api/client";
@@ -8,6 +9,14 @@ import { useDataCatalog, useDataFreshness, useDataTable, useTablePreview } from 
 import { ErrorText } from "@/components/form";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
 import { formatUtc } from "@/connections/shared";
 import { SELECT_CLASS } from "@/projects/shared";
 
@@ -18,6 +27,11 @@ const DEFAULT_SQL = "SELECT * FROM core.projects";
 function when(value: string | null | undefined): string {
   return value === null || value === undefined ? "never" : formatUtc(value);
 }
+
+// Compact tables (P13.12): short rows, small headers, identifiers (tables, columns, types, streams) in mono.
+const FRAME = "rounded-md border-2 border-border";
+const HEAD = "h-8 px-2 text-xs text-muted-foreground";
+const CELL = "px-2 py-1 align-top";
 
 function cellText(value: QueryRows["rows"][number][number]): string {
   if (value === null) return "NULL";
@@ -35,29 +49,32 @@ function ResultTable({ result, label }: { result: QueryRows; label: string }) {
       {result.rows.length === 0 ? (
         <p className="text-muted-foreground">No rows.</p>
       ) : (
-        <div className="overflow-x-auto rounded-md border border-border">
-          <table className="w-full text-left text-sm" aria-label={label}>
-            <thead className="bg-muted/50">
-              <tr>
+        <div className={FRAME}>
+          <Table aria-label={label}>
+            <TableHeader className="bg-muted/50">
+              <TableRow>
                 {result.columns.map((column, i) => (
-                  <th key={i} scope="col" className="px-2 py-1 font-medium whitespace-nowrap">
+                  <TableHead key={i} scope="col" className={`${HEAD} font-mono`}>
                     {column}
-                  </th>
+                  </TableHead>
                 ))}
-              </tr>
-            </thead>
-            <tbody>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
               {result.rows.map((row, r) => (
-                <tr key={r} className="border-t border-border">
+                <TableRow key={r}>
                   {row.map((value, c) => (
-                    <td key={c} className="px-2 py-1 align-top whitespace-nowrap">
+                    <TableCell
+                      key={c}
+                      className={value === null ? `${CELL} text-muted-foreground` : CELL}
+                    >
                       {cellText(value)}
-                    </td>
+                    </TableCell>
                   ))}
-                </tr>
+                </TableRow>
               ))}
-            </tbody>
-          </table>
+            </TableBody>
+          </Table>
         </div>
       )}
       <p className="text-sm text-muted-foreground">
@@ -165,9 +182,12 @@ function CatalogList({
       {shown.length === 0 ? (
         <p className="text-muted-foreground">No table matches.</p>
       ) : (
-        <ul className="divide-y divide-border rounded-md border border-border" aria-label="Tables">
+        <ul className={`divide-y divide-border ${FRAME}`} aria-label="Tables">
           {shown.map((t) => (
-            <li key={t.table} className="p-2">
+            <li
+              key={t.table}
+              className={selected === t.table ? "bg-muted/50 px-2 py-1.5" : "px-2 py-1.5"}
+            >
               <button
                 type="button"
                 className="text-left font-mono text-sm underline"
@@ -178,7 +198,7 @@ function CatalogList({
               >
                 {t.table}
               </button>
-              <p className="text-sm text-muted-foreground">{t.description}</p>
+              <p className="line-clamp-2 text-xs text-muted-foreground">{t.description}</p>
               <p className="text-xs text-muted-foreground">
                 Last pull {when(t.last_pull)}
                 {t.restatement_window === null ? null : ` · restated ${t.restatement_window}`}
@@ -210,9 +230,13 @@ function TablePanel({ table, project }: { table: string; project: string }) {
             <dt className="font-medium">Grain</dt>
             <dd>{d.grain ?? "not documented"}</dd>
             <dt className="font-medium">Keys</dt>
-            <dd>{d.keys.length === 0 ? "not documented" : d.keys.join(", ")}</dd>
+            <dd className={d.keys.length === 0 ? undefined : "font-mono text-xs"}>
+              {d.keys.length === 0 ? "not documented" : d.keys.join(", ")}
+            </dd>
             <dt className="font-medium">Sources</dt>
-            <dd>{d.sources.length === 0 ? "not documented" : d.sources.join(", ")}</dd>
+            <dd className={d.sources.length === 0 ? undefined : "font-mono text-xs"}>
+              {d.sources.length === 0 ? "not documented" : d.sources.join(", ")}
+            </dd>
             <dt className="font-medium">Last pull</dt>
             <dd>{when(d.last_pull)}</dd>
             <dt className="font-medium">Restatement window</dt>
@@ -240,42 +264,42 @@ function TablePanel({ table, project }: { table: string; project: string }) {
           )}
           <div className="space-y-1">
             <h3 className="font-semibold">Column dictionary</h3>
-            <div className="overflow-x-auto rounded-md border border-border">
-              <table className="w-full text-left text-sm" aria-label="Column dictionary">
-                <thead className="bg-muted/50">
-                  <tr>
-                    <th scope="col" className="px-2 py-1 font-medium">
+            <div className={FRAME}>
+              <Table aria-label="Column dictionary">
+                <TableHeader className="bg-muted/50">
+                  <TableRow>
+                    <TableHead scope="col" className={HEAD}>
                       Column
-                    </th>
-                    <th scope="col" className="px-2 py-1 font-medium">
+                    </TableHead>
+                    <TableHead scope="col" className={HEAD}>
                       Type
-                    </th>
-                    <th scope="col" className="px-2 py-1 font-medium">
+                    </TableHead>
+                    <TableHead scope="col" className={HEAD}>
                       Description
-                    </th>
-                    <th scope="col" className="px-2 py-1 font-medium">
+                    </TableHead>
+                    <TableHead scope="col" className={HEAD}>
                       Unit
-                    </th>
-                    <th scope="col" className="px-2 py-1 font-medium">
+                    </TableHead>
+                    <TableHead scope="col" className={HEAD}>
                       Agent exposure
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
+                    </TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
                   {d.columns.map((c) => (
-                    <tr key={c.name} className="border-t border-border align-top">
-                      <td className="px-2 py-1 font-mono">{c.name}</td>
-                      <td className="px-2 py-1 font-mono text-xs">{c.type ?? ""}</td>
-                      <td className="px-2 py-1">
+                    <TableRow key={c.name}>
+                      <TableCell className={`${CELL} font-mono text-xs`}>{c.name}</TableCell>
+                      <TableCell className={`${CELL} font-mono text-xs`}>{c.type ?? ""}</TableCell>
+                      <TableCell className={`${CELL} whitespace-normal`}>
                         {c.description ?? "not documented"}
                         {c.vendor_computed === true ? " (computed by the source)" : null}
-                      </td>
-                      <td className="px-2 py-1">{c.unit ?? ""}</td>
-                      <td className="px-2 py-1">{c.mcp_exposure ?? "show"}</td>
-                    </tr>
+                      </TableCell>
+                      <TableCell className={CELL}>{c.unit ?? ""}</TableCell>
+                      <TableCell className={CELL}>{c.mcp_exposure ?? "show"}</TableCell>
+                    </TableRow>
                   ))}
-                </tbody>
-              </table>
+                </TableBody>
+              </Table>
             </div>
           </div>
         </>
@@ -306,62 +330,59 @@ function FreshnessPanel({ project }: { project: string }) {
           {f.streams.length === 0 ? (
             <p className="text-muted-foreground">No stream has been pulled in this scope yet.</p>
           ) : (
-            <div className="overflow-x-auto rounded-md border border-border">
-              <table className="w-full text-left text-sm" aria-label="Streams">
-                <thead className="bg-muted/50">
-                  <tr>
-                    <th scope="col" className="px-2 py-1 font-medium">
-                      Stream
-                    </th>
-                    <th scope="col" className="px-2 py-1 font-medium">
-                      Last complete pull
-                    </th>
-                    <th scope="col" className="px-2 py-1 font-medium">
-                      Covered through
-                    </th>
-                    <th scope="col" className="px-2 py-1 font-medium">
-                      Next pull
-                    </th>
-                    <th scope="col" className="px-2 py-1 font-medium">
-                      Gaps
-                    </th>
-                    <th scope="col" className="px-2 py-1 font-medium">
-                      Last error
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
+            <div className={FRAME}>
+              <Table aria-label="Streams">
+                <TableHeader className="bg-muted/50">
+                  <TableRow>
+                    {[
+                      "Stream",
+                      "Last complete pull",
+                      "Covered through",
+                      "Next pull",
+                      "Gaps",
+                      "Last error",
+                    ].map((name) => (
+                      <TableHead key={name} scope="col" className={HEAD}>
+                        {name}
+                      </TableHead>
+                    ))}
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
                   {f.streams.map((s) => (
-                    <tr
-                      key={`${s.source}/${s.stream}`}
-                      className="border-t border-border align-top"
-                    >
-                      <td className="px-2 py-1 font-mono">
+                    <TableRow key={`${s.source}/${s.stream}`}>
+                      <TableCell className={`${CELL} font-mono text-xs`}>
                         {s.source}/{s.stream}
-                      </td>
-                      <td className="px-2 py-1">{when(s.last_complete_pull)}</td>
-                      <td className="px-2 py-1">{s.covered_through ?? ""}</td>
-                      <td className="px-2 py-1">{s.next_due === null ? "" : when(s.next_due)}</td>
-                      <td className="px-2 py-1">
+                      </TableCell>
+                      <TableCell className={CELL}>{when(s.last_complete_pull)}</TableCell>
+                      <TableCell className={CELL}>{s.covered_through ?? ""}</TableCell>
+                      <TableCell className={CELL}>
+                        {s.next_due === null ? "" : when(s.next_due)}
+                      </TableCell>
+                      <TableCell className={CELL}>
                         {s.open_gaps === 0 && s.permanent_gaps === 0
                           ? "none"
                           : `${String(s.open_gaps)} open, ${String(s.permanent_gaps)} permanent`}
-                      </td>
-                      <td className="px-2 py-1">{s.last_error ?? ""}</td>
-                    </tr>
+                      </TableCell>
+                      <TableCell className={`${CELL} whitespace-normal`}>
+                        {s.last_error ?? ""}
+                      </TableCell>
+                    </TableRow>
                   ))}
-                </tbody>
-              </table>
+                </TableBody>
+              </Table>
             </div>
           )}
-          <h3 className="font-semibold">Gaps (meta.gaps)</h3>
+          <h3 className="font-semibold">
+            Gaps (<span className="font-mono">meta.gaps</span>)
+          </h3>
           {f.gaps.length === 0 ? (
             <p className="text-muted-foreground">No gap is recorded in this scope.</p>
           ) : (
             <ul className="space-y-1 text-sm" aria-label="Gaps">
               {f.gaps.map((g) => (
                 <li key={`${g.source}/${g.stream}/${g.source_date}`}>
-                  <span className="font-mono">
+                  <span className="font-mono text-xs">
                     {g.source}/{g.stream}
                   </span>{" "}
                   {g.source_date} · {g.status === "permanent" ? "permanent" : "open, retried"} ·{" "}
@@ -477,10 +498,15 @@ export function DataPage() {
       </p>
       {catalog.isError ? <ErrorText>{catalog.error.message}</ErrorText> : null}
       {data === undefined ? null : data.generation === null ? (
-        <p className="text-muted-foreground">
-          Nothing has been pulled into the warehouse yet. Tables appear after the first warehouse
-          run.
-        </p>
+        <div className="space-y-3 rounded-lg border-2 border-dashed border-border p-6 text-center">
+          <p className="text-muted-foreground">
+            No data yet. Connect a source and MIA starts the first sync; tables appear here after
+            it.
+          </p>
+          <Button asChild>
+            <Link to="/connections">Connect a source</Link>
+          </Button>
+        </div>
       ) : (
         <>
           <p className="text-sm text-muted-foreground">

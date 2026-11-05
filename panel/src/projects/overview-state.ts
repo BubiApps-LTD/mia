@@ -96,7 +96,7 @@ export function pendingApprovals(projectId: string, actions: ActionsList | undef
 
 /** Where a fix action leads: a panel route, with its parameters. */
 export type FixTarget =
-  | { to: "/settings" }
+  | { to: "/settings/security" }
   | { to: "/agents" }
   | { to: "/actions" }
   | { to: "/connections/unassigned" }
@@ -143,7 +143,7 @@ export function setupChecklist({
       id: "key",
       label: "Back up the encryption key",
       done: keySaved,
-      action: { label: "See where the key file is", target: { to: "/settings" } },
+      action: { label: "See where the key file is", target: { to: "/settings/security" } },
     },
     {
       id: "project",

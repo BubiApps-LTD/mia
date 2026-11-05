@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
 
 import { App } from "@/app";
@@ -76,6 +76,20 @@ function settings(): WriteSettings {
             daily_budget_increase_limit: null,
           },
         ],
+      },
+      {
+        platform: "google_ads",
+        constraints: ["App campaigns keep their bidding strategy."],
+        actions: [
+          {
+            action_type: "set_status",
+            entity_kinds: ["campaign"],
+            description: "Pause or start an entity.",
+            supported: true,
+            enabled: false,
+          },
+        ],
+        accounts: [],
       },
     ],
     limits: [
@@ -153,6 +167,8 @@ class FakeActions {
     },
   };
 
+  pending = 3;
+
   list(): ActionsList {
     return {
       proposals: Object.values(this.proposals).map((p) => ({
@@ -170,7 +186,7 @@ class FakeActions {
           status: a.status,
         })),
       })),
-      pending_approval: 3,
+      pending_approval: this.pending,
     };
   }
 
@@ -299,10 +315,10 @@ beforeEach(() => {
   setCsrfToken(null);
 });
 
-describe("Actions page", () => {
+describe("Approvals page", () => {
   it("lists the open proposals with their project and the history", async () => {
     renderPanel(new FakeActions());
-    await screen.findByRole("heading", { level: 1, name: "Actions" });
+    await screen.findByRole("heading", { level: 1, name: "Approvals" });
     const list = await screen.findByRole("list", { name: "Proposals" });
     const rows = within(list).getAllByRole("listitem", { name: "" });
     expect(rows[0]).toHaveTextContent("project Alpha");
@@ -310,9 +326,29 @@ describe("Actions page", () => {
       "href",
       "/actions/prop_1",
     );
-    expect(screen.getByText("3 action(s) waiting for approval.")).toBeInTheDocument();
+    // each action with its status as a badge in words (P13.12)
+    expect(within(list).getByRole("list", { name: "Actions of prop_1" })).toHaveTextContent(
+      "set status on campaign/c1 (Meta)Waiting for approval",
+    );
+    expect(screen.getByText("3 changes waiting for approval.")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "History" }));
     expect(await screen.findByRole("link", { name: "Review prop_old" })).toBeInTheDocument();
+  });
+
+  it("links the guardrails with the master switch state and hides a zero count (P13.12)", async () => {
+    const server = new FakeActions();
+    server.pending = 0;
+    server.proposals = {};
+    renderPanel(server);
+    expect(await screen.findByText("Ad account changes: Off")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Guardrails" })).toHaveAttribute(
+      "href",
+      "/actions/guardrails",
+    );
+    expect(await screen.findByText(/No pending changes\./)).toBeInTheDocument();
+    expect(screen.queryByText(/waiting for approval/)).toBeNull();
+    // the switch itself is no longer on the list page
+    expect(screen.queryByRole("switch")).toBeNull();
   });
 
   it("is linked from the sidebar (P13.04)", async () => {
@@ -450,15 +486,67 @@ describe("Actions page", () => {
     await expectAccessible();
   });
 
+  it("turns the master switch on only after the confirm dialog, and off at once (P13.12)", async () => {
+    const server = new FakeActions();
+    renderPanel(server, "/actions/guardrails");
+    await screen.findByRole("heading", { level: 1, name: "Guardrails" });
+    const master = await screen.findByRole("switch", { name: /Write master switch/ });
+    expect(master).not.toBeChecked();
+    expect(screen.getByText("Ad account changes: Off")).toBeInTheDocument();
+
+    fireEvent.click(master);
+    const dialog = await screen.findByRole("alertdialog", { name: "Allow ad account changes?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+    });
+    expect(server.requests).toEqual([]);
+    expect(master).not.toBeChecked();
+
+    fireEvent.click(master);
+    const again = await screen.findByRole("alertdialog", { name: "Allow ad account changes?" });
+    fireEvent.click(within(again).getByRole("button", { name: "Turn on" }));
+    await waitFor(() => {
+      expect(screen.getByRole("switch", { name: /Write master switch/ })).toBeChecked();
+    });
+    expect(screen.getByText("Ad account changes: On")).toBeInTheDocument();
+
+    // off is the kill switch: no dialog
+    fireEvent.click(screen.getByRole("switch", { name: /Write master switch/ }));
+    await waitFor(() => {
+      expect(screen.getByRole("switch", { name: /Write master switch/ })).not.toBeChecked();
+    });
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(server.requests).toEqual([
+      { method: "PUT", path: "/api/actions/settings/master-switch", body: { on: true } },
+      { method: "PUT", path: "/api/actions/settings/master-switch", body: { on: false } },
+    ]);
+  });
+
+  it("shows only connected platforms' switches and links the others to Connections", async () => {
+    renderPanel(new FakeActions(), "/actions/guardrails");
+    const platforms = await screen.findByRole("list", { name: "Platforms" });
+    expect(
+      within(platforms).getByRole("group", { name: "Changes your agent may suggest for Meta" }),
+    ).toBeInTheDocument();
+    expect(within(platforms).queryByRole("switch", { name: /Google Ads/ })).toBeNull();
+    expect(
+      within(platforms).getByRole("link", { name: "Connect Google Ads to set its rules" }),
+    ).toHaveAttribute("href", "/connections");
+    expect(within(platforms).getByText("Built-in limits (always on)")).toBeInTheDocument();
+  });
+
   it("changes the master switch, an action type, a limit and a budget ceiling", async () => {
     const server = new FakeActions();
-    renderPanel(server);
-    const master = await screen.findByLabelText(/Write master switch/);
-    expect(master).not.toBeChecked();
+    renderPanel(server, "/actions/guardrails");
+    const master = await screen.findByRole("switch", { name: /Write master switch/ });
     fireEvent.click(master);
-    await expect.poll(() => (master as HTMLInputElement).checked).toBe(true);
-    expect(screen.getByLabelText(/Meta: set bid target/)).toBeDisabled();
-    fireEvent.click(screen.getByLabelText(/Meta: set status/));
+    fireEvent.click(await screen.findByRole("button", { name: "Turn on" }));
+    await waitFor(() => {
+      expect(screen.getByRole("switch", { name: /Write master switch/ })).toBeChecked();
+    });
+    expect(screen.getByRole("switch", { name: /Meta: Set bid target/ })).toBeDisabled();
+    fireEvent.click(screen.getByRole("switch", { name: /Meta: Set status/ }));
     fireEvent.change(screen.getByLabelText("budget increase per action (%)"), {
       target: { value: "20" },
     });
@@ -488,11 +576,20 @@ describe("Actions page", () => {
   });
 });
 
-describe("Actions accessibility (P2.10)", () => {
-  it("has no critical or serious axe findings on the list and settings", async () => {
+describe("Approvals accessibility (P2.10)", () => {
+  it("has no critical or serious axe findings on the list", async () => {
     renderPanel(new FakeActions());
     await screen.findByRole("list", { name: "Proposals" });
-    await screen.findByLabelText(/Write master switch/);
+    await screen.findByText("Ad account changes: Off");
+    await expectAccessible();
+  });
+
+  it("has no critical or serious axe findings on the guardrails and their confirm dialog", async () => {
+    renderPanel(new FakeActions(), "/actions/guardrails");
+    const master = await screen.findByRole("switch", { name: /Write master switch/ });
+    await expectAccessible();
+    fireEvent.click(master);
+    await screen.findByRole("alertdialog", { name: "Allow ad account changes?" });
     await expectAccessible();
   });
 

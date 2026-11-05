@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { useQueryClient } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { type SyntheticEvent, useState } from "react";
 
 import type { LimitInfo, PlatformSettings, WriteSettings } from "@/api/client";
@@ -8,6 +9,18 @@ import { errorMessage, useApi } from "@/api/context";
 import { WRITE_SETTINGS_QUERY_KEY, useWriteSettings } from "@/api/queries";
 import { platformLabel, words } from "@/actions/shared";
 import { ErrorText, Field } from "@/components/form";
+import { SwitchField } from "@/components/switch-field";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { formatUtc } from "@/connections/shared";
@@ -26,11 +39,26 @@ function useSettingsChange() {
   };
 }
 
+export const MASTER_OFF_TEXT =
+  "When off, your agent can't suggest ad changes and MIA never changes your ad accounts.";
+export const MASTER_ON_TEXT =
+  "On. Your agent can suggest the changes you allow below. Nothing is sent until you approve it.";
+
+/** "Ad account changes: On/Off" as a badge; the state is in the words, never in the colour alone. */
+export function MasterSwitchBadge({ on }: { on: boolean }) {
+  return <Badge variant={on ? "warning" : "muted"}>Ad account changes: {on ? "On" : "Off"}</Badge>;
+}
+
+/**
+ * The write master switch (S-05; off by default). Turning it on asks first in a confirm dialog
+ * (persona finding E-20); turning it off is immediate, because it is the kill switch.
+ */
 function MasterSwitch({ on }: { on: boolean }) {
   const client = useApi();
   const change = useSettingsChange();
+  const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  async function toggle(next: boolean) {
+  async function apply(next: boolean) {
     setError(
       await change(
         client.PUT("/api/actions/settings/master-switch", { body: { on: next } }),
@@ -39,18 +67,43 @@ function MasterSwitch({ on }: { on: boolean }) {
     );
   }
   return (
-    <div className="space-y-1">
-      <label className="flex items-center gap-2 font-medium">
-        <input type="checkbox" checked={on} onChange={(e) => void toggle(e.target.checked)} />
-        Write master switch: allow approved changes to ad accounts
-      </label>
-      <p className="text-sm text-muted-foreground">
-        {on
-          ? "On. Each platform and action type must still be enabled below, and every change needs your approval."
-          : "Off (the default). No change is proposed or sent to any ad account."}
-      </p>
+    <section
+      aria-labelledby="master-switch-heading"
+      className="space-y-3 rounded-lg border-2 border-border bg-card p-4"
+    >
+      <div className="flex flex-wrap items-center gap-3">
+        <h2 id="master-switch-heading" className="text-lg font-semibold">
+          Ad account changes
+        </h2>
+        <MasterSwitchBadge on={on} />
+      </div>
+      <SwitchField
+        label="Write master switch: allow approved changes to ad accounts"
+        checked={on}
+        onCheckedChange={(next) => {
+          if (next) setConfirming(true);
+          else void apply(false);
+        }}
+        hint={on ? MASTER_ON_TEXT : MASTER_OFF_TEXT}
+      />
       {error === null ? null : <ErrorText>{error}</ErrorText>}
-    </div>
+      <AlertDialog open={confirming} onOpenChange={setConfirming}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Allow ad account changes?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Your agent can then suggest the changes you allow on this page. Nothing reaches an ad
+              account until you approve that change, and MIA checks it against these guardrails and
+              the platform before sending it. You can turn this off at any time.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction onClick={() => void apply(true)}>Turn on</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </section>
   );
 }
 
@@ -136,6 +189,12 @@ function AccountLimit({
   );
 }
 
+/** "set_daily_budget" -> "Set daily budget". */
+function sentence(name: string): string {
+  const text = words(name);
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
 function Platform({ platform }: { platform: PlatformSettings }) {
   const client = useApi();
   const change = useSettingsChange();
@@ -151,49 +210,70 @@ function Platform({ platform }: { platform: PlatformSettings }) {
       ),
     );
   }
+  // A platform with no connection has nothing to change; one with a type still on keeps its switches,
+  // so it can be turned off.
+  if (platform.accounts.length === 0 && !platform.actions.some((a) => a.enabled)) {
+    return (
+      <li className="flex flex-wrap items-center justify-between gap-2 rounded-lg border-2 border-border bg-card px-4 py-3 text-sm">
+        <span>
+          <span className="font-medium">{name}</span>: not connected.
+        </span>
+        <Link to="/connections" className="font-medium underline">
+          Connect {name} to set its rules
+        </Link>
+      </li>
+    );
+  }
   return (
-    <fieldset className="space-y-2 rounded-md border border-border p-3">
-      <legend className="px-1 font-semibold">{name}</legend>
-      <ul className="space-y-1" aria-label={`${name} action types`}>
-        {platform.actions.map((action) => (
-          <li key={action.action_type}>
-            <label className="flex items-center gap-2 text-sm">
-              <input
-                type="checkbox"
+    <li>
+      <fieldset className="space-y-3 rounded-lg border-2 border-border bg-card p-4">
+        <legend className="px-1 font-semibold">Changes your agent may suggest for {name}</legend>
+        <ul className="space-y-2" aria-label={`${name} action types`}>
+          {platform.actions.map((action) => (
+            <li key={action.action_type}>
+              <SwitchField
+                label={
+                  <>
+                    <span className="sr-only">{name}:</span> {sentence(action.action_type)}
+                    {action.supported ? null : (
+                      <span className="font-normal text-muted-foreground">
+                        {" "}
+                        (not supported in this version)
+                      </span>
+                    )}
+                  </>
+                }
                 checked={action.enabled}
                 disabled={!action.supported && !action.enabled}
-                onChange={(e) => void toggle(action.action_type, e.target.checked)}
+                onCheckedChange={(next) => void toggle(action.action_type, next)}
+                hint={action.description}
               />
-              {`${name}: ${words(action.action_type)}`}
-              {action.supported ? null : (
-                <span className="text-muted-foreground">(not supported in this version)</span>
-              )}
-            </label>
-          </li>
-        ))}
-      </ul>
-      {error === null ? null : <ErrorText>{error}</ErrorText>}
-      <details className="text-sm">
-        <summary>Fixed platform rules</summary>
-        <ul className="list-disc pl-5">
-          {platform.constraints.map((c) => (
-            <li key={c}>{c}</li>
+            </li>
           ))}
         </ul>
-      </details>
-      {platform.accounts.length === 0 ? null : (
-        <ul className="space-y-3" aria-label={`${name} accounts`}>
-          {platform.accounts.map((account) => (
-            <AccountLimit
-              key={account.connection_id}
-              connectionId={account.connection_id}
-              label={account.display_name}
-              current={account.daily_budget_increase_limit}
-            />
-          ))}
-        </ul>
-      )}
-    </fieldset>
+        {error === null ? null : <ErrorText>{error}</ErrorText>}
+        <details className="text-sm">
+          <summary className="cursor-pointer font-medium">Built-in limits (always on)</summary>
+          <ul className="mt-1 list-disc pl-5">
+            {platform.constraints.map((c) => (
+              <li key={c}>{c}</li>
+            ))}
+          </ul>
+        </details>
+        {platform.accounts.length === 0 ? null : (
+          <ul className="space-y-3" aria-label={`${name} accounts`}>
+            {platform.accounts.map((account) => (
+              <AccountLimit
+                key={account.connection_id}
+                connectionId={account.connection_id}
+                label={account.display_name}
+                current={account.daily_budget_increase_limit}
+              />
+            ))}
+          </ul>
+        )}
+      </fieldset>
+    </li>
   );
 }
 
@@ -276,8 +356,13 @@ function Ceilings({ settings }: { settings: WriteSettings }) {
   }
 
   return (
-    <div className="space-y-2">
-      <h3 className="font-semibold">Daily budget ceilings</h3>
+    <section
+      aria-labelledby="ceilings-heading"
+      className="space-y-2 rounded-lg border-2 border-border bg-card p-4"
+    >
+      <h2 id="ceilings-heading" className="text-lg font-semibold">
+        Daily budget ceilings
+      </h2>
       <p className="text-sm text-muted-foreground">
         No budget increase is proposed for an entity until it has a ceiling here.
       </p>
@@ -290,7 +375,8 @@ function Ceilings({ settings }: { settings: WriteSettings }) {
               key={`${c.connection_id}/${c.entity}`}
               className="flex flex-wrap items-center gap-2"
             >
-              {nameOf(c.connection_id)} · {c.entity}: at most {c.amount} {c.currency} a day
+              {nameOf(c.connection_id)} · <span className="font-mono">{c.entity}</span>: at most{" "}
+              {c.amount} {c.currency} a day
               <Button
                 size="sm"
                 variant="outline"
@@ -386,51 +472,75 @@ function Ceilings({ settings }: { settings: WriteSettings }) {
         </form>
       )}
       {error === null ? null : <ErrorText>{error}</ErrorText>}
-    </div>
+    </section>
   );
 }
 
-/** The write guardrails: master switch, enablement, limits, ceilings, account limits and their changes. */
-export function WriteSettingsSection() {
+/**
+ * The Guardrails page at `/actions/guardrails` (P13.12): the write master switch with its confirm dialog,
+ * the action types per connected platform, the limits, the budget ceilings, the account limits and the
+ * recent changes to them. The rules themselves are enforced by the engine (S-05); this page only sets them.
+ */
+export function GuardrailsPage() {
   const settings = useWriteSettings();
   const data = settings.data;
   return (
-    <section
-      className="space-y-4 rounded-md border border-border p-4"
-      aria-labelledby="write-guardrails"
-    >
-      <h2 id="write-guardrails" className="text-xl font-semibold">
-        Guardrails
-      </h2>
+    <section className="space-y-6">
+      <header className="space-y-1">
+        <h1 className="text-2xl font-semibold">Guardrails</h1>
+        <p className="text-muted-foreground">
+          What your agent may suggest for your ad accounts, and the limits every suggestion must
+          stay within. Each change still waits for your approval in{" "}
+          <Link to="/actions" className="font-medium text-foreground underline">
+            Approvals
+          </Link>
+          .
+        </p>
+      </header>
       {settings.isError ? <ErrorText>{settings.error.message}</ErrorText> : null}
       {data === undefined ? null : (
         <>
           <MasterSwitch on={data.master_switch} />
-          <p className="text-sm">Re-authentication is asked for: {data.reauthentication}.</p>
-          <div className="space-y-3">
-            {data.platforms.map((p) => (
-              <Platform key={p.platform} platform={p} />
-            ))}
-          </div>
-          <div className="space-y-2">
-            <h3 className="font-semibold">Limits per action and per day</h3>
+          <p className="text-sm">
+            MIA asks for your password again before these changes: {data.reauthentication}.
+          </p>
+          <section aria-labelledby="platforms-heading" className="space-y-3">
+            <h2 id="platforms-heading" className="text-lg font-semibold">
+              Platforms
+            </h2>
+            <ul className="space-y-3" aria-label="Platforms">
+              {data.platforms.map((p) => (
+                <Platform key={p.platform} platform={p} />
+              ))}
+            </ul>
+          </section>
+          <section
+            aria-labelledby="limits-heading"
+            className="space-y-2 rounded-lg border-2 border-border bg-card p-4"
+          >
+            <h2 id="limits-heading" className="text-lg font-semibold">
+              Limits per action and per day
+            </h2>
             <ul className="space-y-2" aria-label="Limits">
               {data.limits.map((limit) => (
                 <LimitRow key={limit.name} limit={limit} />
               ))}
             </ul>
-          </div>
+          </section>
           <Ceilings settings={data} />
           <p className="text-sm text-muted-foreground">{data.notice}</p>
           <details className="text-sm">
-            <summary>Recent changes to these settings</summary>
+            <summary className="cursor-pointer font-medium">
+              Recent changes to these settings
+            </summary>
             {data.events.length === 0 ? (
-              <p>No change yet.</p>
+              <p className="mt-1">No change yet.</p>
             ) : (
-              <ul className="space-y-1" aria-label="Setting changes">
+              <ul className="mt-1 space-y-1" aria-label="Setting changes">
                 {data.events.map((e, n) => (
                   <li key={`${e.at}-${String(n)}`}>
-                    {formatUtc(e.at)} · {e.setting} = <code>{e.value}</code> · {e.actor}
+                    {formatUtc(e.at)} · {e.setting} = <code className="font-mono">{e.value}</code> ·{" "}
+                    {e.actor}
                   </li>
                 ))}
               </ul>

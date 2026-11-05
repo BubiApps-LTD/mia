@@ -173,7 +173,7 @@ export function ConnectTab({
             <AlertTitle>Right now your agent can connect only from this server.</AlertTitle>
             <AlertDescription>
               <p>To use ChatGPT or an agent on another computer, add a public HTTPS address.</p>
-              <Link to="/settings" className="font-medium text-foreground underline">
+              <Link to="/settings/general" className="font-medium text-foreground underline">
                 Set up remote access
               </Link>
             </AlertDescription>

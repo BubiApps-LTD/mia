@@ -11,6 +11,7 @@ import {
 
 import { ActionsPage } from "@/actions/actions-page";
 import { ProposalPage } from "@/actions/proposal-page";
+import { GuardrailsPage } from "@/actions/write-settings";
 import { ConnectionPage } from "@/connections/connection-page";
 import { ConnectionsList } from "@/connections/connections-list";
 import { DataPage } from "@/data/data-page";
@@ -30,7 +31,15 @@ import { LoginPage } from "@/routes/login";
 import { NotFoundPage } from "@/routes/not-found";
 import { RootLayout } from "@/routes/root";
 import { SetupPage } from "@/routes/setup";
-import { SettingsPage } from "@/settings/settings-page";
+import {
+  SettingsAboutPage,
+  SettingsBackupsPage,
+  SettingsGeneralPage,
+  SettingsLayout,
+  SettingsLogsPage,
+  SettingsReposPage,
+  SettingsSecurityPage,
+} from "@/settings/settings-page";
 import { parseStep } from "@/setup/steps";
 import { OuterFrame, ShellGate } from "@/shell/app-shell";
 import { UnassignedPage } from "@/unassigned/unassigned-page";
@@ -197,10 +206,62 @@ const dataRoute = createRoute({
   component: DataPage,
 });
 
+// Settings sub-pages (P13.12): `/settings` itself opens General.
 const settingsRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: "/settings",
-  component: SettingsPage,
+  component: function SettingsLayoutRoute() {
+    return (
+      <SettingsLayout>
+        <Outlet />
+      </SettingsLayout>
+    );
+  },
+});
+
+const settingsIndexRoute = createRoute({
+  getParentRoute: () => settingsRoute,
+  path: "/",
+  beforeLoad: () => {
+    // eslint-disable-next-line @typescript-eslint/only-throw-error -- the router's redirect contract
+    throw redirect({ to: "/settings/general", replace: true });
+  },
+});
+
+const settingsGeneralRoute = createRoute({
+  getParentRoute: () => settingsRoute,
+  path: "/general",
+  component: SettingsGeneralPage,
+});
+
+const settingsSecurityRoute = createRoute({
+  getParentRoute: () => settingsRoute,
+  path: "/security",
+  component: SettingsSecurityPage,
+});
+
+const settingsBackupsRoute = createRoute({
+  getParentRoute: () => settingsRoute,
+  path: "/backups",
+  component: SettingsBackupsPage,
+});
+
+const settingsReposRoute = createRoute({
+  getParentRoute: () => settingsRoute,
+  path: "/repos",
+  component: SettingsReposPage,
+});
+
+const settingsLogsRoute = createRoute({
+  getParentRoute: () => settingsRoute,
+  path: "/logs",
+  component: SettingsLogsPage,
+});
+
+const settingsAboutRoute = createRoute({
+  getParentRoute: () => settingsRoute,
+  path: "/about",
+  component: SettingsAboutPage,
 });
 
 // Labelled "Agents": /mcp itself is the MCP endpoint and never reaches the SPA (ADR-0027).
@@ -215,6 +276,13 @@ const actionsRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: "/actions",
   component: ActionsPage,
+});
+
+// The write master switch and the guardrails (P13.12); a static segment wins over $proposalId.
+const guardrailsRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: "/actions/guardrails",
+  component: GuardrailsPage,
 });
 
 // The review page an agent's proposal links to (actions_propose answers with this panel URL): unchanged.
@@ -250,9 +318,18 @@ const routeTree = rootRoute.addChildren([
     unassignedRoute,
     connectionRoute,
     dataRoute,
-    settingsRoute,
+    settingsRoute.addChildren([
+      settingsIndexRoute,
+      settingsGeneralRoute,
+      settingsSecurityRoute,
+      settingsBackupsRoute,
+      settingsReposRoute,
+      settingsLogsRoute,
+      settingsAboutRoute,
+    ]),
     agentsRoute,
     actionsRoute,
+    guardrailsRoute,
     proposalRoute,
     oauthCallbackRoute,
   ]),

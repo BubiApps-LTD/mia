@@ -111,6 +111,105 @@ const API: Record<string, unknown> = {
   "/api/projects/p-1/repos": [],
   "/api/projects/p-1/cv-schemas": [],
   "/api/actions": { pending_approval: 2, proposals: [] },
+  // P13.12: the guardrails with one connected platform and one not connected
+  "/api/actions/settings": {
+    master_switch: false,
+    platforms: [
+      {
+        platform: "meta_ads",
+        constraints: ["At most 4 budget changes per ad set per hour."],
+        actions: [
+          {
+            action_type: "set_status",
+            entity_kinds: ["campaign"],
+            description: "Pause or start an entity.",
+            supported: true,
+            enabled: false,
+          },
+        ],
+        accounts: [
+          { connection_id: "conn-meta", display_name: "Meta", daily_budget_increase_limit: null },
+        ],
+      },
+      { platform: "google_ads", constraints: [], actions: [], accounts: [] },
+    ],
+    limits: [
+      {
+        name: "budget_increase_per_action",
+        value: 30,
+        default: 30,
+        min: 1,
+        max: 1000,
+        percent: true,
+      },
+    ],
+    ceilings: [],
+    events: [],
+    reauthentication: "budget increase, adding countries, starting a paused campaign",
+    notice: "Undo does not bring back money already spent.",
+  },
+  // P13.12: the Settings sub-pages
+  "/api/settings": {
+    public_url: { public_url: null, mcp_endpoint: "http://127.0.0.1/mcp" },
+    backups: {
+      keep: 7,
+      max_keep: 90,
+      directory: "/data/backups",
+      files: [
+        {
+          name: "mia-backup-20261104T211522Z.tar",
+          size_bytes: 389120,
+          modified_at: "2026-11-04T21:15:22Z",
+        },
+      ],
+    },
+    retention: { deep_mode_months: 25, max_deep_mode_months: 120, compaction: true },
+    security: {
+      totp_enabled: false,
+      master_key: {
+        key_id: "mk_e2e",
+        source: "file",
+        path: "/run/secrets/mia_master_key",
+        rotation: "ready",
+        rotate_command: "docker exec mia mia rotate-key",
+      },
+    },
+    update_check: { enabled: false },
+    about: {
+      name: "MIA",
+      version: "0.0.0-e2e",
+      license: "AGPL-3.0-only",
+      data_dir: "/data",
+      state_revision: "0018",
+      generation: null,
+      published_at: null,
+      lake_format_version: 1,
+      last_upgrade: null,
+    },
+  },
+  "/api/settings/logs": {
+    records: [
+      {
+        seq: 1,
+        time: "2026-11-04T21:15:22.000000Z",
+        level: "INFO",
+        logger: "mia.backup",
+        message: "backup written",
+      },
+    ],
+    capacity: 1000,
+  },
+  "/api/auth/sessions": [
+    {
+      session_id: "s-me",
+      created_at: "2026-11-04T20:00:00Z",
+      last_seen_at: "2026-11-04T21:00:00Z",
+      expires_at: "2026-11-11T20:00:00Z",
+      user_agent: "Chromium",
+      current: true,
+    },
+  ],
+  "/api/github/read-deny": { built_in: [".env", "*.pem"], extra: [] },
   "/api/unassigned": {
     campaigns: [],
     store_apps: [],
@@ -140,8 +239,14 @@ const PAGES: { path: string; crumb: string; active: string | null }[] = [
   { path: "/data", crumb: "Data", active: "Data" },
   { path: "/actions", crumb: "Approvals", active: "Approvals" },
   { path: "/actions/prop_1", crumb: "Proposal prop_1", active: "Approvals" },
+  { path: "/actions/guardrails", crumb: "Guardrails", active: "Approvals" },
   { path: "/agents", crumb: "Agents", active: "Agents" },
-  { path: "/settings", crumb: "Settings", active: "Settings" },
+  { path: "/settings/general", crumb: "General", active: "Settings" },
+  { path: "/settings/security", crumb: "Security", active: "Settings" },
+  { path: "/settings/backups", crumb: "Backups", active: "Settings" },
+  { path: "/settings/repos", crumb: "Repos", active: "Settings" },
+  { path: "/settings/logs", crumb: "Logs", active: "Settings" },
+  { path: "/settings/about", crumb: "About", active: "Settings" },
   { path: "/does-not-exist", crumb: "Page not found", active: null },
 ];
 
@@ -152,7 +257,7 @@ const SIDEBAR: [string, string][] = [
   ["Connections", "/connections"],
   ["Needs project assignment", "/connections/unassigned"],
   ["Agents", "/agents"],
-  ["Settings", "/settings"],
+  ["Settings", "/settings/general"],
 ];
 
 async function fakeApi(page: Page): Promise<void> {
@@ -345,6 +450,44 @@ test("Agents connects a client with numbered steps and waits for the first call 
   await expect(page.getByText("MIA stores the data; your agent does the math.")).toBeVisible();
 });
 
+test("Guardrails turns writes on only through the confirm dialog; Settings has sub-pages (P13.12)", async ({
+  page,
+}) => {
+  await openAt(page, "/actions");
+  await page.getByRole("link", { name: "Guardrails" }).click();
+  await expect(page).toHaveURL(/\/actions\/guardrails$/);
+  await expectShell(page, "/actions/guardrails");
+  const writes: unknown[] = [];
+  await page.route("**/api/actions/settings/master-switch", async (route) => {
+    writes.push(route.request().postDataJSON());
+    await route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({ ...(API["/api/actions/settings"] as object), master_switch: true }),
+    });
+  });
+  await page.getByRole("switch", { name: /Write master switch/ }).click();
+  const dialog = page.getByRole("alertdialog", { name: "Allow ad account changes?" });
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(writes).toEqual([]);
+  await page.getByRole("switch", { name: /Write master switch/ }).click();
+  await page.getByRole("button", { name: "Turn on" }).click();
+  await expect(page.getByText("Ad account changes: On")).toBeVisible();
+  expect(writes).toEqual([{ on: true }]);
+
+  await page.goto("/settings");
+  await expect(page).toHaveURL(/\/settings\/general$/);
+  const sections = page.getByRole("navigation", { name: "Settings sections" });
+  await sections.getByRole("link", { name: "Security" }).click();
+  await expect(page).toHaveURL(/\/settings\/security$/);
+  await expect(page.getByRole("region", { name: "Master key" })).toContainText(
+    "/run/secrets/mia_master_key",
+  );
+  await page.goBack();
+  await expect(page).toHaveURL(/\/settings\/general$/);
+});
+
 for (const theme of ["light", "dark"] as const) {
   test(`no critical or serious axe finding on any signed-in page (${theme})`, async ({ page }) => {
     test.setTimeout(180_000);
@@ -363,6 +506,16 @@ for (const theme of ["light", "dark"] as const) {
     await page.getByRole("tab", { name: "Claude Code" }).click();
     await expect(page.getByRole("region", { name: "Claude Code command" })).toBeVisible();
     expect(await blockingFindings(page), `axe on the client steps (${theme})`).toEqual([]);
+    // P13.12: the write master switch's confirm dialog
+    await openAt(page, "/actions/guardrails");
+    await page.getByRole("switch", { name: /Write master switch/ }).click();
+    await expect(
+      page.getByRole("alertdialog", { name: "Allow ad account changes?" }),
+    ).toBeVisible();
+    expect(await blockingFindings(page), `axe with the guardrails dialog open (${theme})`).toEqual(
+      [],
+    );
+    await page.keyboard.press("Escape");
     // P13.10: a connection's detail page with its status header and actions
     await openAt(page, "/connections/conn-rc");
     await expect(page.getByRole("group", { name: "Connection actions" })).toBeVisible();

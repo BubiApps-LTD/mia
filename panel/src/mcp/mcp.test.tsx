@@ -286,7 +286,7 @@ describe("Agents page (P13.11)", () => {
     // local only: the remote-access callout links to Settings (U-14)
     expect(screen.getByRole("link", { name: "Set up remote access" })).toHaveAttribute(
       "href",
-      "/settings",
+      "/settings/general",
     );
     const clients = within(screen.getByRole("tablist", { name: "Client" }));
     expect(clients.getAllByRole("tab").map((t) => t.textContent)).toEqual([

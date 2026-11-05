@@ -268,7 +268,29 @@ describe("data page", () => {
     const server = new FakeData();
     server.generation = null;
     renderPanel(server);
-    await screen.findByText(/Nothing has been pulled into the warehouse yet/);
+    await screen.findByText(/No data yet\. Connect a source and MIA starts the first sync/);
+    expect(screen.getByRole("link", { name: "Connect a source" })).toHaveAttribute(
+      "href",
+      "/connections",
+    );
+  });
+
+  it("shows identifiers in mono in compact tables (P13.12)", async () => {
+    renderPanel(new FakeData());
+    const tables = await screen.findByRole("list", { name: "Tables" });
+    fireEvent.click(within(tables).getByRole("button", { name: "core.ad_campaigns" }));
+    const dictionary = await screen.findByRole("table", { name: "Column dictionary" });
+    expect(within(dictionary).getByText("campaign_id")).toHaveClass("font-mono");
+    const preview = await screen.findByRole("table", { name: "Preview of core.ad_campaigns" });
+    for (const header of within(preview).getAllByRole("columnheader")) {
+      expect(header).toHaveClass("font-mono");
+    }
+    const streams = screen.getByRole("table", { name: "Streams" });
+    expect(within(streams).getByText("meta_ads/campaigns")).toHaveClass("font-mono");
+    // compact rows: no cell keeps the default padding of the kit table
+    for (const cell of within(streams).getAllByRole("cell")) {
+      expect(cell).toHaveClass("py-1");
+    }
   });
 
   it("is linked from the sidebar (P13.04)", async () => {

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { useQueryClient } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
+import { TriangleAlert } from "lucide-react";
 import { type ReactNode, type SyntheticEvent, useState } from "react";
 
 import { setCsrfToken, type SettingsState, type TotpEnrollmentInfo } from "@/api/client";
@@ -16,9 +18,12 @@ import {
   useSettings,
 } from "@/api/queries";
 import { ErrorText, Field } from "@/components/form";
+import { SwitchField } from "@/components/switch-field";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { formatUtc } from "@/connections/shared";
+import { SETTINGS_PAGES } from "@/shell/nav";
 
 type LogLevel = "DEBUG" | "INFO" | "WARNING" | "ERROR" | "CRITICAL";
 const LOG_LEVELS: LogLevel[] = ["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"];
@@ -32,8 +37,8 @@ function formatBytes(size: number): string {
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <section aria-label={title} className="space-y-3 rounded-md border border-border p-4">
-      <h2 className="text-xl font-semibold">{title}</h2>
+    <section aria-label={title} className="space-y-3 rounded-lg border-2 border-border bg-card p-4">
+      <h2 className="text-lg font-semibold">{title}</h2>
       {children}
     </section>
   );
@@ -56,27 +61,113 @@ function useSettingsUpdate() {
   };
 }
 
-/** The Settings page: public URL, backups, retention, security, update check, logs and about. */
-export function SettingsPage() {
-  const settings = useSettings();
+/**
+ * The Settings frame (P13.12): the title and the sub-page links, each one a URL (`/settings/<page>`);
+ * the chosen sub-page renders below.
+ */
+export function SettingsLayout({ children }: { children: ReactNode }) {
   return (
     <section className="space-y-6">
       <h1 className="text-2xl font-semibold">Settings</h1>
-      {settings.isError ? <ErrorText>{settings.error.message}</ErrorText> : null}
-      {settings.data === undefined ? null : (
-        <>
-          <PublicUrlSection state={settings.data} />
-          <BackupsSection state={settings.data} />
-          <RetentionSection state={settings.data} />
-          <SecuritySection state={settings.data} />
-          <UpdateCheckSection state={settings.data} />
-          <RepoReadDenySection />
-          <LogsSection />
-          <AboutSection state={settings.data} />
-        </>
-      )}
+      <nav aria-label="Settings sections" className="border-b-2 border-border">
+        <ul className="-mb-0.5 flex flex-wrap gap-1">
+          {SETTINGS_PAGES.map(({ page, label }) => (
+            <li key={page}>
+              <Link
+                to={`/settings/${page}`}
+                activeOptions={{ exact: true, includeHash: false, includeSearch: false }}
+                className="inline-flex h-9 items-center border-b-2 border-transparent px-3 text-sm font-medium text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none aria-[current=page]:border-primary aria-[current=page]:text-foreground"
+              >
+                {label}
+              </Link>
+            </li>
+          ))}
+        </ul>
+      </nav>
+      {children}
     </section>
   );
+}
+
+/** Renders its children once the settings are loaded, or the error. */
+function WithSettings({ children }: { children: (state: SettingsState) => ReactNode }) {
+  const settings = useSettings();
+  if (settings.isError) return <ErrorText>{settings.error.message}</ErrorText>;
+  if (settings.data === undefined) return null;
+  return <div className="space-y-6">{children(settings.data)}</div>;
+}
+
+/** General: the public URL (remote access) and the update check. */
+export function SettingsGeneralPage() {
+  return (
+    <WithSettings>
+      {(state) => (
+        <>
+          <PublicUrlSection state={state} />
+          <UpdateCheckSection state={state} />
+        </>
+      )}
+    </WithSettings>
+  );
+}
+
+/** Security: password, two-factor sign-in, sessions and the master key (its path, never the key). */
+export function SettingsSecurityPage() {
+  return (
+    <WithSettings>
+      {(state) => (
+        <>
+          <Section title="Password">
+            <PasswordForm />
+          </Section>
+          <Section title="Two-factor sign-in">
+            <TotpSettings enabled={state.security.totp_enabled} />
+          </Section>
+          <Section title="Sessions">
+            <SessionsList />
+          </Section>
+          <MasterKeySection state={state} />
+        </>
+      )}
+    </WithSettings>
+  );
+}
+
+/** Backups: the local backups and how many to keep, and the data retention. */
+export function SettingsBackupsPage() {
+  return (
+    <WithSettings>
+      {(state) => (
+        <>
+          <BackupsSection state={state} />
+          <RetentionSection state={state} />
+        </>
+      )}
+    </WithSettings>
+  );
+}
+
+/** Repos: the files agents never read in connected repositories. */
+export function SettingsReposPage() {
+  return (
+    <div className="space-y-6">
+      <RepoReadDenySection />
+    </div>
+  );
+}
+
+/** Logs: the newest records of the running service. */
+export function SettingsLogsPage() {
+  return (
+    <div className="space-y-6">
+      <LogsSection />
+    </div>
+  );
+}
+
+/** About: version, license, data folder and the published generation. */
+export function SettingsAboutPage() {
+  return <WithSettings>{(state) => <AboutSection state={state} />}</WithSettings>;
 }
 
 // --- public URL ----------------------------------------------------------------------------------------
@@ -174,10 +265,23 @@ function BackupsSection({ state }: { state: SettingsState }) {
 
   return (
     <Section title="Backups">
+      <Alert variant="warning" role="note">
+        <TriangleAlert aria-hidden="true" />
+        <AlertTitle>Backups don&apos;t include your master key.</AlertTitle>
+        <AlertDescription>
+          <p>
+            Without it, a backup can&apos;t be restored. Keep a copy of the key file somewhere other
+            than this server.
+          </p>
+          <Link to="/settings/security" className="font-medium text-foreground underline">
+            Where&apos;s my master key?
+          </Link>
+        </AlertDescription>
+      </Alert>
       <p className="text-sm">
-        Daily local backups are kept in <code className="break-all">{backups.directory}</code>. They
-        sit on the same disk; copy them elsewhere for full recovery. The master key is never part of
-        a backup: keep it separately.
+        Daily local backups are kept in{" "}
+        <code className="font-mono break-all">{backups.directory}</code>. They sit on the same disk;
+        copy them elsewhere for full recovery.
       </p>
       <form className="flex flex-wrap items-end gap-2" onSubmit={(event) => void save(event)}>
         <Field label="Local backups to keep">
@@ -204,8 +308,8 @@ function BackupsSection({ state }: { state: SettingsState }) {
         <ul aria-label="Local backups" className="space-y-1 text-sm">
           {backups.files.map((file) => (
             <li key={file.name}>
-              <span className="font-mono">{file.name}</span> · {formatBytes(file.size_bytes)} ·{" "}
-              {formatUtc(file.modified_at)}
+              {formatUtc(file.modified_at)} · {formatBytes(file.size_bytes)} ·{" "}
+              <span className="font-mono text-muted-foreground">{file.name}</span>
             </li>
           ))}
         </ul>
@@ -240,11 +344,11 @@ function RetentionSection({ state }: { state: SettingsState }) {
   }
 
   return (
-    <Section title="Retention">
+    <Section title="Data retention">
       <form className="space-y-3" onSubmit={(event) => void save(event)}>
         <Field
-          label="Deep mode events: months to keep"
-          hint="Firebase deep mode events older than this are deleted in whole months; every deletion is logged."
+          label="Firebase raw events: months to keep"
+          hint="Older events are deleted a whole month at a time. Every deletion is logged."
         >
           {(id, hintId) => (
             <Input
@@ -261,16 +365,12 @@ function RetentionSection({ state }: { state: SettingsState }) {
             />
           )}
         </Field>
-        <label className="flex items-center gap-2 text-sm">
-          <input
-            type="checkbox"
-            checked={compaction}
-            onChange={(event) => {
-              setCompaction(event.target.checked);
-            }}
-          />
-          Merge the lake files of closed months into one file per month
-        </label>
+        <SwitchField
+          label="Compact older months to save disk space (recommended)"
+          hint="Merges the stored files of each closed month into one file."
+          checked={compaction}
+          onCheckedChange={setCompaction}
+        />
         <Button type="submit">Save retention</Button>
       </form>
       <Outcome saved={saved} error={error} />
@@ -290,40 +390,58 @@ const ROTATION_TEXT: Record<SettingsState["security"]["master_key"]["rotation"],
     "The key comes from MIA_MASTER_KEY and cannot be rotated in place. Put it in a key file first.",
 };
 
-function SecuritySection({ state }: { state: SettingsState }) {
+function MasterKeySection({ state }: { state: SettingsState }) {
   const key = state.security.master_key;
+  const fromFile = key.source !== "environment" && key.path !== null;
   return (
-    <Section title="Security">
-      <PasswordForm />
-      <TotpSettings enabled={state.security.totp_enabled} />
-      <SessionsList />
-      <div className="space-y-2">
-        <h3 className="text-lg font-semibold">Master key</h3>
-        <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-sm">
-          <dt className="text-muted-foreground">Key ID</dt>
-          <dd className="font-mono">{key.key_id}</dd>
-          <dt className="text-muted-foreground">Source</dt>
-          <dd>
-            {key.source === "environment"
-              ? "MIA_MASTER_KEY environment variable"
-              : `Key file ${key.path ?? ""}`}
-          </dd>
-        </dl>
-        <p className="text-sm" role="status">
-          {ROTATION_TEXT[key.rotation]}
-        </p>
-        {key.rotate_command === null ? null : (
+    <Section title="Master key">
+      <p className="text-sm">
+        The key that opens every saved credential. MIA never shows it here; keep a copy of the key
+        file away from this server, because a backup can&apos;t be restored without it.
+      </p>
+      <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-sm">
+        <dt className="text-muted-foreground">Key ID</dt>
+        <dd className="font-mono">{key.key_id}</dd>
+        <dt className="text-muted-foreground">Source</dt>
+        <dd>{fromFile ? "Key file" : "MIA_MASTER_KEY environment variable"}</dd>
+        {fromFile ? (
           <>
-            <p className="text-sm">
-              Rotation re-wraps every stored credential with a new key. Run on the server, back up
-              the new key, then restart MIA:
-            </p>
-            <pre className="overflow-x-auto rounded bg-muted p-2 text-sm">
-              <code>{key.rotate_command}</code>
-            </pre>
+            <dt className="text-muted-foreground">Key file path</dt>
+            <dd className="font-mono break-all">{key.path}</dd>
           </>
-        )}
-      </div>
+        ) : null}
+      </dl>
+      {fromFile ? (
+        <div className="space-y-1 text-sm">
+          <h3 className="font-semibold">Copy the key file off the server</h3>
+          <p>
+            The path is where MIA reads the file. With the Docker Compose install the same file is{" "}
+            <code className="font-mono">mia_master_key</code> next to your compose file. From your
+            own computer, for example:
+          </p>
+          <pre className="overflow-x-auto rounded-md bg-muted p-2 font-mono text-sm text-foreground">
+            <code>scp you@your-server:/path/to/mia_master_key ./mia_master_key</code>
+          </pre>
+          <p className="text-muted-foreground">
+            Store it in a password manager or on a drive you keep safe.
+          </p>
+        </div>
+      ) : null}
+      <h3 className="font-semibold">Rotation</h3>
+      <p className="text-sm" role="status">
+        {ROTATION_TEXT[key.rotation]}
+      </p>
+      {key.rotate_command === null ? null : (
+        <>
+          <p className="text-sm">
+            Rotation re-wraps every stored credential with a new key. Run on the server, back up the
+            new key, then restart MIA:
+          </p>
+          <pre className="overflow-x-auto rounded-md bg-muted p-2 font-mono text-sm text-foreground">
+            <code>{key.rotate_command}</code>
+          </pre>
+        </>
+      )}
     </Section>
   );
 }
@@ -357,7 +475,6 @@ function PasswordForm() {
 
   return (
     <form className="space-y-3" onSubmit={(event) => void save(event)}>
-      <h3 className="text-lg font-semibold">Password</h3>
       <Field label="Current password">
         {(id) => (
           <Input
@@ -485,7 +602,6 @@ function TotpSettings({ enabled }: { enabled: boolean }) {
 
   return (
     <div className="space-y-3">
-      <h3 className="text-lg font-semibold">Two-factor sign-in</h3>
       {enabled ? (
         <form className="space-y-3" onSubmit={(event) => void disable(event)}>
           <p className="text-sm">On: sign-ins ask for a code from your authenticator app.</p>
@@ -538,7 +654,6 @@ function SessionsList() {
 
   return (
     <div className="space-y-2">
-      <h3 className="text-lg font-semibold">Sessions</h3>
       {sessions.isError ? <ErrorText>{sessions.error.message}</ErrorText> : null}
       {sessions.data === undefined ? null : (
         <ul aria-label="Sessions" className="space-y-1 text-sm">
@@ -581,14 +696,11 @@ function UpdateCheckSection({ state }: { state: SettingsState }) {
 
   return (
     <Section title="Update check">
-      <label className="flex items-center gap-2 text-sm">
-        <input
-          type="checkbox"
-          checked={state.update_check.enabled}
-          onChange={(event) => void toggle(event.target.checked)}
-        />
-        Check for new MIA versions
-      </label>
+      <SwitchField
+        label="Check for new MIA versions"
+        checked={state.update_check.enabled}
+        onCheckedChange={(next) => void toggle(next)}
+      />
       <p className="text-sm text-muted-foreground">
         Off by default. MIA sends no telemetry; with the check off it makes no request for it. When
         on, it asks api.github.com for the newest release once a day.

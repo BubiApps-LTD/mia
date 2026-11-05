@@ -17,7 +17,7 @@ export interface NavItem {
     | "/connections"
     | "/connections/unassigned"
     | "/agents"
-    | "/settings";
+    | "/settings/general";
   /** Shown indented under the item before it. */
   sub?: boolean;
 }
@@ -49,7 +49,7 @@ export const NAV_GROUPS: readonly NavGroup[] = [
       { key: "agents", label: "Agents", to: "/agents" },
     ],
   },
-  { label: "System", items: [{ key: "settings", label: "Settings", to: "/settings" }] },
+  { label: "System", items: [{ key: "settings", label: "Settings", to: "/settings/general" }] },
 ];
 
 /** The project tabs, in order; each one is a URL (`/projects/$projectId/<tab>`). */
@@ -64,6 +64,18 @@ export const PROJECT_TABS = [
 
 export type ProjectTab = (typeof PROJECT_TABS)[number]["tab"];
 
+/** The Settings sub-pages (P13.12), in order; each one is a URL (`/settings/<page>`). */
+export const SETTINGS_PAGES = [
+  { page: "general", label: "General" },
+  { page: "security", label: "Security" },
+  { page: "backups", label: "Backups" },
+  { page: "repos", label: "Repos" },
+  { page: "logs", label: "Logs" },
+  { page: "about", label: "About" },
+] as const;
+
+export type SettingsPageKey = (typeof SETTINGS_PAGES)[number]["page"];
+
 /** The sidebar item a path belongs to, or null (the not-found page). */
 export function activeNav(pathname: string): NavKey | null {
   const path = normalise(pathname);
@@ -74,12 +86,12 @@ export function activeNav(pathname: string): NavKey | null {
   if (path === "/connections" || path.startsWith("/connections/") || path === "/oauth/callback")
     return "connections";
   if (path === "/agents") return "agents";
-  if (path === "/settings") return "settings";
+  if (path === "/settings" || path.startsWith("/settings/")) return "settings";
   return null;
 }
 
 export type CrumbLink =
-  | { to: "/" | "/connections" | "/actions" }
+  | { to: "/" | "/connections" | "/actions" | "/settings/general" }
   | { to: "/projects/$projectId/overview"; projectId: string };
 
 export interface Crumb {
@@ -121,11 +133,16 @@ export function crumbsFor(pathname: string, names: CrumbNames = {}): Crumb[] {
     return [{ label: "Connections", link: { to: "/connections" } }, { label: "Provider sign-in" }];
   if (first === "actions") {
     if (second === undefined) return [{ label: "Approvals" }];
-    return [{ label: "Approvals", link: { to: "/actions" } }, { label: `Proposal ${second}` }];
+    const label = second === "guardrails" ? "Guardrails" : `Proposal ${second}`;
+    return [{ label: "Approvals", link: { to: "/actions" } }, { label }];
   }
   if (path === "/data") return [{ label: "Data" }];
   if (path === "/agents") return [{ label: "Agents" }];
-  if (path === "/settings") return [{ label: "Settings" }];
+  if (first === "settings") {
+    const sub = SETTINGS_PAGES.find((p) => p.page === second);
+    if (sub === undefined) return [{ label: "Settings" }];
+    return [{ label: "Settings", link: { to: "/settings/general" } }, { label: sub.label }];
+  }
   return [{ label: "Page not found" }];
 }
 

@@ -147,8 +147,14 @@ const PAGES: { path: string; crumbs: string[]; active: string | null }[] = [
   { path: "/data", crumbs: ["Data"], active: "Data" },
   { path: "/actions", crumbs: ["Approvals"], active: "Approvals" },
   { path: "/actions/prop_1", crumbs: ["Approvals", "Proposal prop_1"], active: "Approvals" },
+  { path: "/actions/guardrails", crumbs: ["Approvals", "Guardrails"], active: "Approvals" },
   { path: "/agents", crumbs: ["Agents"], active: "Agents" },
-  { path: "/settings", crumbs: ["Settings"], active: "Settings" },
+  { path: "/settings/general", crumbs: ["Settings", "General"], active: "Settings" },
+  { path: "/settings/security", crumbs: ["Settings", "Security"], active: "Settings" },
+  { path: "/settings/backups", crumbs: ["Settings", "Backups"], active: "Settings" },
+  { path: "/settings/repos", crumbs: ["Settings", "Repos"], active: "Settings" },
+  { path: "/settings/logs", crumbs: ["Settings", "Logs"], active: "Settings" },
+  { path: "/settings/about", crumbs: ["Settings", "About"], active: "Settings" },
   { path: "/does-not-exist", crumbs: ["Page not found"], active: null },
 ];
 
@@ -194,7 +200,7 @@ describe("app shell (P13.04)", () => {
       Connections: "/connections",
       "Needs project assignment": "/connections/unassigned",
       Agents: "/agents",
-      Settings: "/settings",
+      Settings: "/settings/general",
     });
     expect(within(nav).queryByRole("link", { name: "MCP" })).toBeNull();
     expect(within(nav).queryByRole("link", { name: "Actions" })).toBeNull();
@@ -279,7 +285,7 @@ describe("app shell (P13.04)", () => {
       ["Connections", "/connections"],
       ["Needs project assignment", "/connections/unassigned"],
       ["Agents", "/agents"],
-      ["Settings", "/settings"],
+      ["Settings", "/settings/general"],
       ["Projects", "/"],
     ] as const) {
       fireEvent.click(within(nav).getByRole("link", { name: label }));
@@ -534,6 +540,8 @@ describe("navigation model", () => {
     expect(activeNav("/connections/c-1")).toBe("connections");
     expect(activeNav("/oauth/callback")).toBe("connections");
     expect(activeNav("/agents")).toBe("agents");
+    expect(activeNav("/actions/guardrails")).toBe("approvals");
+    expect(activeNav("/settings/security")).toBe("settings");
     expect(activeNav("/nope")).toBeNull();
   });
 });

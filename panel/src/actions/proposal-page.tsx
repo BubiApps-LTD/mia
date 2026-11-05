@@ -8,9 +8,19 @@ import type { ActionOutcome, ActionReview, ProposalReview } from "@/api/client";
 import { errorMessage, useApi } from "@/api/context";
 import { ACTIONS_QUERY_KEY, useProposalReview } from "@/api/queries";
 import { platformLabel, statusLabel, valueText, words } from "@/actions/shared";
+import { StatusBadge } from "@/actions/status-badge";
 import { ErrorText, Field } from "@/components/form";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import {
+  Table,
+  TableBody,
+  TableCaption,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
 import { formatUtc } from "@/connections/shared";
 
 function outcomeText(outcome: ActionOutcome): string {
@@ -30,37 +40,37 @@ function DiffTable({ action }: { action: ActionReview }) {
       tabIndex={0}
       role="region"
       aria-label={`Change of action ${String(action.seq)}`}
-      className="overflow-x-auto"
+      className="rounded-md border-2 border-border"
     >
-      <table className="w-full text-left text-sm">
-        <caption className="text-left text-sm text-muted-foreground">
+      <Table>
+        <TableCaption className="mt-0 caption-top px-2 py-1 text-left text-xs">
           Read from {platformLabel(action.source)} at {formatUtc(action.live_read_at)}
-        </caption>
-        <thead>
-          <tr className="border-b border-border">
-            <th scope="col" className="p-2">
+        </TableCaption>
+        <TableHeader className="bg-muted/50">
+          <TableRow>
+            <TableHead scope="col" className="h-8">
               Field
-            </th>
-            <th scope="col" className="p-2">
+            </TableHead>
+            <TableHead scope="col" className="h-8">
               Now on the platform
-            </th>
-            <th scope="col" className="p-2">
+            </TableHead>
+            <TableHead scope="col" className="h-8">
               After the change
-            </th>
-          </tr>
-        </thead>
-        <tbody>
+            </TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
           {action.diff.map((row) => (
-            <tr key={row.field} className="border-b border-border">
-              <th scope="row" className="p-2 font-medium">
+            <TableRow key={row.field}>
+              <th scope="row" className="px-2 py-1 text-left font-mono text-xs font-medium">
                 {row.field}
               </th>
-              <td className="p-2">{valueText(row.before)}</td>
-              <td className="p-2">{valueText(row.after)}</td>
-            </tr>
+              <TableCell className="py-1">{valueText(row.before)}</TableCell>
+              <TableCell className="py-1 font-medium">{valueText(row.after)}</TableCell>
+            </TableRow>
           ))}
-        </tbody>
-      </table>
+        </TableBody>
+      </Table>
     </div>
   );
 }
@@ -281,17 +291,23 @@ function Decision({ action, onDone }: { action: ActionReview; onDone: () => void
 
 function ActionCard({ action, onDone }: { action: ActionReview; onDone: () => void }) {
   return (
-    <li className="space-y-3 rounded-md border border-border p-4">
-      <h3 className="font-semibold">
-        Action {action.seq}: {words(action.action_type)} on {action.entity}
-      </h3>
+    <li className="space-y-3 rounded-lg border-2 border-border bg-card p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="font-semibold">
+          Action {action.seq}: {words(action.action_type)} on{" "}
+          <span className="font-mono">{action.entity}</span>
+        </h3>
+        <p className="flex flex-wrap items-center gap-2 text-sm">
+          <span className="sr-only">Status: </span>
+          <StatusBadge status={action.status} />
+          {action.reauthentication_required ? (
+            <span className="text-muted-foreground">needs re-authentication</span>
+          ) : null}
+        </p>
+      </div>
       <p className="text-sm text-muted-foreground">
         {platformLabel(action.source)} · {action.connection_name ?? action.connection_id} · campaign{" "}
-        {action.campaign_id}
-      </p>
-      <p className="text-sm">
-        Status: <span className="font-medium">{statusLabel(action.status)}</span>
-        {action.reauthentication_required ? " · needs re-authentication" : ""}
+        <span className="font-mono">{action.campaign_id}</span>
       </p>
       <DiffTable action={action} />
       {action.platform_notes.length === 0 ? null : (
@@ -351,7 +367,7 @@ function ApproveAll({ proposal, onDone }: { proposal: ProposalReview; onDone: ()
 
   return (
     <section
-      className="space-y-2 rounded-md border border-border p-4"
+      className="space-y-2 rounded-lg border-2 border-border bg-card p-4"
       aria-labelledby="approve-all"
     >
       <h2 id="approve-all" className="text-lg font-semibold">
@@ -361,7 +377,7 @@ function ApproveAll({ proposal, onDone }: { proposal: ProposalReview; onDone: ()
         <ul className="list-disc pl-5 text-sm" aria-label="Approve all outcomes">
           {outcomes.map((o) => (
             <li key={o.action_id}>
-              {o.action_id}: {outcomeText(o)}
+              <span className="font-mono">{o.action_id}</span>: {outcomeText(o)}
             </li>
           ))}
         </ul>
@@ -416,7 +432,9 @@ export function ProposalPage({ proposalId }: { proposalId: string }) {
   const data = review.data;
   return (
     <section className="space-y-6">
-      <h1 className="text-2xl font-semibold">Proposal {proposalId}</h1>
+      <h1 className="text-2xl font-semibold">
+        Proposal <span className="font-mono">{proposalId}</span>
+      </h1>
       {review.isError ? <ErrorText>{review.error.message}</ErrorText> : null}
       {data === undefined ? null : (
         <>
@@ -438,7 +456,7 @@ export function ProposalPage({ proposalId }: { proposalId: string }) {
             <p className="text-sm text-muted-foreground">
               Written by the agent and shown as plain text; check it against the change above.
             </p>
-            <p className="rounded-md border border-border p-3 text-sm whitespace-pre-wrap">
+            <p className="rounded-md border-2 border-border bg-card p-3 text-sm whitespace-pre-wrap">
               {data.rationale}
             </p>
           </section>
@@ -452,7 +470,7 @@ export function ProposalPage({ proposalId }: { proposalId: string }) {
                   key={String(n)}
                   tabIndex={0}
                   aria-label={`Evidence ${String(n + 1)}`}
-                  className="overflow-x-auto rounded-md border border-border p-3 text-xs whitespace-pre-wrap"
+                  className="overflow-x-auto rounded-md border-2 border-border bg-card p-3 font-mono text-xs whitespace-pre-wrap"
                 >
                   {JSON.stringify(item, null, 2)}
                 </pre>
@@ -466,8 +484,9 @@ export function ProposalPage({ proposalId }: { proposalId: string }) {
             <ul className="space-y-1 text-sm" aria-label="Audit trail">
               {data.events.map((e, n) => (
                 <li key={`${e.action_id}-${String(n)}`}>
-                  {formatUtc(e.at)} · {e.action_id}: {e.from_status ?? "new"} → {e.to_status} ·{" "}
-                  {e.actor}
+                  {formatUtc(e.at)} · <span className="font-mono">{e.action_id}</span>:{" "}
+                  {e.from_status ?? "new"} → {e.to_status} ·{" "}
+                  <span className="font-mono">{e.actor}</span>
                   {e.detail === null ? "" : ` · ${e.detail}`}
                 </li>
               ))}
