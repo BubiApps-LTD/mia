@@ -258,13 +258,13 @@ describe("settings sub-pages (P13.12)", () => {
     // belongs to the container user, so a scp of the in-container path fails on the host
     const command = copyKeyCommand("/run/secrets/mia_master_key");
     expect(command).toBe(
-      "ssh you@your-server 'docker compose -p mia exec -T mia cat /run/secrets/mia_master_key' > ./mia_master_key || { rm -f ./mia_master_key; false; }",
+      'mia_tmp=$(mktemp ./.mia_master_key.XXXXXX) && ssh you@your-server \'docker compose -p mia exec -T mia cat /run/secrets/mia_master_key\' > "$mia_tmp" && mv -f "$mia_tmp" ./mia_master_key || { rm -f "$mia_tmp"; false; }',
     );
     expect(command).not.toMatch(/^scp /);
     // P13 review r1: Compose names the container <project>-mia-1, so `docker exec mia` finds nothing
     expect(command).not.toContain("docker exec mia");
     expect(copyKeyCommand("/run/secrets/my key")).toBe(
-      "ssh you@your-server 'docker compose -p mia exec -T mia cat '\\''/run/secrets/my key'\\''' > './my key' || { rm -f './my key'; false; }",
+      "mia_tmp=$(mktemp './.my key.XXXXXX') && ssh you@your-server 'docker compose -p mia exec -T mia cat '\\''/run/secrets/my key'\\''' > \"$mia_tmp\" && mv -f \"$mia_tmp\" './my key' || { rm -f \"$mia_tmp\"; false; }",
     );
   });
 
@@ -277,7 +277,7 @@ describe("settings sub-pages (P13.12)", () => {
     ).toBeInTheDocument();
     // P13.32/P13.33: the copy command uses the path shown above it, read through the container
     expect(key).toHaveTextContent(
-      "ssh you@your-server 'docker compose -p mia exec -T mia cat /run/secrets/mia_master_key' > ./mia_master_key || { rm -f ./mia_master_key; false; }",
+      'mia_tmp=$(mktemp ./.mia_master_key.XXXXXX) && ssh you@your-server \'docker compose -p mia exec -T mia cat /run/secrets/mia_master_key\' > "$mia_tmp" && mv -f "$mia_tmp" ./mia_master_key || { rm -f "$mia_tmp"; false; }',
     );
     expect(key).not.toHaveTextContent("scp you@your-server:/run/secrets/");
     expect(key).not.toHaveTextContent("/path/to/");

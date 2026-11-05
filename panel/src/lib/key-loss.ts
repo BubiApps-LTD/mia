@@ -31,8 +31,9 @@ export function isContainerKeyPath(path: string): boolean {
  * (`/run/secrets/...`) exists only inside the container, while the host file sits next to the compose
  * file (or where `MIA_MASTER_KEY_FILE` points) and belongs to the container user (P13.33), so for it
  * the line reads the file through the Compose service over ssh instead of a `scp` of a path the host
- * lacks. A failed read removes the local file again and still fails, so an empty file never passes for a
- * backup.
+ * lacks. The key is written to a fresh temporary file next to the destination and moved over it only after
+ * a successful read; a failed read removes only that temporary file and still fails, so an empty file
+ * never passes for a backup and an existing (even read-only) backup is never deleted (P13 review r2).
  */
 export function copyKeyCommand(path: string): string {
   const quote = (text: string) =>
@@ -45,7 +46,8 @@ export function copyKeyCommand(path: string): string {
   if (isContainerKeyPath(path)) {
     const local = quote(`./${name}`);
     const read = `docker compose -p ${COMPOSE_PROJECT} exec -T mia cat ${quote(path)}`;
-    return `ssh you@your-server ${quote(read)} > ${local} || { rm -f ${local}; false; }`;
+    const temp = `mktemp ${quote(`./.${name}.XXXXXX`)}`;
+    return `mia_tmp=$(${temp}) && ssh you@your-server ${quote(read)} > "$mia_tmp" && mv -f "$mia_tmp" ${local} || { rm -f "$mia_tmp"; false; }`;
   }
   return `scp ${quote(`you@your-server:${path}`)} ${quote(`./${name}`)}`;
 }

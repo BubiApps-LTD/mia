@@ -1,7 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -68,6 +76,28 @@ describe("copyKeyCommand for a Docker Compose secret (P13 review r1)", () => {
     const dir = scratch();
     expect(runCopyLine(command, dir).status).not.toBe(0);
     expect(existsSync(join(dir, "mia_master_key"))).toBe(false);
+  });
+
+  it("keeps an existing read-only backup when the copy fails (P13 review r2)", () => {
+    // A finished backup is often chmod 0400; a failed copy must neither delete nor truncate it.
+    const command = copyKeyCommand("/run/secrets/mia_master_key").replace("-p mia ", "-p other ");
+    const dir = scratch();
+    const backup = join(dir, "mia_master_key");
+    writeFileSync(backup, "OLDKEY");
+    chmodSync(backup, 0o400);
+    expect(runCopyLine(command, dir).status).not.toBe(0);
+    expect(readFileSync(backup, "utf8")).toBe("OLDKEY");
+    expect(readdirSync(dir).sort()).toEqual(["bin", "mia_master_key"]);
+  });
+
+  it("replaces an existing read-only backup only after a successful copy (P13 review r2)", () => {
+    const dir = scratch();
+    const backup = join(dir, "mia_master_key");
+    writeFileSync(backup, "OLDKEY");
+    chmodSync(backup, 0o400);
+    expect(runCopyLine(copyKeyCommand("/run/secrets/mia_master_key"), dir).status).toBe(0);
+    expect(readFileSync(backup, "utf8")).toBe("KEYBYTES");
+    expect(readdirSync(dir).sort()).toEqual(["bin", "mia_master_key"]);
   });
 
   it("keeps quoting for a secret name a shell would split", () => {
