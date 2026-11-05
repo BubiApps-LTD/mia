@@ -449,15 +449,29 @@ function CredentialFields({
 }
 
 /**
+ * How a save of the typed key ended (P11.17-P11.18 review r2): `refused` is a definite "nothing was saved"
+ * (`ok: false` or a 4xx); `unknown` is any other failure, after which the key may be saved.
+ */
+type SaveOutcome =
+  { kind: "saved"; connectionId: string } | { kind: "refused" } | { kind: "unknown" };
+
+/** Shown when the server did not answer whether it saved the key; the form no longer holds the key. */
+export const UNCONFIRMED_SAVE =
+  "MIA could not confirm whether the key was saved, so it was cleared from the form. Check the source's status before you enter it again.";
+
+/**
  * Connect: the form generated from the connector's credential schema, then "Test and save". The typed key
  * is tested first and saved only once the source accepts it (`POST /api/sources/{source}/connect`, P11.17
  * review): a failed key saves nothing, so it may stay in its field with the reason under it, ready to
  * correct, and a retry never makes a second connection. A saved key is dropped from the form at once and
- * never shown again (U-08). While it runs the button says what happens ("Testing the key…", then "Saving…"
- * while the lists behind the dialog refresh), the fields are disabled and a second submit is ignored
- * (P11.17). Replacing a key asks first and names its connection: the one Manage showed ("Replace key"), or
- * the chosen project's own connection of a project-only source; the API refuses a connection of another
- * project (U-09). An OAuth source has nothing to test before its browser sign-in, so it is saved as typed.
+ * never shown again (U-08). So is a key whose save is not certain (P11.17-P11.18 review r2): only a definite
+ * refusal (the source refused the key, or the API refused the request with a 4xx) keeps the typed key; a
+ * 5xx or no answer at all may follow a saved key, so the form is cleared and says so. While it runs the
+ * button says what happens ("Testing the key…", then "Saving…" while the lists behind the dialog refresh),
+ * the fields are disabled and a second submit is ignored (P11.17). Replacing a key asks first and names its
+ * connection: the one Manage showed ("Replace key"), or the chosen project's own connection of a
+ * project-only source; the API refuses a connection of another project (U-09). An OAuth source has nothing
+ * to test before its browser sign-in, so it is saved as typed.
  */
 function ConnectStep({
   card,
@@ -503,20 +517,39 @@ function ConnectStep({
         : undefined;
   const target = existing?.connection_id ?? null;
 
-  /** An OAuth source: saved as typed, the test follows its browser sign-in. */
-  async function save(): Promise<string | null> {
-    if (target !== null) {
-      const { data, error: refused } = await client.PUT(
-        "/api/connections/{connection_id}/credential",
-        { params: { path: { connection_id: target } }, body: { values } },
-      );
-      if (data === undefined) {
-        setError(errorMessage(refused, "The credential could not be saved."));
-        return null;
-      }
-      return target;
+  /**
+   * A request that answered without saving: a 4xx is the API's refusal, made before anything is saved
+   * (the key stays, ready to correct); any other answer may follow a saved key (review r2, U-08).
+   */
+  function notSaved(response: Response, refused: unknown, fallback: string): SaveOutcome {
+    if (response.status >= 400 && response.status < 500) {
+      setError(errorMessage(refused, fallback));
+      return { kind: "refused" };
     }
-    const { data, error: refused } = await client.POST("/api/sources/{source}/connections", {
+    return { kind: "unknown" };
+  }
+
+  /** An OAuth source: saved as typed, the test follows its browser sign-in. */
+  async function save(): Promise<SaveOutcome> {
+    if (target !== null) {
+      const {
+        data,
+        error: refused,
+        response,
+      } = await client.PUT("/api/connections/{connection_id}/credential", {
+        params: { path: { connection_id: target } },
+        body: { values },
+      });
+      if (data === undefined) {
+        return notSaved(response, refused, "The credential could not be saved.");
+      }
+      return { kind: "saved", connectionId: target };
+    }
+    const {
+      data,
+      error: refused,
+      response,
+    } = await client.POST("/api/sources/{source}/connections", {
       params: { path: { source: card.source } },
       body: {
         display_name: name.trim(),
@@ -525,15 +558,18 @@ function ConnectStep({
       },
     });
     if (data === undefined) {
-      setError(errorMessage(refused, "The connection could not be saved."));
-      return null;
+      return notSaved(response, refused, "The connection could not be saved.");
     }
-    return data.connection.connection_id;
+    return { kind: "saved", connectionId: data.connection.connection_id };
   }
 
   /** "Test and save" of a key source: the API saves the key only if the source accepts it. */
-  async function testAndSave(): Promise<string | null> {
-    const { data, error: refused } = await client.POST("/api/sources/{source}/connect", {
+  async function testAndSave(): Promise<SaveOutcome> {
+    const {
+      data,
+      error: refused,
+      response,
+    } = await client.POST("/api/sources/{source}/connect", {
       params: { path: { source: card.source } },
       body: {
         values,
@@ -542,27 +578,38 @@ function ConnectStep({
       },
     });
     if (data === undefined) {
-      setError(errorMessage(refused, "The key could not be tested. Nothing was saved."));
-      return null;
+      return notSaved(response, refused, "The key could not be tested. Nothing was saved.");
     }
     if (!data.ok || data.connection_id === null) {
       // nothing was saved, so the typed key may stay in its field, ready to correct (P11.17, U-08)
       if (data.error === null) setError("The key did not work. Nothing was saved.");
       else setFailure(data.error);
-      return null;
+      return { kind: "refused" };
     }
-    return data.connection_id;
+    return { kind: "saved", connectionId: data.connection_id };
   }
 
   async function run() {
     running.current = true;
     setPhase(oauth ? "saving" : "testing");
     try {
-      const saved = oauth ? await save() : await testAndSave();
-      if (saved === null) return;
+      let outcome: SaveOutcome;
+      try {
+        outcome = oauth ? await save() : await testAndSave();
+      } catch {
+        outcome = { kind: "unknown" }; // no answer at all: the server may still have saved the key
+      }
+      // U-08: a saved key, and one that may be saved, is dropped at once and never shown again; only a
+      // definite refusal keeps it (review r2)
+      if (outcome.kind !== "refused") setValues({});
+      if (outcome.kind === "unknown") {
+        setError(UNCONFIRMED_SAVE);
+        void refresh(); // a key that was saved after all shows on its source
+        return;
+      }
+      if (outcome.kind === "refused") return;
       setPhase("saving");
-      setValues({}); // U-08: a saved key is dropped at once and never shown again
-      onSaved(saved);
+      onSaved(outcome.connectionId);
       await refresh();
       onPassed();
     } finally {

@@ -5,17 +5,20 @@
 The key fence (P1 review r1) is the ``settings`` row ``vault.key_fence``. A vault write checks it in the
 same SQL statement that writes the record, so a rotation that has set the fence cannot miss a credential
 saved by a service still holding the old key.
+
+``save_in`` is that fenced write inside the caller's transaction (P11.17-P11.18 review r2): a connection's
+credential and the connection row or status it belongs to commit together or not at all.
 """
 
 import json
 from datetime import UTC, datetime
 from typing import Final
 
-from sqlalchemy import Engine, delete, select, text, update
+from sqlalchemy import Connection, Engine, delete, select, text, update
 from sqlalchemy.dialects.sqlite import insert
 
 from mia.state.schema import settings, vault_records
-from mia.vault import KeyFence, SealedRecord
+from mia.vault import KeyFence, SealedRecord, fence_refusal
 
 FENCE_KEY: Final = "vault.key_fence"
 
@@ -44,21 +47,40 @@ def _now() -> str:
     return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def credential_record_id(connection_id: str) -> str:
+    """The vault record that holds the connection's credential (U-08: replaced, never shown)."""
+    return f"connection.{connection_id}"
+
+
+def _save_if_allowed(conn: Connection, record: SealedRecord) -> bool:
+    params = {
+        "record_id": record.record_id,
+        "key_id": record.key_id,
+        "wrapped_key": record.wrapped_key,
+        "ciphertext": record.ciphertext,
+        "version": record.version,
+        "fence_key": FENCE_KEY,
+    }
+    return conn.execute(_SAVE_IF_ALLOWED, params).rowcount > 0
+
+
+def save_in(conn: Connection, record: SealedRecord) -> None:
+    """Write ``record`` in the caller's open transaction, fenced like ``save_if_allowed``.
+
+    A refused write raises ``VaultError``, so the caller's transaction rolls back and nothing it wrote with
+    the record stays either.
+    """
+    if not _save_if_allowed(conn, record):
+        raise fence_refusal(record)
+
+
 class SqliteRecordStore:
     def __init__(self, engine: Engine) -> None:
         self._engine = engine
 
     def save_if_allowed(self, record: SealedRecord) -> bool:
-        params = {
-            "record_id": record.record_id,
-            "key_id": record.key_id,
-            "wrapped_key": record.wrapped_key,
-            "ciphertext": record.ciphertext,
-            "version": record.version,
-            "fence_key": FENCE_KEY,
-        }
         with self._engine.begin() as conn:
-            return conn.execute(_SAVE_IF_ALLOWED, params).rowcount > 0
+            return _save_if_allowed(conn, record)
 
     def replace_wrapping(self, previous: SealedRecord, record: SealedRecord) -> bool:
         if record.record_id != previous.record_id:

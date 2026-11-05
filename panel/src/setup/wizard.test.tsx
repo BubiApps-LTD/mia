@@ -14,6 +14,7 @@ import {
 } from "@/api/client";
 import { KEY_LOSS_LINE } from "@/lib/key-loss";
 import { createAppRouter } from "@/router";
+import { forgetFinishLater } from "@/setup/finish-later";
 import {
   FOUNDER_QUESTION,
   HEALTH_QUESTION,
@@ -491,6 +492,7 @@ const writeText = vi.fn<(text: string) => Promise<void>>(() => Promise.resolve()
 beforeEach(() => {
   setCsrfToken(null);
   window.sessionStorage.clear();
+  forgetFinishLater(); // the page view's own "Finish later" step outlives a cleared storage
   saved = [];
   URL.createObjectURL = vi.fn((blob: Blob) => {
     saved.push(blob);

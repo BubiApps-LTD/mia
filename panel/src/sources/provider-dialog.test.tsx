@@ -4,7 +4,7 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
 import { credentialLabel } from "@/sources/field-label";
-import { CONNECTED_CLOSE_MS } from "@/sources/provider-dialog";
+import { CONNECTED_CLOSE_MS, UNCONFIRMED_SAVE } from "@/sources/provider-dialog";
 import { SourceCatalog } from "@/sources/source-catalog";
 import { expectAccessible } from "@/test/axe";
 import {
@@ -237,18 +237,93 @@ describe("provider dialog", () => {
     expect(screen.queryByText("Connection saved")).toBeNull();
   });
 
-  it("keeps the typed key and turns the form back on when the save itself fails", async () => {
+  it("keeps the typed key and turns the form back on when the API refuses it (4xx)", async () => {
     const fake = new FakeSources();
-    fake.cards = [{ ...revenueCard(), source: "unknown_source" }];
+    fake.cards = [revenueCard()];
+    fake.failures.set("POST /api/sources/revenuecat/connect", {
+      status: 422,
+      detail: "Secret API key must start with sk_",
+    });
     renderCatalog(fake);
     const dialog = await openTile(/^Connect RevenueCat/);
-    fireEvent.change(screen.getByLabelText("Secret API key"), { target: { value: "sk_1" } });
+    fireEvent.change(screen.getByLabelText("Secret API key"), { target: { value: "pk_1" } });
     click("Test and save");
-    expect(await within(dialog).findByRole("alert")).toBeInTheDocument();
-    expect(screen.getByLabelText("Secret API key")).toHaveValue("sk_1");
+    // a 4xx refuses the request before anything is saved: the key stays, ready to correct
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      "Secret API key must start with sk_",
+    );
+    expect(screen.getByLabelText("Secret API key")).toHaveValue("pk_1");
     expect(screen.getByLabelText("Secret API key")).toBeEnabled();
     expect(within(dialog).getByRole("button", { name: "Test and save" })).toBeEnabled();
     expect(screen.getByRole("dialog")).toBeInTheDocument();
+  });
+
+  // P11.17-P11.18 review r2 (blocker, U-08): the vault saved a replaced key, then the status write failed
+  // and the API answered 500; the dialog kept the saved key in the form because it cleared values only
+  // after a success. Any answer but a definite refusal may follow a saved key, so the key leaves the form.
+  it("drops a key the server may have saved (a 5xx) and says so without the key", async () => {
+    const fake = new FakeSources();
+    fake.cards = [
+      revenueCard([
+        connection({
+          connection_id: "conn-rc",
+          display_name: "RevenueCat",
+          level: "project",
+          owner_project_id: "p-snap",
+          status: "auth_error",
+        }),
+      ]),
+    ];
+    fake.failures.set("POST /api/sources/revenuecat/connect", { status: 500 });
+    renderCatalog(fake);
+    const dialog = await openTile(/^Manage RevenueCat/);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Replace key" }));
+    fireEvent.change(screen.getByLabelText("Secret API key"), { target: { value: "sk_2" } });
+    click("Test and save");
+    fireEvent.click(
+      within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Replace key" }),
+    );
+    const alert = await within(dialog).findByRole("alert");
+    expect(alert).toHaveTextContent(UNCONFIRMED_SAVE);
+    expect(screen.getByLabelText("Secret API key")).toHaveValue("");
+    expect(document.body.innerHTML).not.toContain("sk_2");
+    expect(screen.getByLabelText("Secret API key")).toBeEnabled();
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    // the lists refresh, so a key that was saved after all shows on its source
+    await waitFor(() => {
+      expect(fake.requests.filter((r) => r.route === "GET /api/sources")).toHaveLength(2);
+    });
+  });
+
+  it("drops the typed key when its test and save gets no answer at all", async () => {
+    const fake = new FakeSources();
+    fake.failures.set("POST /api/sources/example_ads/connect", "network");
+    renderCatalog(fake);
+    const dialog = await openTile(/^Connect Example Ads/);
+    fireEvent.change(screen.getByLabelText("API token"), { target: { value: "tok-unanswered" } });
+    fireEvent.change(screen.getByLabelText("Region"), { target: { value: "eu" } });
+    click("Test and save");
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(UNCONFIRMED_SAVE);
+    expect(screen.getByLabelText("API token")).toHaveValue("");
+    expect(document.body.innerHTML).not.toContain("tok-unanswered");
+    expect(within(dialog).getByRole("button", { name: "Test and save" })).toBeEnabled();
+  });
+
+  it("drops the typed client of an OAuth source when its save may have happened (a 5xx)", async () => {
+    const fake = new FakeSources();
+    fake.cards = [{ ...adsCard(), auth_type: "oauth2_user" }];
+    fake.failures.set("POST /api/sources/example_ads/connections", { status: 502 });
+    renderCatalog(fake);
+    const dialog = await openTile(/^Connect Example Ads/);
+    fireEvent.change(screen.getByLabelText("API token"), {
+      target: { value: "client-unanswered" },
+    });
+    fireEvent.change(screen.getByLabelText("Region"), { target: { value: "eu" } });
+    click("Save and continue");
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(UNCONFIRMED_SAVE);
+    expect(screen.getByLabelText("API token")).toHaveValue("");
+    expect(document.body.innerHTML).not.toContain("client-unanswered");
+    expect(screen.queryByRole("button", { name: /^Sign in with/ })).toBeNull();
   });
 
   it("replaces the key of the project's project-only connection after a confirm (P11.17)", async () => {

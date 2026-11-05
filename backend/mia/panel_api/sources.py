@@ -11,7 +11,10 @@
   and persist it only once the source accepts it, as a new connection or over the named connection's key.
   A failed key leaves nothing behind (no connection, no vault record, the old key and status untouched), so
   the panel never holds a saved credential in a form (U-08); a replacement must name a connection of this
-  source and, for a project-only source, of the project it is typed for (U-09).
+  source and, for a project-only source, of the project it is typed for (U-09). A key that works is saved
+  with the ``active`` status this test earned in one transaction (review r2): never a status read before
+  the test ran, and never a saved key behind a failed status write. ``ok: false`` and every 4xx mean
+  nothing was saved; any other failure may follow a saved key, so the panel drops the typed key then too.
 - ``POST /api/connections/{id}/test``: the connector's ``test_connection``; a failure comes back as a
   readable reason with a link to the fix, and the connection's status follows (``auth_error`` turns the
   card red, J-09). A passed test plans the first sync of every stream that is on and has none planned
@@ -51,8 +54,14 @@ from mia.panel_api.connections import (
 from mia.panel_api.forms import CredentialField, credential_fields, validate_credential
 from mia.state.connections import credential_record_id
 from mia.state.part_names import PartNameStore
-from mia.state.projects import SELECTOR_TYPES, Connection, ProjectModelError, ProjectStore
-from mia.vault import REDACTOR, Secret
+from mia.state.projects import (
+    SELECTOR_TYPES,
+    Connection,
+    ProjectModelError,
+    ProjectNotFoundError,
+    ProjectStore,
+)
+from mia.vault import REDACTOR, SealedRecord, Secret
 
 __all__ = ["CARD_CATEGORIES", "router"]
 
@@ -214,6 +223,13 @@ def _credential(request: Request, connection: Connection) -> dict[str, str]:
     return credential
 
 
+def _sealed(request: Request, connection_id: str, values: dict[str, str]) -> SealedRecord:
+    """The connection's credential sealed for its record; saved with the connection's row or status."""
+    return vault_of(request).sealed(
+        credential_record_id(connection_id), Secret(json.dumps(values, sort_keys=True))
+    )
+
+
 def _card_error(error: ConnectorError, spec: ConnectorSpec) -> CardError:
     readable: ReadableError = readable_error(error, spec)
     return CardError(kind=readable.kind, reason=REDACTOR.redact(readable.reason), fix_url=readable.fix_url)
@@ -345,6 +361,7 @@ async def create_source_connection(
     values = validate_credential(spec, body.values)
     connection_id = f"{spec.id.replace('_', '-')}-{secrets.token_hex(4)}"
     try:
+        # the row and its key in one transaction: a refused key leaves no connection without one (review r2)
         store.add_connection(
             connection_id,
             source=spec.id,
@@ -352,10 +369,10 @@ async def create_source_connection(
             display_name=body.display_name,
             owner_project_id=body.project_id,
             status="untested",
+            credential=_sealed(request, connection_id, values),
         )
     except ProjectModelError as exc:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from None
-    vault_of(request).put(credential_record_id(connection_id), Secret(json.dumps(values, sort_keys=True)))
     return connection_detail(request, connection_id)
 
 
@@ -385,9 +402,16 @@ async def test_and_save(
     except ConnectorError as exc:
         failure = exc
     else:
-        if replaced is None:
-            connection_id = f"{spec.id.replace('_', '-')}-{secrets.token_hex(4)}"
-            try:
+        connection_id = (
+            f"{spec.id.replace('_', '-')}-{secrets.token_hex(4)}"
+            if replaced is None
+            else replaced.connection_id
+        )
+        credential = _sealed(request, connection_id, values)
+        # review r2: the key and the status this test earned commit together or not at all, so a failed
+        # write keeps the old key and status; the status is this test's, never one read before it ran
+        try:
+            if replaced is None:
                 store.add_connection(
                     connection_id,
                     source=spec.id,
@@ -395,14 +419,14 @@ async def test_and_save(
                     display_name=body.display_name or spec.display_name,
                     owner_project_id=body.project_id,
                     status="active",
+                    credential=credential,
                 )
-            except ProjectModelError as exc:
-                raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from None
-        else:
-            connection_id = replaced.connection_id
-        vault_of(request).put(credential_record_id(connection_id), Secret(json.dumps(values, sort_keys=True)))
-        if replaced is not None and replaced.status != "active":
-            store.set_connection_status(connection_id, "active")
+            else:
+                store.set_connection_status(connection_id, "active", credential=credential)
+        except ProjectNotFoundError as exc:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from None
+        except ProjectModelError as exc:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from None
         # like a passed connection test (P13.31): the first sync is planned where the scheduler pulls
         if getattr(request.app.state, "pulls_connectors", False) is True:
             plan_first_sync(state_engine(request), connection_id, spec, datetime.now(UTC))

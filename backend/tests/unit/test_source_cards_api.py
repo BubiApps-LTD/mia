@@ -17,6 +17,7 @@ from typing import Any
 import pytest
 import yaml
 from fastapi.testclient import TestClient
+from sqlalchemy.exc import DBAPIError
 
 from mia.app import create_app
 from mia.connectors.base.card import CardConnector, ConnectionCheck, DiscoveredPart, readable_error
@@ -37,7 +38,7 @@ from mia.scheduler.model import from_text
 from mia.state import SqliteRecordStore
 from mia.state.connections import credential_record_id
 from mia.state.projects import ProjectStore
-from mia.vault import Vault
+from mia.vault import KeyFence, Vault, VaultError
 
 PASSWORD = "correct horse battery staple"  # noqa: S105 - a test password
 EXAMPLE = Path(__file__).resolve().parents[1] / "fixtures" / "connectors" / "example" / "connector.yaml"
@@ -545,6 +546,108 @@ def test_a_failed_replacement_keeps_the_saved_key_and_status(client: TestClient)
     assert (failed["ok"], failed["connection_id"], failed["error"]["kind"]) == (False, None, "AuthError")
     assert TOKEN in _sealed(client, connection_id)
     assert client.get(f"/api/connections/{connection_id}").json()["connection"]["status"] == "active"
+
+
+# --- P11.17-P11.18 review r2: a tested key and the status it earned are one unit (U-08) -----------------
+
+
+def fail_status_writes(engine: Any) -> None:
+    """A status write that fails in the database (a full disk, a broken file): every status UPDATE aborts."""
+    with engine.begin() as conn:
+        conn.exec_driver_sql(
+            "CREATE TRIGGER fail_status_writes BEFORE UPDATE OF status ON connections"
+            " BEGIN SELECT RAISE(ABORT, 'status write failed'); END"
+        )
+
+
+def test_a_replacement_whose_status_write_fails_keeps_the_saved_key(client: TestClient) -> None:
+    """Review r2 (blocker, U-08): the vault committed the new key before the status write; when that write
+    failed the route answered 500 with the key already saved (and the panel kept it in the form). Now the
+    key and its status commit together or not at all."""
+    engine = client.app.state.state_engine  # type: ignore[attr-defined]
+    connection_id = _connect(client, "tok-old-1234567890")  # saved untested, so a passed test changes it
+    saved = SqliteRecordStore(engine).load(credential_record_id(connection_id))
+    fail_status_writes(engine)
+    with pytest.raises(DBAPIError, match="status write failed"):
+        _post(
+            client,
+            "/api/sources/example_ads/connect",
+            {"connection_id": connection_id, "values": {"token": "tok-new-1234567890"}},
+        )
+    assert SqliteRecordStore(engine).load(credential_record_id(connection_id)) == saved
+    assert "tok-old-1234567890" in _sealed(client, connection_id)
+    assert ProjectStore(engine).connection_status(connection_id) == "untested"
+
+
+def test_a_new_connection_whose_key_is_not_saved_leaves_no_connection(client: TestClient) -> None:
+    """Review r2: the connection row committed before its key; a vault write the key fence refuses left an
+    ``active`` connection without a credential. Now neither is saved."""
+    engine = client.app.state.state_engine  # type: ignore[attr-defined]
+    SqliteRecordStore(engine).set_fence(KeyFence(active_key_id="another-master-key"))
+    with pytest.raises(VaultError, match="was not saved"):
+        _post(client, "/api/sources/example_ads/connect", {"display_name": "Ads", "values": {"token": TOKEN}})
+    with pytest.raises(VaultError, match="was not saved"):
+        _post(
+            client,
+            "/api/sources/example_ads/connections",
+            {"display_name": "Ads", "values": {"token": TOKEN}},
+        )
+    assert _connection_ids(client) == []
+    assert SqliteRecordStore(engine).record_ids() == []
+
+
+def test_a_replacement_takes_its_status_from_this_test(
+    client: TestClient, connectors: dict[str, FakeCardConnector], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review r2 (major): the replacement compared a status read before the remote test; another request's
+    ``auth_error`` set during the test survived a passed replacement that answered ok. The status now comes
+    from this test and is written with the key."""
+    engine = client.app.state.state_engine  # type: ignore[attr-defined]
+    connection_id = _connect_tested(
+        client, "example_ads", {"display_name": "Studio ads", "values": {"token": TOKEN}}
+    )["connection_id"]
+    fake = connectors["example_ads"]
+    passing = fake.test_connection
+
+    async def racing(credential: Mapping[str, str]) -> ConnectionCheck:
+        # meanwhile a test of the old key (another request) finds it rejected
+        ProjectStore(engine).set_connection_status(connection_id, "auth_error")
+        return await passing(credential)
+
+    monkeypatch.setattr(fake, "test_connection", racing)
+    replaced = _connect_tested(
+        client, "example_ads", {"connection_id": connection_id, "values": {"token": "tok-new-1234567890"}}
+    )
+    assert (replaced["ok"], replaced["connection_id"]) == (True, connection_id)
+    assert "tok-new-1234567890" in _sealed(client, connection_id)
+    assert ProjectStore(engine).connection_status(connection_id) == "active"
+
+
+def test_a_refused_request_saves_nothing_even_after_the_test(
+    client: TestClient, connectors: dict[str, FakeCardConnector], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review r2: the panel keeps a typed key only after ``ok: false`` or a 4xx, which must mean nothing was
+    saved. A connection gone while its new key was tested is a 404 that leaves no key behind."""
+    engine = client.app.state.state_engine  # type: ignore[attr-defined]
+    with engine.begin() as conn:  # a connection row the API never deletes, so the test removes it itself
+        conn.exec_driver_sql(
+            "INSERT INTO connections (connection_id, source, level, display_name, status, created_at)"
+            " VALUES ('conn-gone', 'example_ads', 'account', 'Gone', 'active', '2026-11-01T00:00:00Z')"
+        )
+    fake = connectors["example_ads"]
+    passing = fake.test_connection
+
+    async def removed(credential: Mapping[str, str]) -> ConnectionCheck:
+        with engine.begin() as conn:
+            conn.exec_driver_sql("DELETE FROM connections WHERE connection_id = 'conn-gone'")
+        return await passing(credential)
+
+    monkeypatch.setattr(fake, "test_connection", removed)
+    response = _post(
+        client, "/api/sources/example_ads/connect", {"connection_id": "conn-gone", "values": {"token": TOKEN}}
+    )
+    assert response.status_code == 404
+    assert SqliteRecordStore(engine).record_ids() == []
 
 
 def test_test_and_save_refuses_a_connection_of_another_project_or_source(

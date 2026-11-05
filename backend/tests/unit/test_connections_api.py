@@ -16,6 +16,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy.exc import DBAPIError
 
 from mia.app import create_app
 from mia.connectors.base.jobs import credential_hold
@@ -179,6 +180,26 @@ def test_credential_is_replaced_and_never_shown_again(client: TestClient) -> Non
     )
     assert store.connection_status("conn-ex") == "untested"
     assert store.connection_status("conn-none") is None
+
+
+def test_a_replaced_credential_and_its_status_are_saved_together(client: TestClient) -> None:
+    """P11.17-P11.18 review r2 (U-08): the vault committed the new credential before the status write; a
+    failed status write answered 500 with the credential already saved. Now neither is saved."""
+    engine = client.app.state.state_engine  # type: ignore[attr-defined]
+    vault = Vault(client.app.state.master_key.key, SqliteRecordStore(engine))  # type: ignore[attr-defined]
+    assert (
+        _put(client, "/api/connections/conn-ex/credential", {"values": {"token": "first"}}).status_code == 200
+    )
+    ProjectStore(engine).set_connection_status("conn-ex", "auth_error")
+    with engine.begin() as conn:
+        conn.exec_driver_sql(
+            "CREATE TRIGGER fail_status_writes BEFORE UPDATE OF status ON connections"
+            " BEGIN SELECT RAISE(ABORT, 'status write failed'); END"
+        )
+    with pytest.raises(DBAPIError, match="status write failed"):
+        _put(client, "/api/connections/conn-ex/credential", {"values": {"token": "second"}})
+    assert json.loads(vault.get(credential_record_id("conn-ex")).reveal()) == {"token": "first"}
+    assert ProjectStore(engine).connection_status("conn-ex") == "auth_error"
 
 
 @pytest.mark.parametrize(

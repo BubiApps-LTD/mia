@@ -10,24 +10,29 @@ import { parseStep, type StepNumber } from "@/setup/steps";
  */
 const FINISH_LATER_SESSION_KEY = "mia.setup.finish-later";
 
-/** Where storage is blocked, the choice holds for this page view only. */
+/**
+ * This page view's own choice, read first: storage that refuses writes (quota, a privacy mode) may still
+ * read, and answer nothing or an older step (P11.17-P11.18 review r2). Storage carries it across reloads.
+ */
 let inMemory: StepNumber | null = null;
 
 /** Remember the step the owner left with "Finish later". */
 export function finishSetupLater(step: StepNumber): void {
+  inMemory = step;
   try {
     window.sessionStorage.setItem(FINISH_LATER_SESSION_KEY, String(step));
   } catch {
-    inMemory = step;
+    // storage blocked: the choice holds for this page view only
   }
 }
 
 /** The step the owner left with "Finish later" in this browser session, or null. */
 export function finishLaterStep(): StepNumber | null {
+  if (inMemory !== null) return inMemory;
   try {
     return parseStep(window.sessionStorage.getItem(FINISH_LATER_SESSION_KEY)) ?? null;
   } catch {
-    return inMemory;
+    return null;
   }
 }
 

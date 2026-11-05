@@ -177,6 +177,14 @@ def unwrap_data_key(record: SealedRecord, master: MasterKey) -> bytes:
         raise VaultError(f"cannot unwrap the data key of record {record.record_id!r}") from None
 
 
+def fence_refusal(record: SealedRecord) -> VaultError:
+    """The error of a write the key fence refused: a rotation runs, or moved away from ``record.key_id``."""
+    return VaultError(
+        f"record {record.record_id!r} was not saved: the master key is being rotated or was rotated away "
+        f"from {record.key_id}; finish the rotation and restart the service"
+    )
+
+
 def open_record(record: SealedRecord, master: MasterKey) -> Secret:
     data_key = unwrap_data_key(record, master)
     try:
@@ -199,15 +207,20 @@ class Vault:
         return self._master.key_id
 
     def put(self, record_id: str, value: Secret | str) -> SealedRecord:
+        record = self.sealed(record_id, value)
+        if not self._store.save_if_allowed(record):
+            raise fence_refusal(record)
+        return record
+
+    def sealed(self, record_id: str, value: Secret | str) -> SealedRecord:
+        """``value`` sealed for ``record_id`` but not stored (P11.17-P11.18 review r2).
+
+        For a caller that saves the record in one transaction with the rows it belongs to (a connection's
+        status), through the store's fenced write; ``put`` is this plus its own write.
+        """
         secret = value if isinstance(value, Secret) else Secret(value)
         self._redactor.register(secret.reveal())
-        record = seal(record_id, secret, self._master)
-        if not self._store.save_if_allowed(record):
-            raise VaultError(
-                f"record {record_id!r} was not saved: the master key is being rotated or was rotated away "
-                f"from {self.key_id}; finish the rotation and restart the service"
-            )
-        return record
+        return seal(record_id, secret, self._master)
 
     def get(self, record_id: str) -> Secret:
         record = self._store.load(record_id)

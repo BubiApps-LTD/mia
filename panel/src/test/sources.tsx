@@ -156,6 +156,12 @@ export class FakeSources {
   /** A route held until its promise settles (P11.17: the busy states of "Test and save"). */
   holds = new Map<string, Promise<void>>();
 
+  /**
+   * Routes that fail (P11.17-P11.18 review r2): a status answers with it (a 5xx in plain text, like the
+   * server's own error page; a 4xx with its `detail`), `"network"` gets no answer at all.
+   */
+  failures = new Map<string, { status: number; detail?: string } | "network">();
+
   /** Holds `route`'s answers until the returned release is called. */
   hold(route: string): () => void {
     let release = () => {};
@@ -179,6 +185,16 @@ export class FakeSources {
     const body: unknown = text === "" ? null : JSON.parse(text);
     this.requests.push({ route, body });
     await this.holds.get(route);
+    const failure = this.failures.get(route);
+    if (failure === "network") throw new TypeError("Failed to fetch");
+    if (failure !== undefined) {
+      return failure.status >= 500
+        ? new Response("Internal Server Error", {
+            status: failure.status,
+            headers: { "Content-Type": "text/plain" },
+          })
+        : json({ detail: failure.detail ?? "refused" }, failure.status);
+    }
     switch (route) {
       case "GET /api/sources":
         // U-09: a project's catalog asks for that project's connections only
