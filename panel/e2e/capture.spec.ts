@@ -221,9 +221,7 @@ async function walkSetup(page: Page): Promise<void> {
   await heading(page, "Connect your agent");
   await shoot(page, "setup-connect-your-agent");
   await page.getByRole("button", { name: "Create token" }).click();
-  await expect(
-    page.getByText("Copy this token now. You cannot view it again after leaving this screen."),
-  ).toBeVisible();
+  await expect(page.getByText("Copy this token now. You can't view it again.")).toBeVisible();
   await shoot(page, "setup-agent-token");
   await page.getByRole("button", { name: "Finish setup" }).click();
 

@@ -29,6 +29,9 @@
   --muted-foreground: oklch(0.446 0.037 257.3);
   --accent: oklch(0.947 0.01 252.8);
   --accent-foreground: oklch(0.208 0.04 265.8);
+  /* The active segment of a segmented control sits one surface step above its muted track and carries
+     a 2 px primary underline that holds 3:1 against the track (V-19, WCAG 1.4.11). */
+  --segment-active: oklch(1 0 0);
   --border: oklch(0.823 0.021 254.9);
   --input: oklch(0.554 0.041 257.4);
   --ring: oklch(0.588 0.226 281.2);
@@ -74,6 +77,7 @@
   --muted-foreground: oklch(0.756 0.034 258.4);
   --accent: oklch(0.345 0.053 262.3);
   --accent-foreground: oklch(0.968 0.007 247.9);
+  --segment-active: oklch(0.345 0.053 262.3);
   --border: oklch(0.404 0.05 261.9);
   --input: oklch(0.711 0.035 256.8);
   --ring: oklch(0.78 0.119 288.2);
@@ -115,6 +119,7 @@
   --color-muted-foreground: var(--muted-foreground);
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
+  --color-segment-active: var(--segment-active);
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);

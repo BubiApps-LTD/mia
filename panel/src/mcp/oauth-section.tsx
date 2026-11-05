@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { useQueryClient } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { type SyntheticEvent, useId, useState } from "react";
 
 import type {
@@ -109,7 +110,7 @@ function ClientCreateForm({ onCreated }: { onCreated: (issued: OAuthIssuedClient
       </label>
       {error === null ? null : <ErrorText>{error}</ErrorText>}
       <Button type="submit" disabled={busy}>
-        Register the client
+        Register client
       </Button>
     </form>
   );
@@ -287,17 +288,30 @@ export function OAuthClientsSection() {
         Remote clients (OAuth)
       </h2>
       <QueryFallback query={section} label="OAuth clients" />
-      {data === undefined ? null : (
+      {data === undefined ? null : data.issuer === null ? (
+        <>
+          {/* V-16: with OAuth off there is nothing to register; one line says what turns it on */}
+          <p className="text-sm">
+            Using claude.ai or ChatGPT? They connect with sign-in instead of a token once you set up
+            remote access.{" "}
+            <Link to="/settings/general" className="font-medium text-foreground underline">
+              Set up remote access
+            </Link>
+          </p>
+          {data.clients.length === 0 && data.grants.length === 0 ? null : (
+            <OAuthLists data={data} names={names} id={id} />
+          )}
+        </>
+      ) : (
         <>
           <p className="text-sm text-muted-foreground">
-            {data.issuer === null
-              ? "OAuth is off: set a public HTTPS URL in Settings so claude.ai and ChatGPT can connect."
-              : `OAuth is on at ${data.issuer}. A client that publishes a client metadata document needs no registration; you approve each connection with the panel password.`}
+            {`OAuth is on at ${data.issuer}. A client that publishes a client metadata document needs no registration; you approve each connection with the panel password.`}
           </p>
-          <section className="space-y-3" aria-labelledby={`${id}-register`}>
-            <h3 id={`${id}-register`} className="font-semibold">
-              Register a client
-            </h3>
+          <OAuthLists data={data} names={names} id={id} />
+          <details className="space-y-3">
+            <summary className="cursor-pointer font-semibold">
+              Advanced: register an OAuth client manually
+            </summary>
             {issued === null ? (
               <ClientCreateForm
                 onCreated={(created) => {
@@ -318,42 +332,58 @@ export function OAuthClientsSection() {
                 </Button>
               </>
             )}
-          </section>
-          <section className="space-y-2" aria-labelledby={`${id}-clients`}>
-            <h3 id={`${id}-clients`} className="font-semibold">
-              Registered clients ({data.clients.length})
-            </h3>
-            {data.clients.length === 0 ? (
-              <p className="text-sm text-muted-foreground">No registered client.</p>
-            ) : (
-              <ul className="space-y-2" aria-label="Registered clients">
-                {data.clients.map((item) => (
-                  <ClientRow key={item.client_id} item={item} />
-                ))}
-              </ul>
-            )}
-          </section>
-          <section className="space-y-2" aria-labelledby={`${id}-grants`}>
-            <h3 id={`${id}-grants`} className="font-semibold">
-              Connected clients ({data.grants.length})
-            </h3>
-            {data.grants.length === 0 ? (
-              <p className="text-sm text-muted-foreground">No client has access.</p>
-            ) : (
-              <ul className="space-y-2" aria-label="Connected clients">
-                {data.grants.map((grant) => (
-                  <GrantRow
-                    key={grant.grant_id}
-                    grant={grant}
-                    name={names.get(grant.client_id) ?? grant.client_id}
-                  />
-                ))}
-              </ul>
-            )}
-          </section>
-          <DcrSwitch enabled={data.dcr_enabled} />
+            <DcrSwitch enabled={data.dcr_enabled} />
+          </details>
         </>
       )}
     </section>
+  );
+}
+
+/** The stored clients and the live grants, each revocable. */
+function OAuthLists({
+  data,
+  names,
+  id,
+}: {
+  data: OAuthSection;
+  names: Map<string, string>;
+  id: string;
+}) {
+  return (
+    <>
+      <section className="space-y-2" aria-labelledby={`${id}-clients`}>
+        <h3 id={`${id}-clients`} className="font-semibold">
+          Registered clients ({data.clients.length})
+        </h3>
+        {data.clients.length === 0 ? (
+          <p className="text-sm text-muted-foreground">No registered client.</p>
+        ) : (
+          <ul className="space-y-2" aria-label="Registered clients">
+            {data.clients.map((item) => (
+              <ClientRow key={item.client_id} item={item} />
+            ))}
+          </ul>
+        )}
+      </section>
+      <section className="space-y-2" aria-labelledby={`${id}-grants`}>
+        <h3 id={`${id}-grants`} className="font-semibold">
+          Connected clients ({data.grants.length})
+        </h3>
+        {data.grants.length === 0 ? (
+          <p className="text-sm text-muted-foreground">No client has access.</p>
+        ) : (
+          <ul className="space-y-2" aria-label="Connected clients">
+            {data.grants.map((grant) => (
+              <GrantRow
+                key={grant.grant_id}
+                grant={grant}
+                name={names.get(grant.client_id) ?? grant.client_id}
+              />
+            ))}
+          </ul>
+        )}
+      </section>
+    </>
   );
 }

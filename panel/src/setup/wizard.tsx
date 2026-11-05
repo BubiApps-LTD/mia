@@ -2,12 +2,13 @@
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
-import { ArrowLeftIcon, CheckIcon, CircleCheckIcon, CircleIcon } from "lucide-react";
+import { ArrowLeftIcon, CheckIcon, CircleCheckIcon, CircleIcon, MinusIcon } from "lucide-react";
 import { type ReactNode, type SyntheticEvent, useEffect, useId, useRef, useState } from "react";
 
 import {
   type AuthStatus,
   type McpIssuedToken,
+  type ProjectDetail,
   type SetupState,
   setCsrfToken,
   type TotpEnrollmentInfo,
@@ -17,6 +18,7 @@ import {
   AUTH_QUERY_KEY,
   MCP_QUERY_KEY,
   SETUP_QUERY_KEY,
+  useMcpCalls,
   useMcpTab,
   useProject,
   useProjectRepos,
@@ -28,7 +30,8 @@ import { Input } from "@/components/ui/input";
 import { useSignOut } from "@/components/use-sign-out";
 import { CHECK_DRAW_CLASS, stepMotion, useDirection } from "@/lib/motion";
 import { cn, splitList } from "@/lib/utils";
-import { IssuedToken, TokenCreateForm } from "@/mcp/token-flow";
+import { CodeBlock, ConnectTab } from "@/mcp/connect-tab";
+import { lastCallText } from "@/mcp/clients";
 import { AppsEditor } from "@/projects/apps-editor";
 import { ReposEditor } from "@/projects/repos-editor";
 import { KeyStep } from "@/setup/key-step";
@@ -45,6 +48,7 @@ import {
 import { SourceCatalog } from "@/sources/source-catalog";
 
 const PASSWORD_MIN = 12;
+const CALLS_POLL_MS = 5_000;
 const AGENT_QUESTION = "What's connected in MIA and how fresh is the data?";
 
 // --- the grouped vertical stepper --------------------------------------------------------------------------
@@ -53,10 +57,13 @@ function Stepper({
   step,
   furthest,
   demo,
+  passedOver,
 }: {
   step: StepNumber;
   furthest: StepNumber;
   demo: boolean;
+  /** Steps the owner went past without doing them (no source, no repository): a dash, never a check. */
+  passedOver: readonly StepNumber[];
 }) {
   const id = useId();
   return (
@@ -77,6 +84,7 @@ function Stepper({
                 step={step}
                 furthest={furthest}
                 skipped={demo && DEMO_SKIPPED_STEPS.includes(number)}
+                passedOver={passedOver.includes(number)}
               />
             ))}
           </ol>
@@ -91,14 +99,17 @@ function StepperItem({
   step,
   furthest,
   skipped,
+  passedOver,
 }: {
   number: StepNumber;
   step: StepNumber;
   furthest: StepNumber;
   skipped: boolean;
+  passedOver: boolean;
 }) {
   const name = STEPS[number - 1];
-  const completed = !skipped && number < furthest;
+  const completed = !skipped && !passedOver && number < furthest;
+  const dash = passedOver && number < furthest;
   const marker = (
     <span
       aria-hidden="true"
@@ -110,6 +121,8 @@ function StepperItem({
     >
       {completed ? (
         <CheckIcon className={cn("size-3", CHECK_DRAW_CLASS)} strokeWidth={3} />
+      ) : dash ? (
+        <MinusIcon className="size-3" strokeWidth={3} />
       ) : (
         number
       )}
@@ -131,6 +144,7 @@ function StepperItem({
         {marker}
         {name}
         {completed ? <span className="sr-only"> (completed)</span> : null}
+        {dash ? <span className="sr-only"> (skipped)</span> : null}
       </li>
     );
   }
@@ -148,6 +162,7 @@ function StepperItem({
           {marker}
           {name}
           {completed ? <span className="sr-only"> (completed)</span> : null}
+          {dash ? <span className="sr-only"> (skipped)</span> : null}
         </Link>
       </li>
     );
@@ -706,38 +721,24 @@ function AgentStep({ setup, onNext }: { setup: SetupState; onNext: () => void })
     onNext();
   }
 
-  const publicUrl = token?.public_url ?? tab.data?.public_url ?? null;
   return (
     <>
       <p>
-        Create a token for your agent and paste the configuration into your client. The Agents page
-        manages tokens later (create more, revoke, recent calls).
+        Connect the agent you will ask about your apps. The Agents page manages this later (more
+        agents, revoking a token, recent calls).
       </p>
       <QueryFallback query={tab} label="the agent settings" />
-      {token !== null ? (
-        <IssuedToken issued={token} />
-      ) : tab.data === undefined ? null : (
-        <TokenCreateForm
-          projects={tab.data.projects}
-          defaultName="setup wizard"
-          onCreated={(issued) => {
+      {tab.data === undefined ? null : (
+        <ConnectTab
+          tab={tab.data}
+          issued={token}
+          tryAsking={false}
+          onIssued={(issued) => {
             setToken(issued);
-            void queryClient.invalidateQueries({ queryKey: MCP_QUERY_KEY });
+            if (issued !== null) void queryClient.invalidateQueries({ queryKey: MCP_QUERY_KEY });
           }}
         />
       )}
-      <section aria-labelledby="remote-agents" className="space-y-1">
-        <h2 id="remote-agents" className="text-lg font-semibold">
-          claude.ai and ChatGPT
-        </h2>
-        <p>
-          {publicUrl
-            ? `Remote clients reach MIA at ${publicUrl}.`
-            : "Remote clients need a public HTTPS address: set the public URL in Settings."}{" "}
-          Then add MIA as a custom connector in claude.ai or ChatGPT with the MCP endpoint and sign
-          in with OAuth.
-        </p>
-      </section>
       {error === null ? null : <ErrorText>{error}</ErrorText>}
       <div className="flex flex-wrap items-center gap-3">
         <Button
@@ -763,13 +764,16 @@ function ChecklistItem({
   done,
   children,
   action,
+  live = false,
 }: {
   done: boolean;
   children: ReactNode;
   action?: ReactNode;
+  /** A row that changes on its own (the agent's first call): announced politely. */
+  live?: boolean;
 }) {
   return (
-    <li className="flex flex-wrap items-center gap-2">
+    <li className="flex flex-wrap items-center gap-2" aria-live={live ? "polite" : undefined}>
       {done ? (
         <CircleCheckIcon className="size-4 text-success" aria-hidden="true" />
       ) : (
@@ -782,6 +786,52 @@ function ChecklistItem({
   );
 }
 
+/** The project's own connections and the shared ones bound to it; an unbound shared account does not count. */
+function projectSourceCount(detail: ProjectDetail | undefined): number {
+  if (detail === undefined) return 0;
+  return new Set([
+    ...detail.connections.filter((c) => c.level === "project").map((c) => c.connection_id),
+    ...detail.bindings.map((b) => b.connection_id),
+  ]).size;
+}
+
+const LINK_CLASS = "text-primary underline-offset-4 hover:underline";
+
+/**
+ * The agent row of the Done checklist (P13.21, V-06): a token is not a connection. It reads "Token
+ * created · waiting for your agent's first call" until the call log has a call.
+ */
+function AgentChecklistItem({ tokens }: { tokens: number }) {
+  const calls = useMcpCalls("", tokens > 0 ? CALLS_POLL_MS : false);
+  const last = calls.data?.calls[0] ?? null;
+  if (tokens === 0) {
+    return (
+      <ChecklistItem
+        done={false}
+        action={
+          <Link className={LINK_CLASS} to="/agents">
+            Create token
+          </Link>
+        }
+      >
+        Agent: no token yet
+      </ChecklistItem>
+    );
+  }
+  if (last === null) {
+    return (
+      <ChecklistItem done={false} live>
+        Token created · waiting for your agent&apos;s first call
+      </ChecklistItem>
+    );
+  }
+  return (
+    <ChecklistItem done live>
+      Agent connected · {lastCallText(last.called_at).replace(/^Last call/, "last call")}
+    </ChecklistItem>
+  );
+}
+
 function DoneStep({ setup }: { setup: SetupState }) {
   const projectId = setup.project_id;
   const project = useProject(projectId ?? "", projectId !== null);
@@ -789,14 +839,7 @@ function DoneStep({ setup }: { setup: SetupState }) {
   const tab = useMcpTab();
   const detail = projectId === null ? undefined : project.data;
   const appCount = detail?.project.apps.length ?? 0;
-  // the project's own connections and the shared ones bound to it; an unbound shared account does not count
-  const sourceCount =
-    detail === undefined
-      ? 0
-      : new Set([
-          ...detail.connections.filter((c) => c.level === "project").map((c) => c.connection_id),
-          ...detail.bindings.map((b) => b.connection_id),
-        ]).size;
+  const sourceCount = projectSourceCount(detail);
   const repoCount = repos.data?.length ?? 0;
   const tokens = tab.data?.tokens.filter((t) => t.active).length ?? 0;
   const key = setup.master_key;
@@ -806,17 +849,11 @@ function DoneStep({ setup }: { setup: SetupState }) {
 
   return (
     <>
-      <p>
-        {sourcesReady
-          ? "Setup is complete. Once your agent is connected, ask:"
-          : "Setup is complete. Connect a source so your agent has data to read, then ask:"}
-      </p>
-      <blockquote className="border-l-4 border-border pl-4 text-lg italic">
-        {AGENT_QUESTION}
-      </blockquote>
-      <section aria-labelledby="setup-created" className="space-y-2">
-        <h2 id="setup-created" className="text-lg font-semibold">
-          What the setup created
+      <p>You&apos;re set up.</p>
+      {/* one checklist (V-06): what the setup did and what is still open, never twice */}
+      <section aria-labelledby="setup-checklist" className="space-y-2">
+        <h2 id="setup-checklist" className="text-lg font-semibold">
+          Setup checklist
         </h2>
         <ul className="space-y-1">
           <ChecklistItem done>Admin account</ChecklistItem>
@@ -824,36 +861,18 @@ function DoneStep({ setup }: { setup: SetupState }) {
             {!key.generated
               ? "Encryption key: you supplied the key file"
               : key.downloaded_at !== null
-                ? "Encryption key: backup confirmed"
+                ? "Encryption key saved"
                 : "Encryption key: no backup confirmed; the key file stays only on this server"}
           </ChecklistItem>
-          {detail === undefined ? null : (
-            <ChecklistItem done>
-              Project {detail.project.name} ({appCount === 1 ? "1 app" : `${String(appCount)} apps`}
-              )
-            </ChecklistItem>
-          )}
           {demo ? <ChecklistItem done>Demo data: three sample projects</ChecklistItem> : null}
-          <ChecklistItem done={tokens > 0}>
-            {tokens === 1 ? "1 agent token" : `${String(tokens)} agent tokens`}
-          </ChecklistItem>
-        </ul>
-      </section>
-      <section aria-labelledby="setup-checklist" className="space-y-2">
-        <h2 id="setup-checklist" className="text-lg font-semibold">
-          Setup checklist
-        </h2>
-        <ul className="space-y-1">
-          <ChecklistItem done>Create admin account</ChecklistItem>
-          <ChecklistItem done={keySaved}>Back up encryption key</ChecklistItem>
-          {projectId === null ? null : (
+          {projectId === null || detail === undefined ? null : (
             <>
               <ChecklistItem
                 done={appCount > 0}
                 action={
                   appCount > 0 ? null : (
                     <Link
-                      className="text-primary underline-offset-4 hover:underline"
+                      className={LINK_CLASS}
                       to="/projects/$projectId/apps"
                       params={{ projectId }}
                     >
@@ -862,14 +881,14 @@ function DoneStep({ setup }: { setup: SetupState }) {
                   )
                 }
               >
-                Add your apps
+                {detail.project.name} ({appCount === 1 ? "1 app" : `${String(appCount)} apps`})
               </ChecklistItem>
               <ChecklistItem
                 done={sourceCount > 0}
                 action={
                   sourceCount > 0 ? null : (
                     <Link
-                      className="text-primary underline-offset-4 hover:underline"
+                      className={LINK_CLASS}
                       to="/projects/$projectId/sources"
                       params={{ projectId }}
                     >
@@ -878,47 +897,69 @@ function DoneStep({ setup }: { setup: SetupState }) {
                   )
                 }
               >
-                Connect sources to your project
-              </ChecklistItem>
-              <ChecklistItem
-                done={repoCount > 0}
-                action={
-                  repoCount > 0 ? null : (
-                    <Link
-                      className="text-primary underline-offset-4 hover:underline"
-                      to="/projects/$projectId/repos"
-                      params={{ projectId }}
-                    >
-                      Add repository
-                    </Link>
-                  )
-                }
-              >
-                Connect GitHub (optional)
+                {sourceCount === 0
+                  ? "Sources: none connected yet"
+                  : sourceCount === 1
+                    ? "1 source connected"
+                    : `${String(sourceCount)} sources connected`}
               </ChecklistItem>
             </>
           )}
-          <ChecklistItem
-            done={tokens > 0}
-            action={
-              tokens > 0 ? null : (
-                <Link className="text-primary underline-offset-4 hover:underline" to="/agents">
-                  Create token
-                </Link>
-              )
-            }
-          >
-            Connect your agent
-          </ChecklistItem>
+          {tab.data === undefined ? null : <AgentChecklistItem tokens={tokens} />}
+          {projectId === null ? null : (
+            <ChecklistItem
+              done={repoCount > 0}
+              action={
+                repoCount > 0 ? null : (
+                  <Link
+                    className={LINK_CLASS}
+                    to="/projects/$projectId/repos"
+                    params={{ projectId }}
+                  >
+                    Add repository
+                  </Link>
+                )
+              }
+            >
+              GitHub (optional)
+            </ChecklistItem>
+          )}
         </ul>
       </section>
-      <div>
+      <p>
+        {sourcesReady
+          ? "Ask your agent:"
+          : "Connect a source so your agent has data to read, then ask your agent:"}
+      </p>
+      <CodeBlock code={{ label: "Question for your agent", text: AGENT_QUESTION }} />
+      <div className="flex flex-wrap gap-3">
         <Button asChild>
           <Link to="/">Go to projects</Link>
+        </Button>
+        <Button asChild variant="outline">
+          <Link to="/agents">Open Agents</Link>
         </Button>
       </div>
     </>
   );
+}
+
+/** The optional steps the owner went past without doing them: Sources with none connected, GitHub with no repository. */
+function usePassedOverSteps(
+  setup: SetupState | null,
+  furthest: StepNumber,
+  demo: boolean,
+): StepNumber[] {
+  const projectId = setup?.project_id ?? null;
+  const ask = projectId !== null && !demo;
+  const project = useProject(projectId ?? "", ask && furthest > 6);
+  const repos = useProjectRepos(projectId ?? "", ask && furthest > 7);
+  if (!ask) return [];
+  const passed: StepNumber[] = [];
+  if (furthest > 6 && project.data !== undefined && projectSourceCount(project.data) === 0)
+    passed.push(6);
+  if (furthest > 7 && repos.data !== undefined && repos.data.length === 0) passed.push(7);
+  return passed;
 }
 
 // --- the wizard --------------------------------------------------------------------------------------------
@@ -955,6 +996,7 @@ export function SetupWizard({
   const fallback: StepNumber = auth.setup_required && reached < 2 ? 1 : furthest;
   const step = shownStep(requested ?? fallback, furthest, demo);
   const direction = useDirection(step);
+  const passedOver = usePassedOverSteps(setup, furthest, demo);
 
   useEffect(() => {
     // Move focus to the new step's heading so keyboard and screen reader users follow the wizard.
@@ -1067,7 +1109,7 @@ export function SetupWizard({
   return (
     <div className="grid gap-8 md:grid-cols-[15rem_1fr]">
       <aside className="space-y-4">
-        <Stepper step={step} furthest={furthest} demo={demo} />
+        <Stepper step={step} furthest={furthest} demo={demo} passedOver={passedOver} />
         {signedIn && setup !== null && !setup.completed ? <SaveAndExit /> : null}
       </aside>
       <section className="min-w-0 space-y-6" aria-labelledby="setup-step-heading">

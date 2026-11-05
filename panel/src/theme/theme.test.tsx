@@ -79,6 +79,10 @@ const PAIRS: [string, string, number][] = [
   ["sidebar-ring", "sidebar", NON_TEXT],
   ["primary", "card", NON_TEXT],
   ["brand", "card", NON_TEXT],
+  // the active segment (V-19): its text, and its 2 px primary underline against the muted track
+  ["foreground", "segment-active", TEXT],
+  ["primary", "muted", NON_TEXT],
+  ["primary", "segment-active", NON_TEXT],
   // provider marks (P13.03): monochrome marks on the theme's tile, multi-colour ones on the light tile
   ["mark-ink", "muted", NON_TEXT],
   ["mark-ink", "card", NON_TEXT],
@@ -92,6 +96,8 @@ const DECORATIVE: [string, string, number][] = [
   ["border", "popover", 1.4],
   ["accent", "popover", 1.15],
   ["sidebar-border", "sidebar", 1.3],
+  // the active segment is a lighter step than its track in both themes, never darker (V-19)
+  ["segment-active", "muted", 1.1],
 ];
 
 function sourceFiles(dir: string, pattern = /\.(ts|tsx)$/): string[] {
@@ -262,6 +268,22 @@ describe("theme tokens", () => {
     // multi-colour marks stay unchanged on a light tile in both themes
     expect(THEMES.light["mark-tile"]).toBe("oklch(1 0 0)");
     expect(THEMES.dark["mark-tile"]).toBe("oklch(1 0 0)");
+  });
+
+  it("marks the active segment with the token fill and a 2 px primary underline (V-19)", () => {
+    const tabs = readFileSync(join(SRC, "components/ui/tabs.tsx"), "utf8");
+    expect(tabs).toContain(
+      "group-data-[variant=default]/tabs-list:data-[state=active]:bg-segment-active",
+    );
+    expect(tabs).toContain(
+      "group-data-[variant=default]/tabs-list:data-[state=active]:shadow-[inset_0_-2px_0_var(--color-primary)]",
+    );
+    // lighter than the track in both themes (the old dark pill was darker than its track, ~1.1:1)
+    const lightness = (value: string | undefined) =>
+      Number(/oklch\(([\d.]+)/.exec(value ?? "")?.[1]);
+    for (const set of Object.values(THEMES)) {
+      expect(lightness(set["segment-active"])).toBeGreaterThan(lightness(set["muted"]));
+    }
   });
 
   it("contrast helper rejects a failing pair", () => {

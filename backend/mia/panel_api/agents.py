@@ -9,11 +9,16 @@
   snippets **once** (``Cache-Control: no-store``); only the SHA-256 is stored (``mia.mcp.tokens.TokenStore``).
   The setup wizard's step 8 uses this same route.
 - ``POST /api/mcp/tokens/{token_id}/revoke``: revoke; it takes effect on the next MCP request.
+- ``GET /api/mcp/bundle``: the Claude Desktop extension ``mia.mcpb``, the same bytes ``mia mcp-bundle``
+  writes (``mia.mcp.mcpb.build_mcpb``), so the owner downloads it from the panel instead of copying it out
+  of the container (P13.21). The bundle holds no token and no user data.
 - ``GET /api/mcp/calls``: the recent-calls view over ``mia.mcp.audit.AuditLog.recent`` (newest first,
   optionally of one token). Arguments and errors are what the agent sent and saw: untrusted text (S-08) that
   the panel shows as plain text.
 """
 
+import tempfile
+from pathlib import Path
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
@@ -21,12 +26,15 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import Engine
 
 from mia.mcp.audit import RECENT_DEFAULT, RECENT_MAX, AuditLog
+from mia.mcp.mcpb import build_mcpb
 from mia.mcp.tokens import TokenError, TokenInfo, TokenStore, client_snippets, endpoint_url
 from mia.panel_api.auth import require_session
 from mia.state.projects import ProjectStore
 from mia.state.settings import public_url
 
-__all__ = ["router"]
+__all__ = ["BUNDLE_FILE_NAME", "router"]
+
+BUNDLE_FILE_NAME = "mia.mcpb"
 
 Scope = Literal["read", "propose"]
 
@@ -187,6 +195,26 @@ def revoke_mcp_token(token_id: str, request: Request) -> McpTab:
     except TokenError as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from None
     return _tab(engine)
+
+
+@router.get(
+    "/bundle",
+    operation_id="downloadMcpBundle",
+    response_class=Response,
+    responses={200: {"content": {"application/zip": {}}, "description": "The mia.mcpb extension."}},
+)
+def download_mcp_bundle() -> Response:
+    """The Claude Desktop extension: the same deterministic bundle as ``mia mcp-bundle`` (no token inside)."""
+    with tempfile.TemporaryDirectory(prefix="mia-mcpb-") as folder:
+        content = build_mcpb(Path(folder) / BUNDLE_FILE_NAME).read_bytes()
+    return Response(
+        content=content,
+        media_type="application/zip",
+        headers={
+            "Content-Disposition": f'attachment; filename="{BUNDLE_FILE_NAME}"',
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 
 @router.get("/calls", operation_id="listMcpCalls")

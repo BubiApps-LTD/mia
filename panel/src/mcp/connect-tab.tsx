@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { Link } from "@tanstack/react-router";
-import { CircleCheck, Hourglass, TriangleAlert } from "lucide-react";
+import { CircleCheck, Download, Hourglass, TriangleAlert } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 
 import type { McpIssuedToken, McpTab } from "@/api/client";
@@ -9,16 +9,20 @@ import { useMcpCalls } from "@/api/queries";
 import { QueryFallback } from "@/components/states";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { formatUtc } from "@/connections/shared";
 import {
+  type AgentPlace,
   CLIENTS,
   type ClientId,
+  clientsFor,
   clientSteps,
+  defaultTokenName,
+  hasPlaceholder,
   lastCallText,
+  PLACES,
   type StepCode,
-  TOKEN_PLACEHOLDER,
   TRY_ASKING,
+  usesToken,
 } from "@/mcp/clients";
 import { TokenCreateForm } from "@/mcp/token-flow";
 
@@ -29,25 +33,39 @@ const CLOCK_MS = 30_000;
 export const TERMINAL_CLASS =
   "overflow-x-auto rounded-md bg-muted p-3 font-mono text-xs break-all whitespace-pre-wrap text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none";
 
-/** A terminal block with a Copy button; the button copies exactly the shown text. */
+/**
+ * A terminal block with a Copy button; the button copies exactly the shown text. A block that still holds
+ * the token placeholder cannot be copied (V-07): the button is disabled and says why.
+ */
 export function CodeBlock({ code }: { code: StepCode }) {
   const [copied, setCopied] = useState(false);
+  const hintId = useId();
+  const blocked = hasPlaceholder(code.text);
   return (
     <div className="space-y-1">
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="text-sm font-medium">{code.label}</span>
-        <Button
-          size="sm"
-          variant="outline"
-          aria-label={`Copy ${code.label}`}
-          onClick={() => {
-            void navigator.clipboard.writeText(code.text).then(() => {
-              setCopied(true);
-            });
-          }}
-        >
-          {copied ? "Copied" : "Copy"}
-        </Button>
+        <span className="flex items-center gap-2">
+          {blocked ? (
+            <span id={hintId} className="text-xs text-muted-foreground">
+              Create a token above first.
+            </span>
+          ) : null}
+          <Button
+            size="sm"
+            variant="outline"
+            aria-label={`Copy ${code.label}`}
+            aria-describedby={blocked ? hintId : undefined}
+            disabled={blocked}
+            onClick={() => {
+              void navigator.clipboard.writeText(code.text).then(() => {
+                setCopied(true);
+              });
+            }}
+          >
+            {copied ? "Copied" : "Copy"}
+          </Button>
+        </span>
       </div>
       <pre tabIndex={0} role="region" aria-label={code.label} className={TERMINAL_CLASS}>
         {code.text}
@@ -104,11 +122,7 @@ function ClientSteps({
   tab: McpTab;
   token: string | null;
 }) {
-  const steps = clientSteps(client, {
-    endpoint: tab.endpoint,
-    token,
-    publicUrl: tab.public_url,
-  });
+  const steps = clientSteps(client, { endpoint: tab.endpoint, token });
   const label = CLIENTS.find((c) => c.id === client)?.label ?? client;
   return (
     <ol className="space-y-4" aria-label={`${label} steps`}>
@@ -118,9 +132,26 @@ function ClientSteps({
             {String(index + 1)}. {step.title}
           </h3>
           {step.text === undefined ? null : <p className="text-sm">{step.text}</p>}
+          {step.download === undefined ? null : (
+            <Button asChild>
+              <a href={step.download.href} download={step.download.fileName}>
+                <Download aria-hidden="true" />
+                {step.download.label}
+              </a>
+            </Button>
+          )}
           {step.code?.map((code) => (
             <CodeBlock key={code.label} code={code} />
           ))}
+          {step.more === undefined ? null : (
+            <details className="space-y-2 text-sm">
+              <summary className="cursor-pointer font-medium">{step.more.summary}</summary>
+              <p>{step.more.text}</p>
+              {step.more.code.map((code) => (
+                <CodeBlock key={code.label} code={code} />
+              ))}
+            </details>
+          )}
           {step.check ? <CallStatus /> : null}
         </li>
       ))}
@@ -147,103 +178,199 @@ function ShownOnceToken({ issued, onDone }: { issued: McpIssuedToken; onDone: ()
   );
 }
 
+/** Step 1 of the flow: where the agent runs (P13.21). */
+function PlaceChoice({
+  place,
+  onChange,
+}: {
+  place: AgentPlace;
+  onChange: (place: AgentPlace) => void;
+}) {
+  const id = useId();
+  return (
+    <fieldset className="space-y-2">
+      <legend className="sr-only">Where your agent runs</legend>
+      {PLACES.map((p) => (
+        <label
+          key={p.id}
+          className="flex items-start gap-2 rounded-md border border-border p-3 text-sm has-[:checked]:border-primary"
+        >
+          <input
+            type="radio"
+            name={`${id}-place`}
+            className="mt-1"
+            checked={place === p.id}
+            aria-describedby={`${id}-${p.id}`}
+            onChange={() => {
+              onChange(p.id);
+            }}
+          />
+          <span>
+            <span className="block font-medium">{p.label}</span>
+            <span id={`${id}-${p.id}`} className="block text-muted-foreground">
+              {p.hint}
+            </span>
+          </span>
+        </label>
+      ))}
+    </fieldset>
+  );
+}
+
 /**
- * The "Connect a client" tab (P13.11): create a token, pick the client, follow its numbered steps with
- * the real endpoint and the new token, see the first call arrive, then try a question.
+ * Step 2: the client, as a segmented control (a choice, not page tabs). The checked segment uses the
+ * V-19 active-segment pair: the lighter fill and a 2 px primary underline on the muted track.
+ */
+function ClientChoice({
+  offered,
+  client,
+  onChange,
+}: {
+  offered: readonly (typeof CLIENTS)[number][];
+  client: ClientId;
+  onChange: (client: ClientId) => void;
+}) {
+  const id = useId();
+  return (
+    <fieldset>
+      <legend className="sr-only">Client</legend>
+      <div className="inline-flex flex-wrap gap-1 rounded-lg bg-muted p-[3px]">
+        {offered.map((c) => (
+          <label
+            key={c.id}
+            className="cursor-pointer rounded-md px-3 py-1 text-sm font-medium text-muted-foreground hover:text-foreground has-[:checked]:bg-segment-active has-[:checked]:text-foreground has-[:checked]:shadow-[inset_0_-2px_0_var(--color-primary)] has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring"
+          >
+            <input
+              type="radio"
+              name={`${id}-client`}
+              className="sr-only"
+              checked={client === c.id}
+              onChange={() => {
+                onChange(c.id);
+              }}
+            />
+            {c.label}
+          </label>
+        ))}
+      </div>
+    </fieldset>
+  );
+}
+
+/** Shown instead of steps 2-4 when the agent runs elsewhere and MIA has no public HTTPS address yet. */
+function RemoteBlocker() {
+  return (
+    <Alert variant="warning" role="note">
+      <TriangleAlert aria-hidden="true" />
+      <AlertTitle className="line-clamp-none">
+        Your agent runs on another computer, so MIA needs a public HTTPS address first.
+      </AlertTitle>
+      <AlertDescription>
+        <p>Add it in Settings → General, then come back here to connect your agent.</p>
+        <Link to="/settings/general" className="font-medium text-foreground underline">
+          Set up remote access
+        </Link>
+      </AlertDescription>
+    </Alert>
+  );
+}
+
+/**
+ * The connect flow (P13.11, reordered in P13.21), shared by the Agents page and the setup wizard's agent
+ * step: 1) where the agent runs, 2) the client, 3) a scoped token named after both, 4) only that client's
+ * steps with the real endpoint and the new token filled in, ending with the first call arriving.
  */
 export function ConnectTab({
   tab,
   issued,
   onIssued,
+  tryAsking = true,
 }: {
   tab: McpTab;
   issued: McpIssuedToken | null;
   onIssued: (issued: McpIssuedToken | null) => void;
+  /** The Agents page ends with questions to try; the wizard's Done step has its own. */
+  tryAsking?: boolean;
 }) {
   const id = useId();
+  const [place, setPlace] = useState<AgentPlace>(tab.public_url === null ? "server" : "remote");
   const [client, setClient] = useState<ClientId>("claude_desktop");
+  const offered = clientsFor(place);
+  const shown = offered.some((c) => c.id === client) ? client : "claude_desktop";
+  const label = CLIENTS.find((c) => c.id === shown)?.label ?? shown;
+  const blocked = place === "remote" && tab.public_url === null;
   return (
     <div className="space-y-6">
-      <section className="space-y-2" aria-labelledby={`${id}-endpoint`}>
-        <h2 id={`${id}-endpoint`} className="text-lg font-semibold">
-          Endpoint
+      <section className="space-y-3" aria-labelledby={`${id}-place`}>
+        <h2 id={`${id}-place`} className="text-lg font-semibold">
+          1. Where does your agent run?
         </h2>
-        <CodeBlock code={{ label: "MCP endpoint", text: tab.endpoint }} />
-        {tab.public_url === null ? (
-          <Alert variant="info" role="note">
-            <AlertTitle>Right now your agent can connect only from this server.</AlertTitle>
-            <AlertDescription>
-              <p>To use ChatGPT or an agent on another computer, add a public HTTPS address.</p>
-              <Link to="/settings/general" className="font-medium text-foreground underline">
-                Set up remote access
-              </Link>
-            </AlertDescription>
-          </Alert>
-        ) : null}
+        <PlaceChoice place={place} onChange={setPlace} />
+        {blocked ? <RemoteBlocker /> : null}
       </section>
-      <section className="space-y-3" aria-labelledby={`${id}-token`}>
-        <h2 id={`${id}-token`} className="text-lg font-semibold">
-          Access token
-        </h2>
-        {issued === null ? (
-          <>
-            <p className="text-sm text-muted-foreground">
-              Create a token for this agent. The steps below show {TOKEN_PLACEHOLDER} until you do.
-            </p>
-            <TokenCreateForm
-              projects={tab.projects}
-              defaultName="My laptop"
-              onCreated={(created) => {
-                onIssued(created);
+      {blocked ? null : (
+        <>
+          <section className="space-y-3" aria-labelledby={`${id}-client`}>
+            <h2 id={`${id}-client`} className="text-lg font-semibold">
+              2. Pick your client
+            </h2>
+            <ClientChoice
+              offered={offered}
+              client={shown}
+              onChange={(next) => {
+                setClient(next);
               }}
             />
-          </>
-        ) : (
-          <ShownOnceToken
-            issued={issued}
-            onDone={() => {
-              onIssued(null);
-            }}
-          />
-        )}
-      </section>
-      <section className="space-y-3" aria-labelledby={`${id}-client`}>
-        <h2 id={`${id}-client`} className="text-lg font-semibold">
-          Your client
-        </h2>
-        <Tabs
-          value={client}
-          onValueChange={(value) => {
-            setClient(value as ClientId);
-          }}
-        >
-          <TabsList aria-label="Client" className="h-auto flex-wrap">
-            {CLIENTS.map((c) => (
-              <TabsTrigger key={c.id} value={c.id}>
-                {c.label}
-              </TabsTrigger>
+          </section>
+          <section className="space-y-3" aria-labelledby={`${id}-token`}>
+            <h2 id={`${id}-token`} className="text-lg font-semibold">
+              3. Create an access token
+            </h2>
+            {!usesToken(shown) ? (
+              <p className="text-sm">
+                {label} signs in to MIA with your panel password instead of a token.
+              </p>
+            ) : issued === null ? (
+              <TokenCreateForm
+                key={`${shown}-${place}`}
+                projects={tab.projects}
+                defaultName={defaultTokenName(shown, place)}
+                onCreated={(created) => {
+                  onIssued(created);
+                }}
+              />
+            ) : (
+              <ShownOnceToken
+                issued={issued}
+                onDone={() => {
+                  onIssued(null);
+                }}
+              />
+            )}
+          </section>
+          <section className="space-y-3" aria-labelledby={`${id}-steps`}>
+            <h2 id={`${id}-steps`} className="text-lg font-semibold">
+              4. Set up {label}
+            </h2>
+            <ClientSteps client={shown} tab={tab} token={issued?.token ?? null} />
+          </section>
+        </>
+      )}
+      {tryAsking ? (
+        <section className="space-y-2" aria-labelledby={`${id}-try`}>
+          <h2 id={`${id}-try`} className="text-lg font-semibold">
+            Try asking
+          </h2>
+          <p className="text-sm text-muted-foreground">
+            MIA stores the data; your agent does the math.
+          </p>
+          <ul className="list-disc space-y-1 pl-6 text-sm" aria-label="Try asking">
+            {TRY_ASKING.map((prompt) => (
+              <li key={prompt}>{prompt}</li>
             ))}
-          </TabsList>
-          {CLIENTS.map((c) => (
-            <TabsContent key={c.id} value={c.id}>
-              <ClientSteps client={c.id} tab={tab} token={issued?.token ?? null} />
-            </TabsContent>
-          ))}
-        </Tabs>
-      </section>
-      <section className="space-y-2" aria-labelledby={`${id}-try`}>
-        <h2 id={`${id}-try`} className="text-lg font-semibold">
-          Try asking
-        </h2>
-        <p className="text-sm text-muted-foreground">
-          MIA stores the data; your agent does the math.
-        </p>
-        <ul className="list-disc space-y-1 pl-6 text-sm" aria-label="Try asking">
-          {TRY_ASKING.map((prompt) => (
-            <li key={prompt}>{prompt}</li>
-          ))}
-        </ul>
-      </section>
+          </ul>
+        </section>
+      ) : null}
     </div>
   );
 }

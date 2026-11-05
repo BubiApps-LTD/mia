@@ -14,7 +14,8 @@ const alertVariants = cva(
         destructive: "bg-card text-destructive *:data-[slot=alert-description]:text-destructive",
         success: "bg-card text-success *:data-[slot=alert-description]:text-foreground",
         warning: "bg-card text-warning *:data-[slot=alert-description]:text-foreground",
-        info: "bg-card text-info *:data-[slot=alert-description]:text-foreground",
+        // V-26: the title in the heading colour; brand and link colours stay on real links
+        info: "bg-card text-info *:data-[slot=alert-title]:text-foreground *:data-[slot=alert-description]:text-foreground",
       },
     },
     defaultVariants: {

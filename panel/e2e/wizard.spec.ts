@@ -78,20 +78,25 @@ test("the setup wizard completes end to end in demo mode", async ({ page }) => {
   await page.goBack();
   await expectStep(page, 8, "Connect your agent");
   await expect(page.getByRole("button", { name: "Finish setup" })).toBeDisabled();
+  // P13.21: the Agents flow: where the agent runs, the client, a token named after both, the steps
+  await expect(page.getByLabel("Token name")).toHaveValue("Claude Desktop on this server");
+  await page
+    .getByRole("group", { name: "Client" })
+    .getByText("Claude Code", { exact: true })
+    .click();
+  await expect(page.getByRole("button", { name: "Copy Claude Code command" })).toBeDisabled();
   await page.getByRole("button", { name: "Create token" }).click();
-  await expect(
-    page.getByText("Copy this token now. You cannot view it again after leaving this screen."),
-  ).toBeVisible();
-  await expect(page.getByText(/^Endpoint:/)).toContainText("/mcp");
-  await expect(page.getByRole("heading", { level: 4, name: "Claude Code" })).toBeVisible();
+  await expect(page.getByText("Copy this token now. You can't view it again.")).toBeVisible();
+  await expect(page.getByRole("region", { name: "Claude Code command" })).toContainText("/mcp");
+  await expect(page.getByRole("button", { name: "Copy Claude Code command" })).toBeEnabled();
   expect(await blockingFindings(page), "axe with the agent token shown").toEqual([]);
   await page.getByRole("button", { name: "Finish setup" }).click();
 
-  // 9. Done: what the setup created and a checklist; the panel opens on the demo projects and the owner's.
+  // 9. Done: one checklist; a token is not yet a connected agent. The panel opens on the demo projects.
   await expectStep(page, 9, "Done");
-  await expect(page.getByRole("region", { name: "What the setup created" })).toContainText(
-    "Project Snap Notes",
-  );
+  const checklist = page.getByRole("region", { name: "Setup checklist" });
+  await expect(checklist).toContainText("Snap Notes");
+  await expect(checklist).toContainText("Token created · waiting for your agent's first call");
   await page.getByRole("link", { name: "Go to projects" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Projects" })).toBeVisible();
   // the cards only: each card holds its own nested lists (apps, source marks; P13.08)

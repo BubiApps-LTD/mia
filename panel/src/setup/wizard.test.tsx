@@ -36,6 +36,8 @@ class FakePanel {
   projectId: string | null = null;
   completed = false;
   tokens = 0;
+  /** The MCP call log: empty until the agent's first call arrives. */
+  calls: { called_at: string; token_name: string }[] = [];
   signOuts = 0;
   tokenRequests: unknown[] = [];
   apps: { platform: "ios" | "android"; name: string; bundle_id?: string; package_name?: string }[] =
@@ -325,6 +327,21 @@ class FakePanel {
           },
           201,
         );
+      case "GET /api/mcp/calls":
+        return json({
+          calls: this.calls.map((call, index) => ({
+            call_id: index + 1,
+            called_at: call.called_at,
+            token_id: "tok_1",
+            token_name: call.token_name,
+            tool: "projects_list",
+            arguments: "{}",
+            duration_ms: 10,
+            row_count: 1,
+            error: null,
+          })),
+          limit: 50,
+        });
       case "POST /api/setup/complete":
         this.completed = true;
         return json(this.setup());
@@ -489,39 +506,60 @@ describe("setup wizard", () => {
     const progress = screen.getByRole("navigation", { name: "Setup progress" });
     expect(within(progress).getAllByText("(skipped in demo mode)")).toHaveLength(2);
     expect(progress.querySelector('[aria-current="step"]')).toHaveTextContent("Connect your agent");
-    expect(await screen.findByLabelText("Token name")).toHaveValue("setup wizard");
+    // P13.21: the same flow as the Agents page: place, client, a token named after both, the steps
+    expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual([
+      "1. Where does your agent run?",
+      "2. Pick your client",
+      "3. Create an access token",
+      "4. Set up Claude Desktop",
+    ]);
+    expect(await screen.findByLabelText("Token name")).toHaveValue("Claude Desktop on this server");
+    fireEvent.click(screen.getByRole("radio", { name: "Claude Code" }));
+    expect(screen.getByLabelText("Token name")).toHaveValue("Claude Code on this server");
+    expect(button("Copy Claude Code command")).toBeDisabled();
     expect(button("Finish setup")).toBeDisabled();
     click("Create token");
-    await screen.findByText(/Copy this token now/);
+    await screen.findByText("Copy this token now. You can't view it again.");
     expect(panel.tokenRequests).toEqual([
-      { name: "setup wizard", scopes: ["read"], projects: null, user_level_tables: true },
+      {
+        name: "Claude Code on this server",
+        scopes: ["read"],
+        projects: null,
+        user_level_tables: true,
+      },
     ]);
-    for (const label of ["Claude Code", "Cursor", "Codex", "Gemini CLI"]) {
-      expect(screen.getByRole("heading", { level: 4, name: label })).toBeInTheDocument();
-    }
-    click("Copy the Claude Code configuration");
+    click("Copy Claude Code command");
     expect(writeText).toHaveBeenCalledWith(
-      "claude mcp add --transport http mia http://127.0.0.1:8080/mcp",
+      "claude mcp add --transport http mia http://127.0.0.1:8080/mcp --header 'Authorization: Bearer mia_secret_token'",
     );
+    // no leftover remote-clients block that talks about an endpoint before it exists (U-14)
+    expect(screen.queryByRole("heading", { name: "claude.ai and ChatGPT" })).toBeNull();
     expect(button("Finish setup")).toBeEnabled();
     click("Finish setup");
 
-    // 9. done: what the setup created and a checklist from the real state
+    // 9. done: one checklist from the real state; a token is not yet a connected agent (V-06)
     await step("Done");
-    expect(
-      screen.getByText("What's connected in MIA and how fresh is the data?"),
-    ).toBeInTheDocument();
-    const created = screen.getByRole("region", { name: "What the setup created" });
-    expect(created).toHaveTextContent("Encryption key: backup confirmed");
-    expect(created).toHaveTextContent("Demo data: three sample projects");
-    expect(await within(created).findByText(/Project Snap Notes/)).toBeInTheDocument();
-    expect(await within(created).findByText("1 agent token")).toBeInTheDocument();
+    expect(screen.getByText("You're set up.")).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "What the setup created" })).toBeNull();
     const checklist = screen.getByRole("region", { name: "Setup checklist" });
+    expect(checklist).toHaveTextContent("Encryption key saved");
+    expect(checklist).toHaveTextContent("Demo data: three sample projects");
+    expect(await within(checklist).findByText(/Snap Notes \(0 apps\)/)).toBeInTheDocument();
+    expect(
+      await within(checklist).findByText("Token created · waiting for your agent's first call"),
+    ).toBeInTheDocument();
     expect(within(checklist).getByRole("link", { name: "Connect a source" })).toHaveAttribute(
       "href",
       "/projects/p-abc/sources",
     );
+    expect(within(checklist).getByRole("link", { name: "Add repository" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Question for your agent" })).toHaveTextContent(
+      "What's connected in MIA and how fresh is the data?",
+    );
+    click("Copy Question for your agent");
+    expect(writeText).toHaveBeenCalledWith("What's connected in MIA and how fresh is the data?");
     expect(screen.getByRole("link", { name: "Go to projects" })).toHaveAttribute("href", "/");
+    expect(screen.getByRole("link", { name: "Open Agents" })).toHaveAttribute("href", "/agents");
     expect(panel.completed).toBe(true);
     expect(panel.mode).toBe("demo");
     expect(panel.csrfMissing).toEqual([]);
@@ -784,6 +822,45 @@ describe("setup wizard", () => {
     await waitFor(() => {
       expect(button("Finish setup")).toBeEnabled();
     });
+  });
+
+  it("says the agent is connected on Done once its first call arrives (V-06)", async () => {
+    const panel = projectPanel();
+    panel.mode = "demo";
+    panel.demo = "done";
+    panel.completed = true;
+    panel.tokens = 1;
+    panel.calls = [
+      { called_at: new Date().toISOString(), token_name: "Claude Code on this server" },
+    ];
+    renderPanel(panel, "/setup?step=9");
+    await step("Done");
+    const checklist = screen.getByRole("region", { name: "Setup checklist" });
+    expect(await within(checklist).findByText(/^Agent connected · last call/)).toBeInTheDocument();
+    expect(within(checklist).queryByText(/waiting for your agent/)).toBeNull();
+  });
+
+  it("does not tick optional steps the owner skipped on the rail (V-06)", async () => {
+    const panel = projectPanel();
+    panel.mode = "connect";
+    renderPanel(panel, "/setup?step=6");
+    await step("Sources");
+    click("Continue");
+    await step("GitHub");
+    click("Skip for now");
+    await step("Connect your agent");
+    const progress = screen.getByRole("navigation", { name: "Setup progress" });
+    await waitFor(() => {
+      expect(within(progress).getAllByText("(skipped)")).toHaveLength(2);
+    });
+    for (const name of ["Sources", "GitHub"]) {
+      const link = within(progress).getByRole("link", { name: new RegExp(`^${name}`) });
+      expect(link).toHaveTextContent(`${name} (skipped)`);
+      expect(link).not.toHaveTextContent("(completed)");
+    }
+    expect(within(progress).getByRole("link", { name: /^First project/ })).toHaveTextContent(
+      "(completed)",
+    );
   });
 
   // Regression (E-10): Sign out showed only on the last step because the auth status stayed cached.

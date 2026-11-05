@@ -7695,6 +7695,25 @@
         ]
       }
     },
+    "/api/mcp/bundle": {
+      "get": {
+        "description": "The Claude Desktop extension: the same deterministic bundle as ``mia mcp-bundle`` (no token inside).",
+        "operationId": "downloadMcpBundle",
+        "responses": {
+          "200": {
+            "content": {
+              "application/zip": {}
+            },
+            "description": "The mia.mcpb extension."
+          }
+        },
+        "summary": "Download Mcp Bundle",
+        "tags": [
+          "panel",
+          "mcp"
+        ]
+      }
+    },
     "/api/mcp/calls": {
       "get": {
         "description": "The recent MCP tool calls, newest first, optionally of one token.",

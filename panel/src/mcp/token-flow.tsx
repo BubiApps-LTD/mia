@@ -11,13 +11,6 @@ import { Input } from "@/components/ui/input";
 type Permission = McpTokenInfo["scopes"][number];
 type Project = McpTab["projects"][number];
 
-const CLIENT_LABELS: Record<string, string> = {
-  claude_code: "Claude Code",
-  cursor: "Cursor",
-  codex: "Codex",
-  gemini_cli: "Gemini CLI",
-};
-
 const PERMISSION_LABELS: Record<Permission, string> = {
   read: "Read data: browse tables and run queries",
   propose:
@@ -55,24 +48,6 @@ export function CopyBlock({ label, text }: { label: string; text: string }) {
       >
         {text}
       </pre>
-    </div>
-  );
-}
-
-/** The token and the client snippets right after creation: the only time the token is shown. */
-export function IssuedToken({ issued }: { issued: McpIssuedToken }) {
-  return (
-    <div className="space-y-4">
-      <p role="note" className="rounded-md border border-border p-3 font-medium">
-        Copy this token now. You cannot view it again after leaving this screen.
-      </p>
-      <p>
-        Endpoint: <code>{issued.endpoint}</code>
-      </p>
-      <CopyBlock label="Token" text={issued.token} />
-      {Object.entries(issued.snippets).map(([clientId, snippet]) => (
-        <CopyBlock key={clientId} label={CLIENT_LABELS[clientId] ?? clientId} text={snippet} />
-      ))}
     </div>
   );
 }

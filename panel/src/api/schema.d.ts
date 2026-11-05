@@ -909,6 +909,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/mcp/bundle": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download Mcp Bundle
+         * @description The Claude Desktop extension: the same deterministic bundle as ``mia mcp-bundle`` (no token inside).
+         */
+        get: operations["downloadMcpBundle"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/mcp/calls": {
         parameters: {
             query?: never;
@@ -4843,6 +4863,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["McpTab"];
+                };
+            };
+        };
+    };
+    downloadMcpBundle: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The mia.mcpb extension. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/zip": unknown;
                 };
             };
         };

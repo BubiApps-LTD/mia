@@ -450,9 +450,11 @@ test("Agents connects a client with numbered steps and waits for the first call 
     "Access tokens",
     "Recent calls",
   ]);
+  // P13.21: where the agent runs comes first, then the client
+  await expect(page.getByRole("radio", { name: /^On this server/ })).toBeChecked();
   await page
-    .getByRole("tablist", { name: "Client" })
-    .getByRole("tab", { name: "Claude Code" })
+    .getByRole("group", { name: "Client" })
+    .getByText("Claude Code", { exact: true })
     .click();
   const steps = page.getByRole("list", { name: "Claude Code steps" });
   await expect(steps.getByRole("heading", { level: 3 })).toHaveText([
@@ -462,6 +464,7 @@ test("Agents connects a client with numbered steps and waits for the first call 
   await expect(steps.getByRole("region", { name: "Claude Code command" })).toHaveText(
     "claude mcp add --transport http mia http://127.0.0.1/mcp --header 'Authorization: Bearer YOUR_MIA_TOKEN'",
   );
+  await expect(steps.getByRole("button", { name: "Copy Claude Code command" })).toBeDisabled();
   await expect(steps.getByText("Waiting for first call…")).toBeVisible();
   await expect(page.getByText("MIA stores the data; your agent does the math.")).toBeVisible();
 });
@@ -519,7 +522,10 @@ for (const theme of ["light", "dark"] as const) {
     }
     // P13.11: the Agents page's client steps with their terminal blocks
     await openAt(page, "/agents");
-    await page.getByRole("tab", { name: "Claude Code" }).click();
+    await page
+      .getByRole("group", { name: "Client" })
+      .getByText("Claude Code", { exact: true })
+      .click();
     await expect(page.getByRole("region", { name: "Claude Code command" })).toBeVisible();
     expect(await blockingFindings(page), `axe on the client steps (${theme})`).toEqual([]);
     // P13.12: the write master switch's confirm dialog

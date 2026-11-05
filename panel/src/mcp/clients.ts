@@ -2,7 +2,19 @@
 
 import { lastSyncText } from "@/connections/state";
 
-/** The clients of the Agents page's "Connect a client" tab (P13.11), in tab order. */
+/** Where the agent runs (P13.21): the first question of the connect flow. */
+export type AgentPlace = "server" | "remote";
+
+export const PLACES: readonly { id: AgentPlace; label: string; hint: string }[] = [
+  { id: "server", label: "On this server", hint: "The same machine MIA runs on." },
+  {
+    id: "remote",
+    label: "On another computer",
+    hint: "Your laptop, or a web app such as ChatGPT. Needs a public HTTPS address.",
+  },
+];
+
+/** The clients of the Agents page's "Connect your agent" tab (P13.11), in tab order. */
 export const CLIENTS = [
   { id: "claude_desktop", label: "Claude Desktop" },
   { id: "claude_code", label: "Claude Code" },
@@ -13,8 +25,33 @@ export const CLIENTS = [
 
 export type ClientId = (typeof CLIENTS)[number]["id"];
 
+/** ChatGPT connects from the internet, so it is offered only for an agent on another computer. */
+export function clientsFor(place: AgentPlace): (typeof CLIENTS)[number][] {
+  return CLIENTS.filter((c) => place === "remote" || c.id !== "chatgpt");
+}
+
+/** ChatGPT signs in with OAuth; every other client takes a scoped token. */
+export function usesToken(client: ClientId): boolean {
+  return client !== "chatgpt";
+}
+
+/** The token name the create form starts with: the client and where it runs (U-28, V-02). */
+export function defaultTokenName(client: ClientId, place: AgentPlace): string {
+  const label = CLIENTS.find((c) => c.id === client)?.label ?? "Agent";
+  return place === "server" ? `${label} on this server` : `${label} on my computer`;
+}
+
+/** The panel route that serves the same `mia.mcpb` as `mia mcp-bundle` (P13.21). */
+export const BUNDLE_URL = "/api/mcp/bundle";
+export const BUNDLE_FILE_NAME = "mia.mcpb";
+
 /** Stands in for the token in the steps until a new token is created on this page. */
 export const TOKEN_PLACEHOLDER = "YOUR_MIA_TOKEN";
+
+/** A block that still carries the placeholder must not be copied: pasted, it fails without a reason (V-07). */
+export function hasPlaceholder(text: string): boolean {
+  return text.includes(TOKEN_PLACEHOLDER);
+}
 
 /** A code block of a step: exactly the text the Copy button copies (never a `$` prompt). */
 export interface StepCode {
@@ -25,7 +62,11 @@ export interface StepCode {
 export interface ClientStep {
   title: string;
   text?: string;
+  /** A file the panel serves, offered as a download button. */
+  download?: { href: string; fileName: string; label: string };
   code?: StepCode[];
+  /** A closed "more" disclosure under the step, for the command-line alternative. */
+  more?: { summary: string; text: string; code: StepCode[] };
   /** The last step of every client: how to see that MIA is connected. */
   check?: boolean;
 }
@@ -34,7 +75,6 @@ export interface ClientContext {
   endpoint: string;
   /** The token created on this page; null before one exists (the steps show `TOKEN_PLACEHOLDER`). */
   token: string | null;
-  publicUrl: string | null;
 }
 
 const SAFE_SHELL = /^[A-Za-z0-9_@%+=:,./-]+$/;
@@ -53,21 +93,27 @@ export function clientSteps(client: ClientId, ctx: ClientContext): ClientStep[] 
     case "claude_desktop":
       return [
         {
-          title: "Build the MIA extension on the server",
-          text: "Run this on the MIA server, then copy mia.mcpb from the data folder to the computer with Claude Desktop. The file holds no token.",
-          code: [
-            {
-              label: "Claude Desktop extension command",
-              text: "docker exec mia mia mcp-bundle --out /data/mia.mcpb",
-            },
-          ],
+          title: "Download MIA extension",
+          text: "Save mia.mcpb on the computer with Claude Desktop. The file holds no token.",
+          download: {
+            href: BUNDLE_URL,
+            fileName: BUNDLE_FILE_NAME,
+            label: "Download mia.mcpb",
+          },
+          more: {
+            summary: "Prefer the command line?",
+            text: "Run this on the MIA server, then copy mia.mcpb out of the data folder.",
+            code: [
+              {
+                label: "Claude Desktop extension command",
+                text: "docker exec mia mia mcp-bundle --out /data/mia.mcpb",
+              },
+            ],
+          },
         },
         {
           title: "Install it in Claude Desktop",
-          text:
-            ctx.publicUrl === null
-              ? "Open mia.mcpb with Claude Desktop and choose Install. Fill in the two settings below. Without a public HTTPS address, Claude Desktop must run on this server."
-              : "Open mia.mcpb with Claude Desktop and choose Install. Fill in the two settings below.",
+          text: "Open mia.mcpb with Claude Desktop and choose Install. Fill in the two settings below.",
           code: [
             { label: "MIA MCP URL", text: ctx.endpoint },
             { label: "MIA MCP token", text: token },
