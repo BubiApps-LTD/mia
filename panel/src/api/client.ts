@@ -60,6 +60,7 @@ export type ConnectionInfo = components["schemas"]["ConnectionInfo"];
 export type ConnectionSummary = components["schemas"]["ConnectionSummary"];
 export type ConnectionDetail = components["schemas"]["ConnectionDetail"];
 export type StreamInfo = components["schemas"]["StreamInfo"];
+export type SyncInfo = components["schemas"]["SyncInfo"];
 export type CredentialField = components["schemas"]["CredentialField"];
 export type SourceCard = components["schemas"]["SourceCard"];
 export type CardError = components["schemas"]["CardError"];

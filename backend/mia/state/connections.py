@@ -11,6 +11,10 @@
   account-level connection is pulled once, blueprint §3.4): backfill progress per stream, the last
   successful pull (per stream, and per connection for the list's "Last sync") and the most recent
   failures. Job errors are already redacted when written (S-01).
+- **Sync activity** (P13.18): per connection the queued and running jobs, the streams with a successful
+  pull and each stream's ``next_due`` from the scheduler's ``stream_schedule``. The panel turns this into
+  the data-readiness line (key verified, first sync queued or running, data available); nothing here is a
+  business metric (U-01).
 - **Credential record**: the vault record ID of a connection's credential. The value is only ever
   replaced, never read back for display (U-08).
 - **Write credential record** (D-13, P9.05): an ad network connection's write-scoped credential is a
@@ -30,7 +34,7 @@ from sqlalchemy.dialects.sqlite import insert
 from mia.scheduler.model import JobKind, JobStatus, StreamPlan, from_text
 from mia.state.projects import ProjectModelError, ProjectNotFoundError
 from mia.state.records import SqliteRecordStore
-from mia.state.schema import connection_streams, connections, jobs
+from mia.state.schema import connection_streams, connections, jobs, stream_schedule
 
 __all__ = [
     "RECENT_ERRORS",
@@ -39,6 +43,7 @@ __all__ = [
     "ConnectionStreamStore",
     "JobFailure",
     "StreamSetting",
+    "SyncActivity",
     "credential_record_id",
     "write_credential_record_id",
     "writes_enabled",
@@ -87,6 +92,19 @@ class JobFailure:
     window_end: str | None
     failed_at: datetime | None
     error: str
+
+
+@dataclass(frozen=True)
+class SyncActivity:
+    """A connection's sync state from the job queue (P13.18): no number here is computed from data."""
+
+    queued: int = 0
+    """Jobs waiting in the queue (a scheduled pull, a "Sync now" request, backfill chunks)."""
+    running: int = 0
+    done_streams: frozenset[str] = frozenset()
+    """Streams with at least one successful pull."""
+    next_due: Mapping[str, datetime] | None = None
+    """Per stream, when the scheduler queues its next pull (``stream_schedule``)."""
 
 
 @dataclass(frozen=True)
@@ -188,6 +206,37 @@ class ConnectionStreamStore:
                 .group_by(j.source_id)
             ).all()
         return {source_id: from_text(at) for source_id, at in rows if at is not None}
+
+    def sync_activity(self) -> dict[str, SyncActivity]:
+        """Every connection's queued and running jobs, streams with a success and next run (P13.18)."""
+        j = jobs.c
+        with self._engine.connect() as conn:
+            job_rows = conn.execute(
+                select(j.source_id, j.stream, j.status, func.count())
+                .where(j.status.in_([s.value for s in (JobStatus.QUEUED, JobStatus.RUNNING, JobStatus.DONE)]))
+                .group_by(j.source_id, j.stream, j.status)
+            ).all()
+            due_rows = conn.execute(select(stream_schedule)).all()
+        counts: dict[str, dict[str, int]] = {}
+        done: dict[str, set[str]] = {}
+        for source_id, stream, status, n in job_rows:
+            if status == JobStatus.DONE.value:
+                done.setdefault(source_id, set()).add(stream)
+            else:
+                per = counts.setdefault(source_id, {})
+                per[status] = per.get(status, 0) + int(n)
+        due: dict[str, dict[str, datetime]] = {}
+        for r in due_rows:
+            due.setdefault(r.source_id, {})[r.stream] = from_text(r.next_due)
+        return {
+            sid: SyncActivity(
+                queued=counts.get(sid, {}).get(JobStatus.QUEUED.value, 0),
+                running=counts.get(sid, {}).get(JobStatus.RUNNING.value, 0),
+                done_streams=frozenset(done.get(sid, ())),
+                next_due=due.get(sid, {}),
+            )
+            for sid in {*counts, *done, *due}
+        }
 
     def activity(self, connection_id: str, *, recent_errors: int = RECENT_ERRORS) -> ConnectionActivity:
         j = jobs.c

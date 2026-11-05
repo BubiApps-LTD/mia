@@ -195,10 +195,18 @@ export function useCvSchemas(projectId: string) {
 }
 
 /** Every connection with its projects, credential state, expiry and stream count (the Connections page). */
+/** While a sync is queued or running, the connection state is asked again this often (P13.18). */
+export const SYNC_POLL_MS = 15_000;
+
+function syncing(list: readonly Pick<ConnectionSummary, "sync">[] | undefined): boolean {
+  return list?.some((c) => c.sync.activity !== "idle") ?? false;
+}
+
 export function useConnections() {
   const client = useApi();
   return useQuery({
     queryKey: CONNECTIONS_QUERY_KEY,
+    refetchInterval: (query) => (syncing(query.state.data) ? SYNC_POLL_MS : false),
     queryFn: async (): Promise<ConnectionSummary[]> => {
       const { data, error } = await client.GET("/api/connections");
       if (data === undefined)
@@ -215,6 +223,10 @@ export function useConnection(connectionId: string, enabled = true) {
     queryKey: connectionQueryKey(connectionId),
     enabled,
     retry: false,
+    refetchInterval: (query) =>
+      syncing(query.state.data === undefined ? undefined : [query.state.data.connection])
+        ? SYNC_POLL_MS
+        : false,
     queryFn: async (): Promise<ConnectionDetail> => {
       const { data, error } = await client.GET("/api/connections/{connection_id}", {
         params: { path: { connection_id: connectionId } },

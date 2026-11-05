@@ -6,6 +6,7 @@ import {
   CircleDashedIcon,
   CircleIcon,
   ClockIcon,
+  RefreshCwIcon,
   TriangleAlertIcon,
 } from "lucide-react";
 import type { ReactNode } from "react";
@@ -68,6 +69,7 @@ const STATUS_ICON: Record<StatusKind, { icon: typeof CircleIcon; tone: string }>
   attention: { icon: TriangleAlertIcon, tone: "text-destructive" },
   expiring: { icon: ClockIcon, tone: "text-warning" },
   connected: { icon: CircleCheckIcon, tone: "text-success" },
+  syncing: { icon: RefreshCwIcon, tone: "text-info" },
   no_source: { icon: CircleDashedIcon, tone: "text-muted-foreground" },
   not_set_up: { icon: CircleDashedIcon, tone: "text-muted-foreground" },
 };
@@ -117,6 +119,7 @@ const TONE_ICON: Record<ProjectSource["state"]["tone"], StatusKind> = {
   destructive: "attention",
   warning: "expiring",
   success: "connected",
+  pending: "syncing",
 };
 
 /** A connected source: its provider mark, its name and its state in words. */

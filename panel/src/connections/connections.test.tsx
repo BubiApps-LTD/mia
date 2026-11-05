@@ -13,9 +13,18 @@ import {
   getCsrfToken,
   setCsrfToken,
   type StreamInfo,
+  type SyncInfo,
 } from "@/api/client";
 import { expiryText } from "@/connections/shared";
-import { connectionHealth, lastSyncText } from "@/connections/state";
+import {
+  connectionHealth,
+  dataState,
+  dayText,
+  firstSyncText,
+  lastSyncText,
+  nextRunText,
+  syncLine,
+} from "@/connections/state";
 import { createAppRouter } from "@/router";
 import { expectAccessible } from "@/test/axe";
 
@@ -36,6 +45,17 @@ class FakeConnections {
   status = "active";
   expiresAt: string | null = "2026-12-01T00:00:00Z";
   lastSyncAt: string | null = "2026-10-31T11:00:00Z";
+  /** P13.18: the connection's data state; "Sync now" moves it to `queued`. */
+  sync: SyncInfo = {
+    activity: "idle",
+    has_data: true,
+    feeds_total: 2,
+    feeds_done: 2,
+    next_run_at: "2026-10-31T18:00:00Z",
+    covered_through: "2026-10-30",
+    can_sync_now: true,
+  };
+  syncRequests = 0;
   boundExtra: { project_id: string; project_name: string; selector_value: string }[] = [];
   bindingBodies: { project: string; body: unknown }[] = [];
   discovered: DiscoveredPartInfo[] = [
@@ -78,6 +98,7 @@ class FakeConnections {
       streams_on: this.streams.filter((s) => s.enabled).length,
       streams_total: this.streams.length,
       last_sync_at: this.lastSyncAt,
+      sync: this.sync,
     };
   }
 
@@ -173,6 +194,11 @@ class FakeConnections {
     if (url.pathname === "/api/connections/conn-ex/test" && request.method === "POST") {
       this.status = "active";
       return json({ ok: true, status: "active", message: "Read 2 ad accounts.", error: null });
+    }
+    if (url.pathname === "/api/connections/conn-ex/sync" && request.method === "POST") {
+      this.syncRequests += 1;
+      this.sync = { ...this.sync, activity: "queued" };
+      return json(this.detail());
     }
     if (url.pathname === "/api/connections/conn-ex/discover" && request.method === "POST") {
       return json({ ok: true, parts: this.discovered, error: null });
@@ -337,15 +363,19 @@ describe("connections", () => {
         within(table)
           .getAllByRole("columnheader")
           .map((h) => h.textContent),
-      ).toEqual(["Connection", "Kind", "Status", "Last sync", "Projects"]);
+      ).toEqual(["Connection", "Kind", "Status", "Sync", "Projects"]);
       const ex = within(table).getByRole("row", { name: /Example Ads/ });
       expect(within(ex).getByRole("link", { name: "Example Ads (Studio)" })).toHaveAttribute(
         "href",
         "/connections/conn-ex",
       );
       expect(ex).toHaveTextContent("Shared");
-      expect(ex.querySelector("[data-health]")).toHaveTextContent("Connected");
-      expect(within(ex).getByText("1 h ago")).toHaveAttribute("title", "2026-10-31 11:00 UTC");
+      // P13.18: the data state, never a bare "Connected"; the newest day and the next run in one line
+      expect(ex.querySelector("[data-health]")).toHaveTextContent("Data available");
+      expect(ex.querySelector("[data-sync-line]")).toHaveTextContent(
+        /^Data through Oct 30, 2026 · last sync 1 h ago · next sync .+\(in about 6 h\)$/,
+      );
+      expect(ex.querySelector("[data-sync-line]")).toHaveAttribute("title", "2026-10-31 18:00 UTC");
       const projects = within(ex).getByRole("list", { name: "Projects of Example Ads (Studio)" });
       expect(
         within(projects)
@@ -359,7 +389,8 @@ describe("connections", () => {
       expect(rc.querySelector("[data-mark-tone]")).not.toBeNull();
       expect(rc).toHaveTextContent("Project-only");
       expect(rc.querySelector("[data-health]")).toHaveTextContent("Needs attention");
-      expect(rc).toHaveTextContent("Never");
+      expect(rc).toHaveTextContent("Not syncing");
+      expect(rc).not.toHaveTextContent("Never");
       expect(rc).toHaveTextContent("Not assigned");
     } finally {
       vi.useRealTimers();
@@ -619,14 +650,14 @@ describe("connection detail header and sections (P13.10)", () => {
     const header = heading.closest("header");
     if (header === null) throw new Error("no header");
     expect(header).toHaveTextContent("Shared");
-    expect(header.querySelector("[data-health]")).toHaveTextContent("Connected");
-    expect(header).toHaveTextContent("Last sync:");
+    expect(header.querySelector("[data-health]")).toHaveTextContent("Data available");
+    expect(header.querySelector("[data-sync-line]")).toHaveTextContent(/^Data through /);
     const actions = within(header).getByRole("group", { name: "Connection actions" });
     expect(
       within(actions)
         .getAllByRole("button")
         .map((b) => b.textContent),
-    ).toEqual(["Test", "Discover", "Assign"]);
+    ).toEqual(["Sync now", "Test", "Discover", "Assign"]);
     expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual([
       "Assignments",
       "Data feeds",
@@ -648,7 +679,7 @@ describe("connection detail header and sections (P13.10)", () => {
     expect(await screen.findByText(/Connection works\. Read 2 ad accounts\./)).toBeInTheDocument();
     expect(server.requests).toContain("POST /api/connections/conn-ex/test");
     await waitFor(() => {
-      expect(document.querySelector("header [data-health]")).toHaveTextContent("Connected");
+      expect(document.querySelector("header [data-health]")).toHaveTextContent("Data available");
     });
   });
 
@@ -728,9 +759,24 @@ describe("connection detail header and sections (P13.10)", () => {
   });
 });
 
+const IDLE: SyncInfo = {
+  activity: "idle",
+  has_data: false,
+  feeds_total: 2,
+  feeds_done: 0,
+  next_run_at: null,
+  covered_through: null,
+  can_sync_now: true,
+};
+
 describe("connection state words (P13.10)", () => {
   const now = new Date("2026-10-31T12:00:00Z");
-  const base = { status: "active", expires_at: null, credential_set: true };
+  const base = {
+    status: "active",
+    expires_at: null,
+    credential_set: true,
+    sync: { ...IDLE, has_data: true },
+  };
 
   it("names every status with words", () => {
     expect(connectionHealth({ ...base, credential_set: false }, now)).toEqual({
@@ -750,7 +796,7 @@ describe("connection state words (P13.10)", () => {
       kind: "untested",
       text: "Not tested",
     });
-    expect(connectionHealth(base, now)).toEqual({ kind: "connected", text: "Connected" });
+    expect(connectionHealth(base, now)).toEqual({ kind: "data", text: "Data available" });
   });
 
   it("says when the last sync was, relative within a week", () => {
@@ -761,5 +807,146 @@ describe("connection state words (P13.10)", () => {
     expect(lastSyncText("2026-10-30T12:00:00Z", now)).toBe("1 day ago");
     expect(lastSyncText("2026-10-26T12:00:00Z", now)).toBe("5 days ago");
     expect(lastSyncText("2026-10-02T08:00:00Z", now)).toBe("Oct 2, 2026");
+  });
+});
+
+describe("data readiness (P13.18)", () => {
+  const now = new Date("2026-10-31T12:00:00Z");
+  const verified = {
+    status: "active",
+    expires_at: null,
+    credential_set: true,
+    last_sync_at: null,
+    sync: IDLE,
+  };
+
+  it("an accepted key moves Key verified → First sync queued/running → Data available", () => {
+    expect(dataState(IDLE)).toEqual({ kind: "verified", text: "Key verified" });
+    expect(dataState({ ...IDLE, activity: "queued" })).toEqual({
+      kind: "syncing",
+      text: "First sync queued",
+    });
+    expect(dataState({ ...IDLE, activity: "running" })).toEqual({
+      kind: "syncing",
+      text: "First sync running",
+    });
+    expect(dataState({ ...IDLE, has_data: true, activity: "running" })).toEqual({
+      kind: "data",
+      text: "Data available",
+    });
+    // never a bare "Connected", and never "Data available" before a pull finished
+    for (const activity of ["idle", "queued", "running"] as const) {
+      expect(connectionHealth({ ...verified, sync: { ...IDLE, activity } }, now).text).not.toMatch(
+        /^Connected$|Data available/,
+      );
+    }
+  });
+
+  it("one sync line per state, the next run in local time with UTC on hover", () => {
+    expect(syncLine(verified, now)).toEqual({ text: "Waiting for first sync" });
+    const soon = { ...verified, sync: { ...IDLE, next_run_at: "2026-10-31T12:20:00Z" } };
+    const waiting = syncLine(soon, now);
+    expect(waiting?.text).toMatch(/^Waiting for first sync · starts .+ \(in about 20 min\)$/);
+    expect(waiting?.title).toBe("2026-10-31 12:20 UTC");
+    const local = new Date("2026-10-31T12:20:00Z").toLocaleString(undefined, {
+      hour: "numeric",
+      minute: "2-digit",
+    });
+    expect(waiting?.text).toContain(local);
+    expect(syncLine({ ...verified, sync: { ...IDLE, activity: "queued" } }, now)).toEqual({
+      text: "First sync queued",
+    });
+    expect(
+      syncLine({ ...verified, sync: { ...IDLE, activity: "running", feeds_done: 1 } }, now),
+    ).toEqual({ text: "Syncing… 1 of 2 data feeds" });
+    const ready = {
+      ...verified,
+      last_sync_at: "2026-10-31T11:48:00Z",
+      sync: {
+        ...IDLE,
+        has_data: true,
+        feeds_done: 2,
+        covered_through: "2026-10-30",
+        next_run_at: "2026-10-31T15:00:00Z",
+      },
+    };
+    const line = syncLine(ready, now);
+    expect(line?.text).toMatch(
+      /^Data through Oct 30, 2026 · last sync 12 min ago · next sync .+ \(in about 3 h\)$/,
+    );
+    expect(line?.title).toBe("2026-10-31 15:00 UTC");
+    expect(syncLine({ ...ready, sync: { ...ready.sync, activity: "running" } }, now)?.text).toBe(
+      "Data through Oct 30, 2026 · last sync 12 min ago · syncing now",
+    );
+    // the credential is the problem: the badge says so, no sync line
+    expect(syncLine({ ...verified, credential_set: false }, now)).toBeNull();
+    expect(syncLine({ ...verified, status: "auth_error" }, now)).toBeNull();
+    expect(syncLine({ ...verified, status: "untested" }, now)).toBeNull();
+  });
+
+  it("says when a run is due and which day the data reaches", () => {
+    expect(nextRunText("2026-10-31T11:59:00Z", now).text).toBe("any moment now");
+    expect(nextRunText("2026-11-02T12:00:00Z", now).text).toMatch(/\(in about 2 days\)$/);
+    expect(dayText("2026-10-30")).toBe("Oct 30, 2026");
+    expect(firstSyncText(undefined)).toBe("Checking when the first sync starts…");
+    expect(firstSyncText(IDLE)).toBe("It waits for its first sync; use Sync now to start it.");
+    expect(firstSyncText({ ...IDLE, activity: "queued" })).toBe(
+      "The first sync is queued and starts shortly.",
+    );
+    expect(firstSyncText({ ...IDLE, next_run_at: "2026-10-31T12:20:00Z" }, now)).toMatch(
+      /^The first sync starts at .+ \(in about 20 min\)\.$/,
+    );
+  });
+
+  it("Sync now on the connection page queues a sync and the state follows", async () => {
+    vi.useFakeTimers({ now: new Date("2026-10-31T12:00:00Z"), toFake: ["Date"] });
+    try {
+      const server = new FakeConnections();
+      server.credential = { token: "x" };
+      server.lastSyncAt = null;
+      server.sync = { ...IDLE, next_run_at: "2026-10-31T12:20:00Z" };
+      renderPanel(server, "/connections/conn-ex");
+      const heading = await screen.findByRole("heading", {
+        level: 1,
+        name: "Example Ads (Studio)",
+      });
+      const banner = heading.closest("header");
+      if (banner === null) throw new Error("no header");
+      const header = within(banner);
+      expect(header.getByText("Key verified")).toBeInTheDocument();
+      expect(header.queryByText("Connected")).toBeNull();
+      expect(header.getByText(/Waiting for first sync · starts/)).toHaveAttribute(
+        "title",
+        "2026-10-31 12:20 UTC",
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Sync now" }));
+      expect(
+        await header.findByText("First sync queued", { selector: "[data-sync-line]" }),
+      ).toBeInTheDocument();
+      expect(server.syncRequests).toBe(1);
+      expect(screen.getByRole("button", { name: "Sync in progress" })).toBeDisabled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("the Connections list shows the sync line instead of a bare last sync", async () => {
+    vi.useFakeTimers({ now: new Date("2026-10-31T12:00:00Z"), toFake: ["Date"] });
+    try {
+      const server = new FakeConnections();
+      server.credential = { token: "x" };
+      server.lastSyncAt = null;
+      server.sync = { ...IDLE, activity: "running", feeds_done: 1 };
+      renderPanel(server, "/connections");
+      const row = (await screen.findByRole("link", { name: "Example Ads (Studio)" })).closest("tr");
+      expect(row).not.toBeNull();
+      const cells = within(row as HTMLElement);
+      expect(cells.getByText("First sync running")).toBeInTheDocument();
+      expect(cells.getByText("Syncing… 1 of 2 data feeds")).toBeInTheDocument();
+      expect(cells.queryByText("Never")).toBeNull();
+      expect(screen.getByRole("columnheader", { name: "Sync" })).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

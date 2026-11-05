@@ -31,9 +31,15 @@ import {
 import { Input } from "@/components/ui/input";
 import { AssignDialog } from "@/connections/assign";
 import { type Discovery, partLabel, useConnectionTest, useDiscovery } from "@/connections/checks";
-import { FailureText, HealthBadge, KindBadge, TestOutcome } from "@/connections/parts";
+import {
+  FailureText,
+  HealthBadge,
+  KindBadge,
+  SyncLine,
+  SyncNowButton,
+  TestOutcome,
+} from "@/connections/parts";
 import { expiryText, formatUtc, useConnectionUpdate } from "@/connections/shared";
-import { lastSyncText } from "@/connections/state";
 import { credentialLabel } from "@/sources/field-label";
 import { ProviderMark } from "@/sources/provider-mark";
 import { isProviderId } from "@/sources/shared";
@@ -85,16 +91,12 @@ function ConnectionView({ detail }: { detail: ConnectionDetail }) {
               <div className="flex flex-wrap items-center gap-2">
                 <KindBadge level={c.level} />
                 <HealthBadge connection={c} />
-                <span className="text-sm text-muted-foreground">
-                  Last sync:{" "}
-                  <span {...(c.last_sync_at === null ? {} : { title: formatUtc(c.last_sync_at) })}>
-                    {lastSyncText(c.last_sync_at)}
-                  </span>
-                </span>
+                <SyncLine connection={c} />
               </div>
             </div>
           </div>
           <div className="flex flex-wrap gap-2" role="group" aria-label="Connection actions">
+            {detail.connector_available ? <SyncNowButton connection={c} /> : null}
             <Button
               variant="outline"
               disabled={!canCheck || tester.busy}

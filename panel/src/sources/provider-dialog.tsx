@@ -13,7 +13,12 @@ import type {
   SourceCard,
 } from "@/api/client";
 import { errorMessage, useApi } from "@/api/context";
-import { CONNECTIONS_QUERY_KEY, SOURCES_QUERY_KEY, useProjects } from "@/api/queries";
+import {
+  CONNECTIONS_QUERY_KEY,
+  SOURCES_QUERY_KEY,
+  useConnection,
+  useProjects,
+} from "@/api/queries";
 import { ErrorText, Field } from "@/components/form";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
@@ -27,8 +32,9 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { SignInSection } from "@/connections/connection-page";
-import { FailureText, TestOutcome } from "@/connections/parts";
+import { FailureText, SyncNowButton, TestOutcome } from "@/connections/parts";
 import { expiryText } from "@/connections/shared";
+import { firstSyncText } from "@/connections/state";
 import { SELECT_CLASS, SELECTOR_LABELS, useProjectUpdate } from "@/projects/shared";
 import { credentialLabel } from "@/sources/field-label";
 import { ProviderMark } from "@/sources/provider-mark";
@@ -555,17 +561,20 @@ function DoneView({
   onClose: () => void;
 }) {
   const oauth = card.auth_type === "oauth2_user";
+  const detail = useConnection(connectionId ?? "", connectionId !== null && !oauth);
+  const connection = detail.data?.connection;
   return (
     <div className="space-y-3" role="status">
       <p className="font-medium">
         {oauth
           ? `${card.display_name} is saved. Sign in to finish.`
-          : `${card.display_name} is connected. The first sync starts on its schedule.`}
+          : `${card.display_name} is connected. ${firstSyncText(connection?.sync)}`}
       </p>
       {oauth && connectionId !== null ? (
         <SignInSection connectionId={connectionId} source={card.source} />
       ) : null}
       <DialogFooter>
+        {connection === undefined || oauth ? null : <SyncNowButton connection={connection} />}
         {connectionId === null ? null : (
           <Button variant="outline" asChild>
             <Link to="/connections/$connectionId" params={{ connectionId }}>

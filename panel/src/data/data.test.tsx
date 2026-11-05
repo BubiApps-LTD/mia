@@ -22,6 +22,13 @@ const HOSTILE = "<img src=x onerror=alert(1)>";
 class FakeData {
   requests: { method: string; path: string; query: string; body: unknown }[] = [];
   generation: number | null = 4;
+  /** P13.18: saved connections (`/api/connections`); none by default. */
+  connections: {
+    connection_id: string;
+    display_name: string;
+    credential_set: boolean;
+    sync: { activity: "idle" | "queued" | "running" };
+  }[] = [];
 
   catalog(): DataCatalog {
     return {
@@ -165,6 +172,7 @@ class FakeData {
       return json(this.rows(query.project, [["222", null]]));
     }
     if (url.pathname === "/api/projects") return json([]);
+    if (url.pathname === "/api/connections") return json(this.connections);
     if (url.pathname === "/api/setup") return json({ completed: true });
     return json({ detail: `unexpected ${request.method} ${url.pathname}` }, 500);
   };
@@ -271,6 +279,35 @@ describe("data page", () => {
       "href",
       "/connections",
     );
+  });
+
+  it("with a connected source, says its first sync hasn't finished instead of 'Connect a source' (P13.18)", async () => {
+    const server = new FakeData();
+    server.generation = null;
+    server.connections = [
+      {
+        connection_id: "conn-rc",
+        display_name: "RevenueCat",
+        credential_set: true,
+        sync: { activity: "queued" },
+      },
+      {
+        connection_id: "conn-x",
+        display_name: "Unsaved",
+        credential_set: false,
+        sync: { activity: "idle" },
+      },
+    ];
+    renderPanel(server);
+    await screen.findByText(
+      "RevenueCat is connected. Its first sync hasn't finished yet; tables appear here when it does.",
+    );
+    expect(screen.getByRole("link", { name: "View sync status" })).toHaveAttribute(
+      "href",
+      "/connections/conn-rc",
+    );
+    expect(screen.queryByRole("link", { name: "Connect a source" })).toBeNull();
+    expect(screen.queryByText(/Connect a source and MIA/)).toBeNull();
   });
 
   it("shows identifiers in mono in compact tables (P13.12)", async () => {

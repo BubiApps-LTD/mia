@@ -3,9 +3,15 @@
 import { Link } from "@tanstack/react-router";
 import { type SyntheticEvent, useId, useState } from "react";
 
-import type { CatalogTable, DataCatalog, QueryRows } from "@/api/client";
+import type { CatalogTable, ConnectionSummary, DataCatalog, QueryRows } from "@/api/client";
 import { errorMessage, useApi } from "@/api/context";
-import { useDataCatalog, useDataFreshness, useDataTable, useTablePreview } from "@/api/queries";
+import {
+  useConnections,
+  useDataCatalog,
+  useDataFreshness,
+  useDataTable,
+  useTablePreview,
+} from "@/api/queries";
 import { QueryFallback } from "@/components/states";
 import { ErrorText } from "@/components/form";
 import { Button } from "@/components/ui/button";
@@ -481,12 +487,55 @@ function SqlConsole({ project }: { project: string }) {
 }
 
 /**
+ * The empty Data page (P13.18, V-01): with a connected source it says the first sync hasn't finished
+ * and links to its sync status; "Connect a source" only when nothing is connected.
+ */
+function NoDataYet({ connections }: { connections: readonly ConnectionSummary[] | undefined }) {
+  if (connections === undefined) return null;
+  const connected = connections.filter((c) => c.credential_set);
+  const [first] = connected;
+  return (
+    <div className="space-y-3 rounded-lg border-2 border-dashed border-border p-6 text-center">
+      {first === undefined ? (
+        <>
+          <p className="text-muted-foreground">
+            No data yet. Connect a source and MIA starts the first sync; tables appear here after
+            it.
+          </p>
+          <Button asChild>
+            <Link to="/connections">Connect a source</Link>
+          </Button>
+        </>
+      ) : (
+        <>
+          <p className="text-muted-foreground">
+            {connected.length === 1
+              ? `${first.display_name} is connected. Its first sync hasn't finished yet; tables appear here when it does.`
+              : `${String(connected.length)} sources are connected. Their first sync hasn't finished yet; tables appear here when it does.`}
+          </p>
+          <Button asChild>
+            {connected.length === 1 ? (
+              <Link to="/connections/$connectionId" params={{ connectionId: first.connection_id }}>
+                View sync status
+              </Link>
+            ) : (
+              <Link to="/connections">View sync status</Link>
+            )}
+          </Button>
+        </>
+      )}
+    </div>
+  );
+}
+
+/**
  * The Data page: the catalog of the published warehouse generation, a table's column dictionary, caveats
  * and preview, the freshness of every stream with its gaps, and a read-only SQL console. It shows what the
  * warehouse holds and computes nothing (U-01).
  */
 export function DataPage() {
   const catalog = useDataCatalog();
+  const connections = useConnections();
   const [project, setProject] = useState(PORTFOLIO);
   const [table, setTable] = useState<string | null>(null);
   const data = catalog.data;
@@ -499,15 +548,7 @@ export function DataPage() {
       </p>
       <QueryFallback query={catalog} label="the data catalog" />
       {data === undefined ? null : data.generation === null ? (
-        <div className="space-y-3 rounded-lg border-2 border-dashed border-border p-6 text-center">
-          <p className="text-muted-foreground">
-            No data yet. Connect a source and MIA starts the first sync; tables appear here after
-            it.
-          </p>
-          <Button asChild>
-            <Link to="/connections">Connect a source</Link>
-          </Button>
-        </div>
+        <NoDataYet connections={connections.data} />
       ) : (
         <>
           <p className="text-sm text-muted-foreground">

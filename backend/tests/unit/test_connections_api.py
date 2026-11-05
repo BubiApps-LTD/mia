@@ -9,6 +9,7 @@ backfill progress, last success and recent errors from the job queue; token expi
 
 import json
 from collections.abc import Iterator
+from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -274,3 +275,154 @@ def test_backfill_progress_last_success_and_recent_errors(client: TestClient) ->
     listed = {c["connection_id"]: c for c in client.get("/api/connections").json()}
     assert listed["conn-ex"]["last_sync_at"] == "2026-10-31T12:00:00Z"
     assert listed["conn-rc"]["last_sync_at"] is None
+
+
+# --- P13.18: data readiness and "Sync now" -----------------------------------------------------------------
+
+
+def _post(client: TestClient, path: str) -> Any:
+    return client.post(path, headers=_headers(client))
+
+
+def _fresh(client: TestClient) -> str:
+    """A connection without an expiry, so the test does not depend on today's date."""
+    engine = client.app.state.state_engine  # type: ignore[attr-defined]
+    ProjectStore(engine).add_connection("conn-new", source="example_ads", level="account", display_name="New")
+    return "conn-new"
+
+
+def _sync(client: TestClient, connection: str = "conn-new") -> dict[str, Any]:
+    listed = {c["connection_id"]: c for c in client.get("/api/connections").json()}
+    detail = client.get(f"/api/connections/{connection}").json()["connection"]
+    assert listed[connection]["sync"] == detail["sync"]  # the list and the detail say the same
+    sync: dict[str, Any] = detail["sync"]
+    return sync
+
+
+def test_readiness_moves_from_key_verified_to_data_available(client: TestClient) -> None:
+    engine = client.app.state.state_engine  # type: ignore[attr-defined]
+    _fresh(client)
+    # no credential: nothing to sync, and "Sync now" is not offered
+    assert _sync(client) == {
+        "activity": "idle",
+        "has_data": False,
+        "feeds_total": 2,
+        "feeds_done": 0,
+        "next_run_at": None,
+        "covered_through": None,
+        "can_sync_now": False,
+    }
+    _put(client, "/api/connections/conn-new/credential", {"values": {"token": "t"}})
+    ProjectStore(engine).set_connection_status("conn-new", "active")
+    queue = JobQueue(engine)
+    # key verified, waiting for the first sync: the next run comes from the scheduler's next_due
+    queue.set_next_due("conn-new", "campaigns", NOW + timedelta(hours=2))
+    queue.set_next_due("conn-new", "insights_daily_country", NOW + timedelta(minutes=20))
+    waiting = _sync(client)
+    assert (waiting["activity"], waiting["has_data"], waiting["can_sync_now"]) == ("idle", False, True)
+    assert waiting["next_run_at"] == "2026-10-31T12:20:00Z"
+    # first sync queued, then running with feed progress
+    first = queue.enqueue(JobKind.PULL, "conn-new", "insights_daily_country", priority=Priority.PULL, now=NOW)
+    second = queue.enqueue(JobKind.PULL, "conn-new", "campaigns", priority=Priority.PULL, now=NOW)
+    assert first is not None
+    assert second is not None
+    assert _sync(client)["activity"] == "queued"
+    assert queue.claim(first, NOW)
+    assert _sync(client)["activity"] == "running"
+    queue.complete(first, NOW)
+    running = _sync(client)
+    assert (running["activity"], running["feeds_done"], running["feeds_total"]) == ("queued", 1, 2)
+    assert running["has_data"] is True  # a pull finished: data is there while the rest still queues
+    assert queue.claim(second, NOW)
+    queue.complete(second, NOW)
+    done = _sync(client)
+    assert (done["activity"], done["feeds_done"], done["has_data"]) == ("idle", 2, True)
+    # a stream switched off counts neither as a feed nor for the next run
+    _patch(client, "/api/connections/conn-new/streams/insights_daily_country", {"enabled": False})
+    off = _sync(client)
+    assert (off["feeds_total"], off["feeds_done"], off["next_run_at"]) == (1, 1, "2026-10-31T14:00:00Z")
+
+
+def test_covered_through_comes_from_the_published_warehouse(client: TestClient) -> None:
+    @dataclass(frozen=True)
+    class Pulls:
+        source: str
+        covered_through: str | None
+
+    @dataclass(frozen=True)
+    class Meta:
+        pulls: tuple[Pulls, ...]
+
+    class Reader:
+        def generation_meta(self) -> Meta:
+            return Meta(
+                (
+                    Pulls("example_ads", "2026-10-29"),
+                    Pulls("example_ads", "2026-10-30"),
+                    Pulls("example_ads", None),
+                    Pulls("revenuecat", "2026-10-01"),
+                )
+            )
+
+    client.app.state.read_service = Reader()  # type: ignore[attr-defined]
+    _fresh(client)
+    sync = _sync(client)
+    assert (sync["covered_through"], sync["has_data"]) == ("2026-10-30", True)
+    assert _sync(client, "conn-rc")["covered_through"] == "2026-10-01"
+
+
+def test_sync_now_queues_a_manual_pull_of_every_stream_that_is_on(client: TestClient) -> None:
+    engine = client.app.state.state_engine  # type: ignore[attr-defined]
+    _fresh(client)
+    # no credential yet, unknown connection, connector not shipped
+    assert _post(client, "/api/connections/conn-new/sync").status_code == 409
+    assert _post(client, "/api/connections/nope/sync").status_code == 404
+    assert _post(client, "/api/connections/conn-rc/sync").status_code == 409
+    _put(client, "/api/connections/conn-new/credential", {"values": {"token": "t"}})
+    _patch(client, "/api/connections/conn-new/streams/insights_daily_country", {"enabled": False})
+
+    response = _post(client, "/api/connections/conn-new/sync")
+    assert response.status_code == 200
+    assert response.json()["connection"]["sync"]["activity"] == "queued"
+    queue = JobQueue(engine)
+    queued = queue.jobs(kind=JobKind.PULL)
+    assert [(j.source_id, j.stream, j.priority) for j in queued] == [
+        ("conn-new", "campaigns", Priority.MANUAL)
+    ]
+    # asked twice: the pull already waiting is not queued again
+    assert _post(client, "/api/connections/conn-new/sync").status_code == 200
+    assert len(queue.jobs(kind=JobKind.PULL)) == 1
+
+    # every stream off
+    _patch(client, "/api/connections/conn-new/streams/campaigns", {"enabled": False})
+    assert _post(client, "/api/connections/conn-new/sync").status_code == 409
+    _patch(client, "/api/connections/conn-new/streams/campaigns", {"enabled": True})
+    # a rejected credential is renewed first (J-09), never pulled again
+    store = ProjectStore(engine)
+    store.set_connection_status("conn-new", "auth_error")
+    refused = _post(client, "/api/connections/conn-new/sync")
+    assert refused.status_code == 409
+    assert "renew" in refused.json()["detail"]
+    assert _sync(client)["can_sync_now"] is False
+
+
+def test_sync_now_refuses_an_expired_credential(client: TestClient) -> None:
+    engine = client.app.state.state_engine  # type: ignore[attr-defined]
+    ProjectStore(engine).add_connection(
+        "conn-old",
+        source="example_ads",
+        level="account",
+        display_name="Old",
+        expires_at=datetime(2020, 1, 1, tzinfo=UTC),
+    )
+    _put(client, "/api/connections/conn-old/credential", {"values": {"token": "t"}})
+    assert _post(client, "/api/connections/conn-old/sync").status_code == 409
+    assert _sync(client, "conn-old")["can_sync_now"] is False
+    assert JobQueue(engine).jobs(kind=JobKind.PULL) == []
+
+
+def test_sync_now_needs_a_session_and_csrf(data_dir: Path) -> None:
+    with TestClient(create_app()) as c:
+        assert c.post("/api/connections/conn-ex/sync").status_code == 401
+        assert c.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        assert c.post("/api/connections/conn-ex/sync").status_code == 403

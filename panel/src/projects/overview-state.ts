@@ -8,6 +8,7 @@ import type {
   SetupState,
   UnassignedList,
 } from "@/api/client";
+import { connectionHealth } from "@/connections/state";
 import { connectionsState, EXPIRY_WARNING_DAYS, type TileState } from "@/sources/shared";
 
 // The Projects page and a project's Overview tab (P13.08) show setup and sync state only: what is
@@ -26,11 +27,46 @@ export function projectConnections(
   );
 }
 
+/**
+ * A source's state on a project card or Overview: the tile's credential tones, plus `pending` for an
+ * accepted key whose data has not arrived yet (P13.18: key verified, first sync queued or running).
+ */
+export interface SourceState {
+  tone: TileState["tone"] | "pending";
+  text: string;
+}
+
 /** One source of a project: its provider, the connections behind it and their combined state. */
 export interface ProjectSource {
   source: string;
   name: string;
-  state: TileState;
+  state: SourceState;
+}
+
+// the furthest data state among a source's connections comes first
+const DATA_RANK: Readonly<Record<string, number>> = {
+  "Data available": 0,
+  "First sync running": 1,
+  "First sync queued": 2,
+  "Key verified": 3,
+};
+
+/**
+ * A source's combined state: a rejected or expiring key first (the tile's rule), else the furthest data
+ * state of its connections ("Data available", "First sync running", "Key verified"…); never a bare
+ * "Connected" before data arrived (P13.18, V-01).
+ */
+export function sourceState(
+  list: readonly ConnectionSummary[],
+  now: Date = new Date(),
+): SourceState {
+  const tile = connectionsState(list, now);
+  if (tile !== null && tile.tone !== "success") return tile;
+  const [best] = list
+    .map((c) => connectionHealth(c, now))
+    .sort((a, b) => (DATA_RANK[a.text] ?? 9) - (DATA_RANK[b.text] ?? 9));
+  if (best === undefined) return { tone: "pending", text: "Key verified" };
+  return { tone: best.kind === "data" ? "success" : "pending", text: best.text };
 }
 
 /** The project's sources, one per provider in name order, each with the state of its connections. */
@@ -47,12 +83,13 @@ export function projectSources(
     .map(([source, list]) => ({
       source,
       name: list[0]?.display_name ?? source,
-      state: connectionsState(list, now) ?? { tone: "success" as const, text: "Connected" },
+      state: sourceState(list, now),
     }))
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
-export type StatusKind = "attention" | "expiring" | "connected" | "no_source" | "not_set_up";
+export type StatusKind =
+  "attention" | "expiring" | "connected" | "syncing" | "no_source" | "not_set_up";
 
 /** A project's status line: an icon kind plus words, never colour alone. */
 export interface ProjectStatus {
@@ -74,6 +111,21 @@ export function projectStatus(
   const expiring = sources.find((s) => s.state.tone === "warning");
   if (expiring !== undefined) {
     return { kind: "expiring", text: `${expiring.name}: ${expiring.state.text.toLowerCase()}` };
+  }
+  const pending = sources.filter((s) => s.state.tone === "pending");
+  if (pending.length > 0) {
+    const withData = sources.length - pending.length;
+    if (withData > 0) {
+      return {
+        kind: "syncing",
+        text: `${String(withData)} of ${String(sources.length)} sources have data; the rest wait for their first sync`,
+      };
+    }
+    const started = pending.some((s) => s.state.text.startsWith("First sync"));
+    return {
+      kind: "syncing",
+      text: started ? "First sync in progress" : "Waiting for the first sync",
+    };
   }
   if (sources.length > 0) {
     return {

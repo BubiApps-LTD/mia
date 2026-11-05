@@ -73,6 +73,16 @@ function app(id: string, name: string, platform: "ios" | "android"): ProjectInfo
   };
 }
 
+const WITH_DATA: ConnectionSummary["sync"] = {
+  activity: "idle",
+  has_data: true,
+  feeds_total: 1,
+  feeds_done: 1,
+  next_run_at: null,
+  covered_through: "2026-10-30",
+  can_sync_now: true,
+};
+
 function connection(
   over: Partial<ConnectionSummary> & { connection_id: string },
 ): ConnectionSummary {
@@ -90,6 +100,15 @@ function connection(
     streams_on: 1,
     streams_total: 1,
     last_sync_at: null,
+    sync: {
+      activity: "idle",
+      has_data: false,
+      feeds_total: 1,
+      feeds_done: 0,
+      next_run_at: null,
+      covered_through: null,
+      can_sync_now: true,
+    },
     ...over,
   };
 }
@@ -181,9 +200,11 @@ describe("overview state", () => {
     for (const connections of [[], [shared], [{ ...shared, projects: [] }]]) {
       const items = setupChecklist({ setup: setupState(), projects, connections, mcp: mcp(false) });
       const sourceDone = items.find((i) => i.id === "source")?.done;
-      const anyCardConnected = projects.some(
-        (p) =>
-          projectStatus(p, projectSources(p.project_id, connections, NOW)).kind === "connected",
+      // a source waiting for its first sync is connected too (P13.18: "syncing", never "Connect a source")
+      const anyCardConnected = projects.some((p) =>
+        ["connected", "syncing"].includes(
+          projectStatus(p, projectSources(p.project_id, connections, NOW)).kind,
+        ),
       );
       expect(sourceDone).toBe(anyCardConnected);
     }
@@ -270,6 +291,49 @@ describe("overview state", () => {
     expect(pendingApprovals("p-1", actionsList({ "p-1": 1, "p-2": 3 }))).toBe(1);
   });
 
+  it("reads the data state: key verified, first sync, data available (P13.18)", () => {
+    const withApp = project("p-1", "Kashbok", [app("a1", "Kashbok", "ios")]);
+    const rc = (over: Partial<ConnectionSummary>) =>
+      connection({ connection_id: "a", owner_project_id: "p-1", ...over });
+    const gads = (over: Partial<ConnectionSummary>) =>
+      connection({
+        connection_id: "b",
+        source: "google_ads",
+        display_name: "Google Ads",
+        owner_project_id: "p-1",
+        ...over,
+      });
+    const waiting = projectSources("p-1", [rc({})], NOW);
+    expect(waiting.map((s) => s.state)).toEqual([{ tone: "pending", text: "Key verified" }]);
+    expect(projectStatus(withApp, waiting)).toEqual({
+      kind: "syncing",
+      text: "Waiting for the first sync",
+    });
+    const running = projectSources(
+      "p-1",
+      [rc({ sync: { ...WITH_DATA, has_data: false, activity: "running" } })],
+      NOW,
+    );
+    expect(running[0]?.state.text).toBe("First sync running");
+    expect(projectStatus(withApp, running).text).toBe("First sync in progress");
+    const mixed = projectSources("p-1", [rc({ sync: WITH_DATA }), gads({})], NOW);
+    expect(mixed.map((s) => s.state.text)).toEqual(["Key verified", "Data available"]);
+    expect(projectStatus(withApp, mixed).text).toBe(
+      "1 of 2 sources have data; the rest wait for their first sync",
+    );
+    // a first sync in progress is not a problem: "Needs your attention" stays empty
+    expect(
+      attentionItems({
+        connections: [
+          rc({ sync: { ...WITH_DATA, has_data: false, activity: "queued" } }),
+          gads({ status: "untested" }),
+        ],
+        projectId: "p-1",
+        now: NOW,
+      }),
+    ).toEqual([]);
+  });
+
   it("states the project status in words", () => {
     const empty = project("p-1", "Kashbok");
     expect(projectStatus(empty, [])).toEqual({
@@ -281,12 +345,13 @@ describe("overview state", () => {
     const sources = projectSources(
       "p-1",
       [
-        connection({ connection_id: "a", owner_project_id: "p-1" }),
+        connection({ connection_id: "a", owner_project_id: "p-1", sync: WITH_DATA }),
         connection({
           connection_id: "b",
           source: "google_ads",
           display_name: "Google Ads",
           owner_project_id: "p-1",
+          sync: WITH_DATA,
         }),
       ],
       NOW,
@@ -459,7 +524,9 @@ describe("Projects page", () => {
   it("hides the checklist once every step is done", async () => {
     const server = new FakeHome();
     server.projects = [project("p-1", "Kashbok", [app("a1", "Kashbok", "ios")])];
-    server.connections = [connection({ connection_id: "rc", owner_project_id: "p-1" })];
+    server.connections = [
+      connection({ connection_id: "rc", owner_project_id: "p-1", sync: WITH_DATA }),
+    ];
     server.mcp = mcp(true);
     renderPanel(server, "/");
     expect(await screen.findByText("1 source connected")).toBeInTheDocument();

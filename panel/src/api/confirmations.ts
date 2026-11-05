@@ -47,6 +47,7 @@ export const CONFIRMATIONS: Readonly<Record<string, string | null>> = {
   "POST /api/connections/{connection_id}/test": null,
   "POST /api/connections/{connection_id}/discover": null,
   "POST /api/connections/{connection_id}/oauth/start": null,
+  "POST /api/connections/{connection_id}/sync": "Sync started",
   "PUT /api/connections/{connection_id}/credential": "Credential saved",
   "PATCH /api/connections/{connection_id}/streams/{stream}": "Data feed saved",
   "PUT /api/connections/{connection_id}/writes": "Writes turned on",

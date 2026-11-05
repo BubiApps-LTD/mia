@@ -5,21 +5,39 @@ import {
   CircleDashedIcon,
   CircleHelpIcon,
   ClockIcon,
+  KeyRoundIcon,
   Lock,
+  RefreshCwIcon,
   Share2,
   TriangleAlertIcon,
 } from "lucide-react";
+import { useState } from "react";
 
 import { STATUS_SWAP_MOTION } from "@/lib/motion";
 import type { CardError, ConnectionSummary, ConnectionTestResult } from "@/api/client";
+import { errorMessage, useApi } from "@/api/context";
+import { ErrorText } from "@/components/form";
 import { Badge } from "@/components/ui/badge";
-import { connectionHealth, type HealthKind, kindText } from "@/connections/state";
+import { Button } from "@/components/ui/button";
+import { useConnectionUpdate } from "@/connections/shared";
+import {
+  connectionHealth,
+  type HealthInput,
+  type HealthKind,
+  kindText,
+  syncLine,
+} from "@/connections/state";
 
 const HEALTH: Record<
   HealthKind,
-  { icon: typeof CircleCheckIcon; variant: "success" | "warning" | "destructive" | "muted" }
+  {
+    icon: typeof CircleCheckIcon;
+    variant: "success" | "warning" | "destructive" | "muted" | "info";
+  }
 > = {
-  connected: { icon: CircleCheckIcon, variant: "success" },
+  data: { icon: CircleCheckIcon, variant: "success" },
+  syncing: { icon: RefreshCwIcon, variant: "info" },
+  verified: { icon: KeyRoundIcon, variant: "info" },
   expiring: { icon: ClockIcon, variant: "warning" },
   attention: { icon: TriangleAlertIcon, variant: "destructive" },
   untested: { icon: CircleHelpIcon, variant: "muted" },
@@ -27,11 +45,7 @@ const HEALTH: Record<
 };
 
 /** A connection's status as a badge with an icon and words (never colour alone). */
-export function HealthBadge({
-  connection,
-}: {
-  connection: Pick<ConnectionSummary, "status" | "expires_at" | "credential_set">;
-}) {
+export function HealthBadge({ connection }: { connection: HealthInput }) {
   const health = connectionHealth(connection);
   const { icon: Icon, variant } = HEALTH[health.kind];
   return (
@@ -45,6 +59,82 @@ export function HealthBadge({
       <Icon aria-hidden="true" />
       {health.text}
     </Badge>
+  );
+}
+
+/**
+ * The connection's one sync line (P13.18): waiting with the next run in local time, queued, running
+ * with feed progress, or the newest day of data with the last and next sync. The UTC time is in the
+ * title. Nothing when the credential itself is the problem.
+ */
+export function SyncLine({
+  connection,
+  className,
+  fallback,
+}: {
+  connection: HealthInput & Pick<ConnectionSummary, "last_sync_at">;
+  className?: string;
+  /** Said when the credential stops the sync (the list's cell is never empty). */
+  fallback?: string;
+}) {
+  const line = syncLine(connection);
+  if (line === null) {
+    return fallback === undefined ? null : (
+      <span className={className ?? "text-sm text-muted-foreground"}>{fallback}</span>
+    );
+  }
+  return (
+    <span
+      className={className ?? "text-sm text-muted-foreground"}
+      data-sync-line=""
+      {...(line.title === undefined ? {} : { title: line.title })}
+    >
+      {line.text}
+    </span>
+  );
+}
+
+/**
+ * "Sync now" (P13.18): asks the in-process scheduler to pull every data feed that is on right away
+ * (`POST /api/connections/{id}/sync`); the connection's state then reads "queued" or "running".
+ */
+export function SyncNowButton({
+  connection,
+  variant = "outline",
+}: {
+  connection: Pick<ConnectionSummary, "connection_id" | "sync">;
+  variant?: "outline" | "default";
+}) {
+  const client = useApi();
+  const update = useConnectionUpdate();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const run = async () => {
+    setBusy(true);
+    setError(null);
+    const { data, error: refused } = await client.POST("/api/connections/{connection_id}/sync", {
+      params: { path: { connection_id: connection.connection_id } },
+    });
+    setBusy(false);
+    if (data === undefined) {
+      setError(errorMessage(refused, "The sync could not be started."));
+      return;
+    }
+    update(data);
+  };
+  const waiting = connection.sync.activity !== "idle";
+  return (
+    <span className="inline-flex flex-col gap-1">
+      <Button
+        variant={variant}
+        disabled={!connection.sync.can_sync_now || busy || waiting}
+        onClick={() => void run()}
+      >
+        <RefreshCwIcon aria-hidden="true" />
+        {waiting ? "Sync in progress" : "Sync now"}
+      </Button>
+      {error === null ? null : <ErrorText>{error}</ErrorText>}
+    </span>
   );
 }
 

@@ -7,9 +7,8 @@ import type { ConnectionSummary } from "@/api/client";
 import { useConnections, useUnassigned } from "@/api/queries";
 import { EmptyState, QueryState } from "@/components/states";
 import { Badge } from "@/components/ui/badge";
-import { HealthBadge, KindBadge } from "@/connections/parts";
-import { formatUtc } from "@/connections/shared";
-import { lastSyncText, unassignedCount } from "@/connections/state";
+import { HealthBadge, KindBadge, SyncLine } from "@/connections/parts";
+import { unassignedCount } from "@/connections/state";
 import { ProviderMark } from "@/sources/provider-mark";
 import { isProviderId } from "@/sources/shared";
 import { SourceCatalogDialog } from "@/sources/source-catalog";
@@ -44,7 +43,8 @@ function AssignedProjects({ connection }: { connection: ConnectionSummary }) {
 
 /**
  * The Connections page (P13.10): every saved connection with its provider mark, kind (Shared or
- * Project-only), status as icon + words, last sync and the projects it is assigned to. The credential
+ * Project-only), status as icon + words, its sync line (P13.18: waiting with the next run, queued,
+ * running, or the newest day of data) and the projects it is assigned to. The credential
  * itself is never shown (U-08). An empty list offers "Connect a source"; items without a project are
  * announced with a link to "Needs project assignment".
  */
@@ -99,7 +99,7 @@ export function ConnectionsList() {
                   </th>
                   <th scope="col">Kind</th>
                   <th scope="col">Status</th>
-                  <th scope="col">Last sync</th>
+                  <th scope="col">Sync</th>
                   <th scope="col">Projects</th>
                 </tr>
               </thead>
@@ -125,11 +125,7 @@ export function ConnectionsList() {
                       <HealthBadge connection={c} />
                     </td>
                     <td className="pr-3">
-                      <span
-                        {...(c.last_sync_at === null ? {} : { title: formatUtc(c.last_sync_at) })}
-                      >
-                        {lastSyncText(c.last_sync_at)}
-                      </span>
+                      <SyncLine connection={c} className="text-sm" fallback="Not syncing" />
                     </td>
                     <td>
                       <AssignedProjects connection={c} />

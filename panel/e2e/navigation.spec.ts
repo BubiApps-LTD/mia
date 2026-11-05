@@ -46,6 +46,15 @@ const CONNECTION = {
   streams_on: 1,
   streams_total: 1,
   last_sync_at: null,
+  sync: {
+    activity: "idle",
+    has_data: false,
+    feeds_total: 1,
+    feeds_done: 0,
+    next_run_at: null,
+    covered_through: null,
+    can_sync_now: false,
+  },
 };
 
 const API: Record<string, unknown> = {

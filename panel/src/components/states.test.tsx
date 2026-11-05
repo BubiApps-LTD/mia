@@ -21,6 +21,16 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/compone
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import { Toaster } from "@/components/ui/sonner";
 import { HealthBadge } from "@/connections/parts";
+
+const SYNCED = {
+  activity: "idle",
+  has_data: true,
+  feeds_total: 1,
+  feeds_done: 1,
+  next_run_at: null,
+  covered_through: null,
+  can_sync_now: true,
+} as const;
 import { SKELETON_DELAY_MS, useDelayedFlag } from "@/hooks/use-delayed-flag";
 import {
   DIALOG_MOTION,
@@ -302,14 +312,20 @@ describe("motion per the design spec", () => {
 
   it("status change: the badge cross-fades in; the tile pulses once for 600 ms", () => {
     const { rerender } = render(
-      <HealthBadge connection={{ status: "untested", expires_at: null, credential_set: true }} />,
+      <HealthBadge
+        connection={{ status: "untested", expires_at: null, credential_set: true, sync: SYNCED }}
+      />,
     );
     const before = document.querySelector("[data-health]");
     expect(before).toHaveAttribute("data-health", "untested");
     for (const cls of STATUS_SWAP_MOTION.split(" ")) expect(before).toHaveClass(cls);
-    rerender(<HealthBadge connection={{ status: "ok", expires_at: null, credential_set: true }} />);
+    rerender(
+      <HealthBadge
+        connection={{ status: "ok", expires_at: null, credential_set: true, sync: SYNCED }}
+      />,
+    );
     const after = document.querySelector("[data-health]");
-    expect(after).toHaveAttribute("data-health", "connected");
+    expect(after).toHaveAttribute("data-health", "data");
     // a new element: the cross-fade replays on the change
     expect(after).not.toBe(before);
 

@@ -625,6 +625,30 @@ export interface paths {
         patch: operations["updateConnectionStream"];
         trace?: never;
     };
+    "/api/connections/{connection_id}/sync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sync Now
+         * @description "Sync now": queue a manual-priority pull of every stream that is on (P13.18).
+         *
+         *     The pulls go into the scheduler's queue in ``state.sqlite``; the in-process scheduler of this writer
+         *     process runs them before scheduled work (T-01, U-06). Nothing is written to the source. A pull of a
+         *     stream that is already queued or running is not queued again.
+         */
+        post: operations["syncConnectionNow"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/connections/{connection_id}/test": {
         parameters: {
             query?: never;
@@ -2152,6 +2176,7 @@ export interface components {
             streams_on: number;
             /** Streams Total */
             streams_total: number;
+            sync: components["schemas"]["SyncInfo"];
             /** Writes Available */
             writes_available: boolean;
             /** Writes Enabled */
@@ -3157,6 +3182,29 @@ export interface components {
             enabled?: boolean | null;
             /** Every */
             every?: string | null;
+        };
+        /**
+         * SyncInfo
+         * @description The connection's data state (P13.18): separate from the credential state, never a metric (U-01).
+         */
+        SyncInfo: {
+            /**
+             * Activity
+             * @enum {string}
+             */
+            activity: "idle" | "queued" | "running";
+            /** Can Sync Now */
+            can_sync_now: boolean;
+            /** Covered Through */
+            covered_through: string | null;
+            /** Feeds Done */
+            feeds_done: number;
+            /** Feeds Total */
+            feeds_total: number;
+            /** Has Data */
+            has_data: boolean;
+            /** Next Run At */
+            next_run_at: string | null;
         };
         /**
          * SystemInfo
@@ -4268,6 +4316,37 @@ export interface operations {
                 "application/json": components["schemas"]["StreamUpdate"];
             };
         };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectionDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    syncConnectionNow: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                connection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             200: {
