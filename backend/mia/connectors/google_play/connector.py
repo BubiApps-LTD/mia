@@ -57,6 +57,7 @@ from mia.connectors.base import (
     split_window,
 )
 from mia.connectors.base.card import ConnectionCheck, DiscoveredPart
+from mia.connectors.base.scope import PullScope
 from mia.connectors.base.spec import RateLimitSpec
 from mia.connectors.google_play.bucket import (
     BUCKET_FAMILIES,
@@ -849,6 +850,68 @@ class GooglePlayConnector:
         meta = PullMeta(source=SOURCE, stream=stream, account_id=self.account_id(), api_version=API_VERSION)
         batches = [pa.RecordBatch.from_pylist(rows, schema=schema)] if rows else []
         return writer.write_pull(meta, schema, batches)
+
+    # --- the app's scheduler (P11.14) --------------------------------------------------------------------
+
+    gap_streams: frozenset[str] = frozenset({VITALS_STREAM})
+    """The day stream the daily gap scan checks: a vitals pull covers exactly the days of its window."""
+
+    def lake_accounts(self, scope: PullScope) -> tuple[str, ...]:
+        """The lake account this connection's pulls write: the developer account of the report bucket."""
+        return (self.account_id(),)
+
+    def bucket_cursor(self, writer: LakeWriter, family: BucketFamily) -> Cursor:
+        """The generation of every object of ``family`` the lake already holds for this account: a scheduled
+        bucket pull downloads only objects with a newer generation (V-08)."""
+        account = self.account_id()
+        newest: dict[str, str] = {}
+        for record in writer.index().pulls:
+            if (record.source, record.stream, record.account_id) != (SOURCE, family.stream, account):
+                continue
+            if not record.complete or record.source_revision is None or "@" not in record.source_revision:
+                continue
+            name, generation = record.source_revision.rsplit("@", 1)
+            if generation > newest.get(name, ""):
+                newest[name] = generation
+        return {name: (generation.lstrip("0") or "0", None) for name, generation in newest.items()}
+
+    async def pull_stream_to_lake(
+        self,
+        client: HttpClient,
+        writer: LakeWriter,
+        stream: str,
+        start: date,
+        end: date,
+        *,
+        scope: PullScope | None = None,
+    ) -> list[PullRecord]:
+        """The scheduler's pull of one declared stream of the developer account.
+
+        A bucket family downloads the objects whose generation the lake does not hold yet (the window is not
+        used: the listing names every file); vitals read ``[start, end]``, voided purchases their last 30
+        days and reviews their last 7 days, for every app the service account sees; prices and releases are
+        full snapshots. Only the writer process calls this (T-01).
+        """
+        families = {f.stream: f for f in BUCKET_FAMILIES}
+        if stream in families:
+            family = families[stream]
+            seen = self.bucket_cursor(writer, family)
+            return (await self.pull_bucket_to_lake(client, writer, (family,), seen)).records
+        if stream == BASE_PLAN_PRICES_STREAM:
+            return [await self.pull_base_plan_prices_to_lake(client, writer)]
+        if stream == RELEASES_STREAM:
+            return [await self.pull_releases_to_lake(client, writer)]
+        if stream not in (VITALS_STREAM, VOIDED_STREAM, REVIEWS_STREAM):
+            raise KeyError(f"{SOURCE} has no stream {stream!r}")
+        records: list[PullRecord] = []
+        for package in await self._packages(client, self._tokens_for(None), None):
+            if stream == VITALS_STREAM:
+                records += await self.pull_vitals_to_lake(client, writer, package, start, end)
+            elif stream == VOIDED_STREAM:
+                records.append(await self.pull_voided_to_lake(client, writer, package))
+            else:
+                records.append(await self.pull_reviews_to_lake(client, writer, package))
+        return records
 
     # --- source card ----------------------------------------------------------------------------------
 

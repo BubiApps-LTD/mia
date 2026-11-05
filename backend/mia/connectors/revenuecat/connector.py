@@ -76,6 +76,7 @@ from mia.connectors.base import (
     make_client,
 )
 from mia.connectors.base.card import ConnectionCheck, DiscoveredPart
+from mia.connectors.base.scope import PullScope
 from mia.connectors.base.spec import RateLimitSpec
 from mia.connectors.revenuecat.budget import (
     IN_FLIGHT,
@@ -135,6 +136,8 @@ SIZE_PROBE_PAGES: Final = 10
 EXPORT_STREAM: Final = "transactions"
 CHARTS_STREAM: Final = "charts"
 PERMISSION_EXPORT: Final = "export bucket: list and read objects"
+PROJECT_SELECTOR: Final = "rc_project"
+"""The binding that names the RevenueCat project a scheduled pull reads (P11.14)."""
 PAGE_LIMIT: Final = 100
 """Items asked per list page."""
 PROBE_LIMIT: Final = 20
@@ -1005,6 +1008,56 @@ class RevenueCatConnector:
         )
         batches = [pa.RecordBatch.from_pylist(rows, schema=OFFERINGS_SCHEMA)] if rows else []
         return writer.write_pull(meta, OFFERINGS_SCHEMA, batches)
+
+    # --- the app's scheduler (P11.14) --------------------------------------------------------------------
+
+    gap_streams: frozenset[str] = frozenset({CHARTS_STREAM})
+    """The day stream the daily gap scan checks: a ``charts`` pull covers exactly the days of its window."""
+    bound_selector: str = PROJECT_SELECTOR
+    """Every pull reads the connection's bound RevenueCat projects: history is backfilled per project."""
+
+    def lake_accounts(self, scope: PullScope) -> tuple[str, ...]:
+        """The lake accounts this connection's pulls write: its bound RevenueCat projects."""
+        return scope.bound(PROJECT_SELECTOR)
+
+    async def pull_stream_to_lake(
+        self,
+        client: HttpClient,
+        writer: LakeWriter,
+        stream: str,
+        start: date,
+        end: date,
+        *,
+        scope: PullScope | None = None,
+    ) -> list[PullRecord]:
+        """The scheduler's pull of one declared stream for every bound RevenueCat project (``rc_project``).
+
+        ``customers`` runs the nightly scan, which writes all five scan streams at once; the other four scan
+        streams are written by it and pull nothing themselves (one scan a night, not five).
+        ``transactions`` reads the export bucket when the credential configures one (else nothing: the
+        nightly scan stands in); ``webhook_events`` arrive by webhook and are never pulled; ``charts`` reads
+        its window under the Charts rate limit; ``offerings`` takes the daily snapshot. Only the writer
+        process calls this (T-01).
+        """
+        if stream not in {s.name for s in self.spec.streams}:
+            raise KeyError(f"{SOURCE} has no stream {stream!r}")
+        if stream in STREAMS[1:] or stream == WEBHOOK_STREAM:
+            return []
+        if stream == EXPORT_STREAM and self.export_bucket() is None:
+            return []
+        projects = (scope or PullScope()).require(PROJECT_SELECTOR, "RevenueCat project")
+        records: list[PullRecord] = []
+        for project_id in projects:
+            if stream == "customers":
+                records += await self.pull_to_lake(client, writer, project_id)
+            elif stream == EXPORT_STREAM:
+                records += (await self.pull_export_to_lake(client, writer, project_id)).records
+            elif stream == CHARTS_STREAM:
+                charts = await self.pull_charts_to_lake(self.charts_client(), writer, project_id, start, end)
+                records.append(charts.record)
+            else:
+                records.append(await self.pull_offerings_to_lake(client, writer, project_id))
+        return records
 
     # --- source card ----------------------------------------------------------------------------------
 

@@ -72,6 +72,11 @@ class NotPublished(ConnectorError):  # noqa: N818 - shared error kind name
         self.retry_after = retry_after
 
 
+class UnknownStream(ConnectorError):  # noqa: N818 - shared error kind name
+    """The connector has no pull for the asked stream: repeating the job cannot help, so it stops at once
+    (a ``KeyError`` would be retried by the scheduler as transient)."""
+
+
 class RequestRejected(ConnectorError):  # noqa: N818 - shared error kind name
     """Any other 4xx: the request itself is wrong, so repeating it cannot help. ``body`` and ``headers``
     are the answer's, for a connector whose source names the reason there (Meta's error codes and usage)."""
@@ -89,13 +94,13 @@ def job_signal(error: ConnectorError) -> Exception:
     """What the scheduler does with a job that ended in ``error``.
 
     Rate limits and unpublished reports wait without using an attempt (``RetryLater``); credential,
-    permission, egress and request errors fail at once (``StopJob``); transient errors are re-raised as
-    they are, so the scheduler's backoff applies.
+    permission, egress, request and unknown-stream errors fail at once (``StopJob``); transient errors are
+    re-raised as they are, so the scheduler's backoff applies.
     """
     if isinstance(error, RateLimited):
         return RetryLater(error.retry_after or DEFAULT_RATE_LIMIT_WAIT, f"rate limited: {error}")
     if isinstance(error, NotPublished):
         return RetryLater(error.retry_after or DEFAULT_NOT_PUBLISHED_WAIT, f"not published yet: {error}")
-    if isinstance(error, AuthError | EgressRefused | RequestRejected):
+    if isinstance(error, AuthError | EgressRefused | RequestRejected | UnknownStream):
         return StopJob(f"{type(error).__name__}: {error}")
     return error

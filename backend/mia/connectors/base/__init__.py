@@ -16,6 +16,7 @@ from mia.connectors.base.errors import (
     RateLimited,
     RequestRejected,
     TransientError,
+    UnknownStream,
     job_signal,
 )
 from mia.connectors.base.http import (
@@ -87,6 +88,7 @@ __all__ = [
     "TransientError",
     "Transport",
     "TransportFailure",
+    "UnknownStream",
     "attribution_window",
     "backfill_windows",
     "classify",

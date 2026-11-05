@@ -48,6 +48,7 @@ from mia.connectors.base import (
     split_window,
 )
 from mia.connectors.base.card import ConnectionCheck, DiscoveredPart
+from mia.connectors.base.scope import PullScope
 from mia.connectors.base.spec import RateLimitSpec
 from mia.connectors.ga4.custom import (
     AGENT_SCHEMA,
@@ -56,6 +57,7 @@ from mia.connectors.ga4.custom import (
     agent_account,
     funnel_answer_rows,
     funnel_body,
+    load_definition,
     report_answer_rows,
     report_body,
     to_agent_batch,
@@ -94,6 +96,8 @@ FUNNEL_API_VERSION: Final = "v1alpha"
 """Data API version of runFunnelReport, still alpha (R-11; docs/deprecations.yaml)."""
 
 SOURCE: Final = "ga4"
+PROPERTY_SELECTOR: Final = "ga4_property"
+"""The binding that names a GA4 property a scheduled pull reads (P11.14)."""
 DATA_HOST: Final = "analyticsdata.googleapis.com"
 ADMIN_HOST: Final = "analyticsadmin.googleapis.com"
 DATA_URL: Final = f"https://{DATA_HOST}/{API_VERSION}"
@@ -517,6 +521,53 @@ class Ga4Connector:
             source=SOURCE, stream=SKAN_SCHEMA_STREAM, account_id=prop, api_version=SKAN_API_VERSION
         )
         return writer.write_pull(meta, SCHEMA_ROWS, [to_schema_batch(rows)] if rows else [])
+
+    # --- the app's scheduler (P11.14) --------------------------------------------------------------------
+
+    gap_streams: frozenset[str] = frozenset(r.stream for r in DEFAULT_REPORTS)
+    """The day streams the daily gap scan checks: a report pull covers exactly the days of its window."""
+    bound_selector: str = PROPERTY_SELECTOR
+    """Every pull reads the connection's bound GA4 properties: history is backfilled per bound property."""
+
+    def lake_accounts(self, scope: PullScope) -> tuple[str, ...]:
+        """The lake accounts this connection's report pulls write: its bound GA4 properties."""
+        return tuple(property_id_of(p) for p in scope.bound(PROPERTY_SELECTOR))
+
+    async def pull_stream_to_lake(
+        self,
+        client: HttpClient,
+        writer: LakeWriter,
+        stream: str,
+        start: date,
+        end: date,
+        *,
+        scope: PullScope | None = None,
+    ) -> list[PullRecord]:
+        """The scheduler's pull of one declared stream for every bound GA4 property (``ga4_property``).
+
+        A default report reads ``[start, end]``; ``agent_reports`` runs the definitions the agent put on the
+        schedule for the property (none: nothing to pull); ``skan_cv_schemas`` takes the property's snapshot.
+        Only the writer process calls this (T-01).
+        """
+        reports = {r.stream: r for r in DEFAULT_REPORTS}
+        if stream not in reports and stream not in (AGENT_STREAM, SKAN_SCHEMA_STREAM):
+            raise KeyError(f"{SOURCE} has no stream {stream!r}")
+        chosen = scope or PullScope()
+        records: list[PullRecord] = []
+        for property_id in chosen.require(PROPERTY_SELECTOR, "GA4 property"):
+            if stream in reports:
+                records += await self.pull_report_to_lake(
+                    client, writer, property_id, reports[stream], start, end
+                )
+            elif stream == AGENT_STREAM:
+                saved = [
+                    load_definition(text) for text in chosen.scheduled_reports(property_id_of(property_id))
+                ]
+                today = self._now().astimezone(UTC).date()
+                records += await self.pull_saved_reports_to_lake(client, writer, property_id, saved, today)
+            else:
+                records.append(await self.pull_skan_schemas_to_lake(client, writer, property_id))
+        return records
 
     # --- source card -------------------------------------------------------------------------------------
 

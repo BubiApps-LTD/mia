@@ -218,6 +218,33 @@ class ConnectionStreamStore:
             ).all()
         return {source_id: from_text(at) for source_id, at in rows if at is not None}
 
+    def last_pulled_day(self, connection_id: str, stream: str, *, publication_lag_days: int) -> date | None:
+        """The newest day this connection's own successful data pulls of ``stream`` reached (P11.13).
+
+        A windowed pull (backfill, gap fill, a dated scheduled pull) reached its ``window_end``; a pull that
+        chose its window when it ran reached the newest published day of the day it finished
+        (``finished_at - publication_lag_days``). Read from this connection's jobs only, never from another
+        connection's lake files of the same source (U-09). ``None``: it never pulled the stream.
+        """
+        j = jobs.c
+        done = (
+            (j.source_id == connection_id)
+            & (j.stream == stream)
+            & (j.status == JobStatus.DONE.value)
+            & j.kind.in_([k.value for k in _DATA_PULLS])
+        )
+        with self._engine.connect() as conn:
+            window_end = conn.execute(select(func.max(j.window_end)).where(done)).scalar_one_or_none()
+            finished = conn.execute(
+                select(func.max(j.finished_at)).where(done, j.window_end.is_(None))
+            ).scalar_one_or_none()
+        days: list[date] = []
+        if window_end is not None:
+            days.append(date.fromisoformat(window_end))
+        if finished is not None:
+            days.append(from_text(finished).date() - timedelta(days=publication_lag_days))
+        return max(days, default=None)
+
     def sync_activity(self) -> dict[str, SyncActivity]:
         """Every connection's queued and running jobs, streams with a success and next run (P13.18)."""
         j = jobs.c

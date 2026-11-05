@@ -44,6 +44,9 @@ Handler = Callable[[Job], Awaitable[None]]
 Held = Callable[[str], bool]
 Planner = Callable[[JobQueue, datetime], int]
 """Queues its own due jobs on every tick and returns how many it queued (e.g. hourly repo syncs, P8.02)."""
+Plans = Sequence[StreamPlan] | Callable[[], Sequence[StreamPlan]]
+"""Fixed stream plans, or a callable asked on every tick (the app's saved connections change at runtime,
+P11.13)."""
 
 MAX_ATTEMPTS = 5  # transient errors: exponential backoff + jitter, at most 5 attempts (blueprint §9.3)
 BACKOFF_BASE = timedelta(seconds=30)
@@ -68,7 +71,7 @@ class Scheduler:
         queue: JobQueue,
         handlers: Mapping[JobKind, Handler],
         *,
-        plans: Sequence[StreamPlan] = (),
+        plans: Plans = (),
         coverage: Coverage | None = None,
         buckets: Mapping[str, BucketPolicy] | None = None,
         default_bucket: BucketPolicy | None = None,
@@ -81,13 +84,16 @@ class Scheduler:
         only_handled: bool = False,
     ) -> None:
         """``only_handled`` dispatches and recovers only the kinds in ``handlers`` (the app's scheduler, which
-        runs the repo syncs, P8.02): other queued jobs wait for the process that handles them instead of
-        failing with "no handler"."""
+        runs the repo syncs, P8.02), plus the built-in gap scan when a ``coverage`` is given (P11.14): other
+        queued jobs wait for the process that handles them instead of failing with "no handler". ``plans``
+        may be a callable: it is asked once per tick, so a connection saved, switched off or disconnected
+        since the last tick is planned accordingly (P11.13)."""
         if JobKind.GAP_SCAN in handlers:
             raise ValueError("the gap scan is built in")
         self.queue = queue
         self._handlers = dict(handlers)
-        self._plans = list(plans)
+        self._plan_source = plans if callable(plans) else None
+        self._plans: list[StreamPlan] = [] if callable(plans) else list(plans)
         self._coverage = coverage
         self._policies = dict(buckets or {})
         self._default = default_bucket or BucketPolicy()
@@ -101,7 +107,9 @@ class Scheduler:
         self._held = held
         self._holding: set[str] = set()  # plan sources held at the last tick
         self._planners = list(planners)
-        self._kinds: frozenset[JobKind] | None = frozenset(self._handlers) if only_handled else None
+        # the built-in gap scan is handled whenever there is a coverage to scan (P11.14)
+        handled = {*self._handlers, *((JobKind.GAP_SCAN,) if coverage is not None else ())}
+        self._kinds: frozenset[JobKind] | None = frozenset(handled) if only_handled else None
 
     # --- planning --------------------------------------------------------------------------------------
 
@@ -109,6 +117,8 @@ class Scheduler:
         """Queue a pull for every stream whose ``next_due`` arrived, the gap scan and lake maintenance."""
         now = self._clock()
         queued = 0
+        if self._plan_source is not None:
+            self._plans = list(self._plan_source())
         holding = self._update_holds(now)
         for plan in self._plans:
             if plan.source_id in holding:

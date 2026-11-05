@@ -331,7 +331,10 @@ def test_the_app_runs_the_repo_sync_planner_and_handler(data_dir: Path) -> None:
     )
     stale = data_dir / "repos" / "acme" / "mono"
     (stale / ".git").mkdir(parents=True)
-    other = JobQueue(engine).enqueue(JobKind.PULL, "conn-x", "stream", priority=Priority.PULL, now=T0)
+    # a kind the app's scheduler has no handler for waits for the process that handles it (only_handled)
+    other = JobQueue(engine).enqueue(
+        JobKind.LAKE_MAINTENANCE, "conn-x", "stream", priority=Priority.MAINTENANCE, now=T0
+    )
     engine.dispose()
 
     with TestClient(create_app(scheduler=True)) as client:
@@ -348,8 +351,8 @@ def test_the_app_runs_the_repo_sync_planner_and_handler(data_dir: Path) -> None:
         assert "no token" in (record.error or "")
         assert RepoSyncStore(client.app.state.state_engine).get(MONO) is None  # type: ignore[attr-defined]
         assert not stale.exists()
-        [pull] = queue.jobs(kind=JobKind.PULL)
-        assert (pull.job_id, pull.status) == (other, JobStatus.QUEUED)
+        [waiting] = queue.jobs(kind=JobKind.LAKE_MAINTENANCE)
+        assert (waiting.job_id, waiting.status) == (other, JobStatus.QUEUED)
 
 
 # --- sync_request -----------------------------------------------------------------------------------------
