@@ -9,9 +9,10 @@
  *   2. the Simple Icons 16.36.0 path (CC0 path data; the trademark stays the owner's);
  *   3. the SVG the vendor serves on its own website (site header logo or SVG favicon);
  *   4. a monogram tile with the `reason` no tier yielded a vector file.
- * No mark is traced from a raster, redrawn or invented. `tone: "mono"` marks are drawn in the
- * `--mark-ink` token (exactly black in light, white in dark: AppLovin forbids recolouring, AppsFlyer
- * allows black or white only); `tone: "colour"` marks stay unchanged on the light `--mark-tile`.
+ * No mark is traced from a raster, redrawn or invented. Every mark sits on the same theme-neutral
+ * `--mark-tile` (white in both themes, V-27): `tone: "mono"` marks are drawn in the `--mark-ink` token
+ * (exactly black: AppLovin forbids recolouring, AppsFlyer allows black or white only); `tone: "colour"`
+ * marks stay unchanged.
  * Each entry is listed in `panel/NOTICE`. Swapping a provider to a monogram (M08) is a data change.
  */
 
@@ -66,14 +67,16 @@ const SI = (slug: string): MarkSource => ({
 
 export const PROVIDER_MARKS: Readonly<Record<ProviderId, ProviderMarkEntry>> = {
   revenuecat: {
+    // V-11 (P13.23): the full-colour app icon fills the tile; the bare logomark read as a cramped "RC"
     kind: "mark",
     name: "RevenueCat",
     tier: 1,
-    tone: "mono",
+    tone: "colour",
+    clearspace: true,
     source: {
-      url: "https://cdn.sanity.io/images/c3qnx9b0/production/2275814dc065bb66e1d284397eb50b6147ab8c74-512x512.svg",
+      url: "https://cdn.sanity.io/images/c3qnx9b0/production/1ac3957bc41a9933193b1fd1adc3f86023be8b89-512x512.svg",
       fetched: FETCHED,
-      note: "black logomark from https://www.revenuecat.com/press-kit",
+      note: "full-colour app icon from https://www.revenuecat.com/press-kit",
     },
   },
   applovin_max: {
@@ -119,14 +122,14 @@ export const PROVIDER_MARKS: Readonly<Record<ProviderId, ProviderMarkEntry>> = {
   },
   ga4: {
     kind: "mark",
-    name: "Firebase / GA4",
+    name: "GA4 (Firebase Analytics)",
     tier: 2,
     tone: "mono",
     source: SI("googleanalytics"),
   },
   bigquery_bridge: {
     kind: "mark",
-    name: "Firebase / BigQuery export",
+    name: "Firebase raw events (BigQuery)",
     tier: 2,
     tone: "mono",
     source: SI("googlebigquery"),

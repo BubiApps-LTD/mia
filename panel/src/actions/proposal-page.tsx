@@ -7,7 +7,7 @@ import { type SyntheticEvent, useState } from "react";
 import type { ActionOutcome, ActionReview, ProposalReview } from "@/api/client";
 import { errorMessage, useApi } from "@/api/context";
 import { ACTIONS_QUERY_KEY, useProposalReview } from "@/api/queries";
-import { platformLabel, statusLabel, valueText, words } from "@/actions/shared";
+import { platformLabel, statusLabel, UNDO_NOTICE, valueText, words } from "@/actions/shared";
 import { StatusBadge } from "@/actions/status-badge";
 import { QueryFallback } from "@/components/states";
 import { ErrorText, Field } from "@/components/form";
@@ -22,7 +22,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { formatUtc } from "@/connections/shared";
+import { LocalTime } from "@/components/local-time";
 
 function outcomeText(outcome: ActionOutcome): string {
   const status = statusLabel(outcome.status);
@@ -41,11 +41,11 @@ function DiffTable({ action }: { action: ActionReview }) {
       tabIndex={0}
       role="region"
       aria-label={`Change of action ${String(action.seq)}`}
-      className="rounded-md border-2 border-border"
+      className="rounded-md border border-border"
     >
       <Table>
         <TableCaption className="mt-0 caption-top px-2 py-1 text-left text-xs">
-          Read from {platformLabel(action.source)} at {formatUtc(action.live_read_at)}
+          Read from {platformLabel(action.source)} at <LocalTime value={action.live_read_at} />
         </TableCaption>
         <TableHeader className="bg-muted/50">
           <TableRow>
@@ -141,7 +141,7 @@ function Decision({ action, onDone }: { action: ActionReview; onDone: () => void
     const { data, error: failure } = await client.POST("/api/actions/{action_id}/undo", path);
     setBusy(false);
     if (data === undefined) {
-      setError(errorMessage(failure, "The undo could not be proposed."));
+      setError(errorMessage(failure, "The undo could not be prepared."));
       return;
     }
     onDone();
@@ -279,10 +279,10 @@ function Decision({ action, onDone }: { action: ActionReview; onDone: () => void
         <Button
           variant="outline"
           disabled={busy}
-          aria-label={`Propose undo for ${label}`}
+          aria-label={`Prepare undo for ${label}`}
           onClick={() => void undo()}
         >
-          Propose undo
+          Prepare undo
         </Button>
       ) : null}
       {outcome === null ? null : <p role="status">{outcomeText(outcome)}</p>}
@@ -293,7 +293,7 @@ function Decision({ action, onDone }: { action: ActionReview; onDone: () => void
 
 function ActionCard({ action, onDone }: { action: ActionReview; onDone: () => void }) {
   return (
-    <li className="space-y-3 rounded-lg border-2 border-border bg-card p-4">
+    <li className="space-y-3 rounded-lg border border-border bg-card p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="font-semibold">
           Action {action.seq}: {words(action.action_type)} on{" "}
@@ -369,7 +369,7 @@ function ApproveAll({ proposal, onDone }: { proposal: ProposalReview; onDone: ()
 
   return (
     <section
-      className="space-y-2 rounded-lg border-2 border-border bg-card p-4"
+      className="space-y-2 rounded-lg border border-border bg-card p-4"
       aria-labelledby="approve-all"
     >
       <h2 id="approve-all" className="text-lg font-semibold">
@@ -436,22 +436,22 @@ export function ProposalPage({ proposalId }: { proposalId: string }) {
   return (
     <section className="space-y-6">
       <h1 className="text-2xl font-semibold">
-        Proposal <span className="font-mono">{proposalId}</span>
+        Suggested change <span className="font-mono">{proposalId}</span>
       </h1>
-      <QueryFallback query={review} label="the proposal" shape="detail" />
+      <QueryFallback query={review} label="the suggested change" shape="detail" />
       {data === undefined ? null : (
         <>
           <p className="text-muted-foreground">
-            Project {data.project_name} · proposed {formatUtc(data.created_at)} · pending actions
-            expire {formatUtc(data.expires_at)}
+            Project {data.project_name} · suggested <LocalTime value={data.created_at} /> · pending
+            changes expire <LocalTime value={data.expires_at} />
           </p>
-          <ul className="space-y-4" aria-label="Proposed actions">
+          <ul className="space-y-4" aria-label="Suggested actions">
             {data.actions.map((action) => (
               <ActionCard key={action.action_id} action={action} onDone={refresh} />
             ))}
           </ul>
           <ApproveAll proposal={data} onDone={refresh} />
-          <p className="text-sm font-medium">{data.notice}</p>
+          <p className="text-sm font-medium">{UNDO_NOTICE}</p>
           <section className="space-y-2" aria-labelledby="rationale">
             <h2 id="rationale" className="text-lg font-semibold">
               The agent&apos;s rationale
@@ -459,7 +459,7 @@ export function ProposalPage({ proposalId }: { proposalId: string }) {
             <p className="text-sm text-muted-foreground">
               Written by the agent and shown as plain text; check it against the change above.
             </p>
-            <p className="rounded-md border-2 border-border bg-card p-3 text-sm whitespace-pre-wrap">
+            <p className="rounded-md border border-border bg-card p-3 text-sm whitespace-pre-wrap">
               {data.rationale}
             </p>
           </section>
@@ -473,7 +473,7 @@ export function ProposalPage({ proposalId }: { proposalId: string }) {
                   key={String(n)}
                   tabIndex={0}
                   aria-label={`Evidence ${String(n + 1)}`}
-                  className="overflow-x-auto rounded-md border-2 border-border bg-card p-3 font-mono text-xs whitespace-pre-wrap"
+                  className="overflow-x-auto rounded-md border border-border bg-card p-3 font-mono text-xs whitespace-pre-wrap"
                 >
                   {JSON.stringify(item, null, 2)}
                 </pre>
@@ -487,7 +487,7 @@ export function ProposalPage({ proposalId }: { proposalId: string }) {
             <ul className="space-y-1 text-sm" aria-label="Audit trail">
               {data.events.map((e, n) => (
                 <li key={`${e.action_id}-${String(n)}`}>
-                  {formatUtc(e.at)} · <span className="font-mono">{e.action_id}</span>:{" "}
+                  <LocalTime value={e.at} /> · <span className="font-mono">{e.action_id}</span>:{" "}
                   {e.from_status ?? "new"} → {e.to_status} ·{" "}
                   <span className="font-mono">{e.actor}</span>
                   {e.detail === null ? "" : ` · ${e.detail}`}

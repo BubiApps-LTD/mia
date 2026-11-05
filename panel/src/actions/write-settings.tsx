@@ -7,7 +7,7 @@ import { type SyntheticEvent, useState } from "react";
 import type { LimitInfo, PlatformSettings, WriteSettings } from "@/api/client";
 import { errorMessage, useApi } from "@/api/context";
 import { WRITE_SETTINGS_QUERY_KEY, useWriteSettings } from "@/api/queries";
-import { platformLabel, words } from "@/actions/shared";
+import { platformLabel, UNDO_NOTICE, words } from "@/actions/shared";
 import { QueryFallback } from "@/components/states";
 import { ErrorText, Field } from "@/components/form";
 import { SwitchField } from "@/components/switch-field";
@@ -24,8 +24,8 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { formatUtc } from "@/connections/shared";
 import { SELECT_CLASS } from "@/projects/shared";
+import { LocalTime } from "@/components/local-time";
 
 type Result = { data?: WriteSettings; error?: unknown };
 
@@ -70,7 +70,7 @@ function MasterSwitch({ on }: { on: boolean }) {
   return (
     <section
       aria-labelledby="master-switch-heading"
-      className="space-y-3 rounded-lg border-2 border-border bg-card p-4"
+      className="space-y-3 rounded-lg border border-border bg-card p-4"
     >
       <div className="flex flex-wrap items-center gap-3">
         <h2 id="master-switch-heading" className="text-lg font-semibold">
@@ -79,7 +79,7 @@ function MasterSwitch({ on }: { on: boolean }) {
         <MasterSwitchBadge on={on} />
       </div>
       <SwitchField
-        label="Write master switch: allow approved changes to ad accounts"
+        label="Allow ad account changes"
         checked={on}
         onCheckedChange={(next) => {
           if (next) setConfirming(true);
@@ -93,9 +93,8 @@ function MasterSwitch({ on }: { on: boolean }) {
           <AlertDialogHeader>
             <AlertDialogTitle>Allow ad account changes?</AlertDialogTitle>
             <AlertDialogDescription>
-              Your agent can then suggest the changes you allow on this page. Nothing reaches an ad
-              account until you approve that change, and MIA checks it against these guardrails and
-              the platform before sending it. You can turn this off at any time.
+              Your agent can suggest ad changes within these limits. Nothing is sent until you
+              approve it in Approvals. You can turn this off any time.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -215,7 +214,7 @@ function Platform({ platform }: { platform: PlatformSettings }) {
   // so it can be turned off.
   if (platform.accounts.length === 0 && !platform.actions.some((a) => a.enabled)) {
     return (
-      <li className="flex flex-wrap items-center justify-between gap-2 rounded-lg border-2 border-border bg-card px-4 py-3 text-sm">
+      <li className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-card px-4 py-3 text-sm">
         <span>
           <span className="font-medium">{name}</span>: not connected.
         </span>
@@ -227,7 +226,7 @@ function Platform({ platform }: { platform: PlatformSettings }) {
   }
   return (
     <li>
-      <fieldset className="space-y-3 rounded-lg border-2 border-border bg-card p-4">
+      <fieldset className="space-y-3 rounded-lg border border-border bg-card p-4">
         <legend className="px-1 font-semibold">Changes your agent may suggest for {name}</legend>
         <ul className="space-y-2" aria-label={`${name} action types`}>
           {platform.actions.map((action) => (
@@ -278,54 +277,97 @@ function Platform({ platform }: { platform: PlatformSettings }) {
   );
 }
 
-function LimitRow({ limit }: { limit: LimitInfo }) {
+/** Each limit as a labelled field with its unit (V-15). An unknown limit falls back to its words. */
+const LIMIT_LABELS: Record<string, string> = {
+  budget_increase_per_action: "Max budget increase per change",
+  budget_decrease_per_action: "Max budget decrease per change",
+  bid_target_change_per_action: "Max bid target change",
+  countries_added_per_action: "Max countries added per change",
+  keywords_added_per_action: "Max keywords added per change",
+  actions_applied_per_day: "Max changes per day",
+};
+
+function limitLabel(limit: LimitInfo): string {
+  const name = LIMIT_LABELS[limit.name] ?? sentence(limit.name);
+  return limit.percent ? `${name} (%)` : name;
+}
+
+/** All limits in one form with one "Save limits" (V-15): only the changed values are sent. */
+function LimitsForm({ limits }: { limits: LimitInfo[] }) {
   const client = useApi();
   const change = useSettingsChange();
-  const [value, setValue] = useState(String(limit.value));
+  const [values, setValues] = useState<Record<string, string>>(() =>
+    Object.fromEntries(limits.map((l) => [l.name, String(l.value)])),
+  );
   const [error, setError] = useState<string | null>(null);
-  const label = `${words(limit.name)}${limit.percent ? " (%)" : ""}`;
+  const [saved, setSaved] = useState(false);
   async function save() {
-    const number = Number(value);
-    if (!Number.isInteger(number)) {
-      setError(`Enter a whole number from ${String(limit.min)} to ${String(limit.max)}.`);
-      return;
+    setError(null);
+    setSaved(false);
+    const changed = limits.filter((l) => (values[l.name] ?? "").trim() !== String(l.value));
+    for (const limit of changed) {
+      const number = Number((values[limit.name] ?? "").trim());
+      if (!Number.isInteger(number) || number < limit.min || number > limit.max) {
+        setError(
+          `${limitLabel(limit)}: enter a whole number from ${String(limit.min)} to ${String(limit.max)}.`,
+        );
+        return;
+      }
     }
-    setError(
-      await change(
-        client.PUT("/api/actions/settings/limits", { body: { name: limit.name, value: number } }),
-        "The limit could not be saved.",
-      ),
-    );
+    for (const limit of changed) {
+      const failure = await change(
+        client.PUT("/api/actions/settings/limits", {
+          body: { name: limit.name, value: Number((values[limit.name] ?? "").trim()) },
+        }),
+        "The limits could not be saved.",
+      );
+      if (failure !== null) {
+        setError(failure);
+        return;
+      }
+    }
+    setSaved(true);
   }
   return (
-    <li>
-      <form
-        className="flex flex-wrap items-end gap-2"
-        onSubmit={(e: SyntheticEvent) => {
-          e.preventDefault();
-          void save();
-        }}
-      >
-        <Field label={label} hint={`Default ${String(limit.default)}`}>
-          {(id, hintId) => (
-            <Input
-              id={id}
-              aria-describedby={hintId}
-              className="w-28"
-              inputMode="numeric"
-              value={value}
-              onChange={(e) => {
-                setValue(e.target.value);
-              }}
-            />
-          )}
-        </Field>
-        <Button type="submit" size="sm" aria-label={`Save ${label}`}>
-          Save
-        </Button>
-      </form>
+    <form
+      className="space-y-3"
+      onSubmit={(e: SyntheticEvent) => {
+        e.preventDefault();
+        void save();
+      }}
+    >
+      <ul className="space-y-2" aria-label="Limits">
+        {limits.map((limit) => (
+          <li key={limit.name}>
+            <Field label={limitLabel(limit)} hint={`Default ${String(limit.default)}`}>
+              {(id, hintId) => (
+                <div className="flex items-center gap-2">
+                  <Input
+                    id={id}
+                    aria-describedby={hintId}
+                    className="w-28"
+                    inputMode="numeric"
+                    value={values[limit.name] ?? ""}
+                    onChange={(e) => {
+                      const next = e.target.value;
+                      setValues((current) => ({ ...current, [limit.name]: next }));
+                    }}
+                  />
+                  {limit.percent ? (
+                    <span className="text-sm text-muted-foreground" aria-hidden="true">
+                      %
+                    </span>
+                  ) : null}
+                </div>
+              )}
+            </Field>
+          </li>
+        ))}
+      </ul>
+      <Button type="submit">Save limits</Button>
       {error === null ? null : <ErrorText>{error}</ErrorText>}
-    </li>
+      {saved && error === null ? <p role="status">Limits saved.</p> : null}
+    </form>
   );
 }
 
@@ -359,13 +401,14 @@ function Ceilings({ settings }: { settings: WriteSettings }) {
   return (
     <section
       aria-labelledby="ceilings-heading"
-      className="space-y-2 rounded-lg border-2 border-border bg-card p-4"
+      className="space-y-2 rounded-lg border border-border bg-card p-4"
     >
       <h2 id="ceilings-heading" className="text-lg font-semibold">
         Daily budget ceilings
       </h2>
       <p className="text-sm text-muted-foreground">
-        No budget increase is proposed for an entity until it has a ceiling here.
+        Set a daily budget ceiling per campaign. Your agent can&apos;t suggest a budget increase for
+        a campaign without one.
       </p>
       {settings.ceilings.length === 0 ? (
         <p className="text-sm">No ceiling yet.</p>
@@ -430,7 +473,7 @@ function Ceilings({ settings }: { settings: WriteSettings }) {
               </select>
             )}
           </Field>
-          <Field label="Entity" hint="kind/id, e.g. campaign/123">
+          <Field label="Campaign" hint="Write it as campaign/ID, for example campaign/123">
             {(id, hintId) => (
               <Input
                 id={id}
@@ -517,19 +560,15 @@ export function GuardrailsPage() {
           </section>
           <section
             aria-labelledby="limits-heading"
-            className="space-y-2 rounded-lg border-2 border-border bg-card p-4"
+            className="space-y-2 rounded-lg border border-border bg-card p-4"
           >
             <h2 id="limits-heading" className="text-lg font-semibold">
-              Limits per action and per day
+              Limits per change and per day
             </h2>
-            <ul className="space-y-2" aria-label="Limits">
-              {data.limits.map((limit) => (
-                <LimitRow key={limit.name} limit={limit} />
-              ))}
-            </ul>
+            <LimitsForm limits={data.limits} />
           </section>
           <Ceilings settings={data} />
-          <p className="text-sm text-muted-foreground">{data.notice}</p>
+          <p className="text-sm text-muted-foreground">{UNDO_NOTICE}</p>
           <details className="text-sm">
             <summary className="cursor-pointer font-medium">
               Recent changes to these settings
@@ -540,8 +579,8 @@ export function GuardrailsPage() {
               <ul className="mt-1 space-y-1" aria-label="Setting changes">
                 {data.events.map((e, n) => (
                   <li key={`${e.at}-${String(n)}`}>
-                    {formatUtc(e.at)} · {e.setting} = <code className="font-mono">{e.value}</code> ·{" "}
-                    {e.actor}
+                    <LocalTime value={e.at} /> · {e.setting} ={" "}
+                    <code className="font-mono">{e.value}</code> · {e.actor}
                   </li>
                 ))}
               </ul>

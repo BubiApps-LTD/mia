@@ -81,6 +81,16 @@ const RETIRED: [RegExp, string][] = [
   [/^Open the console$|^Get the credential$/, "copy audit rewrites 11 and 12"],
   [/^Aliases$/, '"Other project names (optional)"'],
   [/^Fill in:/, 'field errors are instructions: "Enter …"'],
+  // P13.23 polish round 1 (docs/research/panel-ux-2026-11/verify-round1.md)
+  [/\bpropos(e|ed|al|als)\b/i, 'one term for what the agent sends: "suggested change" (V-10)'],
+  [/write master switch/i, '"Allow ad account changes" (V-15)'],
+  [/^No MCP call yet/, '"No requests yet. Ask your agent a question …" (V-38)'],
+  [/^Name and aliases$/, 'project Settings heading "Name" (V-39)'],
+  [/^Ready to rotate\.$|^Key replacement$/, '"Rotate encryption key" (V-12)'],
+  [/\bTLS ends at\b/, "no ops-speak on the public URL (U-57)"],
+  [/one token reaches one owner/i, '"Each token covers one GitHub user or organization" (U-37)'],
+  [/^No data yet\. Items without a project/, "empty state title and body differ (V-37)"],
+  [/^Nothing needs your attention\.$/, '"All good: nothing needs your attention." (V-40)'],
 ];
 
 /** A short label (no sentence punctuation) that starts with a verb and then an article. */
@@ -107,6 +117,18 @@ describe("panel copy (P13.14)", () => {
       RETIRED.filter(([pattern]) => pattern.test(c.value)).map(
         ([, rule]) => `${c.where} "${c.value}" → ${rule}`,
       ),
+    );
+    expect(offending).toEqual([]);
+  });
+
+  it("shows dates as local time, with the exact UTC time only on hover (U-55, P13.23)", () => {
+    const offending = Object.entries(sources).flatMap(([path, text]) =>
+      text
+        .split("\n")
+        .map((line, i) => ({ line, at: `${path.replace(/^\.\.\//, "src/")}:${String(i + 1)}` }))
+        .filter(({ line }) => line.includes("formatUtc("))
+        .filter(({ line }) => !/function formatUtc\(|\btitle\b/.test(line))
+        .map(({ at, line }) => `${at}: ${line.trim()}`),
     );
     expect(offending).toEqual([]);
   });

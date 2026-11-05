@@ -28,6 +28,15 @@ export const LEVEL_TEXT = {
   project: { name: "Project-only", legend: "Project-only: a key for this project alone" },
 } as const;
 
+/**
+ * One line under a tile's name where the name alone does not tell two sources apart (V-17): the two
+ * Firebase sources read the same events through different routes.
+ */
+export const TILE_SUBLINES: Readonly<Partial<Record<string, string>>> = {
+  ga4: "Events and audiences via the GA4 API",
+  bigquery_bridge: "Needs the BigQuery export",
+};
+
 /** A token is called out as expiring this many days ahead. */
 export const EXPIRY_WARNING_DAYS = 30;
 

@@ -146,7 +146,7 @@ export function ProjectOverviewTab() {
           )}
         </div>
         {project.apps.length === 0 ? (
-          <Empty className="border-2 border-dashed border-border md:p-6">
+          <Empty className="border border-dashed border-border md:p-6">
             <EmptyHeader>
               <EmptyTitle>No apps yet</EmptyTitle>
               <EmptyDescription>
@@ -182,7 +182,7 @@ export function ProjectOverviewTab() {
           )}
         </div>
         {sources === undefined ? null : sources.length === 0 ? (
-          <Empty className="border-2 border-dashed border-border md:p-6">
+          <Empty className="border border-dashed border-border md:p-6">
             <EmptyHeader>
               <EmptyTitle>No source connected</EmptyTitle>
               <EmptyDescription>
@@ -289,7 +289,7 @@ function ProjectDetailsForm({ detail }: { detail: ProjectDetail }) {
   return (
     <section className="max-w-xl space-y-3" aria-labelledby="project-settings">
       <h2 id="project-settings" className="text-lg font-semibold">
-        Name and aliases
+        Name
       </h2>
       <form className="space-y-3" onSubmit={(event) => void save(event)} noValidate>
         <Field label="Project name">
@@ -318,10 +318,11 @@ function ProjectDetailsForm({ detail }: { detail: ProjectDetail }) {
             />
           )}
         </Field>
-        <Field label="Description">
-          {(id) => (
+        <Field label="Description (optional)" hint="A sentence your agent sees about this project.">
+          {(id, hintId) => (
             <Input
               id={id}
+              aria-describedby={hintId}
               value={description}
               onChange={(event) => {
                 setDescription(event.target.value);
@@ -331,7 +332,7 @@ function ProjectDetailsForm({ detail }: { detail: ProjectDetail }) {
         </Field>
         {error === null ? null : <ErrorText>{error}</ErrorText>}
         {saved ? <p role="status">Saved.</p> : null}
-        <Button type="submit">Save</Button>
+        <Button type="submit">Save project</Button>
       </form>
     </section>
   );

@@ -30,6 +30,35 @@ function tileNames(): string[] {
 }
 
 describe("source catalog", () => {
+  it("wraps long tile names instead of cutting them and tells the two Firebase sources apart (V-17)", async () => {
+    const fake = new FakeSources();
+    fake.cards = [
+      {
+        ...adsCard(),
+        source: "ga4",
+        display_name: "GA4 (Firebase Analytics)",
+        category: "analytics",
+      },
+      {
+        ...adsCard(),
+        source: "bigquery_bridge",
+        display_name: "Firebase raw events (BigQuery)",
+        category: "analytics",
+      },
+    ];
+    renderCatalog(fake);
+    const ga4 = await screen.findByRole("button", { name: /GA4 \(Firebase Analytics\)/ });
+    expect(ga4).toHaveTextContent("Events and audiences via the GA4 API");
+    const bq = screen.getByRole("button", { name: /Firebase raw events \(BigQuery\)/ });
+    expect(bq).toHaveTextContent("Needs the BigQuery export");
+    const name = within(bq).getByText("Firebase raw events (BigQuery)");
+    expect(name.className).not.toContain("truncate");
+    expect(name.className).toContain("line-clamp-2");
+    // V-40: a tile is a card with a 1 px border and a hover lift; 2 px is for form controls only
+    expect(bq.className).not.toContain("border-2");
+    expect(bq.className).toContain("hover:shadow-md");
+  });
+
   it("shows search, category chips with counts, the legend, tiles and the built-in ECB tile", async () => {
     renderCatalog(catalogFake());
     const search = await screen.findByRole("searchbox", { name: "Search sources" });

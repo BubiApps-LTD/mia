@@ -16,8 +16,8 @@ import { QueryFallback } from "@/components/states";
 import { ErrorText, Field } from "@/components/form";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { formatUtc } from "@/connections/shared";
 import { CopyBlock } from "@/mcp/token-flow";
+import { LocalTime } from "@/components/local-time";
 
 const NAME_MAX = 100;
 const MAX_REDIRECT_URIS = 10;
@@ -161,7 +161,7 @@ function ClientRow({ item }: { item: OAuthClientInfo }) {
           <p className="font-medium">{item.name}</p>
           <p className="text-sm break-all text-muted-foreground">
             {item.client_id} · {item.kind === "dynamic" ? "registered by DCR" : "pre-registered"} ·
-            created {formatUtc(item.created_at)}
+            created <LocalTime value={item.created_at} />
           </p>
         </div>
         {item.active ? (
@@ -178,7 +178,15 @@ function ClientRow({ item }: { item: OAuthClientInfo }) {
       </div>
       <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-sm">
         <dt className="font-medium">Status</dt>
-        <dd>{item.revoked_at === null ? "Active" : `Revoked ${formatUtc(item.revoked_at)}`}</dd>
+        <dd>
+          {item.revoked_at === null ? (
+            "Active"
+          ) : (
+            <>
+              Revoked <LocalTime value={item.revoked_at} />
+            </>
+          )}
+        </dd>
         <dt className="font-medium">Type</dt>
         <dd>{item.confidential ? "Confidential (client secret)" : "Public (PKCE only)"}</dd>
         <dt className="font-medium">Redirect URIs</dt>
@@ -215,7 +223,7 @@ function GrantRow({ grant, name }: { grant: OAuthGrantInfo; name: string }) {
         <div>
           <p className="font-medium break-all">{name}</p>
           <p className="text-sm text-muted-foreground">
-            Permissions: {grant.scopes.join(", ")} · allowed {formatUtc(grant.created_at)}
+            Permissions: {grant.scopes.join(", ")} · allowed <LocalTime value={grant.created_at} />
           </p>
         </div>
         <Button

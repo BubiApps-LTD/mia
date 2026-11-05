@@ -23,9 +23,11 @@ import { SwitchField } from "@/components/switch-field";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { formatUtc } from "@/connections/shared";
+import { CopyCommand } from "@/components/copy-command";
 import { KEY_LOSS_LINE } from "@/lib/key-loss";
+import { describeUserAgent } from "@/lib/user-agent";
 import { SETTINGS_PAGES } from "@/shell/nav";
+import { LocalTime } from "@/components/local-time";
 
 type LogLevel = "DEBUG" | "INFO" | "WARNING" | "ERROR" | "CRITICAL";
 const LOG_LEVELS: LogLevel[] = ["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"];
@@ -39,7 +41,10 @@ function formatBytes(size: number): string {
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <section aria-label={title} className="space-y-3 rounded-lg border-2 border-border bg-card p-4">
+    <section
+      aria-label={title}
+      className="space-y-3 rounded-lg border border-border bg-card p-4 [&_form]:max-w-[30rem]"
+    >
       <h2 className="text-lg font-semibold">{title}</h2>
       {children}
     </section>
@@ -201,8 +206,9 @@ function PublicUrlSection({ state }: { state: SettingsState }) {
   return (
     <Section title="Public URL">
       <p className="text-sm">
-        The address remote agents use to reach MIA. Remote access is HTTPS only; TLS ends at your
-        reverse proxy or tunnel. Leave it empty for local use.
+        The HTTPS address agents on other computers use to reach MIA, usually through a reverse
+        proxy or a tunnel that holds the certificate. Leave it empty if your agents run on this
+        server.
       </p>
       <form
         className="space-y-3"
@@ -310,7 +316,7 @@ function BackupsSection({ state }: { state: SettingsState }) {
         <ul aria-label="Local backups" className="space-y-1 text-sm">
           {backups.files.map((file) => (
             <li key={file.name}>
-              {formatUtc(file.modified_at)} · {formatBytes(file.size_bytes)} ·{" "}
+              <LocalTime value={file.modified_at} /> · {formatBytes(file.size_bytes)} ·{" "}
               <span className="font-mono text-muted-foreground">{file.name}</span>
             </li>
           ))}
@@ -382,8 +388,8 @@ function RetentionSection({ state }: { state: SettingsState }) {
 
 // --- security ------------------------------------------------------------------------------------------
 
-const ROTATION_TEXT: Record<SettingsState["security"]["master_key"]["rotation"], string> = {
-  ready: "Ready to rotate.",
+const ROTATION_TEXT: Record<SettingsState["security"]["master_key"]["rotation"], string | null> = {
+  ready: null,
   rotating:
     "A rotation started and has not finished. Run the command again to finish it; credentials cannot be saved until then.",
   restart_required:
@@ -424,27 +430,29 @@ function MasterKeySection({ state }: { state: SettingsState }) {
             <code className="font-mono">mia_master_key</code> next to your compose file. From your
             own computer, for example:
           </p>
-          <pre className="overflow-x-auto rounded-md bg-muted p-2 font-mono text-sm text-foreground">
-            <code>scp you@your-server:/path/to/mia_master_key ./mia_master_key</code>
-          </pre>
+          <CopyCommand
+            label="the copy command"
+            command="scp you@your-server:/path/to/mia_master_key ./mia_master_key"
+          />
           <p className="text-muted-foreground">
             Store it in a password manager or on a drive you keep safe.
           </p>
         </div>
       ) : null}
-      <h3 className="font-semibold">Key replacement</h3>
-      <p className="text-sm" role="status">
-        {ROTATION_TEXT[key.rotation]}
-      </p>
+      <h3 className="font-semibold">Rotate encryption key</h3>
+      <p className="text-sm">Use this if you think the key file leaked.</p>
+      {ROTATION_TEXT[key.rotation] === null ? null : (
+        <p className="text-sm" role="status">
+          {ROTATION_TEXT[key.rotation]}
+        </p>
+      )}
       {key.rotate_command === null ? null : (
         <>
           <p className="text-sm">
-            Replacing the encryption key updates protection for all saved credentials. Run this
-            command on your server, back up the new key, then restart MIA:
+            It protects all saved credentials with a new key. Run this command on your server, back
+            up the new key, then restart MIA:
           </p>
-          <pre className="overflow-x-auto rounded-md bg-muted p-2 font-mono text-sm text-foreground">
-            <code>{key.rotate_command}</code>
-          </pre>
+          <CopyCommand label="the rotate command" command={key.rotate_command} />
         </>
       )}
     </Section>
@@ -519,6 +527,8 @@ function TotpSettings({ enabled }: { enabled: boolean }) {
   const [password, setPassword] = useState("");
   const [code, setCode] = useState("");
   const [enrollment, setEnrollment] = useState<TotpEnrollmentInfo | null>(null);
+  // V-41: the password is asked only after the owner chose to set up two-factor sign-in
+  const [starting, setStarting] = useState(false);
   const [saved, setSaved] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -552,6 +562,7 @@ function TotpSettings({ enabled }: { enabled: boolean }) {
       return;
     }
     setEnrollment(null);
+    setStarting(false);
     setCode("");
     setSaved("Two-factor sign-in is on.");
     refresh();
@@ -616,13 +627,36 @@ function TotpSettings({ enabled }: { enabled: boolean }) {
             Turn off two-factor sign-in
           </Button>
         </form>
-      ) : enrollment === null ? (
-        <form className="space-y-3" onSubmit={(event) => void begin(event)}>
+      ) : enrollment === null && !starting ? (
+        <div className="space-y-3">
           <p className="text-sm">Off. Ask for a code from an authenticator app at every sign-in.</p>
-          {passwordField}
-          <Button type="submit" variant="outline">
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => {
+              setStarting(true);
+            }}
+          >
             Set up two-factor sign-in
           </Button>
+        </div>
+      ) : enrollment === null ? (
+        <form className="space-y-3" onSubmit={(event) => void begin(event)}>
+          <p className="text-sm">Enter your password to start.</p>
+          {passwordField}
+          <div className="flex gap-2">
+            <Button type="submit">Continue</Button>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => {
+                setStarting(false);
+                setPassword("");
+              }}
+            >
+              Cancel
+            </Button>
+          </div>
         </form>
       ) : (
         <form className="space-y-3" onSubmit={(event) => void confirm(event)}>
@@ -648,35 +682,67 @@ function SessionsList() {
   const sessions = useSessions();
   const [error, setError] = useState<string | null>(null);
 
-  async function revoke(sessionId: string) {
-    setError(null);
+  async function revoke(sessionId: string): Promise<boolean> {
     const { response, error: failure } = await client.DELETE("/api/auth/sessions/{session_id}", {
       params: { path: { session_id: sessionId } },
     });
     if (!response.ok) setError(errorMessage(failure, "The session was not signed out."));
+    return response.ok;
+  }
+
+  async function revokeOne(sessionId: string) {
+    setError(null);
+    await revoke(sessionId);
     void queryClient.invalidateQueries({ queryKey: SESSIONS_QUERY_KEY });
   }
 
+  async function revokeOthers(ids: string[]) {
+    setError(null);
+    for (const id of ids) {
+      if (!(await revoke(id))) break;
+    }
+    void queryClient.invalidateQueries({ queryKey: SESSIONS_QUERY_KEY });
+  }
+
+  const others = (sessions.data ?? []).filter((s) => !s.current).map((s) => s.session_id);
   return (
     <div className="space-y-2">
       <QueryFallback query={sessions} label="sessions" />
       {sessions.data === undefined ? null : (
-        <ul aria-label="Sessions" className="space-y-1 text-sm">
+        <ul aria-label="Sessions" className="divide-y divide-border text-sm">
           {sessions.data.map((session) => (
-            <li key={session.session_id} className="flex flex-wrap items-center gap-2">
-              <span>
-                {session.user_agent ?? "Unknown browser"} · signed in{" "}
-                {formatUtc(session.created_at)} · last seen {formatUtc(session.last_seen_at)}
-                {session.current ? " · this browser" : ""}
+            <li key={session.session_id} className="flex flex-wrap items-center gap-2 py-2">
+              <span className="flex-1">
+                <span className="font-medium">{describeUserAgent(session.user_agent)}</span>
+                {session.current ? " · This browser" : null} · Signed in{" "}
+                <LocalTime value={session.created_at} />
+                {session.current ? (
+                  " · Active now"
+                ) : (
+                  <>
+                    {" "}
+                    · Last active <LocalTime value={session.last_seen_at} />
+                  </>
+                )}
               </span>
               {session.current ? null : (
-                <Button size="sm" variant="outline" onClick={() => void revoke(session.session_id)}>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  aria-label={`Sign out ${describeUserAgent(session.user_agent)}`}
+                  onClick={() => void revokeOne(session.session_id)}
+                >
                   Sign out
                 </Button>
               )}
             </li>
           ))}
         </ul>
+      )}
+      {others.length === 0 ? null : (
+        <Button variant="outline" onClick={() => void revokeOthers(others)}>
+          Sign out all other sessions
+        </Button>
       )}
       {error === null ? null : <ErrorText>{error}</ErrorText>}
     </div>
@@ -718,7 +784,11 @@ function UpdateCheckSection({ state }: { state: SettingsState }) {
 
 function UpdateCheckAnswer({ check }: { check: SettingsState["update_check"] }) {
   if (!check.enabled || !check.checked_at) return null;
-  const checked = `checked ${formatUtc(check.checked_at)}`;
+  const checked = (
+    <>
+      checked <LocalTime value={check.checked_at} />
+    </>
+  );
   if (check.error) {
     return (
       <p className="text-sm text-muted-foreground">
@@ -792,9 +862,20 @@ function ReadDenyForm({ built, extra }: { built: string[]; extra: string[] }) {
 
   return (
     <>
-      <p className="text-sm text-muted-foreground">
-        Built in: <span className="font-mono break-all">{built.join(" ")}</span>
-      </p>
+      <div className="space-y-1 text-sm text-muted-foreground">
+        <p>Built in:</p>
+        {/* V-35: each pattern is one chip that wraps as a whole, never mid-word */}
+        <ul className="flex flex-wrap gap-1.5" aria-label="Built-in protected files">
+          {built.map((pattern) => (
+            <li
+              key={pattern}
+              className="rounded-md border border-border bg-muted px-1.5 py-0.5 font-mono text-xs break-normal whitespace-nowrap text-foreground"
+            >
+              {pattern}
+            </li>
+          ))}
+        </ul>
+      </div>
       <form className="space-y-2" onSubmit={(event) => void save(event)}>
         <Field label="Your patterns, one per line (a name such as *.secret, or a path such as config/prod/*)">
           {(id) => (
@@ -809,7 +890,7 @@ function ReadDenyForm({ built, extra }: { built: string[]; extra: string[] }) {
             />
           )}
         </Field>
-        <Button type="submit">Save</Button>
+        <Button type="submit">Save patterns</Button>
       </form>
       <Outcome saved={saved} error={error} />
     </>
@@ -876,7 +957,7 @@ function AboutSection({ state }: { state: SettingsState }) {
   return (
     <Section title="About">
       <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-sm">
-        <dt className="text-muted-foreground">Product</dt>
+        <dt className="text-muted-foreground">Version</dt>
         <dd>
           {about.name} {about.version}
         </dd>
@@ -884,19 +965,33 @@ function AboutSection({ state }: { state: SettingsState }) {
         <dd>{about.license}</dd>
         <dt className="text-muted-foreground">Data folder</dt>
         <dd className="font-mono break-all">{about.data_dir}</dd>
-        <dt className="text-muted-foreground">State schema</dt>
-        <dd className="font-mono">{about.state_revision ?? "not created"}</dd>
-        <dt className="text-muted-foreground">Storage format</dt>
-        <dd className="font-mono">{String(about.lake_format_version)}</dd>
-        <dt className="text-muted-foreground">Last upgrade</dt>
-        <dd>{about.last_upgrade ?? "none"}</dd>
         <dt className="text-muted-foreground">Data</dt>
         <dd>
-          {about.generation === null || about.published_at === null
-            ? "No published snapshot yet"
-            : `Published snapshot ${String(about.generation)} · ${formatUtc(about.published_at)}`}
+          {about.published_at === null ? (
+            "None synced yet"
+          ) : (
+            <>
+              Last updated <LocalTime value={about.published_at} />
+            </>
+          )}
         </dd>
       </dl>
+      {/* V-34: the internals stay available for support, out of the way */}
+      <details className="text-sm">
+        <summary className="cursor-pointer font-medium">Technical details</summary>
+        <dl className="mt-2 grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1">
+          <dt className="text-muted-foreground">State schema</dt>
+          <dd className="font-mono">{about.state_revision ?? "not created"}</dd>
+          <dt className="text-muted-foreground">Storage format</dt>
+          <dd className="font-mono">{String(about.lake_format_version)}</dd>
+          <dt className="text-muted-foreground">Last upgrade</dt>
+          <dd>{about.last_upgrade ?? "none"}</dd>
+          <dt className="text-muted-foreground">Published snapshot</dt>
+          <dd className="font-mono">
+            {about.generation === null ? "none" : String(about.generation)}
+          </dd>
+        </dl>
+      </details>
       <p className="text-sm text-muted-foreground">
         MIA serves your data to your agents; it computes no metric of its own.
       </p>

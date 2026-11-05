@@ -19,17 +19,19 @@ auth:
         type: string
         title: Secret API key (v2)
         description: >-
-          A v2 secret key of one RevenueCat project with read access to customer information and project
-          configuration. It starts with sk_.
+          Starts with sk_. Use a v2 secret key with read-only access.
         pattern: "^sk_[A-Za-z0-9_]{8,}$"
         format: password
       export_provider:
         type: string
         title: Export bucket provider
         description: >-
-          Where RevenueCat's Scheduled Data Exports arrive: s3 (Amazon S3), gcs (Google Cloud Storage) or
-          azure (Azure Blob Storage). Leave empty without an export plan; transactions then come from the
-          nightly scan.
+          Optional, about 20 min, only with an export plan. Where RevenueCat's Scheduled Data Exports arrive
+          (Integrations → Scheduled Data Exports): s3 (Amazon S3), gcs (Google Cloud Storage) or azure
+          (Azure Blob Storage). Then create a key that can only list and read that bucket: an S3 IAM policy
+          with s3:ListBucket and s3:GetObject, a GCS HMAC key of a Storage Object Viewer, or an Azure SAS
+          token with read and list rights. Leave empty without an export plan; transactions then come from
+          the nightly scan.
         enum: [s3, gcs, azure]
       export_bucket:
         type: string
@@ -68,21 +70,13 @@ auth:
     - title: "RevenueCat docs: API v2"
       url: https://www.revenuecat.com/docs/api-v2
   steps:
-    - text: Open the RevenueCat dashboard, choose the project and go to Project settings → API keys.
+    # V-18 (P13.23): three short steps and one link; the export bucket lives under the advanced options
+    - text: In RevenueCat, open Project settings → API keys.
       url: https://app.revenuecat.com/
     - text: >-
-        Create a new secret API key, version v2. Give it read-only access to Customer information
-        (customers, subscriptions, purchases) and to Project configuration (projects, apps, products,
-        offerings, packages). Charts & metrics read is optional; without offerings and packages read MIA
-        keeps no offering history.
-      url: https://www.revenuecat.com/docs/projects/authentication
-    - text: Copy the key (it starts with sk_) and paste it here. RevenueCat shows it only once.
-    - text: >-
-        Optional, with an export plan: in Integrations → Scheduled Data Exports, note the bucket RevenueCat
-        writes to, then create a key that can only list and read that bucket (S3 IAM policy with
-        s3:ListBucket and s3:GetObject, a GCS HMAC key of a Storage Object Viewer, or an Azure SAS token with
-        read and list rights) and enter it below.
-      url: https://www.revenuecat.com/docs/integrations/scheduled-data-exports
+        Create a v2 secret key with read-only access to Customer information and Project configuration
+        (offerings and packages included, for offering history). Charts & metrics access is optional.
+    - text: Copy the key (starts with sk_) and paste it above. RevenueCat shows it only once.
 egress_domains:
   - api.revenuecat.com
   # the user's own export bucket (read only): S3, GCS (S3-compatible XML API), Azure Blob Storage

@@ -549,7 +549,7 @@ describe("Agents page tokens and calls", () => {
     expect(rows[0]).toHaveTextContent("laptop");
     expect(rows[0]).toHaveTextContent("ProjectsAll projects");
     expect(rows[0]).toHaveTextContent("TablesEvery table");
-    expect(rows[1]).toHaveTextContent("PermissionsRead data, Propose changes");
+    expect(rows[1]).toHaveTextContent("PermissionsRead data, Suggest ad changes");
     expect(rows[1]).toHaveTextContent("ProjectsSnap Notes");
     expect(rows[1]).toHaveTextContent("user-level tables refused");
     expect(document.body).not.toHaveTextContent(SECRET);
@@ -564,7 +564,7 @@ describe("Agents page tokens and calls", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Give the token a name");
 
     fireEvent.change(name, { target: { value: "cursor" } });
-    fireEvent.click(screen.getByLabelText(/^Propose/));
+    fireEvent.click(screen.getByLabelText(/^Suggest ad changes/));
     fireEvent.click(screen.getByLabelText("Selected projects only"));
     fireEvent.click(screen.getByRole("button", { name: "Create token" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Choose at least one project");
@@ -600,11 +600,30 @@ describe("Agents page tokens and calls", () => {
     const list = await screen.findByRole("list", { name: "Tokens" });
     fireEvent.click(within(list).getByRole("button", { name: "Revoke laptop" }));
     const row = within(list).getAllByRole("listitem")[0] as HTMLElement;
-    await within(row).findByText("Revoked 2026-10-31 10:00 UTC");
+    await waitFor(() => {
+      expect(row).toHaveTextContent(/Revoked Oct 31(, 2026)?, 10:00 AM/);
+    });
     expect(within(row).queryByRole("button", { name: "Revoke laptop" })).toBeNull();
     expect(server.requests).toEqual([
       { method: "POST", path: "/api/mcp/tokens/tok_laptop/revoke", body: null },
     ]);
+  });
+
+  it("says what to do before the first request and how fresh the list is (V-38, P13.23)", async () => {
+    const server = new FakeMcp();
+    server.calls = [];
+    renderPanel(server);
+    await openTab("Recent calls");
+    expect(
+      await screen.findByText("No requests yet. Ask your agent a question and it shows up here."),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/^Updated /)).toBeInTheDocument();
+    expect(screen.queryByText(/No MCP call yet/)).toBeNull();
+    // page sections are underline tabs (V-20)
+    expect(screen.getByRole("tablist", { name: "Agents sections" })).toHaveAttribute(
+      "data-variant",
+      "line",
+    );
   });
 
   it("lists the recent calls newest first and filters them by token", async () => {
@@ -613,7 +632,7 @@ describe("Agents page tokens and calls", () => {
     const table = await screen.findByRole("table");
     const rows = within(table).getAllByRole("row").slice(1);
     expect(rows).toHaveLength(2);
-    expect(rows[0]).toHaveTextContent("2026-10-31 09:02 UTC");
+    expect(rows[0]).toHaveTextContent(/Oct 31(, 2026)?, 9:02 AM/);
     expect(rows[0]).toHaveTextContent("sql_query");
     // untrusted argument text is shown as text, never as markup (S-08)
     expect(rows[0]).toHaveTextContent('"sql": "SELECT <b>1</b>"');
@@ -727,7 +746,9 @@ describe("MCP tab OAuth section (P10.02)", () => {
     fireEvent.click(
       within(clients).getByRole("button", { name: "Revoke client Dynamic <i>Agent</i>" }),
     );
-    await within(clients).findByText("Revoked 2026-10-31 11:00 UTC");
+    await waitFor(() => {
+      expect(clients).toHaveTextContent(/Revoked Oct 31(, 2026)?, 11:00 AM/);
+    });
     fireEvent.click(screen.getByRole("button", { name: `Revoke access for ${CIMD_ID}` }));
     await screen.findByText("No client has access.");
     const dcr = screen.getByLabelText(/Allow apps to register themselves/);

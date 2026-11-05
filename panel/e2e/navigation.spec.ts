@@ -242,12 +242,13 @@ const PAGES: { path: string; crumb: string; active: string | null }[] = [
   {
     path: "/connections/unassigned",
     crumb: "Needs project assignment",
-    active: "Needs project assignment",
+    // V-28: nothing waits in the fixture, so the sidebar has no "Needs assignment" item
+    active: null,
   },
   { path: "/connections/conn-x", crumb: "conn-x", active: "Connections" },
   { path: "/data", crumb: "Data", active: "Data" },
   { path: "/actions", crumb: "Approvals", active: "Approvals" },
-  { path: "/actions/prop_1", crumb: "Proposal prop_1", active: "Approvals" },
+  { path: "/actions/prop_1", crumb: "Suggested change prop_1", active: "Approvals" },
   { path: "/actions/guardrails", crumb: "Guardrails", active: "Approvals" },
   { path: "/agents", crumb: "Agents", active: "Agents" },
   { path: "/settings/general", crumb: "General", active: "Settings" },
@@ -264,7 +265,6 @@ const SIDEBAR: [string, string][] = [
   ["Approvals", "/actions"],
   ["Data", "/data"],
   ["Connections", "/connections"],
-  ["Needs project assignment", "/connections/unassigned"],
   ["Agents", "/agents"],
   ["Settings", "/settings/general"],
 ];
@@ -484,13 +484,13 @@ test("Guardrails turns writes on only through the confirm dialog; Settings has s
       body: JSON.stringify({ ...(API["/api/actions/settings"] as object), master_switch: true }),
     });
   });
-  await page.getByRole("switch", { name: /Write master switch/ }).click();
+  await page.getByRole("switch", { name: /Allow ad account changes/ }).click();
   const dialog = page.getByRole("alertdialog", { name: "Allow ad account changes?" });
   await expect(dialog).toBeVisible();
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await expect(dialog).toHaveCount(0);
   expect(writes).toEqual([]);
-  await page.getByRole("switch", { name: /Write master switch/ }).click();
+  await page.getByRole("switch", { name: /Allow ad account changes/ }).click();
   await page.getByRole("button", { name: "Turn on" }).click();
   await expect(page.getByText("Ad account changes: On")).toBeVisible();
   expect(writes).toEqual([{ on: true }]);
@@ -530,7 +530,7 @@ for (const theme of ["light", "dark"] as const) {
     expect(await blockingFindings(page), `axe on the client steps (${theme})`).toEqual([]);
     // P13.12: the write master switch's confirm dialog
     await openAt(page, "/actions/guardrails");
-    await page.getByRole("switch", { name: /Write master switch/ }).click();
+    await page.getByRole("switch", { name: /Allow ad account changes/ }).click();
     await expect(
       page.getByRole("alertdialog", { name: "Allow ad account changes?" }),
     ).toBeVisible();

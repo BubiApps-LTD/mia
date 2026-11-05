@@ -29,6 +29,7 @@ class FakePanel {
   setupCompleted = true;
   pending = 2;
   unassigned = 3;
+  version = "0.9.2";
   calls: string[] = [];
 
   client() {
@@ -53,7 +54,7 @@ class FakePanel {
         csrf_token: this.signedIn ? "csrf-1" : null,
       });
     }
-    if (path === "/api/system") return json({ name: "MIA", version: "0.9.2" });
+    if (path === "/api/system") return json({ name: "MIA", version: this.version });
     if (!this.signedIn) return json({ detail: "Not signed in." }, 401);
     if (path === "/api/auth/logout") {
       this.signedIn = false;
@@ -145,12 +146,16 @@ const PAGES: { path: string; crumbs: string[]; active: string | null }[] = [
   {
     path: "/connections/unassigned",
     crumbs: ["Connections", "Needs project assignment"],
-    active: "Needs project assignment",
+    active: "Needs assignment (3)",
   },
   { path: "/connections/conn-ads", crumbs: ["Connections", "conn-ads"], active: "Connections" },
   { path: "/data", crumbs: ["Data"], active: "Data" },
   { path: "/actions", crumbs: ["Approvals"], active: "Approvals" },
-  { path: "/actions/prop_1", crumbs: ["Approvals", "Proposal prop_1"], active: "Approvals" },
+  {
+    path: "/actions/prop_1",
+    crumbs: ["Approvals", "Suggested change prop_1"],
+    active: "Approvals",
+  },
   { path: "/actions/guardrails", crumbs: ["Approvals", "Guardrails"], active: "Approvals" },
   { path: "/agents", crumbs: ["Agents"], active: "Agents" },
   { path: "/settings/general", crumbs: ["Settings", "General"], active: "Settings" },
@@ -175,6 +180,7 @@ describe("app shell (P13.04)", () => {
   it("shows the sidebar groups in order with the Agents and Approvals labels on their old paths", async () => {
     renderAt(new FakePanel(), "/");
     const nav = await sidebarNav();
+    await within(nav).findByRole("link", { name: "Needs assignment (3)" });
     const groups = within(nav).getAllByRole("list");
     expect(
       groups.map(
@@ -189,7 +195,7 @@ describe("app shell (P13.04)", () => {
       ),
     ).toEqual([
       ["Projects", "Approvals", "Data"],
-      ["Connections", "Needs project assignment", "Agents"],
+      ["Connections", "Needs assignment (3)", "Agents"],
       ["Settings"],
     ]);
     const hrefs = Object.fromEntries(
@@ -202,7 +208,7 @@ describe("app shell (P13.04)", () => {
       Approvals: "/actions",
       Data: "/data",
       Connections: "/connections",
-      "Needs project assignment": "/connections/unassigned",
+      "Needs assignment (3)": "/connections/unassigned",
       Agents: "/agents",
       Settings: "/settings/general",
     });
@@ -225,12 +231,11 @@ describe("app shell (P13.04)", () => {
     await waitFor(() => {
       expect(approvals).toHaveTextContent("2 waiting for approval");
     });
-    const unassigned = within(nav)
-      .getByRole("link", { name: "Needs project assignment" })
-      .closest("li");
-    await waitFor(() => {
-      expect(unassigned).toHaveTextContent("3 without a project");
-    });
+    // V-28: the count is part of the item's label
+    expect(await within(nav).findByRole("link", { name: "Needs assignment (3)" })).toHaveAttribute(
+      "href",
+      "/connections/unassigned",
+    );
   });
 
   it("shows no badge when nothing waits", async () => {
@@ -244,6 +249,8 @@ describe("app shell (P13.04)", () => {
     });
     expect(nav).not.toHaveTextContent("waiting for approval");
     expect(nav).not.toHaveTextContent("without a project");
+    // V-28: an empty "Needs assignment" is not in the sidebar at all
+    expect(nav).not.toHaveTextContent("Needs assignment");
   });
 
   for (const page of PAGES) {
@@ -269,6 +276,15 @@ describe("app shell (P13.04)", () => {
     });
   }
 
+  it("says what a missing page means and leads back to projects (V-36, P13.23)", async () => {
+    renderAt(new FakePanel(), "/does-not-exist");
+    await screen.findByRole("heading", { level: 1, name: "Page not found" });
+    expect(screen.getByText("This page doesn't exist or was moved.")).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("main")).getByRole("link", { name: "Go to projects" }),
+    ).toHaveAttribute("href", "/");
+  });
+
   it("links each breadcrumb ancestor to its page", async () => {
     renderAt(new FakePanel(), "/projects/p-1/repos");
     const crumbs = await screen.findByRole("navigation", { name: "Breadcrumb" });
@@ -287,7 +303,7 @@ describe("app shell (P13.04)", () => {
       ["Approvals", "/actions"],
       ["Data", "/data"],
       ["Connections", "/connections"],
-      ["Needs project assignment", "/connections/unassigned"],
+      ["Needs assignment (3)", "/connections/unassigned"],
       ["Agents", "/agents"],
       ["Settings", "/settings/general"],
       ["Projects", "/"],
@@ -384,9 +400,7 @@ describe("project switcher and tabs (P13.04)", () => {
 
   it("opens a deep link to a tab directly (BUG-08)", async () => {
     renderAt(new FakePanel(), "/projects/p-1/settings");
-    expect(
-      await screen.findByRole("heading", { level: 2, name: "Name and aliases" }),
-    ).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 2, name: "Name" })).toBeInTheDocument();
   });
 });
 
@@ -463,6 +477,19 @@ describe("account menu (P13.04)", () => {
     fireEvent.click(within(menu).getByRole("menuitemradio", { name: "Dark" }));
     expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe("dark");
     expect(document.documentElement.dataset["theme"]).toBe("dark");
+  });
+
+  it("shows no version while it is the unreleased 0.0.0 (V-28, P13.23)", async () => {
+    const panel = new FakePanel();
+    panel.version = "0.0.0";
+    renderAt(panel, "/");
+    await waitFor(() => {
+      expect(panel.calls).toContain("GET /api/system");
+    });
+    expect(screen.getByRole("button", { name: /^Account/ })).toHaveTextContent("Theme, sign out");
+    expect(screen.getByRole("button", { name: /^Account/ })).not.toHaveTextContent("0.0.0");
+    const menu = await openMenu(/^Account/);
+    expect(menu).not.toHaveTextContent("Version");
   });
 
   it("signs out from the account menu", async () => {

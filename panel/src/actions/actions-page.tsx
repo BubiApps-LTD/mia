@@ -10,8 +10,10 @@ import { MasterSwitchBadge } from "@/actions/write-settings";
 import { platformLabel, words } from "@/actions/shared";
 import { StatusBadge } from "@/actions/status-badge";
 import { QueryFallback } from "@/components/states";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { formatUtc } from "@/connections/shared";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { LocalTime } from "@/components/local-time";
 
 /** "3 waiting for approval"; nothing when none is waiting (the empty state says it). */
 function waitingText(count: number): string | null {
@@ -21,7 +23,7 @@ function waitingText(count: number): string | null {
 
 function ProposalRow({ proposal }: { proposal: ProposalListItem }) {
   return (
-    <li className="space-y-2 rounded-lg border-2 border-border bg-card p-4">
+    <li className="space-y-2 rounded-lg border border-border bg-card p-4">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <p className="font-medium">
           <Link
@@ -34,10 +36,11 @@ function ProposalRow({ proposal }: { proposal: ProposalListItem }) {
           <span className="text-sm text-muted-foreground">· project {proposal.project_name}</span>
         </p>
         <p className="text-xs text-muted-foreground">
-          Proposed {formatUtc(proposal.created_at)} · expires {formatUtc(proposal.expires_at)}
+          Suggested <LocalTime value={proposal.created_at} /> · expires{" "}
+          <LocalTime value={proposal.expires_at} />
         </p>
       </div>
-      <ul className="space-y-1 text-sm" aria-label={`Actions of ${proposal.proposal_id}`}>
+      <ul className="space-y-1 text-sm" aria-label={`Changes in ${proposal.proposal_id}`}>
         {proposal.actions.map((action) => (
           <li key={action.action_id} className="flex flex-wrap items-center gap-2">
             <span>
@@ -52,12 +55,33 @@ function ProposalRow({ proposal }: { proposal: ProposalListItem }) {
   );
 }
 
-/** The guardrails' state with the way to them: the master switch lives on its own page (P13.12). */
+export const MASTER_OFF_CALLOUT =
+  "Ad account changes are off. Your agent can't suggest changes and nothing is sent. Turn them on in Guardrails.";
+
+/**
+ * The guardrails' state with the way to them (V-10): when ad account changes are off, a callout says
+ * what that means and links to Guardrails; when on, the badge with the Guardrails link.
+ */
 function GuardrailsSummary() {
   const settings = useWriteSettings();
+  if (settings.data === undefined) return null;
+  if (!settings.data.master_switch) {
+    return (
+      <Alert variant="info" role="status">
+        <ShieldCheck aria-hidden="true" />
+        <AlertTitle>Ad account changes: Off</AlertTitle>
+        <AlertDescription className="space-y-2">
+          <p>{MASTER_OFF_CALLOUT}</p>
+          <Button asChild size="sm" variant="outline">
+            <Link to="/actions/guardrails">Review guardrails</Link>
+          </Button>
+        </AlertDescription>
+      </Alert>
+    );
+  }
   return (
-    <div className="flex flex-wrap items-center gap-3 rounded-lg border-2 border-border bg-card px-4 py-3">
-      {settings.data === undefined ? null : <MasterSwitchBadge on={settings.data.master_switch} />}
+    <div className="flex flex-wrap items-center gap-3 rounded-lg border border-border bg-card px-4 py-3">
+      <MasterSwitchBadge on />
       <Link
         to="/actions/guardrails"
         className="inline-flex items-center gap-1 text-sm font-medium underline"
@@ -72,9 +96,11 @@ function GuardrailsSummary() {
   );
 }
 
-/** The Approvals page (`/actions`): open proposals of every project and the history. */
+type View = "open" | "history";
+
+/** The Approvals page (`/actions`): suggested changes of every project, pending and history (V-10, V-20). */
 export function ActionsPage() {
-  const [view, setView] = useState<"open" | "history">("open");
+  const [view, setView] = useState<View>("open");
   const list = useActions(view);
   const waiting = list.data === undefined ? null : waitingText(list.data.pending_approval);
   return (
@@ -82,58 +108,47 @@ export function ActionsPage() {
       <header className="space-y-1">
         <h1 className="text-2xl font-semibold">Approvals</h1>
         <p className="text-muted-foreground">
-          Changes your agents proposed to ad accounts. Nothing is sent until you approve an action
-          here; MIA checks it again against the platform and your guardrails before sending it.
+          Ad changes your agent suggests wait here for your OK. MIA re-checks each one against your
+          guardrails before sending it.
         </p>
       </header>
       <GuardrailsSummary />
       <section className="space-y-3" aria-labelledby="actions-proposals">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 id="actions-proposals" className="text-lg font-semibold">
-            Proposals
-          </h2>
-          <div className="flex gap-2" role="group" aria-label="Which proposals">
-            <Button
-              size="sm"
-              variant={view === "open" ? "default" : "outline"}
-              aria-pressed={view === "open"}
-              onClick={() => {
-                setView("open");
-              }}
-            >
-              Open
-            </Button>
-            <Button
-              size="sm"
-              variant={view === "history" ? "default" : "outline"}
-              aria-pressed={view === "history"}
-              onClick={() => {
-                setView("history");
-              }}
-            >
-              History
-            </Button>
-          </div>
-        </div>
-        <QueryFallback query={list} label="changes" />
-        {list.data === undefined ? null : (
-          <>
-            {waiting === null ? null : <p className="text-sm font-medium">{waiting}.</p>}
-            {list.data.proposals.length === 0 ? (
-              <p className="rounded-lg border-2 border-dashed border-border p-6 text-center text-muted-foreground">
-                {view === "open"
-                  ? "No pending changes. When your agent suggests a budget or status change, it shows up here for your approval."
-                  : "No proposal yet."}
-              </p>
-            ) : (
-              <ul className="space-y-3" aria-label="Proposals">
-                {list.data.proposals.map((proposal) => (
-                  <ProposalRow key={proposal.proposal_id} proposal={proposal} />
-                ))}
-              </ul>
+        <h2 id="actions-proposals" className="text-lg font-semibold">
+          Suggested changes
+        </h2>
+        <Tabs
+          value={view}
+          onValueChange={(value) => {
+            setView(value as View);
+          }}
+        >
+          <TabsList variant="line" aria-label="Which suggested changes">
+            <TabsTrigger value="open">Pending</TabsTrigger>
+            <TabsTrigger value="history">History</TabsTrigger>
+          </TabsList>
+          <TabsContent value={view} className="space-y-3 pt-3">
+            <QueryFallback query={list} label="changes" />
+            {list.data === undefined ? null : (
+              <>
+                {waiting === null ? null : <p className="text-sm font-medium">{waiting}.</p>}
+                {list.data.proposals.length === 0 ? (
+                  <p className="rounded-lg border border-dashed border-border p-6 text-center text-muted-foreground">
+                    {view === "open"
+                      ? "No pending changes. When your agent suggests a budget or status change, it shows up here for your approval."
+                      : "No suggested changes yet."}
+                  </p>
+                ) : (
+                  <ul className="space-y-3" aria-label="Suggested changes">
+                    {list.data.proposals.map((proposal) => (
+                      <ProposalRow key={proposal.proposal_id} proposal={proposal} />
+                    ))}
+                  </ul>
+                )}
+              </>
             )}
-          </>
-        )}
+          </TabsContent>
+        </Tabs>
       </section>
     </section>
   );

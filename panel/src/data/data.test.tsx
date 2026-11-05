@@ -205,7 +205,9 @@ describe("data page", () => {
     await screen.findByRole("heading", { level: 1, name: "Data explorer" });
     const tables = await screen.findByRole("list", { name: "Tables" });
     expect(within(tables).getAllByRole("listitem")).toHaveLength(2);
-    expect(screen.getByText(/Published snapshot 4/)).toHaveTextContent("· 2026-10-31 09:00 UTC");
+    expect(screen.getByText(/Published snapshot 4/)).toHaveTextContent(
+      /· Oct 31(, 2026)?, 9:00 AM/,
+    );
 
     fireEvent.change(screen.getByLabelText("Layer"), { target: { value: "raw" } });
     expect(within(tables).getAllByRole("listitem")).toHaveLength(1);
@@ -232,7 +234,9 @@ describe("data page", () => {
     renderPanel(new FakeData());
     const streams = await screen.findByRole("table", { name: "Data feeds" });
     expect(streams).toHaveTextContent("meta_ads/campaigns");
-    expect(streams).toHaveTextContent("2026-10-30 05:05 UTC");
+    // local time in the cell, the exact UTC time on hover (U-55)
+    expect(streams).toHaveTextContent(/Oct 30(, 2026)?, 5:05 AM/);
+    expect(within(streams).getAllByTitle("2026-10-30 05:05 UTC").length).toBeGreaterThan(0);
     expect(streams).toHaveTextContent("0 open, 1 permanent");
     const gaps = screen.getByRole("list", { name: "Gaps" });
     expect(gaps).toHaveTextContent("2026-09-20 · permanent · the source's retention window closed");

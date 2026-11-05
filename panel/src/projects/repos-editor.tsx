@@ -20,6 +20,7 @@ import {
 } from "@/api/queries";
 import { QueryFallback } from "@/components/states";
 import { ErrorText, Field } from "@/components/form";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { splitList } from "@/lib/utils";
@@ -361,10 +362,22 @@ function TokenSection({ connections }: { connections: GitHubConnectionInfo[] }) 
           <a href={TOKEN_GUIDE} target="_blank" rel="noreferrer" className="underline">
             fine-grained personal access token
           </a>{" "}
-          for the owner or organization of the repositories, with Contents and Metadata set to
-          read-only. One token reaches one owner; add one token per organization. MIA never writes
-          to a repository.
+          with <strong>Contents</strong> and <strong>Metadata</strong> set to read-only. Each token
+          covers one GitHub user or organization; add one per organization.
         </p>
+        <Badge variant="muted">Read-only: MIA never writes to your repositories</Badge>
+        <Field label="Name (optional)" hint="For example the organization's name.">
+          {(id, hintId) => (
+            <Input
+              id={id}
+              aria-describedby={hintId}
+              value={name}
+              onChange={(event) => {
+                setName(event.target.value);
+              }}
+            />
+          )}
+        </Field>
         <Field label="Token">
           {(id) => (
             <Input
@@ -374,18 +387,6 @@ function TokenSection({ connections }: { connections: GitHubConnectionInfo[] }) 
               value={token}
               onChange={(event) => {
                 setToken(event.target.value);
-              }}
-            />
-          )}
-        </Field>
-        <Field label="Name" hint="Optional, for example the organization's name.">
-          {(id, hintId) => (
-            <Input
-              id={id}
-              aria-describedby={hintId}
-              value={name}
-              onChange={(event) => {
-                setName(event.target.value);
               }}
             />
           )}

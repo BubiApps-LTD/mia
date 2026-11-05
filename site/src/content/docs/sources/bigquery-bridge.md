@@ -1,6 +1,6 @@
 ---
-title: "Firebase / BigQuery export"
-description: "How to connect Firebase / BigQuery export to MIA."
+title: "Firebase raw events (BigQuery)"
+description: "How to connect Firebase raw events (BigQuery) to MIA."
 sidebar:
   order: 9
 ---
@@ -13,7 +13,7 @@ sidebar:
 Deep mode needs the BigQuery export of your Firebase / GA4 property (daily export; streaming export is paid and lacks attribution fields). In the BigQuery sandbox tables are deleted after 60 days, so MIA has to pull every day; a standard property's daily export stops above 1M events a day. A short table expiration in BigQuery (e.g. 7 days) keeps your BigQuery cost near zero once MIA has pulled the days; MIA recommends it but never changes your dataset.
 :::
 
-Connect it on the Firebase / BigQuery export card of the project's **Sources** tab (or the setup wizard's sources step). The form asks for the fields below. A saved credential is encrypted with your master key and never shown again; to change it, enter a new one.
+Connect it on the Firebase raw events (BigQuery) card of the project's **Sources** tab (or the setup wizard's sources step). The form asks for the fields below. A saved credential is encrypted with your master key and never shown again; to change it, enter a new one.
 
 ## Credential fields
 

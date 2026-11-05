@@ -652,7 +652,7 @@ describe("connections", () => {
   it("shows token expiry in the past as expired", () => {
     expect(expiryText(null)).toBe("Never expires");
     expect(expiryText("2026-01-01T00:00:00Z", new Date("2026-10-31T00:00:00Z"))).toBe(
-      "Expired on 2026-01-01 00:00 UTC",
+      "Expired on Jan 1, 12:00 AM",
     );
   });
 });

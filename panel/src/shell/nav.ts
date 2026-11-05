@@ -133,7 +133,7 @@ export function crumbsFor(pathname: string, names: CrumbNames = {}): Crumb[] {
     return [{ label: "Connections", link: { to: "/connections" } }, { label: "Provider sign-in" }];
   if (first === "actions") {
     if (second === undefined) return [{ label: "Approvals" }];
-    const label = second === "guardrails" ? "Guardrails" : `Proposal ${second}`;
+    const label = second === "guardrails" ? "Guardrails" : `Suggested change ${second}`;
     return [{ label: "Approvals", link: { to: "/actions" } }, { label }];
   }
   if (path === "/data") return [{ label: "Data" }];
@@ -162,4 +162,10 @@ export function titleFor(crumbs: readonly Crumb[]): string {
 
 function normalise(pathname: string): string {
   return pathname.length > 1 ? pathname.replace(/\/+$/, "") : pathname;
+}
+
+/** The release version, or `undefined` for none or the unreleased "0.0.0" (V-28: show a real version or none). */
+export function releaseVersion(version: string | undefined): string | undefined {
+  if (version === undefined || version === "" || /^0\.0\.0(\b|$)/.test(version)) return undefined;
+  return version;
 }

@@ -3,7 +3,7 @@
 # default report definitions (meta.ga4_report_defs), property quota tracking and GA4's thresholding,
 # sampling and (other) flags on every row. No SDK; the BigQuery bridge (C-07) is the deep mode.
 id: ga4
-display_name: Firebase / GA4
+display_name: GA4 (Firebase Analytics)
 category: analytics
 connection_level: account
 api_version: v1beta

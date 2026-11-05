@@ -252,7 +252,7 @@ function Guide({ card }: { card: SourceCard }) {
                     rel="noreferrer noopener"
                     className="inline-flex items-center gap-1 underline"
                   >
-                    Open {card.display_name} setup
+                    Open {card.display_name}
                     <span className="sr-only"> for step {String(index + 1)}</span>
                     <ExternalLink aria-hidden="true" className="size-3" />
                   </a>
@@ -347,6 +347,11 @@ function CredentialInput({
   );
 }
 
+/** The fields of a vendor's scheduled export bucket (`export_*`): optional and much longer to set up. */
+function isExportField(field: CredentialField): boolean {
+  return field.name.startsWith("export_");
+}
+
 function CredentialFields({
   fields,
   values,
@@ -405,7 +410,9 @@ function ConnectStep({
   const [failure, setFailure] = useState<CardError | null>(null);
   const [busy, setBusy] = useState(false);
   const required = card.credential_fields.filter((f) => f.required);
-  const optional = card.credential_fields.filter((f) => !f.required);
+  const optional = card.credential_fields.filter((f) => !f.required && !isExportField(f));
+  // V-18: an export bucket (S3, GCS HMAC, Azure SAS) is its own advanced group, not part of the key guide
+  const exportFields = card.credential_fields.filter((f) => !f.required && isExportField(f));
   const oauth = card.auth_type === "oauth2_user";
   const askOwner = card.connection_level === "project" && projectId === null;
   const ownerId = projectId ?? owner;
@@ -547,6 +554,12 @@ function ConnectStep({
             </Field>
           ) : null}
           <CredentialFields fields={optional} values={values} onChange={setValues} />
+          {exportFields.length === 0 ? null : (
+            <fieldset className="space-y-3 rounded-md border border-border p-3">
+              <legend className="px-1 text-sm font-medium">Advanced: export bucket</legend>
+              <CredentialFields fields={exportFields} values={values} onChange={setValues} />
+            </fieldset>
+          )}
         </CollapsibleContent>
       </Collapsible>
       <p className="flex items-center gap-2 text-sm text-muted-foreground">

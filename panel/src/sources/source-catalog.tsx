@@ -38,6 +38,7 @@ import {
   isProviderId,
   LEVEL_TEXT,
   matchesSearch,
+  TILE_SUBLINES,
   type TileTone,
   tileState,
 } from "@/sources/shared";
@@ -289,7 +290,9 @@ function Chip({
   );
 }
 
-const TILE_CLASS = `flex h-full w-full items-center gap-2.5 rounded-lg ${CONTROL_BOUNDARY_CLASS} p-2 text-left`;
+// V-40, P13.23: tiles are cards with a 1 px border and a hover elevation; 2 px stays on form controls
+const TILE_CLASS =
+  "flex h-full w-full items-center gap-2.5 rounded-lg border border-border bg-card p-2 text-left";
 
 function Tile({
   card,
@@ -313,17 +316,23 @@ function Tile({
       className={cn(
         TILE_CLASS,
         FOCUS_RING_CLASS,
-        "hover:bg-accent",
+        "transition-shadow hover:bg-accent hover:shadow-md",
         changed ? STATUS_PULSE_CLASS : null,
       )}
       data-source={card.source}
     >
       {isProviderId(card.source) ? <ProviderMark provider={card.source} /> : null}
       <span className="min-w-0 flex-1">
-        <span className="block truncate font-medium" title={card.display_name}>
+        {/* V-17: the name wraps to two lines instead of being cut off */}
+        <span className="line-clamp-2 leading-tight font-medium break-words">
           <span className="sr-only">{state === null ? "Connect" : "Manage"}</span>{" "}
           {card.display_name}
         </span>
+        {TILE_SUBLINES[card.source] === undefined || state !== null ? null : (
+          <span className="block text-xs leading-tight text-muted-foreground">
+            {TILE_SUBLINES[card.source]}
+          </span>
+        )}
         {recommended ? (
           <Badge variant="secondary" className="mt-0.5" data-recommended="">
             Recommended
@@ -371,7 +380,7 @@ function EcbTile() {
     <div className={TILE_CLASS} data-source="ecb_fx">
       <ProviderMark provider="ecb_fx" />
       <span className="min-w-0 flex-1">
-        <span className="block truncate font-medium">ECB exchange rates</span>
+        <span className="block font-medium">ECB exchange rates</span>
         <span className="flex items-center gap-1 text-xs font-medium whitespace-nowrap text-success">
           <CircleCheck aria-hidden="true" className="size-3.5 shrink-0" />
           <span className="truncate">Built in · no setup</span>
@@ -382,7 +391,11 @@ function EcbTile() {
 }
 
 function GithubTile({ projectId }: { projectId: string | null }) {
-  const className = cn(TILE_CLASS, FOCUS_RING_CLASS, "hover:bg-accent");
+  const className = cn(
+    TILE_CLASS,
+    FOCUS_RING_CLASS,
+    "transition-shadow hover:bg-accent hover:shadow-md",
+  );
   const body = (
     <>
       <ProviderMark provider="github" />

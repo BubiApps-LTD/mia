@@ -129,7 +129,7 @@ export function EmptyState({
   className?: string;
 }) {
   return (
-    <Empty data-state="empty" className={cn("border-2 border-dashed border-border", className)}>
+    <Empty data-state="empty" className={cn("border border-dashed border-border", className)}>
       <EmptyHeader>
         <EmptyMedia variant="icon">
           <Icon aria-hidden="true" />

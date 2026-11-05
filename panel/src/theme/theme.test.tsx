@@ -83,9 +83,8 @@ const PAIRS: [string, string, number][] = [
   ["foreground", "segment-active", TEXT],
   ["primary", "muted", NON_TEXT],
   ["primary", "segment-active", NON_TEXT],
-  // provider marks (P13.03): monochrome marks on the theme's tile, multi-colour ones on the light tile
-  ["mark-ink", "muted", NON_TEXT],
-  ["mark-ink", "card", NON_TEXT],
+  // provider marks (P13.03; V-27, P13.23): every mark on the one theme-neutral tile
+  ["mark-ink", "mark-tile", NON_TEXT],
 ];
 
 // Decorative separation (no WCAG minimum; O-01 "very hard to see"): card and tile edges and the
@@ -261,11 +260,11 @@ describe("theme tokens", () => {
     expect(svgElsewhere.filter((f) => RAW_COLOUR.test(readFileSync(f, "utf8")))).toEqual([]);
   });
 
-  it("draws monochrome provider marks in exactly black or white, never currentColor (ADR-0035)", () => {
-    // AppLovin forbids recolouring and AppsFlyer allows black or white only
+  it("draws every provider mark on one theme-neutral tile, monochrome ones in black (ADR-0035, V-27)", () => {
+    // AppLovin forbids recolouring and AppsFlyer allows black or white only: black on the white tile
     expect(THEMES.light["mark-ink"]).toBe("oklch(0 0 0)");
-    expect(THEMES.dark["mark-ink"]).toBe("oklch(1 0 0)");
-    // multi-colour marks stay unchanged on a light tile in both themes
+    expect(THEMES.dark["mark-ink"]).toBe("oklch(0 0 0)");
+    // the same white tile in both themes, so monochrome and multi-colour marks read as one set
     expect(THEMES.light["mark-tile"]).toBe("oklch(1 0 0)");
     expect(THEMES.dark["mark-tile"]).toBe("oklch(1 0 0)");
   });

@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+// Dates are shown in the reader's local time (P13.23); the tests read them in UTC so expectations are stable.
+process.env.TZ = "UTC";
+
 import "@testing-library/jest-dom/vitest";
 import { cleanup } from "@testing-library/react";
 import { afterEach } from "vitest";

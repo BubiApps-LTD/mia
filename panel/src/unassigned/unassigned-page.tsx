@@ -19,9 +19,9 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "@/components/ui/empty";
-import { formatUtc } from "@/connections/shared";
 import { unassignedCount } from "@/connections/state";
 import { SELECT_CLASS } from "@/projects/shared";
+import { LocalTime } from "@/components/local-time";
 
 type Project = UnassignedList["projects"][number];
 
@@ -216,7 +216,7 @@ function UnassignedEmpty({
 }) {
   const Icon = icon === "inbox" ? InboxIcon : CircleCheckIcon;
   return (
-    <Empty className="border-2 border-dashed border-border">
+    <Empty className="border border-dashed border-border">
       <EmptyHeader>
         <EmptyMedia variant="icon">
           <Icon aria-hidden="true" />
@@ -251,8 +251,8 @@ export function UnassignedPage() {
       {data === undefined ? null : data.generation === null ? (
         <UnassignedEmpty
           icon="inbox"
-          title="No data yet"
-          text="No data yet. Items without a project appear here after the first sync."
+          title="Nothing to assign"
+          text="Campaigns and apps that aren't in a project show up here after a sync."
         />
       ) : unassignedCount(data) === 0 ? (
         <UnassignedEmpty
@@ -264,8 +264,13 @@ export function UnassignedPage() {
         <>
           <p className="text-sm text-muted-foreground">
             Published snapshot {data.generation}
-            {data.published_at === null ? null : ` · ${formatUtc(data.published_at)}`}.
-            {data.truncated ? " Only the first items are shown." : null}
+            {data.published_at === null ? null : (
+              <>
+                {" · "}
+                <LocalTime value={data.published_at} />
+              </>
+            )}
+            .{data.truncated ? " Only the first items are shown." : null}
           </p>
           {SECTIONS.map((section) => {
             const items = data[section.key];

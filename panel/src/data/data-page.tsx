@@ -24,19 +24,20 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { formatUtc } from "@/connections/shared";
 import { SELECT_CLASS } from "@/projects/shared";
+import { LocalTime } from "@/components/local-time";
 
 const PORTFOLIO = "portfolio";
 const LAYERS = ["core", "link", "hist", "meta", "raw"] as const;
 const DEFAULT_SQL = "SELECT * FROM core.projects";
 
-function when(value: string | null | undefined): string {
-  return value === null || value === undefined ? "never" : formatUtc(value);
+/** A sync time in local time with UTC on hover, or "never" (U-55). */
+function When({ value }: { value: string | null | undefined }) {
+  return value === null || value === undefined ? "never" : <LocalTime value={value} />;
 }
 
 // Compact tables (P13.12): short rows, small headers, identifiers (tables, columns, types, streams) in mono.
-const FRAME = "rounded-md border-2 border-border";
+const FRAME = "rounded-md border border-border";
 const HEAD = "h-8 px-2 text-xs text-muted-foreground";
 const CELL = "px-2 py-1 align-top";
 
@@ -207,7 +208,7 @@ function CatalogList({
               </button>
               <p className="line-clamp-2 text-xs text-muted-foreground">{t.description}</p>
               <p className="text-xs text-muted-foreground">
-                Last sync {when(t.last_pull)}
+                Last sync <When value={t.last_pull} />
                 {t.restatement_window === null ? null : ` · restated ${t.restatement_window}`}
                 {t.in_generation ? null : " · not built yet (no source connected)"}
               </p>
@@ -245,7 +246,9 @@ function TablePanel({ table, project }: { table: string; project: string }) {
               {d.sources.length === 0 ? "not documented" : d.sources.join(", ")}
             </dd>
             <dt className="font-medium">Last sync</dt>
-            <dd>{when(d.last_pull)}</dd>
+            <dd>
+              <When value={d.last_pull} />
+            </dd>
             <dt className="font-medium">Recent data refresh window</dt>
             <dd>{d.restatement_window ?? "none documented"}</dd>
           </dl>
@@ -361,10 +364,12 @@ function FreshnessPanel({ project }: { project: string }) {
                       <TableCell className={`${CELL} font-mono text-xs`}>
                         {s.source}/{s.stream}
                       </TableCell>
-                      <TableCell className={CELL}>{when(s.last_complete_pull)}</TableCell>
+                      <TableCell className={CELL}>
+                        <When value={s.last_complete_pull} />
+                      </TableCell>
                       <TableCell className={CELL}>{s.covered_through ?? ""}</TableCell>
                       <TableCell className={CELL}>
-                        {s.next_due === null ? "" : when(s.next_due)}
+                        {s.next_due === null ? "" : <When value={s.next_due} />}
                       </TableCell>
                       <TableCell className={CELL}>
                         {s.open_gaps === 0 && s.permanent_gaps === 0
@@ -495,7 +500,7 @@ function NoDataYet({ connections }: { connections: readonly ConnectionSummary[] 
   const connected = connections.filter((c) => c.credential_set);
   const [first] = connected;
   return (
-    <div className="space-y-3 rounded-lg border-2 border-dashed border-border p-6 text-center">
+    <div className="space-y-3 rounded-lg border border-dashed border-border p-6 text-center">
       {first === undefined ? (
         <>
           <p className="text-muted-foreground">
@@ -553,7 +558,13 @@ export function DataPage() {
         <>
           <p className="text-sm text-muted-foreground">
             Published snapshot {data.generation}
-            {data.published_at === null ? null : ` · ${formatUtc(data.published_at)}`}.
+            {data.published_at === null ? null : (
+              <>
+                {" · "}
+                <LocalTime value={data.published_at} />
+              </>
+            )}
+            .
           </p>
           <ScopeSelect projects={data.projects} value={project} onChange={setProject} />
           <div className="grid gap-6 lg:grid-cols-[minmax(0,20rem)_minmax(0,1fr)]">

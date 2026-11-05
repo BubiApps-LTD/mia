@@ -319,7 +319,7 @@ describe("Approvals page", () => {
   it("lists the open proposals with their project and the history", async () => {
     renderPanel(new FakeActions());
     await screen.findByRole("heading", { level: 1, name: "Approvals" });
-    const list = await screen.findByRole("list", { name: "Proposals" });
+    const list = await screen.findByRole("list", { name: "Suggested changes" });
     const rows = within(list).getAllByRole("listitem", { name: "" });
     expect(rows[0]).toHaveTextContent("project Alpha");
     expect(within(list).getByRole("link", { name: "Review prop_1" })).toHaveAttribute(
@@ -327,24 +327,44 @@ describe("Approvals page", () => {
       "/actions/prop_1",
     );
     // each action with its status as a badge in words (P13.12)
-    expect(within(list).getByRole("list", { name: "Actions of prop_1" })).toHaveTextContent(
-      "set status on campaign/c1 (Meta)Waiting for approval",
+    expect(within(list).getByRole("list", { name: "Changes in prop_1" })).toHaveTextContent(
+      "set status on campaign/c1 (Meta Ads)Waiting for approval",
     );
     expect(screen.getByText("3 changes waiting for approval.")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "History" }));
+    // V-20: Pending · History are underline tabs
+    const tabs = screen.getByRole("tablist", { name: "Which suggested changes" });
+    expect(within(tabs).getByRole("tab", { name: "Pending" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    fireEvent.mouseDown(within(tabs).getByRole("tab", { name: "History" }));
     expect(await screen.findByRole("link", { name: "Review prop_old" })).toBeInTheDocument();
   });
 
-  it("links the guardrails with the master switch state and hides a zero count (P13.12)", async () => {
+  it("explains Off with a callout that leads to Guardrails and hides a zero count (V-10, P13.23)", async () => {
     const server = new FakeActions();
     server.pending = 0;
     server.proposals = {};
     renderPanel(server);
     expect(await screen.findByText("Ad account changes: Off")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Guardrails" })).toHaveAttribute(
+    expect(
+      screen.getByText(
+        "Ad account changes are off. Your agent can't suggest changes and nothing is sent. Turn them on in Guardrails.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Review guardrails" })).toHaveAttribute(
       "href",
       "/actions/guardrails",
     );
+    // one term for what the agent sends: "suggested changes"
+    expect(
+      screen.getByText(
+        "Ad changes your agent suggests wait here for your OK. MIA re-checks each one against your guardrails before sending it.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { level: 2, name: "Suggested changes" }),
+    ).toBeInTheDocument();
     expect(await screen.findByText(/No pending changes\./)).toBeInTheDocument();
     expect(screen.queryByText(/waiting for approval/)).toBeNull();
     // the switch itself is no longer on the list page
@@ -362,10 +382,10 @@ describe("Approvals page", () => {
 
   it("shows the platform diff first and the agent's rationale below it as plain text", async () => {
     renderPanel(new FakeActions(), "/actions/prop_1");
-    const actions = await screen.findByRole("list", { name: "Proposed actions" });
+    const actions = await screen.findByRole("list", { name: "Suggested actions" });
     const diff = within(actions).getByRole("region", { name: "Change of action 1" });
     expect(diff).toHaveTextContent("statusACTIVEPAUSED");
-    expect(diff).toHaveTextContent("Read from Meta at 2026-10-31 09:00 UTC");
+    expect(diff).toHaveTextContent("Read from Meta Ads at Oct 31, 9:00 AM");
     const rationale = screen.getByRole("heading", { name: "The agent's rationale" });
     // S-08: the rationale comes after the diff and is text, never markup
     expect(diff.compareDocumentPosition(rationale) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -382,8 +402,9 @@ describe("Approvals page", () => {
     );
     expect(screen.getByLabelText("Evidence 1")).toHaveTextContent('"sql": "SELECT 1"');
     expect(
-      screen.getAllByText("Undo does not bring back money already spent or the learning state.")
-        .length,
+      screen.getAllByText(
+        "Undo restores the old setting. It can't refund money already spent or restore the platform's learning phase.",
+      ).length,
     ).toBeGreaterThan(0);
   });
 
@@ -449,8 +470,8 @@ describe("Approvals page", () => {
     const server = new FakeActions();
     server.setStatus("act_pause", "applied", true);
     renderPanel(server, "/actions/prop_1");
-    fireEvent.click(await screen.findByRole("button", { name: "Propose undo for action 1" }));
-    await screen.findByRole("heading", { level: 1, name: "Proposal prop_undo" });
+    fireEvent.click(await screen.findByRole("button", { name: "Prepare undo for action 1" }));
+    await screen.findByRole("heading", { level: 1, name: "Suggested change prop_undo" });
     expect(await screen.findByRole("region", { name: "Change of action 1" })).toHaveTextContent(
       "statusPAUSEDACTIVE",
     );
@@ -470,10 +491,10 @@ describe("Approvals page", () => {
       a.action_id === "act_pause" ? { ...a, manual_link: link } : a,
     );
     renderPanel(server, "/actions/prop_1");
-    const open = await screen.findByRole("link", { name: "Open action 1 in Meta" });
+    const open = await screen.findByRole("link", { name: "Open action 1 in Meta Ads" });
     expect(open).toHaveAttribute("href", link);
     expect(open).toHaveAttribute("rel", "noopener noreferrer");
-    expect(screen.queryByRole("link", { name: "Open action 2 in Meta" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Open action 2 in Meta Ads" })).toBeNull();
     expect(screen.getAllByText(/does not allow this change through its API/)).toHaveLength(2);
     fireEvent.click(screen.getByRole("button", { name: "Verify action 1" }));
     expect(await screen.findByText("Applied: applied manually")).toBeInTheDocument();
@@ -490,7 +511,7 @@ describe("Approvals page", () => {
     const server = new FakeActions();
     renderPanel(server, "/actions/guardrails");
     await screen.findByRole("heading", { level: 1, name: "Guardrails" });
-    const master = await screen.findByRole("switch", { name: /Write master switch/ });
+    const master = await screen.findByRole("switch", { name: /Allow ad account changes/ });
     expect(master).not.toBeChecked();
     expect(screen.getByText("Ad account changes: Off")).toBeInTheDocument();
 
@@ -507,14 +528,14 @@ describe("Approvals page", () => {
     const again = await screen.findByRole("alertdialog", { name: "Allow ad account changes?" });
     fireEvent.click(within(again).getByRole("button", { name: "Turn on" }));
     await waitFor(() => {
-      expect(screen.getByRole("switch", { name: /Write master switch/ })).toBeChecked();
+      expect(screen.getByRole("switch", { name: /Allow ad account changes/ })).toBeChecked();
     });
     expect(screen.getByText("Ad account changes: On")).toBeInTheDocument();
 
     // off is the kill switch: no dialog
-    fireEvent.click(screen.getByRole("switch", { name: /Write master switch/ }));
+    fireEvent.click(screen.getByRole("switch", { name: /Allow ad account changes/ }));
     await waitFor(() => {
-      expect(screen.getByRole("switch", { name: /Write master switch/ })).not.toBeChecked();
+      expect(screen.getByRole("switch", { name: /Allow ad account changes/ })).not.toBeChecked();
     });
     expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(server.requests).toEqual([
@@ -527,7 +548,7 @@ describe("Approvals page", () => {
     renderPanel(new FakeActions(), "/actions/guardrails");
     const platforms = await screen.findByRole("list", { name: "Platforms" });
     expect(
-      within(platforms).getByRole("group", { name: "Changes your agent may suggest for Meta" }),
+      within(platforms).getByRole("group", { name: "Changes your agent may suggest for Meta Ads" }),
     ).toBeInTheDocument();
     expect(within(platforms).queryByRole("switch", { name: /Google Ads/ })).toBeNull();
     expect(
@@ -536,22 +557,76 @@ describe("Approvals page", () => {
     expect(within(platforms).getByText("Built-in limits (always on)")).toBeInTheDocument();
   });
 
+  it("labels the guardrails with units and saves every limit with one button (V-15, V-30, P13.23)", async () => {
+    const server = new FakeActions();
+    server.settings.limits.push({
+      name: "actions_applied_per_day",
+      value: 50,
+      default: 50,
+      min: 1,
+      max: 1000,
+      percent: false,
+    });
+    renderPanel(server, "/actions/guardrails");
+    const master = await screen.findByRole("switch", { name: /Allow ad account changes/ });
+    expect(screen.getByLabelText("Max budget increase per change (%)")).toHaveValue("30");
+    expect(screen.getByLabelText("Max changes per day")).toHaveValue("50");
+    // one Save for the whole card, never one per row
+    expect(screen.getAllByRole("button", { name: /^Save limits$/ })).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: /^Save$/ })).toBeNull();
+    expect(
+      screen.getByText(
+        "Set a daily budget ceiling per campaign. Your agent can't suggest a budget increase for a campaign without one.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Undo restores the old setting. It can't refund money already spent or restore the platform's learning phase.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByLabelText("Entity")).toBeNull();
+    // only the changed limit is sent; an out-of-range value is refused before any request
+    fireEvent.change(screen.getByLabelText("Max changes per day"), { target: { value: "0" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save limits" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Max changes per day: enter a whole number from 1 to 1000.",
+    );
+    expect(server.requests).toEqual([]);
+    fireEvent.change(screen.getByLabelText("Max changes per day"), { target: { value: "20" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save limits" }));
+    await screen.findByText("Limits saved.");
+    expect(server.requests).toEqual([
+      {
+        method: "PUT",
+        path: "/api/actions/settings/limits",
+        body: { name: "actions_applied_per_day", value: 20 },
+      },
+    ]);
+    // the confirm dialog says it in three short sentences
+    fireEvent.click(master);
+    const dialog = await screen.findByRole("alertdialog", { name: "Allow ad account changes?" });
+    expect(dialog).toHaveTextContent(
+      "Your agent can suggest ad changes within these limits. Nothing is sent until you approve it in Approvals. You can turn this off any time.",
+    );
+  });
+
   it("changes the master switch, an action type, a limit and a budget ceiling", async () => {
     const server = new FakeActions();
     renderPanel(server, "/actions/guardrails");
-    const master = await screen.findByRole("switch", { name: /Write master switch/ });
+    const master = await screen.findByRole("switch", { name: /Allow ad account changes/ });
     fireEvent.click(master);
     fireEvent.click(await screen.findByRole("button", { name: "Turn on" }));
     await waitFor(() => {
-      expect(screen.getByRole("switch", { name: /Write master switch/ })).toBeChecked();
+      expect(screen.getByRole("switch", { name: /Allow ad account changes/ })).toBeChecked();
     });
-    expect(screen.getByRole("switch", { name: /Meta: Set bid target/ })).toBeDisabled();
-    fireEvent.click(screen.getByRole("switch", { name: /Meta: Set status/ }));
-    fireEvent.change(screen.getByLabelText("budget increase per action (%)"), {
+    expect(screen.getByRole("switch", { name: /Meta Ads: Set bid target/ })).toBeDisabled();
+    fireEvent.click(screen.getByRole("switch", { name: /Meta Ads: Set status/ }));
+    fireEvent.change(screen.getByLabelText("Max budget increase per change (%)"), {
       target: { value: "20" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "Save budget increase per action (%)" }));
-    fireEvent.change(screen.getByLabelText("Entity"), { target: { value: "campaign/c1" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save limits" }));
+    await screen.findByText("Limits saved.");
+    fireEvent.change(screen.getByLabelText("Campaign"), { target: { value: "campaign/c1" } });
     fireEvent.change(screen.getByLabelText("Ceiling per day"), { target: { value: "150" } });
     fireEvent.click(screen.getByRole("button", { name: "Save ceiling" }));
     await expect.poll(() => server.requests.length).toBe(4);
@@ -579,14 +654,14 @@ describe("Approvals page", () => {
 describe("Approvals accessibility (P2.10)", () => {
   it("has no critical or serious axe findings on the list", async () => {
     renderPanel(new FakeActions());
-    await screen.findByRole("list", { name: "Proposals" });
+    await screen.findByRole("list", { name: "Suggested changes" });
     await screen.findByText("Ad account changes: Off");
     await expectAccessible();
   });
 
   it("has no critical or serious axe findings on the guardrails and their confirm dialog", async () => {
     renderPanel(new FakeActions(), "/actions/guardrails");
-    const master = await screen.findByRole("switch", { name: /Write master switch/ });
+    const master = await screen.findByRole("switch", { name: /Allow ad account changes/ });
     await expectAccessible();
     fireEvent.click(master);
     await screen.findByRole("alertdialog", { name: "Allow ad account changes?" });

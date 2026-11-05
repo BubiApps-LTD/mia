@@ -3,7 +3,7 @@
 # GA4 export's daily tables events_YYYYMMDD read with the BigQuery Storage Read API (Arrow) into the raw
 # layer as is, D-1…D-3 read again, extract → Cloud Storage as the fallback path. No SDK.
 id: bigquery_bridge
-display_name: Firebase / BigQuery export
+display_name: Firebase raw events (BigQuery)
 category: analytics
 connection_level: account
 api_version: v1

@@ -2,10 +2,17 @@
 
 export const PLATFORM_LABELS: Record<string, string> = {
   google_ads: "Google Ads",
-  meta_ads: "Meta",
+  meta_ads: "Meta Ads",
   apple_ads: "Apple Ads",
-  tiktok_ads: "TikTok",
+  tiktok_ads: "TikTok Ads",
 };
+
+/**
+ * What Undo can and cannot do (V-15, P13.23), shown next to every Undo: the panel's own wording of the
+ * engine's notice, which stays in the API for agents.
+ */
+export const UNDO_NOTICE =
+  "Undo restores the old setting. It can't refund money already spent or restore the platform's learning phase.";
 
 export function platformLabel(source: string): string {
   return PLATFORM_LABELS[source] ?? source;

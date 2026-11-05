@@ -647,9 +647,10 @@ describe("setup wizard", () => {
     click(/^Connect Example Revenue/);
     const dialog = await screen.findByRole("dialog", { name: "Connect Example Revenue" });
     fireEvent.click(within(dialog).getByRole("button", { name: /How to get the key/ }));
-    expect(
-      within(dialog).getByRole("link", { name: /Open Example Revenue setup/ }),
-    ).toHaveAttribute("href", "https://console.example.com/keys");
+    expect(within(dialog).getByRole("link", { name: /Open Example Revenue/ })).toHaveAttribute(
+      "href",
+      "https://console.example.com/keys",
+    );
     type("Secret key", "sk_test_1");
     click("Test and save");
     // P13.20: a project-only source belongs to the project, so Connect → Done without Assign

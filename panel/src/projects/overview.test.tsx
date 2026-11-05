@@ -455,7 +455,9 @@ describe("Projects page", () => {
       "href",
       "/agents",
     );
-    expect(await screen.findByText("Nothing needs your attention.")).toBeInTheDocument();
+    // V-40: nothing to fix collapses to one line without its own heading
+    expect(await screen.findByText("All good: nothing needs your attention.")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Needs your attention" })).toBeNull();
     await expectAccessible();
   });
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { Link, useNavigate } from "@tanstack/react-router";
-import { BoxesIcon, ShieldCheckIcon } from "lucide-react";
+import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
+import { BoxesIcon, ChevronRightIcon, PlusIcon, ShieldCheckIcon } from "lucide-react";
 import { type SyntheticEvent, useId, useState } from "react";
 
 import type { ProjectInfo } from "@/api/client";
@@ -18,6 +18,14 @@ import { ErrorText, Field } from "@/components/form";
 import { EmptyState, ErrorState, LoadingState } from "@/components/states";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { splitList } from "@/lib/utils";
 import { AppChip, AttentionList, SetupChecklist, StatusLine } from "@/projects/overview-parts";
@@ -58,7 +66,17 @@ export function ProjectsList() {
         });
   return (
     <section className="space-y-8">
-      <h1 className="text-2xl font-semibold">Projects</h1>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-2xl font-semibold">Projects</h1>
+        {list === undefined || list.length === 0 ? null : (
+          <Button asChild variant="outline">
+            <Link to="/" hash="new-project">
+              <PlusIcon aria-hidden="true" />
+              New project
+            </Link>
+          </Button>
+        )}
+      </div>
       {projects.isError && list === undefined ? (
         <ErrorState
           title="Couldn't load projects"
@@ -126,7 +144,7 @@ export function ProjectsList() {
           </ul>
         </section>
       )}
-      <NewProjectForm />
+      <NewProjectDialog />
     </section>
   );
 }
@@ -147,16 +165,19 @@ function ProjectCard({
   const shown = sources?.slice(0, MAX_MARKS) ?? [];
   const more = (sources?.length ?? 0) - shown.length;
   return (
-    <li className="flex flex-col gap-3 rounded-xl border-2 border-border bg-card p-4">
-      <h3 className="text-base font-semibold">
+    // V-40: the whole card opens the project (the name's link covers it), with a hover lift and a chevron
+    <li className="relative flex flex-col gap-3 rounded-xl border border-border bg-card p-4 transition-shadow focus-within:ring-2 focus-within:ring-ring hover:border-input hover:shadow-md">
+      <h3 className="flex items-center justify-between gap-2 text-base font-semibold">
         <Link
           to="/projects/$projectId/overview"
           params={{ projectId: project.project_id }}
           aria-describedby={sources === undefined ? undefined : statusId}
-          className="underline-offset-4 hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+          className="after:absolute after:inset-0 after:rounded-xl after:content-[''] focus-visible:outline-none"
+          data-card-link=""
         >
           {project.name}
         </Link>
+        <ChevronRightIcon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
       </h3>
       {project.aliases.length === 0 ? null : (
         <p className="truncate text-sm text-muted-foreground">
@@ -175,8 +196,9 @@ function ProjectCard({
         </ul>
       )}
       {shown.length === 0 ? null : (
+        // above the card's link, so each mark's name shows on hover (V-11)
         <ul
-          className="flex flex-wrap items-center gap-1.5"
+          className="relative z-10 flex w-fit flex-wrap items-center gap-1.5"
           aria-label={`Sources of ${project.name}`}
         >
           {shown.map((source) => (
@@ -203,6 +225,23 @@ function ProjectCard({
         ) : null}
       </div>
     </li>
+  );
+}
+
+/** "New project" as a dialog (U-35), opened by the `#new-project` link from the page, the switcher and the checklist. */
+function NewProjectDialog() {
+  const hash = useRouterState({ select: (state) => state.location.hash });
+  const navigate = useNavigate();
+  const open = hash === "new-project";
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) void navigate({ to: "/", hash: "" });
+      }}
+    >
+      <DialogContent>{open ? <NewProjectForm /> : null}</DialogContent>
+    </Dialog>
   );
 }
 
@@ -238,16 +277,18 @@ function NewProjectForm() {
   return (
     <form
       id="new-project"
-      className="space-y-3 rounded-md border border-border p-4"
+      className="space-y-3"
       onSubmit={(event) => void submit(event)}
       noValidate
       aria-label="New project"
     >
-      <h2 className="font-semibold">New project</h2>
-      <p className="text-sm text-muted-foreground">
-        Shared connections you already have are reused; you only assign the accounts or apps that
-        belong to the new project.
-      </p>
+      <DialogHeader>
+        <DialogTitle>New project</DialogTitle>
+        <DialogDescription>
+          Shared connections you already have are reused; you only assign the accounts or apps that
+          belong to the new project.
+        </DialogDescription>
+      </DialogHeader>
       <Field label="Project name">
         {(id) => (
           <Input
@@ -275,7 +316,9 @@ function NewProjectForm() {
         )}
       </Field>
       {error === null ? null : <ErrorText>{error}</ErrorText>}
-      <Button type="submit">Create project</Button>
+      <DialogFooter>
+        <Button type="submit">Create project</Button>
+      </DialogFooter>
     </form>
   );
 }

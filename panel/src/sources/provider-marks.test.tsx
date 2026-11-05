@@ -120,6 +120,37 @@ describe("ProviderMark", () => {
     expect(img?.getAttribute("src")).toBe(markUrl("superwall"));
   });
 
+  it("puts every mark, monogram included, on the same theme-neutral tile (V-27, P13.23)", () => {
+    const ids = entries.map(([id]) => id);
+    const { container } = render(
+      <div>
+        {ids.map((id) => (
+          <ProviderMark key={id} provider={id} />
+        ))}
+      </div>,
+    );
+    const tiles = [...(container.firstElementChild as HTMLElement).children] as HTMLElement[];
+    expect(tiles).toHaveLength(ids.length);
+    for (const tile of tiles) {
+      expect(tile.className).toContain("bg-mark-tile");
+      expect(tile.className).toContain("border-border");
+      expect(tile.className).not.toContain("bg-muted");
+    }
+  });
+
+  it("shows RevenueCat as its full-colour app icon filling the tile, not a cramped logomark (V-11)", () => {
+    const rc = PROVIDER_MARKS.revenuecat;
+    expect(rc.kind).toBe("mark");
+    if (rc.kind !== "mark") return;
+    expect(rc.tone).toBe("colour");
+    expect(rc.clearspace).toBe(true);
+    const svg = readFileSync(join(MARKS, "revenuecat.svg"), "utf8");
+    // the delivered icon: its own coloured rounded square under the white mark
+    expect(svg).toMatch(/<rect[^>]*fill="#F2545B"/);
+    const { container } = render(<ProviderMark provider="revenuecat" />);
+    expect(container.querySelector("img")?.className).toContain("size-10");
+  });
+
   it("shows the monogram fallback and can be labelled", async () => {
     const { container } = render(
       <div>

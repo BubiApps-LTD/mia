@@ -70,6 +70,7 @@ import { lastSyncText, nextRunText } from "@/connections/state";
 import { credentialLabel } from "@/sources/field-label";
 import { ProviderMark } from "@/sources/provider-mark";
 import { isProviderId } from "@/sources/shared";
+import { LocalTime } from "@/components/local-time";
 
 export function ConnectionPage({ connectionId }: { connectionId: string }) {
   const connection = useConnection(connectionId);
@@ -305,7 +306,7 @@ function AssignmentsSection({
           . Everything this key reads goes to that project, so there is nothing to assign.
         </p>
       ) : detail.bindings.length === 0 ? (
-        <Empty className="border-2 border-dashed border-border p-6">
+        <Empty className="border border-dashed border-border p-6">
           <EmptyHeader>
             <EmptyTitle>Not assigned to a project yet</EmptyTitle>
             <EmptyDescription>
@@ -981,7 +982,7 @@ function ErrorsSection({ detail }: { detail: ConnectionDetail }) {
   if (detail.errors.length === 0) return null;
   return (
     <section
-      className="space-y-3 rounded-md border-2 border-destructive p-4"
+      className="space-y-3 rounded-md border border-destructive p-4"
       aria-labelledby="connection-errors"
     >
       <h2 id="connection-errors" className="flex items-center gap-2 text-lg font-semibold">
@@ -1004,7 +1005,12 @@ function ErrorsSection({ detail }: { detail: ConnectionDetail }) {
             <p className="font-medium">
               {feedName(e.stream)} · {pullKindText(e.kind)}
               {e.window_start === null ? "" : ` · ${e.window_start} to ${e.window_end ?? "…"}`}
-              {e.failed_at === null ? "" : ` · ${formatUtc(e.failed_at)}`}
+              {e.failed_at === null ? null : (
+                <>
+                  {" · "}
+                  <LocalTime value={e.failed_at} />
+                </>
+              )}
             </p>
             <p className="font-mono break-words">{e.error}</p>
           </li>
@@ -1040,7 +1046,7 @@ function DangerZone({ detail }: { detail: ConnectionDetail }) {
 
   return (
     <section
-      className="space-y-3 rounded-md border-2 border-destructive/60 p-4"
+      className="space-y-3 rounded-md border border-destructive/60 p-4"
       aria-labelledby="connection-danger"
     >
       <h2 id="connection-danger" className="text-lg font-semibold">

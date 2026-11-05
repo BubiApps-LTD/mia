@@ -1,6 +1,6 @@
 # ADR-0035: Panel visual language "Instrument", app shell and sitemap, and real provider logos
 
-> Last updated: 2026-11-05 — P13 registration · Status: Accepted · Implemented by P13.01–P13.04, P13.06–P13.16; research in [panel UX round](../../research/panel-ux-2026-11/README.md); extends [ADR-0005](0005-python-backend-react-panel.md) (React panel) within U-01, U-05 and U-07
+> Last updated: 2026-11-05 — P13.23 · Status: Accepted · Implemented by P13.01–P13.04, P13.06–P13.16; research in [panel UX round](../../research/panel-ux-2026-11/README.md); extends [ADR-0005](0005-python-backend-react-panel.md) (React panel) within U-01, U-05 and U-07
 
 ## Context
 The panel works but has no design: ten colour tokens with zero chroma, only `button` and `input` components, no icons, no brand. Navigation exists only on the home page, project tabs are not in the URL, and the Sources step and tab render all 17 provider forms at once (about 16,000 px, 80 fields, 4,400 words). In dark mode native checkboxes and cards nearly vanish; at fractional display scales (110 %, 125 %) 1 px control borders render below 3:1 even though the token pair passes, and the current tests only check token pairs. The owner asked for a real visual language legible in both themes (O-01), a proper app shell (O-04), project and app creation with icons (O-03), and a searchable logo catalog where each source opens in its own dialog (O-05), and stopped pilot testing until this round is done (O-06). Three mockup directions were judged by two blind Claude judges, the persona and a cross-family judge ([judging](../../research/panel-ux-2026-11/judging.md)).
@@ -34,6 +34,14 @@ The panel works but has no design: ten colour tokens with zero chroma, only `but
 - New gates in the panel: the rendered-contrast e2e (DPR 1, 1.25, 2), extended theme pairs, a render test per new component, and `pnpm budget` in every UI task's K1.
 - A small backend change (the app icon endpoint) and no change to U-01: no business number, chart or KPI tile is added.
 - The repo carries third-party trademarks until M08 is settled; going public is blocked on M08 and the widened M07 checklist.
+
+## Amendment (P13.23, polish round 1)
+
+The verification round found two rendering rules that did not read well ([verify round 1](../../research/panel-ux-2026-11/verify-round1.md) V-11, V-27, V-40); the [polish round](../../research/panel-ux-2026-11/polish-round1.md#p1323--copy-and-visual-polish-across-the-panel) settles them:
+
+- **One theme-neutral mark tile.** Every mark, monochrome, multi-colour or monogram, sits on the same `--mark-tile` (white) in both themes, so a row of marks reads as one set in dark mode. `--mark-ink` is exactly black in both themes; that keeps AppLovin unrecoloured and AppsFlyer in one of its two allowed inks. The source rule and the NOTICE do not change.
+- **RevenueCat as its full-colour app icon** (tier 1, the press kit's app icon), filling the tile, instead of the bare logomark that read as a cramped "RC" at 20 px.
+- **Cards and tiles at 1 px.** Cards, catalog tiles and callouts use a 1 px `border` with a hover lift; the 2 px boundary stays on form controls (inputs, selects, outline buttons, checkbox, radio, switch), where the rendered-contrast e2e measures it.
 
 ## Revisit when
 - A vendor refuses permission or asks for removal (swap that provider to a monogram in the registry).

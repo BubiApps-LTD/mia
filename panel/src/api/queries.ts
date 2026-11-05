@@ -446,7 +446,7 @@ export function useActions(view: "open" | "history") {
     queryFn: async (): Promise<ActionsList> => {
       const { data, error } = await client.GET("/api/actions", { params: { query: { view } } });
       if (data === undefined)
-        throw new Error(errorMessage(error, "The proposals are not available."));
+        throw new Error(errorMessage(error, "The suggested changes are not available."));
       return data;
     },
   });
@@ -462,7 +462,7 @@ export function useProposalReview(proposalId: string) {
         params: { path: { proposal_id: proposalId } },
       });
       if (data === undefined)
-        throw new Error(errorMessage(error, "The proposal is not available."));
+        throw new Error(errorMessage(error, "The suggested change is not available."));
       return data;
     },
   });

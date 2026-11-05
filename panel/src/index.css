@@ -54,8 +54,8 @@
   --sidebar-accent-foreground: oklch(0.927 0.038 290.6);
   --sidebar-border: oklch(0.359 0.046 260.9);
   --sidebar-ring: oklch(0.78 0.119 288.2);
-  /* Provider marks (P13.03, ADR-0035): monochrome marks in exactly black or white (never a tint),
-     multi-colour marks unchanged on a white tile in both themes. */
+  /* Provider marks (P13.03, ADR-0035; V-27, P13.23): every mark on one theme-neutral white tile in
+     both themes; monochrome marks in exactly black (never a tint), multi-colour marks unchanged. */
   --mark-ink: oklch(0 0 0);
   --mark-tile: oklch(1 0 0);
   --radius: 0.625rem;
@@ -100,7 +100,7 @@
   --sidebar-accent-foreground: oklch(0.927 0.038 290.6);
   --sidebar-border: oklch(0.359 0.046 260.9);
   --sidebar-ring: oklch(0.78 0.119 288.2);
-  --mark-ink: oklch(1 0 0);
+  --mark-ink: oklch(0 0 0);
   --mark-tile: oklch(1 0 0);
 }
 

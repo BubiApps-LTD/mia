@@ -65,7 +65,7 @@ export function ConnectionsList() {
       </p>
       {waiting === 0 ? null : (
         <div
-          className="flex flex-wrap items-center gap-3 rounded-md border-2 border-warning/40 bg-warning-soft p-3 text-sm"
+          className="flex flex-wrap items-center gap-3 rounded-md border border-warning/40 bg-warning-soft p-3 text-sm"
           role="region"
           aria-label="Needs project assignment"
         >

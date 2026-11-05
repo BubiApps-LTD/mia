@@ -71,6 +71,7 @@ import {
   NAV_GROUPS,
   type NavItem,
   type NavKey,
+  releaseVersion,
   titleFor,
 } from "@/shell/nav";
 import {
@@ -344,14 +345,31 @@ function MainNav({ pathname }: { pathname: string }) {
             </SidebarGroupLabel>
             <SidebarGroupContent>
               <SidebarMenu aria-labelledby={labelId}>
-                {group.items.map((item) => (
-                  <NavLink
-                    key={item.key}
-                    item={item}
-                    current={active === item.key ? (pathname === item.to ? "page" : "true") : null}
-                    badge={badges[item.key]}
-                  />
-                ))}
+                {group.items.map((item) => {
+                  // V-28: "Needs assignment (n)" only while something waits; the count is in the label
+                  if (item.key === "unassigned") {
+                    const count = badges.unassigned;
+                    if (count === undefined) return null;
+                    return (
+                      <NavLink
+                        key={item.key}
+                        item={{ ...item, label: `Needs assignment (${count})` }}
+                        current={active === item.key ? "page" : null}
+                        badge={undefined}
+                      />
+                    );
+                  }
+                  return (
+                    <NavLink
+                      key={item.key}
+                      item={item}
+                      current={
+                        active === item.key ? (pathname === item.to ? "page" : "true") : null
+                      }
+                      badge={badges[item.key]}
+                    />
+                  );
+                })}
               </SidebarMenu>
             </SidebarGroupContent>
           </SidebarGroup>
@@ -401,7 +419,7 @@ function AccountMenu() {
   const [preference, choose] = useThemePreference();
   const system = useSystemInfo();
   const { signOut, busy, error } = useSignOut();
-  const version = system.data?.version;
+  const version = releaseVersion(system.data?.version);
   return (
     <>
       {error === null ? null : (
@@ -451,10 +469,14 @@ function AccountMenu() {
                 <LogOutIcon aria-hidden="true" />
                 Sign out
               </DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <DropdownMenuLabel className="font-normal text-muted-foreground">
-                {version === undefined ? "Version unknown" : `Version ${version}`}
-              </DropdownMenuLabel>
+              {version === undefined ? null : (
+                <>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuLabel className="font-normal text-muted-foreground">
+                    Version {version}
+                  </DropdownMenuLabel>
+                </>
+              )}
             </DropdownMenuContent>
           </DropdownMenu>
         </SidebarMenuItem>

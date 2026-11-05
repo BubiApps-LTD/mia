@@ -147,7 +147,9 @@ describe("unassigned", () => {
     expect(apps).toHaveTextContent("com.example.lost");
     expect(apps).toHaveTextContent("No connection of google_play is saved");
     expect(screen.getByText("Every ad unit belongs to a project.")).toBeInTheDocument();
-    expect(screen.getByText(/Published snapshot 3/)).toHaveTextContent("· 2026-10-31 09:00 UTC");
+    expect(screen.getByText(/Published snapshot 3/)).toHaveTextContent(
+      /· Oct 31(, 2026)?, 9:00 AM/,
+    );
   });
 
   it("assigns a campaign to a project with one click", async () => {
@@ -274,7 +276,12 @@ describe("unassigned", () => {
     const server = new FakeUnassigned();
     server.generation = null;
     renderPanel(server);
-    await screen.findByText(/Items without a project appear here after the first sync/);
+    // V-37: a title and a body that say different things
+    expect(await screen.findByText("Nothing to assign")).toBeInTheDocument();
+    expect(
+      screen.getByText("Campaigns and apps that aren't in a project show up here after a sync."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/No data yet/)).toBeNull();
     // P13.10: the empty state has an action
     expect(screen.getByRole("link", { name: "Go to connections" })).toHaveAttribute(
       "href",
@@ -307,10 +314,9 @@ describe("unassigned", () => {
   it("is linked from the sidebar (P13.04)", async () => {
     renderPanel(new FakeUnassigned(), "/");
     const nav = await screen.findByRole("navigation", { name: "Main" });
-    expect(within(nav).getByRole("link", { name: "Needs project assignment" })).toHaveAttribute(
-      "href",
-      "/connections/unassigned",
-    );
+    expect(
+      await within(nav).findByRole("link", { name: /^Needs assignment \(\d+\)$/ }),
+    ).toHaveAttribute("href", "/connections/unassigned");
   });
 });
 

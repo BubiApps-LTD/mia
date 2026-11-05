@@ -62,7 +62,7 @@ describe("provider dialog", () => {
     expect(how).toHaveAttribute("aria-expanded", "false");
     expect(how).toHaveTextContent("About 2 min");
     fireEvent.click(how);
-    expect(within(dialog).getByRole("link", { name: /Open Example Ads setup/ })).toHaveAttribute(
+    expect(within(dialog).getByRole("link", { name: /Open Example Ads/ })).toHaveAttribute(
       "href",
       "https://console.example.com/",
     );
@@ -73,6 +73,20 @@ describe("provider dialog", () => {
       GUIDE,
     );
     expect(within(dialog).queryByRole("link", { name: /setup guide/i })).toBeNull();
+  });
+
+  it("keeps the export bucket out of the key guide, under its own advanced group (V-18, P13.23)", async () => {
+    const fake = new FakeSources();
+    fake.cards = [revenueCard()];
+    renderCatalog(fake);
+    const dialog = await openTile(/^Connect RevenueCat/);
+    expect(within(dialog).queryByLabelText("Folder inside the bucket (optional)")).toBeNull();
+    fireEvent.click(within(dialog).getByRole("button", { name: "More options" }));
+    const group = within(dialog).getByRole("group", { name: "Advanced: export bucket" });
+    expect(within(group).getByLabelText("Folder inside the bucket (optional)")).toBeInTheDocument();
+    // one link per guide step, named after the vendor, not "Open … setup" on every step
+    fireEvent.click(within(dialog).getByRole("button", { name: /How to get the key/ }));
+    expect(within(dialog).getAllByRole("link", { name: /^Open RevenueCat/ })).toHaveLength(1);
   });
 
   it("asks for the required fields before saving", async () => {

@@ -348,6 +348,17 @@ describe("projects", () => {
     expect(within(apps).getByText("Snap Notes")).toBeInTheDocument();
     expect(within(apps).getByText("iOS")).toBeInTheDocument();
     expect(within(cards).getByText("Also called: notes")).toBeInTheDocument();
+    // V-40: the whole card opens the project, with a chevron; U-35: "New project" is a dialog
+    const card = within(cards).getAllByRole("listitem")[0] as HTMLElement;
+    expect(card.className).toContain("hover:shadow-md");
+    expect(card.querySelector("svg.lucide-chevron-right")).not.toBeNull();
+    expect(within(card).getByRole("link", { name: "Snap Notes" }).className).toContain(
+      "after:inset-0",
+    );
+    expect(screen.queryByRole("form", { name: "New project" })).toBeNull();
+    fireEvent.click(screen.getByRole("link", { name: "New project" }));
+    const dialog = await screen.findByRole("dialog", { name: "New project" });
+    expect(within(dialog).getByRole("form", { name: "New project" })).toBeInTheDocument();
 
     type("Project name", "Habit Harbor");
     type("Other project names (optional)", "habits, hh");
@@ -502,6 +513,19 @@ describe("projects", () => {
     expect(await screen.findByRole("list", { name: "GitHub tokens" })).toHaveTextContent(
       "Acme org · expires 2027-01-31",
     );
+    // U-37, U-47: one clear sentence, a read-only badge, and "Name (optional)" above "Token"
+    const tokenForm = screen.getByRole("form", { name: "Connect GitHub token" });
+    expect(tokenForm).toHaveTextContent(
+      "Each token covers one GitHub user or organization; add one per organization.",
+    );
+    expect(tokenForm).toHaveTextContent("Read-only: MIA never writes to your repositories");
+    const labels = within(tokenForm)
+      .getAllByRole("textbox")
+      .map((el) => el.id);
+    expect(labels).toHaveLength(1); // the token is a password field
+    const name = within(tokenForm).getByLabelText("Name (optional)");
+    const token = within(tokenForm).getByLabelText("Token");
+    expect(name.compareDocumentPosition(token) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     type("Repository", "acme/mono");
     type("Paths", "../outside");
     click("Add repository");
@@ -559,9 +583,14 @@ describe("projects", () => {
     renderPanel(server, "/projects/p-1");
     await screen.findByRole("heading", { level: 1, name: "Snap" });
     await openTab("Settings");
+    // V-39: a plain heading and a description that says what it is for
+    expect(screen.getByRole("heading", { level: 2, name: "Name" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Description (optional)")).toHaveAccessibleDescription(
+      "A sentence your agent sees about this project.",
+    );
     type("Project name", "Snap Notes");
     type("Other project names (optional)", "notes, snap");
-    click("Save");
+    click("Save project");
     await screen.findByRole("heading", { level: 1, name: "Snap Notes" });
     expect(await screen.findByRole("status")).toHaveTextContent("Saved.");
     expect(server.projects[0]?.aliases).toEqual(["notes", "snap"]);

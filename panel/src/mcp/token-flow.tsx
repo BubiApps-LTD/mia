@@ -14,7 +14,7 @@ type Project = McpTab["projects"][number];
 const PERMISSION_LABELS: Record<Permission, string> = {
   read: "Read data: browse tables and run queries",
   propose:
-    "Propose ad changes and request syncs. Each ad change requires your approval in the panel.",
+    "Suggest ad changes and request syncs. Each ad change waits for your approval in the panel.",
 };
 
 const PERMISSION_ORDER: Permission[] = ["read", "propose"];

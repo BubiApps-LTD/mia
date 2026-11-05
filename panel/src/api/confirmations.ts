@@ -21,7 +21,7 @@ export const CONFIRMATIONS: Readonly<Record<string, string | null>> = {
   "POST /api/actions/{action_id}/execute": null,
   "POST /api/actions/{action_id}/verify-manual": null,
   "POST /api/actions/{action_id}/reject": "Change rejected",
-  "POST /api/actions/{action_id}/undo": "Undo proposed",
+  "POST /api/actions/{action_id}/undo": "Undo ready for your approval",
   "POST /api/actions/{action_id}/dismiss-manual": "Marked as not done",
   "PUT /api/actions/settings/account-limit": "Account limit saved",
   "PUT /api/actions/settings/budget-ceiling": "Budget ceiling saved",

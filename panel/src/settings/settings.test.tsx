@@ -63,7 +63,8 @@ class FakeSettings {
       created_at: "2026-10-31T08:00:00Z",
       last_seen_at: "2026-10-31T09:00:00Z",
       expires_at: "2026-11-07T08:00:00Z",
-      user_agent: "Firefox",
+      user_agent:
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
       current: true,
     },
     {
@@ -71,7 +72,8 @@ class FakeSettings {
       created_at: "2026-10-29T08:00:00Z",
       last_seen_at: "2026-10-30T09:00:00Z",
       expires_at: "2026-11-05T08:00:00Z",
-      user_agent: "Safari",
+      user_agent:
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1",
       current: false,
     },
   ];
@@ -319,7 +321,7 @@ describe("settings page", () => {
     await screen.findByRole("heading", { level: 1, name: "Settings" });
     const backups = await section("Backups");
     expect(within(backups).getByRole("list", { name: "Local backups" })).toHaveTextContent(
-      "2026-10-30 03:00 UTC · 2.0 KB · mia-2026-10-30.tar",
+      /Oct 30(, 2026)?, 3:00 AM · 2\.0 KB · mia-2026-10-30\.tar/,
     );
     fireEvent.change(within(backups).getByLabelText("Local backups to keep"), {
       target: { value: "14" },
@@ -350,10 +352,19 @@ describe("settings page", () => {
     const server = new FakeSettings();
     renderPanel(server, "/settings/repos");
     const region = await section("Files agents cannot access");
-    expect(await within(region).findByText(".env *.pem")).toBeInTheDocument();
+    // V-35: each built-in pattern is its own chip, so a pattern never breaks mid-word
+    const built = await within(region).findByRole("list", { name: "Built-in protected files" });
+    expect(
+      within(built)
+        .getAllByRole("listitem")
+        .map((li) => li.textContent),
+    ).toEqual([".env", "*.pem"]);
+    for (const chip of within(built).getAllByRole("listitem")) {
+      expect(chip.className).toContain("whitespace-nowrap");
+    }
     const box = within(region).getByRole("textbox");
     fireEvent.change(box, { target: { value: "*.secret\n\n config/prod/* " } });
-    fireEvent.click(within(region).getByRole("button", { name: "Save" }));
+    fireEvent.click(within(region).getByRole("button", { name: "Save patterns" }));
     expect(await within(region).findByText("Protected files saved.")).toBeInTheDocument();
     expect(server.requests.at(-1)).toMatchObject({
       method: "PUT",
@@ -421,10 +432,13 @@ describe("settings page", () => {
     await within(password).findByText(/Password changed/);
     expect(getCsrfToken()).toBe("fresh");
 
+    // V-41: the password is asked only after "Set up two-factor sign-in"
+    expect(within(twoFactor).queryByLabelText("Password")).toBeNull();
+    fireEvent.click(within(twoFactor).getByRole("button", { name: "Set up two-factor sign-in" }));
     fireEvent.change(within(twoFactor).getByLabelText("Password"), {
       target: { value: "new password longer" },
     });
-    fireEvent.click(within(twoFactor).getByRole("button", { name: "Set up two-factor sign-in" }));
+    fireEvent.click(within(twoFactor).getByRole("button", { name: "Continue" }));
     await within(twoFactor).findByText("JBSWY3DPEHPK3PXP");
     fireEvent.change(within(twoFactor).getByLabelText("Code from the app"), {
       target: { value: "123456" },
@@ -435,19 +449,53 @@ describe("settings page", () => {
       await within(twoFactor).findByRole("button", { name: "Turn off two-factor sign-in" }),
     ).toBeInTheDocument();
 
-    const sessions = within(await section("Sessions")).getByRole("list", { name: "Sessions" });
-    expect(sessions).toHaveTextContent("Firefox");
-    expect(sessions).toHaveTextContent("this browser");
-    fireEvent.click(within(sessions).getByRole("button", { name: "Sign out" }));
-    await screen.findByText(/Firefox/);
+    // V-12: the browser in words, local times with UTC on hover, no raw user-agent string
+    const sessionsSection = await section("Sessions");
+    const sessions = within(sessionsSection).getByRole("list", { name: "Sessions" });
+    const rows = within(sessions).getAllByRole("listitem");
+    expect(rows[0]).toHaveTextContent(
+      /^Chrome on Windows · This browser · Signed in Oct 31(, 2026)?, 8:00 AM · Active now$/,
+    );
+    expect(within(rows[0] as HTMLElement).getByText(/Oct 31/)).toHaveAttribute(
+      "title",
+      "2026-10-31 08:00 UTC",
+    );
+    expect(rows[1]).toHaveTextContent(/^Safari on iOS · Signed in Oct 29(, 2026)?, 8:00 AM/);
+    expect(sessions).not.toHaveTextContent("Mozilla");
+    fireEvent.click(
+      within(sessionsSection).getByRole("button", { name: "Sign out all other sessions" }),
+    );
+    await waitFor(() => {
+      expect(within(sessions).getAllByRole("listitem")).toHaveLength(1);
+    });
     expect(server.requests.some((r) => r.method === "DELETE")).toBe(true);
+    expect(
+      within(sessionsSection).queryByRole("button", { name: "Sign out all other sessions" }),
+    ).toBeNull();
 
     const key = await section("Encryption key");
     expect(key).toHaveTextContent("mk_0123456789abcdef");
-    expect(key).toHaveTextContent("Ready to rotate.");
+    expect(within(key).getByRole("heading", { name: "Rotate encryption key" })).toBeInTheDocument();
+    expect(key).toHaveTextContent("Use this if you think the key file leaked.");
+    expect(key).not.toHaveTextContent("Ready to rotate.");
     expect(key).toHaveTextContent(
       "docker exec mia mia rotate-key --keep-old-key --new-key-file /data/mia_master_key.new",
     );
+    // both commands have a Copy button that copies exactly the command
+    const writes: string[] = [];
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: {
+        writeText: (text: string) => {
+          writes.push(text);
+          return Promise.resolve();
+        },
+      },
+    });
+    fireEvent.click(within(key).getByRole("button", { name: "Copy the rotate command" }));
+    expect(writes).toEqual([
+      "docker exec mia mia rotate-key --keep-old-key --new-key-file /data/mia_master_key.new",
+    ]);
   });
 
   it("shows the logs as plain text and filters by level", async () => {
@@ -470,9 +518,15 @@ describe("settings page", () => {
     renderPanel(new FakeSettings(), "/settings/about");
     await screen.findByRole("heading", { level: 1, name: "Settings" });
     const about = await section("About");
-    expect(about).toHaveTextContent("MIA 0.0.0");
+    expect(about).toHaveTextContent("VersionMIA 0.0.0");
     expect(about).toHaveTextContent("AGPL-3.0-only");
-    expect(about).toHaveTextContent("Published snapshot 4 · 2026-10-31 09:00 UTC");
+    // V-34: when the data was last updated, in words; the internals under "Technical details"
+    expect(about).toHaveTextContent(/DataLast updated Oct 31(, 2026)?, 9:00 AM/);
+    const details = within(about).getByText("Technical details").closest("details");
+    expect(details).not.toBeNull();
+    expect(details).toHaveTextContent("State schema");
+    expect(details).toHaveTextContent("Published snapshot4");
+    expect(details).not.toHaveAttribute("open");
   });
 
   it("is linked from the sidebar (P13.04)", async () => {

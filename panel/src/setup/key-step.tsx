@@ -221,7 +221,7 @@ export function KeyStep({
       </dl>
       <p
         role="note"
-        className="flex items-start gap-2 rounded-lg border-2 border-warning/40 bg-warning-soft p-3 text-sm text-foreground"
+        className="flex items-start gap-2 rounded-lg border border-warning/40 bg-warning-soft p-3 text-sm text-foreground"
       >
         <TriangleAlertIcon className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden="true" />
         <span data-key-loss="">{KEY_LOSS_LINE}</span>

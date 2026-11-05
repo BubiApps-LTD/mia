@@ -144,7 +144,7 @@ export function SetupChecklist({ items }: { items: readonly ChecklistItem[] }) {
   return (
     <section
       aria-labelledby="finish-setting-up"
-      className="space-y-3 rounded-xl border-2 border-border bg-card p-4"
+      className="space-y-3 rounded-xl border border-border bg-card p-4"
     >
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h2 id="finish-setting-up" className="text-lg font-semibold">
@@ -174,32 +174,34 @@ export function SetupChecklist({ items }: { items: readonly ChecklistItem[] }) {
 
 /** "Needs your attention": one row per problem with exactly one fix action; a calm line when empty. */
 export function AttentionList({ items }: { items: readonly AttentionItem[] }) {
+  // V-40: with nothing to fix the section collapses to one line, without a heading of its own
+  if (items.length === 0) {
+    return (
+      <p className="flex items-center gap-1.5 text-sm text-muted-foreground" data-attention="none">
+        <CircleCheckIcon className="size-4 text-success" aria-hidden="true" />
+        All good: nothing needs your attention.
+      </p>
+    );
+  }
   return (
     <section aria-labelledby="needs-attention" className="space-y-3">
       <h2 id="needs-attention" className="text-lg font-semibold">
         Needs your attention
       </h2>
-      {items.length === 0 ? (
-        <p className="flex items-center gap-1.5 text-sm text-muted-foreground">
-          <CircleCheckIcon className="size-4 text-success" aria-hidden="true" />
-          Nothing needs your attention.
-        </p>
-      ) : (
-        <ul
-          className="divide-y divide-border rounded-xl border-2 border-border"
-          aria-label="Problems to fix"
-        >
-          {items.map((item) => (
-            <li key={item.key} className="flex flex-wrap items-center justify-between gap-2 p-3">
-              <span className="flex items-center gap-2">
-                <TriangleAlertIcon className="size-4 shrink-0 text-warning" aria-hidden="true" />
-                {item.text}
-              </span>
-              <FixLink target={item.action.target}>{item.action.label}</FixLink>
-            </li>
-          ))}
-        </ul>
-      )}
+      <ul
+        className="divide-y divide-border rounded-xl border border-border"
+        aria-label="Problems to fix"
+      >
+        {items.map((item) => (
+          <li key={item.key} className="flex flex-wrap items-center justify-between gap-2 p-3">
+            <span className="flex items-center gap-2">
+              <TriangleAlertIcon className="size-4 shrink-0 text-warning" aria-hidden="true" />
+              {item.text}
+            </span>
+            <FixLink target={item.action.target}>{item.action.label}</FixLink>
+          </li>
+        ))}
+      </ul>
     </section>
   );
 }

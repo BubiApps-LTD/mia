@@ -268,9 +268,7 @@ async function walkPages(page: Page): Promise<void> {
 
   await visit(page, "/actions", "approvals");
   await visit(page, "/actions/guardrails", "guardrails");
-  await page
-    .getByRole("switch", { name: /Write master switch: allow approved changes to ad accounts/ })
-    .click();
+  await page.getByRole("switch", { name: /Allow ad account changes/ }).click();
   await shoot(page, "dialog-allow-ad-account-changes", "dialog");
   await page.getByRole("alertdialog").getByRole("button", { name: "Cancel" }).click();
   await expect(page.getByRole("alertdialog")).toHaveCount(0);
