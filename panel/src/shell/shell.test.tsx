@@ -3,7 +3,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { createApiClient, getCsrfToken, setCsrfToken } from "@/api/client";
@@ -554,17 +554,17 @@ describe("keyboard and accessibility (P13.04)", () => {
     expect(wrapper).toHaveAttribute("data-state", "collapsed");
   });
 
-  it("has no critical or serious axe findings on every signed-in page", async () => {
-    for (const page of PAGES) {
+  // One test per page, so each full audit has its own time budget (P13.35).
+  for (const page of PAGES) {
+    it(`has no critical or serious axe findings on ${page.path}`, async () => {
       renderAt(new FakePanel(), page.path);
       const crumbs = await screen.findByRole("navigation", { name: "Breadcrumb" });
       await waitFor(() => {
         expect(within(crumbs).getAllByRole("listitem")).toHaveLength(page.crumbs.length);
       });
       await expectAccessible();
-      cleanup();
-    }
-  });
+    });
+  }
 
   it("has no critical or serious axe findings with a sidebar menu open", async () => {
     renderAt(new FakePanel(), "/");
