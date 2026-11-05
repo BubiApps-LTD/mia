@@ -1013,6 +1013,8 @@ class RevenueCatConnector:
 
     gap_streams: frozenset[str] = frozenset({CHARTS_STREAM})
     """The day stream the daily gap scan checks: a ``charts`` pull covers exactly the days of its window."""
+    bound_selector: str = PROJECT_SELECTOR
+    """Every pull reads the connection's bound RevenueCat projects: history is backfilled per project."""
 
     def lake_accounts(self, scope: PullScope) -> tuple[str, ...]:
         """The lake accounts this connection's pulls write: its bound RevenueCat projects."""

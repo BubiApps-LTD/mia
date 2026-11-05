@@ -13,7 +13,9 @@ The app's scheduler (``mia.connectors.pulls``) calls a connector's
 
 A connector also names the streams the daily gap scan checks (``gap_streams``: day streams whose pull covers
 exactly the days of its window) and the lake accounts its pulls write (``lake_accounts(scope)``), so the gap
-scan reads only this connection's days (U-09).
+scan reads only this connection's days (U-09). A connector whose pulls read bound parts names their
+``selector_type`` (``bound_selector``): its history backfill waits until a part is bound and runs again for
+every part bound later, reading only the parts that miss the chunk's days.
 """
 
 from collections.abc import Callable, Mapping, Sequence

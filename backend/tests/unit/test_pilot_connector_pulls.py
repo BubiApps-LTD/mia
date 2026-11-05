@@ -319,3 +319,83 @@ async def _drain(scheduler: Scheduler) -> None:
     tasks = list(scheduler._tasks)
     if tasks:
         await asyncio.gather(*tasks)
+
+
+# --- backfill of the bound parts (P11 review r1) -----------------------------------------------------------
+
+
+def _backfill_of(engine: Engine, connection_id: str, stream: str) -> list[Job]:
+    return [j for j in JobQueue(engine).jobs(kind=JobKind.BACKFILL) if (j.source_id, j.stream) == (
+        connection_id, stream
+    )]  # fmt: skip
+
+
+def _finish_backfill(engine: Engine) -> None:
+    """Every queued backfill chunk ran (the history arrived)."""
+    queue = JobQueue(engine)
+    for job in queue.jobs(kind=JobKind.BACKFILL, status=JobStatus.QUEUED):
+        assert queue.claim(job.job_id, NOW)
+        queue.complete(job.job_id, NOW)
+
+
+def test_a_bound_part_connection_queues_its_backfill_once_the_part_is_bound(
+    engine: Engine, data_dir: Path, master_key_file: Path
+) -> None:
+    # the connection passed its test before the user bound a RevenueCat project: nothing to backfill yet
+    _connect(engine, master_key_file, "conn-rc", "revenuecat", level="project")
+    shipped = RevenueCatConnector()
+    pulls = _pulls(engine, data_dir / "lake", shipped, RC_CREDENTIAL, FakeRevenueCatApi())
+    pulls.plans()
+    pulls.plans()
+    assert _backfill_of(engine, "conn-rc", "charts") == []
+
+    # binding the project queues the year of charts history on the next tick, once (an app restart too)
+    ProjectStore(engine).bind(PROJECT, "conn-rc", "rc_project", RC_PROJECT)
+    pulls.plans()
+    charts = _backfill_of(engine, "conn-rc", "charts")
+    declared = shipped.spec.stream("charts")
+    assert min(j.window_start for j in charts if j.window_start) == NOW.date() - timedelta(
+        days=declared.backfill_depth_days
+    )
+    assert charts[0].window_end == NOW.date() - timedelta(days=declared.schedule.publication_lag_days)
+    pulls.plans()
+    _pulls(engine, data_dir / "lake", shipped, RC_CREDENTIAL, FakeRevenueCatApi()).plans()
+    assert len(_backfill_of(engine, "conn-rc", "charts")) == len(charts)
+
+
+async def test_a_part_bound_later_gets_its_own_backfill_and_only_it_is_pulled(
+    engine: Engine, data_dir: Path, master_key_file: Path
+) -> None:
+    _connect(engine, master_key_file, "conn-ga4", "ga4", (("ga4_property", ga4_fake.DOCS_PROPERTY),))
+    lake = data_dir / "lake"
+    key = ga4_fake.docs_key()
+    properties = [*ga4_fake.docs_sample(), ga4_fake.FakeProperty(ga4_fake.OTHER_PROPERTY, "Other app")]
+    api = ga4_fake.FakeGa4Api(properties=properties, public_key=key.public_key())
+    shipped = Ga4Connector()
+    pulls = _pulls(engine, lake, shipped, ga4_fake.docs_credential(key), api)
+    pulls.plans()
+    first = _backfill_of(engine, "conn-ga4", "events_daily")
+    assert first
+    backfill = Job(1, JobKind.BACKFILL, "conn-ga4", "events_daily", *WINDOW, Priority.BACKFILL, 1,
+                   JobStatus.RUNNING)  # fmt: skip
+    await pulls.handlers()[JobKind.BACKFILL](backfill)
+    assert _pulled(lake, "ga4")["events_daily"] == {ga4_fake.DOCS_PROPERTY}
+    _finish_backfill(engine)
+    pulls.plans()
+    assert len(_backfill_of(engine, "conn-ga4", "events_daily")) == len(first)  # nothing new to backfill
+
+    # a second property bound later gets the history backfill queued again
+    ProjectStore(engine).bind(PROJECT, "conn-ga4", "ga4_property", ga4_fake.OTHER_PROPERTY)
+    pulls.plans()
+    queued = [j for j in _backfill_of(engine, "conn-ga4", "events_daily") if j.status is JobStatus.QUEUED]
+    assert len(queued) == len(first)
+    # its chunks read only the property that misses the window: the first one already holds it
+    before = sum(1 for r in LakeIndex.read(lake).pulls if r.stream == "events_daily")
+    await pulls.handlers()[JobKind.BACKFILL](backfill)
+    pulls_now = [r for r in LakeIndex.read(lake).pulls if r.stream == "events_daily"]
+    assert len(pulls_now) == before + 1
+    assert _pulled(lake, "ga4")["events_daily"] == {ga4_fake.DOCS_PROPERTY, ga4_fake.OTHER_PROPERTY}
+    assert pulls.covered_days("conn-ga4", "events_daily") >= {date(2026, 1, d) for d in (5, 6, 7)}
+    # once every bound property holds the window, a backfill chunk of it pulls nothing
+    await pulls.handlers()[JobKind.BACKFILL](backfill)
+    assert sum(1 for r in LakeIndex.read(lake).pulls if r.stream == "events_daily") == len(pulls_now)

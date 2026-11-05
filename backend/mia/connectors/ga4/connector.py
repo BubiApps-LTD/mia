@@ -526,6 +526,8 @@ class Ga4Connector:
 
     gap_streams: frozenset[str] = frozenset(r.stream for r in DEFAULT_REPORTS)
     """The day streams the daily gap scan checks: a report pull covers exactly the days of its window."""
+    bound_selector: str = PROPERTY_SELECTOR
+    """Every pull reads the connection's bound GA4 properties: history is backfilled per bound property."""
 
     def lake_accounts(self, scope: PullScope) -> tuple[str, ...]:
         """The lake accounts this connection's report pulls write: its bound GA4 properties."""
