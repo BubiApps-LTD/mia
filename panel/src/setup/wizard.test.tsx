@@ -238,7 +238,8 @@ class FakePanel {
             connections: this.connections,
           },
         ]);
-      case "POST /api/sources/example_revenue/connections":
+      // P11.17 review: "Test and save" is one call that saves the key only once it works
+      case "POST /api/sources/example_revenue/connect":
         expect(body).toEqual({
           display_name: "Example Revenue",
           values: { key: "sk_test_1" },
@@ -249,15 +250,17 @@ class FakePanel {
           display_name: "Example Revenue",
           level: "project",
           owner_project_id: "p-abc",
-          status: "untested",
+          status: "active",
           credential_set: true,
           needs_sign_in: false,
           expires_at: null,
         });
-        return json({ connection: { connection_id: "conn-rev" } }, 201);
-      case "POST /api/connections/conn-rev/test":
-        for (const c of this.connections) c.status = "active";
-        return json({ ok: true, message: "Reached 1 project.", error: null, status: "active" });
+        return json({
+          ok: true,
+          message: "Reached 1 project.",
+          error: null,
+          connection_id: "conn-rev",
+        });
       case "GET /api/connections":
         return json(
           this.connections.map((c) => ({

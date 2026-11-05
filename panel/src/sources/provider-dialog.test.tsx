@@ -99,7 +99,9 @@ describe("provider dialog", () => {
     expect(fake.posts()).toEqual([]);
   });
 
-  it("tests on save, keeps a failed connection for a retry, then assigns a part to the project", async () => {
+  // P11.17 review (blocker, U-08): the key was saved before its test, so a failed key left a saved
+  // secret in the form. Now the key is tested first and saved only when it works.
+  it("tests the key before saving, saves nothing of a failed key, then assigns a part", async () => {
     const fake = new FakeSources();
     fake.tests.push({ ok: true, message: "Reached 2 ad accounts.", error: null, status: "active" });
     renderCatalog(fake);
@@ -114,29 +116,30 @@ describe("provider dialog", () => {
       "href",
       GUIDE,
     );
-    expect(fake.posts().map((r) => r.route)).toEqual([
-      "POST /api/sources/example_ads/connections",
-      "POST /api/connections/conn-new/test",
-    ]);
-    expect(fake.posts()[0]?.body).toEqual({
-      display_name: "Example Ads",
-      values: { token: "tok-secret", region: "eu" },
-    }); // an account-level connection belongs to no project
-    // P11.17: a failed key stays in its field with the reason under it, ready to correct
+    // one call tests the typed key; nothing is created or saved first
+    expect(fake.posts()).toEqual([
+      {
+        route: "POST /api/sources/example_ads/connect",
+        body: { display_name: "Example Ads", values: { token: "tok-secret", region: "eu" } },
+      },
+    ]); // an account-level connection belongs to no project
+    expect(fake.cards[0]?.connections).toEqual([]);
+    // P11.17: the failed key was never saved, so it stays in its field, ready to correct
     expect(screen.getByLabelText("API token")).toHaveValue("tok-secret");
-    expect(screen.getByText(/correct the key and test again/)).toBeInTheDocument();
+    expect(
+      screen.getByText("Nothing was saved; correct the key and test again."),
+    ).toBeInTheDocument();
 
-    // the retry replaces the saved connection's credential instead of creating a second connection
+    // the retry is a new test of the corrected key; it never makes a second connection
     fireEvent.change(screen.getByLabelText("API token"), { target: { value: "tok-fixed" } });
     fireEvent.change(screen.getByLabelText("Region"), { target: { value: "eu" } });
     click("Test and save");
     await screen.findByText(/Assign what belongs to this project/);
     expect(fake.posts().map((r) => r.route)).toEqual([
-      "POST /api/sources/example_ads/connections",
-      "POST /api/connections/conn-new/test",
-      "PUT /api/connections/conn-new/credential",
-      "POST /api/connections/conn-new/test",
+      "POST /api/sources/example_ads/connect",
+      "POST /api/sources/example_ads/connect",
     ]);
+    expect(fake.cards[0]?.connections.map((c) => c.connection_id)).toEqual(["conn-new"]);
     expect(screen.getByRole("list", { name: "Steps" })).toHaveTextContent("Assign");
     expect(screen.getByText(/^Key works/)).toBeInTheDocument();
 
@@ -191,10 +194,12 @@ describe("provider dialog", () => {
       "Key verified",
     );
     expect(fake.requests.some((r) => r.route.endsWith("/discover"))).toBe(false);
-    expect(fake.posts()[0]).toEqual({
-      route: "POST /api/sources/revenuecat/connections",
-      body: { display_name: "RevenueCat", values: { api_key: "sk_1" }, project_id: "p-snap" },
-    });
+    expect(fake.posts()).toEqual([
+      {
+        route: "POST /api/sources/revenuecat/connect",
+        body: { display_name: "RevenueCat", values: { api_key: "sk_1" }, project_id: "p-snap" },
+      },
+    ]);
   });
 
   // P11.17 (pilot friction): the owner could not tell whether "Test and save" had worked and pasted the
@@ -206,7 +211,7 @@ describe("provider dialog", () => {
     renderCatalog(fake);
     const dialog = await openTile(/^Connect RevenueCat/);
     fireEvent.change(screen.getByLabelText("Secret API key"), { target: { value: "sk_1" } });
-    const releaseTest = fake.hold("POST /api/connections/conn-rc/test");
+    const releaseTest = fake.hold("POST /api/sources/revenuecat/connect");
     click("Test and save");
     const button = await within(dialog).findByRole("button", { name: "Testing the key…" });
     expect(button).toBeDisabled();
@@ -216,7 +221,7 @@ describe("provider dialog", () => {
     fireEvent.submit(within(dialog).getByRole("form"));
     fireEvent.submit(within(dialog).getByRole("form"));
     await waitFor(() => {
-      expect(fake.requests.some((r) => r.route === "POST /api/connections/conn-rc/test")).toBe(
+      expect(fake.requests.some((r) => r.route === "POST /api/sources/revenuecat/connect")).toBe(
         true,
       );
     });
@@ -227,10 +232,7 @@ describe("provider dialog", () => {
     expect(screen.getByLabelText("Secret API key")).toHaveValue(""); // U-08: dropped once it works
     releaseSources();
     expect(await screen.findByText("Connected · key works")).toBeInTheDocument();
-    expect(fake.posts().map((r) => r.route)).toEqual([
-      "POST /api/sources/revenuecat/connections",
-      "POST /api/connections/conn-rc/test",
-    ]);
+    expect(fake.posts().map((r) => r.route)).toEqual(["POST /api/sources/revenuecat/connect"]);
     // no toast for the save: the dialog shows the result in place
     expect(screen.queryByText("Connection saved")).toBeNull();
   });
@@ -278,8 +280,10 @@ describe("provider dialog", () => {
     fireEvent.click(within(confirm).getByRole("button", { name: "Replace key" }));
     expect(await screen.findByText("Connected · key works")).toBeInTheDocument();
     expect(fake.posts()).toEqual([
-      { route: "PUT /api/connections/conn-rc/credential", body: { values: { api_key: "sk_2" } } },
-      { route: "POST /api/connections/conn-rc/test", body: null },
+      {
+        route: "POST /api/sources/revenuecat/connect",
+        body: { values: { api_key: "sk_2" }, connection_id: "conn-rc", project_id: "p-snap" },
+      },
     ]);
     await waitFor(
       () => {
@@ -316,6 +320,95 @@ describe("provider dialog", () => {
     });
     expect(fake.posts()).toEqual([]);
     expect(screen.getByLabelText("Secret API key")).toHaveValue("sk_3");
+  });
+
+  // P11.17 review (major): with two RevenueCat connections in a project (left by the earlier repeated
+  // saves), "Replace key" on the second one replaced the first one's key.
+  it("replaces the key of the connection Manage shows, not the project's first one", async () => {
+    const fake = new FakeSources();
+    const owned = { level: "project" as const, owner_project_id: "p-snap" };
+    fake.cards = [
+      revenueCard([
+        connection({ ...owned, connection_id: "conn-rc", display_name: "RevenueCat" }),
+        connection({ ...owned, connection_id: "conn-rc-2", display_name: "RevenueCat 2" }),
+      ]),
+    ];
+    fake.tests = [{ ok: true, message: "Reached 1 project.", error: null, status: "active" }];
+    renderCatalog(fake);
+    const dialog = await openTile(/^Manage RevenueCat/);
+    fireEvent.change(within(dialog).getByLabelText("Connection"), {
+      target: { value: "conn-rc-2" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Replace key" }));
+    fireEvent.change(screen.getByLabelText("Secret API key"), { target: { value: "sk_2" } });
+    click("Test and save");
+    const confirm = await screen.findByRole("alertdialog");
+    expect(confirm).toHaveTextContent("RevenueCat 2 already has a key for this project.");
+    fireEvent.click(within(confirm).getByRole("button", { name: "Replace key" }));
+    expect(await screen.findByText("Connected · key works")).toBeInTheDocument();
+    expect(fake.posts()).toEqual([
+      {
+        route: "POST /api/sources/revenuecat/connect",
+        body: { values: { api_key: "sk_2" }, connection_id: "conn-rc-2", project_id: "p-snap" },
+      },
+    ]);
+  });
+
+  // P11.17 review (major, U-09): after a failed replacement the dialog kept project A's connection, so a
+  // key typed for project B skipped B's confirm and was saved into A's connection.
+  it("never sends a key for another project to the first project's connection", async () => {
+    const fake = new FakeSources();
+    fake.projectId = null;
+    fake.projects = [
+      { project_id: "p-snap", name: "Snap Notes", apps: [] },
+      { project_id: "p-run", name: "Run Club", apps: [] },
+    ];
+    fake.cards = [
+      revenueCard([
+        connection({
+          connection_id: "conn-rc",
+          display_name: "RevenueCat",
+          level: "project",
+          owner_project_id: "p-snap",
+        }),
+      ]),
+    ];
+    fake.tests = [
+      {
+        ok: false,
+        message: null,
+        error: { kind: "PermissionMissing", reason: "The key lacks a permission.", fix_url: null },
+        status: "auth_error",
+      },
+      { ok: true, message: "Reached 1 project.", error: null, status: "active" },
+    ];
+    renderCatalog(fake);
+    const dialog = await openTile(/^Manage RevenueCat/);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Connect another" }));
+    await screen.findByRole("option", { name: "Run Club" });
+    fireEvent.change(screen.getByLabelText("Project"), { target: { value: "p-snap" } });
+    fireEvent.change(screen.getByLabelText("Secret API key"), { target: { value: "sk_a" } });
+    click("Test and save");
+    fireEvent.click(
+      within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Replace key" }),
+    );
+    expect(await screen.findByText("The key lacks a permission.")).toBeInTheDocument();
+    // project B has no connection yet: no replace confirm, and its key makes B's own connection
+    fireEvent.change(screen.getByLabelText("Project"), { target: { value: "p-run" } });
+    fireEvent.change(screen.getByLabelText("Secret API key"), { target: { value: "sk_b" } });
+    click("Test and save");
+    expect(await screen.findByText("Connected · key works")).toBeInTheDocument();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(fake.posts()).toEqual([
+      {
+        route: "POST /api/sources/revenuecat/connect",
+        body: { values: { api_key: "sk_a" }, connection_id: "conn-rc", project_id: "p-snap" },
+      },
+      {
+        route: "POST /api/sources/revenuecat/connect",
+        body: { values: { api_key: "sk_b" }, display_name: "RevenueCat", project_id: "p-run" },
+      },
+    ]);
   });
 
   // Regression (P13 review r1): a shared OAuth source went to Assign, where discovery needs the token the

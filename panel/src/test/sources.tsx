@@ -122,6 +122,7 @@ export function revenueCard(connections: CardConnection[] = []): SourceCard {
 export class FakeSources {
   cards: SourceCard[] = [adsCard()];
   projectId: string | null = "p-snap";
+  projects = [{ project_id: "p-snap", name: "Snap Notes", apps: [] as unknown[] }];
   requests: { route: string; body: unknown }[] = [];
   tests: ConnectionTestResult[] = [
     {
@@ -186,7 +187,7 @@ export class FakeSources {
       case "GET /api/connections":
         return json([]);
       case "GET /api/projects":
-        return json([{ project_id: "p-snap", name: "Snap Notes", apps: [] }]);
+        return json(this.projects);
       case "POST /api/sources/example_ads/connections":
         // the saved card keeps its other fields (an OAuth variant stays OAuth)
         this.cards = this.cards.map((c) =>
@@ -213,6 +214,9 @@ export class FakeSources {
             : c,
         );
         return json({ connection: { connection_id: "conn-rc" } }, 201);
+      case "POST /api/sources/example_ads/connect":
+      case "POST /api/sources/revenuecat/connect":
+        return json(this.testAndSave(url.pathname.split("/")[3] ?? "", body));
       case "PUT /api/connections/conn-new/credential":
         return json({ connection: { connection_id: "conn-new" } });
       case "PUT /api/connections/conn-rc/credential":
@@ -238,6 +242,41 @@ export class FakeSources {
         return json({ detail: `unexpected ${route}` }, 500);
     }
   };
+
+  /**
+   * `POST /api/sources/{source}/connect` (P11.17 review): the next test result; like the API, a failed key
+   * saves nothing, and a working one is saved as a new connection or over the named one.
+   */
+  private testAndSave(source: string, body: unknown) {
+    const result = this.tests.length > 1 ? this.tests.shift() : this.tests[0];
+    const sent = body as { connection_id?: string; display_name?: string; project_id?: string };
+    if (result === undefined || !result.ok) {
+      return { ok: false, message: null, error: result?.error ?? null, connection_id: null };
+    }
+    const id = sent.connection_id ?? (source === "revenuecat" ? "conn-rc" : "conn-new");
+    this.cards = this.cards.map((c) => {
+      if (c.source !== source) return c;
+      if (sent.connection_id !== undefined) {
+        return {
+          ...c,
+          connections: c.connections.map((k) =>
+            k.connection_id === id ? { ...k, status: "active" } : k,
+          ),
+        };
+      }
+      const made =
+        source === "revenuecat"
+          ? connection({
+              connection_id: id,
+              display_name: sent.display_name ?? "RevenueCat",
+              level: "project",
+              owner_project_id: sent.project_id ?? null,
+            })
+          : connection({ connection_id: id, display_name: sent.display_name ?? "Example Ads" });
+      return { ...c, connections: [...c.connections, made] };
+    });
+    return { ok: true, message: result.message, error: null, connection_id: id };
+  }
 
   posts(): { route: string; body: unknown }[] {
     return this.requests.filter((r) => !r.route.startsWith("GET"));

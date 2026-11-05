@@ -7,6 +7,11 @@
   generated from ``auth.credential_schema``, the source's constraint notice and its existing connections.
 - ``POST /api/sources/{source}/connections``: create a connection with its credential (sealed in the
   vault, never shown again, U-08). A project-level connection names its owner project.
+- ``POST /api/sources/{source}/connect``: "Test and save" (P11.17 review): test the typed credential first
+  and persist it only once the source accepts it, as a new connection or over the named connection's key.
+  A failed key leaves nothing behind (no connection, no vault record, the old key and status untouched), so
+  the panel never holds a saved credential in a form (U-08); a replacement must name a connection of this
+  source and, for a project-only source, of the project it is typed for (U-09).
 - ``POST /api/connections/{id}/test``: the connector's ``test_connection``; a failure comes back as a
   readable reason with a link to the fix, and the connection's status follows (``auth_error`` turns the
   card red, J-09). A passed test plans the first sync of every stream that is on and has none planned
@@ -119,6 +124,18 @@ class SourceConnect(_Body):
     values: dict[str, str] = Field(max_length=50)
 
 
+class SourceTestAndSave(_Body):
+    """The typed credential of "Test and save"; nothing is persisted unless the source accepts it."""
+
+    connection_id: str | None = Field(default=None, min_length=1, max_length=64)
+    """Replace this connection's key; ``None`` creates a new connection."""
+    display_name: str | None = Field(default=None, min_length=1, max_length=200)
+    """The new connection's name; required without ``connection_id``."""
+    project_id: str | None = Field(default=None, max_length=64)
+    """The owner project of a project-level source, new or replaced (U-09); refused for an account one."""
+    values: dict[str, str] = Field(max_length=50)
+
+
 class CardError(_Body):
     kind: str
     reason: str
@@ -132,6 +149,14 @@ class ConnectionTestResult(_Body):
     error: CardError | None
     status: str
     """The connection's status after the test (``active``, ``auth_error``…)."""
+
+
+class TestAndSaveResult(_Body):
+    ok: bool
+    message: str | None
+    error: CardError | None
+    connection_id: str | None
+    """The saved connection, only when the key worked; a failed key saves nothing."""
 
 
 class DiscoveredPartInfo(_Body):
@@ -205,6 +230,41 @@ def _status_after(store: ProjectStore, connection: Connection, error: ConnectorE
     if new != connection.status:
         store.set_connection_status(connection.connection_id, new)
     return new
+
+
+def _check_owner(store: ProjectStore, spec: ConnectorSpec, project_id: str | None) -> None:
+    """A project-level source names an existing owner project; an account-level one names none."""
+    if spec.connection_level is ConnectionLevel.PROJECT:
+        if project_id is None:
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_CONTENT, f"{spec.display_name} is connected per project"
+            )
+        if store.snapshot().project(project_id) is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, f"project {project_id} does not exist")
+    elif project_id is not None:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            f"{spec.display_name} is connected once for every project; mark this project's part after"
+            " discovery",
+        )
+
+
+def _replaced(
+    store: ProjectStore, spec: ConnectorSpec, connection_id: str, project_id: str | None
+) -> Connection:
+    """The connection whose key "Test and save" replaces: this source's, of the typed-for project (U-09)."""
+    connection = _connection(store, connection_id)
+    if connection.source != spec.id:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            f"connection {connection_id} is not a {spec.display_name} one",
+        )
+    if connection.owner_project_id != project_id:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            f"connection {connection_id} does not belong to the project this key is for",
+        )
+    return connection
 
 
 def _timeout(spec: ConnectorSpec) -> TransientError:
@@ -281,19 +341,7 @@ async def create_source_connection(
     if not _is_card(spec):
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"{source} has no source card")
     store = ProjectStore(state_engine(request))
-    if spec.connection_level is ConnectionLevel.PROJECT:
-        if body.project_id is None:
-            raise HTTPException(
-                status.HTTP_422_UNPROCESSABLE_CONTENT, f"{spec.display_name} is connected per project"
-            )
-        if store.snapshot().project(body.project_id) is None:
-            raise HTTPException(status.HTTP_404_NOT_FOUND, f"project {body.project_id} does not exist")
-    elif body.project_id is not None:
-        raise HTTPException(
-            status.HTTP_422_UNPROCESSABLE_CONTENT,
-            f"{spec.display_name} is connected once for every project; mark this project's part after"
-            " discovery",
-        )
+    _check_owner(store, spec, body.project_id)
     values = validate_credential(spec, body.values)
     connection_id = f"{spec.id.replace('_', '-')}-{secrets.token_hex(4)}"
     try:
@@ -309,6 +357,60 @@ async def create_source_connection(
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from None
     vault_of(request).put(credential_record_id(connection_id), Secret(json.dumps(values, sort_keys=True)))
     return connection_detail(request, connection_id)
+
+
+@router.post("/sources/{source}/connect", operation_id="testAndSaveSourceConnection")
+async def test_and_save(
+    source: Annotated[str, Path(min_length=1, max_length=41)], body: SourceTestAndSave, request: Request
+) -> TestAndSaveResult:
+    """Test the typed credential, then save it only if the source accepts it (P11.17 review, U-08, U-09)."""
+    connector = _card_connector(request, source)
+    spec = connector.spec
+    if not _is_card(spec):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, f"{source} has no source card")
+    store = ProjectStore(state_engine(request))
+    _check_owner(store, spec, body.project_id)
+    replaced = (
+        None if body.connection_id is None else _replaced(store, spec, body.connection_id, body.project_id)
+    )
+    if replaced is None and body.display_name is None:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "a new connection needs its name")
+    values = validate_credential(spec, body.values)
+    for value in values.values():
+        REDACTOR.register(str(value))  # each field, before the source can echo it back (S-01)
+    try:
+        check = await asyncio.wait_for(connector.test_connection(values), CALL_TIMEOUT_SECONDS)
+    except TimeoutError:
+        failure: ConnectorError = _timeout(spec)
+    except ConnectorError as exc:
+        failure = exc
+    else:
+        if replaced is None:
+            connection_id = f"{spec.id.replace('_', '-')}-{secrets.token_hex(4)}"
+            try:
+                store.add_connection(
+                    connection_id,
+                    source=spec.id,
+                    level=spec.connection_level.value,
+                    display_name=body.display_name or spec.display_name,
+                    owner_project_id=body.project_id,
+                    status="active",
+                )
+            except ProjectModelError as exc:
+                raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from None
+        else:
+            connection_id = replaced.connection_id
+        vault_of(request).put(credential_record_id(connection_id), Secret(json.dumps(values, sort_keys=True)))
+        if replaced is not None and replaced.status != "active":
+            store.set_connection_status(connection_id, "active")
+        # like a passed connection test (P13.31): the first sync is planned where the scheduler pulls
+        if getattr(request.app.state, "pulls_connectors", False) is True:
+            plan_first_sync(state_engine(request), connection_id, spec, datetime.now(UTC))
+        return TestAndSaveResult(
+            ok=True, message=REDACTOR.redact(check.message), error=None, connection_id=connection_id
+        )
+    # nothing is saved and an existing connection keeps its key and status
+    return TestAndSaveResult(ok=False, message=None, error=_card_error(failure, spec), connection_id=None)
 
 
 @router.post("/connections/{connection_id}/test", operation_id="testConnection")

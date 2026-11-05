@@ -1601,6 +1601,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sources/{source}/connect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Test And Save
+         * @description Test the typed credential, then save it only if the source accepts it (P11.17 review, U-08, U-09).
+         */
+        post: operations["testAndSaveSourceConnection"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sources/{source}/connections": {
         parameters: {
             query?: never;
@@ -3164,6 +3184,22 @@ export interface components {
                 [key: string]: string;
             };
         };
+        /**
+         * SourceTestAndSave
+         * @description The typed credential of "Test and save"; nothing is persisted unless the source accepts it.
+         */
+        SourceTestAndSave: {
+            /** Connection Id */
+            connection_id?: string | null;
+            /** Display Name */
+            display_name?: string | null;
+            /** Project Id */
+            project_id?: string | null;
+            /** Values */
+            values: {
+                [key: string]: string;
+            };
+        };
         /** SqlRequest */
         SqlRequest: {
             /**
@@ -3308,6 +3344,16 @@ export interface components {
             sources: string[];
             /** Table */
             table: string;
+        };
+        /** TestAndSaveResult */
+        TestAndSaveResult: {
+            /** Connection Id */
+            connection_id: string | null;
+            error: components["schemas"]["CardError"] | null;
+            /** Message */
+            message: string | null;
+            /** Ok */
+            ok: boolean;
         };
         /** TotpCode */
         TotpCode: {
@@ -6151,6 +6197,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SourceCard"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    testAndSaveSourceConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SourceTestAndSave"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TestAndSaveResult"];
                 };
             };
             /** @description Validation Error */

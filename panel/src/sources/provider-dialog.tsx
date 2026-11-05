@@ -111,8 +111,8 @@ export const CONNECTED_CLOSE_MS = 1000;
  * P11.17 (pilot friction): "Test and save" is one click with a visible result. A key source that needs
  * no Assign shows "Connected · key works" with its mark for `CONNECTED_CLOSE_MS` and the dialog closes
  * by itself onto a list that already has the source; a shared source goes on to Assign instead. A
- * project-only source of a project keeps one connection: Manage offers "Replace key", and saving over
- * an existing one asks first, then replaces its credential.
+ * project-only source of a project keeps one connection: Manage offers "Replace key" for the connection
+ * it shows, and saving over an existing one asks first, then replaces that connection's credential.
  */
 export function ProviderDialog({
   card,
@@ -132,6 +132,8 @@ export function ProviderDialog({
   );
   const [step, setStep] = useState<Step>("connect");
   const [connectionId, setConnectionId] = useState<string | null>(null);
+  // P11.17 review: "Replace key" replaces the connection Manage shows, not the project's first one
+  const [replacing, setReplacing] = useState<string | null>(null);
   const [assigned, setAssigned] = useState(false);
   const shared = card.connection_level === "account";
   const level = LEVEL_TEXT[card.connection_level];
@@ -173,6 +175,7 @@ export function ProviderDialog({
               // A project-only source in a project has its one key; elsewhere another can be added.
               shared || projectId === null
                 ? () => {
+                    setReplacing(null);
                     setMode("connect");
                     setStep("connect");
                   }
@@ -181,7 +184,8 @@ export function ProviderDialog({
             onReplaceKey={
               // P11.17: its one key is replaced in place, after a confirm, never a second connection
               !shared && projectId !== null && !oauth
-                ? () => {
+                ? (id: string) => {
+                    setReplacing(id);
                     setMode("connect");
                     setStep("connect");
                   }
@@ -195,7 +199,7 @@ export function ProviderDialog({
               <ConnectStep
                 card={card}
                 projectId={projectId}
-                connectionId={connectionId}
+                replacing={replacing}
                 onSaved={setConnectionId}
                 onPassed={() => {
                   setStep(withAssign ? "assign" : oauth ? "done" : "connected");
@@ -445,24 +449,27 @@ function CredentialFields({
 }
 
 /**
- * Connect: the form generated from the connector's credential schema, then the test. A failed test keeps
- * the saved connection and the typed values, with the reason under them; the next attempt replaces its
- * credential instead of creating a second connection. The values are dropped once the key works and are
- * never shown again (U-08). While it runs the button says what happens ("Testing the key…", then
- * "Saving…" while the lists behind the dialog refresh), the fields are disabled and a second submit is
- * ignored (P11.17). A project-only source whose project already has a connection replaces that one's key
- * after a confirm.
+ * Connect: the form generated from the connector's credential schema, then "Test and save". The typed key
+ * is tested first and saved only once the source accepts it (`POST /api/sources/{source}/connect`, P11.17
+ * review): a failed key saves nothing, so it may stay in its field with the reason under it, ready to
+ * correct, and a retry never makes a second connection. A saved key is dropped from the form at once and
+ * never shown again (U-08). While it runs the button says what happens ("Testing the key…", then "Saving…"
+ * while the lists behind the dialog refresh), the fields are disabled and a second submit is ignored
+ * (P11.17). Replacing a key asks first and names its connection: the one Manage showed ("Replace key"), or
+ * the chosen project's own connection of a project-only source; the API refuses a connection of another
+ * project (U-09). An OAuth source has nothing to test before its browser sign-in, so it is saved as typed.
  */
 function ConnectStep({
   card,
   projectId,
-  connectionId,
+  replacing,
   onSaved,
   onPassed,
 }: {
   card: SourceCard;
   projectId: string | null;
-  connectionId: string | null;
+  /** The connection whose key is replaced ("Replace key" in Manage); `null` for a new one. */
+  replacing: string | null;
   onSaved: (connectionId: string) => void;
   onPassed: () => void;
 }) {
@@ -486,13 +493,17 @@ function ConnectStep({
   const oauth = card.auth_type === "oauth2_user";
   const askOwner = card.connection_level === "project" && projectId === null;
   const ownerId = projectId ?? owner;
-  // P11.17: the project's own connection of a project-only source; saving replaces its key
+  // P11.17: the connection whose key is replaced: the one Manage showed, else the chosen project's own
+  // connection of a project-only source (recomputed when the project changes, so never another's, U-09)
   const existing =
-    connectionId === null && card.connection_level === "project" && ownerId !== ""
-      ? card.connections.find((c) => c.level === "project" && c.owner_project_id === ownerId)
-      : undefined;
-  const target = connectionId ?? existing?.connection_id ?? null;
+    replacing !== null
+      ? card.connections.find((c) => c.connection_id === replacing)
+      : card.connection_level === "project" && ownerId !== ""
+        ? card.connections.find((c) => c.level === "project" && c.owner_project_id === ownerId)
+        : undefined;
+  const target = existing?.connection_id ?? null;
 
+  /** An OAuth source: saved as typed, the test follows its browser sign-in. */
   async function save(): Promise<string | null> {
     if (target !== null) {
       const { data, error: refused } = await client.PUT(
@@ -503,7 +514,6 @@ function ConnectStep({
         setError(errorMessage(refused, "The credential could not be saved."));
         return null;
       }
-      if (target !== connectionId) onSaved(target);
       return target;
     }
     const { data, error: refused } = await client.POST("/api/sources/{source}/connections", {
@@ -518,39 +528,41 @@ function ConnectStep({
       setError(errorMessage(refused, "The connection could not be saved."));
       return null;
     }
-    onSaved(data.connection.connection_id);
     return data.connection.connection_id;
+  }
+
+  /** "Test and save" of a key source: the API saves the key only if the source accepts it. */
+  async function testAndSave(): Promise<string | null> {
+    const { data, error: refused } = await client.POST("/api/sources/{source}/connect", {
+      params: { path: { source: card.source } },
+      body: {
+        values,
+        ...(target === null ? { display_name: name.trim() } : { connection_id: target }),
+        ...(card.connection_level === "project" ? { project_id: ownerId } : {}),
+      },
+    });
+    if (data === undefined) {
+      setError(errorMessage(refused, "The key could not be tested. Nothing was saved."));
+      return null;
+    }
+    if (!data.ok || data.connection_id === null) {
+      // nothing was saved, so the typed key may stay in its field, ready to correct (P11.17, U-08)
+      if (data.error === null) setError("The key did not work. Nothing was saved.");
+      else setFailure(data.error);
+      return null;
+    }
+    return data.connection_id;
   }
 
   async function run() {
     running.current = true;
     setPhase(oauth ? "saving" : "testing");
     try {
-      const saved = await save();
+      const saved = oauth ? await save() : await testAndSave();
       if (saved === null) return;
-      if (oauth) {
-        // The token comes from the browser sign-in; the test runs once it is there.
-        setValues({});
-        await refresh();
-        onPassed();
-        return;
-      }
-      const { data, error: refused } = await client.POST("/api/connections/{connection_id}/test", {
-        params: { path: { connection_id: saved } },
-      });
-      if (data === undefined) {
-        void refresh();
-        setError(errorMessage(refused, "The connection was saved but could not be tested."));
-        return;
-      }
-      if (!data.ok) {
-        // the typed key stays in its field with the reason under it, ready to correct (P11.17)
-        void refresh();
-        setFailure(data.error);
-        return;
-      }
       setPhase("saving");
-      setValues({}); // U-08: dropped once it works, never shown again
+      setValues({}); // U-08: a saved key is dropped at once and never shown again
+      onSaved(saved);
       await refresh();
       onPassed();
     } finally {
@@ -667,7 +679,7 @@ function ConnectStep({
         {failure === null ? null : (
           <>
             <FailureText error={failure} />
-            <p className="text-sm">The connection is saved; correct the key and test again.</p>
+            <p className="text-sm">Nothing was saved; correct the key and test again.</p>
           </>
         )}
         <DialogFooter>
@@ -803,8 +815,11 @@ function ManageView({
   projectId: string | null;
   initialConnectionId: string | undefined;
   onConnectAnother: (() => void) | null;
-  /** A project-only source of a project: its one key is replaced, never joined by a second (P11.17). */
-  onReplaceKey: (() => void) | null;
+  /**
+   * A project-only source of a project: the shown connection's key is replaced, never joined by a second
+   * (P11.17).
+   */
+  onReplaceKey: ((connectionId: string) => void) | null;
   onDone: () => void;
 }) {
   const connections = card.connections;
@@ -890,8 +905,13 @@ function ManageView({
             Connect another
           </Button>
         )}
-        {onReplaceKey === null ? null : (
-          <Button variant="outline" onClick={onReplaceKey}>
+        {onReplaceKey === null || current === undefined ? null : (
+          <Button
+            variant="outline"
+            onClick={() => {
+              onReplaceKey(current.connection_id);
+            }}
+          >
             Replace key
           </Button>
         )}

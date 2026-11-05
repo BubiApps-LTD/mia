@@ -474,14 +474,17 @@ async function fakeKeySourceApi(page: Page, setup: unknown): Promise<{ creates: 
     const json = (body: unknown, code = 200) =>
       route.fulfill({ status: code, contentType: "application/json", body: JSON.stringify(body) });
     if (request.method() === "POST") {
-      if (path === "/api/sources/adapty/connections") {
+      // P11.17 review: one call tests the key and saves it only once it works
+      if (path === "/api/sources/adapty/connect") {
         state.creates += 1;
         state.connected = true;
-        return json({ connection: summary() }, 201);
-      }
-      if (path === "/api/connections/conn-adapty/test") {
         state.tested = true;
-        return json({ ok: true, message: "Reached 1 app.", error: null, status: "active" });
+        return json({
+          ok: true,
+          message: "Reached 1 app.",
+          error: null,
+          connection_id: "conn-adapty",
+        });
       }
       return json({ detail: `not in the e2e fixture: POST ${path}` }, 404);
     }
