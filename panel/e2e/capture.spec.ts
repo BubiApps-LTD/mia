@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 
 import { decodePng } from "./png";
-import { type Fake, mirror } from "./readiness";
+import { type Fake, mirror, nameKey } from "./readiness";
 
 // P13.15: the screen capture harness for the persona verification tour and the G-JUDGE gate. It runs only
 // with MIA_CAPTURE=1 (`pnpm capture`), on a fresh instance of its own (scripts/e2e-server.sh, a new data
@@ -198,7 +198,7 @@ function discovered(source: string | undefined) {
  * readiness the walk sets).
  */
 async function fakeProviderApi(page: Page): Promise<Fake> {
-  const fake: Fake = { tested: new Set(), sources: new Map(), readiness: null };
+  const fake: Fake = { tested: new Set(), sources: new Map(), readiness: null, names: new Map() };
   await page.route("**/api/**", async (route) => {
     const request = route.request();
     const url = new URL(request.url());
@@ -219,10 +219,22 @@ async function fakeProviderApi(page: Page): Promise<Fake> {
         kind === "test"
           ? { ok: true, message: "Reached 1 RevenueCat project.", error: null, status: "active" }
           : discovered(fake.sources.get(id));
+      if (kind === "discover" && "parts" in body) {
+        // P13.31: the reads name what this discovery reported, as the backend's part names would
+        for (const part of body.parts as {
+          selector_type: string;
+          selector_value: string;
+          name?: string;
+        }[]) {
+          if (part.name !== undefined) {
+            fake.names?.set(nameKey(id, part.selector_type, part.selector_value), part.name);
+          }
+        }
+      }
       await route.fulfill({ contentType: "application/json", body: JSON.stringify(body) });
       return;
     }
-    if (request.method() !== "GET" || fake.tested.size === 0) {
+    if (request.method() !== "GET" || (fake.tested.size === 0 && fake.names?.size === 0)) {
       await route.continue();
       return;
     }

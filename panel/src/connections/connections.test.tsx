@@ -634,6 +634,59 @@ describe("connections", () => {
     expect(screen.queryByText("No failed pull.")).toBeNull();
   });
 
+  it("takes Last sync from the data feed rows, so the card and the rows agree (P13.31)", async () => {
+    const server = new FakeConnections();
+    server.credential = { token: "x" };
+    server.lastSyncAt = null;
+    const now = Date.now();
+    const newest = new Date(now - 5 * 60_000).toISOString();
+    server.streams = server.streams.map((st, index) => ({
+      ...st,
+      last_success_at: index === 0 ? newest : new Date(now - 3 * 3_600_000).toISOString(),
+    }));
+    renderPanel(server, "/connections/conn-ex");
+    await screen.findByRole("heading", { level: 1, name: "Example Ads (Studio)" });
+    const summary = screen.getByLabelText("Status summary");
+    expect(summary).toHaveTextContent("Last sync5 min ago");
+    expect(summary).not.toHaveTextContent("Never");
+  });
+
+  it("names accounts in the Assignments table with plain columns (P13.31, R-27, V-05)", async () => {
+    const server = new FakeConnections();
+    server.credential = { token: "x" };
+    const base = server.detail.bind(server);
+    server.detail = () => {
+      const detail = base();
+      return {
+        ...detail,
+        connection: { ...detail.connection, source: "google_ads" },
+        bindings: detail.bindings.map((b) =>
+          b.selector_value === "act_1"
+            ? { ...b, selector_value: "1234567890", name: "Snap Notes Ads" }
+            : b,
+        ),
+      };
+    };
+    renderPanel(server, "/connections/conn-ex");
+    const table = await screen.findByRole("table", {
+      name: "Accounts and apps of this connection and their projects",
+    });
+    expect(
+      within(table)
+        .getAllByRole("columnheader")
+        .map((h) => h.textContent),
+    ).toEqual(["Project", "Account or app", "Added by"]);
+    const rows = within(table)
+      .getAllByRole("row")
+      .slice(1)
+      .map((r) => [...r.querySelectorAll("td")].map((td) => td.textContent));
+    expect(rows).toEqual([
+      ["Snap Notes", "Snap Notes Ads (123-456-7890)", "You"],
+      ["Run Club", "Ad account act_2", "MIA"],
+    ]);
+    expect(table).not.toHaveTextContent(/Part|By you/);
+  });
+
   it("disconnects after a confirm that names the source and its projects; data stays (P13.19)", async () => {
     const server = new FakeConnections();
     server.credential = { token: "x" };
@@ -782,6 +835,15 @@ describe("sign in with the user's own OAuth client (P4.08)", () => {
       );
       const summary = document.querySelector('dl[aria-label="Status summary"]');
       expect(summary).toHaveTextContent("Next syncWaits for Google sign-in");
+      // P13.31: the card asks for the sign-in instead of "Key: Never expires", and has no Sync errors
+      expect(summary).toHaveTextContent("Sign-inNeeded");
+      expect(summary).not.toHaveTextContent(/Never expires|Sync errors/);
+      // Test is off with its reason until the sign-in
+      const test = screen.getByRole("button", { name: "Test" });
+      expect(test).toBeDisabled();
+      expect(test).toHaveAccessibleDescription(
+        "Sign in with Google first: Test checks the signed-in account.",
+      );
       expect(screen.queryByText("Not scheduled")).toBeNull();
       const rows = document.querySelectorAll("[data-feed-status]");
       expect([...rows].map((r) => r.textContent)).toEqual([
@@ -1000,7 +1062,13 @@ describe("connection detail header and sections (P13.10)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Find apps and campaigns" }));
     const found = await screen.findByRole("table", { name: "Found with this credential" });
     expect(within(found).getByRole("row", { name: /Studio main/ })).toHaveTextContent("Snap Notes");
-    fireEvent.click(within(found).getByRole("button", { name: "Assign Studio spare" }));
+    // P13.31 (V-05): plain columns, the account named with its ID, never "Part"
+    expect(
+      within(found)
+        .getAllByRole("columnheader")
+        .map((h) => h.textContent),
+    ).toEqual(["Account or app", "Project"]);
+    fireEvent.click(within(found).getByRole("button", { name: "Assign Studio spare (act_9)" }));
 
     const dialog = await screen.findByRole("dialog", { name: "Assign to a project" });
     expect(within(dialog).getByLabelText("What to assign")).toHaveValue("ad_account/act_9");
@@ -1018,9 +1086,14 @@ describe("connection detail header and sections (P13.10)", () => {
     expect(within(found).getByRole("row", { name: /Studio spare/ })).toHaveTextContent("Run Club");
     // the Assignments table follows the refreshed connection
     const assigned = await screen.findByRole("table", {
-      name: "Parts of this connection and their projects",
+      name: "Accounts and apps of this connection and their projects",
     });
-    await within(assigned).findByText("act_9");
+    await within(assigned).findByText("Ad account act_9");
+    expect(
+      within(assigned)
+        .getAllByRole("columnheader")
+        .map((h) => h.textContent),
+    ).toEqual(["Project", "Account or app", "Added by"]);
   });
 
   it("opens Assign from the header, discovering first, and offers only free parts", async () => {
@@ -1036,7 +1109,7 @@ describe("connection detail header and sections (P13.10)", () => {
       within(part)
         .getAllByRole("option")
         .map((o) => o.textContent),
-    ).toEqual(["Studio spare · Ad account · act_9"]);
+    ).toEqual(["Studio spare (act_9)"]);
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
     await waitFor(() => {
       expect(screen.queryByRole("dialog")).toBeNull();
@@ -1296,6 +1369,25 @@ describe("data readiness (P13.18)", () => {
     expect(firstSyncText({ ...IDLE, next_run_at: "2026-10-31T12:20:00Z" }, now)).toMatch(
       /^The first sync starts at .+ \(in about 20 min\)\.$/,
     );
+  });
+
+  // Regression (P13.31, R-06, V-01): a key that just passed its test has its first sync planned for
+  // that moment; no screen says "No first sync is planned yet" or a clock time that has passed.
+  it("says a first sync planned for now starts in a moment on every screen", () => {
+    const planned = { ...IDLE, next_run_at: "2026-10-31T12:00:00Z" };
+    expect(firstSyncText(planned, now)).toBe("The first sync starts in a moment.");
+    const c = { ...verified, display_name: "RevenueCat", sync: planned };
+    expect(connectionHealth(c, now).text).toBe("First sync queued");
+    expect(syncLine(c, now)?.text).toBe("Starts in a moment");
+    expect(firstSyncLine(c, now)).toBe("First sync starts in a moment");
+    expect(noSyncReason(c, now)).toBeNull();
+    for (const text of [
+      firstSyncText(planned, now),
+      syncLine(c, now)?.text,
+      firstSyncLine(c, now),
+    ]) {
+      expect(text).not.toMatch(/No first sync|any moment now|planned yet/);
+    }
   });
 
   it("Sync now on the connection page queues a sync and the state follows", async () => {

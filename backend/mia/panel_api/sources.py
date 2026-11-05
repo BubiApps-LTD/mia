@@ -9,7 +9,8 @@
   vault, never shown again, U-08). A project-level connection names its owner project.
 - ``POST /api/connections/{id}/test``: the connector's ``test_connection``; a failure comes back as a
   readable reason with a link to the fix, and the connection's status follows (``auth_error`` turns the
-  card red, J-09).
+  card red, J-09). A passed test plans the first sync of every stream that is on and has none planned
+  (``next_due`` = now, P13.31), so the panel says when it starts.
 - ``POST /api/connections/{id}/discover``: the accounts, apps and properties the credential sees, each
   with the project it is bound to; the owner marks the project's parts with ``POST
   /api/projects/{id}/bindings``.
@@ -23,7 +24,7 @@ import asyncio
 import json
 import secrets
 from collections.abc import Mapping
-from datetime import UTC
+from datetime import UTC, datetime
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, status
@@ -37,6 +38,7 @@ from mia.panel_api.connections import (
     ConnectionDetail,
     connection_detail,
     needs_sign_in,
+    plan_first_sync,
     source_connectors,
     state_engine,
     vault_of,
@@ -323,11 +325,14 @@ async def test_connection(connection_id: ConnectionId, request: Request) -> Conn
     except ConnectorError as exc:
         failure = exc
     else:
+        new_status = _status_after(store, connection, None)
+        # P13.31 (R-06, V-01): a verified key gets its first sync planned right away
+        plan_first_sync(state_engine(request), connection_id, connector.spec, datetime.now(UTC))
         return ConnectionTestResult(
             ok=True,
             message=REDACTOR.redact(check.message),
             error=None,
-            status=_status_after(store, connection, None),
+            status=new_status,
         )
     return ConnectionTestResult(
         ok=False,

@@ -10,6 +10,7 @@ connection's status follows; discovered parts carry the project they are bound t
 
 import copy
 from collections.abc import Iterator, Mapping, Sequence
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -31,6 +32,8 @@ from mia.connectors.base.errors import (
 )
 from mia.connectors.base.spec import AuthType, ConnectorSpec, SpecError, load_spec, parse_spec
 from mia.panel_api.security import CSRF_HEADER, SESSION_COOKIE, csrf_token
+from mia.scheduler import JobQueue
+from mia.scheduler.model import from_text
 from mia.state import SqliteRecordStore
 from mia.state.connections import credential_record_id
 from mia.state.projects import ProjectStore
@@ -296,6 +299,41 @@ def test_a_passing_test_activates_the_connection(
     assert connectors["example_ads"].calls == ["test"]
 
 
+def test_a_passing_test_plans_the_first_sync(client: TestClient) -> None:
+    """P13.31 (R-06, V-01): a verified key has its first sync planned, so no screen says "none planned"."""
+    connection_id = _connect(client)
+    before = client.get(f"/api/connections/{connection_id}").json()["connection"]["sync"]
+    assert before["next_run_at"] is None
+    engine = client.app.state.state_engine  # type: ignore[attr-defined]
+    queue = JobQueue(engine)
+    streams = [s["name"] for s in client.get(f"/api/connections/{connection_id}").json()["streams"]]
+    assert len(streams) >= 2
+    # a feed that is off gets no plan
+    off = streams[-1]
+    response = client.patch(
+        f"/api/connections/{connection_id}/streams/{off}", json={"enabled": False}, headers=_headers(client)
+    )
+    assert response.status_code == 200, response.text
+    started = datetime.now(UTC).replace(microsecond=0)
+    assert _post(client, f"/api/connections/{connection_id}/test").json()["ok"] is True
+    for stream in streams[:-1]:
+        due = queue.next_due(connection_id, stream)
+        assert due is not None
+        assert started <= from_text(due) <= datetime.now(UTC)
+    assert queue.next_due(connection_id, off) is None
+    sync = client.get(f"/api/connections/{connection_id}").json()["connection"]["sync"]
+    assert sync["next_run_at"] is not None
+    # a repeated test never moves a planned run
+    later = datetime(2030, 1, 1, tzinfo=UTC)
+    queue.set_next_due(connection_id, streams[0], later)
+    assert _post(client, f"/api/connections/{connection_id}/test").json()["ok"] is True
+    assert from_text(queue.next_due(connection_id, streams[0]) or "") == later
+    # a failed test plans nothing
+    rejected = _connect(client, "bad")
+    assert _post(client, f"/api/connections/{rejected}/test").json()["ok"] is False
+    assert all(queue.next_due(rejected, s) is None for s in streams)
+
+
 @pytest.mark.parametrize(
     ("token", "kind", "needle", "fix", "status"),
     [
@@ -363,6 +401,9 @@ def test_discovery_lists_parts_with_their_project(client: TestClient) -> None:
     # P13.26 (R-27): the reported name is kept, so the project's Sources tab names the account.
     detail = client.get("/api/projects/p-snap").json()
     assert [(b["selector_value"], b["name"]) for b in detail["bindings"]] == [("act_1", "Snap Notes Ads")]
+    # P13.31 (R-27, V-05): the connection page's assignment table names the account too
+    page = client.get(f"/api/connections/{connection_id}").json()
+    assert [(b["selector_value"], b["name"]) for b in page["bindings"]] == [("act_1", "Snap Notes Ads")]
     failed = _post(client, f"/api/connections/{_connect(client, 'bad')}/discover").json()
     assert (failed["ok"], failed["parts"], failed["error"]["fix_url"]) == (False, [], GUIDE)
 

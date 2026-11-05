@@ -2129,6 +2129,8 @@ export interface components {
              * @enum {string}
              */
             method: "auto" | "manual";
+            /** Name */
+            name?: string | null;
             /** Project Id */
             project_id: string;
             /** Project Name */

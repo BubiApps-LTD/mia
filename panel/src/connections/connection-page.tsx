@@ -48,7 +48,13 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { AssignDialog } from "@/connections/assign";
-import { type Discovery, partLabel, useConnectionTest, useDiscovery } from "@/connections/checks";
+import {
+  type Discovery,
+  discoveredText,
+  partText,
+  useConnectionTest,
+  useDiscovery,
+} from "@/connections/checks";
 import {
   FailureText,
   HealthBadge,
@@ -72,7 +78,14 @@ import {
   formatUtc,
   useConnectionUpdate,
 } from "@/connections/shared";
-import { lastSyncText, nextRunText, noSyncReason, signInProvider } from "@/connections/state";
+import {
+  lastSyncText,
+  newestFeedSync,
+  nextRunText,
+  noSyncReason,
+  signInProvider,
+  testBlockedText,
+} from "@/connections/state";
 import { credentialLabel } from "@/sources/field-label";
 import { ProviderMark } from "@/sources/provider-mark";
 import { isProviderId } from "@/sources/shared";
@@ -111,6 +124,8 @@ function ConnectionView({ detail }: { detail: ConnectionDetail }) {
   // `undefined`: closed; `null`: open without a part chosen; a part: opened from its row
   const [assigning, setAssigning] = useState<DiscoveredPartInfo | null | undefined>(undefined);
   const canCheck = detail.connector_available && c.credential_set;
+  // P13.31: an OAuth source before sign-in has nothing to test yet; the button says why it is off
+  const testBlocked = canCheck && c.needs_sign_in;
   const openAssign = (part: DiscoveredPartInfo | null) => {
     setAssigning(part);
   };
@@ -135,8 +150,9 @@ function ConnectionView({ detail }: { detail: ConnectionDetail }) {
             {detail.connector_available ? <SyncNowButton connection={c} /> : null}
             <Button
               variant="outline"
-              disabled={!canCheck || tester.busy}
+              disabled={!canCheck || testBlocked || tester.busy}
               onClick={() => void tester.run()}
+              {...(testBlocked ? { "aria-describedby": "connection-test-blocked" } : {})}
             >
               <PlugZapIcon aria-hidden="true" />
               Test
@@ -166,6 +182,11 @@ function ConnectionView({ detail }: { detail: ConnectionDetail }) {
           </div>
         </div>
         <StatusSummary detail={detail} />
+        {testBlocked ? (
+          <p id="connection-test-blocked" className="text-sm text-muted-foreground">
+            {testBlockedText(c.source)}
+          </p>
+        ) : null}
         {canCheck ? null : (
           <p className="text-sm text-muted-foreground">
             {detail.connector_available
@@ -217,19 +238,24 @@ function StatusSummary({ detail }: { detail: ConnectionDetail }) {
   const c = detail.connection;
   const next = c.sync.next_run_at === null ? null : nextRunText(c.sync.next_run_at);
   const failures = detail.errors.length;
+  // P13.31: "Last sync" is the newest one the data feed rows below show, so the two always agree
+  const lastSync = newestFeedSync(detail.streams) ?? c.last_sync_at;
   const items: { term: string; value: string; title?: string }[] = [
-    {
-      term: "Key",
-      value: c.credential_set
-        ? expiryText(c.expires_at)
-        : c.status === "disconnected"
-          ? "Deleted when you disconnected"
-          : "Not saved yet",
-    },
+    // P13.31: before an OAuth sign-in the key itself is not the point; "Never expires" misled
+    c.needs_sign_in
+      ? { term: "Sign-in", value: "Needed" }
+      : {
+          term: "Key",
+          value: c.credential_set
+            ? expiryText(c.expires_at)
+            : c.status === "disconnected"
+              ? "Deleted when you disconnected"
+              : "Not saved yet",
+        },
     {
       term: "Last sync",
-      value: lastSyncText(c.last_sync_at),
-      ...(c.last_sync_at === null ? {} : { title: formatUtc(c.last_sync_at) }),
+      value: lastSyncText(lastSync),
+      ...(lastSync === null ? {} : { title: formatUtc(lastSync) }),
     },
     {
       term: "Next sync",
@@ -243,14 +269,17 @@ function StatusSummary({ detail }: { detail: ConnectionDetail }) {
               : next.text,
       ...(next?.title === undefined ? {} : { title: next.title }),
     },
-    {
+  ];
+  // nothing syncs before the sign-in, so the card says nothing about sync errors then (P13.31)
+  if (!c.needs_sign_in) {
+    items.push({
       term: "Sync errors",
       value:
         failures === 0
           ? "No sync errors"
           : `${String(failures)} recent ${failures === 1 ? "error" : "errors"}`,
-    },
-  ];
+    });
+  }
   return (
     <dl
       aria-label="Status summary"
@@ -339,15 +368,16 @@ function AssignmentsSection({
         </Empty>
       ) : (
         <table className="w-full text-left text-sm">
-          <caption className="sr-only">Parts of this connection and their projects</caption>
+          <caption className="sr-only">
+            Accounts and apps of this connection and their projects
+          </caption>
           <thead>
             <tr className="border-b-2 border-border">
               <th scope="col" className="py-2">
                 Project
               </th>
-              <th scope="col">Part</th>
-              <th scope="col">ID</th>
-              <th scope="col">Assigned</th>
+              <th scope="col">Account or app</th>
+              <th scope="col">Added by</th>
             </tr>
           </thead>
           <tbody>
@@ -365,9 +395,8 @@ function AssignmentsSection({
                     {b.project_name}
                   </Link>
                 </td>
-                <td>{partLabel(b.selector_type)}</td>
-                <td className="font-mono">{b.selector_value}</td>
-                <td>{b.method === "auto" ? "Automatic" : "By you"}</td>
+                <td>{partText(detail.connection.source, b)}</td>
+                <td>{b.method === "auto" ? "MIA" : "You"}</td>
               </tr>
             ))}
           </tbody>
@@ -388,10 +417,8 @@ function AssignmentsSection({
           <thead>
             <tr className="border-b-2 border-border">
               <th scope="col" className="py-2">
-                Name
+                Account or app
               </th>
-              <th scope="col">Part</th>
-              <th scope="col">ID</th>
               <th scope="col">Project</th>
             </tr>
           </thead>
@@ -401,9 +428,7 @@ function AssignmentsSection({
                 key={`${part.selector_type}/${part.selector_value}`}
                 className="border-b border-border"
               >
-                <td className="py-2">{part.label}</td>
-                <td>{partLabel(part.selector_type)}</td>
-                <td className="font-mono">{part.selector_value}</td>
+                <td className="py-2">{discoveredText(detail.connection.source, part)}</td>
                 <td>
                   {part.project_id !== null ? (
                     (part.project_name ?? part.project_id)
@@ -411,7 +436,7 @@ function AssignmentsSection({
                     <Button
                       size="sm"
                       variant="outline"
-                      aria-label={`Assign ${part.label}`}
+                      aria-label={`Assign ${discoveredText(detail.connection.source, part)}`}
                       onClick={() => {
                         onAssign(part);
                       }}

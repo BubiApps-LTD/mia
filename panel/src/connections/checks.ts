@@ -12,6 +12,7 @@ import type {
 } from "@/api/client";
 import { errorMessage, useApi } from "@/api/context";
 import { CONNECTIONS_QUERY_KEY, connectionQueryKey, SOURCES_QUERY_KEY } from "@/api/queries";
+import { formatAccountId } from "@/lib/ad-account";
 import { SELECTOR_LABELS, useProjectUpdate } from "@/projects/shared";
 
 /** A part's kind in the panel's words ("Ad account"), the raw selector type when it has none. */
@@ -19,6 +20,34 @@ export function partLabel(selectorType: string): string {
   return selectorType in SELECTOR_LABELS
     ? SELECTOR_LABELS[selectorType as keyof typeof SELECTOR_LABELS]
     : selectorType;
+}
+
+/**
+ * A part in the panel's words with its ID in the network's format (P13.31, R-27, V-05): the reported name
+ * when there is one ("Snap Notes Ads (123-456-7890)"), else its kind and ID ("Ad account 123-456-7890",
+ * "Store app com.example.notes"). Never the word "Part".
+ */
+export function partText(
+  source: string,
+  part: { selector_type: string; selector_value: string; name?: string | null | undefined },
+): string {
+  const id =
+    part.selector_type === "ad_account"
+      ? formatAccountId(source, part.selector_value)
+      : part.selector_value;
+  const name = part.name?.trim();
+  if (name !== undefined && name !== "") return `${name} (${id})`;
+  return `${partLabel(part.selector_type)} ${id}`;
+}
+
+/**
+ * A discovered part's name: the reported name, else its label unless the label only repeats the ID (a
+ * Google Ads label is "Snap Notes Ads (1234567890, USD)", so it is never shown next to the formatted ID).
+ */
+export function discoveredText(source: string, part: DiscoveredPartInfo): string {
+  const label = part.label.trim();
+  const name = part.name ?? (label === "" || label.includes(part.selector_value) ? null : label);
+  return partText(source, { ...part, name });
 }
 
 export function partKey(

@@ -28,6 +28,7 @@ import {
   projectConnections,
   projectSources,
   projectStatus,
+  statusRepeated,
   shownAliases,
   waitingSyncs,
 } from "@/projects/overview-state";
@@ -112,13 +113,22 @@ export function ProjectOverviewTab() {
   const sources =
     connections.data === undefined ? undefined : projectSources(projectId, connections.data);
   const pending = pendingApprovals(projectId, actions.data);
+  const items =
+    connections.data === undefined
+      ? []
+      : attentionItems({ connections: connections.data, actions: actions.data, projectId }).filter(
+          (item) => item.key !== "approvals",
+        );
+  const waiting = connections.data === undefined ? [] : waitingSyncs(connections.data, projectId);
+  const status = sources === undefined ? undefined : projectStatus(project, sources);
   return (
     <div className="space-y-8">
       {project.description === null ? null : <p>{project.description}</p>}
       <QueryFallback query={connections} label="sources" />
-      {sources === undefined ? null : (
+      {status === undefined ? null : (
         <div className="flex flex-wrap items-center gap-3">
-          <StatusLine status={projectStatus(project, sources)} />
+          {/* P13.31: the same state is said once, by the list below when it says it */}
+          {statusRepeated(status, items, waiting) ? null : <StatusLine status={status} />}
           {pending > 0 ? (
             <Link
               to="/actions"
@@ -131,16 +141,7 @@ export function ProjectOverviewTab() {
           ) : null}
         </div>
       )}
-      {connections.data === undefined ? null : (
-        <AttentionList
-          items={attentionItems({
-            connections: connections.data,
-            actions: actions.data,
-            projectId,
-          }).filter((item) => item.key !== "approvals")}
-          waiting={waitingSyncs(connections.data, projectId)}
-        />
-      )}
+      {connections.data === undefined ? null : <AttentionList items={items} waiting={waiting} />}
       <section className="space-y-3" aria-labelledby="overview-apps">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <h2 id="overview-apps" className="text-lg font-semibold">

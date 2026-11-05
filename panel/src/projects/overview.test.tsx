@@ -821,7 +821,8 @@ describe("project Overview tab", () => {
     const sources = await screen.findByRole("list", { name: "Sources of this project" });
     expect(within(sources).getByText("Needs attention")).toBeInTheDocument();
     expect(within(sources).queryByText("RC Run")).toBeNull();
-    expect(screen.getByText("1 source needs attention")).toBeInTheDocument();
+    // P13.31: the attention row names the problem, so the status line does not say it a second time
+    expect(screen.queryByText("1 source needs attention")).toBeNull();
     expect(
       screen.getByRole("link", { name: "1 ad change waits for your approval" }),
     ).toHaveAttribute("href", "/actions");
@@ -848,6 +849,25 @@ describe("project Overview tab", () => {
     const sources = await screen.findByRole("list", { name: "Sources of this project" });
     expect(sources.querySelector("[data-health]")).toHaveAttribute("data-health", "verified");
     expect(sources.querySelector("[data-health]")).toHaveTextContent("Key verified");
+    // P13.31: the waiting line draws the Sources list's icon for the same state, and the status line
+    // above does not repeat the waiting line
+    expect(waiting.querySelector("[data-health]")).toHaveAttribute("data-health", "verified");
+    expect(document.querySelector("p[data-status]")).toBeNull();
+  });
+
+  it("draws the Sources list's icon for a running first sync on the waiting line (P13.31)", async () => {
+    const server = new FakeHome();
+    server.projects = [project("p-1", "Kashbok", [app("a1", "Kashbok", "ios")])];
+    const base = connection({ connection_id: "rc", owner_project_id: "p-1" });
+    server.connections = [{ ...base, sync: { ...base.sync, activity: "running", feeds_total: 2 } }];
+    renderPanel(server, "/projects/p-1/overview");
+    const waiting = await screen.findByRole("list", { name: "First syncs" });
+    expect(waiting).toHaveTextContent("RevenueCat · First sync running");
+    const sources = await screen.findByRole("list", { name: "Sources of this project" });
+    expect(sources.querySelector("[data-health]")).toHaveAttribute("data-health", "syncing");
+    expect(waiting.querySelector("[data-health]")).toHaveAttribute("data-health", "syncing");
+    // said once: by the waiting line, not again by the status line
+    expect(screen.getAllByText(/First sync running/)).toHaveLength(1);
   });
 
   it("shows empty states with one action each", async () => {

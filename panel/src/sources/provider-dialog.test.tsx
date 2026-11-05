@@ -264,6 +264,29 @@ describe("provider dialog", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
+  it("asks for the sign-in and keeps Test off with its reason before an OAuth sign-in (P13.31)", async () => {
+    const fake = new FakeSources();
+    fake.cards = [
+      {
+        ...adsCard([connection({ needs_sign_in: true, status: "untested" })]),
+        source: "google_ads",
+        display_name: "Google Ads",
+      },
+    ];
+    renderCatalog(fake);
+    const dialog = await openTile(/^Manage Google Ads/);
+    expect(within(dialog).getByText("Sign-in").nextElementSibling).toHaveTextContent("Needed");
+    expect(within(dialog).queryByText("Key")).toBeNull();
+    expect(dialog).not.toHaveTextContent("Never expires");
+    const test = within(dialog).getByRole("button", { name: "Test connection" });
+    expect(test).toBeDisabled();
+    expect(test).toHaveAccessibleDescription(
+      "Sign in with Google first: Test checks the signed-in account.",
+    );
+    expect(fake.requests.some((r) => r.route.endsWith("/test"))).toBe(false);
+    await expectAccessible();
+  });
+
   it("assigns a part by its ID from a shared source's Manage view (P13.20)", async () => {
     const fake = new FakeSources();
     fake.cards = [adsCard([connection()])];

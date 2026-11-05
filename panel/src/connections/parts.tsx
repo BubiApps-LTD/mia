@@ -97,6 +97,21 @@ export function StatusText({ health, className }: { health: Health; className?: 
   );
 }
 
+/**
+ * A status's icon alone, for a line that says the state in its own words (the Overview's first-sync
+ * lines, P13.31): the same icon the Sources list shows for that state.
+ */
+export function StatusIcon({ health }: { health: Health }) {
+  const { icon: Icon, variant } = STATUS_STYLE[health.kind];
+  return (
+    <Icon
+      aria-hidden="true"
+      data-health={health.kind}
+      className={cn("size-4 shrink-0", TEXT_TONE[variant])}
+    />
+  );
+}
+
 /** A connection's status as a badge with an icon and words (never colour alone). */
 export function HealthBadge({ connection }: { connection: HealthInput }) {
   return <StatusBadge health={connectionHealth(connection)} />;

@@ -164,6 +164,32 @@ export function projectStatus(
   return { kind: "no_source", text: "No source connected" };
 }
 
+/**
+ * Whether the Overview's status line would repeat what the lists under it say (P13.31): a first sync
+ * ahead is said by its first-sync line (with Sync now), and a problem by its "Needs your attention" row
+ * (with its fix). The line stays when nothing below says the same.
+ */
+export function statusRepeated(
+  status: ProjectStatus,
+  items: readonly Pick<AttentionItem, "key">[],
+  waiting: readonly unknown[],
+): boolean {
+  const problems = items.filter((item) => item.key !== "approvals");
+  switch (status.kind) {
+    case "queued":
+    case "syncing":
+      return waiting.length > 0;
+    case "attention":
+    case "sign_in":
+      return problems.length > 0;
+    case "expiring":
+      // "Key not tested" has no attention row; an expiring key has one
+      return problems.some((item) => /^(expiring|expired|auth)-/.test(item.key));
+    default:
+      return false;
+  }
+}
+
 /** A connection whose first sync is still ahead, with the sentence that says when it starts (R-06). */
 export interface WaitingSync {
   connection: ConnectionSummary;

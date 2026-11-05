@@ -16,7 +16,23 @@ export interface Fake {
   sources: Map<string, string>;
   /** the data readiness the reads of tested connections show; `null` leaves them as the backend says */
   readiness: Readiness | null;
+  /**
+   * The names the faked discovery reported, by `connection_id/selector_type/selector_value` (P13.31): the
+   * backend never saw that discovery, so the reads show them where the backend would (bindings, accounts).
+   */
+  names?: Map<string, string>;
 }
+
+/** The key of a reported name in `Fake.names`. */
+export function nameKey(connectionId: string, selectorType: string, selectorValue: string): string {
+  return `${connectionId}/${selectorType}/${selectorValue}`;
+}
+
+/**
+ * P13.31: the next run of the "available" captures is the earliest due feed: RevenueCat's hourly feed
+ * synced 12 minutes ago runs again in 48, so the header never names a later time than a feed's next run.
+ */
+export const NEXT_RUN_MINUTES = 48;
 
 type Json = Record<string, unknown>;
 
@@ -44,7 +60,7 @@ export function syncOf(readiness: Readiness, sync: Json, clock: Date): Json {
     feeds_done: total,
     feeds_failed: 0,
     covered_through: "2026-11-04",
-    next_run_at: new Date(clock.getTime() + 180 * MINUTE).toISOString(),
+    next_run_at: new Date(clock.getTime() + NEXT_RUN_MINUTES * MINUTE).toISOString(),
     can_sync_now: true,
   };
 }
@@ -89,6 +105,7 @@ export function mirror(value: unknown, fake: Fake, clock: Date): unknown {
     object["streams"] = streamsOf(fake.readiness, streams as Json[], clock);
     object["errors"] = [];
   }
+  nameParts(object, fake);
   const id = object["connection_id"];
   if (typeof id !== "string" || !fake.tested.has(id)) return object;
   if (object["status"] === "untested") object["status"] = "active";
@@ -96,11 +113,44 @@ export function mirror(value: unknown, fake: Fake, clock: Date): unknown {
   if (fake.readiness !== null && sync !== null && typeof sync === "object") {
     object["sync"] = syncOf(fake.readiness, sync as Json, clock);
     if ("last_sync_at" in object) {
+      // P13.31: the stats card's Last sync is the newest feed row's: "running" has its first feed done
       object["last_sync_at"] =
-        fake.readiness === "available"
-          ? new Date(clock.getTime() - 12 * MINUTE).toISOString()
-          : null;
+        fake.readiness === "queued" ? null : new Date(clock.getTime() - 12 * MINUTE).toISOString();
     }
   }
   return object;
+}
+
+/**
+ * The reported names on the reads the backend would name them on (P13.31): a project's bindings
+ * (`connection_id` on each), a connection detail's bindings (under its `connection`) and the Guardrails
+ * accounts (`account_id`, `account_name`). A name the backend already has stays.
+ */
+function nameParts(object: Json, fake: Fake): void {
+  const names = fake.names;
+  if (names === undefined || names.size === 0) return;
+  const id = object["connection_id"];
+  if (typeof id === "string") {
+    const type = object["selector_type"];
+    const value = object["selector_value"];
+    if (typeof type === "string" && typeof value === "string" && object["name"] == null) {
+      const name = names.get(nameKey(id, type, value));
+      if (name !== undefined) object["name"] = name;
+    }
+    const account = object["account_id"];
+    if (typeof account === "string" && object["account_name"] == null) {
+      const name = names.get(nameKey(id, "ad_account", account));
+      if (name !== undefined) object["account_name"] = name;
+    }
+  }
+  const connection = object["connection"] as Json | undefined;
+  const bindings = object["bindings"];
+  if (connection === undefined || typeof connection["connection_id"] !== "string") return;
+  if (!Array.isArray(bindings)) return;
+  const owner = connection["connection_id"];
+  object["bindings"] = (bindings as Json[]).map((b) => {
+    if (b["name"] != null || typeof b["selector_type"] !== "string") return b;
+    const name = names.get(nameKey(owner, b["selector_type"], String(b["selector_value"])));
+    return name === undefined ? b : { ...b, name };
+  });
 }

@@ -1470,6 +1470,17 @@
             "title": "Method",
             "type": "string"
           },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
           "project_id": {
             "title": "Project Id",
             "type": "string"

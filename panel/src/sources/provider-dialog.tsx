@@ -37,7 +37,7 @@ import { SignInSection } from "@/connections/connection-page";
 import { keyWorksText } from "@/connections/feeds";
 import { FailureText, StatusBadge, SyncNowButton, TestOutcome } from "@/connections/parts";
 import { expiryText } from "@/connections/shared";
-import { firstSyncText, keyState } from "@/connections/state";
+import { firstSyncText, keyState, testBlockedText } from "@/connections/state";
 import { formatAccountId } from "@/lib/ad-account";
 import { SELECT_CLASS, SELECTOR_LABELS, useProjectUpdate } from "@/projects/shared";
 import { credentialLabel } from "@/sources/field-label";
@@ -706,12 +706,25 @@ function ManageView({
               <StatusBadge health={keyState(current)} />
             </span>
           </dd>
-          <dt className="text-muted-foreground">Key</dt>
-          <dd>{current.credential_set ? expiryText(current.expires_at) : "Not saved"}</dd>
+          {current.needs_sign_in ? (
+            // P13.31: before the sign-in, "Never expires" said nothing useful
+            <>
+              <dt className="text-muted-foreground">Sign-in</dt>
+              <dd>Needed</dd>
+            </>
+          ) : (
+            <>
+              <dt className="text-muted-foreground">Key</dt>
+              <dd>{current.credential_set ? expiryText(current.expires_at) : "Not saved"}</dd>
+            </>
+          )}
         </dl>
       )}
       {current === undefined ? null : projectId === null ? (
-        <ConnectionTest connectionId={current.connection_id} />
+        <ConnectionTest
+          connectionId={current.connection_id}
+          blocked={current.needs_sign_in ? testBlockedText(card.source) : null}
+        />
       ) : (
         <ConnectionChecks
           key={current.connection_id}
@@ -719,6 +732,7 @@ function ManageView({
           connectionId={current.connection_id}
           projectId={projectId}
           withTest
+          testBlocked={current.needs_sign_in ? testBlockedText(card.source) : null}
         />
       )}
       {current === undefined || projectId === null || card.connection_level !== "account" ? null : (
@@ -770,13 +784,50 @@ function useConnectionTest(connectionId: string) {
   return { test, error, busy, run };
 }
 
-function ConnectionTest({ connectionId }: { connectionId: string }) {
+/**
+ * "Test connection", off with its reason while `blocked` says why (P13.31: an OAuth source before its
+ * sign-in has nothing to test yet).
+ */
+function TestButton({
+  busy,
+  blocked,
+  onRun,
+}: {
+  busy: boolean;
+  blocked: string | null;
+  onRun: () => void;
+}) {
+  const reasonId = useId();
+  return (
+    <>
+      <Button
+        variant="outline"
+        disabled={busy || blocked !== null}
+        onClick={onRun}
+        {...(blocked === null ? {} : { "aria-describedby": reasonId })}
+      >
+        Test connection
+      </Button>
+      {blocked === null ? null : (
+        <p id={reasonId} className="basis-full text-sm text-muted-foreground" data-test-blocked="">
+          {blocked}
+        </p>
+      )}
+    </>
+  );
+}
+
+function ConnectionTest({
+  connectionId,
+  blocked,
+}: {
+  connectionId: string;
+  blocked: string | null;
+}) {
   const { test, error, busy, run } = useConnectionTest(connectionId);
   return (
     <div className="space-y-2">
-      <Button variant="outline" disabled={busy} onClick={() => void run()}>
-        Test connection
-      </Button>
+      <TestButton busy={busy} blocked={blocked} onRun={() => void run()} />
       <TestOutcome test={test} />
       {error === null ? null : <ErrorText>{error}</ErrorText>}
     </div>
@@ -789,12 +840,15 @@ function ConnectionChecks({
   connectionId,
   projectId,
   withTest,
+  testBlocked = null,
   onAssigned,
 }: {
   card: SourceCard;
   connectionId: string;
   projectId: string;
   withTest: boolean;
+  /** Why Test is off (before an OAuth sign-in, P13.31); `null` when it can run. */
+  testBlocked?: string | null;
   /** Called once a part of this connection belongs to the project (found so, or just assigned). */
   onAssigned?: () => void;
 }) {
@@ -854,13 +908,11 @@ function ConnectionChecks({
     <div className="space-y-3">
       <div className="flex flex-wrap gap-2">
         {withTest ? (
-          <Button
-            variant="outline"
-            disabled={busy || tester.busy}
-            onClick={() => void tester.run()}
-          >
-            Test connection
-          </Button>
+          <TestButton
+            busy={busy || tester.busy}
+            blocked={testBlocked}
+            onRun={() => void tester.run()}
+          />
         ) : null}
         <Button
           variant="outline"

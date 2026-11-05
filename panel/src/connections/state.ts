@@ -36,6 +36,25 @@ export const STATUS_WORDS = {
   demo: "Demo data",
 } as const;
 
+/** Why Test is off before an OAuth sign-in (P13.31): the page and the provider dialog say the same. */
+export function testBlockedText(source: string): string {
+  return `Sign in with ${signInProvider(source)} first: Test checks the signed-in account.`;
+}
+
+/** The newest successful pull among the data feed rows (ISO 8601 UTC), `null` before the first one. */
+export function newestFeedSync(
+  streams: readonly { last_success_at: string | null }[],
+): string | null {
+  let newest: string | null = null;
+  for (const s of streams) {
+    if (s.last_success_at === null) continue;
+    if (newest === null || Date.parse(s.last_success_at) > Date.parse(newest)) {
+      newest = s.last_success_at;
+    }
+  }
+  return newest;
+}
+
 /** The provider an OAuth-user source signs in with ("Sign in with Google"). */
 export function signInProvider(source: string): string {
   return SIGN_IN_PROVIDERS[source] ?? "Google";
@@ -229,6 +248,14 @@ export function nextRunText(at: string, now: Date = new Date()): TimedText {
   return { text: `${clock} (${relative})`, title };
 }
 
+/**
+ * The planned run is due now or within a minute (P13.31): the scheduler queues it on its next tick, so
+ * the panel says "in a moment" instead of a clock time that has passed.
+ */
+export function startsSoon(at: string, now: Date = new Date()): boolean {
+  return new Date(at).getTime() - now.getTime() <= MINUTE;
+}
+
 /** "Oct 30, 2026" for a source date ("2026-10-30"): the newest day the warehouse covers. */
 export function dayText(day: string): string {
   const [year, month, date] = day.slice(0, 10).split("-");
@@ -277,6 +304,9 @@ export function syncLine(
     }
     // R-25: the badge already says "First sync queued"; the line adds only when it starts
     if (sync.activity === "queued") return { text: "Starts in a moment" };
+    if (sync.next_run_at !== null && startsSoon(sync.next_run_at, now)) {
+      return { text: "Starts in a moment", ...withTitle(next?.title) };
+    }
     if (next !== null) return { text: `Starts ${next.text}`, ...withTitle(next.title) };
     return {
       text: sync.feeds_total === 0 ? "Paused: every data feed is off" : "Waiting for first sync",
@@ -316,6 +346,8 @@ export function firstSyncText(sync: SyncInfo | undefined, now: Date = new Date()
   if (sync.next_run_at === null) {
     return "No first sync is planned yet: use Sync now to start it.";
   }
+  // P13.31 (R-06): a key that just passed its test has its first sync planned for now
+  if (startsSoon(sync.next_run_at, now)) return "The first sync starts in a moment.";
   return `The first sync starts at ${nextRunText(sync.next_run_at, now).text}.`;
 }
 
@@ -334,8 +366,11 @@ export function firstSyncLine(
   if (!["queued", "syncing", "verified"].includes(health.kind)) return null;
   if (c.sync.activity === "running") return "First sync running";
   if (c.sync.activity === "queued") return "First sync starts in a moment";
-  if (c.sync.next_run_at !== null)
-    return `First sync at ${nextRunText(c.sync.next_run_at, now).text}`;
+  if (c.sync.next_run_at !== null) {
+    return startsSoon(c.sync.next_run_at, now)
+      ? "First sync starts in a moment"
+      : `First sync at ${nextRunText(c.sync.next_run_at, now).text}`;
+  }
   return `Waiting for ${c.display_name}'s first sync`;
 }
 

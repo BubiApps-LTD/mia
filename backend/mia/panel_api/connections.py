@@ -60,6 +60,7 @@ from mia.state.connections import (
     credential_record_id,
     write_credential_record_id,
 )
+from mia.state.part_names import PartNameStore
 from mia.state.projects import (
     Connection,
     ProjectModelError,
@@ -73,6 +74,7 @@ __all__ = [
     "CredentialField",
     "connection_detail",
     "connector_specs",
+    "plan_first_sync",
     "router",
     "source_connectors",
     "state_engine",
@@ -154,6 +156,8 @@ class ConnectionBindingInfo(_Body):
     selector_type: str
     selector_value: str
     method: Literal["auto", "manual"]
+    name: str | None = None
+    """The name the source reported for the part at its last discovery (P13.31, R-27); untrusted (S-08)."""
 
 
 class BackfillInfo(_Body):
@@ -363,6 +367,25 @@ def _sync(
     )
 
 
+def plan_first_sync(engine: Engine, connection_id: str, spec: ConnectorSpec, now: datetime) -> int:
+    """Plan the first sync of a newly verified connection (P13.31, R-06, V-01): every stream that is on and
+    has no scheduled run yet gets ``next_due`` = now, so every screen can say when the first sync starts
+    ("Starts in a moment") instead of "No first sync is planned yet". A stream that already has a run
+    planned keeps it (a repeated test never moves the schedule). Queue state only (U-01); the in-process
+    scheduler queues the pulls on its next tick. Returns how many streams were planned.
+    """
+    settings = ConnectionStreamStore(engine).settings(connection_id)
+    queue = JobQueue(engine)
+    planned = 0
+    for s in spec.streams:
+        if not settings.get(s.name, StreamSetting()).enabled:
+            continue
+        if queue.next_due(connection_id, s.name) is None:
+            queue.set_next_due(connection_id, s.name, now)
+            planned += 1
+    return planned
+
+
 def _connection(snapshot: ProjectSnapshot, connection_id: str) -> Connection:
     found = next((c for c in snapshot.connections if c.connection_id == connection_id), None)
     if found is None:
@@ -454,6 +477,7 @@ def connection_detail(request: Request, connection_id: str) -> ConnectionDetail:
     activity = streams_store.activity(connection_id)
     sync_activity = streams_store.sync_activity().get(connection_id, SyncActivity())
     names = {p.project_id: p.name for p in snapshot.projects}
+    part_names = PartNameStore(engine).all()
     streams = []
     for s in spec.streams if spec is not None else ():
         progress = activity.backfill.get(s.name)
@@ -493,6 +517,11 @@ def connection_detail(request: Request, connection_id: str) -> ConnectionDetail:
                 selector_type=b.selector_type,
                 selector_value=b.selector_value,
                 method=b.method,  # type: ignore[arg-type]  # the store admits only METHODS
+                name=(
+                    named.name
+                    if (named := part_names.get((connection_id, b.selector_type, b.selector_value)))
+                    else None
+                ),
             )
             for b in snapshot.bindings
             if b.connection_id == connection_id

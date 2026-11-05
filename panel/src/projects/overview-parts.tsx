@@ -16,7 +16,8 @@ import type { ReactNode } from "react";
 
 import type { AppInfo } from "@/api/client";
 import { Badge } from "@/components/ui/badge";
-import { StatusText, SyncNowButton } from "@/connections/parts";
+import { StatusIcon, StatusText, SyncNowButton } from "@/connections/parts";
+import { connectionHealth } from "@/connections/state";
 import { cn } from "@/lib/utils";
 import {
   appInitials,
@@ -178,7 +179,8 @@ function WaitingSyncs({ waiting }: { waiting: readonly WaitingSync[] }) {
     <ul className="space-y-2" aria-label="First syncs" data-waiting-syncs="">
       {waiting.map(({ connection, text }) => (
         <li key={connection.connection_id} className="flex flex-wrap items-center gap-2 text-sm">
-          <HourglassIcon className="size-4 shrink-0 text-info" aria-hidden="true" />
+          {/* P13.31: the Sources list's icon for this state ("First sync running" spins the same arrows) */}
+          <StatusIcon health={connectionHealth(connection)} />
           <span>{text}</span>
           <SyncNowButton connection={connection} size="sm" label={connection.display_name} />
         </li>

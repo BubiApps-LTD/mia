@@ -14,7 +14,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { assignableProjects, type Discovery, partKey, partLabel } from "@/connections/checks";
+import { assignableProjects, discoveredText, type Discovery, partKey } from "@/connections/checks";
 import { SELECT_CLASS } from "@/projects/shared";
 
 /**
@@ -131,7 +131,7 @@ export function AssignDialog({
                 >
                   {free.map((p) => (
                     <option key={partKey(p)} value={partKey(p)}>
-                      {p.label} · {partLabel(p.selector_type)} · {p.selector_value}
+                      {discoveredText(connection.source, p)}
                     </option>
                   ))}
                 </select>
