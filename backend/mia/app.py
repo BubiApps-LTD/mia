@@ -54,7 +54,7 @@ from mia.panel_api.spa import mount_spa
 from mia.panel_api.spa import panel_dir as configured_panel_dir
 from mia.repos import REPO_BUCKET, RepoSync
 from mia.repos.read import RepoReader
-from mia.scheduler import JobKind, JobQueue, Scheduler
+from mia.scheduler import Handler, JobKind, JobQueue, Scheduler
 from mia.state import data_dir as configured_data_dir
 from mia.state import open_state, state_path
 from mia.state.connections import credential_record_id, write_credential_record_id
@@ -353,12 +353,17 @@ def create_app(
         backup_task: asyncio.Task[None] | None = None
         update_task: asyncio.Task[None] | None = None
         rebuild_task: asyncio.Task[None] | None = None
+        # Whether this process's scheduler pulls connectors: only then does a passed connection test plan
+        # the first sync (P13.31). Connector pulls are not wired in yet (P11.13), so it stays False.
+        app.state.pulls_connectors = False
         if run_scheduler:
             # ADR-0004: the scheduler runs in this process. It runs only the kinds it has a handler for: the
             # repo syncs (P8.02: first clone, hourly fetch, removal of clones no project binds any more).
+            handlers: dict[JobKind, Handler] = {JobKind.REPO_SYNC: repo_sync.handle}
+            app.state.pulls_connectors = JobKind.PULL in handlers
             repo_scheduler = Scheduler(
                 JobQueue(app.state.state_engine),
-                {JobKind.REPO_SYNC: repo_sync.handle},
+                handlers,
                 planners=[plan_repo_syncs],
                 default_bucket=REPO_BUCKET,
                 only_handled=True,

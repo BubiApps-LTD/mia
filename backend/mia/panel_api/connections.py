@@ -372,7 +372,9 @@ def plan_first_sync(engine: Engine, connection_id: str, spec: ConnectorSpec, now
     has no scheduled run yet gets ``next_due`` = now, so every screen can say when the first sync starts
     ("Starts in a moment") instead of "No first sync is planned yet". A stream that already has a run
     planned keeps it (a repeated test never moves the schedule). Queue state only (U-01); the in-process
-    scheduler queues the pulls on its next tick. Returns how many streams were planned.
+    scheduler queues the pulls on its next tick. The test route calls this only when the app's scheduler
+    pulls connectors (``app.state.pulls_connectors``, P11.13), so no screen promises a sync that never
+    starts. Returns how many streams were planned.
     """
     settings = ConnectionStreamStore(engine).settings(connection_id)
     queue = JobQueue(engine)

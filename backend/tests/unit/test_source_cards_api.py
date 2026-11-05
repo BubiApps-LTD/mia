@@ -300,7 +300,11 @@ def test_a_passing_test_activates_the_connection(
 
 
 def test_a_passing_test_plans_the_first_sync(client: TestClient) -> None:
-    """P13.31 (R-06, V-01): a verified key has its first sync planned, so no screen says "none planned"."""
+    """P13.31 (R-06, V-01): a verified key has its first sync planned, so no screen says "none planned".
+
+    Only where the app's scheduler pulls connectors (P11.13); the next test covers the app without one.
+    """
+    client.app.state.pulls_connectors = True  # type: ignore[attr-defined]
     connection_id = _connect(client)
     before = client.get(f"/api/connections/{connection_id}").json()["connection"]["sync"]
     assert before["next_run_at"] is None
@@ -332,6 +336,28 @@ def test_a_passing_test_plans_the_first_sync(client: TestClient) -> None:
     rejected = _connect(client, "bad")
     assert _post(client, f"/api/connections/{rejected}/test").json()["ok"] is False
     assert all(queue.next_due(rejected, s) is None for s in streams)
+
+
+@pytest.mark.parametrize("scheduler", [False, True])
+def test_no_first_sync_is_promised_without_a_scheduler_that_pulls(
+    scheduler: bool, connectors: dict[str, FakeCardConnector]
+) -> None:
+    """P13 review r1: the app's scheduler runs only repo syncs (P11.13), so nothing would ever consume a
+    planned ``next_due``; a passed test then plans nothing and no screen says "Starts in a moment"."""
+    app = create_app(scheduler=scheduler)
+    app.state.source_connectors = connectors
+    with TestClient(app) as client:
+        assert client.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        assert app.state.pulls_connectors is False
+        connection_id = _connect(client)
+        assert _post(client, f"/api/connections/{connection_id}/test").json()["ok"] is True
+        queue = JobQueue(app.state.state_engine)
+        streams = [s["name"] for s in client.get(f"/api/connections/{connection_id}").json()["streams"]]
+        assert streams
+        assert all(queue.next_due(connection_id, s) is None for s in streams)
+        sync = client.get(f"/api/connections/{connection_id}").json()["connection"]["sync"]
+        assert sync["next_run_at"] is None
+        assert sync["activity"] == "idle"
 
 
 @pytest.mark.parametrize(

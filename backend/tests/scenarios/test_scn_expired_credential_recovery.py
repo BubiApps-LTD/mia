@@ -177,10 +177,9 @@ async def test_scn_expired_credential_recovery(panel: TestClient, api: FakeMetaA
         retention_days=declared.backfill_depth_days,
     )
     queue = JobQueue(engine)
-    # P13.31: the passed test planned the first sync at the wall clock; this scenario's scheduler runs on
-    # its own clock from T0, so the planned run moves to that clock's now
-    assert queue.next_due(connection_id, STREAM) is not None
-    queue.set_next_due(connection_id, STREAM, clock())
+    # the app's scheduler does not pull connectors (P11.13), so the passed test planned no first sync;
+    # this scenario's own scheduler plans it on its clock
+    assert queue.next_due(connection_id, STREAM) is None
     scheduler = Scheduler(
         queue,
         {JobKind.PULL: handler, JobKind.GAP_FILL: handler},

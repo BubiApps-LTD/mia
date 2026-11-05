@@ -326,8 +326,11 @@ async def test_connection(connection_id: ConnectionId, request: Request) -> Conn
         failure = exc
     else:
         new_status = _status_after(store, connection, None)
-        # P13.31 (R-06, V-01): a verified key gets its first sync planned right away
-        plan_first_sync(state_engine(request), connection_id, connector.spec, datetime.now(UTC))
+        # P13.31 (R-06, V-01): a verified key gets its first sync planned right away, but only where this
+        # process's scheduler pulls connectors: a plan nothing consumes would promise a sync that never
+        # starts (P11.13, P13 review r1)
+        if getattr(request.app.state, "pulls_connectors", False) is True:
+            plan_first_sync(state_engine(request), connection_id, connector.spec, datetime.now(UTC))
         return ConnectionTestResult(
             ok=True,
             message=REDACTOR.redact(check.message),
