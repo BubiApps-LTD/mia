@@ -27,7 +27,7 @@ Connect it on the RevenueCat card of the project's **Sources** tab (or the setup
 ## Step by step
 
 1. In RevenueCat, open Project settings → API keys. ([open](https://app.revenuecat.com/))
-2. Create a v2 secret key with read-only access to Customer information and Project configuration (offerings and packages included, for offering history). Charts &amp; metrics access is optional.
+2. Create a v2 secret key with read-only access to Customer information and Project configuration (offerings, packages included, for offering history). Charts &amp; metrics access is optional.
 3. Copy the key (starts with sk_) and paste it above. RevenueCat shows it only once.
 
 ## Official setup guides

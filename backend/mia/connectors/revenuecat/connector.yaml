@@ -75,7 +75,7 @@ auth:
       url: https://app.revenuecat.com/
     - text: >-
         Create a v2 secret key with read-only access to Customer information and Project configuration
-        (offerings and packages included, for offering history). Charts & metrics access is optional.
+        (offerings, packages included, for offering history). Charts & metrics access is optional.
     - text: Copy the key (starts with sk_) and paste it above. RevenueCat shows it only once.
 egress_domains:
   - api.revenuecat.com

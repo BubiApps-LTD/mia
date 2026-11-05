@@ -1550,7 +1550,7 @@ export interface paths {
         put?: never;
         /**
          * Choose Mode
-         * @description Demo data or a real source, after the first project; "demo" starts the demo load (poll the state).
+         * @description Demo data or the owner's own apps; "demo" starts the demo load (poll the state) (P13.22, V-13).
          *
          *     The choice can change until the demo data starts loading; Back in the wizard never deletes anything.
          */
@@ -1572,7 +1572,7 @@ export interface paths {
         put?: never;
         /**
          * Create First Project
-         * @description The first project (name and aliases); the demo-or-source choice follows it (P13.06).
+         * @description The first project (name and aliases) of the "connect" path; demo mode creates none (P13.22).
          */
         post: operations["createFirstProject"];
         delete?: never;

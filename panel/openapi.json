@@ -9442,7 +9442,7 @@
     },
     "/api/setup/mode": {
       "post": {
-        "description": "Demo data or a real source, after the first project; \"demo\" starts the demo load (poll the state).\n\nThe choice can change until the demo data starts loading; Back in the wizard never deletes anything.",
+        "description": "Demo data or the owner's own apps; \"demo\" starts the demo load (poll the state) (P13.22, V-13).\n\nThe choice can change until the demo data starts loading; Back in the wizard never deletes anything.",
         "operationId": "chooseSetupMode",
         "requestBody": {
           "content": {
@@ -9485,7 +9485,7 @@
     },
     "/api/setup/project": {
       "post": {
-        "description": "The first project (name and aliases); the demo-or-source choice follows it (P13.06).",
+        "description": "The first project (name and aliases) of the \"connect\" path; demo mode creates none (P13.22).",
         "operationId": "createFirstProject",
         "requestBody": {
           "content": {
