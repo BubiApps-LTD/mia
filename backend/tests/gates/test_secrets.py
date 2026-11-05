@@ -16,6 +16,7 @@ credential saved on the Connections page never comes back in any panel response,
 
 import base64
 import binascii
+import io
 import logging
 import os
 import secrets
@@ -31,11 +32,13 @@ import pytest
 from fastapi import FastAPI
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
+from uvicorn.logging import AccessFormatter
 
 from mia import cli
 from mia.app import create_app
 from mia.mcp.tools import tool_names
 from mia.vault import (
+    REDACTED,
     REDACTOR,
     MasterKey,
     MasterKeyError,
@@ -388,6 +391,56 @@ def test_logs_are_redacted_once_the_vault_has_seen_a_value(
     out, err = capfd.readouterr()
     assert len(caplog.records) == 6
     assert leaks([*_record_texts(caplog), out, err], [token, oauth]) == []
+
+
+def _access_line(handler_stream: io.StringIO, *args: object) -> str:
+    """Emit one ``uvicorn.access`` record through uvicorn's own access formatter; return the output."""
+    handler = logging.StreamHandler(handler_stream)
+    handler.setFormatter(
+        AccessFormatter('%(client_addr)s - "%(request_line)s" %(status_code)s', use_colors=False)
+    )
+    log = logging.getLogger("uvicorn.access")
+    log.addHandler(handler)
+    try:
+        log.info('%s - "%s %s HTTP/%s" %d', *args)
+    finally:
+        log.removeHandler(handler)
+    return handler_stream.getvalue()
+
+
+def test_uvicorn_access_records_still_format_once_a_secret_is_registered(
+    canaries: list[str], redaction: None, caplog: pytest.LogCaptureFixture, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """P13.34: the formatter keeps its argument tuple (redacted); no "--- Logging error ---", no leak."""
+    caplog.set_level(logging.DEBUG)
+    token = canaries[1]
+    Vault(MasterKey.generate(), MemoryRecordStore()).put("conn/token", token)
+    plain = _access_line(io.StringIO(), "127.0.0.1:5000", "GET", "/api/health", "1.1", 200)
+    leaky = _access_line(io.StringIO(), "127.0.0.1:5000", "GET", f"/cb?code={token}", "1.1", 302)
+    _, err = capfd.readouterr()
+    assert "Logging error" not in err
+    assert plain == '127.0.0.1:5000 - "GET /api/health HTTP/1.1" 200 OK\n'
+    assert leaky == '127.0.0.1:5000 - "GET /cb?code=[REDACTED] HTTP/1.1" 302 Found\n'
+    record = caplog.records[-1]
+    assert isinstance(record.args, tuple)
+    assert len(record.args) == 5
+    assert leaks([plain, leaky, err, *_record_texts(caplog), repr(record.args)], [token]) == []
+
+
+def test_arguments_that_splice_a_secret_together_are_dropped(
+    canaries: list[str], redaction: None, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A secret split across two arguments is only visible in the formatted message: pre-format it."""
+    caplog.set_level(logging.DEBUG)
+    token = canaries[1]
+    REDACTOR.register(token)
+    logging.getLogger("mia.planted").info("Bearer %s%s", token[:10], token[10:])
+    logging.getLogger("mia.planted").info("%(head)s and %(tail)s", {"head": token, "tail": "x"})
+    spliced, mapping = caplog.records
+    assert spliced.args is None
+    assert spliced.getMessage() == f"Bearer {REDACTED}"
+    assert mapping.args == {"head": REDACTED, "tail": "x"}
+    assert leaks([*_record_texts(caplog), repr(spliced.args), repr(mapping.args)], [token]) == []
 
 
 def test_redaction_probe_without_the_filter_the_scanner_catches_the_log(

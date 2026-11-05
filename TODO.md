@@ -311,7 +311,7 @@ infra/scripts/gate verify:smoke
 - [x] **P13.31 — Account names, first sync and the last state gaps.** Spec: [polish round 3](docs/research/panel-ux-2026-11/polish-round3.md#p1331--account-names-first-sync-and-the-last-state-gaps); fixes R-06, R-08, R-27, V-01, V-05 leftovers.
 - [x] ⛓P13.31 **P13.32 — Demo names and copy leftovers.** Spec: [polish round 3](docs/research/panel-ux-2026-11/polish-round3.md#p1332--demo-names-and-copy-leftovers); fixes the defect check's new findings.
 - [x] **P13.33 — Host-side key location in the copy-key command.** Spec: [P13 tasks](docs/research/panel-ux-2026-11/p13-tasks.md#p1333--host-side-key-location-in-the-copy-key-command). Kaynak: P13 faz review.
-- [ ] **P13.34 — Log redaction keeps formatter arguments.** Spec: [P13 tasks](docs/research/panel-ux-2026-11/p13-tasks.md#p1334--log-redaction-keeps-formatter-arguments). Kritik yol. Kaynak: P13.16 CEO check.
+- [x] **P13.34 — Log redaction keeps formatter arguments.** Spec: [P13 tasks](docs/research/panel-ux-2026-11/p13-tasks.md#p1334--log-redaction-keeps-formatter-arguments). Kritik yol. Kaynak: P13.16 CEO check.
 
 ### Kabul kriterleri
 - Owner items O-01…O-05 visibly closed: sidebar on every page, Back everywhere, the key gate correct, Sources on one screen with a dialog per provider, real provider logos (by the ADR-0035 source rule; each monogram fallback listed with its reason), both themes legible as rendered.
