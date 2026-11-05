@@ -6,3 +6,5 @@ test-results
 # Generated: the backend writes openapi.json, openapi-typescript writes schema.d.ts.
 openapi.json
 src/api/schema.d.ts
+# P13.15 screen captures (git-ignored)
+captures/
