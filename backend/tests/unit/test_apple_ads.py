@@ -40,6 +40,8 @@ from mia.connectors.apple_ads.reports import (
     CAMPAIGN_COUNTRY_DAILY,
     IMPRESSION_SHARE,
     SEARCH_TERMS_DAILY,
+    popularity_weeks,
+    report_page,
 )
 from mia.connectors.apple_ads.token import (
     CLIENT_SECRET_LIFETIME,
@@ -295,16 +297,16 @@ async def test_campaign_country_rows_carry_apples_spend_taps_and_installs() -> N
     assert (us["new_downloads"], us["redownloads"]) == (17, 3)
     assert rows[-1]["installs_reported"] is None  # Apple reported none: never a computed zero
     [(_, body)] = [b for b in api.bodies_seen if b[0] == "reports/apps/campaigns/query"][:1]
-    assert (body["granularity"], body["timeZone"], body["groupBy"]) == ("DAILY", "ORTZ", ["countryOrRegion"])
+    assert body["timeRange"] == {"start": "2026-01-05", "end": "2026-01-07", "timeZone": "ORTZ",
+                                 "granularity": "DAILY"}  # fmt: skip
+    assert (body["groupBy"], body["sorting"]) == (["countryOrRegion"], [{"field": "id", "order": "ASC"}])
 
 
 async def test_reports_page_through_every_row() -> None:
     connector, api, _ = setup(page_size=1)
     rows = await connector.read(client_for(connector, api), CAMPAIGN_COUNTRY_DAILY, *WINDOW)
     assert len(rows) == 5
-    offsets = [
-        b["selector"]["pagination"]["offset"] for p, b in api.bodies_seen if p.endswith("campaigns/query")
-    ]
+    offsets = [b["pagination"]["offset"] for p, b in api.bodies_seen if p.endswith("campaigns/query")]
     assert offsets == [0, 1, 2]
 
 
@@ -315,9 +317,9 @@ async def test_a_long_window_is_cut_into_90_day_requests(tmp_path: Path) -> None
         client_for(connector, api), writer, CAMPAIGN_COUNTRY_DAILY, date(2025, 7, 1), date(2026, 1, 7)
     )
     spans = [
-        (b["startTime"], b["endTime"])
+        (b["timeRange"]["start"], b["timeRange"]["end"])
         for p, b in api.bodies_seen
-        if p.endswith("campaigns/query") and b["selector"]["pagination"]["offset"] == 0
+        if p.endswith("campaigns/query") and b["pagination"]["offset"] == 0
     ]
     assert spans == [("2025-07-01", "2025-09-28"), ("2025-09-29", "2025-12-27"), ("2025-12-28", "2026-01-07")]
     assert [r.status for r in records] == ["empty", "empty", "written"]  # empty windows still replace
@@ -348,12 +350,70 @@ def test_backfill_runs_newest_first_from_the_last_90_days() -> None:
 async def test_search_terms_keep_keyword_term_and_apples_low_volume_bucket() -> None:
     connector, api, _ = setup()
     rows = await connector.read(client_for(connector, api), SEARCH_TERMS_DAILY, *WINDOW)
-    assert [(r["adgroup_id"], r["keyword_id"], r["search_term_text"], r["taps"]) for r in rows] == [
-        (ADGROUP_IOS, KEYWORD_WEATHER, None, 20),
-        (ADGROUP_IOS, KEYWORD_WEATHER, "weather app", 40),
-        (ADGROUP_SKY, None, "sky map", 9),
-    ]
+    keys = ("adgroup_id", "keyword_id", "keyword", "match_type", "search_term_text", "taps")
+    assert [tuple(r[k] for k in keys) for r in rows] == [
+        (ADGROUP_IOS, KEYWORD_WEATHER, "weather app", "EXACT", None, 20),
+        (ADGROUP_IOS, KEYWORD_WEATHER, "weather app", "EXACT", "weather app", 40),
+        (ADGROUP_SKY, None, None, None, "sky map", 9),
+    ]  # fmt: skip
     assert all(r["source_tz"] == LA for r in rows)
+
+
+async def test_search_terms_are_one_query_per_campaign_with_metrics_in_the_window() -> None:
+    # P11.21: the real API refuses a search term report without a campaignId filter, with IN or an id sort
+    connector, api, _ = setup()
+    await connector.read(client_for(connector, api), SEARCH_TERMS_DAILY, *WINDOW)
+    asked = [b for p, b in api.bodies_seen if p == "reports/apps/searchterms/query"]
+    assert [b["filters"] for b in asked] == [
+        [{"field": "campaignId", "operator": "EQUALS", "value": [CAMPAIGN_IOS]}],
+        [{"field": "campaignId", "operator": "EQUALS", "value": [CAMPAIGN_SKY]}],
+    ]
+    assert all("sorting" not in b and b["timeRange"]["timeZone"] == "ORTZ" for b in asked)
+    [(_, found)] = [(p, b) for p, b in api.bodies_seen if p == "reports/apps/campaigns/query"]
+    assert "granularity" not in found["timeRange"]  # the campaigns of the window, no days
+    assert "groupBy" not in found
+
+
+async def test_reports_send_the_real_body_and_read_result_rows_with_their_total() -> None:
+    # P11.21 regression: the v5 body (startTime, selector) is HTTP 400 and the answer is result.rows
+    connector, api, _ = setup(page_size=2)
+    rows = await connector.read(client_for(connector, api), CAMPAIGN_COUNTRY_DAILY, *WINDOW)
+    assert len(rows) == 5
+    for _, body in api.bodies_seen:
+        assert not {"startTime", "endTime", "selector", "granularity", "timeZone"} & set(body)
+        assert set(body["pagination"]) == {"offset", "pageSize"}
+    with pytest.raises(RequestRejected, match="HTTP 400"):
+        await connector.report_query(
+            client_for(connector, api), "reports/apps/campaigns/query",
+            lambda o, n: {"startTime": "2026-01-05", "selector": {"pagination": {"offset": o}}}, 10,
+        )  # fmt: skip
+
+
+def test_a_report_page_reads_result_rows_and_the_total_count() -> None:
+    rows = [{"metadata": {"id": 1}}]
+    assert report_page({"result": {"rows": rows}, "pagination": {"totalCount": 3}}, "q") == (rows, 3)
+    assert report_page({"result": {}, "pagination": {"offset": 0, "pageSize": 0, "totalCount": 0}}, "q") == (
+        [],
+        0,
+    )
+    assert report_page({"result": {"rows": rows}, "pagination": {"offset": 0, "pageSize": 1}}, "q") == (
+        rows,
+        None,
+    )
+    with pytest.raises(BadResponse, match="no result"):
+        report_page({"data": {"reportingDataResponse": {"row": rows}}}, "q")  # the v5 envelope
+    with pytest.raises(BadResponse, match="not a list"):
+        report_page({"result": {"rows": [1]}}, "q")
+
+
+async def test_a_day_apple_reports_nothing_for_is_not_a_raw_row() -> None:
+    # the real account lists every day of the window; a day without metrics carries only its date
+    connector, api, _ = setup()
+    rows = await connector.read(
+        client_for(connector, api), CAMPAIGN_COUNTRY_DAILY, date(2026, 1, 1), date(2026, 1, 9)
+    )
+    assert len(rows) == 5
+    assert {r["source_date"] for r in rows} == {date(2026, 1, 5), date(2026, 1, 6), date(2026, 1, 7)}
 
 
 async def test_impression_share_is_apples_utc_range_in_30_day_requests(tmp_path: Path) -> None:
@@ -362,30 +422,82 @@ async def test_impression_share_is_apples_utc_range_in_30_day_requests(tmp_path:
     first = rows[0]
     assert (first["adam_id"], first["search_term"], str(first["share_low"]), str(first["share_high"]),
             first["rank"], first["search_popularity"], first["source_tz"]) == (
-        "1500000001", "weather app", "0.210000000", "0.300000000", "ONE", 4, "UTC")  # fmt: skip
+        "1500000001", "weather app", "0.210000000", "0.210000000", "1", 4, "UTC")  # fmt: skip
+    assert [
+        (str(r["share_low"]), str(r["share_high"])) for r in rows if r["search_term"] == "rain radar"
+    ] == [
+        ("0.910000000", "1.000000000")  # Apple's above-90% bucket, as Apple encodes it
+    ]
+    [(_, body)] = [
+        (p, b) for p, b in api.bodies_seen if "impression-share" in p and b["pagination"]["offset"] == 0
+    ]
+    assert body["filters"] == [
+        {"field": "promotedObjectId", "operator": "IN", "value": ["1500000001", "1500000003"]}
+    ]
+    assert body["timeRange"] == {
+        "start": "2026-01-05",
+        "end": "2026-01-07",
+        "timeZone": "UTC",
+        "granularity": "DAILY",
+    }
+    assert body["options"] == {"impressionShareReportType": "FIRST_SLOT"}
     await connector.pull_window_to_lake(
         client_for(connector, api), LakeWriter(tmp_path / "lake"), IMPRESSION_SHARE, date(2025, 12, 1),
         date(2026, 1, 7),
     )  # fmt: skip
     spans = [
-        (b["startTime"], b["endTime"])
+        (b["timeRange"]["start"], b["timeRange"]["end"])
         for p, b in api.bodies_seen
-        if "impression-share" in p and b["selector"]["pagination"]["offset"] == 0
+        if "impression-share" in p and b["pagination"]["offset"] == 0
     ]
-    assert spans == [("2026-01-05", "2026-01-07"), ("2025-12-01", "2025-12-30"), ("2025-12-31", "2026-01-07")]
+    assert spans == [
+        ("2026-01-05", "2026-01-07"),
+        ("2025-12-31", "2026-01-07"),
+    ]  # no app active before 2026-01-05
+    found = [b["timeRange"] for p, b in api.bodies_seen if p == "reports/apps/campaigns/query"]
+    assert all(t["timeZone"] == "UTC" for t in found)  # the apps of the UTC window
 
 
-async def test_popularity_is_read_for_every_country_the_campaigns_target() -> None:
+async def test_popularity_is_read_per_country_and_week_on_the_real_shape() -> None:
     connector, api, _ = setup()
-    rows = await connector.read_popularity(client_for(connector, api), *WINDOW)
-    asked = [b["countryOrRegion"] for p, b in api.bodies_seen if "popularity" in p]
-    assert asked == ["GB", "TR", "US"]
-    assert [(r["country"], r["search_term"], r["popularity_1_5"], r["popularity_1_100"]) for r in rows] == [
-        ("GB", "sky map", 3, 40),
-        ("TR", "hava durumu", 5, 90),
-        ("US", "rain radar", 4, 61),
-        ("US", "weather app", 5, 88),
+    rows = await connector.read_popularity(client_for(connector, api), date(2026, 1, 4), date(2026, 1, 17))
+    asked = [b for p, b in api.bodies_seen if "popularity" in p]
+    assert [(b["filters"][0]["value"], b["timeRange"]["start"], b["timeRange"]["end"]) for b in asked] == [
+        (["GB"], "2026-01-04", "2026-01-10"), (["GB"], "2026-01-11", "2026-01-17"),
+        (["TR"], "2026-01-04", "2026-01-10"), (["TR"], "2026-01-11", "2026-01-17"),
+        (["US"], "2026-01-04", "2026-01-10"), (["US"], "2026-01-11", "2026-01-17"),
+    ]  # fmt: skip
+    assert asked[0]["fields"] == ["rankInGenre", "searchPopularity1to100", "searchPopularity1to5"]
+    assert asked[0]["timeRange"]["granularity"] == "WEEKLY_SUN_SAT"
+    assert [(r["source_date"], r["period_end"], r["country"], r["genre"], r["search_term"], r["rank"],
+             r["popularity_1_5"], r["popularity_1_100"]) for r in rows] == [
+        (date(2026, 1, 4), date(2026, 1, 10), "GB", "EDUCATION", "sky map", 3, 3, 40),
+        (date(2026, 1, 4), date(2026, 1, 10), "TR", "PRODUCTIVITY_UTILITIES", "hava durumu", 1, 5, 90),
+        (date(2026, 1, 4), date(2026, 1, 10), "US", "PRODUCTIVITY_UTILITIES", "rain radar", 2, 4, 61),
+        (date(2026, 1, 4), date(2026, 1, 10), "US", "PRODUCTIVITY_UTILITIES", "weather app", 1, 5, 88),
+        (date(2026, 1, 11), date(2026, 1, 17), "US", "PRODUCTIVITY_UTILITIES", "weather app", 1, 5, 87),
+    ]  # fmt: skip
+
+
+async def test_popularity_pages_until_a_short_page_without_a_total(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("mia.connectors.apple_ads.connector.POPULARITY_PAGE", 1)
+    connector, api, _ = setup(page_size=1000)
+    rows = await connector.read_popularity(client_for(connector, api), date(2026, 1, 4), date(2026, 1, 10))
+    assert len(rows) == 4
+    us = [
+        b["pagination"]["offset"]
+        for p, b in api.bodies_seen
+        if "popularity" in p and b["filters"][0]["value"] == ["US"]
     ]
+    assert us == [0, 1, 2]  # one row asked a page: the empty third page ends the week
+
+
+def test_popularity_weeks_are_the_sundays_of_the_window() -> None:
+    assert popularity_weeks(date(2026, 1, 5), date(2026, 1, 7)) == []
+    assert popularity_weeks(date(2026, 1, 4), date(2026, 1, 4)) == [date(2026, 1, 4)]
+    assert popularity_weeks(date(2026, 1, 1), date(2026, 1, 28)) == [
+        date(2026, 1, 4), date(2026, 1, 11), date(2026, 1, 18), date(2026, 1, 25)
+    ]  # fmt: skip
 
 
 # --- entities, audit history, live_get --------------------------------------------------------------------

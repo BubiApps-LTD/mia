@@ -80,7 +80,12 @@ READ_POSTS: Final[Mapping[str, tuple[Call, ...]]] = {
     "apple_ads": (
         Call("POST", "appleid.apple.com", "/auth/oauth2/token", "OAuth client-credentials token"),
         Call("POST", "api.ads.apple.com", "/v1/reports/apps/(campaigns|searchterms)/query", "report query"),
-        Call("POST", "api.ads.apple.com", "/v1/insights/search-terms/popularity/query", "popularity query"),
+        Call(
+            "POST",
+            "api.ads.apple.com",
+            "/v1/insights/apps/(impression-share|search-term-popularity)/query",
+            "impression share and search term popularity query (P11.21)",
+        ),
         Call("POST", "api.ads.apple.com", "/v1/audit/changes/query", "audit history query"),
         Call(
             "POST",

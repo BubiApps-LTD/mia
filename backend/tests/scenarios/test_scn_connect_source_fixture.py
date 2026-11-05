@@ -1636,7 +1636,9 @@ async def test_scn_connect_source_fixture_apple_ads(data_dir: Path) -> None:
     for stream in REPORT_STREAMS:
         [record] = await connector.pull_window_to_lake(client, writer, stream, *META_WINDOW)
         assert record.status == "written"
-    [popularity] = await connector.pull_popularity_to_lake(client, writer, *META_WINDOW)
+    # popularity is weekly: the window of the week starting Sunday 2026-01-04 (P11.21)
+    week = (date(2026, 1, 4), date(2026, 1, 10))
+    [popularity] = await connector.pull_popularity_to_lake(client, writer, *week)
     assert (popularity.status, popularity.rows) == ("written", 4)
     for entity_stream in ENTITY_STREAMS:
         assert (await connector.pull_snapshot_to_lake(client, writer, entity_stream)).status == "written"
@@ -1699,21 +1701,21 @@ async def test_scn_connect_source_fixture_apple_ads(data_dir: Path) -> None:
             "CAST(share_high AS VARCHAR), rank, search_popularity, source_tz, vendor_computed, project_id "
             "FROM core.asa_impression_share ORDER BY source_date, adam_id, search_term"
         ).fetchall() == [
-            ("2026-01-05", "1500000001", "weather app", "0.210000000", "0.300000000", "ONE", 4, "UTC", True,
+            ("2026-01-05", "1500000001", "weather app", "0.210000000", "0.210000000", "1", 4, "UTC", True,
              "prj-weather"),
-            ("2026-01-05", "1500000003", "sky map", "0.050000000", "0.100000000", "GREATER_THAN_FIVE", 2,
-             "UTC", True, "prj-other"),
-            ("2026-01-06", "1500000001", "rain radar", "0.110000000", "0.200000000", "TWO", 3, "UTC", True,
+            ("2026-01-05", "1500000003", "sky map", "0.050000000", "0.050000000", "6", 2, "UTC", True,
+             "prj-other"),
+            ("2026-01-06", "1500000001", "rain radar", "0.910000000", "1.000000000", "2", 3, "UTC", True,
              "prj-weather"),
         ]  # fmt: skip
         assert conn.execute(
             "SELECT country, genre, search_term, rank, popularity_1_5, popularity_1_100 "
             "FROM core.asa_search_term_popularity ORDER BY country, rank"
         ).fetchall() == [
-            ("GB", "Reference", "sky map", 3, 3, 40),
-            ("TR", "Weather", "hava durumu", 1, 5, 90),
-            ("US", "Weather", "weather app", 1, 5, 88),
-            ("US", "Weather", "rain radar", 2, 4, 61),
+            ("GB", "EDUCATION", "sky map", 3, 3, 40),
+            ("TR", "PRODUCTIVITY_UTILITIES", "hava durumu", 1, 5, 90),
+            ("US", "PRODUCTIVITY_UTILITIES", "weather app", 1, 5, 88),
+            ("US", "PRODUCTIVITY_UTILITIES", "rain radar", 2, 4, 61),
         ]
         assert conn.execute(
             "SELECT CAST(source_date AS VARCHAR), actor_type, entity_type, operation, campaign_id, "

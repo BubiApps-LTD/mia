@@ -43,6 +43,8 @@ NOW = datetime(2026, 1, 10, 18, 0, tzinfo=UTC)
 FRESH_APP = "1601234567"  # an app of the ASC docs sample without Analytics Reports requests
 WRITES = {"POST", "PUT", "PATCH", "DELETE"}
 
+ASA_INSIGHTS = "https://api.ads.apple.com/v1/insights/apps"
+
 
 class Spy:
     """Every request that reached the fake API, as ``(method, url)``."""
@@ -241,6 +243,9 @@ async def test_every_connector_pulls_its_fake_api_through_the_guard(factory: Any
         ("apple_ads", "POST", "https://api.ads.apple.com/v1/campaigns/query", True),  # P11.20
         ("apple_ads", "POST", "https://api.ads.apple.com/v1/keywords/query", True),
         ("apple_ads", "POST", "https://api.ads.apple.com/v1/negative-keywords/query", True),
+        ("apple_ads", "POST", f"{ASA_INSIGHTS}/impression-share/query", True),  # P11.21
+        ("apple_ads", "POST", f"{ASA_INSIGHTS}/search-term-popularity/query", True),
+        ("apple_ads", "POST", "https://api.ads.apple.com/v1/insights/search-terms/popularity/query", False),
         ("apple_ads", "POST", "https://api.ads.apple.com/v1/adgroups/1/keywords", False),
         ("apple_ads", "POST", "https://api.ads.apple.com/v1/keywords/bulk-create", False),
         ("superwall", "POST", "https://api.superwall.com/v2/organizations/1/query", True),

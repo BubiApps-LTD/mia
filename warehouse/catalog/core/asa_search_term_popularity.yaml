@@ -19,15 +19,15 @@ pitfalls:
 columns:
   - {name: platform, description: "Always apple_ads."}
   - {name: account_id, description: "The Apple Ads ad account the popularity was read with."}
-  - {name: source_date, source_field: periodStart, description: "The period's first day (UTC)."}
-  - {name: period_end, source_field: periodEnd, description: "The period's last day (UTC)."}
+  - {name: source_date, source_field: week, description: "The week's first day, a Sunday (UTC)."}
+  - {name: period_end, description: "The week's last day, the Saturday after source_date (UTC)."}
   - {name: source_tz, description: "Always UTC."}
-  - {name: granularity, source_field: granularity, description: "The period length, e.g. WEEKLY."}
+  - {name: granularity, description: "The period Apple aggregates, WEEKLY_SUN_SAT."}
   - {name: country, description: "ISO country of Apple's countryOrRegion; NULL when Apple reports none."}
   - {name: country_reported, source_field: countryOrRegion, description: "The country or region as Apple reported it."}
   - {name: genre, source_field: genre, description: "The App Store genre Apple reports for the term."}
   - {name: search_term, source_field: searchTerm, description: "The search term (untrusted free text)."}
-  - {name: rank, source_field: rank, additivity: not_additive, vendor_computed: true, description: "Apple's popularity rank of the term in its country, genre and period (1 is the most popular)."}
+  - {name: rank, source_field: rankInGenre, additivity: not_additive, vendor_computed: true, description: "Apple's rank of the term by search volume in its country, genre and week (1 is the most popular)."}
   - {name: popularity_1_5, source_field: searchPopularity1to5, additivity: not_additive, vendor_computed: true, description: "Apple's search popularity on a 1-5 scale."}
   - {name: popularity_1_100, source_field: searchPopularity1to100, additivity: not_additive, vendor_computed: true, description: "Apple's search popularity on a 1-100 scale."}
   - {name: vendor_computed, description: "Always true: every value is Apple's own computation (D-10)."}

@@ -21,12 +21,21 @@ and reaches no network. It answers the way the documented API does:
   answered ``{"result": [...], "pagination": {"offset", "pageSize", "totalCount"}}``; a keyword query without
   an ``adGroupId`` filter is HTTP 400, ``GET /v1/campaigns`` (any list GET) HTTP 404. ``GET
   /v1/<type>/<id>`` answers ``{"result": {...}}`` (HTTP 404 for an id of another account or type).
-- ``POST /v1/reports/apps/campaigns/query`` and ``/searchterms/query`` (daily, ``timeZone: ORTZ``, at most 90
-  days, ``countryOrRegion`` grouping): one report row per entity and country with its days in
-  ``granularity``; ``POST /v1/insights/apps/impression-share/query`` (at most 30 days);
-  ``POST /v1/insights/search-terms/popularity/query`` (one country per query); ``POST
-  /v1/audit/changes/query`` (``startTime``/``endTime`` UTC). Queries page by ``selector.pagination``,
-  ``page_size`` rows at most, with ``pagination.totalResults``.
+- Reports and insights the way the real account answered (P11.21): ``POST /v1/reports/apps/campaigns/query``
+  and ``/searchterms/query`` take ``timeRange`` (``start``, ``end``, ``timeZone``, optional ``granularity``
+  ``DAILY``, at most 90 days), ``groupBy`` (``countryOrRegion`` or none), ``filters`` (``{field, operator,
+  value}``), ``sorting`` (``{field, order}``) and ``pagination: {offset, pageSize}``; an unknown field (the
+  v5 ``startTime``/``selector``) is HTTP 400. They answer ``{"result": {"rows": [...]}, "pagination":
+  {"offset", "pageSize", "totalCount"}}`` (``result`` is ``{}`` without rows); a row is ``metadata`` (a
+  campaign row is the campaign: ``id``, ``promotedObjectId``; a search term row names ``campaignId``,
+  ``adGroupId`` and a ``keyword`` object), ``totalMetrics`` and, with ``DAILY``, ``granularMetrics`` with
+  every day of the window (a day without metrics carries only its ``date``). Search terms need exactly one
+  ``campaignId`` ``EQUALS`` filter, take only ``ORTZ`` and no sort; campaigns sort by ``id`` only. ``POST
+  /v1/insights/apps/impression-share/query`` (UTC, ``DAILY``, at most 30 days, a ``promotedObjectId``
+  filter required, rows with ``day``) and ``POST /v1/insights/apps/search-term-popularity/query``
+  (``WEEKLY_SUN_SAT``, rows whose ``week`` Sunday is in the range, optional fields only when asked for in
+  ``fields``, no ``totalCount``). The audit history (``POST /v1/audit/changes/query``, ``startTime``/
+  ``endTime`` UTC) still pages by ``selector.pagination`` with ``pagination.totalResults`` (P11.22).
 - Campaign-level negative keywords have no ``adGroupId``.
 - Writes (P9.08): ``PUT /v1/campaigns/<id>`` (``{"campaign": {status, dailyBudgetAmount,
   countriesOrRegions}}``), ``PUT /v1/adgroups/<id>`` (``status``, ``defaultBidAmount``), ``PUT
@@ -80,8 +89,19 @@ CONTRACT_CAMPAIGN: Final = "1100000999"
 DOCS_CLIENT_ID: Final = "SEARCHADS.11111111-2222-3333-4444-555555555555"
 DOCS_TEAM_ID: Final = "SEARCHADS.11111111-2222-3333-4444-555555555555"
 DOCS_KEY_ID: Final = "66666666-7777-8888-9999-000000000000"
+CONTRACT_ADAM: Final = "1500000999"
 REPORT_MAX_DAYS: Final = 90
 SHARE_MAX_DAYS: Final = 30
+REPORT_QUERIES: Final = ("reports/apps/campaigns/query", "reports/apps/searchterms/query")
+SHARE_QUERY: Final = "insights/apps/impression-share/query"
+POPULARITY_QUERY: Final = "insights/apps/search-term-popularity/query"
+SEARCH_TERM_KEYS: Final = frozenset({"campaignId", "adGroupId", "keywordId", "keyword", "matchType", "searchTermText",
+                                     "searchTermSource", "countryOrRegion"})  # fmt: skip
+REPORT_FIELDS: Final = frozenset(
+    {"timeRange", "filters", "sorting", "pagination", "fields", "groupBy", "options"}
+)
+SHARE_FIELDS: Final = frozenset({"timeRange", "filters", "sorting", "pagination", "options", "fields"})
+POPULARITY_FIELDS: Final = frozenset({"timeRange", "filters", "sorting", "pagination", "fields"})
 MAX_SECRET_LIFETIME: Final = timedelta(days=180)
 
 
@@ -184,29 +204,32 @@ def docs_sample() -> FakeAccount:
              "viewInstalls": 0, "localSpend": _usd("4.10")},
         ],
         impression_share=[
-            {"date": "2026-01-05", "adamId": int(ADAM_WEATHER), "appName": "MagicWeather",
+            {"day": "2026-01-05", "promotedObjectId": ADAM_WEATHER, "appName": "MagicWeather",
              "countryOrRegion": "US", "searchTerm": "weather app", "lowImpressionShare": 0.21,
-             "highImpressionShare": 0.3, "rank": "ONE", "searchPopularity": 4},
-            {"date": "2026-01-05", "adamId": int(ADAM_SKY), "appName": "PocketSky", "countryOrRegion": "GB",
-             "searchTerm": "sky map", "lowImpressionShare": 0.05, "highImpressionShare": 0.1,
-             "rank": "GREATER_THAN_FIVE", "searchPopularity": 2},
-            {"date": "2026-01-06", "adamId": int(ADAM_WEATHER), "appName": "MagicWeather",
-             "countryOrRegion": "US", "searchTerm": "rain radar", "lowImpressionShare": 0.11,
-             "highImpressionShare": 0.2, "rank": "TWO", "searchPopularity": 3},
+             "highImpressionShare": 0.21, "rank": 1, "searchPopularity1to5": 4},
+            {"day": "2026-01-05", "promotedObjectId": ADAM_SKY, "appName": "PocketSky", "countryOrRegion": "GB",
+             "searchTerm": "sky map", "lowImpressionShare": 0.05, "highImpressionShare": 0.05, "rank": 6,
+             "searchPopularity1to5": 2},
+            {"day": "2026-01-06", "promotedObjectId": ADAM_WEATHER, "appName": "MagicWeather",
+             "countryOrRegion": "US", "searchTerm": "rain radar", "lowImpressionShare": 0.91,
+             "highImpressionShare": 1, "rank": 2, "searchPopularity1to5": 3},
         ],
         popularity=[
-            {"periodStart": "2026-01-05", "periodEnd": "2026-01-11", "granularity": "WEEKLY",
-             "countryOrRegion": "US", "genre": "Weather", "searchTerm": "weather app", "rank": 1,
+            {"week": "2026-01-04", "countryOrRegion": "US", "genre": "PRODUCTIVITY_UTILITIES",
+             "searchTerm": "weather app", "rankInGenre": 1, "searchPopularityInGenre": 97,
              "searchPopularity1to5": 5, "searchPopularity1to100": 88},
-            {"periodStart": "2026-01-05", "periodEnd": "2026-01-11", "granularity": "WEEKLY",
-             "countryOrRegion": "US", "genre": "Weather", "searchTerm": "rain radar", "rank": 2,
+            {"week": "2026-01-04", "countryOrRegion": "US", "genre": "PRODUCTIVITY_UTILITIES",
+             "searchTerm": "rain radar", "rankInGenre": 2, "searchPopularityInGenre": 70,
              "searchPopularity1to5": 4, "searchPopularity1to100": 61},
-            {"periodStart": "2026-01-05", "periodEnd": "2026-01-11", "granularity": "WEEKLY",
-             "countryOrRegion": "TR", "genre": "Weather", "searchTerm": "hava durumu", "rank": 1,
+            {"week": "2026-01-04", "countryOrRegion": "TR", "genre": "PRODUCTIVITY_UTILITIES",
+             "searchTerm": "hava durumu", "rankInGenre": 1, "searchPopularityInGenre": 99,
              "searchPopularity1to5": 5, "searchPopularity1to100": 90},
-            {"periodStart": "2026-01-05", "periodEnd": "2026-01-11", "granularity": "WEEKLY",
-             "countryOrRegion": "GB", "genre": "Reference", "searchTerm": "sky map", "rank": 3,
-             "searchPopularity1to5": 3, "searchPopularity1to100": 40},
+            {"week": "2026-01-04", "countryOrRegion": "GB", "genre": "EDUCATION", "searchTerm": "sky map",
+             "rankInGenre": 3, "searchPopularityInGenre": 52, "searchPopularity1to5": 3,
+             "searchPopularity1to100": 40},
+            {"week": "2026-01-11", "countryOrRegion": "US", "genre": "PRODUCTIVITY_UTILITIES",
+             "searchTerm": "weather app", "rankInGenre": 1, "searchPopularityInGenre": 96,
+             "searchPopularity1to5": 5, "searchPopularity1to100": 87},
         ],
         audit=[
             {"id": "a-1", "eventTime": "2026-01-05T18:15:00.000Z", "userEmail": "owner@example.com",
@@ -246,6 +269,10 @@ def docs_credential(**extra: str) -> dict[str, str]:
         "ad_account_id": DOCS_ACCOUNT,
         **extra,
     }
+
+
+def _days_of(start: date, end: date) -> list[date]:
+    return [start + timedelta(days=n) for n in range((end - start).days + 1)]
 
 
 def _sort_key(value: object) -> tuple[int, int, str]:
@@ -605,46 +632,186 @@ class FakeAppleAdsApi:
 
             rows = [a for a in account.audit if at(since) <= at(a["eventTime"]) < at(until)]
             return self._page(rows, offset, limit)
-        if path == "insights/search-terms/popularity/query":
-            start, end = date.fromisoformat(body["startTime"]), date.fromisoformat(body["endTime"])
-            rows = [p for p in account.popularity
-                    if p["countryOrRegion"] == body.get("countryOrRegion")
-                    and start <= date.fromisoformat(p["periodStart"]) <= end]  # fmt: skip
-            return self._page(rows, offset, limit)
-        start, end = date.fromisoformat(body["startTime"]), date.fromisoformat(body["endTime"])
-        days = (end - start).days + 1
-        if path == "insights/apps/impression-share/query":
-            if days > SHARE_MAX_DAYS:
-                return _error(400, "INVALID_DATE_RANGE", "At most 30 days per impression share query")
-            rows = [s for s in account.impression_share if start <= date.fromisoformat(s["date"]) <= end]
-            return self._page(rows, offset, limit)
-        if path not in ("reports/apps/campaigns/query", "reports/apps/searchterms/query"):
-            return _error(404, "NOT_FOUND", "Unknown path")
-        if days > REPORT_MAX_DAYS or days < 1 or body.get("granularity") != "DAILY":
+        if path == POPULARITY_QUERY:
+            return self._popularity(account, body)
+        if path == SHARE_QUERY:
+            return self._impression_share(account, body)
+        if path in REPORT_QUERIES:
+            return self._report(account, path, body)
+        return _error(404, "NOT_FOUND", "Unknown path")
+
+    # --- reports and insights (P11.21) ---------------------------------------------------------------------
+
+    @staticmethod
+    def _check(body: Mapping[str, Any], allowed: frozenset[str], max_page: int) -> tuple[int, int] | Response:
+        """The body's ``(offset, pageSize)``, or the HTTP 400 Apple answers to an unknown field (the v5
+        ``startTime``/``selector`` shape among them) or a bad pagination."""
+        unknown = sorted(set(body) - allowed)
+        if unknown:
+            return _error(400, "REQUEST_UNRECOGNIZED_PROPERTY", f"Unrecognized field [{unknown[0]}]")
+        page = body.get("pagination") or {}
+        offset, size = page.get("offset", 0), page.get("pageSize", 100)
+        if not isinstance(offset, int) or not isinstance(size, int) or offset < 0 or not 0 < size <= max_page:
+            return _error(
+                400, "INVALID_PAGINATION", f"pagination needs offset and a pageSize of 1-{max_page}"
+            )
+        for order in body.get("sorting") or []:
+            if set(order) != {"field", "order"} or order.get("order") not in ("ASC", "DESC"):
+                return _error(400, "INVALID_SORTING", "A sort is {field, order ASC|DESC}")
+        return offset, size
+
+    @staticmethod
+    def _range(body: Mapping[str, Any], zones: tuple[str, ...]) -> tuple[date, date, str | None] | Response:
+        window = body.get("timeRange")
+        if not isinstance(window, Mapping):
+            return _error(400, "INVALID_DATE_RANGE", "timeRange is required")
+        if window.get("timeZone", "ORTZ") not in zones:
+            return _error(400, "INVALID_TIME_ZONE", f"timeZone must be one of {', '.join(zones)}")
+        start, end = date.fromisoformat(window["start"]), date.fromisoformat(window["end"])
+        if end < start:
+            return _error(400, "INVALID_DATE_RANGE", "end is before start")
+        return start, end, window.get("granularity")
+
+    @staticmethod
+    def _filtered(rows: list[dict[str, Any]], body: Mapping[str, Any], fields: Mapping[str, tuple[str, ...]]
+                  ) -> list[dict[str, Any]] | Response:  # fmt: skip
+        """``rows`` kept by every ``{field, operator, value}`` filter; ``fields`` maps a filterable field to
+        its operators."""
+        for condition in body.get("filters") or []:
+            name, operator, values = condition.get("field"), condition.get("operator"), condition.get("value")
+            if name not in fields or operator not in fields[name]:
+                return _error(400, "INVALID_VALUE_FIELD", f"{name} filter does not take {operator}")
+            if not isinstance(values, list) or not values:
+                return _error(400, "INVALID_VALUE_FIELD", "A filter value is a non-empty list")
+            wanted = {str(v) for v in values}
+            rows = [r for r in rows if str(r.get(name)) in wanted]
+        return rows
+
+    def _served(
+        self, rows: Sequence[Mapping[str, Any]], offset: int, size: int, *, total: bool = True
+    ) -> Response:
+        served = list(rows[offset : offset + min(size, self.page_size)])
+        pagination: dict[str, Any] = {"offset": offset, "pageSize": len(served)}
+        if total:
+            pagination["totalCount"] = len(rows)
+        return self._ok({"result": {"rows": served} if served else {}, "pagination": pagination})
+
+    def _report(self, account: FakeAccount, path: str, body: Mapping[str, Any]) -> Response:
+        terms = path == "reports/apps/searchterms/query"
+        checked = self._check(body, REPORT_FIELDS, 5000)
+        if isinstance(checked, Response):
+            return checked
+        window = self._range(body, ("ORTZ",) if terms else ("ORTZ", "UTC"))
+        if isinstance(window, Response):
+            return window
+        (offset, size), (start, end, granularity) = checked, window
+        if granularity not in (None, "DAILY") or (end - start).days + 1 > REPORT_MAX_DAYS:
             return _error(400, "INVALID_DATE_RANGE", "A daily report covers at most 90 days")
-        if body.get("timeZone") != "ORTZ":
-            return _error(400, "INVALID_TIME_ZONE", "Search terms are only available in ORTZ")
-        if path.endswith("campaigns/query"):
-            source = account.perf if self.accounts else self._contract_days(start, end)
-            keys: tuple[str, ...] = ("campaignId", "countryOrRegion")
-        else:
+        if body.get("groupBy") not in (None, ["countryOrRegion"]):
+            return _error(400, "INVALID_GROUP_BY", "The fake groups by countryOrRegion only")
+        sortable = () if terms else ("id",)
+        if any(o.get("field") not in sortable for o in body.get("sorting") or []):
+            return _error(400, "INVALID_FIELD_ATTRIBUTE", "Field is not sortable or does not exist")
+        filters = body.get("filters") or []
+        if terms and [c.get("field") for c in filters] != ["campaignId"]:
+            return _error(400, "INVALID_VALUE_FIELD", "campaignId filter is required for SEARCHTERM reports")
+        if terms:
             source = account.search_terms
-            keys = ("campaignId", "adGroupId", "keywordId", "keyword", "matchType", "searchTermText",
-                    "searchTermSource", "countryOrRegion")  # fmt: skip
+            keys: tuple[str, ...] = ("campaignId", "adGroupId", "keywordId", "keyword", "matchType",
+                                     "searchTermText", "searchTermSource", "countryOrRegion")  # fmt: skip
+        else:
+            source = account.perf if self.accounts else self._contract_days(start, end)
+            keys = ("campaignId", "countryOrRegion") if body.get("groupBy") else ("campaignId",)
+        kept = self._filtered(list(source), body, {"campaignId": ("EQUALS",) if terms else ("EQUALS", "IN")})
+        if isinstance(kept, Response):
+            return kept
         grouped: dict[tuple[Any, ...], list[dict[str, Any]]] = {}
-        for day in source:
+        for day in kept:
             if start <= date.fromisoformat(day["date"]) <= end:
-                metrics = {k: v for k, v in day.items() if k not in keys}
+                metrics = {k: v for k, v in day.items() if k == "date" or k not in SEARCH_TERM_KEYS}
                 grouped.setdefault(tuple(day.get(k) for k in keys), []).append(metrics)
-        rows = [
-            {"metadata": dict(zip(keys, key, strict=True)), "granularity": grouped[key]}
-            for key in sorted(grouped, key=lambda k: tuple(str(v) for v in k))
-        ]
-        size = min(limit, self.page_size)
-        return self._ok({
-            "data": {"reportingDataResponse": {"row": rows[offset : offset + size]}},
-            "pagination": {"totalResults": len(rows), "startIndex": offset, "itemsPerPage": size},
-        })  # fmt: skip
+        rows = []
+        for key, days in sorted(grouped.items(), key=lambda kv: tuple(str(v) for v in kv[0])):
+            row: dict[str, Any] = {
+                "metadata": self._report_metadata(account, dict(zip(keys, key, strict=True)), terms),
+                "totalMetrics": self._total(days),
+            }
+            if granularity:  # every day of the window; a day without metrics carries only its date
+                by_day = {d["date"]: d for d in days}
+                row["granularMetrics"] = [by_day.get(d.isoformat(), {"date": d.isoformat()})
+                                          for d in _days_of(start, end)]  # fmt: skip
+            rows.append(row)
+        return self._served(rows, offset, size)
+
+    @staticmethod
+    def _total(days: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+        return {k: sum(int(d.get(k) or 0) for d in days) for k in ("impressions", "taps")}
+
+    def _report_metadata(self, account: FakeAccount, key: Mapping[str, Any], terms: bool) -> dict[str, Any]:
+        """A row's metadata the way Apple nests it: a campaign row is the campaign (``id``,
+        ``promotedObjectId``, ...); a search term row names its campaign, ad group and ``keyword`` object."""
+        if terms:
+            keyword = (
+                {"id": key["keywordId"], "text": key["keyword"], "matchType": key["matchType"]}
+                if key.get("keywordId") is not None
+                else None
+            )
+            return {"campaignId": key["campaignId"], "adGroupId": key["adGroupId"],
+                    "adAccountId": int(account.account_id), "searchTermText": key["searchTermText"],
+                    "searchTermSource": key["searchTermSource"], "keyword": keyword,
+                    "countryOrRegion": key["countryOrRegion"]}  # fmt: skip
+        campaign = next((c for c in account.campaigns if c["id"] == key["campaignId"]), {})
+        adam = campaign.get("adamId", CONTRACT_ADAM if not self.accounts else None)
+        out = {"id": key["campaignId"], "adAccountId": int(account.account_id), "name": campaign.get("name"),
+               "promotedObjectType": "APPSTORE_APP", "promotedObjectId": None if adam is None else str(adam),
+               "status": campaign.get("status", "ENABLED")}  # fmt: skip
+        if "countryOrRegion" in key:
+            out["countryOrRegion"] = key["countryOrRegion"]
+        return out
+
+    def _impression_share(self, account: FakeAccount, body: Mapping[str, Any]) -> Response:
+        checked = self._check(body, SHARE_FIELDS, 10000)
+        if isinstance(checked, Response):
+            return checked
+        window = self._range(body, ("UTC",))
+        if isinstance(window, Response):
+            return window
+        (offset, size), (start, end, granularity) = checked, window
+        if granularity != "DAILY" or (end - start).days + 1 > SHARE_MAX_DAYS:
+            return _error(400, "INVALID_DATE_RANGE", "At most 30 days per daily impression share query")
+        if "promotedObjectId" not in [c.get("field") for c in body.get("filters") or []]:
+            return _error(400, "INVALID_VALUE_FIELD", "A promotedObjectId filter is required")
+        if len(body.get("sorting") or []) > 2:
+            return _error(400, "INVALID_SORTING", "At most 2 sort fields")
+        rows = self._filtered(
+            [s for s in account.impression_share if start <= date.fromisoformat(s["day"]) <= end],
+            body, {"promotedObjectId": ("IN", "EQUALS"), "countryOrRegion": ("IN", "EQUALS")},
+        )  # fmt: skip
+        if isinstance(rows, Response):
+            return rows
+        return self._served(rows, offset, size)
+
+    def _popularity(self, account: FakeAccount, body: Mapping[str, Any]) -> Response:
+        checked = self._check(body, POPULARITY_FIELDS, 5000)
+        if isinstance(checked, Response):
+            return checked
+        window = self._range(body, ("UTC",))
+        if isinstance(window, Response):
+            return window
+        (offset, size), (start, end, granularity) = checked, window
+        if granularity != "WEEKLY_SUN_SAT":
+            return _error(400, "INVALID_GRANULARITY", "The fake serves WEEKLY_SUN_SAT only")
+        rows = self._filtered(
+            [p for p in account.popularity if start <= date.fromisoformat(p["week"]) <= end],
+            body, {"countryOrRegion": ("IN", "EQUALS"), "genre": ("IN", "EQUALS")},
+        )  # fmt: skip
+        if isinstance(rows, Response):
+            return rows
+        wanted = set(body.get("fields") or ())
+        dimensions = ("week", "countryOrRegion", "genre", "searchTerm")
+        rows = sorted(rows, key=lambda p: (p["week"], p["genre"], p["rankInGenre"]))
+        served = [{k: v for k, v in p.items() if k in dimensions or k in wanted} for p in rows]
+        return self._served(served, offset, size, total=False)  # Apple names no total here
 
     @staticmethod
     def _contract_days(start: date, end: date) -> list[dict[str, Any]]:

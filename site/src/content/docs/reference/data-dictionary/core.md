@@ -454,17 +454,17 @@ Apple Ads impression share (C-10): Apple's own share range, rank and search popu
 | Column | Type | Description | Notes |
 |---|---|---|---|
 | `account_id` |  | The Apple Ads ad account ID. |  |
-| `adam_id` |  | The app's Adam ID (App Store ID). | source field adamId |
+| `adam_id` |  | The app's Adam ID (App Store ID). | source field promotedObjectId |
 | `app_name` |  | The app name as Apple reports it. | source field appName |
-| `source_date` |  | The UTC day Apple reports. | source field date |
+| `source_date` |  | The UTC day Apple reports. | source field day |
 | `source_tz` |  | Always UTC. |  |
 | `country` |  | ISO country of Apple's countryOrRegion; NULL when Apple reports none. |  |
 | `country_reported` |  | The country or region as Apple reported it. | source field countryOrRegion |
 | `search_term` |  | The search term (untrusted free text). | source field searchTerm |
-| `share_low` | DECIMAL(38,9) | Low end of Apple's impression share range (a fraction of 1). | vendor_computed (the source computed it; MIA keeps it raw); additivity not_additive; source field lowImpressionShare |
-| `share_high` | DECIMAL(38,9) | High end of Apple's impression share range (a fraction of 1). | vendor_computed (the source computed it; MIA keeps it raw); additivity not_additive; source field highImpressionShare |
-| `rank` |  | Apple's rank label, e.g. ONE, TWO or GREATER_THAN_FIVE. | vendor_computed (the source computed it; MIA keeps it raw); source field rank |
-| `search_popularity` |  | Apple's search popularity of the term, 1 (low) to 5 (high). | vendor_computed (the source computed it; MIA keeps it raw); additivity not_additive; source field searchPopularity |
+| `share_low` | DECIMAL(38,9) | Low end of Apple's first-slot impression share (a fraction of 1); equal to share_high from 0 to 0.9, 0.91 in Apple's above-90% bucket. | vendor_computed (the source computed it; MIA keeps it raw); additivity not_additive; source field lowImpressionShare |
+| `share_high` | DECIMAL(38,9) | High end of Apple's first-slot impression share (a fraction of 1); 1 in Apple's above-90% bucket. | vendor_computed (the source computed it; MIA keeps it raw); additivity not_additive; source field highImpressionShare |
+| `rank` |  | Apple's rank of the app by impression share for the term and country (1 is the highest), as text. | vendor_computed (the source computed it; MIA keeps it raw); source field rank |
+| `search_popularity` |  | Apple's search popularity of the term, 1 (low) to 5 (high). | vendor_computed (the source computed it; MIA keeps it raw); additivity not_additive; source field searchPopularity1to5 |
 | `vendor_computed` |  | Always true: every value is Apple's own computation (D-10). |  |
 | `project_id` |  | The app's project (app registry or the bound Apple Ads campaigns promoting it); NULL when none or more than one. |  |
 | `pulled_at` |  | When MIA pulled the row (UTC). |  |
@@ -532,15 +532,15 @@ Apple Ads search term popularity (C-10): Apple's rank and popularity of App Stor
 |---|---|---|---|
 | `platform` |  | Always apple_ads. |  |
 | `account_id` |  | The Apple Ads ad account the popularity was read with. |  |
-| `source_date` |  | The period's first day (UTC). | source field periodStart |
-| `period_end` |  | The period's last day (UTC). | source field periodEnd |
+| `source_date` |  | The week's first day, a Sunday (UTC). | source field week |
+| `period_end` |  | The week's last day, the Saturday after source_date (UTC). |  |
 | `source_tz` |  | Always UTC. |  |
-| `granularity` |  | The period length, e.g. WEEKLY. | source field granularity |
+| `granularity` |  | The period Apple aggregates, WEEKLY_SUN_SAT. |  |
 | `country` |  | ISO country of Apple's countryOrRegion; NULL when Apple reports none. |  |
 | `country_reported` |  | The country or region as Apple reported it. | source field countryOrRegion |
 | `genre` |  | The App Store genre Apple reports for the term. | source field genre |
 | `search_term` |  | The search term (untrusted free text). | source field searchTerm |
-| `rank` |  | Apple's popularity rank of the term in its country, genre and period (1 is the most popular). | vendor_computed (the source computed it; MIA keeps it raw); additivity not_additive; source field rank |
+| `rank` |  | Apple's rank of the term by search volume in its country, genre and week (1 is the most popular). | vendor_computed (the source computed it; MIA keeps it raw); additivity not_additive; source field rankInGenre |
 | `popularity_1_5` |  | Apple's search popularity on a 1-5 scale. | vendor_computed (the source computed it; MIA keeps it raw); additivity not_additive; source field searchPopularity1to5 |
 | `popularity_1_100` |  | Apple's search popularity on a 1-100 scale. | vendor_computed (the source computed it; MIA keeps it raw); additivity not_additive; source field searchPopularity1to100 |
 | `vendor_computed` |  | Always true: every value is Apple's own computation (D-10). |  |

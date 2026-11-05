@@ -10,10 +10,11 @@
   holds a read-capable role on the ad account; its time zone and currency come from ``GET
   /v1/ad-accounts/{id}`` (``result.timezone``, ``result.currency``), the shape the owner's real account
   answered (P11.19).
-- **Reports** (``reports.py``): ``campaign_country_daily`` and ``search_terms_daily`` (daily, ad account time
-  zone, country or region, at most 90 days per request), ``impression_share`` (UTC days, 30 per request) and
-  ``search_term_popularity`` (weekly, per country the account's campaigns target); every window is one pull
-  that replaces its account days in full (V-02). Backfill runs newest first.
+- **Reports** (``reports.py``, P11.21 the real shape): ``campaign_country_daily`` and ``search_terms_daily``
+  (daily, ad account time zone, country or region, at most 90 days per request; search terms one query per
+  campaign with metrics in the window), ``impression_share`` (UTC days, 30 per request, the apps those
+  campaigns promote) and ``search_term_popularity`` (weekly, per country the account's campaigns target and
+  week); every window is one pull that replaces its account days in full (V-02). Backfill runs newest first.
 - **Entities and history** (``entities.py``, ``live.py``): daily snapshots of campaigns, ad groups and
   keywords through ``POST /v1/<entity>/query`` (answers wrapped in ``result``; keywords one query per ad group
   with an ``adGroupId`` filter, P11.20); Apple's audit history by day windows → ``core.ad_change_events``;
@@ -68,14 +69,19 @@ from mia.connectors.apple_ads.live import ENTITY_PATHS, LiveObject, entity_field
 from mia.connectors.apple_ads.reports import (
     CAMPAIGN_COUNTRY_DAILY,
     PAGE_LIMIT,
+    POPULARITY_PAGE,
     POPULARITY_PATH,
     POPULARITY_SCHEMA,
     REPORT_STREAMS,
     Account,
     ReportStream,
+    campaigns_request,
+    condition,
     items,
     popularity_body,
     popularity_rows,
+    popularity_weeks,
+    report_page,
     text,
 )
 from mia.connectors.apple_ads.token import TOKEN_HOST, AccessTokens
@@ -106,6 +112,7 @@ API_HOST: Final = "api.ads.apple.com"
 API_URL: Final = f"https://{API_HOST}/{API_VERSION}"
 CONTEXT_HEADER: Final = "X-AP-Context"
 POPULARITY_STREAM: Final = "search_term_popularity"
+Filters = list[dict[str, Any]]
 
 ENV_PREFIX: Final = "MIA_APPLE_ADS_"
 CREDENTIAL_FIELDS: Final = ("client_id", "team_id", "key_id", "private_key", "ad_account_id")
@@ -332,7 +339,8 @@ class AppleAdsConnector:
         body: Callable[[int, int], Mapping[str, Any]] | None = None,
         credential: Mapping[str, str] | None = None,
     ) -> list[Mapping[str, Any]]:
-        """Every item of a paged list or query (``offset``/``limit``, ``pagination.totalResults``)."""
+        """Every item of a paged audit query (``selector.pagination`` ``offset``/``limit``,
+        ``pagination.totalResults``; P11.22 moves the audit history to the real shape)."""
         out: list[Mapping[str, Any]] = []
         offset = 0
         while True:
@@ -414,14 +422,67 @@ class AppleAdsConnector:
 
     # --- reports -------------------------------------------------------------------------------------
 
+    async def report_query(
+        self, client: HttpClient, path: str, body: Callable[[int, int], Mapping[str, Any]], page_size: int
+    ) -> list[Mapping[str, Any]]:
+        """Every row of a report or insight query (P11.21): ``pagination: {offset, pageSize}`` in the body,
+        the rows in ``result.rows``. Paging stops at Apple's ``pagination.totalCount``, or at an empty or
+        short page when the answer names none (search term popularity)."""
+        out: list[Mapping[str, Any]] = []
+        offset = 0
+        while True:
+            answer = await self.call(client, "POST", path, body=body(offset, page_size))
+            found, total = report_page(answer, f"POST /{path}")
+            out += found
+            offset += len(found)
+            if not found or (offset >= total if total is not None else len(found) < page_size):
+                return out
+
+    async def report_campaigns(
+        self, client: HttpClient, start: date, end: date, *, utc: bool = False
+    ) -> list[Mapping[str, Any]]:
+        """The metadata of every campaign with metrics in ``[start, end]`` (the campaign report without days
+        or countries), in the ad account's time zone or in UTC."""
+        request = campaigns_request(start, end, "UTC" if utc else "ORTZ")
+
+        def body(offset: int, size: int) -> dict[str, Any]:
+            return {**request, "pagination": {"offset": offset, "pageSize": size}}
+
+        rows = await self.report_query(client, CAMPAIGN_COUNTRY_DAILY.path, body, PAGE_LIMIT)
+        out = []
+        for row in rows:
+            metadata = row.get("metadata")
+            if not isinstance(metadata, Mapping) or text(metadata, "id") is None:
+                raise BadResponse("an Apple Ads campaign report row without metadata.id")
+            out.append(metadata)
+        return out
+
+    async def _scopes(
+        self, client: HttpClient, stream: ReportStream, start: date, end: date
+    ) -> list[Filters]:
+        """The filters of each query of a window: one per campaign with metrics in it (``campaign``), one
+        naming the apps those campaigns promote (``app``) or one without (the ad account)."""
+        if stream.per is None:
+            return [[]]
+        campaigns = await self.report_campaigns(client, start, end, utc=stream.utc)
+        if stream.per == "campaign":
+            ids = sorted({str(text(c, "id")) for c in campaigns}, key=lambda i: (len(i), i))
+            return [[condition("campaignId", "EQUALS", [i])] for i in ids]
+        apps = sorted({a for c in campaigns if (a := text(c, "promotedObjectId")) is not None})
+        return [[condition("promotedObjectId", "IN", apps)]] if apps else []
+
     async def read(self, client: HttpClient, stream: ReportStream, start: date, end: date) -> list[Row]:
-        """The raw rows of ``stream`` for ``[start, end]`` (one paged query; at most ``max_days``)."""
+        """The raw rows of ``stream`` for ``[start, end]`` (paged queries; at most ``max_days``)."""
         if (end - start).days + 1 > stream.max_days:
             raise ValueError(f"{stream.name}: a window of at most {stream.max_days} days")
         account = await self.account_info(client)
-        results = await self.paged(
-            client, "POST", stream.path, stream.rows_of, lambda o, n: stream.body(start, end, o, n)
-        )
+        results: list[Mapping[str, Any]] = []
+        for filters in await self._scopes(client, stream, start, end):
+
+            def body(offset: int, size: int, only: Filters = filters) -> dict[str, Any]:
+                return stream.body(start, end, offset, size, only)
+
+            results += await self.report_query(client, stream.path, body, PAGE_LIMIT)
         return stream.rows(results, account)
 
     def _meta(self, stream: str, first: date | None = None, last: date | None = None) -> PullMeta:
@@ -490,14 +551,16 @@ class AppleAdsConnector:
         return sorted({c for campaign in campaigns for c in countries_of(campaign)})
 
     async def read_popularity(self, client: HttpClient, start: date, end: date) -> list[Row]:
-        """Apple's weekly search term popularity of ``[start, end]`` for every targeted country."""
+        """Apple's weekly search term popularity of the weeks starting in ``[start, end]`` for every targeted
+        country: one query per country and week."""
         results: list[Mapping[str, Any]] = []
         for code in await self.campaign_countries(client):
+            for week in popularity_weeks(start, end):
 
-            def body(offset: int, limit: int, country: str = code) -> dict[str, Any]:
-                return popularity_body(country, start, end, offset, limit)
+                def body(offset: int, size: int, country: str = code, first: date = week) -> dict[str, Any]:
+                    return popularity_body(country, first, offset, size)
 
-            results += await self.paged(client, "POST", POPULARITY_PATH, ("data",), body)
+                results += await self.report_query(client, POPULARITY_PATH, body, POPULARITY_PAGE)
         return popularity_rows(results)
 
     async def pull_popularity_to_lake(
