@@ -338,13 +338,13 @@ def test_a_passing_test_plans_the_first_sync(client: TestClient) -> None:
     assert all(queue.next_due(rejected, s) is None for s in streams)
 
 
-@pytest.mark.parametrize("scheduler", [False, True])
 def test_no_first_sync_is_promised_without_a_scheduler_that_pulls(
-    scheduler: bool, connectors: dict[str, FakeCardConnector]
+    connectors: dict[str, FakeCardConnector],
 ) -> None:
-    """P13 review r1: the app's scheduler runs only repo syncs (P11.13), so nothing would ever consume a
-    planned ``next_due``; a passed test then plans nothing and no screen says "Starts in a moment"."""
-    app = create_app(scheduler=scheduler)
+    """P13 review r1: without the app's scheduler nothing would ever consume a planned ``next_due``; a passed
+    test then plans nothing and no screen says "Starts in a moment". With the scheduler the app pulls the
+    connections (P11.13) and the first sync is planned and run (``test_connector_pulls``)."""
+    app = create_app(scheduler=False)
     app.state.source_connectors = connectors
     with TestClient(app) as client:
         assert client.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201

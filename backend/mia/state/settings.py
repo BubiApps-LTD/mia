@@ -15,6 +15,10 @@
   off MIA makes no request for it (U-05).
 - ``updates.latest``, ``system.version``, ``system.last_upgrade``, ``warehouse.models``: written by MIA
   itself (P10.06 upgrade path), never by the panel.
+- ``pulls.backfilled.<connection id>`` (stream → bound parts): the RevenueCat projects and GA4 properties
+  whose history backfill the app's pulls queued (P11 review r1); written by MIA itself, never by the panel.
+- ``pulls.backfill_owed.<connection id>`` (stream → ``[start, end, job id]``): backfill chunks that ran while
+  a part was bound and are queued again once that run ends (P11 review r2); written by MIA itself.
 - ``oauth.dcr`` (bool, default ``false``): OAuth Dynamic Client Registration (RFC 7591, P10.02) at
   ``/oauth/register``; off by default (CIMD and pre-registration are the registration paths, ADR-0018).
 - ``repos.read_deny`` (list of glob patterns, default empty): the owner's additions to the repo read deny list

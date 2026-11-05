@@ -45,6 +45,7 @@ from mia.connectors.base import (
     PermissionMissing,
     RequestRejected,
     Transport,
+    UnknownStream,
     backfill_windows,
     load_spec,
     make_client,
@@ -397,12 +398,15 @@ class SuperwallConnector:
         history_floor: date | None = None,
     ) -> list[PullRecord]:
         """One pull per application and UTC day of ``[start, end]`` (clipped to ``history_floor``), each a
-        ``replace_scope`` of its day written only after every page was read (V-02). Only the writer process
-        calls this (T-01)."""
+        ``replace_scope`` of its day written only after every page was read (V-02); ``paywall_configs`` is
+        one full snapshot per application whatever the window. A stream without a pull is ``UnknownStream``.
+        Only the writer process calls this (T-01)."""
         if stream == HISTORY_START:
             return await self.pull_history_to_lake(client, writer)
+        if stream == PAYWALL_CONFIGS:
+            return await self.pull_paywall_configs_to_lake(client, writer)
         if stream not in DATA_STREAMS:
-            raise KeyError(f"{SOURCE} has no stream {stream!r}")
+            raise UnknownStream(f"{SOURCE} has no stream {stream!r}")
         if history_floor is not None:
             start = max(start, history_floor)
         if start > end:
@@ -445,7 +449,7 @@ class SuperwallConnector:
         """Measure and record the history start, then pull ``stream`` day by day from ``end`` back to the
         oldest day any application still serves (newest first); days before it are never requested."""
         if stream not in DATA_STREAMS:
-            raise KeyError(f"{SOURCE} has no stream {stream!r}")
+            raise UnknownStream(f"{SOURCE} has no date-window stream {stream!r} to backfill")
         starts = await self.history_starts(client)
         records = self._write_history(writer, starts)
         described = await self.describe(client, TABLES[stream])

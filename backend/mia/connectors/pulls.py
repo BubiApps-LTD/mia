@@ -1,0 +1,418 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+
+"""Connector pulls in the app's in-process scheduler (P11.13, ADR-0004, T-01, U-06).
+
+The app is the writer process: its scheduler runs the saved connections' pulls next to the repo syncs.
+
+- **Plans.** Every tick the scheduler asks ``plans()``: each ``active`` connection with a saved credential
+  whose connector this build ships gets its declared streams as ``StreamPlan``s, with the panel's stream
+  settings applied (``ConnectionStreamStore.plans``: switched-off streams dropped, overrides kept). A
+  connection added, verified, switched off or disconnected since the last tick is planned accordingly; a
+  rejected or disconnected one is held by ``credential_hold`` (J-09). Connections the demo registered have
+  no credential and are never pulled.
+- **Handler.** One handler per job kind (``pull``, ``backfill``, ``gap_fill``), wrapped in
+  ``credential_guard`` so a rejected credential sets ``auth_error`` and holds the connection. A job names
+  the connection (``Job.source_id``); the handler decrypts its credential here, in the writer (never shown,
+  U-08), builds the connector with it, writes the stream's pull to the lake through the connector's
+  ``pull_stream_to_lake`` and then triggers the warehouse run, so the new data is published.
+- **Window.** A dated job (backfill chunk, gap fill) pulls its window. A scheduled or "Sync now" pull
+  re-reads from the newest day this connection itself pulled (restatement window, ``pull_window``); a
+  stream it never pulled starts at the newest published day (history comes from backfill). A
+  ``full_snapshot`` stream is a snapshot taken now: its window is today.
+
+- **Scope (P11.14).** A connector whose ``pull_stream_to_lake`` takes ``scope`` gets a ``PullScope``: the
+  connection's bound parts (a RevenueCat project, a GA4 property) and the GA4 definitions the agent put on
+  the schedule. A pull that needs a bound part and finds none stops with that reason (``NothingBound``).
+  A connector that takes ``transport`` is built with the pulls' transport (tests drive the fake APIs).
+- **Backfill (P11.14).** The first time a connection is planned (it passed its connection test), every
+  ``date_window`` stream that is on and declares a history gets its backfill queued once
+  (``JobQueue.enqueue_backfill``: ``[today - backfill_depth_days, today - publication lag]`` in
+  ``max_window_days`` chunks, newest first, at the lowest priority), so the newest days arrive first.
+  A connector whose pulls read bound parts (``bound_selector``: RevenueCat projects, GA4 properties) is
+  backfilled per part (P11 review r1): nothing is queued while no part is bound (the chunks would only stop
+  with ``NothingBound``), and every part bound later gets the history queued again. The parts whose backfill
+  was queued are kept in the ``settings`` key ``pulls.backfilled.<connection id>`` (stream → parts), so an
+  app restart queues nothing twice. A backfill chunk of a gap-scanned stream reads only the bound parts
+  whose lake days miss its window; when none does, it pulls nothing. A chunk already running when a part is
+  bound read its scope before the binding and deduplicates the new part's chunk of that window, so the window
+  is owed (``settings`` key ``pulls.backfill_owed.<connection id>``) and queued again once that run ends
+  (P11 review r2).
+- **Gap scan (P11.14).** ``ConnectionPulls`` is the scheduler's ``Coverage``: a stream the connector lists in
+  ``gap_streams`` is covered on the days the lake holds for this connection's own accounts
+  (``lake_accounts(scope)``, every one of them, ``LakeCoverage``); other streams (snapshots, file listings,
+  report instances) are not gap-scanned. A connection without an account in the lake has no coverage.
+
+A connector without ``pull_stream_to_lake`` cannot be pulled by this version: its job stops at once with a
+message the panel shows ("Sync failed"), instead of waiting in the queue for a pull that never starts.
+"""
+
+import inspect
+import logging
+from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import replace
+from datetime import date, timedelta
+from pathlib import Path
+from typing import Any, Final
+
+import anyio.to_thread
+from sqlalchemy import Engine
+
+from mia.connectors.base.errors import ConnectorError
+from mia.connectors.base.http import Transport, make_client
+from mia.connectors.base.jobs import credential_guard, credential_hold
+from mia.connectors.base.scope import NothingBound, PullScope
+from mia.connectors.base.spec import ConnectorSpec, Cursor, StreamSpec
+from mia.connectors.base.windows import pull_window
+from mia.lake.coverage import ConnectionLake, LakeCoverage
+from mia.lake.writer import LakeWriter
+from mia.scheduler.model import (
+    Clock,
+    Job,
+    JobKind,
+    JobStatus,
+    Priority,
+    StreamPlan,
+    chunks_newest_first,
+    utc_now,
+)
+from mia.scheduler.queue import JobQueue, day_range
+from mia.scheduler.runner import Handler, StopJob
+from mia.state.connections import ConnectionStreamStore, credential_record_id
+from mia.state.ga4 import SavedReportStore
+from mia.state.projects import Connection, ProjectStore
+from mia.state.records import SqliteRecordStore
+from mia.state.settings import get_setting, set_setting
+
+__all__ = ["PULL_KINDS", "ConnectionPulls", "shipped_connectors"]
+
+log = logging.getLogger(__name__)
+
+PULL_KINDS: Final = (JobKind.PULL, JobKind.BACKFILL, JobKind.GAP_FILL)
+"""The job kinds that write a connection's data to the lake."""
+BACKFILLED_KEY: Final = "pulls.backfilled."
+"""``settings`` key prefix: a bound-part connection's backfilled parts by stream (``+ connection id``)."""
+BACKFILL_OWED_KEY: Final = "pulls.backfill_owed."
+"""``settings`` key prefix: chunks to queue again once their run ends, by stream (``+ connection id``)."""
+PLANNED_STATUS: Final = "active"
+"""Only a connection whose credential passed its test is pulled on schedule (P13.31); "Sync now" may queue
+an untested one, and its pull then tests the credential the same way."""
+
+
+Connectors = Callable[[], Mapping[str, Any]]
+"""The connector instances of this build by connector id; a pull builds a new one with the credential."""
+Credential = Callable[[str], Mapping[str, str]]
+Refresh = Callable[[Engine], object]
+
+
+def _takes(function: Callable[..., object], name: str) -> bool:
+    """Whether ``function`` accepts the keyword argument ``name``."""
+    try:
+        return name in inspect.signature(function).parameters
+    except (TypeError, ValueError):
+        return False
+
+
+def shipped_connectors() -> dict[str, Any]:
+    """The connectors of this build with a declaration, by connector id (one instance each, no credential)."""
+    from mia.connectors.registry import CONNECTORS  # every connector module loads only when pulls start
+
+    found: dict[str, Any] = {}
+    for factory in CONNECTORS:
+        connector = factory()
+        spec = getattr(connector, "spec", None)
+        if isinstance(spec, ConnectorSpec):
+            found[spec.id] = connector
+    return found
+
+
+class ConnectionPulls:
+    def __init__(
+        self,
+        engine: Engine,
+        lake: Path,
+        credential: Credential,
+        connectors: Connectors,
+        refresh: Refresh,
+        *,
+        transport: Transport | None = None,
+        clock: Clock = utc_now,
+    ) -> None:
+        """``credential`` decrypts a connection's credential (``LookupError`` when none is saved);
+        ``refresh`` rebuilds and publishes the warehouse (runs in a worker thread); ``transport`` replaces
+        the network in tests."""
+        self._engine = engine
+        self._lake = lake
+        self._credential = credential
+        self._connectors = connectors
+        self._refresh = refresh
+        self._transport = transport
+        self._clock = clock
+        self._projects = ProjectStore(engine)
+        self._streams = ConnectionStreamStore(engine)
+        self._queue = JobQueue(engine)
+        self._backfilled: set[tuple[str, str]] = set()  # streams whose backfill is known to be queued
+
+    # --- planning ---------------------------------------------------------------------------------------
+
+    def plans(self) -> list[StreamPlan]:
+        """The scheduler's stream plans of every pullable connection, asked once per tick."""
+        shipped = self._connectors()
+        records = SqliteRecordStore(self._engine)
+        out: list[StreamPlan] = []
+        for c in self._projects.snapshot().connections:
+            connector = shipped.get(c.source)
+            if connector is None or c.status != PLANNED_STATUS:
+                continue
+            if records.load(credential_record_id(c.connection_id)) is None:
+                continue  # the demo's connections: their data is in the lake, nothing to pull
+            spec: ConnectorSpec = connector.spec
+            planned = self._streams.plans(c.connection_id, [s.plan(c.connection_id) for s in spec.streams])
+            selector = getattr(connector, "bound_selector", None)
+            if getattr(connector, "pull_stream_to_lake", None) is not None and selector is not None:
+                self._queue_part_backfill(c.connection_id, spec, planned, selector)
+            elif getattr(connector, "pull_stream_to_lake", None) is not None:
+                self._queue_backfill(c.connection_id, spec, planned)
+            out += planned
+        return out
+
+    def _queue_backfill(self, connection_id: str, spec: ConnectorSpec, planned: list[StreamPlan]) -> None:
+        """Queue the history backfill of each planned ``date_window`` stream once (newest chunk first)."""
+        wanted = [
+            spec.stream(p.stream)
+            for p in planned
+            if (connection_id, p.stream) not in self._backfilled
+            and spec.stream(p.stream).cursor is Cursor.DATE_WINDOW
+            and spec.stream(p.stream).backfill_depth_days > 0
+        ]
+        if not wanted:
+            return
+        queued = {(j.source_id, j.stream) for j in self._queue.jobs(kind=JobKind.BACKFILL)}
+        for declared in wanted:
+            self._backfilled.add((connection_id, declared.name))
+            if (connection_id, declared.name) in queued:
+                continue  # queued before (this run or an earlier one): never twice
+            self._enqueue_history(connection_id, declared)
+
+    def _queue_part_backfill(
+        self, connection_id: str, spec: ConnectorSpec, planned: list[StreamPlan], selector: str
+    ) -> None:
+        """Queue the history backfill of each planned ``date_window`` stream for every newly bound part."""
+        bound = set(self._scope(connection_id).bound(selector))
+        if not bound:
+            return  # nothing bound yet: a chunk would only stop with NothingBound and the history be lost
+        key = BACKFILLED_KEY + connection_id
+        stored = get_setting(self._engine, key)
+        done: dict[str, list[str]] = dict(stored) if isinstance(stored, dict) else {}
+        owed_key = BACKFILL_OWED_KEY + connection_id
+        stored_owed = get_setting(self._engine, owed_key)
+        owed: dict[str, list[list[Any]]] = dict(stored_owed) if isinstance(stored_owed, dict) else {}
+        backfills = self._queue.jobs(kind=JobKind.BACKFILL)  # read after ``bound``: see ``_owed_windows``
+        changed = self._requeue_owed(connection_id, owed, {j.job_id: j for j in backfills})
+        for plan in planned:
+            declared = spec.stream(plan.stream)
+            if declared.cursor is not Cursor.DATE_WINDOW or declared.backfill_depth_days <= 0:
+                continue
+            had = set(done.get(declared.name, ()))
+            if bound <= had:
+                continue  # every bound part's history is queued already
+            # the chunks read every bound part; a part that holds a chunk's days is skipped when it runs
+            windows = self._enqueue_history(connection_id, declared)
+            running = {
+                (j.window_start, j.window_end): j.job_id
+                for j in backfills
+                if (j.source_id, j.stream) == (connection_id, declared.name) and j.status is JobStatus.RUNNING
+            }
+            late = [[s.isoformat(), e.isoformat(), running[(s, e)]] for s, e in windows if (s, e) in running]
+            if late:
+                owed[declared.name] = [*owed.get(declared.name, []), *late]
+            done[declared.name] = sorted(had | bound)
+            changed = True
+        if changed:
+            set_setting(self._engine, owed_key, {k: v for k, v in owed.items() if v})
+            set_setting(self._engine, key, done)
+
+    def _requeue_owed(
+        self, connection_id: str, owed: dict[str, list[list[Any]]], by_id: Mapping[int, Job]
+    ) -> bool:
+        """Queue again each owed chunk whose run (started before a part was bound, so without it) is over.
+
+        A chunk running when a part is bound deduplicates that part's chunk of the same window, and its scope
+        was read before the binding: the window is owed until that run ends. A chunk still queued (or
+        retried) reads the bound parts when it runs, so it needs nothing more."""
+        changed = False
+        for stream, entries in owed.items():
+            keep: list[list[Any]] = []
+            for start, end, job_id in entries:
+                job = by_id.get(int(job_id))
+                if job is not None and job.status is JobStatus.RUNNING:
+                    keep.append([start, end, job_id])
+                    continue
+                self._queue.enqueue(
+                    JobKind.BACKFILL,
+                    connection_id,
+                    stream,
+                    priority=Priority.BACKFILL,
+                    now=self._clock(),
+                    window=(date.fromisoformat(start), date.fromisoformat(end)),
+                )  # an active job of the window (queued, or claimed since) reads the bound parts itself
+                changed = True
+            owed[stream] = keep
+        return changed
+
+    def _enqueue_history(self, connection_id: str, declared: StreamSpec) -> list[tuple[date, date]]:
+        """Queue ``declared``'s history chunks; returns every chunk window (queued now or already active)."""
+        now = self._clock()
+        today = now.date()
+        newest = today - timedelta(days=declared.schedule.publication_lag_days)
+        oldest = today - timedelta(days=declared.backfill_depth_days)
+        if oldest > newest:
+            return []
+        self._queue.enqueue_backfill(
+            connection_id,
+            declared.name,
+            oldest=oldest,
+            newest=newest,
+            max_window_days=declared.max_window_days,
+            now=now,
+        )
+        return chunks_newest_first(oldest, newest, declared.max_window_days)
+
+    def held(self) -> Callable[[str], bool]:
+        """The scheduler's ``held`` predicate: rejected or disconnected connections wait (J-09)."""
+        return credential_hold(self._projects)
+
+    def handlers(self) -> dict[JobKind, Handler]:
+        guarded = credential_guard(self.handle, self._projects)
+        return dict.fromkeys(PULL_KINDS, guarded)
+
+    # --- gap scan coverage ------------------------------------------------------------------------------
+
+    def covered_days(self, source_id: str, stream: str) -> set[date]:
+        """The scheduler's ``Coverage``: the days of ``stream`` the lake holds for this connection's own
+        accounts; empty for a stream its connector does not gap-scan or a connection without an account."""
+        connection = self._connection(source_id)
+        shipped = self._connectors().get(connection.source) if connection is not None else None
+        if connection is None or shipped is None or stream not in getattr(shipped, "gap_streams", ()):
+            return set()
+        try:
+            values = self._credential(source_id)
+            connector = self._build(shipped, values)
+            accounts = tuple(connector.lake_accounts(self._scope(source_id)))
+        except (LookupError, ConnectorError):
+            return set()  # no credential, or one that names no account: nothing of this connection to scan
+        if not accounts:
+            return set()
+        lake = {source_id: ConnectionLake(shipped.spec.id, accounts)}
+        return LakeCoverage(self._lake, lake).covered_days(source_id, stream)
+
+    # --- running ----------------------------------------------------------------------------------------
+
+    def _connection(self, connection_id: str) -> Connection | None:
+        return next(
+            (c for c in self._projects.snapshot().connections if c.connection_id == connection_id), None
+        )
+
+    def _scope(self, connection_id: str) -> PullScope:
+        bound: dict[str, set[str]] = {}
+        for b in self._projects.snapshot().bindings:
+            if b.connection_id == connection_id:
+                bound.setdefault(b.selector_type, set()).add(b.selector_value)
+        saved = SavedReportStore(self._engine)
+
+        def scheduled(property_id: str) -> list[str]:
+            return [r.definition_json for r in saved.scheduled(property_id)]
+
+        return PullScope({k: tuple(sorted(v)) for k, v in bound.items()}, scheduled)
+
+    def _build(self, shipped: Any, values: Mapping[str, str]) -> Any:
+        """A new connector of ``shipped``'s kind holding the credential (and the pulls' transport)."""
+        factory = type(shipped)
+        if self._transport is not None and _takes(factory, "transport"):
+            return factory(dict(values), transport=self._transport)
+        return factory(dict(values))
+
+    async def handle(self, job: Job) -> None:
+        """Pull one stream of one connection into the lake, then publish the warehouse."""
+        connection = self._connection(job.source_id)
+        if connection is None:
+            raise StopJob(f"connection {job.source_id} does not exist any more")
+        shipped = self._connectors().get(connection.source)
+        if shipped is None:
+            raise StopJob(f"this version of MIA has no {connection.source} connector")
+        spec: ConnectorSpec = shipped.spec
+        try:
+            declared = spec.stream(job.stream)
+        except KeyError:
+            raise StopJob(f"{spec.display_name} has no data feed {job.stream!r} in this version") from None
+        if getattr(shipped, "pull_stream_to_lake", None) is None:
+            raise StopJob(f"MIA can't pull {spec.display_name} data on a schedule in this version yet")
+        try:
+            values = await anyio.to_thread.run_sync(self._credential, job.source_id)
+        except LookupError:
+            raise StopJob("no credential is saved for this connection") from None
+        start, end = self._window(job, declared)
+        connector = self._build(shipped, values)
+        client = make_client(spec.egress_domains, self._transport, rate_limit=spec.rate_limit)
+        pull: Callable[..., Awaitable[object]] = connector.pull_stream_to_lake
+        extra: dict[str, PullScope] = {}
+        if _takes(pull, "scope"):
+            scope = self._scope(job.source_id)
+            selector = getattr(shipped, "bound_selector", None)
+            if job.kind is JobKind.BACKFILL and selector is not None and scope.bound(selector):
+                missing = await anyio.to_thread.run_sync(
+                    self._missing_parts, connector, job, selector, scope, start, end
+                )
+                if not missing:
+                    return  # every bound part already holds this chunk's days: nothing to pull
+                scope = replace(scope, bindings={**scope.bindings, selector: missing})
+            extra = {"scope": scope}
+        try:
+            await pull(client, LakeWriter(self._lake), job.stream, start, end, **extra)
+        except NothingBound as exc:
+            raise StopJob(str(exc)) from None
+        try:
+            await anyio.to_thread.run_sync(self._refresh, self._engine)
+        except Exception:
+            # the pull is in the lake (write-once, V-01); the next pull's warehouse run publishes it
+            log.exception("publishing the warehouse after the %s pull failed", job.stream)
+
+    def _missing_parts(
+        self, connector: Any, job: Job, selector: str, scope: PullScope, start: date, end: date
+    ) -> tuple[str, ...]:
+        """The bound parts whose lake days of a gap-scanned stream miss ``[start, end]`` (all of them for any
+        other stream): a part bound later is backfilled without reading the others' history again."""
+        bound = scope.bound(selector)
+        if job.stream not in getattr(connector, "gap_streams", ()):
+            return bound
+        days = set(day_range(start, end))
+        missing: list[str] = []
+        for part in bound:
+            try:
+                accounts = tuple(connector.lake_accounts(PullScope({selector: (part,)})))
+            except ConnectorError:
+                missing.append(part)  # the pull itself reports what is wrong with the part
+                continue
+            lake = {job.source_id: ConnectionLake(connector.spec.id, accounts)}
+            covered = LakeCoverage(self._lake, lake).covered_days(job.source_id, job.stream)
+            if not accounts or not days <= covered:
+                missing.append(part)
+        return tuple(missing)
+
+    def _window(self, job: Job, declared: StreamSpec) -> tuple[date, date]:
+        if job.window_start is not None and job.window_end is not None:
+            return job.window_start, job.window_end
+        today = self._clock().date()
+        if declared.cursor is Cursor.FULL_SNAPSHOT:
+            return today, today  # a snapshot is taken now; its day is today's
+        lag = declared.schedule.publication_lag_days
+        last = self._streams.last_pulled_day(job.source_id, job.stream, publication_lag_days=lag)
+        window = pull_window(
+            last,
+            restatement_days=declared.restatement_days,
+            backfill_depth_days=declared.backfill_depth_days,
+            today=today,
+            publication_lag_days=lag,
+        )
+        # a history shorter than the publication lag leaves no day to re-read: pull the newest published one
+        newest = today - timedelta(days=lag)
+        return window if window is not None else (newest, newest)
