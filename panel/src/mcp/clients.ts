@@ -53,7 +53,7 @@ export function clientSteps(client: ClientId, ctx: ClientContext): ClientStep[] 
     case "claude_desktop":
       return [
         {
-          title: "Create the MIA extension on the server",
+          title: "Build the MIA extension on the server",
           text: "Run this on the MIA server, then copy mia.mcpb from the data folder to the computer with Claude Desktop. The file holds no token.",
           code: [
             {
@@ -105,7 +105,7 @@ export function clientSteps(client: ClientId, ctx: ClientContext): ClientStep[] 
           text: "ChatGPT connects from the internet with OAuth, so it needs MIA's public HTTPS address and no token. In ChatGPT, open Settings → Apps and Connectors → Advanced settings and turn on Developer mode.",
         },
         {
-          title: "Create the connector",
+          title: "Add MIA as a connector",
           text: "Choose Create, name it MIA, paste this URL as the MCP server URL and choose OAuth as the authentication.",
           code: [{ label: "ChatGPT connector URL", text: ctx.endpoint }],
         },
@@ -148,7 +148,7 @@ export function clientSteps(client: ClientId, ctx: ClientContext): ClientStep[] 
     case "other":
       return [
         {
-          title: "Add an MCP server",
+          title: "Add MIA as an MCP server",
           text: "Use the Streamable HTTP transport with this URL.",
           code: [{ label: "MCP server URL", text: ctx.endpoint }],
         },

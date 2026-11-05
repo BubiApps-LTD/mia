@@ -15,6 +15,12 @@ import { ConnectTab } from "@/mcp/connect-tab";
 import { OAuthClientsSection } from "@/mcp/oauth-section";
 import { SELECT_CLASS } from "@/projects/shared";
 
+/** The short permission names a token row shows (the create form says what each allows). */
+const PERMISSION_NAMES: Record<McpTokenInfo["scopes"][number], string> = {
+  read: "Read data",
+  propose: "Propose changes",
+};
+
 type Project = McpTab["projects"][number];
 
 function projectsText(token: McpTokenInfo, projects: Project[]): string {
@@ -73,8 +79,8 @@ function TokenRow({ token, projects }: { token: McpTokenInfo; projects: Project[
       <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-sm">
         <dt className="font-medium">Status</dt>
         <dd>{token.revoked_at === null ? "Active" : `Revoked ${formatUtc(token.revoked_at)}`}</dd>
-        <dt className="font-medium">Scopes</dt>
-        <dd>{token.scopes.join(", ")}</dd>
+        <dt className="font-medium">Permissions</dt>
+        <dd>{token.scopes.map((s) => PERMISSION_NAMES[s]).join(", ")}</dd>
         <dt className="font-medium">Projects</dt>
         <dd>{projectsText(token, projects)}</dd>
         <dt className="font-medium">Tables</dt>
@@ -205,7 +211,7 @@ export function McpPage() {
           }}
         >
           <TabsList aria-label="Agents sections">
-            <TabsTrigger value="connect">Connect a client</TabsTrigger>
+            <TabsTrigger value="connect">Connect your agent</TabsTrigger>
             <TabsTrigger value="tokens">Access tokens</TabsTrigger>
             <TabsTrigger value="calls">Recent calls</TabsTrigger>
           </TabsList>
@@ -227,7 +233,8 @@ export function McpPage() {
               </h2>
               {data.tokens.length === 0 ? (
                 <p className="text-muted-foreground">
-                  No token yet; MIA refuses every agent request. Create one under Connect a client.
+                  No token yet; MIA refuses every agent request. Create one under Connect your
+                  agent.
                 </p>
               ) : (
                 <ul className="space-y-2" aria-label="Tokens">

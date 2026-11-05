@@ -245,8 +245,8 @@ function NewProjectForm() {
     >
       <h2 className="font-semibold">New project</h2>
       <p className="text-sm text-muted-foreground">
-        Account-level connections you already have are reused; you only mark the part that belongs
-        to the new project.
+        Shared connections you already have are reused; you only assign the accounts or apps that
+        belong to the new project.
       </p>
       <Field label="Project name">
         {(id) => (
@@ -259,7 +259,10 @@ function NewProjectForm() {
           />
         )}
       </Field>
-      <Field label="Aliases" hint="Other names your agent may use for it, separated by commas.">
+      <Field
+        label="Other project names (optional)"
+        hint="Other names you might use when asking your agent, separated by commas."
+      >
         {(id, hintId) => (
           <Input
             id={id}
@@ -272,7 +275,7 @@ function NewProjectForm() {
         )}
       </Field>
       {error === null ? null : <ErrorText>{error}</ErrorText>}
-      <Button type="submit">Create the project</Button>
+      <Button type="submit">Create project</Button>
     </form>
   );
 }

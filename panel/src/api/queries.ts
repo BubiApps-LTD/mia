@@ -420,7 +420,7 @@ export function useRepoReadDeny() {
     queryFn: async (): Promise<ReadDenyInfo> => {
       const { data, error } = await client.GET("/api/github/read-deny");
       if (data === undefined)
-        throw new Error(errorMessage(error, "The repo read deny list is not available."));
+        throw new Error(errorMessage(error, "Couldn't load the files agents cannot access."));
       return data;
     },
   });

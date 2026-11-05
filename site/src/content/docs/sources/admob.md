@@ -33,8 +33,8 @@ Connect it on the AdMob card of the project's **Sources** tab (or the setup wiza
 
 ## Official setup guides
 
-- <https://developers.google.com/admob/api/v1/getting-started>
-- <https://developers.google.com/admob/api/v1/how-tos/authorizing>
+- [AdMob API docs: get started](https://developers.google.com/admob/api/v1/getting-started)
+- [AdMob API docs: authorize requests](https://developers.google.com/admob/api/v1/how-tos/authorizing)
 
 ## Streams
 

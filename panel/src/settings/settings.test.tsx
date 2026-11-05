@@ -222,7 +222,7 @@ describe("settings sub-pages (P13.12)", () => {
       ["General", "/settings/general"],
       ["Security", "/settings/security"],
       ["Backups", "/settings/backups"],
-      ["Repos", "/settings/repos"],
+      ["Repositories", "/settings/repos"],
       ["Logs", "/settings/logs"],
       ["About", "/settings/about"],
     ]);
@@ -237,16 +237,16 @@ describe("settings sub-pages (P13.12)", () => {
     await waitFor(() => {
       expect(router.state.location.pathname).toBe("/settings/security");
     });
-    expect(await section("Master key")).toBeInTheDocument();
+    expect(await section("Encryption key")).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Public URL" })).toBeNull();
   });
 
   it("shows the master key file path and how to copy it off the server", async () => {
     renderPanel(new FakeSettings(), "/settings/security");
-    const key = await section("Master key");
+    const key = await section("Encryption key");
     expect(key).toHaveTextContent("Key file path/run/secrets/mia_master_key");
     expect(
-      within(key).getByRole("heading", { name: "Copy the key file off the server" }),
+      within(key).getByRole("heading", { name: "Copy key file off the server" }),
     ).toBeInTheDocument();
     expect(key).toHaveTextContent("scp you@your-server:/path/to/mia_master_key");
   });
@@ -261,22 +261,21 @@ describe("settings sub-pages (P13.12)", () => {
       rotate_command: null,
     };
     renderPanel(server, "/settings/security");
-    const key = await section("Master key");
+    const key = await section("Encryption key");
     expect(key).toHaveTextContent("MIA_MASTER_KEY environment variable");
     expect(key).not.toHaveTextContent("Key file path");
-    expect(within(key).queryByRole("heading", { name: /Copy the key file/ })).toBeNull();
+    expect(within(key).queryByRole("heading", { name: /Copy key file/ })).toBeNull();
   });
 
   it("warns on Backups that the master key is not in a backup and links to Security", async () => {
     renderPanel(new FakeSettings(), "/settings/backups");
     const backups = await section("Backups");
     expect(within(backups).getByRole("note")).toHaveTextContent(
-      "Backups don't include your master key.",
+      "Backups don't include your encryption key.",
     );
-    expect(within(backups).getByRole("link", { name: "Where's my master key?" })).toHaveAttribute(
-      "href",
-      "/settings/security",
-    );
+    expect(
+      within(backups).getByRole("link", { name: "Where's my encryption key?" }),
+    ).toHaveAttribute("href", "/settings/security");
   });
 });
 
@@ -344,12 +343,12 @@ describe("settings page", () => {
   it("shows the built-in repo read deny list and saves the owner's patterns", async () => {
     const server = new FakeSettings();
     renderPanel(server, "/settings/repos");
-    const region = await section("Repo read deny list");
+    const region = await section("Files agents cannot access");
     expect(await within(region).findByText(".env *.pem")).toBeInTheDocument();
     const box = within(region).getByRole("textbox");
     fireEvent.change(box, { target: { value: "*.secret\n\n config/prod/* " } });
     fireEvent.click(within(region).getByRole("button", { name: "Save" }));
-    expect(await within(region).findByText("Deny list saved.")).toBeInTheDocument();
+    expect(await within(region).findByText("Protected files saved.")).toBeInTheDocument();
     expect(server.requests.at(-1)).toMatchObject({
       method: "PUT",
       path: "/api/github/read-deny",
@@ -437,7 +436,7 @@ describe("settings page", () => {
     await screen.findByText(/Firefox/);
     expect(server.requests.some((r) => r.method === "DELETE")).toBe(true);
 
-    const key = await section("Master key");
+    const key = await section("Encryption key");
     expect(key).toHaveTextContent("mk_0123456789abcdef");
     expect(key).toHaveTextContent("Ready to rotate.");
     expect(key).toHaveTextContent(
@@ -467,7 +466,7 @@ describe("settings page", () => {
     const about = await section("About");
     expect(about).toHaveTextContent("MIA 0.0.0");
     expect(about).toHaveTextContent("AGPL-3.0-only");
-    expect(about).toHaveTextContent("Generation 4, published 2026-10-31 09:00 UTC");
+    expect(about).toHaveTextContent("Published snapshot 4 · 2026-10-31 09:00 UTC");
   });
 
   it("is linked from the sidebar (P13.04)", async () => {
@@ -483,9 +482,9 @@ describe("settings page", () => {
 describe("settings page accessibility (P2.10)", () => {
   for (const [page, region] of [
     ["general", "Public URL"],
-    ["security", "Master key"],
+    ["security", "Encryption key"],
     ["backups", "Data retention"],
-    ["repos", "Repo read deny list"],
+    ["repos", "Files agents cannot access"],
     ["logs", "Logs"],
     ["about", "About"],
   ] as const) {

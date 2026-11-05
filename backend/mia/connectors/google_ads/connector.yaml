@@ -43,12 +43,14 @@ auth:
           cannot reach MIA's address.
         writeOnly: true
   guides:
-    - https://developers.google.com/google-ads/api/docs/oauth/cloud-project
-    - https://developers.google.com/google-ads/api/docs/oauth/overview
+    - title: "Google Ads API docs: set up a Cloud project"
+      url: https://developers.google.com/google-ads/api/docs/oauth/cloud-project
+    - title: "Google Ads API docs: OAuth overview"
+      url: https://developers.google.com/google-ads/api/docs/oauth/overview
   notice: >-
-    Set the OAuth consent screen of your Google Cloud project to "In production" (the unverified-app warning
-    is expected for your own app). In "Testing" status Google expires the refresh token after 7 days and the
-    connection stops with invalid_grant. No developer token is needed.
+    Set your Google Cloud OAuth consent screen to "In production." In "Testing," Google expires the refresh
+    token after 7 days, stopping the connection. Your own app may show an unverified-app warning. No
+    developer token is needed.
   steps:
     - text: In your Google Cloud project enable the Google Ads API.
       url: https://console.cloud.google.com/apis/library/googleads.googleapis.com

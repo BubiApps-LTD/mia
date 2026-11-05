@@ -57,7 +57,7 @@ export const PROJECT_TABS = [
   { tab: "overview", label: "Overview" },
   { tab: "sources", label: "Sources" },
   { tab: "apps", label: "Apps" },
-  { tab: "repos", label: "Repos" },
+  { tab: "repos", label: "Repositories" },
   { tab: "skan", label: "SKAN" },
   { tab: "settings", label: "Settings" },
 ] as const;
@@ -69,7 +69,7 @@ export const SETTINGS_PAGES = [
   { page: "general", label: "General" },
   { page: "security", label: "Security" },
   { page: "backups", label: "Backups" },
-  { page: "repos", label: "Repos" },
+  { page: "repos", label: "Repositories" },
   { page: "logs", label: "Logs" },
   { page: "about", label: "About" },
 ] as const;

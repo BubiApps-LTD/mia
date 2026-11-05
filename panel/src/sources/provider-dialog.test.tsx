@@ -62,15 +62,17 @@ describe("provider dialog", () => {
     expect(how).toHaveAttribute("aria-expanded", "false");
     expect(how).toHaveTextContent("About 2 min");
     fireEvent.click(how);
-    expect(within(dialog).getByRole("link", { name: /Open the console/ })).toHaveAttribute(
+    expect(within(dialog).getByRole("link", { name: /Open Example Ads setup/ })).toHaveAttribute(
       "href",
       "https://console.example.com/",
     );
     expect(within(dialog).getByText(/Create an API token/)).toBeInTheDocument();
-    expect(within(dialog).getByRole("link", { name: "Official setup guide" })).toHaveAttribute(
+    // P13.14: each official guide is named by its destination, never "Official setup guide 1"
+    expect(within(dialog).getByRole("link", { name: "Example docs: API tokens" })).toHaveAttribute(
       "href",
       GUIDE,
     );
+    expect(within(dialog).queryByRole("link", { name: /setup guide/i })).toBeNull();
   });
 
   it("asks for the required fields before saving", async () => {
@@ -78,7 +80,7 @@ describe("provider dialog", () => {
     renderCatalog(fake);
     await openTile(/^Connect Example Ads/);
     click("Test and save");
-    expect(await screen.findByRole("alert")).toHaveTextContent("Fill in: API token, Region.");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Enter API token, Region.");
     expect(fake.posts()).toEqual([]);
   });
 
@@ -111,7 +113,7 @@ describe("provider dialog", () => {
     fireEvent.change(screen.getByLabelText("API token"), { target: { value: "tok-fixed" } });
     fireEvent.change(screen.getByLabelText("Region"), { target: { value: "eu" } });
     click("Test and save");
-    await screen.findByText(/Mark what belongs to this project/);
+    await screen.findByText(/Assign what belongs to this project/);
     expect(fake.posts().map((r) => r.route)).toEqual([
       "POST /api/sources/example_ads/connections",
       "POST /api/connections/conn-new/test",
@@ -124,10 +126,10 @@ describe("provider dialog", () => {
     const table = await screen.findByRole("table");
     const rows = within(table).getAllByRole("row").slice(1);
     expect(rows.map((r) => r.textContent)).toEqual([
-      "Snap Notes adsAd accountact_1Mark for this project",
+      "Snap Notes adsAd accountact_1Assign to this project",
       "Run Club adsAd accountact_2Run Club",
     ]);
-    click("Mark Snap Notes ads for this project");
+    click("Assign Snap Notes ads to this project");
     expect(await within(table).findByText("This project")).toBeInTheDocument();
     expect(
       fake.requests.find((r) => r.route === "POST /api/projects/p-snap/bindings")?.body,
@@ -146,7 +148,7 @@ describe("provider dialog", () => {
     await openTile(/^Connect RevenueCat/);
     fireEvent.change(screen.getByLabelText("Secret API key"), { target: { value: "sk_1" } });
     click("Test and save");
-    await screen.findByText(/Mark what belongs to this project/);
+    await screen.findByText(/Assign what belongs to this project/);
     expect(fake.posts()[0]).toEqual({
       route: "POST /api/sources/revenuecat/connections",
       body: { display_name: "RevenueCat", values: { api_key: "sk_1" }, project_id: "p-snap" },
@@ -163,11 +165,11 @@ describe("provider dialog", () => {
     expect(within(dialog).queryByRole("form")).toBeNull();
     expect(within(dialog).queryByRole("button", { name: "Test and save" })).toBeNull();
     expect(within(dialog).getByText("Studio ads")).toBeInTheDocument();
-    expect(within(dialog).getByRole("link", { name: "Open the connection" })).toHaveAttribute(
+    expect(within(dialog).getByRole("link", { name: "Open connection" })).toHaveAttribute(
       "href",
       "/connections/conn-new",
     );
-    click("Test the connection");
+    click("Test connection");
     expect(await screen.findByRole("status")).toHaveTextContent(
       "Connection works. Reached 2 ad accounts.",
     );

@@ -226,7 +226,7 @@ const PAGES: { path: string; crumb: string; active: string | null }[] = [
   { path: "/projects/p-1/overview", crumb: "Overview", active: "Projects" },
   { path: "/projects/p-1/sources", crumb: "Sources", active: "Projects" },
   { path: "/projects/p-1/apps", crumb: "Apps", active: "Projects" },
-  { path: "/projects/p-1/repos", crumb: "Repos", active: "Projects" },
+  { path: "/projects/p-1/repos", crumb: "Repositories", active: "Projects" },
   { path: "/projects/p-1/skan", crumb: "SKAN", active: "Projects" },
   { path: "/projects/p-1/settings", crumb: "Settings", active: "Projects" },
   { path: "/connections", crumb: "Connections", active: "Connections" },
@@ -244,7 +244,7 @@ const PAGES: { path: string; crumb: string; active: string | null }[] = [
   { path: "/settings/general", crumb: "General", active: "Settings" },
   { path: "/settings/security", crumb: "Security", active: "Settings" },
   { path: "/settings/backups", crumb: "Backups", active: "Settings" },
-  { path: "/settings/repos", crumb: "Repos", active: "Settings" },
+  { path: "/settings/repos", crumb: "Repositories", active: "Settings" },
   { path: "/settings/logs", crumb: "Logs", active: "Settings" },
   { path: "/settings/about", crumb: "About", active: "Settings" },
   { path: "/does-not-exist", crumb: "Page not found", active: null },
@@ -303,7 +303,7 @@ test("the Projects page shows the card, the setup checklist and the problem to f
   await expect(card.getByRole("img", { name: "RevenueCat" })).toBeVisible();
   await expect(card.getByText("1 source needs attention")).toBeVisible();
   const checklist = page.getByRole("region", { name: "Finish setting up" });
-  await expect(checklist.getByRole("link", { name: "Create a token" })).toBeVisible();
+  await expect(checklist.getByRole("link", { name: "Create token" })).toBeVisible();
   const problems = page.getByRole("list", { name: "Problems to fix" });
   await expect(problems.getByRole("link", { name: "Reconnect" })).toHaveAttribute(
     "href",
@@ -338,7 +338,7 @@ test("project tabs, the breadcrumb and the redirects move through the URL", asyn
   for (const [label, tab] of [
     ["Sources", "sources"],
     ["Apps", "apps"],
-    ["Repos", "repos"],
+    ["Repositories", "repos"],
     ["SKAN", "skan"],
     ["Settings", "settings"],
     ["Overview", "overview"],
@@ -417,7 +417,7 @@ test("an app row keeps its monogram when the icon endpoint answers 404 (P13.09)"
   await expect(row.locator("img[data-app-icon]")).toHaveCount(0);
   // a pasted Play link switches the dialog to Android and fills the package name
   await page.getByRole("button", { name: "Add app" }).click();
-  const dialog = page.getByRole("dialog", { name: "Add an app" });
+  const dialog = page.getByRole("dialog", { name: "Add app" });
   await dialog
     .getByLabel("Store link (optional)")
     .fill("https://play.google.com/store/apps/details?id=com.example.notes");
@@ -430,7 +430,7 @@ test("Agents connects a client with numbered steps and waits for the first call 
 }) => {
   await openAt(page, "/agents");
   await expect(page.getByRole("tablist", { name: "Agents sections" }).getByRole("tab")).toHaveText([
-    "Connect a client",
+    "Connect your agent",
     "Access tokens",
     "Recent calls",
   ]);
@@ -481,7 +481,7 @@ test("Guardrails turns writes on only through the confirm dialog; Settings has s
   const sections = page.getByRole("navigation", { name: "Settings sections" });
   await sections.getByRole("link", { name: "Security" }).click();
   await expect(page).toHaveURL(/\/settings\/security$/);
-  await expect(page.getByRole("region", { name: "Master key" })).toContainText(
+  await expect(page.getByRole("region", { name: "Encryption key" })).toContainText(
     "/run/secrets/mia_master_key",
   );
   await page.goBack();
@@ -523,7 +523,7 @@ for (const theme of ["light", "dark"] as const) {
     // P13.09: the app dialog open over the Apps tab
     await openAt(page, "/projects/p-1/apps");
     await page.getByRole("button", { name: "Add app" }).click();
-    await expect(page.getByRole("dialog", { name: "Add an app" })).toBeVisible();
+    await expect(page.getByRole("dialog", { name: "Add app" })).toBeVisible();
     expect(await blockingFindings(page), `axe with the app dialog open (${theme})`).toEqual([]);
     await page.keyboard.press("Escape");
     // the account menu open, over the page

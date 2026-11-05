@@ -85,7 +85,7 @@ def readable_error(error: ConnectorError, spec: ConnectorSpec) -> ReadableError:
 
     The connector's own message is appended as the detail; callers redact it before it leaves the process.
     """
-    guide = spec.auth.guides[0] if spec.auth.guides else None
+    guide = spec.auth.guides[0].url if spec.auth.guides else None
     detail = str(error).strip()
     name = spec.display_name
     if isinstance(error, PermissionMissing):

@@ -262,7 +262,7 @@ async function openTab(name: string) {
 async function createToken(name: string) {
   const field = await screen.findByLabelText("Token name");
   fireEvent.change(field, { target: { value: name } });
-  fireEvent.click(screen.getByRole("button", { name: "Create a token" }));
+  fireEvent.click(screen.getByRole("button", { name: "Create token" }));
   await screen.findByText("Copy this token now. You can't view it again.");
 }
 
@@ -272,11 +272,11 @@ describe("Agents page (P13.11)", () => {
     await screen.findByRole("heading", { level: 1, name: "Agents" });
     const tabs = within(await screen.findByRole("tablist", { name: "Agents sections" }));
     expect(tabs.getAllByRole("tab").map((t) => t.textContent)).toEqual([
-      "Connect a client",
+      "Connect your agent",
       "Access tokens",
       "Recent calls",
     ]);
-    expect(tabs.getByRole("tab", { name: "Connect a client" })).toHaveAttribute(
+    expect(tabs.getByRole("tab", { name: "Connect your agent" })).toHaveAttribute(
       "aria-selected",
       "true",
     );
@@ -349,7 +349,7 @@ describe("Agents page (P13.11)", () => {
     await within(list).findByText("laptop 2");
     expect(list).not.toHaveTextContent(SECRET);
 
-    await openTab("Connect a client");
+    await openTab("Connect your agent");
     fireEvent.click(screen.getByRole("button", { name: "Done, hide the token" }));
     expect(document.body).not.toHaveTextContent(SECRET);
     expect(screen.getByLabelText("Token name")).toBeInTheDocument();
@@ -432,7 +432,7 @@ describe("Agents page tokens and calls", () => {
     expect(rows[0]).toHaveTextContent("laptop");
     expect(rows[0]).toHaveTextContent("ProjectsAll projects");
     expect(rows[0]).toHaveTextContent("TablesEvery table");
-    expect(rows[1]).toHaveTextContent("Scopesread, propose");
+    expect(rows[1]).toHaveTextContent("PermissionsRead data, Propose changes");
     expect(rows[1]).toHaveTextContent("ProjectsSnap Notes");
     expect(rows[1]).toHaveTextContent("user-level tables refused");
     expect(document.body).not.toHaveTextContent(SECRET);
@@ -443,17 +443,17 @@ describe("Agents page tokens and calls", () => {
     renderPanel(server);
     const name = await screen.findByLabelText("Token name");
     fireEvent.change(name, { target: { value: "" } });
-    fireEvent.click(screen.getByRole("button", { name: "Create a token" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create token" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Give the token a name");
 
     fireEvent.change(name, { target: { value: "cursor" } });
     fireEvent.click(screen.getByLabelText(/^Propose/));
     fireEvent.click(screen.getByLabelText("Selected projects only"));
-    fireEvent.click(screen.getByRole("button", { name: "Create a token" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create token" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Choose at least one project");
     const projects = screen.getByRole("list", { name: "Projects this token may read" });
     fireEvent.click(within(projects).getByLabelText("Run Club"));
-    fireEvent.click(screen.getByRole("button", { name: "Create a token" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create token" }));
     await screen.findByText("Copy this token now. You can't view it again.");
     expect(server.requests).toEqual([
       {
@@ -472,7 +472,7 @@ describe("Agents page tokens and calls", () => {
   it("shows why a token was refused", async () => {
     renderPanel(new FakeMcp());
     fireEvent.change(await screen.findByLabelText("Token name"), { target: { value: "taken" } });
-    fireEvent.click(screen.getByRole("button", { name: "Create a token" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create token" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("unknown project(s): p-gone");
   });
 
@@ -544,7 +544,7 @@ describe("MCP tab OAuth section (P10.02)", () => {
     });
     fireEvent.click(screen.getByLabelText(/^Confidential client/));
     fireEvent.click(screen.getByRole("button", { name: "Register the client" }));
-    await screen.findByText(/client secret is shown only now/);
+    await screen.findByText(/Copy this client secret now/);
     expect(screen.getByRole("region", { name: "Client secret configuration" })).toHaveTextContent(
       CLIENT_SECRET,
     );
@@ -583,16 +583,16 @@ describe("MCP tab OAuth section (P10.02)", () => {
     await openTab("Access tokens");
     const clients = await screen.findByRole("list", { name: "Registered clients" });
     fireEvent.click(
-      within(clients).getByRole("button", { name: "Revoke the client Dynamic <i>Agent</i>" }),
+      within(clients).getByRole("button", { name: "Revoke client Dynamic <i>Agent</i>" }),
     );
     await within(clients).findByText("Revoked 2026-10-31 11:00 UTC");
-    fireEvent.click(screen.getByRole("button", { name: `Revoke the access of ${CIMD_ID}` }));
+    fireEvent.click(screen.getByRole("button", { name: `Revoke access for ${CIMD_ID}` }));
     await screen.findByText("No client has access.");
-    const dcr = screen.getByLabelText(/Allow Dynamic Client Registration/);
+    const dcr = screen.getByLabelText(/Allow apps to register themselves/);
     expect(dcr).not.toBeChecked();
     fireEvent.click(dcr);
     await waitFor(() => {
-      expect(screen.getByLabelText(/Allow Dynamic Client Registration/)).toBeChecked();
+      expect(screen.getByLabelText(/Allow apps to register themselves/)).toBeChecked();
     });
     expect(server.requests).toEqual([
       { method: "POST", path: "/api/mcp/oauth/clients/mia_client_dyn/revoke", body: null },
@@ -624,7 +624,7 @@ describe("MCP tab accessibility (P2.10)", () => {
     });
     fireEvent.click(screen.getByLabelText(/^Confidential client/));
     fireEvent.click(screen.getByRole("button", { name: "Register the client" }));
-    await screen.findByText(/client secret is shown only now/);
+    await screen.findByText(/Copy this client secret now/);
     await expectAccessible();
   });
 

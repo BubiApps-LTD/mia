@@ -205,7 +205,7 @@ def test_cards_follow_the_category_order_with_guide_and_generated_form(client: T
         {"text": "Open the developer console and sign in.", "url": "https://console.example.com/"},
         {"text": "Create an API token with the ads_read permission.", "url": None},
     ]
-    assert ads["guides"] == [GUIDE]
+    assert ads["guides"] == [{"title": "Example Ads docs: API tokens", "url": GUIDE}]  # a named link (P13.14)
     assert ads["credential_fields"] == [
         {
             "name": "token",

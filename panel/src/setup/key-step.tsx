@@ -409,7 +409,7 @@ function ReauthDialog({
       <DialogContent>
         <form className="space-y-4" onSubmit={(event) => void submit(event)} noValidate>
           <DialogHeader>
-            <DialogTitle>Download the key file again</DialogTitle>
+            <DialogTitle>Download key file again</DialogTitle>
             <DialogDescription>
               The key file was already sent once. Confirm it&apos;s you to get another copy.
             </DialogDescription>

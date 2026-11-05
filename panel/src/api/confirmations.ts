@@ -40,8 +40,8 @@ export const CONFIRMATIONS: Readonly<Record<string, string | null>> = {
   "POST /api/setup/project": null,
   "POST /api/oauth/complete": null,
   "POST /api/auth/password": "Password changed",
-  "POST /api/auth/totp/enable": "Two-step sign-in turned on",
-  "POST /api/auth/totp/disable": "Two-step sign-in turned off",
+  "POST /api/auth/totp/enable": "Two-factor sign-in turned on",
+  "POST /api/auth/totp/disable": "Two-factor sign-in turned off",
   "DELETE /api/auth/sessions/{session_id}": "Session signed out",
   // connections: a test or discovery shows its result next to the button
   "POST /api/connections/{connection_id}/test": null,
@@ -58,7 +58,7 @@ export const CONFIRMATIONS: Readonly<Record<string, string | null>> = {
   // repositories
   "POST /api/github/connections": "GitHub connected",
   "PUT /api/github/connections/{connection_id}/token": "GitHub token saved",
-  "PUT /api/github/read-deny": "Read-deny list saved",
+  "PUT /api/github/read-deny": "Protected files saved",
   // agents: a new token or client secret is shown once on the page
   "POST /api/mcp/tokens": null,
   "POST /api/mcp/oauth/clients": null,

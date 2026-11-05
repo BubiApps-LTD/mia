@@ -33,7 +33,7 @@ export function SourcesEditor({ detail }: { detail: ProjectDetail }) {
     event.preventDefault();
     setError(null);
     if (connection === "" || value.trim() === "") {
-      setError("Choose a connection and enter the part's ID.");
+      setError("Choose a connection and enter the account or app ID.");
       return;
     }
     const { data, error: failure } = await client.POST("/api/projects/{project_id}/bindings", {
@@ -41,7 +41,9 @@ export function SourcesEditor({ detail }: { detail: ProjectDetail }) {
       body: { connection_id: connection, selector_type: selector, selector_value: value.trim() },
     });
     if (data === undefined) {
-      setError(errorMessage(failure, "The part could not be bound to this project."));
+      setError(
+        errorMessage(failure, "Couldn't assign it to this project. Check the ID and try again."),
+      );
       return;
     }
     setValue("");
@@ -61,7 +63,7 @@ export function SourcesEditor({ detail }: { detail: ProjectDetail }) {
       },
     });
     if (data === undefined) {
-      setError(errorMessage(failure, "The binding could not be removed."));
+      setError(errorMessage(failure, "Couldn't remove the assignment. Try again."));
       return;
     }
     update(data);
@@ -70,10 +72,10 @@ export function SourcesEditor({ detail }: { detail: ProjectDetail }) {
   return (
     <div className="space-y-4">
       {detail.bindings.length === 0 ? (
-        <p className="text-muted-foreground">No source is bound to this project yet.</p>
+        <p className="text-muted-foreground">No source is assigned to this project yet.</p>
       ) : (
         <table className="w-full text-left text-sm">
-          <caption className="sr-only">Parts of connections that belong to this project</caption>
+          <caption className="sr-only">Accounts and apps assigned to this project</caption>
           <thead>
             <tr className="border-b border-border">
               <th scope="col" className="py-2">
@@ -109,10 +111,10 @@ export function SourcesEditor({ detail }: { detail: ProjectDetail }) {
                     <Button
                       variant="outline"
                       size="sm"
-                      aria-label={`Unbind ${label} ${b.selector_value}`}
+                      aria-label={`Remove assignment ${label} ${b.selector_value}`}
                       onClick={() => void unbind(b)}
                     >
-                      Unbind
+                      Remove assignment
                     </Button>
                   </td>
                 </tr>
@@ -124,15 +126,15 @@ export function SourcesEditor({ detail }: { detail: ProjectDetail }) {
       {error === null ? null : <ErrorText>{error}</ErrorText>}
       {detail.connections.length === 0 ? (
         <p className="text-sm text-muted-foreground">
-          No connection is available to this project yet. Connect a source below; its dialog marks
-          the part that belongs to this project.
+          No connection is available to this project yet. Connect a source below; its dialog assigns
+          the accounts or apps that belong to this project.
         </p>
       ) : (
         <Collapsible>
           <CollapsibleTrigger asChild>
             <Button variant="outline" size="sm">
               <ChevronDown aria-hidden="true" />
-              Bind a part by its ID
+              Assign by ID
             </Button>
           </CollapsibleTrigger>
           <CollapsibleContent className="pt-3">
@@ -140,9 +142,9 @@ export function SourcesEditor({ detail }: { detail: ProjectDetail }) {
               className="space-y-3 rounded-md border border-border p-4"
               onSubmit={(event) => void bind(event)}
               noValidate
-              aria-label="Bind a source"
+              aria-label="Assign source data"
             >
-              <h3 className="font-semibold">Bind a source</h3>
+              <h3 className="font-semibold">Assign source data</h3>
               <Field label="Connection">
                 {(id) => (
                   <select
@@ -155,7 +157,8 @@ export function SourcesEditor({ detail }: { detail: ProjectDetail }) {
                   >
                     {detail.connections.map((c) => (
                       <option key={c.connection_id} value={c.connection_id}>
-                        {c.display_name} ({c.source}, {c.level}-level)
+                        {c.display_name} ({c.source},{" "}
+                        {c.level === "account" ? "shared" : "project-only"})
                       </option>
                     ))}
                   </select>
@@ -196,7 +199,7 @@ export function SourcesEditor({ detail }: { detail: ProjectDetail }) {
                   />
                 )}
               </Field>
-              <Button type="submit">Bind to this project</Button>
+              <Button type="submit">Assign to this project</Button>
             </form>
           </CollapsibleContent>
         </Collapsible>

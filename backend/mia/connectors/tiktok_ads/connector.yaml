@@ -39,8 +39,10 @@ auth:
         pattern: "^[A-Za-z0-9._-]{20,}$"
         writeOnly: true
   guides:
-    - https://business-api.tiktok.com/portal/docs/marketing-api/v1.3
-    - https://business-api.tiktok.com/portal/docs/rate-limits/v1.3
+    - title: "TikTok docs: Marketing API"
+      url: https://business-api.tiktok.com/portal/docs/marketing-api/v1.3
+    - title: "TikTok docs: rate limits"
+      url: https://business-api.tiktok.com/portal/docs/rate-limits/v1.3
   notice: >-
     TikTok API for Business accepts companies only: the developer account needs a verified company-domain
     e-mail address and a company website, and TikTok reviews the developer app in 2-3 business days.

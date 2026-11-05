@@ -33,8 +33,8 @@ Connect it on the RevenueCat card of the project's **Sources** tab (or the setup
 
 ## Official setup guides
 
-- <https://www.revenuecat.com/docs/projects/authentication>
-- <https://www.revenuecat.com/docs/api-v2>
+- [RevenueCat docs: API keys](https://www.revenuecat.com/docs/projects/authentication)
+- [RevenueCat docs: API v2](https://www.revenuecat.com/docs/api-v2)
 
 ## Streams
 

@@ -206,9 +206,9 @@ function AddRepoForm({
       className="space-y-3 rounded-md border border-border p-4"
       onSubmit={(event) => void add(event)}
       noValidate
-      aria-label="Add a repository"
+      aria-label="Add repository"
     >
-      <h3 className="font-semibold">Add a repository</h3>
+      <h3 className="font-semibold">Add repository</h3>
       <Field label="GitHub token">
         {(id) => (
           <select
@@ -298,7 +298,7 @@ function AddRepoForm({
       </Field>
       {error === null ? null : <ErrorText>{error}</ErrorText>}
       {saved === null ? null : <p role="status">Added {saved}.</p>}
-      <Button type="submit">Add the repository</Button>
+      <Button type="submit">Add repository</Button>
     </form>
   );
 }
@@ -354,7 +354,7 @@ function TokenSection({ connections }: { connections: GitHubConnectionInfo[] }) 
         className="space-y-3 rounded-md border border-border p-4"
         onSubmit={(event) => void connect(event)}
         noValidate
-        aria-label="Connect a GitHub token"
+        aria-label="Connect GitHub token"
       >
         <p className="text-sm">
           Create a{" "}
@@ -391,7 +391,7 @@ function TokenSection({ connections }: { connections: GitHubConnectionInfo[] }) 
           )}
         </Field>
         {error === null ? null : <ErrorText>{error}</ErrorText>}
-        <Button type="submit">Connect the token</Button>
+        <Button type="submit">Connect token</Button>
       </form>
     </section>
   );
@@ -429,7 +429,7 @@ function RenewToken({ connection }: { connection: GitHubConnectionInfo }) {
   return (
     <details>
       <summary className="cursor-pointer text-muted-foreground">
-        Replace the token of {connection.display_name}
+        Replace token for {connection.display_name}
       </summary>
       <form className="mt-2 space-y-2" onSubmit={(event) => void renew(event)} noValidate>
         <Field label={`New token for ${connection.display_name}`}>
@@ -448,7 +448,7 @@ function RenewToken({ connection }: { connection: GitHubConnectionInfo }) {
         {error === null ? null : <ErrorText>{error}</ErrorText>}
         {saved ? <p role="status">Token replaced.</p> : null}
         <Button type="submit" size="sm">
-          Save the new token
+          Save new token
         </Button>
       </form>
     </details>

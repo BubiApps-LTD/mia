@@ -9,7 +9,7 @@ export function NotFoundPage() {
     <section className="space-y-4">
       <h1 className="text-2xl font-semibold">Page not found</h1>
       <Button asChild variant="outline">
-        <Link to="/">Back to start</Link>
+        <Link to="/">Go to projects</Link>
       </Button>
     </section>
   );

@@ -156,7 +156,8 @@ function Decision({ action, onDone }: { action: ActionReview; onDone: () => void
           {action.reauthentication_required ? (
             <>
               <p className="text-sm font-medium">
-                High-risk change: confirm with your password or a TOTP code.
+                High-risk change: confirm with your password or an authenticator code if two-factor
+                sign-in is enabled.
               </p>
               <div className="flex flex-wrap gap-2">
                 <Field label={`Password for ${label}`}>
@@ -172,7 +173,7 @@ function Decision({ action, onDone }: { action: ActionReview; onDone: () => void
                     />
                   )}
                 </Field>
-                <Field label={`TOTP code for ${label}`}>
+                <Field label={`Authenticator code for ${label}`}>
                   {(id) => (
                     <Input
                       id={id}
@@ -214,7 +215,7 @@ function Decision({ action, onDone }: { action: ActionReview; onDone: () => void
         <Button
           variant="outline"
           disabled={busy}
-          aria-label={`Run ${label} again`}
+          aria-label={`Retry approved change: ${label}`}
           onClick={() =>
             void run(
               client.POST("/api/actions/{action_id}/execute", path),
@@ -222,7 +223,7 @@ function Decision({ action, onDone }: { action: ActionReview; onDone: () => void
             )
           }
         >
-          Run again
+          Retry approved change
         </Button>
       ) : null}
       {action.status === "manual_required" ? (
@@ -278,10 +279,10 @@ function Decision({ action, onDone }: { action: ActionReview; onDone: () => void
         <Button
           variant="outline"
           disabled={busy}
-          aria-label={`Undo ${label}`}
+          aria-label={`Propose undo for ${label}`}
           onClick={() => void undo()}
         >
-          Undo (as a new proposal)
+          Propose undo
         </Button>
       ) : null}
       {outcome === null ? null : <p role="status">{outcomeText(outcome)}</p>}
@@ -372,10 +373,10 @@ function ApproveAll({ proposal, onDone }: { proposal: ProposalReview; onDone: ()
       aria-labelledby="approve-all"
     >
       <h2 id="approve-all" className="text-lg font-semibold">
-        Approve all
+        Approve several changes
       </h2>
       {outcomes !== null ? (
-        <ul className="list-disc pl-5 text-sm" aria-label="Approve all outcomes">
+        <ul className="list-disc pl-5 text-sm" aria-label="Outcomes of the combined approval">
           {outcomes.map((o) => (
             <li key={o.action_id}>
               <span className="font-mono">{o.action_id}</span>: {outcomeText(o)}
@@ -384,13 +385,14 @@ function ApproveAll({ proposal, onDone }: { proposal: ProposalReview; onDone: ()
         </ul>
       ) : eligible.length > proposal.approve_all_max ? (
         <p className="text-sm">
-          Approve all covers at most {proposal.approve_all_max} actions; approve these one by one.
+          One combined approval covers at most {proposal.approve_all_max} changes; approve these one
+          by one.
         </p>
       ) : (
         <>
           <p className="text-sm text-muted-foreground">
-            Covers only the pending actions that need no re-authentication and passed every
-            guardrail. Each gets its own approval.
+            Covers only the pending changes that need no password check and passed every guardrail.
+            Each gets its own approval.
           </p>
           <Button
             variant="outline"
@@ -399,11 +401,11 @@ function ApproveAll({ proposal, onDone }: { proposal: ProposalReview; onDone: ()
               setExpanded(!expanded);
             }}
           >
-            {expanded ? "Hide the list" : `Show the ${String(eligible.length)} actions it covers`}
+            {expanded ? "Hide the list" : `Show the ${String(eligible.length)} changes it covers`}
           </Button>
           {expanded ? (
             <>
-              <ul className="list-disc pl-5 text-sm" aria-label="Actions approve all covers">
+              <ul className="list-disc pl-5 text-sm" aria-label="Changes this approval covers">
                 {eligible.map((a) => (
                   <li key={a.action_id}>
                     Action {a.seq}: {words(a.action_type)} on {a.entity} (
@@ -415,7 +417,7 @@ function ApproveAll({ proposal, onDone }: { proposal: ProposalReview; onDone: ()
                 ))}
               </ul>
               <Button disabled={busy} onClick={() => void approveAll()}>
-                Approve all {eligible.length}
+                Approve and apply these {eligible.length} changes
               </Button>
             </>
           ) : null}

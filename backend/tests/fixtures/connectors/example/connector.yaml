@@ -13,7 +13,8 @@ auth:
     properties:
       token: {type: string, title: API token, writeOnly: true}
   guides:
-    - https://developers.example.com/docs/api-tokens
+    - title: "Example Ads docs: API tokens"
+      url: https://developers.example.com/docs/api-tokens
 egress_domains:
   - api.example.com
   - "*.reports.example.com"

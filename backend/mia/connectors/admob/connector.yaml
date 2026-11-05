@@ -40,8 +40,10 @@ auth:
           cannot reach MIA's address.
         writeOnly: true
   guides:
-    - https://developers.google.com/admob/api/v1/getting-started
-    - https://developers.google.com/admob/api/v1/how-tos/authorizing
+    - title: "AdMob API docs: get started"
+      url: https://developers.google.com/admob/api/v1/getting-started
+    - title: "AdMob API docs: authorize requests"
+      url: https://developers.google.com/admob/api/v1/how-tos/authorizing
   notice: >-
     AdMob accepts only a signed-in Google user (no service account). Set the OAuth consent screen of your
     Google Cloud project to "In production" (the unverified-app warning is expected for your own app); in

@@ -31,8 +31,8 @@ Connect it on the Google Play card of the project's **Sources** tab (or the setu
 
 ## Official setup guides
 
-- <https://support.google.com/googleplay/android-developer/answer/6135870>
-- <https://developers.google.com/play/developer/reporting/quickstart>
+- [Play Console Help: download reports](https://support.google.com/googleplay/android-developer/answer/6135870)
+- [Play Developer Reporting API: quickstart](https://developers.google.com/play/developer/reporting/quickstart)
 
 ## Streams
 

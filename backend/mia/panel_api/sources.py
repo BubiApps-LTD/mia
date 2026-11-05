@@ -70,6 +70,12 @@ class GuideStepInfo(_Body):
     """The official console page for this step, if it has one."""
 
 
+class GuideLinkInfo(_Body):
+    title: str
+    """The link text: where the guide leads (P13.14), e.g. "Adapty docs: S3 export"."""
+    url: str
+
+
 class CardConnection(_Body):
     """An existing connection of the source the card can reuse; never a credential (U-08)."""
 
@@ -94,8 +100,8 @@ class SourceCard(_Body):
     setup_minutes: int | None
     """About how long getting the required fields takes (``auth.setup_minutes``); the tile says "~N min"."""
     guide: list[GuideStepInfo]
-    guides: list[str]
-    """The official setup guides (https)."""
+    guides: list[GuideLinkInfo]
+    """The official setup guides (https), each named by its destination."""
     credential_fields: list[CredentialField]
     connections: list[CardConnection]
 
@@ -242,7 +248,7 @@ async def list_source_cards(
                 notice=spec.auth.notice,
                 setup_minutes=spec.auth.setup_minutes,
                 guide=[GuideStepInfo(text=s.text, url=s.url) for s in spec.auth.steps],
-                guides=list(spec.auth.guides),
+                guides=[GuideLinkInfo(title=g.title, url=g.url) for g in spec.auth.guides],
                 credential_fields=credential_fields(spec),
                 connections=connections,
             )

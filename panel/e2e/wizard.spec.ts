@@ -54,8 +54,8 @@ test("the setup wizard completes end to end in demo mode", async ({ page }) => {
 
   // 4. The first project comes before the demo-or-source choice (P13.06).
   await expectStep(page, 4, "First project");
-  await page.getByLabel("Project name").fill("Snap Notes");
-  await page.getByRole("button", { name: "Create the project" }).click();
+  await page.getByLabel("Project name", { exact: true }).fill("Snap Notes");
+  await page.getByRole("button", { name: "Create project" }).click();
   await expect(page.getByRole("button", { name: "Add app" })).toBeVisible();
   await page.getByRole("button", { name: "Continue" }).click();
 
@@ -78,9 +78,9 @@ test("the setup wizard completes end to end in demo mode", async ({ page }) => {
   await page.goBack();
   await expectStep(page, 8, "Connect your agent");
   await expect(page.getByRole("button", { name: "Finish setup" })).toBeDisabled();
-  await page.getByRole("button", { name: "Create a token" }).click();
+  await page.getByRole("button", { name: "Create token" }).click();
   await expect(
-    page.getByText("The token is shown only now; MIA keeps only its hash."),
+    page.getByText("Copy this token now. You cannot view it again after leaving this screen."),
   ).toBeVisible();
   await expect(page.getByText(/^Endpoint:/)).toContainText("/mcp");
   await expect(page.getByRole("heading", { level: 4, name: "Claude Code" })).toBeVisible();
@@ -92,7 +92,7 @@ test("the setup wizard completes end to end in demo mode", async ({ page }) => {
   await expect(page.getByRole("region", { name: "What the setup created" })).toContainText(
     "Project Snap Notes",
   );
-  await page.getByRole("link", { name: "Open the panel" }).click();
+  await page.getByRole("link", { name: "Go to projects" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Projects" })).toBeVisible();
   // the cards only: each card holds its own nested lists (apps, source marks; P13.08)
   await expect(page.getByRole("list", { name: "Projects" }).locator(":scope > li")).toHaveCount(4);

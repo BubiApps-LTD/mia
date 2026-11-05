@@ -52,7 +52,7 @@ export function adsCard(connections: CardConnection[] = []): SourceCard {
       { text: "Open the developer console and sign in.", url: "https://console.example.com/" },
       { text: "Create an API token with the ads_read permission.", url: null },
     ],
-    guides: [GUIDE],
+    guides: [{ title: "Example docs: API tokens", url: GUIDE }],
     credential_fields: [
       {
         name: "token",

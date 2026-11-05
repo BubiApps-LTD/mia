@@ -30,8 +30,10 @@ auth:
           for iOS (id123456789), the package name for Android (com.example.app).
         pattern: "^[A-Za-z0-9_.]{3,128}([ ,]+[A-Za-z0-9_.]{3,128})*$"
   guides:
-    - https://support.appsflyer.com/hc/en-us/articles/207034366
-    - https://dev.appsflyer.com/hc/reference/get_app-id-installs-report-v5
+    - title: "AppsFlyer Help: API tokens"
+      url: https://support.appsflyer.com/hc/en-us/articles/207034366
+    - title: "AppsFlyer docs: raw data reports"
+      url: https://dev.appsflyer.com/hc/reference/get_app-id-installs-report-v5
   notice: >-
     AppsFlyer's free Zero plan does not measure attribution, and raw data reports need a package that
     includes them. MIA tests each report per app and reads only the ones your package allows; the others are

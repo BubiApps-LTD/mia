@@ -270,14 +270,14 @@ function BackupsSection({ state }: { state: SettingsState }) {
     <Section title="Backups">
       <Alert variant="warning" role="note">
         <TriangleAlert aria-hidden="true" />
-        <AlertTitle>Backups don&apos;t include your master key.</AlertTitle>
+        <AlertTitle>Backups don&apos;t include your encryption key.</AlertTitle>
         <AlertDescription>
           <p>
             Without it, a backup can&apos;t be restored. Keep a copy of the key file somewhere other
             than this server.
           </p>
           <Link to="/settings/security" className="font-medium text-foreground underline">
-            Where&apos;s my master key?
+            Where&apos;s my encryption key?
           </Link>
         </AlertDescription>
       </Alert>
@@ -397,10 +397,11 @@ function MasterKeySection({ state }: { state: SettingsState }) {
   const key = state.security.master_key;
   const fromFile = key.source !== "environment" && key.path !== null;
   return (
-    <Section title="Master key">
+    <Section title="Encryption key">
       <p className="text-sm">
-        The key that opens every saved credential. MIA never shows it here; keep a copy of the key
-        file away from this server, because a backup can&apos;t be restored without it.
+        This encryption key protects your saved source credentials. MIA never shows it here; keep a
+        copy of the key file away from this server, because a backup can&apos;t be restored without
+        it.
       </p>
       <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-sm">
         <dt className="text-muted-foreground">Key ID</dt>
@@ -416,7 +417,7 @@ function MasterKeySection({ state }: { state: SettingsState }) {
       </dl>
       {fromFile ? (
         <div className="space-y-1 text-sm">
-          <h3 className="font-semibold">Copy the key file off the server</h3>
+          <h3 className="font-semibold">Copy key file off the server</h3>
           <p>
             The path is where MIA reads the file. With the Docker Compose install the same file is{" "}
             <code className="font-mono">mia_master_key</code> next to your compose file. From your
@@ -430,15 +431,15 @@ function MasterKeySection({ state }: { state: SettingsState }) {
           </p>
         </div>
       ) : null}
-      <h3 className="font-semibold">Rotation</h3>
+      <h3 className="font-semibold">Key replacement</h3>
       <p className="text-sm" role="status">
         {ROTATION_TEXT[key.rotation]}
       </p>
       {key.rotate_command === null ? null : (
         <>
           <p className="text-sm">
-            Rotation re-wraps every stored credential with a new key. Run on the server, back up the
-            new key, then restart MIA:
+            Replacing the encryption key updates protection for all saved credentials. Run this
+            command on your server, back up the new key, then restart MIA:
           </p>
           <pre className="overflow-x-auto rounded-md bg-muted p-2 font-mono text-sm text-foreground">
             <code>{key.rotate_command}</code>
@@ -625,7 +626,7 @@ function TotpSettings({ enabled }: { enabled: boolean }) {
       ) : (
         <form className="space-y-3" onSubmit={(event) => void confirm(event)}>
           <p className="text-sm">
-            Add this secret to your authenticator app. It is shown only now.{" "}
+            Add this secret to your authenticator app. Copy it now; you cannot view it again.{" "}
             <code className="rounded bg-muted px-1 break-all">{enrollment.secret}</code>
           </p>
           <p className="text-sm break-all text-muted-foreground">{enrollment.otpauth_uri}</p>
@@ -743,17 +744,17 @@ function UpdateCheckAnswer({ check }: { check: SettingsState["update_check"] }) 
   );
 }
 
-// --- repo read deny list (P8.03) -----------------------------------------------------------------------
+// --- files agents cannot access: the repo read deny list (P8.03) -----------------------------------------------------------------------
 
 function RepoReadDenySection() {
   const deny = useRepoReadDeny();
   return (
-    <Section title="Repo read deny list">
+    <Section title="Files agents cannot access">
       <p className="text-sm">
         Agents never read, search or list these files in connected repositories. The built-in list
         covers environment files, keys, certificates and keystores; add your own patterns below.
       </p>
-      <QueryFallback query={deny} label="the read-deny list" />
+      <QueryFallback query={deny} label="the protected files" />
       {deny.data === undefined ? null : (
         <ReadDenyForm built={deny.data.built_in} extra={deny.data.extra} />
       )}
@@ -779,11 +780,12 @@ function ReadDenyForm({ built, extra }: { built: string[]; extra: string[] }) {
     const { data, error: failure } = await client.PUT("/api/github/read-deny", {
       body: { extra: patterns },
     });
-    if (data === undefined) setError(errorMessage(failure, "The deny list was not saved."));
+    if (data === undefined)
+      setError(errorMessage(failure, "Couldn't save the protected files. Try again."));
     else {
       queryClient.setQueryData(READ_DENY_QUERY_KEY, data);
       setText(data.extra.join("\n"));
-      setSaved("Deny list saved.");
+      setSaved("Protected files saved.");
     }
   }
 
@@ -883,15 +885,15 @@ function AboutSection({ state }: { state: SettingsState }) {
         <dd className="font-mono break-all">{about.data_dir}</dd>
         <dt className="text-muted-foreground">State schema</dt>
         <dd className="font-mono">{about.state_revision ?? "not created"}</dd>
-        <dt className="text-muted-foreground">Lake format</dt>
+        <dt className="text-muted-foreground">Storage format</dt>
         <dd className="font-mono">{String(about.lake_format_version)}</dd>
         <dt className="text-muted-foreground">Last upgrade</dt>
         <dd>{about.last_upgrade ?? "none"}</dd>
-        <dt className="text-muted-foreground">Warehouse</dt>
+        <dt className="text-muted-foreground">Data</dt>
         <dd>
           {about.generation === null || about.published_at === null
-            ? "No generation published yet"
-            : `Generation ${String(about.generation)}, published ${formatUtc(about.published_at)}`}
+            ? "No published snapshot yet"
+            : `Published snapshot ${String(about.generation)} · ${formatUtc(about.published_at)}`}
         </dd>
       </dl>
       <p className="text-sm text-muted-foreground">

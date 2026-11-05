@@ -54,7 +54,7 @@ function stateText(item: UnassignedItem, projects: Project[]): string {
     const name =
       projects.find((p) => p.project_id === item.assigned_project_id)?.name ??
       item.assigned_project_id;
-    return `Assigned to ${name}; it moves there with the next warehouse run.`;
+    return `Assigned to ${name}; it moves there with the next sync.`;
   }
   switch (item.reason) {
     case "candidate": {
@@ -67,7 +67,7 @@ function stateText(item: UnassignedItem, projects: Project[]): string {
     case "ambiguous":
       return "Its store keys match more than one registered app, so it was not suggested; assign it here.";
     case "conflict":
-      return "Bound to several projects, so its data goes to none of them.";
+      return "Assigned to several projects, so its data goes to none of them.";
     case "no_app":
       return "It promotes no app (e.g. web traffic), so it was not assigned automatically.";
     case "unmatched":
@@ -77,7 +77,7 @@ function stateText(item: UnassignedItem, projects: Project[]): string {
     case "unsupported":
       return "MIA cannot assign this promotion type automatically; assign it here.";
     default:
-      return "Not bound to any project; its data goes to none of them.";
+      return "Not assigned to any project; its data goes to none of them.";
   }
 }
 
@@ -245,14 +245,14 @@ export function UnassignedPage() {
       <h1 className="text-2xl font-semibold">Needs project assignment</h1>
       <p className="text-muted-foreground">
         Campaigns, apps and ad units MIA found that aren&apos;t in a project yet. Assign them and
-        their full history moves over on the next warehouse run.
+        their full history moves over on the next sync.
       </p>
       <QueryFallback query={unassigned} label="items without a project" />
       {data === undefined ? null : data.generation === null ? (
         <UnassignedEmpty
           icon="inbox"
-          title="Nothing pulled yet"
-          text="Nothing has been pulled into the warehouse yet. Items without a project appear after the first warehouse run."
+          title="No data yet"
+          text="No data yet. Items without a project appear here after the first sync."
         />
       ) : unassignedCount(data) === 0 ? (
         <UnassignedEmpty
@@ -263,8 +263,8 @@ export function UnassignedPage() {
       ) : (
         <>
           <p className="text-sm text-muted-foreground">
-            As of warehouse generation {data.generation}
-            {data.published_at === null ? null : `, published ${formatUtc(data.published_at)}`}.
+            Published snapshot {data.generation}
+            {data.published_at === null ? null : ` · ${formatUtc(data.published_at)}`}.
             {data.truncated ? " Only the first items are shown." : null}
           </p>
           {SECTIONS.map((section) => {

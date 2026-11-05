@@ -63,8 +63,10 @@ auth:
           MIA accepts a webhook delivery only with this value.
         format: password
   guides:
-    - https://www.revenuecat.com/docs/projects/authentication
-    - https://www.revenuecat.com/docs/api-v2
+    - title: "RevenueCat docs: API keys"
+      url: https://www.revenuecat.com/docs/projects/authentication
+    - title: "RevenueCat docs: API v2"
+      url: https://www.revenuecat.com/docs/api-v2
   steps:
     - text: Open the RevenueCat dashboard, choose the project and go to Project settings → API keys.
       url: https://app.revenuecat.com/

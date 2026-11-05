@@ -58,10 +58,14 @@ auth:
         description: The secret of that key.
         format: password
   guides:
-    - https://adapty.io/docs/s3-exports
-    - https://adapty.io/docs/google-cloud-storage
-    - https://adapty.io/docs/export-analytics-api-authorization
-    - https://adapty.io/docs/api-adapty
+    - title: "Adapty docs: S3 export"
+      url: https://adapty.io/docs/s3-exports
+    - title: "Adapty docs: Google Cloud Storage export"
+      url: https://adapty.io/docs/google-cloud-storage
+    - title: "Adapty docs: Analytics Export API keys"
+      url: https://adapty.io/docs/export-analytics-api-authorization
+    - title: "Adapty docs: server-side API"
+      url: https://adapty.io/docs/api-adapty
   steps:
     - text: >-
         Open the Adapty dashboard, choose the app and go to Integrations → Amazon S3 or Google Cloud

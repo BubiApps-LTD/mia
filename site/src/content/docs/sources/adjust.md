@@ -36,8 +36,8 @@ Connect it on the Adjust card of the project's **Sources** tab (or the setup wiz
 
 ## Official setup guides
 
-- <https://dev.adjust.com/en/api/rs-api/parquet>
-- <https://help.adjust.com/en/article/cloud-storage-uploads>
+- [Adjust docs: Parquet report export](https://dev.adjust.com/en/api/rs-api/parquet)
+- [Adjust Help: cloud storage uploads](https://help.adjust.com/en/article/cloud-storage-uploads)
 
 ## Streams
 

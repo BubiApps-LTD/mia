@@ -382,7 +382,7 @@ function TotpOffer({ password, onNext }: { password: string; onNext: () => void 
       ) : (
         <form className="space-y-3" onSubmit={(event) => void confirm(event)}>
           <p>
-            Add this secret to your authenticator app. It is shown only now.{" "}
+            Add this secret to your authenticator app. Copy it now; you cannot view it again.{" "}
             <code className="rounded bg-muted px-1 break-all">{enrollment.secret}</code>
           </p>
           <p className="text-sm break-all text-muted-foreground">{enrollment.otpauth_uri}</p>
@@ -468,8 +468,8 @@ function ProjectStep({ setup, onNext }: { setup: SetupState; onNext: () => void 
         )}
       </Field>
       <Field
-        label="Aliases"
-        hint="Other names your agent may use for it, separated by commas (for example: notes, snap)."
+        label="Other project names (optional)"
+        hint="Other names you might use when asking your agent, separated by commas (for example: notes, snap)."
       >
         {(id, hintId) => (
           <Input
@@ -486,7 +486,7 @@ function ProjectStep({ setup, onNext }: { setup: SetupState; onNext: () => void 
         Next you add the project&apos;s iOS and Android apps.
       </p>
       {error === null ? null : <ErrorText>{error}</ErrorText>}
-      <Button type="submit">Create the project</Button>
+      <Button type="submit">Create project</Button>
     </form>
   );
 }
@@ -659,9 +659,8 @@ function GithubStep({ projectId, onNext }: { projectId: string | null; onNext: (
   return (
     <>
       <p>
-        Connect the project&apos;s GitHub repositories so your agent can read the code next to the
-        data. This step is optional; you can connect repositories later on the project&apos;s Repos
-        tab.
+        Connect GitHub so your agent can read your app&apos;s code alongside its data. Optional; you
+        can do this later on the project&apos;s Repositories tab.
       </p>
       {projectId === null ? (
         <ErrorText>Create the first project before its repositories.</ErrorText>
@@ -809,8 +808,8 @@ function DoneStep({ setup }: { setup: SetupState }) {
     <>
       <p>
         {sourcesReady
-          ? "MIA is ready. Ask your agent:"
-          : "The setup is finished. Connect a source so your agent has data to read, then ask it:"}
+          ? "Setup is complete. Once your agent is connected, ask:"
+          : "Setup is complete. Connect a source so your agent has data to read, then ask:"}
       </p>
       <blockquote className="border-l-4 border-border pl-4 text-lg italic">
         {AGENT_QUESTION}
@@ -845,8 +844,8 @@ function DoneStep({ setup }: { setup: SetupState }) {
           Setup checklist
         </h2>
         <ul className="space-y-1">
-          <ChecklistItem done>Create the admin account</ChecklistItem>
-          <ChecklistItem done={keySaved}>Back up the encryption key</ChecklistItem>
+          <ChecklistItem done>Create admin account</ChecklistItem>
+          <ChecklistItem done={keySaved}>Back up encryption key</ChecklistItem>
           {projectId === null ? null : (
             <>
               <ChecklistItem
@@ -858,7 +857,7 @@ function DoneStep({ setup }: { setup: SetupState }) {
                       to="/projects/$projectId/apps"
                       params={{ projectId }}
                     >
-                      Add an app
+                      Add app
                     </Link>
                   )
                 }
@@ -879,7 +878,7 @@ function DoneStep({ setup }: { setup: SetupState }) {
                   )
                 }
               >
-                Connect a source to your project
+                Connect sources to your project
               </ChecklistItem>
               <ChecklistItem
                 done={repoCount > 0}
@@ -890,7 +889,7 @@ function DoneStep({ setup }: { setup: SetupState }) {
                       to="/projects/$projectId/repos"
                       params={{ projectId }}
                     >
-                      Add a repository
+                      Add repository
                     </Link>
                   )
                 }
@@ -904,7 +903,7 @@ function DoneStep({ setup }: { setup: SetupState }) {
             action={
               tokens > 0 ? null : (
                 <Link className="text-primary underline-offset-4 hover:underline" to="/agents">
-                  Create a token
+                  Create token
                 </Link>
               )
             }
@@ -915,7 +914,7 @@ function DoneStep({ setup }: { setup: SetupState }) {
       </section>
       <div>
         <Button asChild>
-          <Link to="/">Open the panel</Link>
+          <Link to="/">Go to projects</Link>
         </Button>
       </div>
     </>

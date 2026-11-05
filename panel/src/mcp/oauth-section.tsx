@@ -121,7 +121,7 @@ function IssuedClient({ issued }: { issued: OAuthIssuedClient }) {
     <div className="space-y-4">
       {issued.client_secret === null ? null : (
         <p role="note" className="rounded-md border border-border p-3 font-medium">
-          The client secret is shown only now; MIA keeps only its hash.
+          Copy this client secret now. You cannot view it again after leaving this screen.
         </p>
       )}
       <CopyBlock label="Client ID" text={issued.client.client_id} />
@@ -168,7 +168,7 @@ function ClientRow({ item }: { item: OAuthClientInfo }) {
             variant="outline"
             size="sm"
             disabled={busy}
-            aria-label={`Revoke the client ${item.name}`}
+            aria-label={`Revoke client ${item.name}`}
             onClick={() => void revoke()}
           >
             Revoke
@@ -214,14 +214,14 @@ function GrantRow({ grant, name }: { grant: OAuthGrantInfo; name: string }) {
         <div>
           <p className="font-medium break-all">{name}</p>
           <p className="text-sm text-muted-foreground">
-            Scopes {grant.scopes.join(", ")} · allowed {formatUtc(grant.created_at)}
+            Permissions: {grant.scopes.join(", ")} · allowed {formatUtc(grant.created_at)}
           </p>
         </div>
         <Button
           variant="outline"
           size="sm"
           disabled={busy}
-          aria-label={`Revoke the access of ${name}`}
+          aria-label={`Revoke access for ${name}`}
           onClick={() => void revoke()}
         >
           Revoke
@@ -261,7 +261,7 @@ function DcrSwitch({ enabled }: { enabled: boolean }) {
           disabled={busy}
           onChange={(e) => void toggle(e.target.checked)}
         />
-        Allow Dynamic Client Registration (RFC 7591)
+        Allow apps to register themselves (advanced)
       </label>
       <p className="text-sm text-muted-foreground">
         Off by default. Turn it on only for a client that can neither publish a client metadata

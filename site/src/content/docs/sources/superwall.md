@@ -26,7 +26,7 @@ Connect it on the Superwall card of the project's **Sources** tab (or the setup 
 
 ## Official setup guides
 
-- <https://superwall.com/docs/dashboard/guides/query-clickhouse>
+- [Superwall docs: query your data](https://superwall.com/docs/dashboard/guides/query-clickhouse)
 
 ## Streams
 

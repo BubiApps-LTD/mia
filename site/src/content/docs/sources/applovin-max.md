@@ -10,7 +10,7 @@ sidebar:
 **Category:** Ad revenue · **Connected per:** account · **API version:** `max` · **Credential type:** `api_key`
 
 :::caution
-AppLovin keeps MAX report data for 45 days only. MIA reads it every day and fills a missed day while AppLovin still has it; a day older than 45 days that was never read is lost for good (meta.gaps).
+MAX reports are available for 45 days. MIA syncs daily and retries missed days while they remain available. Missing days older than 45 days cannot be recovered from AppLovin.
 :::
 
 Connect it on the AppLovin MAX card of the project's **Sources** tab (or the setup wizard's sources step). The form asks for the fields below. A saved credential is encrypted with your master key and never shown again; to change it, enter a new one.
@@ -29,8 +29,8 @@ Connect it on the AppLovin MAX card of the project's **Sources** tab (or the set
 
 ## Official setup guides
 
-- <https://support.applovin.com/en/max/reporting-apis/revenue-reporting-api/>
-- <https://support.applovin.com/en/max/reporting-apis/user-level-ad-revenue-api/>
+- [AppLovin docs: Revenue Reporting API](https://support.applovin.com/en/max/reporting-apis/revenue-reporting-api/)
+- [AppLovin docs: User-Level Ad Revenue API](https://support.applovin.com/en/max/reporting-apis/user-level-ad-revenue-api/)
 
 ## Streams
 

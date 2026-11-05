@@ -17,12 +17,12 @@ auth:
       client_id:
         type: string
         title: Client ID
-        description: The client ID Apple Ads shows for the API user after you upload the public key (SEARCHADS.…).
+        description: The client ID Apple Ads shows for the API user after you upload the public key. Starts with SEARCHADS.
         pattern: "^SEARCHADS\\.[A-Za-z0-9-]{8,}$"
       team_id:
         type: string
         title: Team ID
-        description: The team ID shown next to the client ID (SEARCHADS.…).
+        description: The team ID shown next to the client ID. Starts with SEARCHADS.
         pattern: "^SEARCHADS\\.[A-Za-z0-9-]{8,}$"
       key_id:
         type: string
@@ -43,8 +43,10 @@ auth:
         description: The ad account to read (Account Settings → Overview), digits only.
         pattern: "^[0-9]{1,20}$"
   guides:
-    - https://developer.apple.com/documentation/apple_ads
-    - https://ads.apple.com/help/campaigns/0022-use-the-campaign-management-api
+    - title: "Apple docs: Apple Ads API"
+      url: https://developer.apple.com/documentation/apple_ads
+    - title: "Apple Ads Help: Campaign Management API access"
+      url: https://ads.apple.com/help/campaigns/0022-use-the-campaign-management-api
   notice: >-
     MIA only reads with this API user; give it the "API Account Read Only" role (or "Limited Access: API
     Read Only"). Writing needs "API Read & Write" and is enabled separately. MIA reads the last 90 days

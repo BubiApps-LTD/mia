@@ -35,7 +35,8 @@ auth:
           separated by commas. The key sees the whole organization; MIA reads only these applications.
         pattern: "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}([ ,]+[A-Za-z0-9][A-Za-z0-9_-]{0,63})*$"
   guides:
-    - https://superwall.com/docs/dashboard/guides/query-clickhouse
+    - title: "Superwall docs: query your data"
+      url: https://superwall.com/docs/dashboard/guides/query-clickhouse
   steps:
     - text: >-
         In the Superwall dashboard, open the organization settings and create an organization API key with

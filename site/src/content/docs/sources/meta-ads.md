@@ -30,8 +30,8 @@ Connect it on the Meta Ads card of the project's **Sources** tab (or the setup w
 
 ## Official setup guides
 
-- <https://developers.facebook.com/docs/marketing-api/system-users/overview>
-- <https://developers.facebook.com/docs/marketing-api/insights/best-practices>
+- [Meta docs: system users](https://developers.facebook.com/docs/marketing-api/system-users/overview)
+- [Meta docs: Insights API best practices](https://developers.facebook.com/docs/marketing-api/insights/best-practices)
 
 ## Streams
 

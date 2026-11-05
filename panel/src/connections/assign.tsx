@@ -103,7 +103,7 @@ export function AssignDialog({
               </p>
             )}
             <p>
-              You can still bind a part by its ID on the project&apos;s{" "}
+              You can still assign an account or app by its ID on the project&apos;s{" "}
               <Link to="/projects/$projectId/sources" params={{ projectId }} className="underline">
                 Sources tab
               </Link>

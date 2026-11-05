@@ -296,10 +296,10 @@ function AppForm({
       className="space-y-4"
       onSubmit={(event) => void submit(event)}
       noValidate
-      aria-label={editing ? "Edit app" : "Add an app"}
+      aria-label={editing ? "Edit app" : "Add app"}
     >
       <DialogHeader>
-        <DialogTitle>{editing ? `Edit ${app.name}` : "Add an app"}</DialogTitle>
+        <DialogTitle>{editing ? `Edit ${app.name}` : "Add app"}</DialogTitle>
         <DialogDescription>
           {editing
             ? "The platform and the store account stay; remove the app and add it again to change them."

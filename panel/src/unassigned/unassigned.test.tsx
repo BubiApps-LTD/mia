@@ -137,8 +137,8 @@ describe("unassigned", () => {
     expect(rows).toHaveLength(2);
     expect(rows[0]).toHaveTextContent("Website traffic");
     expect(rows[0]).toHaveTextContent("google_ads · account 1234567890 · ID 111 · ENABLED");
-    expect(rows[0]).toHaveTextContent("Not bound to any project");
-    expect(rows[1]).toHaveTextContent("Bound to several projects");
+    expect(rows[0]).toHaveTextContent("Not assigned to any project");
+    expect(rows[1]).toHaveTextContent("Assigned to several projects");
     // a source with several connections asks which one
     expect(within(rows[1] as HTMLElement).getByLabelText("Through connection")).toBeInTheDocument();
     expect(within(rows[0] as HTMLElement).queryByLabelText("Through connection")).toBeNull();
@@ -147,9 +147,7 @@ describe("unassigned", () => {
     expect(apps).toHaveTextContent("com.example.lost");
     expect(apps).toHaveTextContent("No connection of google_play is saved");
     expect(screen.getByText("Every ad unit belongs to a project.")).toBeInTheDocument();
-    expect(screen.getByText(/As of warehouse generation 3/)).toHaveTextContent(
-      "published 2026-10-31 09:00 UTC",
-    );
+    expect(screen.getByText(/Published snapshot 3/)).toHaveTextContent("· 2026-10-31 09:00 UTC");
   });
 
   it("assigns a campaign to a project with one click", async () => {
@@ -165,9 +163,7 @@ describe("unassigned", () => {
       target: { value: "p-snap" },
     });
     fireEvent.click(within(row).getByRole("button", { name: "Assign Website traffic" }));
-    await within(row).findByText(
-      /Assigned to Snap Notes; it moves there with the next warehouse run/,
-    );
+    await within(row).findByText(/Assigned to Snap Notes; it moves there with the next sync/);
     expect(server.requests).toEqual([
       {
         path: "/api/unassigned/assign",
@@ -278,7 +274,7 @@ describe("unassigned", () => {
     const server = new FakeUnassigned();
     server.generation = null;
     renderPanel(server);
-    await screen.findByText(/Nothing has been pulled into the warehouse yet/);
+    await screen.findByText(/Items without a project appear here after the first sync/);
     // P13.10: the empty state has an action
     expect(screen.getByRole("link", { name: "Go to connections" })).toHaveAttribute(
       "href",

@@ -32,9 +32,9 @@ Connect it on the Firebase / BigQuery export card of the project's **Sources** t
 
 ## Official setup guides
 
-- <https://support.google.com/analytics/answer/9358801>
-- <https://support.google.com/firebase/answer/6318765>
-- <https://cloud.google.com/bigquery/docs/reference/storage>
+- [Analytics Help: BigQuery export](https://support.google.com/analytics/answer/9358801)
+- [Firebase Help: link Firebase to BigQuery](https://support.google.com/firebase/answer/6318765)
+- [BigQuery docs: Storage Read API](https://cloud.google.com/bigquery/docs/reference/storage)
 
 ## Streams
 

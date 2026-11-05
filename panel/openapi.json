@@ -2504,6 +2504,25 @@
         "title": "GuardrailCheck",
         "type": "object"
       },
+      "GuideLinkInfo": {
+        "additionalProperties": false,
+        "properties": {
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "url"
+        ],
+        "title": "GuideLinkInfo",
+        "type": "object"
+      },
       "GuideStepInfo": {
         "additionalProperties": false,
         "properties": {
@@ -4570,7 +4589,7 @@
           },
           "guides": {
             "items": {
-              "type": "string"
+              "$ref": "#/components/schemas/GuideLinkInfo"
             },
             "title": "Guides",
             "type": "array"

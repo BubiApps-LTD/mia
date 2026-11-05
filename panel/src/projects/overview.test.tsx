@@ -386,7 +386,7 @@ describe("Projects page", () => {
     const steps = within(checklist).getAllByRole("listitem");
     expect(steps.map((s) => s.dataset.step)).toEqual(["key", "project", "app", "source", "agent"]);
     expect(within(checklist).getByText("1 of 5 steps done")).toBeInTheDocument();
-    expect(within(checklist).getByRole("link", { name: "Create a token" })).toHaveAttribute(
+    expect(within(checklist).getByRole("link", { name: "Create token" })).toHaveAttribute(
       "href",
       "/agents",
     );
@@ -508,7 +508,7 @@ describe("project Overview tab", () => {
     renderPanel(server, "/projects/p-1/overview");
     expect(await screen.findByText("No apps yet")).toBeInTheDocument();
     expect(await screen.findByText("No source connected")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Add an app" })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: "Add app" })).toHaveAttribute(
       "href",
       "/projects/p-1/apps",
     );

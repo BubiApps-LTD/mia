@@ -141,22 +141,22 @@ export function setupChecklist({
   return [
     {
       id: "key",
-      label: "Back up the encryption key",
+      label: "Back up encryption key",
       done: keySaved,
       action: { label: "See where the key file is", target: { to: "/settings/security" } },
     },
     {
       id: "project",
-      label: "Create a project",
+      label: "Create project",
       done: projects.length > 0,
       action: { label: "New project", target: newProject },
     },
     {
       id: "app",
-      label: "Add an app",
+      label: "Add app",
       done: hasApp,
       action: {
-        label: "Add an app",
+        label: "Add app",
         target:
           withoutApp === undefined
             ? newProject
@@ -179,7 +179,7 @@ export function setupChecklist({
       id: "agent",
       label: "Connect your agent",
       done: mcp.tokens.some((t) => t.active),
-      action: { label: "Create a token", target: { to: "/agents" } },
+      action: { label: "Create token", target: { to: "/agents" } },
     },
   ];
 }

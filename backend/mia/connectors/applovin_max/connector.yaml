@@ -29,11 +29,13 @@ auth:
           AppLovin account a different name when you connect several; default max.
         pattern: "^[a-z0-9][a-z0-9_-]{0,39}$"
   guides:
-    - https://support.applovin.com/en/max/reporting-apis/revenue-reporting-api/
-    - https://support.applovin.com/en/max/reporting-apis/user-level-ad-revenue-api/
+    - title: "AppLovin docs: Revenue Reporting API"
+      url: https://support.applovin.com/en/max/reporting-apis/revenue-reporting-api/
+    - title: "AppLovin docs: User-Level Ad Revenue API"
+      url: https://support.applovin.com/en/max/reporting-apis/user-level-ad-revenue-api/
   notice: >-
-    AppLovin keeps MAX report data for 45 days only. MIA reads it every day and fills a missed day while
-    AppLovin still has it; a day older than 45 days that was never read is lost for good (meta.gaps).
+    MAX reports are available for 45 days. MIA syncs daily and retries missed days while they remain
+    available. Missing days older than 45 days cannot be recovered from AppLovin.
   steps:
     - text: In the AppLovin dashboard open Account → Keys and copy the Report Key.
       url: https://dash.applovin.com/o/account#keys

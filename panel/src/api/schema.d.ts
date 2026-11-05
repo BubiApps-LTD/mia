@@ -2408,6 +2408,13 @@ export interface components {
             /** Value */
             value: string;
         };
+        /** GuideLinkInfo */
+        GuideLinkInfo: {
+            /** Title */
+            title: string;
+            /** Url */
+            url: string;
+        };
         /** GuideStepInfo */
         GuideStepInfo: {
             /** Text */
@@ -3055,7 +3062,7 @@ export interface components {
             /** Guide */
             guide: components["schemas"]["GuideStepInfo"][];
             /** Guides */
-            guides: string[];
+            guides: components["schemas"]["GuideLinkInfo"][];
             /** Notice */
             notice: string | null;
             /** Setup Minutes */

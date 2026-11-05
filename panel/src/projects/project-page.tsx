@@ -153,7 +153,7 @@ export function ProjectOverviewTab() {
               </EmptyDescription>
             </EmptyHeader>
             <EmptyContent>
-              <FixLink target={{ to: "/projects/$projectId/apps", projectId }}>Add an app</FixLink>
+              <FixLink target={{ to: "/projects/$projectId/apps", projectId }}>Add app</FixLink>
             </EmptyContent>
           </Empty>
         ) : (
@@ -215,7 +215,7 @@ export function ProjectSourcesTab() {
       <SourcesEditor detail={detail} />
       <section className="space-y-3" aria-labelledby="add-a-source">
         <h2 id="add-a-source" className="text-lg font-semibold">
-          Add a source
+          Browse sources
         </h2>
         <SourceCatalog projectId={detail.project.project_id} />
       </section>
@@ -292,7 +292,10 @@ function ProjectDetailsForm({ detail }: { detail: ProjectDetail }) {
             />
           )}
         </Field>
-        <Field label="Aliases" hint="Other names your agent may use for it, separated by commas.">
+        <Field
+          label="Other project names (optional)"
+          hint="Other names you might use when asking your agent, separated by commas."
+        >
           {(id, hintId) => (
             <Input
               id={id}

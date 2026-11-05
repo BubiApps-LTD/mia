@@ -413,18 +413,18 @@ describe("connections", () => {
     await screen.findByRole("heading", { level: 1, name: "Example Ads (Studio)" });
     expect(screen.getByText("No credential is saved for this connection.")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Add a credential" }));
-    fireEvent.click(screen.getByRole("button", { name: "Save the new credential" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("Fill in: API token.");
+    fireEvent.click(screen.getByRole("button", { name: "Add credential" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save new credential" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Enter API token.");
 
     const field = screen.getByLabelText("API token");
     expect(field).toHaveAttribute("type", "password");
     fireEvent.change(field, { target: { value: SECRET } });
-    fireEvent.click(screen.getByRole("button", { name: "Save the new credential" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save new credential" }));
     expect(await screen.findByRole("status")).toHaveTextContent("will not be shown again");
     expect(server.credential).toEqual({ token: SECRET });
     expect(screen.getByText(/A credential is saved/)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Change the credential" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Change credential" })).toBeInTheDocument();
     expect(view.container.innerHTML).not.toContain(SECRET);
   });
 
@@ -434,30 +434,30 @@ describe("connections", () => {
     const streams = await screen.findByRole("list", { name: "Data feeds" });
     const insights = within(streams).getAllByRole("listitem")[0];
     if (insights === undefined) throw new Error("no stream row");
-    expect(within(insights).getByLabelText("Backfill of insights_daily")).toHaveAttribute(
+    expect(within(insights).getByLabelText("History import of insights_daily")).toHaveAttribute(
       "value",
       "2",
     );
     expect(insights).toHaveTextContent("2 of 4 windows done, 1 failed");
-    expect(insights).toHaveTextContent("re-reads the last 28 days");
+    expect(insights).toHaveTextContent("rereads the last 28 days");
 
-    fireEvent.click(within(insights).getByLabelText("Pull this stream"));
+    fireEvent.click(within(insights).getByLabelText("Sync this data feed"));
     await waitFor(() => {
-      expect(within(insights).getByLabelText("Pull this stream")).not.toBeChecked();
+      expect(within(insights).getByLabelText("Sync this data feed")).not.toBeChecked();
     });
     expect(server.requests).toContain("PATCH /api/connections/conn-ex/streams/insights_daily");
 
-    const schedule = within(insights).getByLabelText("Pull every");
+    const schedule = within(insights).getByLabelText("Sync every");
     fireEvent.change(schedule, { target: { value: "1h" } });
-    fireEvent.click(within(insights).getByRole("button", { name: "Save the schedule" }));
+    fireEvent.click(within(insights).getByRole("button", { name: "Save schedule" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("cannot be shorter");
 
     fireEvent.change(schedule, { target: { value: "12h" } });
-    fireEvent.click(within(insights).getByRole("button", { name: "Save the schedule" }));
-    await within(insights).findByText("every 12h (the connector plans every 6h)");
-    fireEvent.click(within(insights).getByRole("button", { name: "Use the connector's schedule" }));
+    fireEvent.click(within(insights).getByRole("button", { name: "Save schedule" }));
+    await within(insights).findByText("every 12h (default: every 6h)");
+    fireEvent.click(within(insights).getByRole("button", { name: "Use default schedule" }));
     await within(insights).findByText("every 6h");
-    expect(within(insights).getByLabelText("Pull every")).toHaveValue("6h");
+    expect(within(insights).getByLabelText("Sync every")).toHaveValue("6h");
 
     expect(screen.getByRole("heading", { level: 2, name: "Errors" })).toBeInTheDocument();
     const errors = screen.getByRole("list", { name: "Errors" });

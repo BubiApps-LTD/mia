@@ -201,7 +201,7 @@ class FakePanel {
             notice: null,
             setup_minutes: 2,
             guide: [{ text: "Create a secret key.", url: "https://console.example.com/keys" }],
-            guides: ["https://docs.example.com/keys"],
+            guides: [{ title: "Example docs: API keys", url: "https://docs.example.com/keys" }],
             credential_fields: [
               {
                 name: "key",
@@ -472,8 +472,8 @@ describe("setup wizard", () => {
     await step("First project");
     expect(panel.keyConfirmed).toBe(true);
     type("Project name", "Snap Notes");
-    type("Aliases", "notes, snap");
-    click("Create the project");
+    type("Other project names (optional)", "notes, snap");
+    click("Create project");
     await screen.findByRole("button", { name: "Add app" });
     click("Continue");
 
@@ -491,8 +491,8 @@ describe("setup wizard", () => {
     expect(progress.querySelector('[aria-current="step"]')).toHaveTextContent("Connect your agent");
     expect(await screen.findByLabelText("Token name")).toHaveValue("setup wizard");
     expect(button("Finish setup")).toBeDisabled();
-    click("Create a token");
-    await screen.findByText(/shown only now/);
+    click("Create token");
+    await screen.findByText(/Copy this token now/);
     expect(panel.tokenRequests).toEqual([
       { name: "setup wizard", scopes: ["read"], projects: null, user_level_tables: true },
     ]);
@@ -521,7 +521,7 @@ describe("setup wizard", () => {
       "href",
       "/projects/p-abc/sources",
     );
-    expect(screen.getByRole("link", { name: "Open the panel" })).toHaveAttribute("href", "/");
+    expect(screen.getByRole("link", { name: "Go to projects" })).toHaveAttribute("href", "/");
     expect(panel.completed).toBe(true);
     expect(panel.mode).toBe("demo");
     expect(panel.csrfMissing).toEqual([]);
@@ -539,15 +539,15 @@ describe("setup wizard", () => {
 
     await step("First project");
     type("Project name", "Snap Notes");
-    type("Aliases", "notes, snap");
-    click("Create the project");
+    type("Other project names (optional)", "notes, snap");
+    click("Create project");
 
     // still step 4: the project's apps, with the same editor as the project's Apps tab
     fireEvent.click(await screen.findByRole("button", { name: "Add app" }));
     expect(
       screen.getByRole("heading", { level: 1, name: "First project", hidden: true }),
     ).toBeInTheDocument();
-    await screen.findByRole("dialog", { name: "Add an app" });
+    await screen.findByRole("dialog", { name: "Add app" });
     type("App name", "Snap Notes");
     type("Bundle ID", "com.example.snapnotes");
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Add app" }));
@@ -571,13 +571,12 @@ describe("setup wizard", () => {
     click(/^Connect Example Revenue/);
     const dialog = await screen.findByRole("dialog", { name: "Connect Example Revenue" });
     fireEvent.click(within(dialog).getByRole("button", { name: /How to get the key/ }));
-    expect(within(dialog).getByRole("link", { name: /Open the console/ })).toHaveAttribute(
-      "href",
-      "https://console.example.com/keys",
-    );
+    expect(
+      within(dialog).getByRole("link", { name: /Open Example Revenue setup/ }),
+    ).toHaveAttribute("href", "https://console.example.com/keys");
     type("Secret key", "sk_test_1");
     click("Test and save");
-    expect(await screen.findByText(/Mark what belongs to this project/)).toBeInTheDocument();
+    expect(await screen.findByText(/Assign what belongs to this project/)).toBeInTheDocument();
     click("Continue");
     expect(await screen.findByText(/Example Revenue is connected/)).toBeInTheDocument();
     click("Done");
@@ -590,19 +589,19 @@ describe("setup wizard", () => {
     await step("GitHub");
     expect(await screen.findByText("No GitHub token is connected yet.")).toBeInTheDocument();
     type("Token", "github_pat_11ACME_synthetic");
-    click("Connect the token");
+    click("Connect token");
     await screen.findByRole("list", { name: "GitHub tokens" });
     click("List the token's repositories");
     expect(await screen.findByText("The token reads 1 repository.")).toBeInTheDocument();
     type("Paths", "apps/ios");
-    click("Add the repository");
+    click("Add repository");
     await screen.findByRole("table", { name: "Repositories of this project" });
     click("Continue");
 
     await step("Connect your agent");
     await screen.findByLabelText("Token name");
-    click("Create a token");
-    await screen.findByText(/shown only now/);
+    click("Create token");
+    await screen.findByText(/Copy this token now/);
     click("Finish setup");
     await step("Done");
     expect(panel.mode).toBe("connect");
@@ -646,7 +645,7 @@ describe("setup wizard", () => {
     click("Download key file");
     await screen.findByText(/Your browser should have saved/);
     click("Download again");
-    const dialog = await screen.findByRole("dialog", { name: "Download the key file again" });
+    const dialog = await screen.findByRole("dialog", { name: "Download key file again" });
     await expectAccessible();
     fireEvent.change(within(dialog).getByLabelText("Password"), { target: { value: "wrong" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Download key file" }));
@@ -763,8 +762,8 @@ describe("setup wizard", () => {
     );
     fireEvent.click(button("Finish setup"));
     expect(panel.completed).toBe(false);
-    click("Create a token");
-    await screen.findByText(/shown only now/);
+    click("Create token");
+    await screen.findByText(/Copy this token now/);
     expect(button("Finish setup")).toBeEnabled();
   });
 

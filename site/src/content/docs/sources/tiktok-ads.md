@@ -32,8 +32,8 @@ Connect it on the TikTok Ads card of the project's **Sources** tab (or the setup
 
 ## Official setup guides
 
-- <https://business-api.tiktok.com/portal/docs/marketing-api/v1.3>
-- <https://business-api.tiktok.com/portal/docs/rate-limits/v1.3>
+- [TikTok docs: Marketing API](https://business-api.tiktok.com/portal/docs/marketing-api/v1.3)
+- [TikTok docs: rate limits](https://business-api.tiktok.com/portal/docs/rate-limits/v1.3)
 
 ## Streams
 

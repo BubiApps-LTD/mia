@@ -76,10 +76,18 @@ class GuideStep:
 
 
 @dataclass(frozen=True, slots=True)
+class GuideLink:
+    """One official setup guide; the panel shows ``title`` as the link text, so it names the destination."""
+
+    title: str
+    url: str
+
+
+@dataclass(frozen=True, slots=True)
 class AuthSpec:
     type: AuthType
     credential_schema: Mapping[str, Any]  # JSON schema; the panel form is generated from it
-    guides: tuple[str, ...]  # official setup guide URLs
+    guides: tuple[GuideLink, ...]  # official setup guides, each named by where it leads
     steps: tuple[
         GuideStep, ...
     ] = ()  # the step-by-step guide to the official console (credential setup only)
@@ -272,6 +280,34 @@ def _credential_form(c: _Checker, schema: Mapping[str, Any]) -> None:
         c.fail("auth.credential_schema.required", "must list properties of the schema")
 
 
+_GUIDE_TITLE_MAX = 60
+
+
+def _guides(c: _Checker, raw: object) -> tuple[GuideLink, ...]:
+    """``auth.guides``: ``{title, url}`` items; the title is the panel's link text (P13.14), not a number."""
+    if raw is None:
+        return ()
+    if not isinstance(raw, list):
+        c.fail("auth.guides", "must be a list")
+        return ()
+    guides: list[GuideLink] = []
+    for i, item in enumerate(raw):
+        path = f"auth.guides[{i}]"
+        m = c.mapping(item, path, {"title", "url"}) or {}
+        title = c.text(m.get("title"), f"{path}.title")
+        url = c.text(m.get("url"), f"{path}.url")
+        if url and not url.startswith("https://"):
+            c.fail(f"{path}.url", "must be an https URL")
+        if len(title) > _GUIDE_TITLE_MAX:
+            c.fail(f"{path}.title", f"must be at most {_GUIDE_TITLE_MAX} characters")
+        if re.search(r"\bguide\s*\d|\(optional\)", title, re.IGNORECASE):
+            c.fail(f"{path}.title", "must name where the link leads, not number it")
+        guides.append(GuideLink(title=title, url=url))
+    if len({g.url for g in guides}) != len(guides):
+        c.fail("auth.guides", "has duplicates")
+    return tuple(guides)
+
+
 def _auth(c: _Checker, raw: object) -> AuthSpec:
     m = (
         c.mapping(raw, "auth", {"type"}, {"credential_schema", "guides", "steps", "notice", "setup_minutes"})
@@ -288,10 +324,7 @@ def _auth(c: _Checker, raw: object) -> AuthSpec:
         c.fail("auth.credential_schema", "must be empty when auth.type is none")
     else:
         _credential_form(c, schema)
-    guides = c.strings(m.get("guides"), "auth.guides")
-    for i, guide in enumerate(guides):
-        if not guide.startswith("https://"):
-            c.fail(f"auth.guides[{i}]", "must be an https URL")
+    guides = _guides(c, m.get("guides"))
     if kind is not AuthType.NONE and not guides:
         c.fail("auth.guides", "must link at least one official setup guide")
     steps_raw = m.get("steps", [])

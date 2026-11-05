@@ -292,8 +292,8 @@ describe("projects", () => {
     expect(within(cards).getByText("Also called: notes")).toBeInTheDocument();
 
     type("Project name", "Habit Harbor");
-    type("Aliases", "habits, hh");
-    click("Create the project");
+    type("Other project names (optional)", "habits, hh");
+    click("Create project");
     await screen.findByRole("heading", { level: 1, name: "Habit Harbor" });
     expect(screen.getByText("Also called: habits, hh")).toBeInTheDocument();
     await openTab("Apps");
@@ -314,7 +314,7 @@ describe("projects", () => {
       within(tabs)
         .getAllByRole("link")
         .map((t) => t.textContent),
-    ).toEqual(["Overview", "Sources", "Apps", "Repos", "SKAN", "Settings"]);
+    ).toEqual(["Overview", "Sources", "Apps", "Repositories", "SKAN", "Settings"]);
     expect(within(tabs).getByRole("link", { name: "Overview" })).toHaveAttribute(
       "aria-current",
       "page",
@@ -323,7 +323,7 @@ describe("projects", () => {
 
     // Apps: the dialog opens empty; an empty key is caught before the request; then an iOS app
     click("Add app");
-    await screen.findByRole("dialog", { name: "Add an app" });
+    await screen.findByRole("dialog", { name: "Add app" });
     expect(screen.getByLabelText("App name")).toHaveValue("");
     type("App name", "Snap Notes");
     click("Add app", "dialog");
@@ -337,7 +337,7 @@ describe("projects", () => {
     expect(within(apps).getByText("com.example.snap")).toBeInTheDocument();
     // the same bundle ID again is refused by the server and the reason is shown in the dialog
     click("Add app");
-    await screen.findByRole("dialog", { name: "Add an app" });
+    await screen.findByRole("dialog", { name: "Add app" });
     type("App name", "Snap Notes");
     type("Bundle ID", "com.example.snap");
     click("Add app", "dialog");
@@ -351,32 +351,34 @@ describe("projects", () => {
 
     // Sources: the project's own project-level connection and the shared account connection
     await openTab("Sources");
-    expect(await screen.findByText("No source is bound to this project yet.")).toBeInTheDocument();
+    expect(
+      await screen.findByText("No source is assigned to this project yet."),
+    ).toBeInTheDocument();
     // P13.07: binding by ID is folded away under the catalog-first Sources tab
     expect(screen.queryByLabelText("Part ID")).toBeNull();
-    click("Bind a part by its ID");
+    click("Assign by ID");
     type("Part ID", "act_1");
-    click("Bind to this project");
+    click("Assign to this project");
     const table = await screen.findByRole("table");
     expect(within(table).getByText("act_1")).toBeInTheDocument();
     expect(within(table).getByText("Ad account")).toBeInTheDocument();
-    click("Unbind Ad account act_1");
-    await screen.findByText("No source is bound to this project yet.");
+    click("Remove assignment Ad account act_1");
+    await screen.findByText("No source is assigned to this project yet.");
     expect(server.requests).toContain("DELETE /api/projects/p-1/bindings");
 
     // Repos (P8.01): the GitHub tokens with their expiry; a repository with its role and monorepo paths
-    await openTab("Repos");
+    await openTab("Repositories");
     expect(await screen.findByText(/No repository is connected/)).toBeInTheDocument();
     expect(await screen.findByRole("list", { name: "GitHub tokens" })).toHaveTextContent(
       "Acme org · expires 2027-01-31",
     );
     type("Repository", "acme/mono");
     type("Paths", "../outside");
-    click("Add the repository");
+    click("Add repository");
     expect(await screen.findByRole("alert")).toHaveTextContent("cannot leave the repository");
     fireEvent.change(screen.getByLabelText("Role"), { target: { value: "shared" } });
     type("Paths", "apps/ios, packages/ui");
-    click("Add the repository");
+    click("Add repository");
     const repos = await screen.findByRole("table", { name: "Repositories of this project" });
     expect(within(repos).getByText("acme/mono")).toBeInTheDocument();
     expect(within(repos).getByText("Shared package")).toBeInTheDocument();
@@ -401,15 +403,15 @@ describe("projects", () => {
     await screen.findByRole("heading", { level: 1, name: "Snap Notes" });
     await openTab("SKAN");
     expect(await screen.findByText("No schemas entered yet.")).toBeInTheDocument();
-    click("Save the schema");
+    click("Save schema");
     expect(await screen.findByRole("alert")).toHaveTextContent("first day");
-    type("Start day", "2026-01-01");
+    type("Start date", "2026-01-01");
     type("Values", "2, 24, high, Purchase");
-    click("Save the schema");
+    click("Save schema");
     expect(await screen.findByRole("alert")).toHaveTextContent("only in window 1");
     type("Values", "1, 24, high, Purchase 0.99-4.99\n2, , medium, Second session");
     type("Note", "v3.2");
-    click("Save the schema");
+    click("Save schema");
     const list = await screen.findByRole("list", { name: "Conversion value schemas" });
     expect(within(list).getByText(/from 2026-01-01/)).toBeInTheDocument();
     expect(
@@ -417,7 +419,7 @@ describe("projects", () => {
     ).toBeInTheDocument();
     expect(within(list).getByText("Window 2 · coarse medium: Second session")).toBeInTheDocument();
     expect(server.requests).toContain("POST /api/projects/p-1/cv-schemas");
-    click(/Remove the schema of Snap Notes/);
+    click(/Remove schema for Snap Notes/);
     expect(await screen.findByText("No schemas entered yet.")).toBeInTheDocument();
   });
 
@@ -428,7 +430,7 @@ describe("projects", () => {
     await screen.findByRole("heading", { level: 1, name: "Snap" });
     await openTab("Settings");
     type("Project name", "Snap Notes");
-    type("Aliases", "notes, snap");
+    type("Other project names (optional)", "notes, snap");
     click("Save");
     await screen.findByRole("heading", { level: 1, name: "Snap Notes" });
     expect(await screen.findByRole("status")).toHaveTextContent("Saved.");
@@ -453,7 +455,7 @@ describe("projects accessibility (P2.10)", () => {
     renderPanel(server, "/projects/p-1");
     await screen.findByRole("heading", { level: 1, name: "Snap Notes" });
     await expectAccessible();
-    for (const tab of ["Sources", "Apps", "Repos", "SKAN", "Settings"]) {
+    for (const tab of ["Sources", "Apps", "Repositories", "SKAN", "Settings"]) {
       await openTab(tab);
       await expectAccessible();
     }
@@ -489,7 +491,7 @@ describe("apps dialog (P13.09)", () => {
     renderPanel(server, "/projects/p-1/apps");
 
     fireEvent.click(await screen.findByRole("button", { name: "Add app" }));
-    const dialog = await screen.findByRole("dialog", { name: "Add an app" });
+    const dialog = await screen.findByRole("dialog", { name: "Add app" });
     // platform cards: iOS first and chosen; only App Store Connect accounts are offered for iOS
     expect(within(dialog).getByRole("radio", { name: /iOS/ })).toBeChecked();
     const accounts = () => within(dialog).getByLabelText("Store account");

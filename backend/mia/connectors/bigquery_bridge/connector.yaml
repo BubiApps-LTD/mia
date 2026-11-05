@@ -37,9 +37,12 @@ auth:
           The GA4 property's reporting time zone, e.g. Europe/Istanbul. Leave empty when the service account
           is a Viewer on the GA4 property; MIA then reads it from the property.
   guides:
-    - https://support.google.com/analytics/answer/9358801
-    - https://support.google.com/firebase/answer/6318765
-    - https://cloud.google.com/bigquery/docs/reference/storage
+    - title: "Analytics Help: BigQuery export"
+      url: https://support.google.com/analytics/answer/9358801
+    - title: "Firebase Help: link Firebase to BigQuery"
+      url: https://support.google.com/firebase/answer/6318765
+    - title: "BigQuery docs: Storage Read API"
+      url: https://cloud.google.com/bigquery/docs/reference/storage
   notice: >-
     Deep mode needs the BigQuery export of your Firebase / GA4 property (daily export; streaming export is
     paid and lacks attribution fields). In the BigQuery sandbox tables are deleted after 60 days, so MIA has

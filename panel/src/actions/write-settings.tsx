@@ -381,7 +381,7 @@ function Ceilings({ settings }: { settings: WriteSettings }) {
               <Button
                 size="sm"
                 variant="outline"
-                aria-label={`Remove the ceiling of ${c.entity}`}
+                aria-label={`Remove ceiling for ${c.entity}`}
                 onClick={() =>
                   void save({
                     connection_id: c.connection_id,

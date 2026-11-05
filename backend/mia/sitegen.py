@@ -352,7 +352,7 @@ def _source(spec: ConnectorSpec) -> list[str]:
             out.append(f"{n}. {_text(step.text)}{link}")
         out.append("")
     if auth.guides:
-        out += ["## Official setup guides", "", *(f"- <{g}>" for g in auth.guides), ""]
+        out += ["## Official setup guides", "", *(f"- [{_text(g.title)}]({g.url})" for g in auth.guides), ""]
     out += [
         "## Streams",
         "",

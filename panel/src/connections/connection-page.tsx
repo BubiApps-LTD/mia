@@ -128,7 +128,7 @@ function ConnectionView({ detail }: { detail: ConnectionDetail }) {
             ? ""
             : detail.connector_available
               ? " · Save a credential to test, discover and assign."
-              : " · Test, discover and assign arrive with the connector."}
+              : " · MIA can't sync this source yet, so test, discover and assign are off."}
         </p>
         <TestOutcome test={tester.result} />
         {tester.error === null ? null : <ErrorText>{tester.error}</ErrorText>}
@@ -323,7 +323,7 @@ function CredentialSection({ detail }: { detail: ConnectionDetail }) {
       (f) => f.required && (values[f.name] ?? "").trim() === "",
     );
     if (missing.length > 0) {
-      setError(`Fill in: ${missing.map((f) => f.title).join(", ")}.`);
+      setError(`Enter ${missing.map((f) => f.title).join(", ")}.`);
       return;
     }
     const { data, error: failure } = await client.PUT(
@@ -360,14 +360,14 @@ function CredentialSection({ detail }: { detail: ConnectionDetail }) {
       ) : null}
       {!detail.connector_available ? (
         <p className="text-sm text-muted-foreground">
-          The connector for {c.source} has not shipped yet; its credential form arrives with it.
+          MIA can&apos;t sync {c.source} yet; its credential form arrives with that support.
         </p>
       ) : open ? (
         <form
           className="space-y-3 rounded-md border border-border p-4"
           onSubmit={(event) => void submit(event)}
           noValidate
-          aria-label="Replace the credential"
+          aria-label="Replace credential"
         >
           {detail.credential_fields.map((f) => (
             <Field
@@ -392,7 +392,7 @@ function CredentialSection({ detail }: { detail: ConnectionDetail }) {
           ))}
           {error === null ? null : <ErrorText>{error}</ErrorText>}
           <div className="flex gap-2">
-            <Button type="submit">Save the new credential</Button>
+            <Button type="submit">Save new credential</Button>
             <Button
               type="button"
               variant="outline"
@@ -414,7 +414,7 @@ function CredentialSection({ detail }: { detail: ConnectionDetail }) {
             setNotice(null);
           }}
         >
-          {c.credential_set ? "Change the credential" : "Add a credential"}
+          {c.credential_set ? "Change credential" : "Add credential"}
         </Button>
       )}
     </section>
@@ -482,7 +482,7 @@ function WritesSection({ detail }: { detail: ConnectionDetail }) {
       (f) => f.required && (values[f.name] ?? "").trim() === "",
     );
     if (missing.length > 0) {
-      setError(`Fill in: ${missing.map((f) => f.title).join(", ")}.`);
+      setError(`Enter ${missing.map((f) => f.title).join(", ")}.`);
       return;
     }
     const { data, error: failure } = await client.PUT("/api/connections/{connection_id}/writes", {
@@ -663,7 +663,7 @@ function StreamsSection({ detail }: { detail: ConnectionDetail }) {
       { params: { path: { connection_id: connectionId, stream } }, body },
     );
     if (data === undefined) {
-      setError(errorMessage(failure, "The stream could not be changed."));
+      setError(errorMessage(failure, "Couldn't change the data feed. Try again."));
       return false;
     }
     update(data);
@@ -676,13 +676,13 @@ function StreamsSection({ detail }: { detail: ConnectionDetail }) {
         Data feeds
       </h2>
       <p className="text-sm text-muted-foreground">
-        Each feed is one kind of data the connector pulls on its own schedule.
+        Each feed is one kind of data MIA syncs from this source on its own schedule.
       </p>
       {detail.streams.length === 0 ? (
         <p className="text-muted-foreground">
           {detail.connector_available
-            ? "The connector declares no data feed."
-            : "No data feed yet: the connector for this source has not shipped."}
+            ? "This source has no data feed."
+            : "No data feed yet: MIA can't sync this source yet."}
         </p>
       ) : (
         <ul className="space-y-3" aria-label="Data feeds">
@@ -719,16 +719,16 @@ function StreamRow({
             void onChange(stream.name, { enabled: event.target.checked });
           }}
         />
-        Pull this stream
+        Sync this data feed
       </label>
       <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-sm">
         <dt className="text-muted-foreground">Schedule</dt>
         <dd>
           every {stream.every}
-          {stream.overridden ? ` (the connector plans every ${stream.declared_every})` : ""}
+          {stream.overridden ? ` (default: every ${stream.declared_every})` : ""}
         </dd>
-        <dt className="text-muted-foreground">Restatement window</dt>
-        <dd>re-reads the last {String(stream.restatement_days)} days on every pull</dd>
+        <dt className="text-muted-foreground">Recent data refresh window</dt>
+        <dd>rereads the last {String(stream.restatement_days)} days on every sync</dd>
         <dt className="text-muted-foreground">History depth</dt>
         <dd>
           {String(stream.backfill_depth_days)} days
@@ -736,7 +736,7 @@ function StreamRow({
             ? ""
             : `; the source keeps ${String(stream.retention_window_days)} days`}
         </dd>
-        <dt className="text-muted-foreground">Backfill</dt>
+        <dt className="text-muted-foreground">History import</dt>
         <dd>
           {b.total === 0 ? (
             "not started"
@@ -746,7 +746,7 @@ function StreamRow({
                 className="mr-2 align-middle"
                 max={b.total}
                 value={b.done}
-                aria-label={`Backfill of ${stream.name}`}
+                aria-label={`History import of ${stream.name}`}
               />
               {`${String(b.done)} of ${String(b.total)} windows done`}
               {b.failed > 0 ? `, ${String(b.failed)} failed` : ""}
@@ -766,7 +766,7 @@ function StreamRow({
         }}
       >
         <Field
-          label="Pull every"
+          label="Sync every"
           hint={`For example 12h or 1d; not more often than ${stream.declared_every}.`}
         >
           {(id, hintId) => (
@@ -782,7 +782,7 @@ function StreamRow({
           )}
         </Field>
         <Button type="submit" variant="outline">
-          Save the schedule
+          Save schedule
         </Button>
         {stream.overridden ? (
           <Button
@@ -794,7 +794,7 @@ function StreamRow({
               });
             }}
           >
-            Use the connector&apos;s schedule
+            Use default schedule
           </Button>
         ) : null}
       </form>

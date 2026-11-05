@@ -10,7 +10,7 @@ sidebar:
 **Category:** Attribution (MMP) · **Connected per:** project · **API version:** `v2` · **Credential type:** `api_key`
 
 :::caution
-MIA tests Reporting Metrics API access per app and report and reads only what your Tenjin plan allows; the rest is listed as unavailable. Cohort values (retention, LTV, ROAS) are Tenjin's own computation.
+MIA reads only the reports your Tenjin plan includes. Anything else shows as unavailable. Retention, LTV and ROAS come straight from Tenjin; MIA doesn't recalculate them.
 :::
 
 Connect it on the Tenjin card of the project's **Sources** tab (or the setup wizard's sources step). The form asks for the fields below. A saved credential is encrypted with your master key and never shown again; to change it, enter a new one.
@@ -20,17 +20,17 @@ Connect it on the Tenjin card of the project's **Sources** tab (or the setup wiz
 | Field | Required | What to enter |
 |---|---|---|
 | Access token (`api_token`) | yes | A Tenjin access token with the "Reporting Metrics API" permission (Tenjin → Access Tokens). MIA only reads reports with it. |
-| App ids (`app_ids`) | yes | The Tenjin app ids of this project's apps, separated by commas (Tenjin → Apps, e.g. 5ca0d40e-a595-430d-bb99-e188ee10d291). |
+| App IDs (`app_ids`) | yes | Tenjin app IDs for this project's apps, separated by commas (Tenjin → Apps, e.g. 5ca0d40e-a595-430d-bb99-e188ee10d291). |
 
 ## Step by step
 
 1. In Tenjin open Access Tokens and create a token with the "Reporting Metrics API" permission. ([open](https://api-docs.tenjin.com/reporting-metrics-api))
-2. Enter the token and the Tenjin app ids of this project's apps.
+2. Enter the token and the Tenjin app IDs of this project's apps.
 
 ## Official setup guides
 
-- <https://api-docs.tenjin.com/reporting-metrics-api>
-- <https://api-docs.tenjin.com/metric_definitions>
+- [Tenjin docs: Reporting Metrics API](https://api-docs.tenjin.com/reporting-metrics-api)
+- [Tenjin docs: metric definitions](https://api-docs.tenjin.com/metric_definitions)
 
 ## Streams
 

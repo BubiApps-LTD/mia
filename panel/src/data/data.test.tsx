@@ -194,12 +194,10 @@ describe("data page", () => {
   it("browses the catalog, a column dictionary and a project-scoped preview", async () => {
     const server = new FakeData();
     renderPanel(server);
-    await screen.findByRole("heading", { level: 1, name: "Data" });
+    await screen.findByRole("heading", { level: 1, name: "Data explorer" });
     const tables = await screen.findByRole("list", { name: "Tables" });
     expect(within(tables).getAllByRole("listitem")).toHaveLength(2);
-    expect(screen.getByText(/As of warehouse generation 4/)).toHaveTextContent(
-      "published 2026-10-31 09:00 UTC",
-    );
+    expect(screen.getByText(/Published snapshot 4/)).toHaveTextContent("· 2026-10-31 09:00 UTC");
 
     fireEvent.change(screen.getByLabelText("Layer"), { target: { value: "raw" } });
     expect(within(tables).getAllByRole("listitem")).toHaveLength(1);
@@ -207,7 +205,7 @@ describe("data page", () => {
     fireEvent.change(screen.getByLabelText("Search tables"), { target: { value: "campaigns of" } });
     expect(within(tables).getAllByRole("listitem")).toHaveLength(1);
 
-    fireEvent.change(screen.getByLabelText("Scope"), { target: { value: "p-snap" } });
+    fireEvent.change(screen.getByLabelText("Project"), { target: { value: "p-snap" } });
     fireEvent.click(within(tables).getByRole("button", { name: "core.ad_campaigns" }));
     const dictionary = await screen.findByRole("table", { name: "Column dictionary" });
     expect(dictionary).toHaveTextContent("campaign_id");
@@ -224,7 +222,7 @@ describe("data page", () => {
 
   it("shows the freshness of every stream and the recorded gaps", async () => {
     renderPanel(new FakeData());
-    const streams = await screen.findByRole("table", { name: "Streams" });
+    const streams = await screen.findByRole("table", { name: "Data feeds" });
     expect(streams).toHaveTextContent("meta_ads/campaigns");
     expect(streams).toHaveTextContent("2026-10-30 05:05 UTC");
     expect(streams).toHaveTextContent("0 open, 1 permanent");
@@ -236,7 +234,7 @@ describe("data page", () => {
     const server = new FakeData();
     renderPanel(server);
     await screen.findByRole("list", { name: "Tables" });
-    fireEvent.change(screen.getByLabelText("Scope"), { target: { value: "p-snap" } });
+    fireEvent.change(screen.getByLabelText("Project"), { target: { value: "p-snap" } });
     fireEvent.change(screen.getByLabelText("SQL"), {
       target: { value: "SELECT campaign_id, name FROM core.ad_campaigns" },
     });
@@ -285,7 +283,7 @@ describe("data page", () => {
     for (const header of within(preview).getAllByRole("columnheader")) {
       expect(header).toHaveClass("font-mono");
     }
-    const streams = screen.getByRole("table", { name: "Streams" });
+    const streams = screen.getByRole("table", { name: "Data feeds" });
     expect(within(streams).getByText("meta_ads/campaigns")).toHaveClass("font-mono");
     // compact rows: no cell keeps the default padding of the kit table
     for (const cell of within(streams).getAllByRole("cell")) {

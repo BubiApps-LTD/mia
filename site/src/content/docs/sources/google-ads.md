@@ -10,7 +10,7 @@ sidebar:
 **Category:** Ads · **Connected per:** account · **API version:** `v26` · **Credential type:** `oauth2_user`
 
 :::caution
-Set the OAuth consent screen of your Google Cloud project to "In production" (the unverified-app warning is expected for your own app). In "Testing" status Google expires the refresh token after 7 days and the connection stops with invalid_grant. No developer token is needed.
+Set your Google Cloud OAuth consent screen to "In production." In "Testing," Google expires the refresh token after 7 days, stopping the connection. Your own app may show an unverified-app warning. No developer token is needed.
 :::
 
 Connect it on the Google Ads card of the project's **Sources** tab (or the setup wizard's sources step). The form asks for the fields below. A saved credential is encrypted with your master key and never shown again; to change it, enter a new one.
@@ -34,8 +34,8 @@ Connect it on the Google Ads card of the project's **Sources** tab (or the setup
 
 ## Official setup guides
 
-- <https://developers.google.com/google-ads/api/docs/oauth/cloud-project>
-- <https://developers.google.com/google-ads/api/docs/oauth/overview>
+- [Google Ads API docs: set up a Cloud project](https://developers.google.com/google-ads/api/docs/oauth/cloud-project)
+- [Google Ads API docs: OAuth overview](https://developers.google.com/google-ads/api/docs/oauth/overview)
 
 ## Streams
 

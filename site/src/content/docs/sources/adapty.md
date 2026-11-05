@@ -33,10 +33,10 @@ Connect it on the Adapty card of the project's **Sources** tab (or the setup wiz
 
 ## Official setup guides
 
-- <https://adapty.io/docs/s3-exports>
-- <https://adapty.io/docs/google-cloud-storage>
-- <https://adapty.io/docs/export-analytics-api-authorization>
-- <https://adapty.io/docs/api-adapty>
+- [Adapty docs: S3 export](https://adapty.io/docs/s3-exports)
+- [Adapty docs: Google Cloud Storage export](https://adapty.io/docs/google-cloud-storage)
+- [Adapty docs: Analytics Export API keys](https://adapty.io/docs/export-analytics-api-authorization)
+- [Adapty docs: server-side API](https://adapty.io/docs/api-adapty)
 
 ## Streams
 

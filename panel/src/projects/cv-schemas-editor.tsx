@@ -77,9 +77,8 @@ export function CvSchemasEditor({ detail }: { detail: ProjectDetail }) {
   return (
     <div className="space-y-6">
       <p className="text-sm text-muted-foreground">
-        Enter what your iOS apps&apos; SKAN conversion values mean when no connected source (GA4,
-        AppsFlyer) holds the schema, for example when the app sets them in its own code. A version
-        holds from its start day until the app&apos;s next version.
+        Define your iOS apps&apos; SKAdNetwork conversion values if no connected source provides
+        them. Each definition applies from its start date until the next definition starts.
       </p>
       <QueryFallback query={schemas} label="conversion value schemas" />
       {schemas.data === undefined ? null : (
@@ -152,7 +151,7 @@ function SchemaList({
                 <Button
                   variant="outline"
                   size="sm"
-                  aria-label={`Remove the schema of ${app} ${span}`}
+                  aria-label={`Remove schema for ${app} ${span}`}
                   onClick={() => void remove(schema)}
                 >
                   Remove
@@ -237,7 +236,7 @@ function AddSchemaForm({ projectId, apps }: { projectId: string; apps: AppInfo[]
           </select>
         )}
       </Field>
-      <Field label="Start day" hint="The first day (UTC) the app used this schema.">
+      <Field label="Start date" hint="First day the app used this schema (UTC).">
         {(id, hintId) => (
           <Input
             id={id}
@@ -281,7 +280,7 @@ function AddSchemaForm({ projectId, apps }: { projectId: string; apps: AppInfo[]
         )}
       </Field>
       {error === null ? null : <ErrorText>{error}</ErrorText>}
-      <Button type="submit">Save the schema</Button>
+      <Button type="submit">Save schema</Button>
     </form>
   );
 }

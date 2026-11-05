@@ -61,7 +61,7 @@ const CARDS = SOURCES.map(([source, display_name, category, level, auth_type, mi
   notice: null,
   setup_minutes: minutes,
   guide: [{ text: "Open the console and create a read-only key.", url: "https://example.com/" }],
-  guides: ["https://example.com/docs"],
+  guides: [{ title: "Example docs: setup", url: "https://example.com/docs" }],
   credential_fields: [
     field("key", "API key", true),
     field("account", "Account ID", true),

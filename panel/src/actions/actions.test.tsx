@@ -401,7 +401,7 @@ describe("Approvals page", () => {
     const server = new FakeActions();
     renderPanel(server, "/actions/prop_1");
     const password = await screen.findByLabelText("Password for action 3");
-    expect(screen.getByLabelText("TOTP code for action 3")).toBeInTheDocument();
+    expect(screen.getByLabelText("Authenticator code for action 3")).toBeInTheDocument();
     expect(screen.queryByLabelText("Password for action 1")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Approve action 3" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("wrong password");
@@ -418,14 +418,14 @@ describe("Approvals page", () => {
   it("approves all only after the list was expanded, with exactly the listed actions", async () => {
     const server = new FakeActions();
     renderPanel(server, "/actions/prop_1");
-    const show = await screen.findByRole("button", { name: "Show the 2 actions it covers" });
-    expect(screen.queryByRole("button", { name: "Approve all 2" })).toBeNull();
+    const show = await screen.findByRole("button", { name: "Show the 2 changes it covers" });
+    expect(screen.queryByRole("button", { name: "Approve and apply these 2 changes" })).toBeNull();
     fireEvent.click(show);
-    const covered = screen.getByRole("list", { name: "Actions approve all covers" });
+    const covered = screen.getByRole("list", { name: "Changes this approval covers" });
     expect(within(covered).getAllByRole("listitem")).toHaveLength(2);
     expect(covered).not.toHaveTextContent("campaign/c3");
-    fireEvent.click(screen.getByRole("button", { name: "Approve all 2" }));
-    await screen.findByRole("list", { name: "Approve all outcomes" });
+    fireEvent.click(screen.getByRole("button", { name: "Approve and apply these 2 changes" }));
+    await screen.findByRole("list", { name: "Outcomes of the combined approval" });
     expect(server.requests).toEqual([
       {
         method: "POST",
@@ -449,7 +449,7 @@ describe("Approvals page", () => {
     const server = new FakeActions();
     server.setStatus("act_pause", "applied", true);
     renderPanel(server, "/actions/prop_1");
-    fireEvent.click(await screen.findByRole("button", { name: "Undo action 1" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Propose undo for action 1" }));
     await screen.findByRole("heading", { level: 1, name: "Proposal prop_undo" });
     expect(await screen.findByRole("region", { name: "Change of action 1" })).toHaveTextContent(
       "statusPAUSEDACTIVE",
@@ -595,7 +595,7 @@ describe("Approvals accessibility (P2.10)", () => {
 
   it("has no critical or serious axe findings on a proposal review", async () => {
     renderPanel(new FakeActions(), "/actions/prop_1");
-    fireEvent.click(await screen.findByRole("button", { name: "Show the 2 actions it covers" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Show the 2 changes it covers" }));
     await expectAccessible();
   });
 });

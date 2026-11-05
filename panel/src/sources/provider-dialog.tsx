@@ -130,7 +130,7 @@ export function ProviderDialog({
             ) : step === "assign" && connectionId !== null && projectId !== null ? (
               <div className="space-y-3">
                 <p className="text-sm">
-                  Mark what belongs to this project. You can change it later on the Sources tab.
+                  Assign what belongs to this project. You can change it later on the Sources tab.
                 </p>
                 <ConnectionChecks
                   card={card}
@@ -226,7 +226,8 @@ function Guide({ card }: { card: SourceCard }) {
                     rel="noreferrer noopener"
                     className="inline-flex items-center gap-1 underline"
                   >
-                    Open the console<span className="sr-only"> for step {String(index + 1)}</span>
+                    Open {card.display_name} setup
+                    <span className="sr-only"> for step {String(index + 1)}</span>
                     <ExternalLink aria-hidden="true" className="size-3" />
                   </a>
                 )}
@@ -234,19 +235,23 @@ function Guide({ card }: { card: SourceCard }) {
             ))}
           </ol>
         )}
-        <p className="text-sm">
-          {card.guides.map((url, index) => (
-            <a
-              key={url}
-              href={url}
-              target="_blank"
-              rel="noreferrer noopener"
-              className="mr-3 underline"
-            >
-              Official setup guide{card.guides.length > 1 ? ` ${String(index + 1)}` : ""}
-            </a>
-          ))}
-        </p>
+        {card.guides.length === 0 ? null : (
+          <ul aria-label="Official guides" className="space-y-1 text-sm">
+            {card.guides.map((guide) => (
+              <li key={guide.url}>
+                <a
+                  href={guide.url}
+                  target="_blank"
+                  rel="noreferrer noopener"
+                  className="inline-flex items-center gap-1 underline"
+                >
+                  {guide.title}
+                  <ExternalLink aria-hidden="true" className="size-3" />
+                </a>
+              </li>
+            ))}
+          </ul>
+        )}
       </CollapsibleContent>
     </Collapsible>
   );
@@ -417,7 +422,7 @@ function ConnectStep({
       ...(name.trim() === "" ? ["Connection name"] : []),
     ];
     if (empty.length > 0) {
-      setError(`Fill in: ${empty.join(", ")}.`);
+      setError(`Enter ${empty.join(", ")}.`);
       return;
     }
     setBusy(true);
@@ -564,7 +569,7 @@ function DoneView({
         {connectionId === null ? null : (
           <Button variant="outline" asChild>
             <Link to="/connections/$connectionId" params={{ connectionId }}>
-              Open the connection
+              Open connection
             </Link>
           </Button>
         )}
@@ -642,7 +647,7 @@ function ManageView({
         {current === undefined ? null : (
           <Button variant="outline" asChild>
             <Link to="/connections/$connectionId" params={{ connectionId: current.connection_id }}>
-              Open the connection
+              Open connection
             </Link>
           </Button>
         )}
@@ -679,7 +684,7 @@ function ConnectionTest({ connectionId }: { connectionId: string }) {
   return (
     <div className="space-y-2">
       <Button variant="outline" disabled={busy} onClick={() => void run()}>
-        Test the connection
+        Test connection
       </Button>
       <TestOutcome test={test} />
       {error === null ? null : <ErrorText>{error}</ErrorText>}
@@ -755,7 +760,7 @@ function ConnectionChecks({
             disabled={busy || tester.busy}
             onClick={() => void tester.run()}
           >
-            Test the connection
+            Test connection
           </Button>
         ) : null}
         <Button variant="outline" disabled={busy} onClick={() => void discover()}>
@@ -807,10 +812,10 @@ function ConnectionChecks({
                     <Button
                       size="sm"
                       variant="outline"
-                      aria-label={`Mark ${part.label} for this project`}
+                      aria-label={`Assign ${part.label} to this project`}
                       onClick={() => void mark(part)}
                     >
-                      Mark for this project
+                      Assign to this project
                     </Button>
                   )}
                 </td>

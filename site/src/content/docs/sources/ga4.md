@@ -29,8 +29,8 @@ Connect it on the Firebase / GA4 card of the project's **Sources** tab (or the s
 
 ## Official setup guides
 
-- <https://developers.google.com/analytics/devguides/reporting/data/v1/quickstart-client-libraries>
-- <https://support.google.com/analytics/answer/9305788>
+- [GA4 docs: Data API quickstart](https://developers.google.com/analytics/devguides/reporting/data/v1/quickstart-client-libraries)
+- [Analytics Help: add users and roles](https://support.google.com/analytics/answer/9305788)
 
 ## Streams
 

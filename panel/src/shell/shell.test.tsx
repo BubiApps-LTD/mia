@@ -130,7 +130,11 @@ const PAGES: { path: string; crumbs: string[]; active: string | null }[] = [
     active: "Projects",
   },
   { path: "/projects/p-1/apps", crumbs: ["Projects", "Snap Notes", "Apps"], active: "Projects" },
-  { path: "/projects/p-1/repos", crumbs: ["Projects", "Snap Notes", "Repos"], active: "Projects" },
+  {
+    path: "/projects/p-1/repos",
+    crumbs: ["Projects", "Snap Notes", "Repositories"],
+    active: "Projects",
+  },
   { path: "/projects/p-1/skan", crumbs: ["Projects", "Snap Notes", "SKAN"], active: "Projects" },
   {
     path: "/projects/p-1/settings",
@@ -152,7 +156,7 @@ const PAGES: { path: string; crumbs: string[]; active: string | null }[] = [
   { path: "/settings/general", crumbs: ["Settings", "General"], active: "Settings" },
   { path: "/settings/security", crumbs: ["Settings", "Security"], active: "Settings" },
   { path: "/settings/backups", crumbs: ["Settings", "Backups"], active: "Settings" },
-  { path: "/settings/repos", crumbs: ["Settings", "Repos"], active: "Settings" },
+  { path: "/settings/repos", crumbs: ["Settings", "Repositories"], active: "Settings" },
   { path: "/settings/logs", crumbs: ["Settings", "Logs"], active: "Settings" },
   { path: "/settings/about", crumbs: ["Settings", "About"], active: "Settings" },
   { path: "/does-not-exist", crumbs: ["Page not found"], active: null },
@@ -354,7 +358,7 @@ describe("project switcher and tabs (P13.04)", () => {
       ["Overview", "/projects/p-1/overview"],
       ["Sources", "/projects/p-1/sources"],
       ["Apps", "/projects/p-1/apps"],
-      ["Repos", "/projects/p-1/repos"],
+      ["Repositories", "/projects/p-1/repos"],
       ["SKAN", "/projects/p-1/skan"],
       ["Settings", "/projects/p-1/settings"],
     ]);

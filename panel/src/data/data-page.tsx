@@ -99,7 +99,7 @@ function ScopeSelect({
   return (
     <div className="max-w-xs space-y-1">
       <label htmlFor={id} className="block text-sm font-medium">
-        Scope
+        Project
       </label>
       <select
         id={id}
@@ -109,7 +109,7 @@ function ScopeSelect({
           onChange(e.target.value);
         }}
       >
-        <option value={PORTFOLIO}>Portfolio (all projects and unassigned data)</option>
+        <option value={PORTFOLIO}>All projects (and data without a project)</option>
         {projects.map((p) => (
           <option key={p.project_id} value={p.project_id}>
             {p.name}
@@ -201,7 +201,7 @@ function CatalogList({
               </button>
               <p className="line-clamp-2 text-xs text-muted-foreground">{t.description}</p>
               <p className="text-xs text-muted-foreground">
-                Last pull {when(t.last_pull)}
+                Last sync {when(t.last_pull)}
                 {t.restatement_window === null ? null : ` · restated ${t.restatement_window}`}
                 {t.in_generation ? null : " · not built yet (no source connected)"}
               </p>
@@ -238,9 +238,9 @@ function TablePanel({ table, project }: { table: string; project: string }) {
             <dd className={d.sources.length === 0 ? undefined : "font-mono text-xs"}>
               {d.sources.length === 0 ? "not documented" : d.sources.join(", ")}
             </dd>
-            <dt className="font-medium">Last pull</dt>
+            <dt className="font-medium">Last sync</dt>
             <dd>{when(d.last_pull)}</dd>
-            <dt className="font-medium">Restatement window</dt>
+            <dt className="font-medium">Recent data refresh window</dt>
             <dd>{d.restatement_window ?? "none documented"}</dd>
           </dl>
           {d.pitfalls.length === 0 ? null : (
@@ -329,17 +329,17 @@ function FreshnessPanel({ project }: { project: string }) {
         <>
           <p className="text-sm text-muted-foreground">{f.provenance}</p>
           {f.streams.length === 0 ? (
-            <p className="text-muted-foreground">No stream has been pulled in this scope yet.</p>
+            <p className="text-muted-foreground">No data feed has synced here yet.</p>
           ) : (
             <div className={FRAME}>
-              <Table aria-label="Streams">
+              <Table aria-label="Data feeds">
                 <TableHeader className="bg-muted/50">
                   <TableRow>
                     {[
-                      "Stream",
-                      "Last complete pull",
+                      "Data feed",
+                      "Last complete sync",
                       "Covered through",
-                      "Next pull",
+                      "Next sync",
                       "Gaps",
                       "Last error",
                     ].map((name) => (
@@ -378,7 +378,7 @@ function FreshnessPanel({ project }: { project: string }) {
             Gaps (<span className="font-mono">meta.gaps</span>)
           </h3>
           {f.gaps.length === 0 ? (
-            <p className="text-muted-foreground">No gap is recorded in this scope.</p>
+            <p className="text-muted-foreground">No gap is recorded here.</p>
           ) : (
             <ul className="space-y-1 text-sm" aria-label="Gaps">
               {f.gaps.map((g) => (
@@ -434,8 +434,8 @@ function SqlConsole({ project }: { project: string }) {
         SQL console
       </h2>
       <p className="text-sm text-muted-foreground">
-        Read-only: the query runs through the same sandbox as an agent&apos;s, on the published
-        warehouse generation and filtered to the chosen scope.
+        Read-only: the query runs in the same sandbox as an agent&apos;s, on the published snapshot
+        and filtered to the chosen project.
       </p>
       <form className="space-y-2" onSubmit={(e) => void run(e)}>
         <div className="space-y-1">
@@ -492,10 +492,10 @@ export function DataPage() {
   const data = catalog.data;
   return (
     <section className="space-y-6">
-      <h1 className="text-2xl font-semibold">Data</h1>
+      <h1 className="text-2xl font-semibold">Data explorer</h1>
       <p className="text-muted-foreground">
-        What the warehouse holds: tables and their columns, how fresh each source is, recorded gaps,
-        and a read-only SQL console that reads exactly what an agent would.
+        Browse tables, check how fresh each source is, and run read-only SQL: exactly what your
+        agent sees.
       </p>
       <QueryFallback query={catalog} label="the data catalog" />
       {data === undefined ? null : data.generation === null ? (
@@ -511,8 +511,8 @@ export function DataPage() {
       ) : (
         <>
           <p className="text-sm text-muted-foreground">
-            As of warehouse generation {data.generation}
-            {data.published_at === null ? null : `, published ${formatUtc(data.published_at)}`}.
+            Published snapshot {data.generation}
+            {data.published_at === null ? null : ` · ${formatUtc(data.published_at)}`}.
           </p>
           <ScopeSelect projects={data.projects} value={project} onChange={setProject} />
           <div className="grid gap-6 lg:grid-cols-[minmax(0,20rem)_minmax(0,1fr)]">
