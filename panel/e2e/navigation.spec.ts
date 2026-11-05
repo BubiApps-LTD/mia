@@ -104,6 +104,8 @@ const API: Record<string, unknown> = {
     ],
   },
   "/api/mcp": { endpoint: "http://127.0.0.1/mcp", public_url: null, projects: [], tokens: [] },
+  // P13.11: an empty call log, so the Agents page's check step waits for the first call
+  "/api/mcp/calls": { calls: [], limit: 50 },
   "/api/projects": [PROJECT],
   "/api/projects/p-1": { project: PROJECT, bindings: [], connections: [] },
   "/api/projects/p-1/repos": [],
@@ -318,6 +320,31 @@ test("an app row keeps its monogram when the icon endpoint answers 404 (P13.09)"
   await expect(dialog.getByLabel("Package name")).toHaveValue("com.example.notes");
 });
 
+test("Agents connects a client with numbered steps and waits for the first call (P13.11)", async ({
+  page,
+}) => {
+  await openAt(page, "/agents");
+  await expect(page.getByRole("tablist", { name: "Agents sections" }).getByRole("tab")).toHaveText([
+    "Connect a client",
+    "Access tokens",
+    "Recent calls",
+  ]);
+  await page
+    .getByRole("tablist", { name: "Client" })
+    .getByRole("tab", { name: "Claude Code" })
+    .click();
+  const steps = page.getByRole("list", { name: "Claude Code steps" });
+  await expect(steps.getByRole("heading", { level: 3 })).toHaveText([
+    "1. Add MIA to Claude Code",
+    "2. Check the connection",
+  ]);
+  await expect(steps.getByRole("region", { name: "Claude Code command" })).toHaveText(
+    "claude mcp add --transport http mia http://127.0.0.1/mcp --header 'Authorization: Bearer YOUR_MIA_TOKEN'",
+  );
+  await expect(steps.getByText("Waiting for first call…")).toBeVisible();
+  await expect(page.getByText("MIA stores the data; your agent does the math.")).toBeVisible();
+});
+
 for (const theme of ["light", "dark"] as const) {
   test(`no critical or serious axe finding on any signed-in page (${theme})`, async ({ page }) => {
     test.setTimeout(180_000);
@@ -331,6 +358,11 @@ for (const theme of ["light", "dark"] as const) {
       await openAt(page, path);
       expect(await blockingFindings(page), `axe on ${path} (${theme})`).toEqual([]);
     }
+    // P13.11: the Agents page's client steps with their terminal blocks
+    await openAt(page, "/agents");
+    await page.getByRole("tab", { name: "Claude Code" }).click();
+    await expect(page.getByRole("region", { name: "Claude Code command" })).toBeVisible();
+    expect(await blockingFindings(page), `axe on the client steps (${theme})`).toEqual([]);
     // P13.10: a connection's detail page with its status header and actions
     await openAt(page, "/connections/conn-rc");
     await expect(page.getByRole("group", { name: "Connection actions" })).toBeVisible();

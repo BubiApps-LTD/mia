@@ -1,6 +1,6 @@
 # Panel
 
-> Last updated: 2026-11-05 — P13.07 · Source: blueprint §14.1, §14.2, §14.3 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-11-05 — P13.11 · Source: blueprint §14.1, §14.2, §14.3 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Principles
 
@@ -205,9 +205,14 @@ P2.09; code in `backend/mia/panel_api/settings.py`, `logs.py` and `panel/src/set
 
 ## MCP tab
 
-**Target:** the navigation label is **Agents** from P13.04 (path `/agents` unchanged); from P13.11 the page has tabs Connect a client · Access tokens · Recent calls. Client tabs for Claude Desktop, Claude Code, ChatGPT, Cursor and Other give numbered steps with a Copy button each (copied text has no `$` prompt), the real endpoint and the new token where the client accepts it, and a check step (Claude Code: `/mcp` shows `mia` connected); "Waiting for first call…" turns into "Last call N min ago" from the existing call log; try-asking prompts follow under "MIA stores the data; your agent does the math" (U-01). A token is shown once ("Copy this token now. You can't view it again.", U-08).
+**Agents page as built (P13.11):** the navigation label is **Agents** (path `/agents` unchanged), title "Agents", tabs **Connect a client** (default) · **Access tokens** · **Recent calls** (`panel/src/mcp/mcp-page.tsx`).
 
-P2.12; code in `backend/mia/panel_api/agents.py` and `panel/src/mcp/`; every route behind `require_session`. The SPA route is `/agents` (`/mcp` is the MCP endpoint itself, ADR-0027), linked from the Projects page as "MCP". The services are `mia.mcp.tokens.TokenStore` and `mia.mcp.audit.AuditLog` ([server](../mcp/server.md#authentication)).
+- **Connect a client** (`panel/src/mcp/connect-tab.tsx`, steps in `panel/src/mcp/clients.ts`): the endpoint with Copy; with no public URL an info callout "Right now your agent can connect only from this server." with the link "Set up remote access" (Settings); the token form (default name "My laptop"); client tabs Claude Desktop (the `.mcpb` command, then the URL and the token as its install settings), Claude Code (`claude mcp add …`, check: run `/mcp` and see `mia` connected), ChatGPT (developer mode connector with the endpoint and OAuth, no token), Cursor (`.cursor/mcp.json`) and Other (Streamable HTTP URL, the `Authorization` header, the stdio bridge). Every step is numbered and each code block has a Copy button that copies exactly the shown text (never a `$` prompt or a comment line); the steps show `YOUR_MIA_TOKEN` until a token is created on the page, then the new token where the client accepts one. The last step of every client is a check step with a live line from the existing call log (`GET /api/mcp/calls`, polled every 5 s): "Waiting for first call…", then "Last call N min ago · <token name>". "Try asking" prompts follow under "MIA stores the data; your agent does the math." (U-01).
+- **Shown once (U-08):** a warning callout "Copy this token now. You can't view it again." over the token; "Done, hide the token" drops it from the page and the steps return to the placeholder.
+- **Terminal blocks:** `TERMINAL_CLASS`, foreground on muted (a pair the rendered-contrast e2e holds to AA in both themes), long lines wrap, each block is a keyboard-reachable labelled region; "Copied" is announced through a `status` element, the token never.
+- **Access tokens:** the token list with Revoke and the OAuth section below; **Recent calls:** the call table.
+
+P2.12; code in `backend/mia/panel_api/agents.py` and `panel/src/mcp/`; every route behind `require_session`. The SPA route is `/agents` (`/mcp` is the MCP endpoint itself, ADR-0027), linked from the sidebar as "Agents". The services are `mia.mcp.tokens.TokenStore` and `mia.mcp.audit.AuditLog` ([server](../mcp/server.md#authentication)).
 
 | Endpoint | Behaviour |
 |---|---|
@@ -221,10 +226,10 @@ P2.12; code in `backend/mia/panel_api/agents.py` and `panel/src/mcp/`; every rou
 | `POST /api/mcp/oauth/grants/{grant_id}/revoke` | Revokes one live grant (404 unknown or already revoked); its tokens stop on the next request |
 | `PUT /api/mcp/oauth/dcr` | `enabled`: the `oauth.dcr` setting (default off) that opens `POST /oauth/register` |
 
-- **One flow:** the create form (name, scopes, all or selected projects) and the shown-once view (token, endpoint, Claude Code, Cursor, Codex and Gemini CLI snippets with copy buttons) are shared by the tab and wizard step 8 (`panel/src/mcp/token-flow.tsx`). "Done, hide the token" drops it from the page; it cannot be shown again.
+- **One form:** the create form (name, scopes, all or selected projects) is shared by the Agents page and wizard step 8 (`panel/src/mcp/token-flow.tsx`); the wizard keeps its shown-once view with the backend snippets (Claude Code, Cursor, Codex, Gemini CLI). A token cannot be shown again.
 - **Remote clients (OAuth, P10.02):** `panel/src/mcp/oauth-section.tsx` says whether OAuth is on, registers a client (name, redirect URIs one per line, confidential checkbox) and shows its ID and secret once with copy buttons, lists the registered clients (names as plain text) and the connected clients with Revoke, and holds the DCR switch with its warning.
 - **Recent calls:** a table filtered by token, with refresh. Arguments and errors are what the agent sent and saw; they are rendered as plain text, never markup (S-08).
-- Acceptance: `backend/tests/unit/test_mcp_tab_api.py` (session and CSRF, shown-once token and `no-store`, list without token or hash, selected projects and all projects, refused bodies, revoke → `/mcp` 401, recent calls order, filter and bounds) and `panel/src/mcp/mcp.test.tsx` (list, create with validation, revoke, calls filter, axe).
+- Acceptance: `backend/tests/unit/test_mcp_tab_api.py` (session and CSRF, shown-once token and `no-store`, list without token or hash, selected projects and all projects, refused bodies, revoke → `/mcp` 401, recent calls order, filter and bounds) and `panel/src/mcp/mcp.test.tsx` (tabs, client steps with the real endpoint and the new token, copy text without a prompt, "Waiting for first call…" → "Last call", try-asking line, terminal block classes, list, create with validation, revoke, calls filter, axe on every tab); `panel/e2e/navigation.spec.ts` (the Claude Code steps in a real browser, axe on the client steps in both themes).
 
 ## Actions
 

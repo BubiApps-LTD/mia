@@ -391,11 +391,15 @@ export function useOAuthSection() {
   });
 }
 
-/** The recent MCP tool calls, newest first; `tokenId` narrows them to one token. */
-export function useMcpCalls(tokenId: string) {
+/**
+ * The recent MCP tool calls, newest first; `tokenId` narrows them to one token and `refetchInterval` (ms)
+ * polls them, e.g. while the Agents page waits for an agent's first call.
+ */
+export function useMcpCalls(tokenId: string, refetchInterval: number | false = false) {
   const client = useApi();
   return useQuery({
     queryKey: [...MCP_QUERY_KEY, "calls", tokenId] as const,
+    refetchInterval,
     placeholderData: (previous) => previous, // keep the table while another token's calls load
     queryFn: async (): Promise<McpCalls> => {
       const { data, error } = await client.GET("/api/mcp/calls", {

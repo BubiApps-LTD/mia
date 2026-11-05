@@ -8,9 +8,10 @@ import { errorMessage, useApi } from "@/api/context";
 import { MCP_QUERY_KEY, useMcpCalls, useMcpTab } from "@/api/queries";
 import { ErrorText } from "@/components/form";
 import { Button } from "@/components/ui/button";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { formatUtc } from "@/connections/shared";
+import { ConnectTab } from "@/mcp/connect-tab";
 import { OAuthClientsSection } from "@/mcp/oauth-section";
-import { IssuedToken, TokenCreateForm } from "@/mcp/token-flow";
 import { SELECT_CLASS } from "@/projects/shared";
 
 type Project = McpTab["projects"][number];
@@ -176,78 +177,71 @@ function RecentCalls({ tokens }: { tokens: McpTokenInfo[] }) {
   );
 }
 
-/** The MCP tab: endpoint, tokens (create, list, revoke), OAuth clients and the recent calls. */
+type Section = "connect" | "tokens" | "calls";
+
+/**
+ * The Agents page (P13.11): tabs Connect a client (token, client steps, first call, try asking),
+ * Access tokens (list, revoke, OAuth clients) and Recent calls. Path `/agents`; `/mcp` is the endpoint.
+ */
 export function McpPage() {
   const tab = useMcpTab();
   const queryClient = useQueryClient();
   const [issued, setIssued] = useState<McpIssuedToken | null>(null);
+  const [section, setSection] = useState<Section>("connect");
   const data = tab.data;
   return (
     <section className="space-y-6">
-      <h1 className="text-2xl font-semibold">MCP</h1>
+      <h1 className="text-2xl font-semibold">Agents</h1>
       <p className="text-muted-foreground">
-        Your AI agents reach MIA through one MCP server with a bearer token. Each token has its own
-        scopes and projects; revoking it takes effect on the next request.
+        Give each agent its own access token. Limit what it can see, and revoke it any time.
       </p>
       {tab.isError ? <ErrorText>{tab.error.message}</ErrorText> : null}
       {data === undefined ? null : (
-        <>
-          <section className="space-y-2" aria-labelledby="mcp-endpoint">
-            <h2 id="mcp-endpoint" className="text-lg font-semibold">
-              Endpoint
-            </h2>
-            <p>
-              <code>{data.endpoint}</code>
-            </p>
-            <p className="text-sm text-muted-foreground">
-              {data.public_url === null
-                ? "Only this machine reaches it; set a public HTTPS URL in Settings for remote clients."
-                : `Remote clients reach MIA at ${data.public_url}.`}
-            </p>
-          </section>
-          <section className="space-y-3" aria-labelledby="mcp-create">
-            <h2 id="mcp-create" className="text-lg font-semibold">
-              New token
-            </h2>
-            {issued === null ? (
-              <TokenCreateForm
-                projects={data.projects}
-                onCreated={(created) => {
-                  setIssued(created);
+        <Tabs
+          value={section}
+          onValueChange={(value) => {
+            setSection(value as Section);
+          }}
+        >
+          <TabsList aria-label="Agents sections">
+            <TabsTrigger value="connect">Connect a client</TabsTrigger>
+            <TabsTrigger value="tokens">Access tokens</TabsTrigger>
+            <TabsTrigger value="calls">Recent calls</TabsTrigger>
+          </TabsList>
+          <TabsContent value="connect" className="pt-4">
+            <ConnectTab
+              tab={data}
+              issued={issued}
+              onIssued={(created) => {
+                setIssued(created);
+                if (created !== null)
                   void queryClient.invalidateQueries({ queryKey: MCP_QUERY_KEY });
-                }}
-              />
-            ) : (
-              <>
-                <IssuedToken issued={issued} />
-                <Button
-                  variant="outline"
-                  onClick={() => {
-                    setIssued(null);
-                  }}
-                >
-                  Done, hide the token
-                </Button>
-              </>
-            )}
-          </section>
-          <section className="space-y-3" aria-labelledby="mcp-tokens">
-            <h2 id="mcp-tokens" className="text-lg font-semibold">
-              Tokens ({data.tokens.length})
-            </h2>
-            {data.tokens.length === 0 ? (
-              <p className="text-muted-foreground">No token yet; MCP refuses every request.</p>
-            ) : (
-              <ul className="space-y-2" aria-label="Tokens">
-                {data.tokens.map((token) => (
-                  <TokenRow key={token.token_id} token={token} projects={data.projects} />
-                ))}
-              </ul>
-            )}
-          </section>
-          <OAuthClientsSection />
-          <RecentCalls tokens={data.tokens} />
-        </>
+              }}
+            />
+          </TabsContent>
+          <TabsContent value="tokens" className="space-y-6 pt-4">
+            <section className="space-y-3" aria-labelledby="mcp-tokens">
+              <h2 id="mcp-tokens" className="text-lg font-semibold">
+                Tokens ({data.tokens.length})
+              </h2>
+              {data.tokens.length === 0 ? (
+                <p className="text-muted-foreground">
+                  No token yet; MIA refuses every agent request. Create one under Connect a client.
+                </p>
+              ) : (
+                <ul className="space-y-2" aria-label="Tokens">
+                  {data.tokens.map((token) => (
+                    <TokenRow key={token.token_id} token={token} projects={data.projects} />
+                  ))}
+                </ul>
+              )}
+            </section>
+            <OAuthClientsSection />
+          </TabsContent>
+          <TabsContent value="calls" className="pt-4">
+            <RecentCalls tokens={data.tokens} />
+          </TabsContent>
+        </Tabs>
       )}
     </section>
   );
