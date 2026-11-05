@@ -166,7 +166,12 @@ export class FakeSources {
       case "GET /api/projects":
         return json([{ project_id: "p-snap", name: "Snap Notes", apps: [] }]);
       case "POST /api/sources/example_ads/connections":
-        this.cards = [adsCard([connection({ status: "untested" })])];
+        // the saved card keeps its other fields (an OAuth variant stays OAuth)
+        this.cards = this.cards.map((c) =>
+          c.source === "example_ads"
+            ? { ...c, connections: [connection({ status: "untested" })] }
+            : c,
+        );
         return json({ connection: { connection_id: "conn-new" } }, 201);
       case "POST /api/sources/revenuecat/connections":
         return json({ connection: { connection_id: "conn-rc" } }, 201);

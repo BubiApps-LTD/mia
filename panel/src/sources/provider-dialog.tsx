@@ -68,7 +68,9 @@ function useSourcesRefresh() {
  * can still add another account from there. With a project the Assign step of a shared source marks
  * the parts that belong to it (U-09) and Continue waits until one is assigned; a project-only source
  * skips it, because everything its key reads belongs to its project (ADR-0021; P13.20, V-04). Without
- * a project (Connections) a project-only source asks which project owns it.
+ * a project (Connections) a project-only source asks which project owns it. An OAuth source skips Assign
+ * too: discovery needs the browser sign-in on Done, and assigning follows on the connection page the
+ * sign-in returns to, or in Manage.
  */
 export function ProviderDialog({
   card,
@@ -91,7 +93,10 @@ export function ProviderDialog({
   const [assigned, setAssigned] = useState(false);
   const shared = card.connection_level === "account";
   const level = LEVEL_TEXT[card.connection_level];
-  const withAssign = projectId !== null && shared;
+  const oauth = card.auth_type === "oauth2_user";
+  // An OAuth source can't discover anything before its browser sign-in, which leaves the panel and comes
+  // back on the connection page; it assigns there (or in Manage) after signing in (P13 review r1).
+  const withAssign = projectId !== null && shared && !oauth;
 
   const title = mode === "manage" ? `Manage ${card.display_name}` : `Connect ${card.display_name}`;
   return (
@@ -146,11 +151,9 @@ export function ProviderDialog({
               />
             ) : step === "assign" && connectionId !== null && projectId !== null ? (
               <div className="space-y-3">
-                {card.auth_type === "oauth2_user" ? null : (
-                  <div role="status">
-                    <KeyWorks connectionId={connectionId} />
-                  </div>
-                )}
+                <div role="status">
+                  <KeyWorks connectionId={connectionId} />
+                </div>
                 <p className="text-sm">
                   Assign what belongs to this project. You can change it later on the Sources tab.
                 </p>
@@ -181,7 +184,12 @@ export function ProviderDialog({
                 </DialogFooter>
               </div>
             ) : (
-              <DoneView card={card} connectionId={connectionId} onClose={onClose} />
+              <DoneView
+                card={card}
+                connectionId={connectionId}
+                assignLater={projectId !== null && shared}
+                onClose={onClose}
+              />
             )}
           </>
         )}
@@ -587,10 +595,13 @@ function ConnectStep({
 function DoneView({
   card,
   connectionId,
+  assignLater,
   onClose,
 }: {
   card: SourceCard;
   connectionId: string | null;
+  /** A shared OAuth source of a project: what belongs to it is assigned after the sign-in. */
+  assignLater: boolean;
   onClose: () => void;
 }) {
   const oauth = card.auth_type === "oauth2_user";
@@ -601,7 +612,9 @@ function DoneView({
       {oauth || connectionId === null ? null : <KeyWorks connectionId={connectionId} />}
       <p className="font-medium">
         {oauth
-          ? `${card.display_name} is saved. Sign in to finish.`
+          ? `${card.display_name} is saved. Sign in to finish.${
+              assignLater ? " Then assign what belongs to this project." : ""
+            }`
           : `${card.display_name} is connected. ${firstSyncText(connection?.sync)}`}
       </p>
       {oauth && connectionId !== null ? (

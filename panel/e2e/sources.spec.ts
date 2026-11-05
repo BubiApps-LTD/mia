@@ -228,15 +228,18 @@ test("Connections opens the catalog in a dialog that Esc closes", async ({ page 
 });
 
 // P13.24: the Google Ads assignment path on a project's Sources tab, with the provider faked: connect the
-// shared account, discover two customer accounts, assign one to the project. The fixture keeps state, so
-// the project's "Connected to this project" list reads what the dialog saved and assigned.
+// shared account, sign in, discover two customer accounts, assign one to the project. The fixture keeps
+// state, so the project's "Connected to this project" list reads what the dialog saved and assigned. Like
+// the real connector, discovery fails until the Google sign-in brought a token (P13 review r1).
 const CUSTOMERS = [
   { id: "1234567890", label: "Snap Notes Ads (1234567890, USD)" },
   { id: "9876543210", label: "Other Studio Ads (9876543210, EUR)" },
 ];
 
-async function fakeGoogleAdsApi(page: Page): Promise<{ bound: string[] }> {
-  const state = { connected: false, bound: [] as string[] };
+async function fakeGoogleAdsApi(
+  page: Page,
+): Promise<{ bound: string[]; signedIn: boolean; discoveries: number }> {
+  const state = { connected: false, signedIn: false, discoveries: 0, bound: [] as string[] };
   const summary = () => ({
     connection_id: "conn-gads",
     source: "google_ads",
@@ -285,6 +288,14 @@ async function fakeGoogleAdsApi(page: Page): Promise<{ bound: string[] }> {
         return json({ connection: { ...card(), status: "untested", credential_set: true } }, 201);
       }
       if (path === "/api/connections/conn-gads/discover") {
+        state.discoveries += 1;
+        if (!state.signedIn) {
+          return json({
+            ok: false,
+            parts: [],
+            error: { kind: "auth", reason: "Sign in with Google first.", fix_url: null },
+          });
+        }
         return json({
           ok: true,
           error: null,
@@ -334,7 +345,7 @@ async function fakeGoogleAdsApi(page: Page): Promise<{ bound: string[] }> {
   return state;
 }
 
-test("Google Ads: connect the shared account, discover two customers, assign one to the project", async ({
+test("Google Ads: connect the shared account, sign in, discover two customers, assign one to the project", async ({
   page,
 }) => {
   const state = await fakeGoogleAdsApi(page);
@@ -342,34 +353,42 @@ test("Google Ads: connect the shared account, discover two customers, assign one
   const catalog = page.getByRole("region", { name: "Source catalog" });
   await catalog.getByRole("button", { name: "Connect Google Ads" }).click();
   const dialog = page.getByRole("dialog", { name: "Connect Google Ads" });
-  await expect(dialog.getByRole("list", { name: "Steps" })).toContainText("Assign");
+  // an OAuth source signs in before it can discover anything, so the dialog has no Assign step
+  await expect(dialog.getByRole("list", { name: "Steps" })).not.toContainText("Assign");
   await dialog.getByLabel(/^API key/).fill("fixture-client-id");
   await dialog.getByLabel(/^Account ID/).fill("123-456-7890");
   await dialog.getByRole("button", { name: "Save and continue" }).click();
 
-  // the Assign step: Continue waits until one customer account belongs to the project
-  await expect(dialog.getByText("Assign what belongs to this project.")).toBeVisible();
-  const next = dialog.getByRole("button", { name: "Continue" });
-  await expect(next).toBeDisabled();
-  await dialog.getByRole("button", { name: "Find apps and campaigns" }).click();
-  const table = dialog.getByRole("table");
+  // Done: the sign-in comes first; nothing waits on an assignment it could not make yet
+  await expect(
+    dialog.getByText(
+      "Google Ads is saved. Sign in to finish. Then assign what belongs to this project.",
+    ),
+  ).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Sign in with Google" })).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Continue" })).toHaveCount(0);
+  expect(state.discoveries).toBe(0);
+  await dialog.getByRole("button", { name: "Done" }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+
+  // back from the Google sign-in (the redirect itself is not part of the fixture): assign in Manage
+  state.signedIn = true;
+  await catalog.getByRole("button", { name: /^Manage Google Ads/ }).click();
+  const manage = page.getByRole("dialog", { name: "Manage Google Ads" });
+  await manage.getByRole("button", { name: "Find apps and campaigns" }).click();
+  const table = manage.getByRole("table");
   await expect(table.getByRole("row")).toHaveCount(1 + CUSTOMERS.length);
   for (const c of CUSTOMERS) await expect(table).toContainText(c.label);
-  expect(await blockingFindings(page), "axe on the Assign step").toEqual([]);
-  await dialog
+  expect(await blockingFindings(page), "axe on the Manage dialog").toEqual([]);
+  await manage
     .getByRole("button", { name: `Assign to this project: ${CUSTOMERS[0]?.label ?? ""}` })
     .click();
   await expect(table.getByRole("row", { name: /Snap Notes Ads/ })).toContainText("This project");
   await expect(
-    dialog.getByRole("button", { name: `Assign to this project: ${CUSTOMERS[1]?.label ?? ""}` }),
+    manage.getByRole("button", { name: `Assign to this project: ${CUSTOMERS[1]?.label ?? ""}` }),
   ).toBeVisible();
   expect(state.bound).toEqual([CUSTOMERS[0]?.id]);
-  await expect(next).toBeEnabled();
-  await next.click();
-
-  // Done: an OAuth source finishes with the browser sign-in
-  await expect(dialog.getByText("Google Ads is saved. Sign in to finish.")).toBeVisible();
-  await dialog.getByRole("button", { name: "Done" }).click();
+  await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog")).toHaveCount(0);
   const connected = page.getByRole("list", { name: "Connected to this project" });
   await expect(connected.getByRole("listitem")).toHaveCount(1);

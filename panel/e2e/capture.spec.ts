@@ -374,7 +374,11 @@ async function walkSetup(page: Page): Promise<void> {
   await shoot(page, "setup-done");
 }
 
-/** P13.24: connect the shared Google Ads account, discover two customer accounts, assign one. */
+/**
+ * P13.24: connect the shared Google Ads account, then discover two customer accounts and assign one. An
+ * OAuth source signs in on Done before it can discover (P13 review r1); the walk cannot leave for Google,
+ * so it reopens the source in Manage, where the faked discovery stands in for the signed-in account.
+ */
 async function walkGoogleAds(page: Page, p: string): Promise<void> {
   const catalog = page.getByRole("region", { name: "Source catalog" });
   await catalog.getByRole("button", { name: /^Connect Google Ads/ }).click();
@@ -384,22 +388,25 @@ async function walkGoogleAds(page: Page, p: string): Promise<void> {
   await dialog.getByLabel(/^OAuth client secret/).fill(GADS.clientSecret);
   await dialog.getByLabel(/^Google Ads customer ID/).fill(GADS.customerId);
   await dialog.getByRole("button", { name: "Save and continue" }).click();
-  await expect(dialog.getByText("Assign what belongs to this project.")).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Sign in with Google" })).toBeVisible();
+  await shoot(page, "dialog-google-ads-done", "dialog");
+  await dialog.getByRole("button", { name: "Done" }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+
+  await catalog.getByRole("button", { name: /^Manage Google Ads/ }).click();
+  const manage = page.getByRole("dialog", { name: "Manage Google Ads" });
   await shoot(page, "dialog-google-ads-assign", "dialog");
-  await dialog.getByRole("button", { name: "Find apps and campaigns" }).click();
-  const table = dialog.getByRole("table");
+  await manage.getByRole("button", { name: "Find apps and campaigns" }).click();
+  const table = manage.getByRole("table");
   await shoot(page, "dialog-google-ads-two-customers", "dialog", {
     ready: table.getByRole("row").nth(GADS_CUSTOMERS.length),
   });
-  await dialog
+  await manage
     .getByRole("button", { name: `Assign to this project: ${GADS_CUSTOMERS[0]?.label ?? ""}` })
     .click();
   await expect(table.getByRole("row", { name: /Snap Notes Ads/ })).toContainText("This project");
   await shoot(page, "dialog-google-ads-assigned", "dialog");
-  await dialog.getByRole("button", { name: "Continue" }).click();
-  await expect(dialog.getByText("Google Ads is saved. Sign in to finish.")).toBeVisible();
-  await shoot(page, "dialog-google-ads-done", "dialog");
-  await dialog.getByRole("button", { name: "Done" }).click();
+  await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(page).toHaveURL(new RegExp(`${p}/sources$`));
   const connected = page.getByRole("list", { name: "Connected to this project" });

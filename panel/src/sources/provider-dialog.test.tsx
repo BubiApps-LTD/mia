@@ -183,6 +183,25 @@ describe("provider dialog", () => {
     });
   });
 
+  // Regression (P13 review r1): a shared OAuth source went to Assign, where discovery needs the token the
+  // sign-in brings, but Sign in was only on the unreachable Done step.
+  it("sends a shared OAuth source to the sign-in before anything is assigned", async () => {
+    const fake = new FakeSources();
+    fake.cards = [{ ...adsCard(), auth_type: "oauth2_user" }];
+    renderCatalog(fake);
+    await openTile(/^Connect Example Ads/);
+    // the sign-in comes first; assigning follows on the connection page it returns to
+    expect(screen.getByRole("list", { name: "Steps" })).toHaveTextContent("1Connect→2Done");
+    fireEvent.change(screen.getByLabelText("API token"), { target: { value: "client-id" } });
+    fireEvent.change(screen.getByLabelText("Region"), { target: { value: "eu" } });
+    click("Save and continue");
+    expect(await screen.findByRole("button", { name: /^Sign in with/ })).toBeInTheDocument();
+    expect(screen.getByText(/Sign in to finish/)).toBeInTheDocument();
+    expect(screen.queryByText(/Assign what belongs to this project/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Continue" })).toBeNull();
+    expect(fake.requests.some((r) => r.route.endsWith("/discover"))).toBe(false);
+  });
+
   it("opens a connected source in Manage mode, never a second Connect", async () => {
     const fake = new FakeSources();
     fake.cards = [adsCard([connection()])];
