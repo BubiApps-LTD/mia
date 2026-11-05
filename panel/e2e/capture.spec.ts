@@ -365,7 +365,7 @@ async function walkGoogleAds(page: Page, p: string): Promise<void> {
   await expect(page).toHaveURL(new RegExp(`${p}/sources$`));
   const connected = page.getByRole("list", { name: "Connected to this project" });
   await expect(connected).toContainText("Google Ads");
-  await expect(connected).toContainText("1234567890");
+  await expect(connected).toContainText("123-456-7890");
   await shoot(page, "project-sources-with-google-ads");
 }
 
