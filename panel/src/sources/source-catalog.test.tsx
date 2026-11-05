@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { fireEvent, screen, within } from "@testing-library/react";
+import { useState } from "react";
 import { describe, expect, it } from "vitest";
 
 import { tileState } from "@/sources/shared";
@@ -126,6 +127,33 @@ describe("source catalog", () => {
     expect(screen.queryByText(/connected to this project/)).toBeNull();
   });
 
+  it("keeps a provider's dialog open when its source moves to the list above (P13.24)", async () => {
+    // assigning a shared source in its dialog lists it above the catalog, which then leaves its tile out
+    function Tab() {
+      const [exclude, setExclude] = useState<string[]>([]);
+      return (
+        <>
+          <button
+            type="button"
+            onClick={() => {
+              setExclude(["example_ads"]);
+            }}
+          >
+            list it above
+          </button>
+          <SourceCatalog projectId="p-snap" exclude={exclude} />
+        </>
+      );
+    }
+    renderWithApi(catalogFake(), <Tab />);
+    fireEvent.click(await screen.findByRole("button", { name: /^Connect Example Ads/ }));
+    expect(screen.getByRole("dialog", { name: "Connect Example Ads" })).toBeInTheDocument();
+    fireEvent.click(screen.getByText("list it above"));
+    // the tile is gone (the open modal hides the grid from the accessibility tree)
+    expect(document.querySelector("li [data-source=example_ads]")).toBeNull();
+    expect(screen.getByRole("dialog", { name: "Connect Example Ads" })).toBeInTheDocument();
+  });
+
   it("leaves GitHub and the Code chip out of the wizard, whose next step is GitHub", async () => {
     renderWithApi(catalogFake(), <SourceCatalog projectId="p-snap" inWizard />);
     await screen.findByRole("list", { name: "Sources" });
@@ -161,6 +189,8 @@ describe("source catalog", () => {
     renderWithApi(fake, <SourceCatalogDialog projectId={null} />);
     fireEvent.click(await screen.findByRole("button", { name: "Connect a source" }));
     const catalog = await screen.findByRole("dialog", { name: "Connect a source" });
+    // V-42: plain copy, no keyboard hint
+    expect(catalog).toHaveAccessibleDescription("Pick a source. Each one takes a few minutes.");
     fireEvent.click(await within(catalog).findByRole("button", { name: /^Connect RevenueCat/ }));
     const dialog = await screen.findByRole("dialog", { name: "Connect RevenueCat" });
     const project = within(dialog).getByLabelText("Project");

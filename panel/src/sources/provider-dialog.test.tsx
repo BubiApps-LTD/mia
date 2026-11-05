@@ -149,7 +149,8 @@ describe("provider dialog", () => {
       "Snap Notes adsAd accountact_1Assign to this project",
       "Run Club adsAd accountact_2Run Club",
     ]);
-    click("Assign Snap Notes ads to this project");
+    // the visible text starts the name (WCAG 2.5.3, axe label-content-name-mismatch; P13.24)
+    click("Assign to this project: Snap Notes ads");
     expect(await within(table).findByText("This project")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled();
     expect(

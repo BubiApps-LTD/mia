@@ -226,3 +226,154 @@ test("Connections opens the catalog in a dialog that Esc closes", async ({ page 
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog")).toHaveCount(0);
 });
+
+// P13.24: the Google Ads assignment path on a project's Sources tab, with the provider faked: connect the
+// shared account, discover two customer accounts, assign one to the project. The fixture keeps state, so
+// the project's "Connected to this project" list reads what the dialog saved and assigned.
+const CUSTOMERS = [
+  { id: "1234567890", label: "Snap Notes Ads (1234567890, USD)" },
+  { id: "9876543210", label: "Other Studio Ads (9876543210, EUR)" },
+];
+
+async function fakeGoogleAdsApi(page: Page): Promise<{ bound: string[] }> {
+  const state = { connected: false, bound: [] as string[] };
+  const summary = () => ({
+    connection_id: "conn-gads",
+    source: "google_ads",
+    display_name: "Google Ads",
+    level: "account",
+    owner_project_id: null,
+    status: "untested",
+    expires_at: null,
+    credential_set: true,
+    writes_available: false,
+    writes_enabled: false,
+    projects: state.bound.length === 0 ? [] : [{ project_id: "p-1", name: "Snap Notes", parts: 1 }],
+    streams_on: 1,
+    streams_total: 1,
+    last_sync_at: null,
+    sync: {
+      activity: "idle",
+      has_data: false,
+      feeds_total: 1,
+      feeds_done: 0,
+      next_run_at: null,
+      covered_through: null,
+      can_sync_now: false,
+    },
+  });
+  const card = () => ({ connection_id: "conn-gads", display_name: "Google Ads", level: "account" });
+  const detail = () => ({
+    project: PROJECT,
+    bindings: state.bound.map((id) => ({
+      connection_id: "conn-gads",
+      source: "google_ads",
+      selector_type: "ad_account",
+      selector_value: id,
+      method: "manual",
+    })),
+    connections: [],
+  });
+  await page.route("**/api/**", async (route) => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    const json = (body: unknown, status = 200) =>
+      route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
+    if (request.method() === "POST") {
+      if (path === "/api/sources/google_ads/connections") {
+        state.connected = true;
+        return json({ connection: { ...card(), status: "untested", credential_set: true } }, 201);
+      }
+      if (path === "/api/connections/conn-gads/discover") {
+        return json({
+          ok: true,
+          error: null,
+          parts: CUSTOMERS.map((c) => ({
+            selector_type: "ad_account",
+            selector_value: c.id,
+            label: c.label,
+            project_id: state.bound.includes(c.id) ? "p-1" : null,
+            project_name: state.bound.includes(c.id) ? "Snap Notes" : null,
+          })),
+        });
+      }
+      if (path === "/api/projects/p-1/bindings") {
+        const body = request.postDataJSON() as { selector_value: string };
+        state.bound.push(body.selector_value);
+        return json(detail(), 201);
+      }
+      return json({ detail: `not in the e2e fixture: POST ${path}` }, 404);
+    }
+    if (path === "/api/projects/p-1") return json(detail());
+    if (path === "/api/connections") return json(state.connected ? [summary()] : []);
+    if (path === "/api/sources") {
+      return json(
+        CARDS.map((c) =>
+          c.source === "google_ads" && state.connected
+            ? {
+                ...c,
+                connections: [
+                  {
+                    ...card(),
+                    owner_project_id: null,
+                    status: "untested",
+                    credential_set: true,
+                    expires_at: null,
+                  },
+                ],
+              }
+            : c,
+        ),
+      );
+    }
+    const body = API[path];
+    return body === undefined
+      ? json({ detail: `not in the e2e fixture: ${path}` }, 404)
+      : json(body);
+  });
+  return state;
+}
+
+test("Google Ads: connect the shared account, discover two customers, assign one to the project", async ({
+  page,
+}) => {
+  const state = await fakeGoogleAdsApi(page);
+  await page.goto("/projects/p-1/sources");
+  const catalog = page.getByRole("region", { name: "Source catalog" });
+  await catalog.getByRole("button", { name: "Connect Google Ads" }).click();
+  const dialog = page.getByRole("dialog", { name: "Connect Google Ads" });
+  await expect(dialog.getByRole("list", { name: "Steps" })).toContainText("Assign");
+  await dialog.getByLabel(/^API key/).fill("fixture-client-id");
+  await dialog.getByLabel(/^Account ID/).fill("123-456-7890");
+  await dialog.getByRole("button", { name: "Save and continue" }).click();
+
+  // the Assign step: Continue waits until one customer account belongs to the project
+  await expect(dialog.getByText("Assign what belongs to this project.")).toBeVisible();
+  const next = dialog.getByRole("button", { name: "Continue" });
+  await expect(next).toBeDisabled();
+  await dialog.getByRole("button", { name: "Find apps and campaigns" }).click();
+  const table = dialog.getByRole("table");
+  await expect(table.getByRole("row")).toHaveCount(1 + CUSTOMERS.length);
+  for (const c of CUSTOMERS) await expect(table).toContainText(c.label);
+  expect(await blockingFindings(page), "axe on the Assign step").toEqual([]);
+  await dialog
+    .getByRole("button", { name: `Assign to this project: ${CUSTOMERS[0]?.label ?? ""}` })
+    .click();
+  await expect(table.getByRole("row", { name: /Snap Notes Ads/ })).toContainText("This project");
+  await expect(
+    dialog.getByRole("button", { name: `Assign to this project: ${CUSTOMERS[1]?.label ?? ""}` }),
+  ).toBeVisible();
+  expect(state.bound).toEqual([CUSTOMERS[0]?.id]);
+  await expect(next).toBeEnabled();
+  await next.click();
+
+  // Done: an OAuth source finishes with the browser sign-in
+  await expect(dialog.getByText("Google Ads is saved. Sign in to finish.")).toBeVisible();
+  await dialog.getByRole("button", { name: "Done" }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  const connected = page.getByRole("list", { name: "Connected to this project" });
+  await expect(connected.getByRole("listitem")).toHaveCount(1);
+  await expect(connected).toContainText("Google Ads");
+  await expect(connected).toContainText(/1234567890/);
+  await expect(connected).not.toContainText("9876543210");
+});

@@ -131,7 +131,9 @@ export function SourceCatalog({
     !inWizard &&
     (filter === "all" || filter === "code") &&
     (q === "" || GITHUB_WORDS.some((w) => w.includes(q)));
-  const selected = all.find((c) => c.source === open);
+  // from every card, not only the listed ones: a source assigned in its open dialog moves to the list
+  // above the catalog, and its dialog stays open until the owner closes it (P13.24)
+  const selected = cards.data.find((c) => c.source === open);
   const filterLabel = filter === "all" ? null : categoryLabel(filter);
 
   return (
@@ -442,9 +444,8 @@ export function SourceCatalogDialog({ projectId }: { projectId: string | null })
       <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-5xl">
         <DialogHeader>
           <DialogTitle>Connect a source</DialogTitle>
-          <DialogDescription>
-            Each source opens its own short setup. <Kbd>Esc</Kbd> closes this list.
-          </DialogDescription>
+          {/* V-42: no keyboard hint in the description; Esc closing a dialog goes without saying */}
+          <DialogDescription>Pick a source. Each one takes a few minutes.</DialogDescription>
         </DialogHeader>
         {open ? <SourceCatalog projectId={projectId} /> : null}
       </DialogContent>

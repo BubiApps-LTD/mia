@@ -15,17 +15,44 @@ import { decodePng } from "./png";
 // manifest.json. The source is RevenueCat: the panel saves its credential in the real backend, and the
 // provider's API is faked (page.route on the connection test and discovery), so nothing leaves the machine.
 // Captures are not assertions about the design; the walk fails only when a step it needs is missing.
+//
+// P13.24: a capture waits for loaded content, not only for no `aria-busy` (V-42: a skeleton appears only
+// after 300 ms, so "no aria-busy" held before the data or the skeleton existed): every capture waits
+// until the page's API traffic has been quiet for a moment, then for no loading region, and a dialog
+// whose content loads names the element it waits for. The walk also connects Google Ads (a shared
+// account, OAuth; its discovery is faked with two customer accounts) and assigns one to the project,
+// captures the data readiness states of P13.18 (queued, running, available; the connection reads are
+// rewritten under a fixed page clock, the faked scheduler clock), and walks the demo path on a second
+// fresh instance (port 4176): the demo load is real, only the walk differs.
 
 const SCHEMES = ["light", "dark"] as const;
 const PANEL = join(import.meta.dirname, "..");
 const STAMP = new Date().toISOString().replace(/[:.]/g, "-");
 const OUT = process.env["MIA_CAPTURE_DIR"] || join(PANEL, "captures", STAMP);
 const VIEWPORT = { width: 1440, height: 900 };
+const DEMO_URL = "http://127.0.0.1:4176";
+const DEMO_LOAD_TIMEOUT = 240_000;
+// the faked scheduler clock of the readiness captures: the page's Date, and the times the rewritten
+// connection reads carry, are set from it
+const CLOCK = new Date("2026-11-05T14:00:00Z");
+const MINUTE = 60_000;
 
 const PASSWORD = "capture-fixture-password-0001";
 // synthetic, matches RevenueCat's key pattern; it only ever reaches the local vault of the fresh instance
 const RC_KEY = "sk_capturefixture0001";
 const RC_PROJECT = { id: "proj1a2b3c4d", label: "Snap Notes (RevenueCat)" };
+// synthetic OAuth client of the user's own Google Cloud project; the sign-in itself is never started
+const GADS = {
+  clientId: "capturefixture-0001.apps.googleusercontent.com",
+  clientSecret: "capture-fixture-secret-0001",
+  customerId: "123-456-7890",
+};
+const GADS_CUSTOMERS = [
+  { id: "1234567890", label: "Snap Notes Ads (1234567890, USD)" },
+  { id: "9876543210", label: "Other Studio Ads (9876543210, EUR)" },
+];
+
+type Readiness = "queued" | "running" | "available";
 
 interface Shot {
   n: number;
@@ -37,11 +64,68 @@ interface Shot {
 
 const shots: Shot[] = [];
 
-/** Capture the current screen in both themes; a page in full length, a dialog as the viewport shows it. */
-async function shoot(page: Page, name: string, kind: Shot["kind"] = "page"): Promise<void> {
+/** The page's API requests in flight and when the last one started or ended (Node's clock). */
+const traffic = new WeakMap<Page, { open: number; last: number }>();
+
+function trackApi(page: Page): void {
+  const t = { open: 0, last: Date.now() };
+  traffic.set(page, t);
+  const api = (url: string) => new URL(url).pathname.startsWith("/api/");
+  page.on("request", (r) => {
+    if (!api(r.url())) return;
+    t.open += 1;
+    t.last = Date.now();
+  });
+  const done = (url: string) => {
+    if (!api(url)) return;
+    t.open = Math.max(0, t.open - 1);
+    t.last = Date.now();
+  };
+  page.on("requestfinished", (r) => {
+    done(r.url());
+  });
+  page.on("requestfailed", (r) => {
+    done(r.url());
+  });
+}
+
+/**
+ * Loaded content (V-42): the API has been quiet for 600 ms (longer than the 300 ms skeleton delay of
+ * components/states.tsx), no loading region is left, and `ready`, when given, is visible.
+ */
+async function settle(page: Page, ready?: Locator): Promise<void> {
+  if (ready !== undefined) await expect(ready).toBeVisible();
+  const t = traffic.get(page);
+  if (t !== undefined) {
+    await expect
+      .poll(() => t.open === 0 && Date.now() - t.last >= 600, {
+        message: "the page's API requests settle",
+        timeout: 20_000,
+        intervals: [100],
+      })
+      .toBe(true);
+  }
+  await expect(page.locator('[aria-busy="true"], [data-state="loading"]')).toHaveCount(0);
+}
+
+/**
+ * Capture the current screen in both themes; a page in full length, a dialog as the viewport shows it.
+ * `ready` is the content the capture waits for; `live` skips the quiet-API wait for a screen that polls
+ * on purpose (the demo load).
+ */
+async function shoot(
+  page: Page,
+  name: string,
+  kind: Shot["kind"] = "page",
+  { ready, live = false }: { ready?: Locator; live?: boolean } = {},
+): Promise<void> {
   if (kind === "dialog")
     await expect(page.getByRole("dialog").or(page.getByRole("alertdialog"))).toBeVisible();
-  await expect(page.locator('[aria-busy="true"]')).toHaveCount(0);
+  if (live) {
+    if (ready !== undefined) await expect(ready).toBeVisible();
+  } else {
+    await settle(page, ready);
+  }
   const n = shots.length + 1;
   const stem = `${String(n).padStart(2, "0")}-${name}`;
   const files = { light: `${stem}-light.png`, dark: `${stem}-dark.png` };
@@ -81,52 +165,113 @@ async function closeDialog(page: Page, dialog: Locator): Promise<void> {
   await expect(dialog).toHaveCount(0);
 }
 
-/** A JSON value with every tested connection's "untested" status shown as the fake test left it. */
-function mirrorTests(value: unknown, tested: Set<string>): unknown {
-  if (Array.isArray(value)) return value.map((v) => mirrorTests(v, tested));
+/** What the faked provider side has seen and what the readiness captures show. */
+interface Fake {
+  /** connections whose (faked) test passed; their reads show the status the test gave */
+  tested: Set<string>;
+  /** the source of each connection the walk created */
+  sources: Map<string, string>;
+  /** the data readiness the reads of tested connections show; `null` leaves them as the backend says */
+  readiness: Readiness | null;
+}
+
+function syncOf(readiness: Readiness, sync: Record<string, unknown>): Record<string, unknown> {
+  const total = Math.max(2, Number(sync["feeds_total"] ?? 0));
+  if (readiness === "queued") {
+    return { ...sync, activity: "queued", has_data: false, feeds_done: 0, covered_through: null };
+  }
+  if (readiness === "running") {
+    return {
+      ...sync,
+      activity: "running",
+      has_data: false,
+      feeds_total: total,
+      feeds_done: 1,
+      covered_through: null,
+    };
+  }
+  return {
+    ...sync,
+    activity: "idle",
+    has_data: true,
+    feeds_total: total,
+    feeds_done: total,
+    covered_through: "2026-11-04",
+    next_run_at: new Date(CLOCK.getTime() + 180 * MINUTE).toISOString(),
+    can_sync_now: true,
+  };
+}
+
+/** A JSON value with every tested connection's status and data readiness shown as the fake left them. */
+function mirror(value: unknown, fake: Fake): unknown {
+  if (Array.isArray(value)) return value.map((v) => mirror(v, fake));
   if (value === null || typeof value !== "object") return value;
-  const entries = Object.entries(value).map(([k, v]) => [k, mirrorTests(v, tested)] as const);
+  const entries = Object.entries(value).map(([k, v]) => [k, mirror(v, fake)] as const);
   const object = Object.fromEntries(entries) as Record<string, unknown>;
   const id = object["connection_id"];
-  if (typeof id === "string" && tested.has(id) && object["status"] === "untested") {
-    object["status"] = "active";
+  if (typeof id !== "string" || !fake.tested.has(id)) return object;
+  if (object["status"] === "untested") object["status"] = "active";
+  const sync = object["sync"];
+  if (fake.readiness !== null && sync !== null && typeof sync === "object") {
+    object["sync"] = syncOf(fake.readiness, sync as Record<string, unknown>);
+    if ("last_sync_at" in object) {
+      object["last_sync_at"] =
+        fake.readiness === "available"
+          ? new Date(CLOCK.getTime() - 12 * MINUTE).toISOString()
+          : null;
+    }
   }
   return object;
 }
 
+function discovered(source: string | undefined) {
+  const parts =
+    source === "google_ads"
+      ? GADS_CUSTOMERS.map((c) => ({
+          selector_type: "ad_account",
+          selector_value: c.id,
+          label: c.label,
+        }))
+      : [{ selector_type: "rc_project", selector_value: RC_PROJECT.id, label: RC_PROJECT.label }];
+  return {
+    ok: true,
+    parts: parts.map((p) => ({ ...p, project_id: null, project_name: null })),
+    error: null,
+  };
+}
+
 /**
- * The provider's side of the connection: a passing test and one RevenueCat project to assign. The backend
- * never saw that test, so its reads still say "untested"; they are shown with the status the test gave.
+ * The providers' side of the connections: a passing RevenueCat test with one project to assign, and two
+ * Google Ads customer accounts to assign. The backend never saw those calls, so its reads still say
+ * "untested"; they are shown with the status the test gave (and, for the readiness captures, the data
+ * readiness the walk sets).
  */
-async function fakeProviderApi(page: Page): Promise<void> {
-  const tested = new Set<string>();
+async function fakeProviderApi(page: Page): Promise<Fake> {
+  const fake: Fake = { tested: new Set(), sources: new Map(), readiness: null };
   await page.route("**/api/**", async (route) => {
     const request = route.request();
     const url = new URL(request.url());
+    const created = /^\/api\/sources\/([^/]+)\/connections$/.exec(url.pathname);
+    if (request.method() === "POST" && created !== null) {
+      const response = await route.fetch();
+      const body = (await response.json()) as { connection?: { connection_id?: string } };
+      const id = body.connection?.connection_id;
+      if (id !== undefined) fake.sources.set(id, created[1]);
+      await route.fulfill({ response, body: JSON.stringify(body) });
+      return;
+    }
     const call = /^\/api\/connections\/([^/]+)\/(test|discover)$/.exec(url.pathname);
     if (request.method() === "POST" && call !== null) {
       const [, id = "", kind] = call;
-      tested.add(id);
+      if (kind === "test") fake.tested.add(id);
       const body =
         kind === "test"
           ? { ok: true, message: "Reached 1 RevenueCat project.", error: null, status: "active" }
-          : {
-              ok: true,
-              parts: [
-                {
-                  selector_type: "rc_project",
-                  selector_value: RC_PROJECT.id,
-                  label: RC_PROJECT.label,
-                  project_id: null,
-                  project_name: null,
-                },
-              ],
-              error: null,
-            };
+          : discovered(fake.sources.get(id));
       await route.fulfill({ contentType: "application/json", body: JSON.stringify(body) });
       return;
     }
-    if (request.method() !== "GET" || tested.size === 0) {
+    if (request.method() !== "GET" || fake.tested.size === 0) {
       await route.continue();
       return;
     }
@@ -136,11 +281,9 @@ async function fakeProviderApi(page: Page): Promise<void> {
       await route.fulfill({ response });
       return;
     }
-    await route.fulfill({
-      response,
-      body: JSON.stringify(mirrorTests(await response.json(), tested)),
-    });
+    await route.fulfill({ response, body: JSON.stringify(mirror(await response.json(), fake)) });
   });
+  return fake;
 }
 
 async function walkSetup(page: Page): Promise<void> {
@@ -231,7 +374,59 @@ async function walkSetup(page: Page): Promise<void> {
   await shoot(page, "setup-done");
 }
 
-async function walkPages(page: Page): Promise<void> {
+/** P13.24: connect the shared Google Ads account, discover two customer accounts, assign one. */
+async function walkGoogleAds(page: Page, p: string): Promise<void> {
+  const catalog = page.getByRole("region", { name: "Source catalog" });
+  await catalog.getByRole("button", { name: /^Connect Google Ads/ }).click();
+  const dialog = page.getByRole("dialog", { name: "Connect Google Ads" });
+  await shoot(page, "dialog-connect-google-ads", "dialog");
+  await dialog.getByLabel(/^OAuth client ID/).fill(GADS.clientId);
+  await dialog.getByLabel(/^OAuth client secret/).fill(GADS.clientSecret);
+  await dialog.getByLabel(/^Google Ads customer ID/).fill(GADS.customerId);
+  await dialog.getByRole("button", { name: "Save and continue" }).click();
+  await expect(dialog.getByText("Assign what belongs to this project.")).toBeVisible();
+  await shoot(page, "dialog-google-ads-assign", "dialog");
+  await dialog.getByRole("button", { name: "Find apps and campaigns" }).click();
+  const table = dialog.getByRole("table");
+  await shoot(page, "dialog-google-ads-two-customers", "dialog", {
+    ready: table.getByRole("row").nth(GADS_CUSTOMERS.length),
+  });
+  await dialog
+    .getByRole("button", { name: `Assign to this project: ${GADS_CUSTOMERS[0]?.label ?? ""}` })
+    .click();
+  await expect(table.getByRole("row", { name: /Snap Notes Ads/ })).toContainText("This project");
+  await shoot(page, "dialog-google-ads-assigned", "dialog");
+  await dialog.getByRole("button", { name: "Continue" }).click();
+  await expect(dialog.getByText("Google Ads is saved. Sign in to finish.")).toBeVisible();
+  await shoot(page, "dialog-google-ads-done", "dialog");
+  await dialog.getByRole("button", { name: "Done" }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page).toHaveURL(new RegExp(`${p}/sources$`));
+  const connected = page.getByRole("list", { name: "Connected to this project" });
+  await expect(connected).toContainText("Google Ads");
+  await expect(connected).toContainText("1234567890");
+  await shoot(page, "project-sources-with-google-ads");
+}
+
+/** P13.18's readiness states under the faked scheduler clock, on the connection page and the project. */
+async function walkReadiness(page: Page, fake: Fake, p: string): Promise<void> {
+  const connections = (await (await page.request.get("/api/connections")).json()) as {
+    connection_id: string;
+    source: string;
+  }[];
+  const rc = connections.find((c) => c.source === "revenuecat");
+  if (rc === undefined) throw new Error("the setup connected no RevenueCat");
+  await page.clock.setFixedTime(CLOCK);
+  for (const readiness of ["queued", "running", "available"] as const) {
+    fake.readiness = readiness;
+    await visit(page, `/connections/${rc.connection_id}`, `readiness-${readiness}-connection`);
+    await visit(page, `${p}/sources`, `readiness-${readiness}-project-sources`);
+    await visit(page, `${p}/overview`, `readiness-${readiness}-project-overview`);
+  }
+  fake.readiness = null;
+}
+
+async function walkPages(page: Page, fake: Fake): Promise<void> {
   const projects = (await (await page.request.get("/api/projects")).json()) as {
     project_id: string;
   }[];
@@ -242,9 +437,12 @@ async function walkPages(page: Page): Promise<void> {
   await visit(page, "/", "projects");
   await visit(page, `${p}/overview`, "project-overview");
   await visit(page, `${p}/sources`, "project-sources");
-  await page.getByRole("button", { name: /^Manage RevenueCat/ }).click();
+  // P13.20: a connected source is a row of "Connected to this project"; Manage is in its menu
+  await page.getByRole("button", { name: "More for RevenueCat" }).click();
+  await page.getByRole("menuitem", { name: "Manage" }).click();
   await shoot(page, "dialog-manage-revenuecat", "dialog");
   await closeDialog(page, page.getByRole("dialog"));
+  await walkGoogleAds(page, p);
   await visit(page, `${p}/apps`, "project-apps");
   await page.getByRole("button", { name: /^Edit Snap Notes/ }).click();
   await shoot(page, "dialog-edit-app", "dialog");
@@ -255,7 +453,10 @@ async function walkPages(page: Page): Promise<void> {
 
   await visit(page, "/connections", "connections");
   await page.getByRole("button", { name: "Connect a source" }).click();
-  await shoot(page, "dialog-connect-a-source", "dialog");
+  // V-42: the catalog's list, not only "no aria-busy"
+  await shoot(page, "dialog-connect-a-source", "dialog", {
+    ready: page.getByRole("dialog").getByRole("list", { name: "Sources" }),
+  });
   await closeDialog(page, page.getByRole("dialog"));
   const connections = (await (await page.request.get("/api/connections")).json()) as {
     connection_id: string;
@@ -287,6 +488,8 @@ async function walkPages(page: Page): Promise<void> {
     await visit(page, `/settings/${section}`, `settings-${section}`);
   }
   await visit(page, "/does-not-exist", "page-not-found");
+  // last, so the fixed page clock touches no other capture
+  await walkReadiness(page, fake, p);
 
   // signed out: the sign-in page
   await page.context().clearCookies();
@@ -295,14 +498,63 @@ async function walkPages(page: Page): Promise<void> {
   await shoot(page, "sign-in");
 }
 
-test("captures every page and dialog in light and dark", async ({ page }) => {
-  mkdirSync(OUT, { recursive: true });
-  await fakeProviderApi(page);
-  await walkSetup(page);
-  await walkPages(page);
+/** P13.24: the demo path on its own fresh instance: the demo choice, the real load, agent, projects. */
+async function walkDemo(page: Page): Promise<void> {
+  await page.goto("/");
+  await heading(page, "Welcome");
+  await page.getByRole("button", { name: "Start setup" }).click();
+  await heading(page, "Admin password");
+  await page.getByLabel("Password", { exact: true }).fill(PASSWORD);
+  await page.getByLabel("Repeat the password").fill(PASSWORD);
+  await page.getByRole("button", { name: "Save password" }).click();
+  await heading(page, "Secure your account");
+  await page.getByRole("button", { name: "Skip for now" }).click();
+  await heading(page, "Encryption key");
+  await Promise.all([
+    page.waitForEvent("download"),
+    page.getByRole("button", { name: "Download key file" }).click(),
+  ]);
+  await page.getByLabel("I saved the key file somewhere other than this server").check();
+  await page.getByRole("button", { name: "Continue" }).click();
 
-  // every capture exists in both themes at 1440 CSS pixels wide, and the themes really differ
-  for (const shot of shots) {
+  await heading(page, "How do you want to start?");
+  await page.getByRole("button", { name: "Try with demo data" }).click();
+  // the load polls every second on purpose, so this one capture does not wait for a quiet API
+  await shoot(page, "demo-loading", "page", {
+    ready: page.getByText(/^Loading the demo data/),
+    live: true,
+  });
+  await expect(page.getByText(/^The demo data is loaded/)).toBeVisible({
+    timeout: DEMO_LOAD_TIMEOUT,
+  });
+  await shoot(page, "demo-loaded");
+  await page.getByRole("button", { name: "Continue" }).click();
+
+  await heading(page, "Connect your agent");
+  await shoot(page, "demo-connect-your-agent");
+  await page.getByRole("button", { name: "Create token" }).click();
+  await expect(page.getByText("Copy this token now. You can't view it again.")).toBeVisible();
+  await shoot(page, "demo-agent-token");
+  await page.getByRole("button", { name: "Finish setup" }).click();
+  await heading(page, "Done");
+  await shoot(page, "demo-done");
+
+  await visit(page, "/", "demo-projects");
+  await expect(page.getByRole("list", { name: "Projects" }).locator(":scope > li")).toHaveCount(3);
+  const projects = (await (await page.request.get("/api/projects")).json()) as {
+    project_id: string;
+  }[];
+  if (projects.length === 0) throw new Error("the demo load created no project");
+  const first = projects[0].project_id;
+  await visit(page, `/projects/${first}/overview`, "demo-project-overview");
+  await visit(page, `/projects/${first}/sources`, "demo-project-sources");
+  await visit(page, "/connections", "demo-connections");
+  await visit(page, "/data", "demo-data");
+}
+
+/** Every capture of `from` on exists in both themes at 1440 CSS pixels wide, and the themes differ. */
+function checkShots(from: number): void {
+  for (const shot of shots.slice(from)) {
     const light = readFileSync(join(OUT, shot.files.light));
     const dark = readFileSync(join(OUT, shot.files.dark));
     for (const png of [light, dark]) {
@@ -312,6 +564,43 @@ test("captures every page and dialog in light and dark", async ({ page }) => {
     }
     expect(light.equals(dark), `${shot.name}: light and dark are identical`).toBe(false);
   }
+}
+
+// one worker, in order: the shots share one numbering and one manifest
+test.describe.configure({ mode: "serial" });
+
+test.beforeAll(() => {
+  mkdirSync(OUT, { recursive: true });
+});
+
+test("captures every page and dialog in light and dark", async ({ page }) => {
+  trackApi(page);
+  const fake = await fakeProviderApi(page);
+  await walkSetup(page);
+  await walkPages(page, fake);
+  checkShots(0);
+});
+
+test("captures the demo path in light and dark", async ({ browser }) => {
+  const context = await browser.newContext({
+    baseURL: DEMO_URL,
+    viewport: VIEWPORT,
+    deviceScaleFactor: 1,
+    acceptDownloads: true,
+  });
+  context.setDefaultTimeout(30_000);
+  const page = await context.newPage();
+  trackApi(page);
+  const from = shots.length;
+  try {
+    await walkDemo(page);
+  } finally {
+    await context.close();
+  }
+  checkShots(from);
+});
+
+test.afterAll(() => {
   writeFileSync(
     join(OUT, "manifest.json"),
     `${JSON.stringify(
@@ -320,7 +609,8 @@ test("captures every page and dialog in light and dark", async ({ page }) => {
         viewport: VIEWPORT,
         device_scale_factor: 1,
         schemes: SCHEMES,
-        note: "Pages are full length at 1440 CSS px wide; dialogs show the 1440x900 viewport. In a full-length page the fixed sidebar covers only the first 900 px (a capture artifact). The RevenueCat test and discovery answers are faked.",
+        note: "Pages are full length at 1440 CSS px wide; dialogs show the 1440x900 viewport. In a full-length page the fixed sidebar covers only the first 900 px (a capture artifact). The RevenueCat test and discovery and the Google Ads discovery answers are faked. The readiness-* captures show RevenueCat's data readiness as rewritten by the harness under a fixed page clock (the faked scheduler clock). The demo-* captures come from a second fresh instance with the real demo load.",
+        scheduler_clock: CLOCK.toISOString(),
         shots,
       },
       null,

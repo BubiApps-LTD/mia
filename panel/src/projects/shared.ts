@@ -3,7 +3,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 
 import type { BindingCreate, ProjectDetail } from "@/api/client";
-import { PROJECTS_QUERY_KEY, projectQueryKey } from "@/api/queries";
+import { CONNECTIONS_QUERY_KEY, PROJECTS_QUERY_KEY, projectQueryKey } from "@/api/queries";
 
 export { SELECT_CLASS } from "@/theme/controls";
 
@@ -22,12 +22,16 @@ export const SELECTOR_LABELS: Record<BindingCreate["selector_type"], string> = {
   repo: "Repository",
 };
 
-/** Keeps the project's cached detail and the project list in step after a change. */
+/**
+ * Keeps the project's cached detail, the project list and the connections (each lists the projects it
+ * feeds, so an assignment changes it; P13.24) in step after a change.
+ */
 export function useProjectUpdate(onChange?: (detail: ProjectDetail) => void) {
   const queryClient = useQueryClient();
   return (detail: ProjectDetail) => {
     queryClient.setQueryData(projectQueryKey(detail.project.project_id), detail);
     void queryClient.invalidateQueries({ queryKey: PROJECTS_QUERY_KEY, exact: true });
+    void queryClient.invalidateQueries({ queryKey: CONNECTIONS_QUERY_KEY, exact: true });
     onChange?.(detail);
   };
 }

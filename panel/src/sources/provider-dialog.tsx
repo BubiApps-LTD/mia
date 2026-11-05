@@ -892,7 +892,7 @@ function ConnectionChecks({
                     <Button
                       size="sm"
                       variant="outline"
-                      aria-label={`Assign ${part.label} to this project`}
+                      aria-label={`Assign to this project: ${part.label}`}
                       onClick={() => void mark(part)}
                     >
                       Assign to this project

@@ -17,12 +17,14 @@ import { defineConfig, devices, type PlaywrightTestConfig } from "@playwright/te
 //   smoke container and runs only this project (`--project wizard`), so no local server starts.
 // - "capture" (P13.15): the screen capture harness (e2e/capture.spec.ts). Not in the default run: it
 //   exists only with MIA_CAPTURE=1 (`pnpm capture`), and then it is the only project and its fresh
-//   instance (scripts/e2e-server.sh on port 4175, its own build folder) the only server.
+//   instance (scripts/e2e-server.sh on port 4175, its own build folder) the only server; P13.24 adds a
+//   second fresh instance on port 4176 (its own build folder too) for the demo path.
 const external = process.env["MIA_E2E_BASE_URL"];
 const capture = process.env["MIA_CAPTURE"] === "1";
 const SHELL_URL = "http://127.0.0.1:4173";
 const WIZARD_URL = external ?? "http://127.0.0.1:4174";
 const CAPTURE_URL = "http://127.0.0.1:4175";
+const CAPTURE_DEMO_URL = "http://127.0.0.1:4176";
 
 type Run = Pick<PlaywrightTestConfig, "projects" | "webServer">;
 
@@ -89,6 +91,7 @@ const CAPTURE_RUN: Run = {
     {
       name: "capture",
       testMatch: "capture.spec.ts",
+      // per test: the walk, and the demo path with its real demo load
       timeout: 600_000,
       // 1440x900 CSS pixels at DPR 1, never scaled into a smaller frame
       // (docs/research/panel-ux-2026-11/followup/rendered-contrast.md).
@@ -99,6 +102,8 @@ const CAPTURE_RUN: Run = {
         viewport: { width: 1440, height: 900 },
         deviceScaleFactor: 1,
         acceptDownloads: true,
+        // a step that is missing fails in seconds, not at the end of the 10-minute test
+        actionTimeout: 30_000,
       },
     },
   ],
@@ -108,6 +113,14 @@ const CAPTURE_RUN: Run = {
       command:
         "vite build --outDir node_modules/.e2e/capture-dist && bash scripts/e2e-server.sh 4175 node_modules/.e2e/capture-dist",
       url: `${CAPTURE_URL}/healthz`,
+      reuseExistingServer: false,
+      timeout: 180_000,
+    },
+    {
+      // the demo path (P13.24) on a second fresh instance, so the setup can choose demo data
+      command:
+        "vite build --outDir node_modules/.e2e/capture-demo-dist && bash scripts/e2e-server.sh 4176 node_modules/.e2e/capture-demo-dist",
+      url: `${CAPTURE_DEMO_URL}/healthz`,
       reuseExistingServer: false,
       timeout: 180_000,
     },
