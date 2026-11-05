@@ -44,9 +44,9 @@ auth:
     - title: "Apple docs: Sales and Trends reports"
       url: https://developer.apple.com/documentation/appstoreconnectapi/download-sales-and-trends-reports
   notice: >-
-    Use a team key with the Sales and Reports role. For the financial report, reviews, prices, builds and
-    product pages, also add Finance, Customer Support and App Manager. Analytics Reports need an Admin key
-    once; you can switch to a narrower key afterwards.
+    Use a team key with the Sales and Reports role. Add the Finance role for the financial report, the
+    Customer Support role for reviews, and the App Manager role for prices, builds and product pages.
+    Analytics Reports need an Admin key once; you can switch to a narrower key afterwards.
   steps:
     - text: In App Store Connect open Users and Access → Integrations → App Store Connect API → Team Keys.
       url: https://appstoreconnect.apple.com/access/integrations/api

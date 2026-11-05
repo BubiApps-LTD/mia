@@ -10,7 +10,7 @@ sidebar:
 **Category:** Stores · **Connected per:** account · **API version:** `v1` · **Credential type:** `jwt_es256`
 
 :::caution
-Use a team key with the Sales and Reports role. For the financial report, reviews, prices, builds and product pages, also add Finance, Customer Support and App Manager. Analytics Reports need an Admin key once; you can switch to a narrower key afterwards.
+Use a team key with the Sales and Reports role. Add the Finance role for the financial report, the Customer Support role for reviews, and the App Manager role for prices, builds and product pages. Analytics Reports need an Admin key once; you can switch to a narrower key afterwards.
 :::
 
 Connect it on the App Store Connect card of the project's **Sources** tab (or the setup wizard's sources step). The form asks for the fields below. A saved credential is encrypted with your master key and never shown again; to change it, enter a new one.
