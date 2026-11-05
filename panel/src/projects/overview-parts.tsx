@@ -45,6 +45,16 @@ export function FixLink({ target, children }: { target: FixTarget; children: Rea
           {children}
         </Link>
       );
+    case "/setup":
+      return (
+        <Link
+          to="/setup"
+          search={target.step === undefined ? {} : { step: target.step }}
+          className={LINK_CLASS}
+        >
+          {children}
+        </Link>
+      );
     case "/connections/$connectionId":
       return (
         <Link

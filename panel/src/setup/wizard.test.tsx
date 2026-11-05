@@ -387,6 +387,21 @@ class FakePanel {
           })),
           limit: 50,
         });
+      // the Projects page, where "Finish later" leads (P11.18)
+      case "GET /api/projects":
+        return json(this.projectId === null ? [] : [this.project().project]);
+      case "GET /api/actions":
+        return json({ pending_approval: 0, proposals: [] });
+      case "GET /api/unassigned":
+        return json({
+          campaigns: [],
+          store_apps: [],
+          ad_units: [],
+          projects: [],
+          generation: 1,
+          published_at: null,
+          truncated: false,
+        });
       case "POST /api/setup/complete":
         this.completed = true;
         return json(this.setup());
@@ -1107,15 +1122,53 @@ describe("setup wizard", () => {
     expect(button("Sign out")).toBeInTheDocument();
   });
 
-  it("saves and exits to the sign-in page, and resumes there after signing in", async () => {
+  // Regression (P11.18, owner's pilot run): "Save and exit" signed out, so signing in again only
+  // reopened the same step. "Finish later" keeps the session and opens the panel instead.
+  it("finishes later: keeps the session and opens Projects with Continue setup", async () => {
     const panel = projectPanel();
+    panel.mode = "connect";
     const router = renderPanel(panel);
-    await step(CHOICE);
-    click("Save and exit");
-    await waitFor(() => {
-      expect(router.state.location.pathname).toBe("/login");
-    });
-    expect(panel.signOuts).toBe(1);
+    await step("Sources");
+    expect(screen.queryByRole("button", { name: "Save and exit" })).toBeNull();
+    click("Skip for now");
+    await step("GitHub");
+    // Sign out stays in the wizard's frame; "Finish later" is not a sign-out
+    expect(button("Sign out")).toBeInTheDocument();
+    expect(button("Finish later")).toHaveAccessibleDescription(
+      "Your progress is saved. Continue setup from the Projects page whenever you like.",
+    );
+    click("Finish later");
+
+    expect(await screen.findByRole("heading", { level: 1, name: "Projects" })).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe("/");
+    expect(panel.signOuts).toBe(0);
+    expect(panel.signedIn).toBe(true);
+    await expectAccessible();
+    // "Continue setup" is the first item of the checklist and returns to the step the owner left
+    const checklist = await screen.findByRole("list", { name: "Setup steps" });
+    const [first] = within(checklist).getAllByRole("listitem");
+    if (first === undefined) throw new Error("the setup checklist is empty");
+    expect(first).toHaveTextContent("Setup wizard: step 7 of 9, GitHub");
+    const resume = within(first).getByRole("link", { name: "Continue setup" });
+    expect(resume).toHaveAttribute("href", "/setup?step=7");
+    fireEvent.click(resume);
+    await step("GitHub");
+    expect(router.state.location.search).toEqual({ step: 7 });
+  });
+
+  it("sends the home page back to the wizard once the owner continued the setup", async () => {
+    const panel = projectPanel();
+    panel.mode = "connect";
+    const router = renderPanel(panel);
+    await step("Sources");
+    click("Finish later");
+    await screen.findByRole("link", { name: "Continue setup" });
+    fireEvent.click(screen.getByRole("link", { name: "Continue setup" }));
+    await step("Sources");
+    // back in the wizard, the home page sends an unfinished setup to the wizard again
+    void router.navigate({ to: "/" });
+    await step("Sources");
+    expect(router.state.location.pathname).toBe("/setup");
   });
 
   it("asks a signed-out owner to sign in, then resumes where the setup stands", async () => {

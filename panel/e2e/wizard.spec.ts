@@ -75,6 +75,17 @@ test("the setup wizard completes end to end in demo mode", async ({ page }) => {
   await expectStep(page, 4, "How do you want to start?");
   await page.goBack();
   await expectStep(page, 8, "Connect your agent");
+  // P11.18: "Finish later" keeps the session and opens Projects; "Continue setup" returns to this step
+  await page.getByRole("button", { name: "Finish later" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Projects" })).toBeVisible();
+  await expect(page).toHaveURL(/\/$/);
+  const resume = page
+    .getByRole("list", { name: "Setup steps" })
+    .getByRole("link", { name: "Continue setup" });
+  await expect(resume).toHaveAttribute("href", "/setup?step=8");
+  expect(await blockingFindings(page), "axe on Projects after Finish later").toEqual([]);
+  await resume.click();
+  await expectStep(page, 8, "Connect your agent");
   await expect(page.getByRole("button", { name: "Finish setup" })).toBeDisabled();
   // P13.21: the Agents flow: where the agent runs, the client, a token named after both, the steps
   await expect(page.getByLabel("Token name")).toHaveValue("Claude Desktop on this server");

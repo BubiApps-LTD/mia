@@ -281,6 +281,29 @@ describe("overview state", () => {
     });
   });
 
+  // P11.18: a wizard left with "Finish later" leads the checklist, back to the step the owner left
+  it("puts Continue setup first while the wizard is unfinished", () => {
+    const input = {
+      projects: [project("p-1", "Kashbok")],
+      connections: [],
+      mcp: mcp(false),
+    };
+    const open = setupChecklist({
+      ...input,
+      setup: { ...setupState(), completed: false },
+      resume: 7,
+    });
+    expect(open[0]).toEqual({
+      id: "wizard",
+      label: "Setup wizard: step 7 of 9, GitHub",
+      done: false,
+      action: { label: "Continue setup", target: { to: "/setup", step: 7 } },
+    });
+    // a completed setup has no wizard item, whatever the browser remembers
+    const done = setupChecklist({ ...input, setup: setupState(), resume: 7 });
+    expect(done.map((i) => i.id)).not.toContain("wizard");
+  });
+
   it("gives every problem exactly one fix action", () => {
     const items = attentionItems({
       connections: [
