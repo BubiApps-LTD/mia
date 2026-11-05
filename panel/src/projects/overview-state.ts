@@ -21,14 +21,22 @@ import { connectionsState, EXPIRY_WARNING_DAYS } from "@/sources/shared";
 // connected, what is broken and what to do next. No business number is computed here (U-01); the
 // counts are workflow state (connections, apps, approvals waiting), as the sidebar badges are.
 
-/** A project's connected sources: a saved credential the project owns or has at least one part bound from. */
+/**
+ * A connection that counts as connected: a saved credential, or the demo data set's connection, which
+ * has data without one (P13.27, R-04: the demo never reads "No source connected").
+ */
+export function isConnected(c: Pick<ConnectionSummary, "credential_set" | "demo">): boolean {
+  return c.credential_set || c.demo;
+}
+
+/** A project's connected sources: a connected one the project owns or has at least one part bound from. */
 export function projectConnections(
   projectId: string,
   connections: readonly ConnectionSummary[],
 ): ConnectionSummary[] {
   return connections.filter(
     (c) =>
-      c.credential_set &&
+      isConnected(c) &&
       (c.owner_project_id === projectId || c.projects.some((p) => p.project_id === projectId)),
   );
 }
@@ -74,6 +82,7 @@ export type StatusKind =
   | "connected"
   | "syncing"
   | "queued"
+  | "demo"
   | "no_source"
   | "not_set_up";
 
@@ -134,6 +143,16 @@ export function projectStatus(
       text: line ?? "Waiting for the first sync",
     };
   }
+  if (sources.length > 0 && sources.every((s) => s.state.kind === "demo")) {
+    // P13.27 (R-04): demo sources are connected, with demo data that never syncs
+    return {
+      kind: "demo",
+      text:
+        sources.length === 1
+          ? "Demo data · 1 source connected"
+          : `Demo data · ${String(sources.length)} sources connected`,
+    };
+  }
   if (sources.length > 0) {
     return {
       kind: "connected",
@@ -167,7 +186,7 @@ export function waitingSyncs(
   return (
     scoped
       // a failed first sync is an attention row ("the last sync failed"), not a wait
-      .filter((c) => !c.sync.has_data && !c.needs_sign_in && !syncFailed(c.sync))
+      .filter((c) => !c.demo && !c.sync.has_data && !c.needs_sign_in && !syncFailed(c.sync))
       .map((c) => {
         const line = firstSyncLine(c, now);
         // "Waiting for RevenueCat's first sync" names it already; a time reads "RevenueCat · First sync at…"
@@ -367,18 +386,57 @@ export function attentionItems({
     });
   }
   if (projectId === undefined && unassigned !== undefined) {
-    const count =
-      unassigned.campaigns.length + unassigned.store_apps.length + unassigned.ad_units.length;
-    if (count > 0) {
-      const n = `${String(count)}${unassigned.truncated ? "+" : ""}`;
+    const text = unassignedText(unassigned);
+    if (text !== null) {
       items.push({
         key: "unassigned",
-        text: count === 1 ? "1 item has no project yet" : `${n} items have no project yet`,
+        text,
         action: { label: "Assign", target: { to: "/connections/unassigned" } },
       });
     }
   }
   return items;
+}
+
+const UNASSIGNED_KINDS = [
+  { key: "campaigns", one: "campaign", many: "campaigns" },
+  { key: "store_apps", one: "store app", many: "store apps" },
+  { key: "ad_units", one: "ad unit", many: "ad units" },
+] as const;
+
+/**
+ * "Needs your attention" names what has no project (P13.27, R-04): "2 campaigns have no project yet",
+ * "1 campaign and 1 store app have no project yet"; "At least …" when the list was cut short. `null`
+ * when everything has a project.
+ */
+export function unassignedText(
+  unassigned: Pick<UnassignedList, "campaigns" | "store_apps" | "ad_units" | "truncated">,
+): string | null {
+  const parts = UNASSIGNED_KINDS.map(({ key, one, many }) => {
+    const n = unassigned[key].length;
+    return { n, text: `${String(n)} ${n === 1 ? one : many}` };
+  }).filter((p) => p.n > 0);
+  if (parts.length === 0) return null;
+  const total = parts.reduce((sum, p) => sum + p.n, 0);
+  const texts = parts.map((p) => p.text);
+  const last = texts.pop() ?? "";
+  const listed = texts.length === 0 ? last : `${texts.join(", ")} and ${last}`;
+  const subject = unassigned.truncated ? `At least ${listed}` : listed;
+  return `${subject} ${total === 1 ? "has" : "have"} no project yet`;
+}
+
+/**
+ * The aliases worth showing under a project's name (P13.27, R-04): one that equals the name apart from
+ * case and surrounding spaces ("habit harbor" for "Habit Harbor") is hidden, as are repeats.
+ */
+export function shownAliases(name: string, aliases: readonly string[]): string[] {
+  const seen = new Set([name.trim().toLowerCase()]);
+  return aliases.filter((alias) => {
+    const key = alias.trim().toLowerCase();
+    if (key === "" || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
 }
 
 /** Two letters for an app: the initials of its first two words, else its first two characters. */

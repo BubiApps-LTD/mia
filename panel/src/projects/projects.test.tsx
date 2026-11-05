@@ -105,6 +105,7 @@ class FakeProjects {
       status: c.status,
       credential_set: true,
       needs_sign_in: false,
+      demo: false,
       expires_at: null,
       last_sync_at: null,
       writes_available: false,

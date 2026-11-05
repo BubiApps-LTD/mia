@@ -28,6 +28,7 @@ import {
   projectConnections,
   projectSources,
   projectStatus,
+  shownAliases,
   waitingSyncs,
 } from "@/projects/overview-state";
 import { ReposEditor } from "@/projects/repos-editor";
@@ -72,8 +73,10 @@ export function ProjectLayout({ projectId, children }: { projectId: string; chil
     <section className="space-y-6">
       <header className="space-y-1">
         <h1 className="text-2xl font-semibold">{info.name}</h1>
-        {info.aliases.length === 0 ? null : (
-          <p className="text-muted-foreground">Also called: {info.aliases.join(", ")}</p>
+        {shownAliases(info.name, info.aliases).length === 0 ? null : (
+          <p className="text-muted-foreground">
+            Also called: {shownAliases(info.name, info.aliases).join(", ")}
+          </p>
         )}
       </header>
       <nav aria-label="Project sections" className="border-b-2 border-border">

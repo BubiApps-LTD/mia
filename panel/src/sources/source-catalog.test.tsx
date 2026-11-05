@@ -280,6 +280,7 @@ function connectionSummary(id: string): ConnectionSummary {
     expires_at: null,
     credential_set: true,
     needs_sign_in: false,
+    demo: false,
     writes_available: false,
     writes_enabled: false,
     projects: [],

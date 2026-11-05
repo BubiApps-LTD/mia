@@ -66,7 +66,8 @@ test("the setup wizard completes end to end in demo mode", async ({ page }) => {
   // Steps 5-7 are skipped in demo mode: the demo data brings its own projects and sources.
   await expectStep(page, 8, "Connect your agent");
   const progress = page.getByRole("navigation", { name: "Setup progress" });
-  await expect(progress.getByText("(skipped in demo mode)")).toHaveCount(3);
+  // P13.27 (R-24): greyed with the reason, never struck through
+  await expect(progress.getByText("Not needed for the demo")).toHaveCount(3);
   // Back goes to the choice and never deletes anything; browser Back stays in the wizard
   await page.getByRole("button", { name: "Back" }).click();
   await expectStep(page, 4, "How do you want to start?");

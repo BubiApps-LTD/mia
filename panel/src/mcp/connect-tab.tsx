@@ -275,6 +275,33 @@ function RemoteBlocker() {
   );
 }
 
+/** Clients that normally run on the owner's own computer, not on the server (P13.27, R-11). */
+const DESKTOP_CLIENTS: readonly ClientId[] = ["claude_desktop", "cursor"];
+
+/**
+ * A desktop client paired with "On this server" while MIA has no public HTTPS address (R-11): the
+ * address in the steps works only on the server itself, so say how to reach it from a laptop.
+ */
+function DesktopOnServerWarning({ label }: { label: string }) {
+  return (
+    <Alert variant="warning" role="note" data-desktop-warning="">
+      <TriangleAlert aria-hidden="true" />
+      <AlertTitle className="line-clamp-none">
+        {label} usually runs on your own computer.
+      </AlertTitle>
+      <AlertDescription>
+        <p>
+          The address below works only on this server. To connect from your computer, set a public
+          HTTPS address in Settings → General and pick &quot;On another computer&quot;.
+        </p>
+        <Link to="/settings/general" className="font-medium text-foreground underline">
+          Set up remote access
+        </Link>
+      </AlertDescription>
+    </Alert>
+  );
+}
+
 /**
  * The connect flow (P13.11, reordered in P13.21), shared by the Agents page and the setup wizard's agent
  * step: 1) where the agent runs, 2) the client, 3) a scoped token named after both, 4) only that client's
@@ -306,6 +333,8 @@ export function ConnectTab({
   const label = CLIENTS.find((c) => c.id === shown)?.label ?? shown;
   const blocked = place === "remote" && tab.public_url === null;
   const signsIn = !blocked && !usesToken(shown);
+  const desktopOnServer =
+    place === "server" && tab.public_url === null && DESKTOP_CLIENTS.includes(shown);
   useEffect(() => {
     onSignsIn?.(signsIn);
   }, [onSignsIn, signsIn]);
@@ -331,6 +360,7 @@ export function ConnectTab({
                 setClient(next);
               }}
             />
+            {desktopOnServer ? <DesktopOnServerWarning label={label} /> : null}
           </section>
           <section className="space-y-3" aria-labelledby={`${id}-token`}>
             <h2 id={`${id}-token`} className="text-lg font-semibold">

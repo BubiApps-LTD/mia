@@ -86,6 +86,7 @@ const CARDS = SOURCES.map(([source, display_name, category, level, auth_type, mi
             status: "active",
             credential_set: true,
             needs_sign_in: false,
+            demo: false,
             expires_at: new Date(Date.now() + 3 * 86_400_000).toISOString(),
           },
         ]
@@ -261,6 +262,7 @@ async function fakeGoogleAdsApi(
     expires_at: null,
     credential_set: true,
     needs_sign_in: false,
+    demo: false,
     writes_available: false,
     writes_enabled: false,
     projects: state.bound.length === 0 ? [] : [{ project_id: "p-1", name: "Snap Notes", parts: 1 }],
@@ -345,6 +347,7 @@ async function fakeGoogleAdsApi(
                     status: "untested",
                     credential_set: true,
                     needs_sign_in: false,
+                    demo: false,
                     expires_at: null,
                   },
                 ],

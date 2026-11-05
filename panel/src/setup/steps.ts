@@ -39,6 +39,12 @@ export const STEP_GROUPS: readonly { label: string; steps: readonly StepNumber[]
 /** Steps 5-7 set up the owner's own project; in demo mode the demo data brings its own projects and sources. */
 export const DEMO_SKIPPED_STEPS: readonly StepNumber[] = [5, 6, 7];
 
+/** Done's question before any data exists: a health check of what is connected (P13.27, R-23). */
+export const HEALTH_QUESTION = "What's connected in MIA and how fresh is the data?";
+/** Done's question once data exists: the question the founder came for (R-23). */
+export const FOUNDER_QUESTION =
+  "Using MIA, compare ad spend with revenue after refunds per campaign for the last 30 days.";
+
 /** A `?step=` value from the URL, or undefined when it is not a step number. */
 export function parseStep(value: unknown): StepNumber | undefined {
   const n = typeof value === "number" ? value : typeof value === "string" ? Number(value) : NaN;
@@ -56,9 +62,9 @@ export function resumeStep(auth: AuthStatus, setup: SetupState | null): StepNumb
   return setup.master_key.downloadable ? 3 : 4;
 }
 
-/** The step Back goes to: none on step 1, and demo mode skips the source steps. */
+/** The step Back goes to: none on step 1 or on Done (P13.27, R-23), and demo mode skips the source steps. */
 export function previousStep(step: StepNumber, demo: boolean): StepNumber | null {
-  if (step === 1) return null;
+  if (step === 1 || step === 9) return null;
   let previous = (step - 1) as StepNumber;
   while (demo && DEMO_SKIPPED_STEPS.includes(previous)) previous = (previous - 1) as StepNumber;
   return previous;

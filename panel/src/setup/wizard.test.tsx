@@ -14,7 +14,13 @@ import {
 } from "@/api/client";
 import { KEY_LOSS_LINE } from "@/lib/key-loss";
 import { createAppRouter } from "@/router";
-import { previousStep, resumeStep, shownStep } from "@/setup/steps";
+import {
+  FOUNDER_QUESTION,
+  HEALTH_QUESTION,
+  previousStep,
+  resumeStep,
+  shownStep,
+} from "@/setup/steps";
 import { expectAccessible } from "@/test/axe";
 
 const PASSWORD = "correct horse battery staple";
@@ -556,14 +562,22 @@ describe("setup wizard", () => {
     ).toBeInTheDocument();
     expect(screen.getByRole("heading", { level: 2, name: "Set up my apps" })).toBeInTheDocument();
     click("Try with demo data");
-    await screen.findByText(/Loading the demo data/);
+    // P13.27 (R-24): a spinner and the time it takes; Back waits until the load is done
+    const loading = await screen.findByText("Loading demo data… about a minute.");
+    expect(loading.querySelector("svg.animate-spin")).not.toBeNull();
+    expect(button("Back")).toBeDisabled();
     await screen.findByText(/The demo data is loaded/, {}, { timeout: 4000 });
+    expect(button("Back")).toBeEnabled();
     click("Continue");
 
     // 8. connect your agent: the project and source steps are skipped in demo mode
     await step("Connect your agent");
     const progress = screen.getByRole("navigation", { name: "Setup progress" });
-    expect(within(progress).getAllByText("(skipped in demo mode)")).toHaveLength(3);
+    // R-24: greyed with the reason, never struck through
+    expect(within(progress).getAllByText("Not needed for the demo")).toHaveLength(3);
+    for (const skipped of progress.querySelectorAll("[data-demo-skipped]")) {
+      expect(skipped.className).not.toMatch(/line-through/);
+    }
     expect(progress.querySelector('[aria-current="step"]')).toHaveTextContent("Connect your agent");
     // P13.21: the same flow as the Agents page: place, client, a token named after both, the steps
     expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual([
@@ -610,11 +624,13 @@ describe("setup wizard", () => {
     expect(within(checklist).queryByText(/Snap Notes/)).toBeNull();
     expect(within(checklist).queryByRole("link", { name: "Connect a source" })).toBeNull();
     expect(panel.projectId).toBeNull();
+    // R-23: the demo has data, so Done asks the founder's question; Done has no Back
     expect(screen.getByRole("region", { name: "Question for your agent" })).toHaveTextContent(
-      "What's connected in MIA and how fresh is the data?",
+      FOUNDER_QUESTION,
     );
     click("Copy Question for your agent");
-    expect(writeText).toHaveBeenCalledWith("What's connected in MIA and how fresh is the data?");
+    expect(writeText).toHaveBeenCalledWith(FOUNDER_QUESTION);
+    expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
     expect(screen.getByRole("link", { name: "Go to projects" })).toHaveAttribute("href", "/");
     expect(screen.getByRole("link", { name: "Open Agents" })).toHaveAttribute("href", "/agents");
     expect(panel.completed).toBe(true);
@@ -768,6 +784,10 @@ describe("setup wizard", () => {
     expect(sources.closest("li")).toHaveTextContent("(done)");
     expect(checklist.queryByText("Sources: none connected yet")).toBeNull();
     expect(screen.queryByText(/Connect a source so your agent has data/)).toBeNull();
+    // R-23: no data yet, so Done asks the health check, not the founder's question
+    expect(screen.getByRole("region", { name: "Question for your agent" })).toHaveTextContent(
+      HEALTH_QUESTION,
+    );
   });
 
   // Regression (O-02, E-01): the checkbox alone never enabled Continue on the key step.
@@ -1156,6 +1176,9 @@ describe("previousStep and shownStep", () => {
     expect(previousStep(1, false)).toBeNull();
     expect(previousStep(8, false)).toBe(7);
     expect(previousStep(8, true)).toBe(4);
+    // P13.27 (R-23): Done is the end of the wizard, without Back
+    expect(previousStep(9, false)).toBeNull();
+    expect(previousStep(9, true)).toBeNull();
     expect(previousStep(5, false)).toBe(4);
     expect(shownStep(undefined, 6, false)).toBe(6);
     expect(shownStep(9, 6, false)).toBe(6);

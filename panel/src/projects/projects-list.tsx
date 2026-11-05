@@ -36,6 +36,7 @@ import {
   projectSources,
   projectStatus,
   setupChecklist,
+  shownAliases,
   waitingSyncs,
 } from "@/projects/overview-state";
 import { useProjectUpdate } from "@/projects/shared";
@@ -181,9 +182,9 @@ function ProjectCard({
         </Link>
         <ChevronRightIcon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
       </h3>
-      {project.aliases.length === 0 ? null : (
+      {shownAliases(project.name, project.aliases).length === 0 ? null : (
         <p className="truncate text-sm text-muted-foreground">
-          Also called: {project.aliases.join(", ")}
+          Also called: {shownAliases(project.name, project.aliases).join(", ")}
         </p>
       )}
       {project.apps.length === 0 ? (

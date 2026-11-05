@@ -6,6 +6,7 @@ import {
   CircleHelpIcon,
   CircleXIcon,
   ClockIcon,
+  FlaskConicalIcon,
   HourglassIcon,
   KeyRoundIcon,
   Lock,
@@ -43,6 +44,7 @@ type StatusVariant = "success" | "warning" | "destructive" | "muted" | "info";
 const STATUS_STYLE: Readonly<
   Record<HealthKind, { icon: typeof CircleCheckIcon; variant: StatusVariant }>
 > = {
+  demo: { icon: FlaskConicalIcon, variant: "info" },
   failed: { icon: CircleXIcon, variant: "destructive" },
   data: { icon: CircleCheckIcon, variant: "success" },
   syncing: { icon: RefreshCwIcon, variant: "info" },

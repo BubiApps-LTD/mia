@@ -22,6 +22,8 @@ import {
   projectSources,
   projectStatus,
   setupChecklist,
+  shownAliases,
+  unassignedText,
   waitingSyncs,
 } from "@/projects/overview-state";
 import { createAppRouter } from "@/router";
@@ -97,6 +99,7 @@ function connection(
     expires_at: null,
     credential_set: true,
     needs_sign_in: false,
+    demo: false,
     writes_available: false,
     writes_enabled: false,
     projects: [],
@@ -165,6 +168,38 @@ const NO_UNASSIGNED: UnassignedList = {
   truncated: false,
   projects: [],
 };
+
+function unassignedItem(kind: UnassignedList["campaigns"][number]["kind"], value: string) {
+  return {
+    kind,
+    value,
+    source: "google_ads",
+    account_id: null,
+    name: value,
+    status: null,
+    reason: "unbound" as const,
+    assigned_project_id: null,
+    connections: [],
+  };
+}
+
+/** A connection of the demo data set: no credential, no sync job, data in the lake (P13.27). */
+function demoConnection(
+  over: Partial<ConnectionSummary> & { connection_id: string },
+): ConnectionSummary {
+  return connection({
+    credential_set: false,
+    demo: true,
+    sync: {
+      ...WITH_DATA,
+      has_data: false,
+      feeds_done: 0,
+      covered_through: null,
+      can_sync_now: false,
+    },
+    ...over,
+  });
+}
 
 describe("overview state", () => {
   it("counts only saved credentials the project owns or has a part bound from", () => {
@@ -404,6 +439,74 @@ describe("overview state", () => {
     expect(waitingSyncs([gads], "p-1", NOW)).toEqual([]);
   });
 
+  // Regression (P13.27, R-04): the demo's connections have no credential, so every demo project said
+  // "No source connected", the checklist asked to connect a source and nothing said what was unassigned.
+  it("counts demo connections as connected with a Demo data state", () => {
+    const projects = [project("p-1", "Habit Harbor", [app("a1", "Habit Harbor", "ios")])];
+    const connections = [
+      demoConnection({ connection_id: "rc", owner_project_id: "p-1" }),
+      demoConnection({
+        connection_id: "ads",
+        source: "google_ads",
+        display_name: "Google Ads",
+        level: "account",
+        projects: [{ project_id: "p-1", name: "Habit Harbor", parts: 2 }],
+      }),
+    ];
+    const sources = projectSources("p-1", connections, NOW);
+    expect(sources.map((x) => [x.name, x.state])).toEqual([
+      ["Google Ads", { kind: "demo", text: "Demo data" }],
+      ["RevenueCat", { kind: "demo", text: "Demo data" }],
+    ]);
+    const first = projects[0];
+    if (first === undefined) throw new Error("no project");
+    expect(projectStatus(first, sources, NOW)).toEqual({
+      kind: "demo",
+      text: "Demo data · 2 sources connected",
+    });
+    // never a first sync that waits: demo data never syncs
+    expect(waitingSyncs(connections, "p-1", NOW)).toEqual([]);
+    expect(waitingSyncs(connections, undefined, NOW)).toEqual([]);
+    // the checklist's next open step after a demo load is the agent
+    const items = setupChecklist({ setup: setupState(), projects, connections, mcp: mcp(false) });
+    expect(items.filter((i) => !i.done).map((i) => i.id)).toEqual(["agent"]);
+    // and no "connected, but no project uses it" row for the demo's own connections
+    expect(attentionItems({ connections, now: NOW })).toEqual([]);
+  });
+
+  it("names what has no project yet (P13.27, R-04)", () => {
+    const list = (campaigns: number, apps: number, units: number, truncated = false) => ({
+      ...NO_UNASSIGNED,
+      campaigns: Array.from({ length: campaigns }, (_, i) =>
+        unassignedItem("campaign", `c${String(i)}`),
+      ),
+      store_apps: Array.from({ length: apps }, (_, i) =>
+        unassignedItem("store_app", `s${String(i)}`),
+      ),
+      ad_units: Array.from({ length: units }, (_, i) => unassignedItem("ad_unit", `u${String(i)}`)),
+      truncated,
+    });
+    expect(unassignedText(list(0, 0, 0))).toBeNull();
+    expect(unassignedText(list(1, 0, 0))).toBe("1 campaign has no project yet");
+    expect(unassignedText(list(2, 0, 0))).toBe("2 campaigns have no project yet");
+    expect(unassignedText(list(1, 1, 0))).toBe("1 campaign and 1 store app have no project yet");
+    expect(unassignedText(list(2, 1, 3))).toBe(
+      "2 campaigns, 1 store app and 3 ad units have no project yet",
+    );
+    expect(unassignedText(list(0, 0, 1, true))).toBe("At least 1 ad unit has no project yet");
+    const items = attentionItems({ connections: [], unassigned: list(2, 0, 0), now: NOW });
+    expect(items.map((i) => [i.text, i.action.label])).toEqual([
+      ["2 campaigns have no project yet", "Assign"],
+    ]);
+  });
+
+  it("hides an alias that only repeats the name (P13.27, R-04)", () => {
+    expect(
+      shownAliases("Habit Harbor", ["habit harbor", " HABIT HARBOR ", "hh", "HH", ""]),
+    ).toEqual(["hh"]);
+    expect(shownAliases("Habit Harbor", [])).toEqual([]);
+  });
+
   it("states the project status in words", () => {
     const empty = project("p-1", "Kashbok");
     expect(projectStatus(empty, [])).toEqual({
@@ -590,6 +693,57 @@ describe("Projects page", () => {
       "/connections/ads",
     );
     expectNoBusinessNumbers();
+    await expectAccessible();
+  });
+
+  // Regression (P13.27, R-04): the demo projects on the Projects page read "No source connected".
+  it("shows demo projects as connected with Demo data, no repeated alias and named unassigned items", async () => {
+    const server = new FakeHome();
+    server.setup = {
+      ...setupState(),
+      mode: "demo",
+      demo: { status: "done", error: null },
+      project_id: null,
+    };
+    server.projects = [
+      {
+        ...project("p-habit", "Habit Harbor", [app("a1", "Habit Harbor", "ios")]),
+        aliases: ["habit harbor", "habits"],
+      },
+    ];
+    server.connections = [
+      demoConnection({ connection_id: "rc", owner_project_id: "p-habit" }),
+      demoConnection({
+        connection_id: "ads",
+        source: "google_ads",
+        display_name: "Google Ads",
+        level: "account",
+        projects: [{ project_id: "p-habit", name: "Habit Harbor", parts: 1 }],
+      }),
+    ];
+    server.unassigned = {
+      ...NO_UNASSIGNED,
+      campaigns: [unassignedItem("campaign", "c1"), unassignedItem("campaign", "c2")],
+    };
+    renderPanel(server, "/");
+    const cards = await screen.findByRole("list", { name: "Projects" });
+    const habit = within(cards).getByRole("link", { name: "Habit Harbor" }).closest("li");
+    if (habit === null) throw new Error("no card");
+    const card = within(habit);
+    await waitFor(() => {
+      expect(card.getByText("Demo data · 2 sources connected")).toBeInTheDocument();
+    });
+    expect(card.queryByText("No source connected")).toBeNull();
+    expect(card.getByText("Also called: habits")).toBeInTheDocument();
+    const checklist = await screen.findByRole("region", { name: "Finish setting up" });
+    expect(checklist.querySelector('[data-step="source"]')).toHaveTextContent("(done)");
+    expect(within(checklist).getByRole("link", { name: "Create token" })).toBeInTheDocument();
+    const attention = await screen.findByRole("list", { name: "Problems to fix" });
+    expect(
+      within(attention)
+        .getAllByRole("listitem")
+        .map((r) => r.textContent),
+    ).toEqual(["2 campaigns have no project yetAssign"]);
     await expectAccessible();
   });
 

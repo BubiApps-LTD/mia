@@ -1647,6 +1647,10 @@
             "title": "Credential Set",
             "type": "boolean"
           },
+          "demo": {
+            "title": "Demo",
+            "type": "boolean"
+          },
           "display_name": {
             "title": "Display Name",
             "type": "string"
@@ -1740,6 +1744,7 @@
           "status",
           "expires_at",
           "credential_set",
+          "demo",
           "needs_sign_in",
           "writes_available",
           "writes_enabled",

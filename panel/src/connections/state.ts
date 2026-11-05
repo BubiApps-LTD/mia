@@ -12,6 +12,7 @@ import { connectionsState, LEVEL_TEXT } from "@/sources/shared";
  * (P13.25). There is no bare "Connected".
  */
 export type HealthKind =
+  | "demo"
   | "failed"
   | "data"
   | "syncing"
@@ -32,6 +33,7 @@ export const STATUS_WORDS = {
   syncing: "Syncing",
   data: "Data available",
   failed: "Sync failed",
+  demo: "Demo data",
 } as const;
 
 /** The provider an OAuth-user source signs in with ("Sign in with Google"). */
@@ -48,7 +50,7 @@ export interface Health {
 
 export type HealthInput = Pick<
   ConnectionSummary,
-  "status" | "expires_at" | "credential_set" | "sync" | "needs_sign_in"
+  "status" | "expires_at" | "credential_set" | "sync" | "needs_sign_in" | "demo"
 >;
 
 /**
@@ -59,6 +61,8 @@ export type HealthInput = Pick<
  * key its data state (`dataState`).
  */
 export function connectionHealth(c: HealthInput, now: Date = new Date()): Health {
+  // P13.27 (R-04): the demo data set's connections have data but no credential and never sync
+  if (c.demo) return { kind: "demo", text: STATUS_WORDS.demo };
   if (c.status === "disconnected" && !c.credential_set) {
     return { kind: "no_credential", text: "Disconnected" };
   }
@@ -123,6 +127,7 @@ export function noSyncReason(
   c: HealthInput & Pick<ConnectionSummary, "source">,
   now: Date = new Date(),
 ): string | null {
+  if (c.demo) return "Sample data, never syncs";
   if (c.sync.activity !== "idle" || c.sync.next_run_at !== null) return null;
   const health = connectionHealth(c, now);
   switch (health.kind) {
@@ -149,10 +154,11 @@ const HEALTH_RANK: Readonly<Record<HealthKind, number>> = {
   untested: 3,
   failed: 4,
   data: 5,
-  syncing: 6,
-  queued: 7,
-  verified: 8,
-  no_credential: 9,
+  demo: 6,
+  syncing: 7,
+  queued: 8,
+  verified: 9,
+  no_credential: 10,
 };
 
 /**
@@ -179,9 +185,11 @@ export function cardHealth(
   summaries: readonly ConnectionSummary[] | undefined,
   now: Date = new Date(),
 ): Health | null {
-  const connected = card.connections.filter((c) => c.credential_set);
-  if (connected.length === 0) return null;
   const byId = new Map((summaries ?? []).map((c) => [c.connection_id, c]));
+  const connected = card.connections.filter(
+    (c) => c.credential_set || byId.get(c.connection_id)?.demo === true,
+  );
+  if (connected.length === 0) return null;
   const full = connected.map((c) => byId.get(c.connection_id));
   if (full.every((c) => c !== undefined)) return combinedHealth(full, now);
   const [first] = connected

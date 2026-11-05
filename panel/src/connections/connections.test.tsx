@@ -24,6 +24,7 @@ import {
 } from "@/connections/feeds";
 import { expiryText } from "@/connections/shared";
 import {
+  cardHealth,
   combinedHealth,
   connectionHealth,
   connectionProjects,
@@ -106,6 +107,7 @@ class FakeConnections {
       expires_at: this.expiresAt,
       credential_set: this.credential !== null,
       needs_sign_in: this.needsSignIn,
+      demo: false,
       writes_available: this.writesAvailable,
       writes_enabled: this.writeCredential !== null,
       projects: [
@@ -441,6 +443,18 @@ describe("connections", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  // Regression (P13.27, R-04): the demo's connections read "No credential" on Connections
+  it("shows the demo's connections with a Demo data badge", async () => {
+    const server = new FakeConnections();
+    server.listed = [{ ...server.summary(), status: "active", credential_set: false, demo: true }];
+    renderPanel(server, "/connections");
+    const table = await screen.findByRole("table", { name: "Saved connections" });
+    const row = within(table).getByRole("row", { name: /Example Ads/ });
+    expect(within(row).getByText("Demo data")).toBeInTheDocument();
+    expect(row).toHaveTextContent("Sample data, never syncs");
+    expect(row).not.toHaveTextContent("No credential");
   });
 
   it("opens the catalog from the header in a dialog with Close and Esc", async () => {
@@ -1087,6 +1101,7 @@ describe("connection state words (P13.10)", () => {
     expires_at: null,
     credential_set: true,
     needs_sign_in: false,
+    demo: false,
     sync: { ...IDLE, has_data: true },
   };
 
@@ -1115,6 +1130,46 @@ describe("connection state words (P13.10)", () => {
     expect(connectionHealth(base, now)).toEqual({ kind: "data", text: "Data available" });
   });
 
+  // Regression (P13.27, R-04): a demo connection has no credential and read "No credential"
+  it("reads a demo connection as Demo data that never syncs", () => {
+    const demo = {
+      ...base,
+      source: "revenuecat",
+      credential_set: false,
+      demo: true,
+      last_sync_at: null,
+      sync: { ...IDLE, can_sync_now: false },
+    };
+    expect(connectionHealth(demo, now)).toEqual({ kind: "demo", text: "Demo data" });
+    expect(syncLine(demo, now)).toBeNull();
+    expect(firstSyncLine({ ...demo, display_name: "RevenueCat" }, now)).toBeNull();
+    expect(noSyncReason(demo, now)).toBe("Sample data, never syncs");
+    // a real problem still comes first; demo ranks next to data
+    expect(combinedHealth([demo, { ...base, status: "auth_error" }], now)?.kind).toBe("attention");
+    expect(combinedHealth([demo, base], now)?.kind).toBe("data");
+    const card = {
+      source: "revenuecat",
+      connections: [
+        {
+          connection_id: "conn-rc",
+          display_name: "RevenueCat",
+          level: "project" as const,
+          owner_project_id: "p-1",
+          status: "active",
+          credential_set: false,
+          needs_sign_in: false,
+          expires_at: null,
+        },
+      ],
+    } as unknown as Parameters<typeof cardHealth>[0];
+    const summary = {
+      ...demo,
+      connection_id: "conn-rc",
+    } as unknown as ConnectionSummary;
+    expect(cardHealth(card, [summary], now)).toEqual({ kind: "demo", text: "Demo data" });
+    expect(cardHealth(card, [], now)).toBeNull();
+  });
+
   it("says when the last sync was, relative within a week", () => {
     expect(lastSyncText(null, now)).toBe("Never");
     expect(lastSyncText("2026-10-31T11:59:40Z", now)).toBe("Just now");
@@ -1134,6 +1189,7 @@ describe("data readiness (P13.18)", () => {
     expires_at: null,
     credential_set: true,
     needs_sign_in: false,
+    demo: false,
     last_sync_at: null,
     sync: IDLE,
   };
@@ -1308,6 +1364,7 @@ describe("one source state everywhere (P13.25)", () => {
       expires_at: null,
       credential_set: true,
       needs_sign_in: false,
+      demo: false,
       sync: { ...IDLE },
     };
     expect(noSyncReason({ ...c, status: "untested", needs_sign_in: true }, now)).toBe(
@@ -1333,6 +1390,7 @@ describe("one source state everywhere (P13.25)", () => {
       expires_at: null,
       credential_set: true,
       needs_sign_in: false,
+      demo: false,
       last_sync_at: null,
       sync: { ...IDLE, feeds_failed: 1 },
     };

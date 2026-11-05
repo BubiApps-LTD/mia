@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { App } from "@/app";
@@ -347,6 +347,29 @@ describe("Agent connection starts with where the agent runs (P13.21)", () => {
     expect(screen.queryByLabelText("Token name")).toBeNull();
     await choose("On this server");
     expect(await screen.findByLabelText("Token name")).toBeInTheDocument();
+  });
+
+  // Regression (P13.27, R-11): Claude Desktop on "On this server" got a 127.0.0.1 address with no word
+  // that a desktop client usually runs on the owner's own computer.
+  it("warns when a desktop client is set up on this server without a public address", async () => {
+    renderPanel(new FakeMcp());
+    await screen.findByLabelText("Token name");
+    const warning = () => document.querySelector("[data-desktop-warning]");
+    expect(warning()).toHaveTextContent("Claude Desktop usually runs on your own computer.");
+    expect(
+      within(warning() as HTMLElement).getByRole("link", { name: "Set up remote access" }),
+    ).toHaveAttribute("href", "/settings/general");
+    await choose("Cursor");
+    expect(warning()).toHaveTextContent("Cursor usually runs on your own computer.");
+    await choose("Claude Code");
+    expect(warning()).toBeNull();
+    // with a public address the place defaults to another computer; this server then needs no warning
+    cleanup();
+    renderPanel(remoteServer());
+    await screen.findByLabelText("Token name");
+    await choose("On this server");
+    expect(await screen.findByLabelText("Token name")).toBeInTheDocument();
+    expect(warning()).toBeNull();
   });
 
   it("defaults to another computer with a public address and offers ChatGPT without a token", async () => {

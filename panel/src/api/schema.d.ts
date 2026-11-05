@@ -2201,6 +2201,8 @@ export interface components {
             connection_id: string;
             /** Credential Set */
             credential_set: boolean;
+            /** Demo */
+            demo: boolean;
             /** Display Name */
             display_name: string;
             /** Expires At */

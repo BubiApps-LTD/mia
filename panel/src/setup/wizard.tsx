@@ -2,7 +2,7 @@
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
-import { CheckIcon, CircleCheckIcon, CircleIcon, MinusIcon } from "lucide-react";
+import { CheckIcon, CircleCheckIcon, CircleIcon, Loader2Icon, MinusIcon } from "lucide-react";
 import { type ReactNode, type SyntheticEvent, useEffect, useId, useRef, useState } from "react";
 
 import {
@@ -44,6 +44,8 @@ import { KeyStep } from "@/setup/key-step";
 import { StepActions } from "@/setup/step-actions";
 import {
   DEMO_SKIPPED_STEPS,
+  FOUNDER_QUESTION,
+  HEALTH_QUESTION,
   parseStep,
   previousStep,
   resumeStep,
@@ -59,7 +61,6 @@ import { connectedOf } from "@/sources/shared";
 
 const PASSWORD_MIN = 12;
 const CALLS_POLL_MS = 5_000;
-const AGENT_QUESTION = "What's connected in MIA and how fresh is the data?";
 
 // --- the grouped vertical stepper --------------------------------------------------------------------------
 
@@ -143,11 +144,14 @@ function StepperItem({
   );
   const row = "flex items-center gap-2 rounded-md px-2 py-1 text-sm";
   if (skipped) {
+    // R-24: greyed with the reason, never struck through (a strikethrough reads as an error)
     return (
-      <li className={cn(row, "text-muted-foreground line-through")}>
+      <li className={cn(row, "text-muted-foreground")} data-demo-skipped="">
         {marker}
-        {name}
-        <span className="sr-only"> (skipped in demo mode)</span>
+        <span className="flex min-w-0 flex-col">
+          {name}
+          <span className="text-xs">Not needed for the demo</span>
+        </span>
       </li>
     );
   }
@@ -478,10 +482,12 @@ function ModeStep({
   if (demo !== null && demo.status === "running") {
     return (
       <>
-        <p role="status" aria-live="polite">
-          Loading the demo data and building the warehouse. This takes a minute or two.
+        <p role="status" aria-live="polite" className="flex items-center gap-2">
+          <Loader2Icon className="size-4 shrink-0 animate-spin" aria-hidden="true" />
+          Loading demo data… about a minute.
         </p>
-        <StepActions />
+        {/* R-24: Back waits until the load is done */}
+        <StepActions backDisabled />
       </>
     );
   }
@@ -895,6 +901,8 @@ function DoneStep({ setup }: { setup: SetupState }) {
   const keySaved = !key.generated || key.downloaded_at !== null;
   const demo = setup.mode === "demo" && setup.demo.status === "done";
   const sourcesReady = sourceCount > 0 || demo;
+  // R-23: the founder's question once there is data to answer it, the health check before
+  const hasData = demo || (connections.data ?? []).some((c) => c.demo || c.sync.has_data);
 
   return (
     <>
@@ -978,7 +986,12 @@ function DoneStep({ setup }: { setup: SetupState }) {
           ? "Ask your agent:"
           : "Connect a source so your agent has data to read, then ask your agent:"}
       </p>
-      <CodeBlock code={{ label: "Question for your agent", text: AGENT_QUESTION }} />
+      <CodeBlock
+        code={{
+          label: "Question for your agent",
+          text: hasData ? FOUNDER_QUESTION : HEALTH_QUESTION,
+        }}
+      />
       <StepActions>
         <Button asChild>
           <Link to="/">Go to projects</Link>

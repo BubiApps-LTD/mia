@@ -132,6 +132,8 @@ class ConnectionSummary(_Body):
     expires_at: str | None
     """When the credential or token stops working (ISO 8601 UTC), if the source has an expiry."""
     credential_set: bool
+    demo: bool
+    """A connection of the demo data set (P13.27, R-04): it has demo data in the lake and never syncs."""
     needs_sign_in: bool
     """A saved user-OAuth client (Google Ads) without its sign-in token: nothing syncs (P13.25)."""
     writes_available: bool
@@ -306,6 +308,17 @@ def _own_covered(pulled_through: date | None, published: str | None) -> str | No
     return min(pulled_through.isoformat(), published)
 
 
+def is_demo(status: str, credential_set: bool) -> bool:
+    """A connection the demo data set registered (``mia demo`` or the wizard's demo choice, P13.27).
+
+    The panel and the GitHub flow create a connection only together with its credential (``untested``
+    or, for GitHub, ``active`` after its test); Disconnect sets ``disconnected``. So an ``active``
+    connection without a saved credential is one the demo registered: its data sits in the lake and the
+    scheduler never pulls it.
+    """
+    return status == "active" and not credential_set
+
+
 def needs_sign_in(vault: Vault, spec: ConnectorSpec | None, connection_id: str) -> bool:
     """A saved OAuth-user credential (client ID and secret) without the token the browser sign-in adds.
 
@@ -385,6 +398,7 @@ def _summary(
         status=c.status,
         expires_at=_iso(c.expires_at),
         credential_set=credential_set,
+        demo=is_demo(c.status, credential_set),
         needs_sign_in=signed_out,
         writes_available=c.source in PLATFORMS,
         writes_enabled=c.source in PLATFORMS and vault.exists(write_credential_record_id(c.connection_id)),

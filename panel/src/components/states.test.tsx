@@ -393,6 +393,7 @@ describe("motion per the design spec", () => {
           expires_at: null,
           credential_set: true,
           needs_sign_in: false,
+          demo: false,
           sync: SYNCED,
         }}
       />,
@@ -407,6 +408,7 @@ describe("motion per the design spec", () => {
           expires_at: null,
           credential_set: true,
           needs_sign_in: false,
+          demo: false,
           sync: SYNCED,
         }}
       />,

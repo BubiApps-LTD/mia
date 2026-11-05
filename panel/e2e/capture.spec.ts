@@ -482,7 +482,7 @@ async function walkDemo(page: Page): Promise<void> {
   await page.getByRole("button", { name: "Try with demo data" }).click();
   // the load polls every second on purpose, so this one capture does not wait for a quiet API
   await shoot(page, "demo-loading", "page", {
-    ready: page.getByText(/^Loading the demo data/),
+    ready: page.getByText(/^Loading demo data/),
     live: true,
   });
   await expect(page.getByText(/^The demo data is loaded/)).toBeVisible({

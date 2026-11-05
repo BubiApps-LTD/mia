@@ -20,6 +20,7 @@ from fastapi.testclient import TestClient
 from mia.app import create_app
 from mia.connectors.base.jobs import credential_hold
 from mia.connectors.base.spec import ConnectorSpec, load_spec
+from mia.demo.generator import build_world, register_projects
 from mia.panel_api.security import CSRF_HEADER, SESSION_COOKIE, csrf_token
 from mia.scheduler import JobKind, JobQueue, Priority
 from mia.state import SqliteRecordStore
@@ -628,3 +629,29 @@ def test_an_api_key_source_never_needs_sign_in(client: TestClient) -> None:
     _fresh(client)
     _put(client, "/api/connections/conn-new/credential", {"values": {"token": "t"}})
     assert client.get("/api/connections/conn-new").json()["connection"]["needs_sign_in"] is False
+
+
+def test_demo_connections_are_marked_and_a_saved_credential_ends_the_mark(data_dir: Path) -> None:
+    """P13.27 (R-04): the demo data set's connections (no credential, never synced) say ``demo``."""
+    with TestClient(create_app()) as c:
+        assert c.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        store = ProjectStore(c.app.state.state_engine)  # type: ignore[attr-defined]
+        register_projects(store, build_world())
+        listed = c.get("/api/connections").json()
+        assert listed
+        assert all(x["demo"] is True and x["credential_set"] is False for x in listed)
+        first = listed[0]["connection_id"]
+        # the owner's own connection (saved with its credential) and a disconnected one are never demo
+        store.set_connection_status(first, "untested")
+        store.add_connection(
+            "conn-own", source="revenuecat", level="account", display_name="Own", status="untested"
+        )
+        store.add_connection(
+            "conn-gone", source="revenuecat", level="account", display_name="Gone", status="disconnected"
+        )
+        by_id = {x["connection_id"]: x for x in c.get("/api/connections").json()}
+        assert (by_id[first]["demo"], by_id["conn-own"]["demo"], by_id["conn-gone"]["demo"]) == (
+            False,
+            False,
+            False,
+        )
