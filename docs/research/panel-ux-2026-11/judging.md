@@ -73,3 +73,13 @@ On the P13.15 captures (light and dark), blind, with the old panel as calibratio
 
 All three call it usable for a guided internal pilot and not yet an 8. The persona ("Jake") would keep setting it up the same evening. Common to all: connection versus data readiness, the connection detail page, where the agent runs, and honest completion states. The issues are in [verify-round1.md](verify-round1.md); the polish round is P13.18–P13.24, then round 2.
 
+## Built panel, round 2 (after P13.18–P13.24)
+
+| Judge | task-clarity | exits-and-states | hierarchy | consistency | accessibility | visual-craft | brand-fit | Mean | Gate |
+|---|---|---|---|---|---|---|---|---|---|
+| Claude ux-1 | 7 | 5 | 7 | 6 | 6 | 7 | 8 | 6.57 | fail (17 defects, 6 major) |
+| Claude ux-2 | 7 | 5 | 7 | 6 | 6 | 7 | 8 | 6.57 | fail (14 defects, 5 major; lowest 5) |
+| Codex GPT-6.1 Sol (Grok balance exhausted) | 7 | 6 | 8 | 6 | 7 | 8 | 8 | 7.14 | fail (6 major, 7 minor) |
+
+Round 1 issues V-01…V-42: 33 fixed, 9 partly, none open or regressed. The judges' drop in exits-and-states comes from states that contradict each other across screens (Done vs project, Connections vs project, header vs feed rows, demo projects), listed as R-01…R-28 in [verify-round2.md](verify-round2.md). The judging limit of two rounds is reached; the concrete defects are fixed in P13.25–P13.28 and checked by a defect checker, and the owner decides on the gate (M25).
+

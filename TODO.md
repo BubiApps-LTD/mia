@@ -24,7 +24,7 @@ NOT_STARTED · IN_PROGRESS (at least one task done) · BLOCKED (only manual task
 | P10 | BLOCKED | Remote access, OAuth, backup | P10.07 (⏸M24 public HTTPS name; P10.01–P10.06, P10.08 done, phase recorded) |
 | P11 | BLOCKED | Pilot | P11.03 (waits on P13 (O-06, closed with G-VISUAL M25) and ⏸M22 owner panel setup; pilot server up 2026-11-04; P11.04–P11.09 wait on P11.03; P11.01, P11.02, P11.10, P11.11, P11.12 done, phase recorded; P11.13 open: connector pulls are not wired into the app's scheduler) |
 | P12 | BLOCKED | Open source launch preparation | P12.12 (⏸M21 waits on the first scheduled routine run; P12.09 ⏸M20 needs a person; P12.07 ⏸M12, P12.08 ⏸M02,M08, P12.10 ⏸M07,M08,M13,M14; P12.01–P12.06, P12.11, P12.13, P12.14 done, phase recorded) |
-| P13 | IN_PROGRESS | Panel UX round | P13.16 (verification round 2 after polish P13.18–P13.24; P13.01–P13.15, P13.17–P13.24 done, phase recorded after polish round 1, K2 PASS; M25 G-VISUAL after P13.16) |
+| P13 | IN_PROGRESS | Panel UX round | P13.25 (judging round 2 failed on contradicting states; defect closure P13.25–P13.28, then P13.16 closes with the owner, M25) |
 
 ## Next task
 `infra/scripts/gate next` (one task) · `gate next --list` (everything an agent can do) · `gate next --summary` · workflow: `/isler` (chain plan), `/faz zincir`
@@ -291,7 +291,7 @@ infra/scripts/gate verify:smoke
 - [x] ⛓P13.06,P13.07,P13.08,P13.09,P13.10,P13.11,P13.12 **P13.13 — States and motion.** Spec: [P13 tasks](docs/research/panel-ux-2026-11/p13-tasks.md#p1313--states-and-motion).
 - [x] ⛓P13.13 **P13.14 — Copy pass.** Spec: [P13 tasks](docs/research/panel-ux-2026-11/p13-tasks.md#p1314--copy-pass).
 - [x] ⛓P13.14 **P13.15 — Screen capture harness.** Spec: [P13 tasks](docs/research/panel-ux-2026-11/p13-tasks.md#p1315--screen-capture-harness).
-- [ ] ⛓P13.24 **P13.16 — End-to-end persona flow and round gates.** Spec: [P13 tasks](docs/research/panel-ux-2026-11/p13-tasks.md#p1316--end-to-end-persona-flow-and-round-gates).
+- [ ] ⛓P13.28 **P13.16 — End-to-end persona flow and round gates.** Spec: [P13 tasks](docs/research/panel-ux-2026-11/p13-tasks.md#p1316--end-to-end-persona-flow-and-round-gates).
 - [x] **P13.17 — App-edit test picks apps by id.** Spec: [P13 tasks](docs/research/panel-ux-2026-11/p13-tasks.md#p1317--app-edit-test-picks-apps-by-id). Kaynak: P13 faz review.
 - [x] **P13.18 — Data readiness instead of a bare "Connected".** Spec: [polish round 1](docs/research/panel-ux-2026-11/polish-round1.md#p1318--data-readiness-instead-of-a-bare-connected); fixes V-01.
 - [x] **P13.19 — Connection detail page as a status summary.** Spec: [polish round 1](docs/research/panel-ux-2026-11/polish-round1.md#p1319--connection-detail-page-as-a-status-summary); fixes V-03, V-08, V-22.
@@ -300,6 +300,10 @@ infra/scripts/gate verify:smoke
 - [x] **P13.22 — Wizard and sign-in fixes.** Spec: [polish round 1](docs/research/panel-ux-2026-11/polish-round1.md#p1322--wizard-and-sign-in-fixes); fixes V-09, V-13, V-14, V-23, V-24, V-25, V-31, V-32, V-33, V-21.
 - [x] ⛓P13.22 **P13.23 — Copy and visual polish across the panel.** Spec: [polish round 1](docs/research/panel-ux-2026-11/polish-round1.md#p1323--copy-and-visual-polish-across-the-panel); fixes V-10, V-11, V-12, V-15, V-17, V-18, V-20, V-27, V-28, V-30, V-34–V-41.
 - [x] ⛓P13.23 **P13.24 — Capture harness and e2e completeness.** Spec: [polish round 1](docs/research/panel-ux-2026-11/polish-round1.md#p1324--capture-harness-and-e2e-completeness); fixes V-42.
+- [ ] **P13.25 — One source state everywhere.** Spec: [polish round 2](docs/research/panel-ux-2026-11/polish-round2.md#p1325--one-source-state-everywhere); fixes R-01, R-02, R-03, R-05, R-06, R-13, R-25.
+- [ ] ⛓P13.25 **P13.26 — Google Ads, writes and guardrails in plain words.** Spec: [polish round 2](docs/research/panel-ux-2026-11/polish-round2.md#p1326--google-ads-writes-and-guardrails-in-plain-words); fixes R-07–R-10, R-12, R-27.
+- [ ] ⛓P13.25 **P13.27 — Demo path and agent placement.** Spec: [polish round 2](docs/research/panel-ux-2026-11/polish-round2.md#p1327--demo-path-and-agent-placement); fixes R-04, R-11, R-23, R-24.
+- [ ] ⛓P13.26,P13.27 **P13.28 — Accessibility and copy polish.** Spec: [polish round 2](docs/research/panel-ux-2026-11/polish-round2.md#p1328--accessibility-and-copy-polish); fixes R-14–R-22, R-26.
 
 ### Kabul kriterleri
 - Owner items O-01…O-05 visibly closed: sidebar on every page, Back everywhere, the key gate correct, Sources on one screen with a dialog per provider, real provider logos (by the ADR-0035 source rule; each monogram fallback listed with its reason), both themes legible as rendered.
