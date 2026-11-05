@@ -2133,6 +2133,8 @@ export interface components {
             display_name: string;
             /** Expires At */
             expires_at: string | null;
+            /** Last Sync At */
+            last_sync_at: string | null;
             /**
              * Level
              * @enum {string}

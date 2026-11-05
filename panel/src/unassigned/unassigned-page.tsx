@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { useQueryClient } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
+import { CircleCheckIcon, InboxIcon } from "lucide-react";
 import { type SyntheticEvent, useId, useState } from "react";
 
 import type { UnassignedItem, UnassignedList } from "@/api/client";
@@ -8,7 +10,16 @@ import { errorMessage, useApi } from "@/api/context";
 import { PROJECTS_QUERY_KEY, UNASSIGNED_QUERY_KEY, useUnassigned } from "@/api/queries";
 import { ErrorText } from "@/components/form";
 import { Button } from "@/components/ui/button";
+import {
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "@/components/ui/empty";
 import { formatUtc } from "@/connections/shared";
+import { unassignedCount } from "@/connections/state";
 import { SELECT_CLASS } from "@/projects/shared";
 
 type Project = UnassignedList["projects"][number];
@@ -129,7 +140,10 @@ function UnassignedRow({ item, projects }: { item: UnassignedItem; projects: Pro
       </div>
       {item.connections.length === 0 ? (
         <p className="text-sm text-muted-foreground">
-          No connection of {item.source} is saved; add one on a project&apos;s source cards first.
+          No connection of {item.source} is saved.{" "}
+          <Link to="/connections" className="underline">
+            Connect it on Connections
+          </Link>
         </p>
       ) : (
         <form className="flex flex-wrap items-end gap-2" onSubmit={(e) => void assign(e)}>
@@ -189,6 +203,35 @@ function UnassignedRow({ item, projects }: { item: UnassignedItem; projects: Pro
   );
 }
 
+/** The page's empty state: what is (not) there, and the way to Connections. */
+function UnassignedEmpty({
+  icon,
+  title,
+  text,
+}: {
+  icon: "inbox" | "done";
+  title: string;
+  text: string;
+}) {
+  const Icon = icon === "inbox" ? InboxIcon : CircleCheckIcon;
+  return (
+    <Empty className="border-2 border-dashed border-border">
+      <EmptyHeader>
+        <EmptyMedia variant="icon">
+          <Icon aria-hidden="true" />
+        </EmptyMedia>
+        <EmptyTitle>{title}</EmptyTitle>
+        <EmptyDescription>{text}</EmptyDescription>
+      </EmptyHeader>
+      <EmptyContent>
+        <Button asChild variant="outline">
+          <Link to="/connections">Go to connections</Link>
+        </Button>
+      </EmptyContent>
+    </Empty>
+  );
+}
+
 /**
  * The Unassigned page: campaigns, store apps and ad units the sources report that belong to no project.
  * Their data mixes into no project (U-09) until they are assigned here.
@@ -200,16 +243,22 @@ export function UnassignedPage() {
     <section className="space-y-6">
       <h1 className="text-2xl font-semibold">Needs project assignment</h1>
       <p className="text-muted-foreground">
-        Campaigns, store apps and ad units the sources report that belong to no project. Their data
-        goes to no project until you assign them; an assignment moves their whole history with the
-        next warehouse run.
+        Campaigns, apps and ad units MIA found that aren&apos;t in a project yet. Assign them and
+        their full history moves over on the next warehouse run.
       </p>
       {unassigned.isError ? <ErrorText>{unassigned.error.message}</ErrorText> : null}
       {data === undefined ? null : data.generation === null ? (
-        <p className="text-muted-foreground">
-          Nothing has been pulled into the warehouse yet. Unassigned items appear after the first
-          warehouse run.
-        </p>
+        <UnassignedEmpty
+          icon="inbox"
+          title="Nothing pulled yet"
+          text="Nothing has been pulled into the warehouse yet. Items without a project appear after the first warehouse run."
+        />
+      ) : unassignedCount(data) === 0 ? (
+        <UnassignedEmpty
+          icon="done"
+          title="Everything is in a project"
+          text="Every campaign, app and ad unit the sources report belongs to a project."
+        />
       ) : (
         <>
           <p className="text-sm text-muted-foreground">

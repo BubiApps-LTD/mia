@@ -27,6 +27,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { SignInSection } from "@/connections/connection-page";
+import { FailureText, TestOutcome } from "@/connections/parts";
 import { expiryText } from "@/connections/shared";
 import { SELECT_CLASS, SELECTOR_LABELS, useProjectUpdate } from "@/projects/shared";
 import { credentialLabel } from "@/sources/field-label";
@@ -648,31 +649,6 @@ function ManageView({
       </DialogFooter>
     </div>
   );
-}
-
-function FailureText({ error }: { error: CardError }) {
-  return (
-    <div role="alert" className="space-y-1 text-sm">
-      <p className="font-medium text-destructive">{error.reason}</p>
-      {error.fix_url === null ? null : (
-        <a href={error.fix_url} target="_blank" rel="noreferrer noopener" className="underline">
-          How to fix this
-        </a>
-      )}
-    </div>
-  );
-}
-
-function TestOutcome({ test }: { test: ConnectionTestResult | null }) {
-  if (test === null) return null;
-  if (test.ok) {
-    return (
-      <p role="status" className="text-sm">
-        Connection works. {test.message}
-      </p>
-    );
-  }
-  return test.error === null ? null : <FailureText error={test.error} />;
 }
 
 function useConnectionTest(connectionId: string) {

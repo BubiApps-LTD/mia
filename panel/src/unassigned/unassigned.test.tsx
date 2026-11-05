@@ -279,6 +279,33 @@ describe("unassigned", () => {
     server.generation = null;
     renderPanel(server);
     await screen.findByText(/Nothing has been pulled into the warehouse yet/);
+    // P13.10: the empty state has an action
+    expect(screen.getByRole("link", { name: "Go to connections" })).toHaveAttribute(
+      "href",
+      "/connections",
+    );
+  });
+
+  it("says everything is in a project, with a way back to Connections (P13.10)", async () => {
+    const server = new FakeUnassigned();
+    server.campaigns = [];
+    server.storeApps = [];
+    renderPanel(server);
+    await screen.findByText("Everything is in a project");
+    expect(screen.queryByRole("heading", { level: 2 })).toBeNull();
+    expect(screen.getByRole("link", { name: "Go to connections" })).toHaveAttribute(
+      "href",
+      "/connections",
+    );
+  });
+
+  it("links an item without a saved connection to Connections, not a dead end (P13.10)", async () => {
+    renderPanel(new FakeUnassigned());
+    const apps = await screen.findByRole("list", { name: "Store apps" });
+    expect(within(apps).getByRole("link", { name: "Connect it on Connections" })).toHaveAttribute(
+      "href",
+      "/connections",
+    );
   });
 
   it("is linked from the sidebar (P13.04)", async () => {

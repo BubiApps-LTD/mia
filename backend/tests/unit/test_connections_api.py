@@ -99,6 +99,7 @@ def test_list_shows_projects_expiry_and_streams(client: TestClient) -> None:
         {"project_id": "p-snap", "name": "Snap Notes", "parts": 2},
     ]
     assert (ex["streams_on"], ex["streams_total"]) == (2, 2)
+    assert ex["last_sync_at"] is None  # no pull has finished yet
     rc = listed[1]
     assert (rc["level"], rc["owner_project_id"], rc["streams_total"]) == ("project", "p-snap", 0)
 
@@ -268,3 +269,8 @@ def test_backfill_progress_last_success_and_recent_errors(client: TestClient) ->
         ("insights_daily_country", "backfill", "401 token rejected")
     ]
     assert detail["errors"][0]["failed_at"] == "2026-10-31T12:05:00Z"
+    # P13.10: the newest successful pull of any stream is the connection's "Last sync", on the list too
+    assert detail["connection"]["last_sync_at"] == "2026-10-31T12:00:00Z"
+    listed = {c["connection_id"]: c for c in client.get("/api/connections").json()}
+    assert listed["conn-ex"]["last_sync_at"] == "2026-10-31T12:00:00Z"
+    assert listed["conn-rc"]["last_sync_at"] is None

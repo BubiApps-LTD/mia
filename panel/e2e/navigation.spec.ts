@@ -45,6 +45,7 @@ const CONNECTION = {
   projects: [],
   streams_on: 1,
   streams_total: 1,
+  last_sync_at: null,
 };
 
 const API: Record<string, unknown> = {
@@ -70,6 +71,38 @@ const API: Record<string, unknown> = {
     },
   },
   "/api/connections": [CONNECTION],
+  // P13.10: the detail page of that connection, with one stream and one recent error
+  "/api/connections/conn-rc": {
+    connection: CONNECTION,
+    connector_available: true,
+    user_oauth: false,
+    credential_fields: [],
+    bindings: [],
+    streams: [
+      {
+        name: "subscriptions",
+        enabled: true,
+        every: "6h",
+        declared_every: "6h",
+        overridden: false,
+        restatement_days: 7,
+        backfill_depth_days: 730,
+        retention_window_days: null,
+        last_success_at: null,
+        backfill: { total: 0, done: 0, failed: 0, pending: 0 },
+      },
+    ],
+    errors: [
+      {
+        stream: "subscriptions",
+        kind: "pull",
+        window_start: null,
+        window_end: null,
+        failed_at: "2026-10-31T12:00:00Z",
+        error: "401 key rejected",
+      },
+    ],
+  },
   "/api/mcp": { endpoint: "http://127.0.0.1/mcp", public_url: null, projects: [], tokens: [] },
   "/api/projects": [PROJECT],
   "/api/projects/p-1": { project: PROJECT, bindings: [], connections: [] },
@@ -245,6 +278,27 @@ test("the keyboard reaches the skip link first and the page content through it",
   ).toBeFocused();
 });
 
+test("Connections lists the mark, kind, status, last sync and projects (P13.10)", async ({
+  page,
+}) => {
+  await openAt(page, "/connections");
+  const row = page.getByRole("table", { name: "Saved connections" }).getByRole("row").nth(1);
+  await expect(row.locator("[data-mark-tone]")).toBeVisible();
+  await expect(row).toContainText("Project-only");
+  await expect(row).toContainText("Needs attention");
+  await expect(row).toContainText("Never");
+  await expect(row).toContainText("Not assigned");
+  await row.getByRole("link", { name: "RevenueCat" }).click();
+  await expect(page).toHaveURL(/\/connections\/conn-rc$/);
+  await expect(page.getByRole("heading", { level: 2 })).toHaveText([
+    "Assignments",
+    "Data feeds",
+    "Credential",
+    "Errors",
+  ]);
+  await expect(page.getByRole("button", { name: "Assign to a project" })).toBeVisible();
+});
+
 test("an app row keeps its monogram when the icon endpoint answers 404 (P13.09)", async ({
   page,
 }) => {
@@ -277,6 +331,10 @@ for (const theme of ["light", "dark"] as const) {
       await openAt(page, path);
       expect(await blockingFindings(page), `axe on ${path} (${theme})`).toEqual([]);
     }
+    // P13.10: a connection's detail page with its status header and actions
+    await openAt(page, "/connections/conn-rc");
+    await expect(page.getByRole("group", { name: "Connection actions" })).toBeVisible();
+    expect(await blockingFindings(page), `axe on a connection (${theme})`).toEqual([]);
     // P13.09: the app dialog open over the Apps tab
     await openAt(page, "/projects/p-1/apps");
     await page.getByRole("button", { name: "Add app" }).click();

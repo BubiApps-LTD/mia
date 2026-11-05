@@ -1,17 +1,41 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { Link } from "@tanstack/react-router";
+import { FolderInputIcon, PlugZapIcon, SearchIcon } from "lucide-react";
 import { type SyntheticEvent, useState } from "react";
 
-import type { ConnectionDetail, StreamInfo } from "@/api/client";
+import type { ConnectionDetail, DiscoveredPartInfo, StreamInfo } from "@/api/client";
 import { errorMessage, useApi } from "@/api/context";
-import { useConnection } from "@/api/queries";
+import { useConnection, useProjects } from "@/api/queries";
 import { ErrorText, Field } from "@/components/form";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
+import {
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyTitle,
+} from "@/components/ui/empty";
 import { Input } from "@/components/ui/input";
+import { AssignDialog } from "@/connections/assign";
+import { type Discovery, partLabel, useConnectionTest, useDiscovery } from "@/connections/checks";
+import { FailureText, HealthBadge, KindBadge, TestOutcome } from "@/connections/parts";
 import { expiryText, formatUtc, useConnectionUpdate } from "@/connections/shared";
-import { SELECTOR_LABELS } from "@/projects/shared";
+import { lastSyncText } from "@/connections/state";
 import { credentialLabel } from "@/sources/field-label";
+import { ProviderMark } from "@/sources/provider-mark";
+import { isProviderId } from "@/sources/shared";
 
 export function ConnectionPage({ connectionId }: { connectionId: string }) {
   const connection = useConnection(connectionId);
@@ -32,43 +56,159 @@ export function ConnectionPage({ connectionId }: { connectionId: string }) {
 
 function ConnectionView({ detail }: { detail: ConnectionDetail }) {
   const c = detail.connection;
+  const projects = useProjects();
+  const discovery = useDiscovery(c.connection_id);
+  const tester = useConnectionTest(c.connection_id);
+  // `undefined`: closed; `null`: open without a part chosen; a part: opened from its row
+  const [assigning, setAssigning] = useState<DiscoveredPartInfo | null | undefined>(undefined);
+  const canCheck = detail.connector_available && c.credential_set;
+  const openAssign = (part: DiscoveredPartInfo | null) => {
+    setAssigning(part);
+  };
   return (
     <section className="space-y-8">
-      <header className="space-y-1">
-        <h1 className="text-2xl font-semibold">{c.display_name}</h1>
-        <p className="text-muted-foreground">
-          {c.source} · {c.level === "account" ? "account-level" : "project-level"} · status{" "}
-          {c.status}
+      <header className="space-y-3">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <ConnectionMark source={c.source} />
+            <div className="space-y-1">
+              <h1 className="text-2xl font-semibold">{c.display_name}</h1>
+              <div className="flex flex-wrap items-center gap-2">
+                <KindBadge level={c.level} />
+                <HealthBadge connection={c} />
+                <span className="text-sm text-muted-foreground">
+                  Last sync:{" "}
+                  <span {...(c.last_sync_at === null ? {} : { title: formatUtc(c.last_sync_at) })}>
+                    {lastSyncText(c.last_sync_at)}
+                  </span>
+                </span>
+              </div>
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-2" role="group" aria-label="Connection actions">
+            <Button
+              variant="outline"
+              disabled={!canCheck || tester.busy}
+              onClick={() => void tester.run()}
+            >
+              <PlugZapIcon aria-hidden="true" />
+              Test
+            </Button>
+            <Button
+              variant="outline"
+              disabled={!canCheck || discovery.busy}
+              onClick={() => void discovery.run()}
+            >
+              <SearchIcon aria-hidden="true" />
+              Discover
+            </Button>
+            <Button
+              disabled={!canCheck}
+              onClick={() => {
+                openAssign(null);
+              }}
+            >
+              <FolderInputIcon aria-hidden="true" />
+              Assign
+            </Button>
+          </div>
+        </div>
+        <p className="text-sm text-muted-foreground">
+          {expiryText(c.expires_at)}
+          {canCheck
+            ? ""
+            : detail.connector_available
+              ? " · Save a credential to test, discover and assign."
+              : " · Test, discover and assign arrive with the connector."}
         </p>
-        <p>Token expiry: {expiryText(c.expires_at)}</p>
+        <TestOutcome test={tester.result} />
+        {tester.error === null ? null : <ErrorText>{tester.error}</ErrorText>}
       </header>
-      <ProjectsSection detail={detail} />
+      <AssignmentsSection
+        detail={detail}
+        discovery={discovery}
+        canAssign={canCheck}
+        onAssign={openAssign}
+      />
+      <StreamsSection detail={detail} />
       <CredentialSection detail={detail} key={`cred-${c.connection_id}`} />
       {c.writes_available && detail.connector_available ? (
         <WritesSection detail={detail} key={`writes-${c.connection_id}`} />
       ) : null}
-      <StreamsSection detail={detail} />
       <ErrorsSection detail={detail} />
+      {assigning === undefined ? null : (
+        <AssignDialog
+          connection={c}
+          projects={projects.data ?? []}
+          discovery={discovery}
+          initialPart={assigning}
+          onClose={() => {
+            setAssigning(undefined);
+          }}
+        />
+      )}
     </section>
   );
 }
 
-function ProjectsSection({ detail }: { detail: ConnectionDetail }) {
+function ConnectionMark({ source }: { source: string }) {
+  return isProviderId(source) ? (
+    <ProviderMark provider={source} className="size-12" />
+  ) : (
+    <span
+      aria-hidden="true"
+      className="inline-flex size-12 shrink-0 items-center justify-center rounded-lg border border-border bg-muted font-semibold text-muted-foreground"
+    >
+      {source.slice(0, 2).toUpperCase()}
+    </span>
+  );
+}
+
+/** Assignments: the parts bound to projects, and what discovery found with an Assign per free part. */
+function AssignmentsSection({
+  detail,
+  discovery,
+  canAssign,
+  onAssign,
+}: {
+  detail: ConnectionDetail;
+  discovery: Discovery;
+  canAssign: boolean;
+  onAssign: (part: DiscoveredPartInfo | null) => void;
+}) {
+  const found = discovery.parts;
   return (
-    <section className="space-y-2" aria-labelledby="connection-projects">
-      <h2 id="connection-projects" className="text-lg font-semibold">
-        Projects
+    <section className="space-y-3" aria-labelledby="connection-assignments">
+      <h2 id="connection-assignments" className="text-lg font-semibold">
+        Assignments
       </h2>
       {detail.bindings.length === 0 ? (
-        <p className="text-muted-foreground">
-          No part of this connection is bound to a project yet. Bind it from a project&apos;s
-          Sources tab.
-        </p>
+        <Empty className="border-2 border-dashed border-border p-6">
+          <EmptyHeader>
+            <EmptyTitle>Not assigned to a project yet</EmptyTitle>
+            <EmptyDescription>
+              Until a part of this connection is in a project, its data goes to no project.
+            </EmptyDescription>
+          </EmptyHeader>
+          <EmptyContent>
+            {canAssign ? (
+              <Button
+                onClick={() => {
+                  onAssign(null);
+                }}
+              >
+                Assign to a project
+              </Button>
+            ) : (
+              <p className="text-sm text-muted-foreground">Save a credential first.</p>
+            )}
+          </EmptyContent>
+        </Empty>
       ) : (
         <table className="w-full text-left text-sm">
           <caption className="sr-only">Parts of this connection and their projects</caption>
           <thead>
-            <tr className="border-b border-border">
+            <tr className="border-b-2 border-border">
               <th scope="col" className="py-2">
                 Project
               </th>
@@ -92,13 +232,61 @@ function ProjectsSection({ detail }: { detail: ConnectionDetail }) {
                     {b.project_name}
                   </Link>
                 </td>
-                <td>
-                  {b.selector_type in SELECTOR_LABELS
-                    ? SELECTOR_LABELS[b.selector_type as keyof typeof SELECTOR_LABELS]
-                    : b.selector_type}
-                </td>
+                <td>{partLabel(b.selector_type)}</td>
                 <td className="font-mono">{b.selector_value}</td>
                 <td>{b.method === "auto" ? "Automatic" : "By you"}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {discovery.busy ? (
+        <p role="status" className="text-sm">
+          Looking for accounts and apps…
+        </p>
+      ) : null}
+      {discovery.error === null ? null : <ErrorText>{discovery.error}</ErrorText>}
+      {discovery.failure === null ? null : <FailureText error={discovery.failure} />}
+      {found === null || discovery.failure !== null ? null : found.length === 0 ? (
+        <p className="text-sm text-muted-foreground">This credential sees nothing to assign yet.</p>
+      ) : (
+        <table className="w-full text-left text-sm">
+          <caption className="py-2 text-left font-medium">Found with this credential</caption>
+          <thead>
+            <tr className="border-b-2 border-border">
+              <th scope="col" className="py-2">
+                Name
+              </th>
+              <th scope="col">Part</th>
+              <th scope="col">ID</th>
+              <th scope="col">Project</th>
+            </tr>
+          </thead>
+          <tbody>
+            {found.map((part) => (
+              <tr
+                key={`${part.selector_type}/${part.selector_value}`}
+                className="border-b border-border"
+              >
+                <td className="py-2">{part.label}</td>
+                <td>{partLabel(part.selector_type)}</td>
+                <td className="font-mono">{part.selector_value}</td>
+                <td>
+                  {part.project_id !== null ? (
+                    (part.project_name ?? part.project_id)
+                  ) : (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      aria-label={`Assign ${part.label}`}
+                      onClick={() => {
+                        onAssign(part);
+                      }}
+                    >
+                      Assign
+                    </Button>
+                  )}
+                </td>
               </tr>
             ))}
           </tbody>
@@ -340,7 +528,7 @@ function WritesSection({ detail }: { detail: ConnectionDetail }) {
       </h2>
       <p>
         {c.writes_enabled
-          ? "Writes are enabled: a separate write credential is saved. Every change still needs your approval on the Actions page."
+          ? "Writes are enabled: a separate write credential is saved. Every change still needs your approval on the Approvals page."
           : "This connection is read-only. MIA asks for a credential that can change the ad account only when you enable writes here; reading keeps its own credential."}
       </p>
       {notice === null ? null : (
@@ -349,9 +537,7 @@ function WritesSection({ detail }: { detail: ConnectionDetail }) {
         </p>
       )}
       {c.writes_enabled ? (
-        <Button variant="outline" onClick={() => void disable()}>
-          Disable writes
-        </Button>
+        <DisableWrites onConfirm={() => void disable()} />
       ) : detail.user_oauth ? (
         c.credential_set ? (
           <div className="space-y-2 rounded-md border border-border p-4">
@@ -429,6 +615,32 @@ function WritesSection({ detail }: { detail: ConnectionDetail }) {
   );
 }
 
+/** "Disable writes" deletes the write credential: a confirm names the consequence first (C-04). */
+function DisableWrites({ onConfirm }: { onConfirm: () => void }) {
+  return (
+    <AlertDialog>
+      <AlertDialogTrigger asChild>
+        <Button variant="outline">Disable writes</Button>
+      </AlertDialogTrigger>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Disable writes?</AlertDialogTitle>
+          <AlertDialogDescription>
+            MIA deletes the write credential. Approved changes not sent yet will fail, and you will
+            need to enter a write key again to enable writes.
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>Cancel</AlertDialogCancel>
+          <AlertDialogAction variant="destructive" onClick={onConfirm}>
+            Disable writes
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+}
+
 function StreamsSection({ detail }: { detail: ConnectionDetail }) {
   const client = useApi();
   const update = useConnectionUpdate();
@@ -452,16 +664,19 @@ function StreamsSection({ detail }: { detail: ConnectionDetail }) {
   return (
     <section className="space-y-2" aria-labelledby="connection-streams">
       <h2 id="connection-streams" className="text-lg font-semibold">
-        Streams
+        Data feeds
       </h2>
+      <p className="text-sm text-muted-foreground">
+        Each feed is one kind of data the connector pulls on its own schedule.
+      </p>
       {detail.streams.length === 0 ? (
         <p className="text-muted-foreground">
           {detail.connector_available
-            ? "The connector declares no stream."
-            : "No stream yet: the connector for this source has not shipped."}
+            ? "The connector declares no data feed."
+            : "No data feed yet: the connector for this source has not shipped."}
         </p>
       ) : (
-        <ul className="space-y-3" aria-label="Streams">
+        <ul className="space-y-3" aria-label="Data feeds">
           {detail.streams.map((s) => (
             <StreamRow key={s.name} stream={s} onChange={change} />
           ))}
@@ -582,12 +797,12 @@ function ErrorsSection({ detail }: { detail: ConnectionDetail }) {
   return (
     <section className="space-y-2" aria-labelledby="connection-errors">
       <h2 id="connection-errors" className="text-lg font-semibold">
-        Recent errors
+        Errors
       </h2>
       {detail.errors.length === 0 ? (
         <p className="text-muted-foreground">No failed pull.</p>
       ) : (
-        <ul className="space-y-2 text-sm" aria-label="Recent errors">
+        <ul className="space-y-2 text-sm" aria-label="Errors">
           {detail.errors.map((e, index) => (
             <li
               key={`${e.stream}/${String(index)}`}

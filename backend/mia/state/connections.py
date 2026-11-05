@@ -9,7 +9,8 @@
   than the declared interval, so the panel cannot spend more of a source's quota than the connector plans.
 - **Activity** (from the scheduler's ``jobs`` table, whose ``source_id`` is the connection ID: an
   account-level connection is pulled once, blueprint §3.4): backfill progress per stream, the last
-  successful pull and the most recent failures. Job errors are already redacted when written (S-01).
+  successful pull (per stream, and per connection for the list's "Last sync") and the most recent
+  failures. Job errors are already redacted when written (S-01).
 - **Credential record**: the vault record ID of a connection's credential. The value is only ever
   replaced, never read back for display (U-08).
 - **Write credential record** (D-13, P9.05): an ad network connection's write-scoped credential is a
@@ -176,6 +177,17 @@ class ConnectionStreamStore:
         return out
 
     # --- activity -----------------------------------------------------------------------------------------
+
+    def last_syncs(self) -> dict[str, datetime]:
+        """The newest finished successful pull of every connection that has one (the list's "Last sync")."""
+        j = jobs.c
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                select(j.source_id, func.max(j.finished_at))
+                .where(j.status == JobStatus.DONE.value, j.finished_at.is_not(None))
+                .group_by(j.source_id)
+            ).all()
+        return {source_id: from_text(at) for source_id, at in rows if at is not None}
 
     def activity(self, connection_id: str, *, recent_errors: int = RECENT_ERRORS) -> ConnectionActivity:
         j = jobs.c

@@ -89,6 +89,7 @@ function connection(
     projects: [],
     streams_on: 1,
     streams_total: 1,
+    last_sync_at: null,
     ...over,
   };
 }

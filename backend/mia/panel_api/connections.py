@@ -4,7 +4,7 @@
 
 - ``GET /api/connections``: every connection with the projects it is bound to, whether a credential is
   saved, whether writes are enabled (a separate write credential, D-13; ``write_credentials``), its token
-  expiry and how many of its streams are on.
+  expiry, how many of its streams are on and its last successful pull (``last_sync_at``).
 - ``GET /api/connections/{id}``: one connection with its bindings, the credential form's fields, its
   streams (on/off, declared and effective schedule, restatement window, history depth, backfill progress,
   last success) and its most recent errors.
@@ -99,6 +99,8 @@ class ConnectionSummary(_Body):
     projects: list[ConnectionProject]
     streams_on: int
     streams_total: int
+    last_sync_at: str | None
+    """The newest successful pull of any of its streams (ISO 8601 UTC); ``None`` before the first one."""
 
 
 class ConnectionBindingInfo(_Body):
@@ -240,6 +242,7 @@ def _summary(
     vault: Vault,
     spec: ConnectorSpec | None,
     settings: Mapping[str, StreamSetting],
+    last_sync: datetime | None,
 ) -> ConnectionSummary:
     parts: dict[str, int] = {}
     for b in snapshot.bindings:
@@ -264,6 +267,7 @@ def _summary(
         ],
         streams_on=sum(1 for s in streams if settings.get(s.name, StreamSetting()).enabled),
         streams_total=len(streams),
+        last_sync_at=_iso(last_sync),
     )
 
 
@@ -307,7 +311,14 @@ def connection_detail(request: Request, connection_id: str) -> ConnectionDetail:
             _stream(s, settings.get(s.name, StreamSetting()), activity.last_success.get(s.name), backfill)
         )
     return ConnectionDetail(
-        connection=_summary(c, snapshot, vault_of(request), spec, settings),
+        connection=_summary(
+            c,
+            snapshot,
+            vault_of(request),
+            spec,
+            settings,
+            max(activity.last_success.values(), default=None),
+        ),
         connector_available=spec is not None,
         user_oauth=spec is not None and spec.auth.type is AuthType.OAUTH2_USER,
         credential_fields=credential_fields(spec),
@@ -352,11 +363,20 @@ async def list_connections(request: Request) -> list[ConnectionSummary]:
     vault = vault_of(request)
     specs = connector_specs(request)
     streams = ConnectionStreamStore(engine)
+    last = streams.last_syncs()
     ordered = sorted(
         snapshot.connections, key=lambda c: (c.level != "account", c.display_name.lower(), c.connection_id)
     )
     return [
-        _summary(c, snapshot, vault, specs.get(c.source), streams.settings(c.connection_id)) for c in ordered
+        _summary(
+            c,
+            snapshot,
+            vault,
+            specs.get(c.source),
+            streams.settings(c.connection_id),
+            last.get(c.connection_id),
+        )
+        for c in ordered
     ]
 
 

@@ -8,11 +8,14 @@ import {
   type ConnectionDetail,
   type ConnectionSummary,
   createApiClient,
+  type DiscoveredPartInfo,
+  type ProjectInfo,
   getCsrfToken,
   setCsrfToken,
   type StreamInfo,
 } from "@/api/client";
 import { expiryText } from "@/connections/shared";
+import { connectionHealth, lastSyncText } from "@/connections/state";
 import { createAppRouter } from "@/router";
 import { expectAccessible } from "@/test/axe";
 
@@ -27,6 +30,30 @@ class FakeConnections {
   userOAuth = false;
   completed: unknown = null;
   requests: string[] = [];
+  /** P13.10: the list's connections (`null`: the one example connection), discovery and bindings. */
+  listed: ConnectionSummary[] | null = null;
+  unassignedCampaigns = 0;
+  status = "active";
+  expiresAt: string | null = "2026-12-01T00:00:00Z";
+  lastSyncAt: string | null = "2026-10-31T11:00:00Z";
+  boundExtra: { project_id: string; project_name: string; selector_value: string }[] = [];
+  bindingBodies: { project: string; body: unknown }[] = [];
+  discovered: DiscoveredPartInfo[] = [
+    {
+      label: "Studio main",
+      selector_type: "ad_account",
+      selector_value: "act_1",
+      project_id: "p-snap",
+      project_name: "Snap Notes",
+    },
+    {
+      label: "Studio spare",
+      selector_type: "ad_account",
+      selector_value: "act_9",
+      project_id: null,
+      project_name: null,
+    },
+  ];
   streams: StreamInfo[] = [
     stream("insights_daily", "6h", { total: 4, done: 2, failed: 1, pending: 1 }),
     stream("campaigns", "1d", { total: 0, done: 0, failed: 0, pending: 0 }),
@@ -39,8 +66,8 @@ class FakeConnections {
       display_name: "Example Ads (Studio)",
       level: "account",
       owner_project_id: null,
-      status: "active",
-      expires_at: "2026-12-01T00:00:00Z",
+      status: this.status,
+      expires_at: this.expiresAt,
       credential_set: this.credential !== null,
       writes_available: this.writesAvailable,
       writes_enabled: this.writeCredential !== null,
@@ -50,6 +77,7 @@ class FakeConnections {
       ],
       streams_on: this.streams.filter((s) => s.enabled).length,
       streams_total: this.streams.length,
+      last_sync_at: this.lastSyncAt,
     };
   }
 
@@ -84,6 +112,11 @@ class FakeConnections {
           selector_value: "act_2",
           method: "auto",
         },
+        ...this.boundExtra.map((b) => ({
+          ...b,
+          selector_type: "ad_account",
+          method: "manual" as const,
+        })),
       ],
       streams: this.streams,
       errors: [
@@ -113,7 +146,51 @@ class FakeConnections {
         csrf_token: "c",
       });
     }
-    if (url.pathname === "/api/connections") return json([this.summary()]);
+    if (url.pathname === "/api/connections") return json(this.listed ?? [this.summary()]);
+    if (url.pathname === "/api/projects") return json(PROJECTS);
+    if (url.pathname === "/api/unassigned") {
+      const campaign = (n: number) => ({
+        kind: "campaign",
+        source: "example_ads",
+        value: `c-${String(n)}`,
+        name: `Campaign ${String(n)}`,
+        account_id: null,
+        status: null,
+        reason: "unbound",
+        assigned_project_id: null,
+        connections: [],
+      });
+      return json({
+        campaigns: Array.from({ length: this.unassignedCampaigns }, (_, n) => campaign(n)),
+        store_apps: [],
+        ad_units: [],
+        projects: [],
+        generation: this.unassignedCampaigns === 0 ? null : 7,
+        published_at: null,
+        truncated: false,
+      });
+    }
+    if (url.pathname === "/api/connections/conn-ex/test" && request.method === "POST") {
+      this.status = "active";
+      return json({ ok: true, status: "active", message: "Read 2 ad accounts.", error: null });
+    }
+    if (url.pathname === "/api/connections/conn-ex/discover" && request.method === "POST") {
+      return json({ ok: true, parts: this.discovered, error: null });
+    }
+    const bind = /^\/api\/projects\/([\w-]+)\/bindings$/.exec(url.pathname);
+    if (bind !== null && request.method === "POST") {
+      const projectId = bind[1] ?? "";
+      const target = PROJECTS.find((p) => p.project_id === projectId);
+      if (target === undefined) return json({ detail: "no such project" }, 404);
+      const sent = body as { selector_value: string };
+      this.bindingBodies.push({ project: projectId, body });
+      this.boundExtra.push({
+        project_id: projectId,
+        project_name: target.name,
+        selector_value: sent.selector_value,
+      });
+      return json({ project: target, bindings: [], connections: [] });
+    }
     if (url.pathname === "/api/connections/conn-ex") return json(this.detail());
     if (url.pathname === "/api/connections/conn-ex/credential" && request.method === "PUT") {
       this.credential = (body as { values: Record<string, string> }).values;
@@ -180,6 +257,23 @@ class FakeConnections {
   };
 }
 
+function projectInfo(id: string, name: string): ProjectInfo {
+  return {
+    project_id: id,
+    name,
+    aliases: [],
+    description: null,
+    reporting_currency_hint: null,
+    created_at: "2026-11-01T12:00:00Z",
+    apps: [],
+  };
+}
+
+const PROJECTS: ProjectInfo[] = [
+  projectInfo("p-run", "Run Club"),
+  projectInfo("p-snap", "Snap Notes"),
+];
+
 function stream(name: string, every: string, backfill: StreamInfo["backfill"]): StreamInfo {
   return {
     name,
@@ -216,22 +310,101 @@ beforeEach(() => {
 });
 
 describe("connections", () => {
-  it("lists connections with their projects, credential state, expiry and streams", async () => {
+  it("lists connections with mark, kind, status, last sync and assigned projects (P13.10)", async () => {
+    vi.useFakeTimers({ now: new Date("2026-10-31T12:00:00Z"), toFake: ["Date"] });
+    try {
+      const server = new FakeConnections();
+      server.credential = { token: "x" };
+      server.listed = [
+        server.summary(),
+        {
+          ...server.summary(),
+          connection_id: "conn-rc",
+          source: "revenuecat",
+          display_name: "RevenueCat (Snap)",
+          level: "project",
+          owner_project_id: "p-snap",
+          status: "auth_error",
+          expires_at: null,
+          projects: [],
+          last_sync_at: null,
+        },
+      ];
+      renderPanel(server, "/connections");
+      await screen.findByRole("heading", { level: 1, name: "Connections" });
+      const table = await screen.findByRole("table", { name: "Saved connections" });
+      expect(
+        within(table)
+          .getAllByRole("columnheader")
+          .map((h) => h.textContent),
+      ).toEqual(["Connection", "Kind", "Status", "Last sync", "Projects"]);
+      const ex = within(table).getByRole("row", { name: /Example Ads/ });
+      expect(within(ex).getByRole("link", { name: "Example Ads (Studio)" })).toHaveAttribute(
+        "href",
+        "/connections/conn-ex",
+      );
+      expect(ex).toHaveTextContent("Shared");
+      expect(ex.querySelector("[data-health]")).toHaveTextContent("Connected");
+      expect(within(ex).getByText("1 h ago")).toHaveAttribute("title", "2026-10-31 11:00 UTC");
+      const projects = within(ex).getByRole("list", { name: "Projects of Example Ads (Studio)" });
+      expect(
+        within(projects)
+          .getAllByRole("listitem")
+          .map((li) => li.textContent),
+      ).toEqual(["Run Club", "Snap Notes"]);
+      expect(ex).not.toHaveTextContent("example_ads"); // no raw source ID (C-02)
+
+      const rc = within(table).getByRole("row", { name: /RevenueCat/ });
+      // the provider's mark from the P13.03 registry, never a raw source ID
+      expect(rc.querySelector("[data-mark-tone]")).not.toBeNull();
+      expect(rc).toHaveTextContent("Project-only");
+      expect(rc.querySelector("[data-health]")).toHaveTextContent("Needs attention");
+      expect(rc).toHaveTextContent("Never");
+      expect(rc).toHaveTextContent("Not assigned");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("opens the catalog from the header in a dialog with Close and Esc", async () => {
     renderPanel(new FakeConnections(), "/connections");
-    await screen.findByRole("heading", { level: 1, name: "Connections" });
-    const table = await screen.findByRole("table", { name: "Saved connections" });
-    const row = within(table).getByRole("row", { name: /Example Ads/ });
-    expect(within(row).getByRole("link", { name: "Example Ads (Studio)" })).toBeInTheDocument();
-    expect(row).toHaveTextContent("Run Club, Snap Notes");
-    expect(row).toHaveTextContent("Not saved");
-    expect(row).toHaveTextContent("Expires on 2026-12-01 00:00 UTC");
-    expect(row).toHaveTextContent("2 of 2");
-    // P13.07 (U-10): the catalog opens from here too, in a dialog with Close and Esc
+    await screen.findByRole("table", { name: "Saved connections" });
     fireEvent.click(screen.getByRole("button", { name: "Connect a source" }));
     const catalog = await screen.findByRole("dialog", { name: "Connect a source" });
     expect(within(catalog).getByRole("button", { name: "Close" })).toBeInTheDocument();
     fireEvent.keyDown(catalog, { key: "Escape" });
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("offers Connect a source in the empty state (U-10, E-22)", async () => {
+    const server = new FakeConnections();
+    server.listed = [];
+    renderPanel(server, "/connections");
+    await screen.findByText("No connections yet");
+    expect(screen.queryByRole("table")).toBeNull();
+    // exactly one action: the empty state's, not a second one in the header
+    const buttons = screen.getAllByRole("button", { name: "Connect a source" });
+    expect(buttons).toHaveLength(1);
+    fireEvent.click(buttons[0] as HTMLElement);
+    expect(await screen.findByRole("dialog", { name: "Connect a source" })).toBeInTheDocument();
+  });
+
+  it("announces items without a project and links to Needs project assignment", async () => {
+    const server = new FakeConnections();
+    server.unassignedCampaigns = 3;
+    renderPanel(server, "/connections");
+    const banner = await screen.findByRole("region", { name: "Needs project assignment" });
+    expect(banner).toHaveTextContent("3 items aren't in a project yet.");
+    expect(within(banner).getByRole("link", { name: "Review" })).toHaveAttribute(
+      "href",
+      "/connections/unassigned",
+    );
+  });
+
+  it("shows no assignment banner when nothing waits for a project", async () => {
+    renderPanel(new FakeConnections(), "/connections");
+    await screen.findByRole("table", { name: "Saved connections" });
+    expect(screen.queryByRole("region", { name: "Needs project assignment" })).toBeNull();
   });
 
   it("replaces the credential without ever showing it", async () => {
@@ -258,7 +431,7 @@ describe("connections", () => {
   it("switches a stream off, reschedules it and shows backfill progress and errors", async () => {
     const server = new FakeConnections();
     renderPanel(server, "/connections/conn-ex");
-    const streams = await screen.findByRole("list", { name: "Streams" });
+    const streams = await screen.findByRole("list", { name: "Data feeds" });
     const insights = within(streams).getAllByRole("listitem")[0];
     if (insights === undefined) throw new Error("no stream row");
     expect(within(insights).getByLabelText("Backfill of insights_daily")).toHaveAttribute(
@@ -286,7 +459,8 @@ describe("connections", () => {
     await within(insights).findByText("every 6h");
     expect(within(insights).getByLabelText("Pull every")).toHaveValue("6h");
 
-    const errors = screen.getByRole("list", { name: "Recent errors" });
+    expect(screen.getByRole("heading", { level: 2, name: "Errors" })).toBeInTheDocument();
+    const errors = screen.getByRole("list", { name: "Errors" });
     expect(errors).toHaveTextContent("insights_daily · backfill · 2026-01-01 to 2026-01-30");
     expect(errors).toHaveTextContent("401 token rejected");
   });
@@ -371,7 +545,21 @@ describe("enable writes (P9.05, D-13)", () => {
     expect(server.credential).toEqual({ token: "read" });
     expect(view.container.innerHTML).not.toContain(SECRET);
 
+    // C-04: deleting the write credential asks first and names the consequence
     fireEvent.click(screen.getByRole("button", { name: "Disable writes" }));
+    const confirm = await screen.findByRole("alertdialog", { name: "Disable writes?" });
+    expect(confirm).toHaveTextContent("enter a write key again");
+    fireEvent.click(within(confirm).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+    });
+    expect(server.writeCredential).toEqual({ token: SECRET });
+    fireEvent.click(screen.getByRole("button", { name: "Disable writes" }));
+    fireEvent.click(
+      within(await screen.findByRole("alertdialog")).getByRole("button", {
+        name: "Disable writes",
+      }),
+    );
     expect(await screen.findByRole("status")).toHaveTextContent("Writes are disabled");
     expect(server.writeCredential).toBeNull();
     expect(server.requests).toContain("DELETE /api/connections/conn-ex/writes");
@@ -418,5 +606,160 @@ describe("connections accessibility (P2.10)", () => {
     renderPanel(new FakeConnections(), "/connections/conn-ex");
     await screen.findByRole("heading", { level: 1, name: "Example Ads (Studio)" });
     await expectAccessible();
+  });
+});
+
+describe("connection detail header and sections (P13.10)", () => {
+  it("shows mark, kind, status and the sections in order", async () => {
+    const server = new FakeConnections();
+    server.credential = { token: "x" };
+    server.expiresAt = null;
+    renderPanel(server, "/connections/conn-ex");
+    const heading = await screen.findByRole("heading", { level: 1, name: "Example Ads (Studio)" });
+    const header = heading.closest("header");
+    if (header === null) throw new Error("no header");
+    expect(header).toHaveTextContent("Shared");
+    expect(header.querySelector("[data-health]")).toHaveTextContent("Connected");
+    expect(header).toHaveTextContent("Last sync:");
+    const actions = within(header).getByRole("group", { name: "Connection actions" });
+    expect(
+      within(actions)
+        .getAllByRole("button")
+        .map((b) => b.textContent),
+    ).toEqual(["Test", "Discover", "Assign"]);
+    expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual([
+      "Assignments",
+      "Data feeds",
+      "Credential",
+      "Writes",
+      "Errors",
+    ]);
+  });
+
+  it("tests the connection from the header", async () => {
+    const server = new FakeConnections();
+    server.credential = { token: "x" };
+    server.expiresAt = null;
+    server.status = "untested";
+    renderPanel(server, "/connections/conn-ex");
+    await screen.findByRole("heading", { level: 1, name: "Example Ads (Studio)" });
+    expect(document.querySelector("header [data-health]")).toHaveTextContent("Not tested");
+    fireEvent.click(screen.getByRole("button", { name: "Test" }));
+    expect(await screen.findByText(/Connection works\. Read 2 ad accounts\./)).toBeInTheDocument();
+    expect(server.requests).toContain("POST /api/connections/conn-ex/test");
+    await waitFor(() => {
+      expect(document.querySelector("header [data-health]")).toHaveTextContent("Connected");
+    });
+  });
+
+  it("discovers parts and assigns a free one from its row", async () => {
+    const server = new FakeConnections();
+    server.credential = { token: "x" };
+    renderPanel(server, "/connections/conn-ex");
+    await screen.findByRole("heading", { level: 1, name: "Example Ads (Studio)" });
+    fireEvent.click(screen.getByRole("button", { name: "Discover" }));
+    const found = await screen.findByRole("table", { name: "Found with this credential" });
+    expect(within(found).getByRole("row", { name: /Studio main/ })).toHaveTextContent("Snap Notes");
+    fireEvent.click(within(found).getByRole("button", { name: "Assign Studio spare" }));
+
+    const dialog = await screen.findByRole("dialog", { name: "Assign to a project" });
+    expect(within(dialog).getByLabelText("What to assign")).toHaveValue("ad_account/act_9");
+    fireEvent.change(within(dialog).getByLabelText("Project"), { target: { value: "p-run" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Assign" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    expect(server.bindingBodies).toEqual([
+      {
+        project: "p-run",
+        body: { connection_id: "conn-ex", selector_type: "ad_account", selector_value: "act_9" },
+      },
+    ]);
+    expect(within(found).getByRole("row", { name: /Studio spare/ })).toHaveTextContent("Run Club");
+    // the Assignments table follows the refreshed connection
+    const assigned = await screen.findByRole("table", {
+      name: "Parts of this connection and their projects",
+    });
+    await within(assigned).findByText("act_9");
+  });
+
+  it("opens Assign from the header, discovering first, and offers only free parts", async () => {
+    const server = new FakeConnections();
+    server.credential = { token: "x" };
+    renderPanel(server, "/connections/conn-ex");
+    await screen.findByRole("heading", { level: 1, name: "Example Ads (Studio)" });
+    fireEvent.click(screen.getByRole("button", { name: "Assign" }));
+    const dialog = await screen.findByRole("dialog", { name: "Assign to a project" });
+    const part = await within(dialog).findByLabelText("What to assign");
+    expect(server.requests).toContain("POST /api/connections/conn-ex/discover");
+    expect(
+      within(part)
+        .getAllByRole("option")
+        .map((o) => o.textContent),
+    ).toEqual(["Studio spare · Ad account · act_9"]);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    expect(server.bindingBodies).toEqual([]);
+  });
+
+  it("disables Test, Discover and Assign until a credential is saved and says why", async () => {
+    renderPanel(new FakeConnections(), "/connections/conn-ex");
+    await screen.findByRole("heading", { level: 1, name: "Example Ads (Studio)" });
+    for (const name of ["Test", "Discover", "Assign"]) {
+      expect(screen.getByRole("button", { name })).toBeDisabled();
+    }
+    expect(
+      screen.getByText(/Save a credential to test, discover and assign\./),
+    ).toBeInTheDocument();
+  });
+
+  it("gives an unassigned connection an empty state with Assign to a project", async () => {
+    const server = new FakeConnections();
+    server.credential = { token: "x" };
+    server.detail = ((original) => () => ({ ...original(), bindings: [] }))(
+      server.detail.bind(server),
+    );
+    renderPanel(server, "/connections/conn-ex");
+    await screen.findByText("Not assigned to a project yet");
+    fireEvent.click(screen.getByRole("button", { name: "Assign to a project" }));
+    expect(await screen.findByRole("dialog", { name: "Assign to a project" })).toBeInTheDocument();
+  });
+});
+
+describe("connection state words (P13.10)", () => {
+  const now = new Date("2026-10-31T12:00:00Z");
+  const base = { status: "active", expires_at: null, credential_set: true };
+
+  it("names every status with words", () => {
+    expect(connectionHealth({ ...base, credential_set: false }, now)).toEqual({
+      kind: "no_credential",
+      text: "No credential",
+    });
+    expect(connectionHealth({ ...base, status: "auth_error" }, now).kind).toBe("attention");
+    expect(connectionHealth({ ...base, expires_at: "2026-10-01T00:00:00Z" }, now)).toEqual({
+      kind: "attention",
+      text: "Expired",
+    });
+    expect(connectionHealth({ ...base, expires_at: "2026-11-05T00:00:00Z" }, now)).toEqual({
+      kind: "expiring",
+      text: "Expires in 5 days",
+    });
+    expect(connectionHealth({ ...base, status: "untested" }, now)).toEqual({
+      kind: "untested",
+      text: "Not tested",
+    });
+    expect(connectionHealth(base, now)).toEqual({ kind: "connected", text: "Connected" });
+  });
+
+  it("says when the last sync was, relative within a week", () => {
+    expect(lastSyncText(null, now)).toBe("Never");
+    expect(lastSyncText("2026-10-31T11:59:40Z", now)).toBe("Just now");
+    expect(lastSyncText("2026-10-31T11:48:00Z", now)).toBe("12 min ago");
+    expect(lastSyncText("2026-10-31T09:00:00Z", now)).toBe("3 h ago");
+    expect(lastSyncText("2026-10-30T12:00:00Z", now)).toBe("1 day ago");
+    expect(lastSyncText("2026-10-26T12:00:00Z", now)).toBe("5 days ago");
+    expect(lastSyncText("2026-10-02T08:00:00Z", now)).toBe("Oct 2, 2026");
   });
 });
