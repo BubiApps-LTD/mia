@@ -343,7 +343,7 @@ def test_readiness_moves_from_key_verified_to_data_available(client: TestClient)
     assert (off["feeds_total"], off["feeds_done"], off["next_run_at"]) == (1, 1, "2026-10-31T14:00:00Z")
 
 
-def test_covered_through_comes_from_the_published_warehouse(client: TestClient) -> None:
+def test_covered_through_is_per_connection_and_capped_by_the_published_warehouse(client: TestClient) -> None:
     @dataclass(frozen=True)
     class Pulls:
         source: str
@@ -364,11 +364,39 @@ def test_covered_through_comes_from_the_published_warehouse(client: TestClient) 
                 )
             )
 
+    engine = client.app.state.state_engine  # type: ignore[attr-defined]
     client.app.state.read_service = Reader()  # type: ignore[attr-defined]
     _fresh(client)
-    sync = _sync(client)
-    assert (sync["covered_through"], sync["has_data"]) == ("2026-10-30", True)
-    assert _sync(client, "conn-rc")["covered_through"] == "2026-10-01"
+    store = ProjectStore(engine)
+    # a second example_ads connection, project-level and owned by another project, that has synced
+    store.add_connection(
+        "conn-other", source="example_ads", level="project", display_name="Other", owner_project_id="p-run"
+    )
+    queue = JobQueue(engine)
+
+    def done(connection: str, stream: str, window: tuple[date, date] | None) -> None:
+        job = queue.enqueue(JobKind.PULL, connection, stream, priority=Priority.PULL, now=NOW, window=window)
+        assert job is not None
+        assert queue.claim(job, NOW)
+        queue.complete(job, NOW)
+
+    done("conn-other", "campaigns", (date(2026, 10, 25), date(2026, 10, 31)))
+    # never pulled: the other connection's data and day are not this connection's (U-09)
+    fresh = _sync(client)
+    assert (fresh["covered_through"], fresh["has_data"]) == (None, False)
+    # its own pull, newer than the published warehouse: capped at the published day
+    other = _sync(client, "conn-other")
+    assert (other["covered_through"], other["has_data"]) == ("2026-10-30", True)
+    # its own pull, older than the warehouse's newest day of the source: its own day
+    done("conn-new", "campaigns", (date(2026, 10, 20), date(2026, 10, 28)))
+    own = _sync(client)
+    assert (own["covered_through"], own["has_data"]) == ("2026-10-28", True)
+    # a cursor pull without a window: data is there, but no day is claimed for it
+    done("conn-ex", "campaigns", None)
+    cursor = _sync(client, "conn-ex")
+    assert (cursor["covered_through"], cursor["has_data"]) == (None, True)
+    # a connection that never pulled shows no day even when the warehouse has its source
+    assert _sync(client, "conn-rc")["covered_through"] is None
 
 
 def test_sync_now_queues_a_manual_pull_of_every_stream_that_is_on(client: TestClient) -> None:

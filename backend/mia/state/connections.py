@@ -25,10 +25,10 @@
 
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Final
 
-from sqlalchemy import Engine, case, func, select
+from sqlalchemy import Engine, case, func, or_, select
 from sqlalchemy.dialects.sqlite import insert
 
 from mia.scheduler.model import JobKind, JobStatus, StreamPlan, from_text
@@ -50,6 +50,8 @@ __all__ = [
 ]
 
 RECENT_ERRORS: Final = 10
+_DATA_PULLS: Final = (JobKind.PULL, JobKind.BACKFILL, JobKind.GAP_FILL)
+"""Job kinds that write a source's data to the lake (not gap scans, maintenance or repo syncs)."""
 
 
 def credential_record_id(connection_id: str) -> str:
@@ -105,6 +107,11 @@ class SyncActivity:
     """Streams with at least one successful pull."""
     next_due: Mapping[str, datetime] | None = None
     """Per stream, when the scheduler queues its next pull (``stream_schedule``)."""
+    pulled_through: date | None = None
+    """The newest ``window_end`` of this connection's own successful data pulls; ``None`` for cursor pulls.
+
+    ``meta.pulls`` is keyed by source and vendor account, not by connection, so the warehouse alone
+    cannot say which connection a day came from (U-09)."""
 
 
 @dataclass(frozen=True)
@@ -213,10 +220,25 @@ class ConnectionStreamStore:
         with self._engine.connect() as conn:
             job_rows = conn.execute(
                 select(j.source_id, j.stream, j.status, func.count())
-                .where(j.status.in_([s.value for s in (JobStatus.QUEUED, JobStatus.RUNNING, JobStatus.DONE)]))
+                .where(
+                    or_(
+                        j.status.in_([s.value for s in (JobStatus.QUEUED, JobStatus.RUNNING)]),
+                        (j.status == JobStatus.DONE.value) & j.kind.in_([k.value for k in _DATA_PULLS]),
+                    )
+                )
                 .group_by(j.source_id, j.stream, j.status)
             ).all()
             due_rows = conn.execute(select(stream_schedule)).all()
+            window_rows = conn.execute(
+                select(j.source_id, func.max(j.window_end))
+                .where(
+                    j.status == JobStatus.DONE.value,
+                    j.kind.in_([k.value for k in _DATA_PULLS]),
+                    j.window_end.is_not(None),
+                )
+                .group_by(j.source_id)
+            ).all()
+        pulled = {sid: date.fromisoformat(end) for sid, end in window_rows}
         counts: dict[str, dict[str, int]] = {}
         done: dict[str, set[str]] = {}
         for source_id, stream, status, n in job_rows:
@@ -234,8 +256,9 @@ class ConnectionStreamStore:
                 running=counts.get(sid, {}).get(JobStatus.RUNNING.value, 0),
                 done_streams=frozenset(done.get(sid, ())),
                 next_due=due.get(sid, {}),
+                pulled_through=pulled.get(sid),
             )
-            for sid in {*counts, *done, *due}
+            for sid in {*counts, *done, *due, *pulled}
         }
 
     def activity(self, connection_id: str, *, recent_errors: int = RECENT_ERRORS) -> ConnectionActivity:

@@ -31,7 +31,7 @@ the shipped connectors that carry a ``spec``); a source whose connector has not 
 import json
 import re
 from collections.abc import Mapping
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Request, status
@@ -263,7 +263,10 @@ def _parse_every(text: str) -> timedelta:
 
 
 def covered_through(request: Request) -> dict[str, str]:
-    """Per source, the newest day the published warehouse covers (``meta.pulls``); empty before one."""
+    """Per source, the newest day the published warehouse covers (``meta.pulls``); empty before one.
+
+    Keyed by source only: a connection reads it through ``_own_covered``, never directly (U-09).
+    """
     reader = getattr(request.app.state, "read_service", None)
     if reader is None:
         return {}
@@ -276,6 +279,19 @@ def covered_through(request: Request) -> dict[str, str]:
         if p.covered_through is not None and p.covered_through > newest.get(p.source, ""):
             newest[p.source] = str(p.covered_through)
     return newest
+
+
+def _own_covered(pulled_through: date | None, published: str | None) -> str | None:
+    """The newest day this connection itself pulled that the published warehouse also covers.
+
+    The warehouse day is per source (``meta.pulls`` has no connection), so alone it would lend one
+    connection's day to another of the same source, even another project's (U-09). The connection's own
+    pulled window says the day is its own; the warehouse day says it is published. A cursor pull without
+    a window claims no day.
+    """
+    if pulled_through is None or published is None:
+        return None
+    return min(pulled_through.isoformat(), published)
 
 
 def _sync(
@@ -291,11 +307,11 @@ def _sync(
     expired = c.expires_at is not None and c.expires_at <= now
     return SyncInfo(
         activity="running" if activity.running else "queued" if activity.queued else "idle",
-        has_data=bool(activity.done_streams) or covered is not None,
+        has_data=bool(activity.done_streams),
         feeds_total=len(enabled),
         feeds_done=sum(1 for s in enabled if s in activity.done_streams),
         next_run_at=_iso(min(due)) if due else None,
-        covered_through=covered,
+        covered_through=_own_covered(activity.pulled_through, covered),
         can_sync_now=credential_set and c.status != AUTH_ERROR and not expired and bool(enabled),
     )
 
