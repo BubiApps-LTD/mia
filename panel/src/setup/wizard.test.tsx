@@ -703,10 +703,15 @@ describe("setup wizard", () => {
     );
     type("Secret key", "sk_test_1");
     click("Test and save");
-    // P13.20: a project-only source belongs to the project, so Connect → Done without Assign
-    expect(await screen.findByText(/Example Revenue is connected/)).toBeInTheDocument();
-    expect(screen.getByText(/^Key works/)).toBeInTheDocument();
-    click("Done");
+    // P13.20: a project-only source belongs to the project, so Connect → Done without Assign;
+    // P11.17: one click shows "Connected · key works", then the dialog closes by itself
+    expect(await screen.findByText("Connected · key works")).toBeInTheDocument();
+    await waitFor(
+      () => {
+        expect(screen.queryByRole("dialog")).toBeNull();
+      },
+      { timeout: 3000 },
+    );
     // P13.25: the tile reads the one status model, never "Connected"
     const tile = await screen.findByRole("button", { name: /^Manage Example Revenue/ });
     await waitFor(() => {
@@ -753,8 +758,13 @@ describe("setup wizard", () => {
     await screen.findByRole("dialog", { name: "Connect Example Revenue" });
     type("Secret key", "sk_test_1");
     click("Test and save");
-    expect(await screen.findByText(/Example Revenue is connected/)).toBeInTheDocument();
-    click("Done");
+    expect(await screen.findByText("Connected · key works")).toBeInTheDocument();
+    await waitFor(
+      () => {
+        expect(screen.queryByRole("dialog")).toBeNull();
+      },
+      { timeout: 3000 },
+    );
     await screen.findByRole("button", { name: /^Manage Example Revenue/ });
     click("Continue");
     await step("GitHub");

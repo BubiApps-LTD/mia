@@ -152,6 +152,24 @@ export class FakeSources {
     },
   ];
 
+  /** A route held until its promise settles (P11.17: the busy states of "Test and save"). */
+  holds = new Map<string, Promise<void>>();
+
+  /** Holds `route`'s answers until the returned release is called. */
+  hold(route: string): () => void {
+    let release = () => {};
+    this.holds.set(
+      route,
+      new Promise<void>((resolve) => {
+        release = resolve;
+      }),
+    );
+    return () => {
+      this.holds.delete(route);
+      release();
+    };
+  }
+
   fetch = async (input: RequestInfo | URL): Promise<Response> => {
     const request = input instanceof Request ? input : new Request(input);
     const url = new URL(request.url);
@@ -159,11 +177,14 @@ export class FakeSources {
     const text = request.method === "GET" ? "" : await request.text();
     const body: unknown = text === "" ? null : JSON.parse(text);
     this.requests.push({ route, body });
+    await this.holds.get(route);
     switch (route) {
       case "GET /api/sources":
         // U-09: a project's catalog asks for that project's connections only
         expect(url.searchParams.get("project_id")).toBe(this.projectId);
         return json(this.cards);
+      case "GET /api/connections":
+        return json([]);
       case "GET /api/projects":
         return json([{ project_id: "p-snap", name: "Snap Notes", apps: [] }]);
       case "POST /api/sources/example_ads/connections":
@@ -175,12 +196,40 @@ export class FakeSources {
         );
         return json({ connection: { connection_id: "conn-new" } }, 201);
       case "POST /api/sources/revenuecat/connections":
+        this.cards = this.cards.map((c) =>
+          c.source === "revenuecat"
+            ? {
+                ...c,
+                connections: [
+                  connection({
+                    connection_id: "conn-rc",
+                    display_name: "RevenueCat",
+                    level: "project",
+                    owner_project_id: "p-snap",
+                    status: "untested",
+                  }),
+                ],
+              }
+            : c,
+        );
         return json({ connection: { connection_id: "conn-rc" } }, 201);
       case "PUT /api/connections/conn-new/credential":
         return json({ connection: { connection_id: "conn-new" } });
+      case "PUT /api/connections/conn-rc/credential":
+        return json({ connection: { connection_id: "conn-rc" } });
       case "POST /api/connections/conn-new/test":
-      case "POST /api/connections/conn-rc/test":
-        return json(this.tests.length > 1 ? this.tests.shift() : this.tests[0]);
+      case "POST /api/connections/conn-rc/test": {
+        const result = this.tests.length > 1 ? this.tests.shift() : this.tests[0];
+        // like the API, the tested connection takes the test's status
+        const id = url.pathname.split("/")[3];
+        this.cards = this.cards.map((c) => ({
+          ...c,
+          connections: c.connections.map((k) =>
+            k.connection_id === id && result !== undefined ? { ...k, status: result.status } : k,
+          ),
+        }));
+        return json(result);
+      }
       case "POST /api/connections/conn-new/discover":
         return json({ ok: true, parts: this.parts, error: null });
       case "POST /api/projects/p-snap/bindings":

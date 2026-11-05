@@ -432,3 +432,134 @@ test("Google Ads: connect the shared account, sign in, discover two customers, a
   await expect(connected).toContainText(/123-456-7890/);
   await expect(connected).not.toContainText("987-654-3210");
 });
+
+// P11.17 (pilot friction): the owner pasted a RevenueCat key, saw a toast and an empty form in a dialog
+// that stayed open, and pasted the key twice more. One click on "Test and save" must close the dialog
+// onto a list that shows the source, on the wizard's Sources step and on the project's Sources tab.
+// Adapty stands in for any project-only key source; the fixture keeps what the dialog saved.
+async function fakeKeySourceApi(page: Page, setup: unknown): Promise<{ creates: number }> {
+  const state = { creates: 0, connected: false, tested: false };
+  const status = () => (state.tested ? "active" : "untested");
+  const summary = () => ({
+    connection_id: "conn-adapty",
+    source: "adapty",
+    display_name: "Adapty",
+    level: "project",
+    owner_project_id: "p-1",
+    status: status(),
+    expires_at: null,
+    credential_set: true,
+    needs_sign_in: false,
+    demo: false,
+    writes_available: false,
+    writes_enabled: false,
+    projects: [],
+    streams_on: 1,
+    streams_total: 1,
+    last_sync_at: null,
+    sync: {
+      activity: "idle",
+      has_data: false,
+      feeds_total: 1,
+      feeds_done: 0,
+      feeds_failed: 0,
+      next_run_at: null,
+      covered_through: null,
+      can_sync_now: false,
+    },
+  });
+  await page.route("**/api/**", async (route) => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    const json = (body: unknown, code = 200) =>
+      route.fulfill({ status: code, contentType: "application/json", body: JSON.stringify(body) });
+    if (request.method() === "POST") {
+      if (path === "/api/sources/adapty/connections") {
+        state.creates += 1;
+        state.connected = true;
+        return json({ connection: summary() }, 201);
+      }
+      if (path === "/api/connections/conn-adapty/test") {
+        state.tested = true;
+        return json({ ok: true, message: "Reached 1 app.", error: null, status: "active" });
+      }
+      return json({ detail: `not in the e2e fixture: POST ${path}` }, 404);
+    }
+    if (path === "/api/setup") return json(setup);
+    if (path === "/api/connections") return json(state.connected ? [summary()] : []);
+    if (path === "/api/sources") {
+      return json(
+        CARDS.map((c) =>
+          c.source === "adapty" && state.connected
+            ? {
+                ...c,
+                connections: [
+                  {
+                    connection_id: "conn-adapty",
+                    display_name: "Adapty",
+                    level: "project",
+                    owner_project_id: "p-1",
+                    status: status(),
+                    credential_set: true,
+                    needs_sign_in: false,
+                    demo: false,
+                    expires_at: null,
+                  },
+                ],
+              }
+            : c,
+        ),
+      );
+    }
+    const body = API[path];
+    return body === undefined
+      ? json({ detail: `not in the e2e fixture: ${path}` }, 404)
+      : json(body);
+  });
+  return state;
+}
+
+async function connectInOneClick(page: Page): Promise<void> {
+  const catalog = page.getByRole("region", { name: "Source catalog" });
+  await catalog.getByRole("button", { name: "Connect Adapty" }).click();
+  const dialog = page.getByRole("dialog", { name: "Connect Adapty" });
+  await dialog.getByLabel(/^API key/).fill("fixture-key");
+  await dialog.getByLabel(/^Account ID/).fill("fixture-account");
+  await dialog.getByRole("button", { name: "Test and save" }).click();
+  await expect(dialog.getByRole("status")).toContainText("Connected · key works");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(catalog.getByRole("button", { name: /^Manage Adapty/ })).toContainText(
+    "Key verified",
+  );
+}
+
+test("setup Sources: one click on Test and save closes the dialog and lists the source", async ({
+  page,
+}) => {
+  const state = await fakeKeySourceApi(page, AT_SOURCES);
+  await page.goto("/setup?step=6");
+  await expect(page.getByRole("heading", { level: 1, name: "Sources" })).toBeVisible();
+  await connectInOneClick(page);
+  expect(state.creates).toBe(1);
+});
+
+test("project Sources: one click on Test and save closes the dialog and lists the source", async ({
+  page,
+}) => {
+  const state = await fakeKeySourceApi(page, DONE);
+  await page.goto("/projects/p-1/sources");
+  const connected = page.getByRole("region", { name: "Connected to this project" });
+  await expect(connected).toContainText("Nothing is connected to Snap Notes yet.");
+  const catalog = page.getByRole("region", { name: "Source catalog" });
+  await catalog.getByRole("button", { name: "Connect Adapty" }).click();
+  const dialog = page.getByRole("dialog", { name: "Connect Adapty" });
+  await dialog.getByLabel(/^API key/).fill("fixture-key");
+  await dialog.getByLabel(/^Account ID/).fill("fixture-account");
+  await dialog.getByRole("button", { name: "Test and save" }).click();
+  await expect(dialog.getByRole("status")).toContainText("Connected · key works");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  const list = page.getByRole("list", { name: "Connected to this project" });
+  await expect(list.getByRole("listitem")).toHaveCount(1);
+  await expect(list).toContainText("Adapty");
+  expect(state.creates).toBe(1);
+});

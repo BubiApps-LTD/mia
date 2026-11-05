@@ -64,7 +64,8 @@ export const CONFIRMATIONS: Readonly<Record<string, string | null>> = {
   "PUT /api/connections/{connection_id}/writes": "Writes turned on",
   "DELETE /api/connections/{connection_id}/writes": "Writes turned off",
   "DELETE /api/connections/{connection_id}": "Disconnected",
-  "POST /api/sources/{source}/connections": "Connection saved",
+  // the provider dialog shows "Testing the key…" and then the result in place (P11.17)
+  "POST /api/sources/{source}/connections": null,
   "POST /api/unassigned/assign": "Assigned to the project",
   // the SQL console shows its rows
   "POST /api/data/sql": null,
