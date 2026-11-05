@@ -667,18 +667,42 @@ def _synced_campaigns(request: Request) -> dict[tuple[str, str], list[CampaignCh
 
 
 def _account_of(
-    snapshot: ProjectSnapshot, names: Mapping[tuple[str, str, str], PartName], connection_id: str
+    snapshot: ProjectSnapshot,
+    names: Mapping[tuple[str, str, str], PartName],
+    campaigns: Mapping[tuple[str, str], list[CampaignChoice]],
+    source: str,
+    connection_id: str,
 ) -> str | None:
-    """The ad account a connection reads: its discovered ``ad_account`` part, else an assigned one."""
-    discovered = sorted(v for (c, t, v) in names if c == connection_id and t == "ad_account")
-    if discovered:
-        return discovered[0]
-    bound = sorted(
-        b.selector_value
-        for b in snapshot.bindings
-        if b.connection_id == connection_id and b.selector_type == "ad_account"
+    """The ad account a connection reads now (P13 review r1), in this order:
+
+    1. an assigned ``ad_account`` (the newest discovered first when several are assigned);
+    2. the synced account of the campaigns assigned through this connection;
+    3. the newest discovered ``ad_account`` (an old discovery after a credential change stays behind);
+    4. the platform's only synced account when this is the platform's only connection.
+    """
+
+    def discovered_at(value: str) -> str:
+        named = names.get((connection_id, "ad_account", value))
+        return named.updated_at if named is not None else ""
+
+    mine = [b for b in snapshot.bindings if b.connection_id == connection_id]
+    bound = {b.selector_value for b in mine if b.selector_type == "ad_account"}
+    if bound:
+        return max(sorted(bound), key=discovered_at)  # the first ID among equally new ones
+    bound_campaigns = {b.selector_value for b in mine if b.selector_type == "campaign"}
+    holding = sorted(
+        account
+        for (platform, account), listed in campaigns.items()
+        if platform == source and any(c.campaign_id in bound_campaigns for c in listed)
     )
-    return bound[0] if bound else None
+    if holding:
+        return holding[0]
+    discovered = [v for (c, t, v) in names if c == connection_id and t == "ad_account"]
+    if discovered:
+        return max(sorted(discovered), key=discovered_at)
+    synced = [account for (platform, account) in campaigns if platform == source]
+    alone = sum(1 for c in snapshot.connections if c.source == source) == 1
+    return synced[0] if alone and len(synced) == 1 else None
 
 
 def _settings(request: Request) -> WriteSettings:
@@ -722,7 +746,7 @@ def _settings(request: Request) -> WriteSettings:
             )
             for c in sorted(snapshot.connections, key=lambda c: (c.display_name, c.connection_id))
             if c.source == source
-            for account in (_account_of(snapshot, names, c.connection_id),)
+            for account in (_account_of(snapshot, names, campaigns, source, c.connection_id),)
         ]
         platforms.append(
             PlatformSettings(

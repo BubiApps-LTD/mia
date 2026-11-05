@@ -32,6 +32,8 @@ class PartName:
     selector_value: str
     name: str
     detail: str | None
+    updated_at: str = ""
+    """When the last discovery reported it (ISO 8601 UTC); the newest discovery names the current account."""
 
 
 def _clip(value: str | None) -> str | None:
@@ -87,6 +89,7 @@ class PartNameStore:
                 selector_value=r["selector_value"],
                 name=r["name"],
                 detail=r["detail"],
+                updated_at=r["updated_at"],
             )
             for r in rows
         }

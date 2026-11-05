@@ -32,7 +32,7 @@ from mia.panel_api import actions as panel_actions
 from mia.panel_api.security import CSRF_HEADER, SESSION_COOKIE, csrf_token, totp_code
 from mia.state.part_names import PartNameStore
 from mia.state.projects import ProjectStore
-from mia.state.schema import action_approvals, action_dispatches
+from mia.state.schema import action_approvals, action_dispatches, part_names
 from mia.supervisor import NoGeneration, QueryResult
 from tests.unit.test_action_proposals import ALL, CONN, LINK, Clock, enable_writes
 from tests.unit.test_approval_service import (
@@ -477,3 +477,78 @@ def test_an_assigned_account_is_used_when_discovery_never_ran(panel: Panel) -> N
         "5550001111",
         None,
     )
+
+
+def _platform(panel: Panel, platform: str) -> dict[str, Any]:
+    settings = panel.client.get("/api/actions/settings").json()
+    return next(p for p in settings["platforms"] if p["platform"] == platform)
+
+
+def test_an_account_read_through_campaign_bindings_lists_its_synced_campaigns(panel: Panel) -> None:
+    """P13 review r1: a connection assigned per campaign, with no ad_account binding and no named discovery
+    (Meta reports no account name), still resolves its account from the synced campaigns it is bound to."""
+    worker = _Campaigns(
+        (
+            ("meta_ads", "act_1", "c1", "Run Club iOS"),
+            ("meta_ads", "act_1", "c9", "Run Club Android"),
+            ("meta_ads", "act_7", "c7", "Another account"),
+        )
+    )
+    panel.client.app.state.query_worker = lambda: worker  # type: ignore[attr-defined]
+    [account] = _platform(panel, "meta_ads")["accounts"]
+    assert account["account_id"] == "act_1"
+    assert account["campaigns"] == [
+        {"campaign_id": "c1", "name": "Run Club iOS"},
+        {"campaign_id": "c9", "name": "Run Club Android"},
+    ]
+
+
+def test_the_only_synced_account_of_a_lone_connection_is_its_account(panel: Panel) -> None:
+    """P13 review r1: a lone connection of a platform, unassigned and never discovered with names, reads the
+    platform's only synced account."""
+    projects = ProjectStore(panel.engine)
+    projects.add_connection("conn-tt", source="tiktok_ads", level="account", display_name="TikTok")
+    worker = _Campaigns((("tiktok_ads", "7001", "t1", "Spring push"),))
+    panel.client.app.state.query_worker = lambda: worker  # type: ignore[attr-defined]
+    [account] = _platform(panel, "tiktok_ads")["accounts"]
+    assert (account["account_id"], account["campaigns"]) == (
+        "7001",
+        [{"campaign_id": "t1", "name": "Spring push"}],
+    )
+
+
+def test_the_current_account_wins_over_an_obsolete_discovery(panel: Panel) -> None:
+    """P13 review r1: after the credentials move to another account, the assigned account (and, without one,
+    the newest discovery) is the connection's account, never the lexicographically first old discovery."""
+    projects = ProjectStore(panel.engine)
+    projects.add_connection("conn-gads", source="google_ads", level="account", display_name="Google Ads")
+    names = PartNameStore(panel.engine)
+    names.save("conn-gads", [("ad_account", "1000000000", "Old Ads", "USD")])
+    names.save("conn-gads", [("ad_account", "9000000000", "New Ads", "EUR")])
+    with panel.engine.begin() as conn:
+        conn.execute(
+            part_names.update()
+            .where(part_names.c.selector_value == "1000000000")
+            .values(updated_at="2026-01-01T00:00:00Z")
+        )
+    worker = _Campaigns(
+        (
+            ("google_ads", "1000000000", "111", "Old campaign"),
+            ("google_ads", "9000000000", "999", "New campaign"),
+        )
+    )
+    panel.client.app.state.query_worker = lambda: worker  # type: ignore[attr-defined]
+    [account] = _platform(panel, "google_ads")["accounts"]
+    assert (account["account_id"], account["account_name"]) == ("9000000000", "New Ads")
+    assert account["campaigns"] == [{"campaign_id": "999", "name": "New campaign"}]
+
+    # an assignment names the current account even when an old discovery is newer
+    with panel.engine.begin() as conn:
+        conn.execute(
+            part_names.update()
+            .where(part_names.c.selector_value == "1000000000")
+            .values(updated_at="2027-01-01T00:00:00Z")
+        )
+    projects.bind("p1", "conn-gads", "ad_account", "9000000000")
+    [account] = _platform(panel, "google_ads")["accounts"]
+    assert account["account_id"] == "9000000000"
