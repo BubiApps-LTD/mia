@@ -270,7 +270,9 @@ describe("projects", () => {
     await screen.findByRole("heading", { level: 1, name: "Projects" });
     const cards = await screen.findByRole("list", { name: "Projects" });
     expect(within(cards).getByRole("link", { name: "Snap Notes" })).toBeInTheDocument();
-    expect(within(cards).getByText("Snap Notes (iOS)")).toBeInTheDocument();
+    const apps = within(cards).getByRole("list", { name: "Apps of Snap Notes" });
+    expect(within(apps).getByText("Snap Notes")).toBeInTheDocument();
+    expect(within(apps).getByText("iOS")).toBeInTheDocument();
     expect(within(cards).getByText("Also called: notes")).toBeInTheDocument();
 
     type("Project name", "Habit Harbor");

@@ -1,58 +1,200 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { Link, useNavigate } from "@tanstack/react-router";
-import { type SyntheticEvent, useState } from "react";
+import { BoxesIcon, ShieldCheckIcon } from "lucide-react";
+import { type SyntheticEvent, useId, useState } from "react";
 
 import type { ProjectInfo } from "@/api/client";
 import { errorMessage, useApi } from "@/api/context";
-import { useProjects } from "@/api/queries";
+import {
+  useActions,
+  useConnections,
+  useMcpTab,
+  useProjects,
+  useSetupState,
+  useUnassigned,
+} from "@/api/queries";
 import { ErrorText, Field } from "@/components/form";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import {
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "@/components/ui/empty";
 import { Input } from "@/components/ui/input";
 import { splitList } from "@/lib/utils";
+import { AppChip, AttentionList, SetupChecklist, StatusLine } from "@/projects/overview-parts";
+import {
+  attentionItems,
+  pendingApprovals,
+  type ProjectSource,
+  projectSources,
+  projectStatus,
+  setupChecklist,
+} from "@/projects/overview-state";
 import { useProjectUpdate } from "@/projects/shared";
+import { ProviderMark } from "@/sources/provider-mark";
+import { isProviderId } from "@/sources/shared";
 
-function appsLine(project: ProjectInfo): string {
-  if (project.apps.length === 0) return "No apps yet";
-  return project.apps
-    .map((app) => `${app.name} (${app.platform === "ios" ? "iOS" : "Android"})`)
-    .join(", ");
-}
-
-/** The Projects page (the panel's home): one card per project and the "New project" form. */
+/** The Projects page (the panel's home, P13.08): setup checklist, problems to fix, project cards, "New project". */
 export function ProjectsList() {
   const projects = useProjects();
+  const setup = useSetupState(true);
+  const connections = useConnections();
+  const mcp = useMcpTab();
+  const actions = useActions("open");
+  const unassigned = useUnassigned();
+  const list = projects.data;
+  const connected = connections.data;
+  // the checklist and the cards read the same state; until it is all here neither claims anything
+  const checklist =
+    list === undefined ||
+    connected === undefined ||
+    setup.data === undefined ||
+    mcp.data === undefined
+      ? null
+      : setupChecklist({
+          setup: setup.data,
+          projects: list,
+          connections: connected,
+          mcp: mcp.data,
+        });
   return (
-    <section className="space-y-6">
+    <section className="space-y-8">
       <h1 className="text-2xl font-semibold">Projects</h1>
       {projects.isError ? <ErrorText>{projects.error.message}</ErrorText> : null}
-      {projects.data === undefined ? null : projects.data.length === 0 ? (
-        <p className="text-muted-foreground">No project yet. Create the first one below.</p>
+      {connections.isError ? <ErrorText>{connections.error.message}</ErrorText> : null}
+      {checklist === null ? null : <SetupChecklist items={checklist} />}
+      {connected === undefined ? null : (
+        <AttentionList
+          items={attentionItems({
+            connections: connected,
+            actions: actions.data,
+            unassigned: unassigned.data,
+          })}
+        />
+      )}
+      {list === undefined ? null : list.length === 0 ? (
+        <Empty className="border-2 border-dashed border-border">
+          <EmptyHeader>
+            <EmptyMedia variant="icon">
+              <BoxesIcon aria-hidden="true" />
+            </EmptyMedia>
+            <EmptyTitle>Create your first project</EmptyTitle>
+            <EmptyDescription>
+              A project groups the apps whose data your agent should see together.
+            </EmptyDescription>
+          </EmptyHeader>
+          <EmptyContent>
+            <Button asChild>
+              <Link to="/" hash="new-project">
+                New project
+              </Link>
+            </Button>
+          </EmptyContent>
+        </Empty>
       ) : (
-        <ul className="grid gap-3 sm:grid-cols-2" aria-label="Projects">
-          {projects.data.map((project) => (
-            <li key={project.project_id} className="rounded-md border border-border p-4">
-              <h2 className="font-semibold">
-                <Link
-                  to="/projects/$projectId/overview"
-                  params={{ projectId: project.project_id }}
-                  className="underline"
-                >
-                  {project.name}
-                </Link>
-              </h2>
-              {project.aliases.length === 0 ? null : (
-                <p className="text-sm text-muted-foreground">
-                  Also called: {project.aliases.join(", ")}
-                </p>
-              )}
-              <p className="text-sm">{appsLine(project)}</p>
+        <section aria-labelledby="your-projects" className="space-y-3">
+          <h2 id="your-projects" className="text-lg font-semibold">
+            Your projects
+          </h2>
+          <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3" aria-label="Projects">
+            {list.map((project) => (
+              <ProjectCard
+                key={project.project_id}
+                project={project}
+                sources={
+                  connected === undefined
+                    ? undefined
+                    : projectSources(project.project_id, connected)
+                }
+                pending={pendingApprovals(project.project_id, actions.data)}
+              />
+            ))}
+          </ul>
+        </section>
+      )}
+      <NewProjectForm />
+    </section>
+  );
+}
+
+/** Marks shown on a card before the rest is summed up as "+N". */
+const MAX_MARKS = 6;
+
+function ProjectCard({
+  project,
+  sources,
+  pending,
+}: {
+  project: ProjectInfo;
+  sources: ProjectSource[] | undefined;
+  pending: number;
+}) {
+  const statusId = useId();
+  const shown = sources?.slice(0, MAX_MARKS) ?? [];
+  const more = (sources?.length ?? 0) - shown.length;
+  return (
+    <li className="flex flex-col gap-3 rounded-xl border-2 border-border bg-card p-4">
+      <h3 className="text-base font-semibold">
+        <Link
+          to="/projects/$projectId/overview"
+          params={{ projectId: project.project_id }}
+          aria-describedby={sources === undefined ? undefined : statusId}
+          className="underline-offset-4 hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+        >
+          {project.name}
+        </Link>
+      </h3>
+      {project.aliases.length === 0 ? null : (
+        <p className="truncate text-sm text-muted-foreground">
+          Also called: {project.aliases.join(", ")}
+        </p>
+      )}
+      {project.apps.length === 0 ? (
+        <p className="text-sm text-muted-foreground">No apps yet</p>
+      ) : (
+        <ul className="flex flex-col gap-2" aria-label={`Apps of ${project.name}`}>
+          {project.apps.map((app) => (
+            <li key={app.app_id} className="text-sm">
+              <AppChip app={app} size="sm" />
             </li>
           ))}
         </ul>
       )}
-      <NewProjectForm />
-    </section>
+      {shown.length === 0 ? null : (
+        <ul
+          className="flex flex-wrap items-center gap-1.5"
+          aria-label={`Sources of ${project.name}`}
+        >
+          {shown.map((source) => (
+            <li key={source.source} title={`${source.name}: ${source.state.text}`}>
+              {isProviderId(source.source) ? (
+                <ProviderMark provider={source.source} label />
+              ) : (
+                <span className="text-sm">{source.name}</span>
+              )}
+            </li>
+          ))}
+          {more > 0 ? <li className="text-sm text-muted-foreground">+{more}</li> : null}
+        </ul>
+      )}
+      <div className="mt-auto flex flex-wrap items-center gap-2">
+        {sources === undefined ? null : (
+          <StatusLine id={statusId} status={projectStatus(project, sources)} />
+        )}
+        {pending > 0 ? (
+          <Badge variant="info">
+            <ShieldCheckIcon aria-hidden="true" />
+            {pending === 1 ? "1 waiting for approval" : `${String(pending)} waiting for approval`}
+          </Badge>
+        ) : null}
+      </div>
+    </li>
   );
 }
 

@@ -16,7 +16,35 @@ const PROJECT = {
   description: null,
   reporting_currency_hint: null,
   created_at: "2026-10-31T12:00:00Z",
-  apps: [],
+  apps: [
+    {
+      app_id: "a-1",
+      name: "Snap Notes",
+      platform: "ios",
+      bundle_id: "com.example.snap",
+      package_name: null,
+      apple_adam_id: null,
+      connection_id: null,
+    },
+  ],
+};
+
+// P13.08: one connected source with a rejected key, so the Projects page shows a card with its mark,
+// the "Finish setting up" checklist and a "Needs your attention" row in both themes.
+const CONNECTION = {
+  connection_id: "conn-rc",
+  source: "revenuecat",
+  display_name: "RevenueCat",
+  level: "project",
+  owner_project_id: "p-1",
+  status: "auth_error",
+  expires_at: null,
+  credential_set: true,
+  writes_available: false,
+  writes_enabled: false,
+  projects: [],
+  streams_on: 1,
+  streams_total: 1,
 };
 
 const API: Record<string, unknown> = {
@@ -27,7 +55,22 @@ const API: Record<string, unknown> = {
     csrf_token: "csrf-e2e",
   },
   "/api/system": { name: "MIA", version: "0.0.0-e2e" },
-  "/api/setup": { completed: true },
+  "/api/setup": {
+    completed: true,
+    completed_at: "2026-10-31T12:05:00Z",
+    mode: "connect",
+    project_id: "p-1",
+    demo: { status: "idle", error: null },
+    master_key: {
+      key_id: "mk_e2e",
+      generated: true,
+      served_at: "2026-10-31T12:00:00Z",
+      downloadable: false,
+      downloaded_at: "2026-10-31T12:01:00Z",
+    },
+  },
+  "/api/connections": [CONNECTION],
+  "/api/mcp": { endpoint: "http://127.0.0.1/mcp", public_url: null, projects: [], tokens: [] },
   "/api/projects": [PROJECT],
   "/api/projects/p-1": { project: PROJECT, bindings: [], connections: [] },
   "/api/projects/p-1/repos": [],
@@ -110,6 +153,22 @@ async function expectShell(page: Page, path: string): Promise<void> {
 
 test.beforeEach(async ({ page }) => {
   await fakeApi(page);
+});
+
+test("the Projects page shows the card, the setup checklist and the problem to fix", async ({
+  page,
+}) => {
+  await openAt(page, "/");
+  const card = page.getByRole("list", { name: "Projects" }).getByRole("listitem").first();
+  await expect(card.getByRole("img", { name: "RevenueCat" })).toBeVisible();
+  await expect(card.getByText("1 source needs attention")).toBeVisible();
+  const checklist = page.getByRole("region", { name: "Finish setting up" });
+  await expect(checklist.getByRole("link", { name: "Create a token" })).toBeVisible();
+  const problems = page.getByRole("list", { name: "Problems to fix" });
+  await expect(problems.getByRole("link", { name: "Reconnect" })).toHaveAttribute(
+    "href",
+    "/connections/conn-rc",
+  );
 });
 
 test("every sidebar item is reachable from every signed-in page, and Back returns", async ({

@@ -1,0 +1,521 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+import { App } from "@/app";
+import {
+  type ActionsList,
+  type ConnectionSummary,
+  createApiClient,
+  getCsrfToken,
+  type McpTab,
+  type ProjectInfo,
+  setCsrfToken,
+  type SetupState,
+  type UnassignedList,
+} from "@/api/client";
+import {
+  appInitials,
+  attentionItems,
+  pendingApprovals,
+  projectSources,
+  projectStatus,
+  setupChecklist,
+} from "@/projects/overview-state";
+import { createAppRouter } from "@/router";
+import { expectAccessible } from "@/test/axe";
+
+// P13.08: the Projects page (cards, "Finish setting up", "Needs your attention") and a project's Overview
+// tab, computed from real state with no contradictions and no business numbers (U-01).
+
+const NOW = new Date("2026-11-05T12:00:00Z");
+
+function setupState(over: Partial<SetupState["master_key"]> = {}): SetupState {
+  return {
+    master_key: {
+      key_id: "mk_0123456789abcdef",
+      generated: true,
+      served_at: "2026-11-01T12:00:00Z",
+      downloadable: false,
+      downloaded_at: "2026-11-01T12:01:00Z",
+      ...over,
+    },
+    mode: "connect",
+    demo: { status: "idle", error: null },
+    project_id: "p-1",
+    completed: true,
+    completed_at: "2026-11-01T12:05:00Z",
+  };
+}
+
+function project(id: string, name: string, apps: ProjectInfo["apps"] = []): ProjectInfo {
+  return {
+    project_id: id,
+    name,
+    aliases: [],
+    description: null,
+    reporting_currency_hint: null,
+    created_at: "2026-11-01T12:00:00Z",
+    apps,
+  };
+}
+
+function app(id: string, name: string, platform: "ios" | "android"): ProjectInfo["apps"][number] {
+  return {
+    app_id: id,
+    name,
+    platform,
+    bundle_id: platform === "ios" ? `com.example.${id}` : null,
+    package_name: platform === "android" ? `com.example.${id}` : null,
+    apple_adam_id: null,
+    connection_id: null,
+  };
+}
+
+function connection(
+  over: Partial<ConnectionSummary> & { connection_id: string },
+): ConnectionSummary {
+  return {
+    source: "revenuecat",
+    display_name: "RevenueCat",
+    level: "project",
+    owner_project_id: null,
+    status: "active",
+    expires_at: null,
+    credential_set: true,
+    writes_available: false,
+    writes_enabled: false,
+    projects: [],
+    streams_on: 1,
+    streams_total: 1,
+    ...over,
+  };
+}
+
+function mcp(active: boolean): McpTab {
+  return {
+    endpoint: "http://panel.test/mcp",
+    public_url: null,
+    projects: [],
+    tokens: active
+      ? [
+          {
+            token_id: "t-1",
+            name: "Claude",
+            scopes: ["read"],
+            projects: null,
+            tables: null,
+            user_level_tables: false,
+            created_at: "2026-11-01T12:00:00Z",
+            revoked_at: null,
+            active: true,
+          },
+        ]
+      : [],
+  };
+}
+
+function actionsList(pending: Record<string, number>): ActionsList {
+  const proposals = Object.entries(pending).map(([projectId, count], i) => ({
+    proposal_id: `prop-${String(i)}`,
+    project_id: projectId,
+    project_name: projectId,
+    created_at: "2026-11-05T10:00:00Z",
+    expires_at: "2026-11-06T10:00:00Z",
+    statuses: { pending_approval: count },
+    actions: [],
+  }));
+  return {
+    proposals,
+    pending_approval: Object.values(pending).reduce((a, b) => a + b, 0),
+  };
+}
+
+const NO_UNASSIGNED: UnassignedList = {
+  generation: 1,
+  published_at: null,
+  campaigns: [],
+  store_apps: [],
+  ad_units: [],
+  truncated: false,
+  projects: [],
+};
+
+describe("overview state", () => {
+  it("counts only saved credentials the project owns or has a part bound from", () => {
+    const list = [
+      connection({ connection_id: "own", owner_project_id: "p-1" }),
+      connection({ connection_id: "unsaved", owner_project_id: "p-1", credential_set: false }),
+      connection({
+        connection_id: "shared",
+        source: "google_ads",
+        display_name: "Google Ads",
+        level: "account",
+        projects: [{ project_id: "p-1", name: "Kashbok", parts: 2 }],
+      }),
+      connection({
+        connection_id: "unused",
+        source: "meta_ads",
+        display_name: "Meta",
+        level: "account",
+      }),
+      connection({ connection_id: "other", owner_project_id: "p-2" }),
+    ];
+    expect(projectSources("p-1", list, NOW).map((s) => s.name)).toEqual([
+      "Google Ads",
+      "RevenueCat",
+    ]);
+  });
+
+  it("never says 'Connect a source' while a project card shows a connected one", () => {
+    const projects = [project("p-1", "Kashbok"), project("p-2", "Run Club")];
+    const shared = connection({
+      connection_id: "shared",
+      source: "google_ads",
+      display_name: "Google Ads",
+      level: "account",
+      projects: [{ project_id: "p-2", name: "Run Club", parts: 1 }],
+    });
+    for (const connections of [[], [shared], [{ ...shared, projects: [] }]]) {
+      const items = setupChecklist({ setup: setupState(), projects, connections, mcp: mcp(false) });
+      const sourceDone = items.find((i) => i.id === "source")?.done;
+      const anyCardConnected = projects.some(
+        (p) =>
+          projectStatus(p, projectSources(p.project_id, connections, NOW)).kind === "connected",
+      );
+      expect(sourceDone).toBe(anyCardConnected);
+    }
+  });
+
+  it("builds the checklist from real state and points each open step at its fix", () => {
+    const items = setupChecklist({
+      setup: setupState({ downloaded_at: null }),
+      projects: [project("p-1", "Kashbok", [app("a1", "Kashbok", "ios")]), project("p-2", "Run")],
+      connections: [],
+      mcp: mcp(true),
+    });
+    expect(items.map((i) => [i.id, i.done])).toEqual([
+      ["key", false],
+      ["project", true],
+      ["app", true],
+      ["source", false],
+      ["agent", true],
+    ]);
+    expect(items.find((i) => i.id === "source")?.action.target).toEqual({
+      to: "/projects/$projectId/sources",
+      projectId: "p-1",
+    });
+    // a key the owner supplied needs no backup step
+    const supplied = setupChecklist({
+      setup: setupState({ generated: false, downloaded_at: null }),
+      projects: [],
+      connections: [],
+      mcp: mcp(false),
+    });
+    expect(supplied.find((i) => i.id === "key")?.done).toBe(true);
+    expect(supplied.find((i) => i.id === "app")?.action.target).toEqual({
+      to: "/",
+      hash: "new-project",
+    });
+  });
+
+  it("gives every problem exactly one fix action", () => {
+    const items = attentionItems({
+      connections: [
+        connection({ connection_id: "bad", owner_project_id: "p-1", status: "auth_error" }),
+        connection({
+          connection_id: "soon",
+          source: "meta_ads",
+          display_name: "Meta",
+          level: "account",
+          projects: [{ project_id: "p-1", name: "Kashbok", parts: 1 }],
+          expires_at: "2026-11-15T12:00:00Z",
+        }),
+        connection({
+          connection_id: "gone",
+          source: "tiktok_ads",
+          display_name: "TikTok",
+          level: "account",
+          projects: [{ project_id: "p-1", name: "Kashbok", parts: 1 }],
+          expires_at: "2026-11-01T12:00:00Z",
+        }),
+        connection({
+          connection_id: "idle",
+          source: "google_ads",
+          display_name: "Google Ads",
+          level: "account",
+        }),
+      ],
+      actions: actionsList({ "p-1": 2 }),
+      unassigned: { ...NO_UNASSIGNED, campaigns: [] },
+      now: NOW,
+    });
+    expect(items.map((i) => [i.text, i.action.label])).toEqual([
+      ["Google Ads is connected, but no project uses it yet", "Assign to a project"],
+      ["Meta: expires in 10 days (within 30 days)", "Renew access"],
+      ["RevenueCat: the source rejected the saved key", "Reconnect"],
+      ["TikTok: the access has expired", "Renew access"],
+      ["2 ad changes wait for your approval", "Review"],
+    ]);
+    // limited to one project: its connections and approvals only, no account-wide rows
+    const scoped = attentionItems({
+      connections: [connection({ connection_id: "idle", level: "account" })],
+      actions: actionsList({ "p-1": 1, "p-2": 3 }),
+      projectId: "p-2",
+      now: NOW,
+    });
+    expect(scoped.map((i) => i.text)).toEqual(["3 ad changes wait for your approval"]);
+    expect(pendingApprovals("p-1", actionsList({ "p-1": 1, "p-2": 3 }))).toBe(1);
+  });
+
+  it("states the project status in words", () => {
+    const empty = project("p-1", "Kashbok");
+    expect(projectStatus(empty, [])).toEqual({
+      kind: "not_set_up",
+      text: "No apps or sources yet",
+    });
+    const withApp = project("p-1", "Kashbok", [app("a1", "Kashbok", "ios")]);
+    expect(projectStatus(withApp, []).text).toBe("No source connected");
+    const sources = projectSources(
+      "p-1",
+      [
+        connection({ connection_id: "a", owner_project_id: "p-1" }),
+        connection({
+          connection_id: "b",
+          source: "google_ads",
+          display_name: "Google Ads",
+          owner_project_id: "p-1",
+        }),
+      ],
+      NOW,
+    );
+    expect(projectStatus(withApp, sources).text).toBe("2 sources connected");
+    const broken = projectSources(
+      "p-1",
+      [connection({ connection_id: "a", owner_project_id: "p-1", status: "auth_error" })],
+      NOW,
+    );
+    expect(projectStatus(withApp, broken)).toEqual({
+      kind: "attention",
+      text: "1 source needs attention",
+    });
+    expect(appInitials("Simple Kashbok")).toBe("SK");
+    expect(appInitials("runclub")).toBe("RU");
+  });
+});
+
+/** The API the Projects page and the Overview tab read. */
+class FakeHome {
+  setup = setupState();
+  projects: ProjectInfo[] = [];
+  connections: ConnectionSummary[] = [];
+  mcp = mcp(false);
+  actions = actionsList({});
+  unassigned = NO_UNASSIGNED;
+
+  fetch = (input: RequestInfo | URL): Promise<Response> => {
+    const request = input instanceof Request ? input : new Request(input);
+    const path = new URL(request.url).pathname;
+    const routes: Record<string, unknown> = {
+      "/api/auth/status": {
+        setup_required: false,
+        authenticated: true,
+        totp_enabled: false,
+        csrf_token: "c",
+      },
+      "/api/setup": this.setup,
+      "/api/projects": this.projects,
+      "/api/connections": this.connections,
+      "/api/mcp": this.mcp,
+      "/api/actions": this.actions,
+      "/api/unassigned": this.unassigned,
+      "/api/system": { version: "0.0.0-test" },
+    };
+    const detail = /^\/api\/projects\/([^/]+)$/.exec(path);
+    if (detail !== null) {
+      const p = this.projects.find((x) => x.project_id === detail[1]);
+      if (p !== undefined) {
+        routes[path] = { project: p, bindings: [], connections: [] };
+      }
+    }
+    const body = routes[path];
+    if (body === undefined) return Promise.resolve(json({ detail: `unexpected ${path}` }, 404));
+    return Promise.resolve(json(body));
+  };
+}
+
+function json(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+function renderPanel(server: FakeHome, path: string) {
+  const client = createApiClient({
+    baseUrl: "http://panel.test",
+    fetch: server.fetch,
+    csrfToken: getCsrfToken,
+  });
+  render(<App router={createAppRouter({ initialPath: path })} client={client} />);
+}
+
+/** No money, percentage or business metric word on the page (U-01). */
+function expectNoBusinessNumbers() {
+  const text = document.body.textContent;
+  expect(text).not.toMatch(/[$€£¥%]/);
+  expect(text).not.toMatch(/\b(revenue|installs?|roas|ltv|arpu|cpi|retention|churn)\b/i);
+}
+
+beforeEach(() => {
+  setCsrfToken(null);
+});
+
+afterEach(() => {
+  cleanup();
+});
+
+describe("Projects page", () => {
+  it("shows an empty state and the full checklist on a fresh install", async () => {
+    const server = new FakeHome();
+    renderPanel(server, "/");
+    expect(await screen.findByText("Create your first project")).toBeInTheDocument();
+    const checklist = await screen.findByRole("region", { name: "Finish setting up" });
+    const steps = within(checklist).getAllByRole("listitem");
+    expect(steps.map((s) => s.dataset.step)).toEqual(["key", "project", "app", "source", "agent"]);
+    expect(within(checklist).getByText("1 of 5 steps done")).toBeInTheDocument();
+    expect(within(checklist).getByRole("link", { name: "Create a token" })).toHaveAttribute(
+      "href",
+      "/agents",
+    );
+    expect(await screen.findByText("Nothing needs your attention.")).toBeInTheDocument();
+    await expectAccessible();
+  });
+
+  it("renders project cards with app monograms, source marks and status, and agrees with the checklist", async () => {
+    const server = new FakeHome();
+    server.projects = [
+      project("p-1", "Simple Kashbok", [
+        app("a1", "Simple Kashbok", "ios"),
+        app("a2", "Simple Kashbok", "android"),
+      ]),
+      project("p-2", "Run Club"),
+    ];
+    server.connections = [
+      connection({ connection_id: "rc", owner_project_id: "p-1" }),
+      connection({
+        connection_id: "ads",
+        source: "google_ads",
+        display_name: "Google Ads",
+        level: "account",
+        status: "auth_error",
+        projects: [{ project_id: "p-1", name: "Simple Kashbok", parts: 1 }],
+      }),
+    ];
+    server.actions = actionsList({ "p-1": 2 });
+    renderPanel(server, "/");
+
+    const cards = await screen.findByRole("list", { name: "Projects" });
+    const kashbok = within(cards).getByRole("link", { name: "Simple Kashbok" }).closest("li");
+    if (kashbok === null) throw new Error("no card");
+    const card = within(kashbok);
+    expect(card.getAllByText("SK")).toHaveLength(2);
+    expect(card.getByText("iOS")).toBeInTheDocument();
+    expect(card.getByText("Android")).toBeInTheDocument();
+    const marks = await card.findByRole("list", { name: "Sources of Simple Kashbok" });
+    expect(within(marks).getByRole("img", { name: "Google Ads" })).toBeInTheDocument();
+    expect(within(marks).getByRole("img", { name: "RevenueCat" })).toBeInTheDocument();
+    await waitFor(() => {
+      expect(card.getByText("1 source needs attention")).toBeInTheDocument();
+    });
+    expect(card.getByText("2 waiting for approval")).toBeInTheDocument();
+    const run = within(cards).getByRole("link", { name: "Run Club" }).closest("li");
+    if (run === null) throw new Error("no card");
+    expect(within(run).getByText("No apps or sources yet")).toBeInTheDocument();
+
+    // a source is connected, so the checklist does not ask for one
+    const checklist = await screen.findByRole("region", { name: "Finish setting up" });
+    const source = checklist.querySelector('[data-step="source"]');
+    expect(source).toHaveTextContent("Connect a source(done)");
+    expect(within(source as HTMLElement).queryByRole("link")).toBeNull();
+
+    const attention = await screen.findByRole("list", { name: "Problems to fix" });
+    const rows = within(attention).getAllByRole("listitem");
+    expect(rows.map((r) => r.textContent)).toEqual([
+      "Google Ads: the source rejected the saved keyReconnect",
+      "2 ad changes wait for your approvalReview",
+    ]);
+    for (const row of rows) expect(within(row).getAllByRole("link")).toHaveLength(1);
+    expect(within(attention).getByRole("link", { name: "Reconnect" })).toHaveAttribute(
+      "href",
+      "/connections/ads",
+    );
+    expectNoBusinessNumbers();
+    await expectAccessible();
+  });
+
+  it("hides the checklist once every step is done", async () => {
+    const server = new FakeHome();
+    server.projects = [project("p-1", "Kashbok", [app("a1", "Kashbok", "ios")])];
+    server.connections = [connection({ connection_id: "rc", owner_project_id: "p-1" })];
+    server.mcp = mcp(true);
+    renderPanel(server, "/");
+    expect(await screen.findByText("1 source connected")).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Finish setting up" })).toBeNull();
+  });
+});
+
+describe("project Overview tab", () => {
+  it("shows apps, sources with their state and the project's own problems", async () => {
+    const server = new FakeHome();
+    server.projects = [
+      project("p-1", "Kashbok", [app("a1", "Kashbok", "ios")]),
+      project("p-2", "Run Club"),
+    ];
+    server.connections = [
+      connection({ connection_id: "rc", owner_project_id: "p-1", status: "auth_error" }),
+      connection({ connection_id: "other", owner_project_id: "p-2", display_name: "RC Run" }),
+    ];
+    server.actions = actionsList({ "p-1": 1, "p-2": 4 });
+    renderPanel(server, "/projects/p-1/overview");
+
+    const apps = await screen.findByRole("list", { name: "Apps of this project" });
+    expect(within(apps).getByText("KA")).toBeInTheDocument();
+    expect(within(apps).getByText("iOS")).toBeInTheDocument();
+    expect(within(apps).getByText("com.example.a1")).toBeInTheDocument();
+    const sources = await screen.findByRole("list", { name: "Sources of this project" });
+    expect(within(sources).getByText("Needs attention")).toBeInTheDocument();
+    expect(within(sources).queryByText("RC Run")).toBeNull();
+    expect(screen.getByText("1 source needs attention")).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "1 ad change waits for your approval" }),
+    ).toHaveAttribute("href", "/actions");
+    const attention = screen.getByRole("list", { name: "Problems to fix" });
+    expect(
+      within(attention)
+        .getAllByRole("listitem")
+        .map((r) => r.textContent),
+    ).toEqual(["RevenueCat: the source rejected the saved keyReconnect"]);
+    expectNoBusinessNumbers();
+    await expectAccessible();
+  });
+
+  it("shows empty states with one action each", async () => {
+    const server = new FakeHome();
+    server.projects = [project("p-1", "Kashbok")];
+    renderPanel(server, "/projects/p-1/overview");
+    expect(await screen.findByText("No apps yet")).toBeInTheDocument();
+    expect(await screen.findByText("No source connected")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Add an app" })).toHaveAttribute(
+      "href",
+      "/projects/p-1/apps",
+    );
+    expect(screen.getByRole("link", { name: "Connect a source" })).toHaveAttribute(
+      "href",
+      "/projects/p-1/sources",
+    );
+    expect(screen.getByText("No apps or sources yet")).toBeInTheDocument();
+    await expectAccessible();
+  });
+});

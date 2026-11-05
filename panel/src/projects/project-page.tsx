@@ -5,13 +5,27 @@ import { createContext, type ReactNode, type SyntheticEvent, useContext, useStat
 
 import type { ProjectDetail } from "@/api/client";
 import { errorMessage, useApi } from "@/api/context";
-import { useProject } from "@/api/queries";
+import { useActions, useConnections, useProject } from "@/api/queries";
 import { ErrorText, Field } from "@/components/form";
 import { Button } from "@/components/ui/button";
+import {
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyTitle,
+} from "@/components/ui/empty";
 import { Input } from "@/components/ui/input";
 import { splitList } from "@/lib/utils";
 import { AppsEditor } from "@/projects/apps-editor";
 import { CvSchemasEditor } from "@/projects/cv-schemas-editor";
+import { AppChip, AttentionList, FixLink, SourceRow, StatusLine } from "@/projects/overview-parts";
+import {
+  attentionItems,
+  pendingApprovals,
+  projectSources,
+  projectStatus,
+} from "@/projects/overview-state";
 import { ReposEditor } from "@/projects/repos-editor";
 import { useProjectUpdate } from "@/projects/shared";
 import { SourcesEditor } from "@/projects/sources-editor";
@@ -74,59 +88,110 @@ export function ProjectLayout({ projectId, children }: { projectId: string; chil
   );
 }
 
-/** Overview tab: what the project holds; the full overview arrives with P13.08. */
+/**
+ * Overview tab (P13.08): the project's status, its apps (monogram + platform), its connected sources with
+ * their state, the approvals waiting and what needs attention here. Setup and sync state only (U-01).
+ */
 export function ProjectOverviewTab() {
-  const { project, bindings } = useProjectDetail();
-  const sources = [...new Set(bindings.map((b) => b.source))].sort();
+  const { project } = useProjectDetail();
+  const connections = useConnections();
+  const actions = useActions("open");
+  const projectId = project.project_id;
+  const sources =
+    connections.data === undefined ? undefined : projectSources(projectId, connections.data);
+  const pending = pendingApprovals(projectId, actions.data);
   return (
-    <div className="space-y-6">
+    <div className="space-y-8">
       {project.description === null ? null : <p>{project.description}</p>}
-      <section className="space-y-2" aria-labelledby="overview-apps">
-        <h2 id="overview-apps" className="text-lg font-semibold">
-          Apps
-        </h2>
-        {project.apps.length === 0 ? (
-          <p className="text-muted-foreground">
-            No apps yet.{" "}
+      {connections.isError ? <ErrorText>{connections.error.message}</ErrorText> : null}
+      {sources === undefined ? null : (
+        <div className="flex flex-wrap items-center gap-3">
+          <StatusLine status={projectStatus(project, sources)} />
+          {pending > 0 ? (
             <Link
-              to="/projects/$projectId/apps"
-              params={{ projectId: project.project_id }}
-              className="underline"
+              to="/actions"
+              className="text-sm font-medium text-primary underline-offset-4 hover:underline"
             >
-              Add an app
+              {pending === 1
+                ? "1 ad change waits for your approval"
+                : `${String(pending)} ad changes wait for your approval`}
             </Link>
-          </p>
+          ) : null}
+        </div>
+      )}
+      {connections.data === undefined ? null : (
+        <AttentionList
+          items={attentionItems({
+            connections: connections.data,
+            actions: actions.data,
+            projectId,
+          }).filter((item) => item.key !== "approvals")}
+        />
+      )}
+      <section className="space-y-3" aria-labelledby="overview-apps">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <h2 id="overview-apps" className="text-lg font-semibold">
+            Apps
+          </h2>
+          {project.apps.length === 0 ? null : (
+            <FixLink target={{ to: "/projects/$projectId/apps", projectId }}>Manage apps</FixLink>
+          )}
+        </div>
+        {project.apps.length === 0 ? (
+          <Empty className="border-2 border-dashed border-border md:p-6">
+            <EmptyHeader>
+              <EmptyTitle>No apps yet</EmptyTitle>
+              <EmptyDescription>
+                Add the iOS and Android apps of this project so its data can be matched to them.
+              </EmptyDescription>
+            </EmptyHeader>
+            <EmptyContent>
+              <FixLink target={{ to: "/projects/$projectId/apps", projectId }}>Add an app</FixLink>
+            </EmptyContent>
+          </Empty>
         ) : (
-          <ul className="space-y-1" aria-label="Apps of this project">
+          <ul className="space-y-2" aria-label="Apps of this project">
             {project.apps.map((app) => (
-              <li key={app.app_id}>
-                {app.name} ({app.platform === "ios" ? "iOS" : "Android"}) ·{" "}
-                <span className="font-mono text-sm">{app.bundle_id ?? app.package_name}</span>
+              <li key={app.app_id} className="flex flex-wrap items-center gap-3">
+                <AppChip app={app} />
+                <span className="font-mono text-sm text-muted-foreground">
+                  {app.bundle_id ?? app.package_name}
+                </span>
               </li>
             ))}
           </ul>
         )}
       </section>
-      <section className="space-y-2" aria-labelledby="overview-sources">
-        <h2 id="overview-sources" className="text-lg font-semibold">
-          Sources
-        </h2>
-        {sources.length === 0 ? (
-          <p className="text-muted-foreground">
-            No source yet.{" "}
-            <Link
-              to="/projects/$projectId/sources"
-              params={{ projectId: project.project_id }}
-              className="underline"
-            >
-              Add a source
-            </Link>
-          </p>
+      <section className="space-y-3" aria-labelledby="overview-sources">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <h2 id="overview-sources" className="text-lg font-semibold">
+            Sources
+          </h2>
+          {sources === undefined || sources.length === 0 ? null : (
+            <FixLink target={{ to: "/projects/$projectId/sources", projectId }}>
+              Manage sources
+            </FixLink>
+          )}
+        </div>
+        {sources === undefined ? null : sources.length === 0 ? (
+          <Empty className="border-2 border-dashed border-border md:p-6">
+            <EmptyHeader>
+              <EmptyTitle>No source connected</EmptyTitle>
+              <EmptyDescription>
+                Connect a store, ad network or revenue source so your agent has data to read.
+              </EmptyDescription>
+            </EmptyHeader>
+            <EmptyContent>
+              <FixLink target={{ to: "/projects/$projectId/sources", projectId }}>
+                Connect a source
+              </FixLink>
+            </EmptyContent>
+          </Empty>
         ) : (
-          <ul className="flex flex-wrap gap-2" aria-label="Sources of this project">
+          <ul className="space-y-2" aria-label="Sources of this project">
             {sources.map((source) => (
-              <li key={source} className="rounded-md border border-border px-2 py-1 text-sm">
-                {source}
+              <li key={source.source}>
+                <SourceRow source={source} />
               </li>
             ))}
           </ul>

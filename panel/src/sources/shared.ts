@@ -40,13 +40,21 @@ export function connectedOf(card: SourceCard): SourceCard["connections"] {
   return card.connections.filter((c) => c.credential_set);
 }
 
+/** What `connectionsState` reads of a connection: its status and when its credential stops working. */
+export interface HealthInput {
+  status: string;
+  expires_at: string | null;
+}
+
 /**
- * The tile's state from the card's own connections: a rejected credential needs attention, an expired
- * token says so, one expiring within 30 days says in how many days, else "Connected". Status is never
- * colour alone: the tile shows an icon and these words.
+ * The state of a set of connected connections: a rejected credential needs attention, an expired
+ * token says so, one expiring within 30 days says in how many days, else "Connected"; `null` for none.
+ * Status is never colour alone: the callers show an icon and these words.
  */
-export function tileState(card: SourceCard, now: Date = new Date()): TileState | null {
-  const connected = connectedOf(card);
+export function connectionsState(
+  connected: readonly HealthInput[],
+  now: Date = new Date(),
+): TileState | null {
   if (connected.length === 0) return null;
   if (connected.some((c) => c.status === "auth_error")) {
     return { tone: "destructive", text: "Needs attention" };
@@ -65,6 +73,11 @@ export function tileState(card: SourceCard, now: Date = new Date()): TileState |
     }
   }
   return { tone: "success", text: "Connected" };
+}
+
+/** The tile's state from the card's own connected connections (`connectionsState`). */
+export function tileState(card: SourceCard, now: Date = new Date()): TileState | null {
+  return connectionsState(connectedOf(card), now);
 }
 
 export function isProviderId(source: string): source is ProviderId {
