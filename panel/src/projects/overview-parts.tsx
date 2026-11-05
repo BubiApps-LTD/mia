@@ -6,6 +6,8 @@ import {
   CircleDashedIcon,
   CircleIcon,
   ClockIcon,
+  HourglassIcon,
+  LogInIcon,
   RefreshCwIcon,
   TriangleAlertIcon,
 } from "lucide-react";
@@ -13,6 +15,7 @@ import type { ReactNode } from "react";
 
 import type { AppInfo } from "@/api/client";
 import { Badge } from "@/components/ui/badge";
+import { StatusText, SyncNowButton } from "@/connections/parts";
 import { cn } from "@/lib/utils";
 import {
   appInitials,
@@ -23,6 +26,7 @@ import {
   type ProjectStatus,
   type StatusKind,
   platformLabel,
+  type WaitingSync,
 } from "@/projects/overview-state";
 import { ProviderMark } from "@/sources/provider-mark";
 import { isProviderId } from "@/sources/shared";
@@ -68,6 +72,8 @@ export function FixLink({ target, children }: { target: FixTarget; children: Rea
 const STATUS_ICON: Record<StatusKind, { icon: typeof CircleIcon; tone: string }> = {
   attention: { icon: TriangleAlertIcon, tone: "text-destructive" },
   expiring: { icon: ClockIcon, tone: "text-warning" },
+  sign_in: { icon: LogInIcon, tone: "text-warning" },
+  queued: { icon: HourglassIcon, tone: "text-info" },
   connected: { icon: CircleCheckIcon, tone: "text-success" },
   syncing: { icon: RefreshCwIcon, tone: "text-info" },
   no_source: { icon: CircleDashedIcon, tone: "text-muted-foreground" },
@@ -115,24 +121,13 @@ export function AppChip({ app, size = "md" }: { app: AppInfo; size?: "sm" | "md"
   );
 }
 
-const TONE_ICON: Record<ProjectSource["state"]["tone"], StatusKind> = {
-  destructive: "attention",
-  warning: "expiring",
-  success: "connected",
-  pending: "syncing",
-};
-
-/** A connected source: its provider mark, its name and its state in words. */
+/** A connected source: its provider mark, its name and its state in words (the one status model). */
 export function SourceRow({ source }: { source: ProjectSource }) {
-  const { icon: Icon, tone } = STATUS_ICON[TONE_ICON[source.state.tone]];
   return (
     <span className="flex items-center gap-2">
       {isProviderId(source.source) ? <ProviderMark provider={source.source} /> : null}
       <span className="font-medium">{source.name}</span>
-      <span className="flex items-center gap-1 text-sm text-muted-foreground">
-        <Icon className={cn("size-4", tone)} aria-hidden="true" />
-        {source.state.text}
-      </span>
+      <StatusText health={source.state} className="text-sm text-muted-foreground" />
     </span>
   );
 }
@@ -172,15 +167,50 @@ export function SetupChecklist({ items }: { items: readonly ChecklistItem[] }) {
   );
 }
 
-/** "Needs your attention": one row per problem with exactly one fix action; a calm line when empty. */
-export function AttentionList({ items }: { items: readonly AttentionItem[] }) {
+/**
+ * The first syncs still ahead (P13.25, R-06): when each starts, with Sync now, so the page never says
+ * "All good" while a source has no data yet.
+ */
+function WaitingSyncs({ waiting }: { waiting: readonly WaitingSync[] }) {
+  return (
+    <ul className="space-y-2" aria-label="First syncs" data-waiting-syncs="">
+      {waiting.map(({ connection, text }) => (
+        <li key={connection.connection_id} className="flex flex-wrap items-center gap-2 text-sm">
+          <HourglassIcon className="size-4 shrink-0 text-info" aria-hidden="true" />
+          <span>{text}</span>
+          <SyncNowButton connection={connection} size="sm" label={connection.display_name} />
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/**
+ * "Needs your attention": one row per problem with exactly one fix action; a calm line when empty.
+ * First syncs still ahead are listed above the calm line, which then says "Nothing else…".
+ */
+export function AttentionList({
+  items,
+  waiting = [],
+}: {
+  items: readonly AttentionItem[];
+  waiting?: readonly WaitingSync[];
+}) {
   // V-40: with nothing to fix the section collapses to one line, without a heading of its own
   if (items.length === 0) {
     return (
-      <p className="flex items-center gap-1.5 text-sm text-muted-foreground" data-attention="none">
-        <CircleCheckIcon className="size-4 text-success" aria-hidden="true" />
-        All good: nothing needs your attention.
-      </p>
+      <div className="space-y-2">
+        {waiting.length === 0 ? null : <WaitingSyncs waiting={waiting} />}
+        <p
+          className="flex items-center gap-1.5 text-sm text-muted-foreground"
+          data-attention="none"
+        >
+          <CircleCheckIcon className="size-4 text-success" aria-hidden="true" />
+          {waiting.length === 0
+            ? "All good: nothing needs your attention."
+            : "Nothing else needs your attention."}
+        </p>
+      </div>
     );
   }
   return (
@@ -202,6 +232,7 @@ export function AttentionList({ items }: { items: readonly AttentionItem[] }) {
           </li>
         ))}
       </ul>
+      {waiting.length === 0 ? null : <WaitingSyncs waiting={waiting} />}
     </section>
   );
 }

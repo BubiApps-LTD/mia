@@ -22,6 +22,7 @@ import {
   projectSources,
   projectStatus,
   setupChecklist,
+  waitingSyncs,
 } from "@/projects/overview-state";
 import { createAppRouter } from "@/router";
 import { expectAccessible } from "@/test/axe";
@@ -94,6 +95,7 @@ function connection(
     status: "active",
     expires_at: null,
     credential_set: true,
+    needs_sign_in: false,
     writes_available: false,
     writes_enabled: false,
     projects: [],
@@ -202,7 +204,7 @@ describe("overview state", () => {
       const sourceDone = items.find((i) => i.id === "source")?.done;
       // a source waiting for its first sync is connected too (P13.18: "syncing", never "Connect a source")
       const anyCardConnected = projects.some((p) =>
-        ["connected", "syncing"].includes(
+        ["connected", "syncing", "queued"].includes(
           projectStatus(p, projectSources(p.project_id, connections, NOW)).kind,
         ),
       );
@@ -304,18 +306,28 @@ describe("overview state", () => {
         ...over,
       });
     const waiting = projectSources("p-1", [rc({})], NOW);
-    expect(waiting.map((s) => s.state)).toEqual([{ tone: "pending", text: "Key verified" }]);
-    expect(projectStatus(withApp, waiting)).toEqual({
-      kind: "syncing",
-      text: "Waiting for the first sync",
+    expect(waiting.map((s) => s.state)).toEqual([{ kind: "verified", text: "Key verified" }]);
+    // R-06: never a bare "waiting": whose first sync, and when it starts if the scheduler knows
+    expect(projectStatus(withApp, waiting, NOW)).toEqual({
+      kind: "queued",
+      text: "Waiting for RevenueCat's first sync",
     });
+    const planned = projectSources(
+      "p-1",
+      [rc({ sync: { ...WITH_DATA, has_data: false, next_run_at: "2026-11-05T12:20:00Z" } })],
+      NOW,
+    );
+    expect(planned[0]?.state).toEqual({ kind: "queued", text: "First sync queued" });
+    expect(projectStatus(withApp, planned, NOW).text).toMatch(
+      /^First sync at .+ \(in about 20 min\)$/,
+    );
     const running = projectSources(
       "p-1",
       [rc({ sync: { ...WITH_DATA, has_data: false, activity: "running" } })],
       NOW,
     );
-    expect(running[0]?.state.text).toBe("First sync running");
-    expect(projectStatus(withApp, running).text).toBe("First sync in progress");
+    expect(running[0]?.state.text).toBe("Syncing");
+    expect(projectStatus(withApp, running, NOW).text).toBe("First sync running");
     const mixed = projectSources("p-1", [rc({ sync: WITH_DATA }), gads({})], NOW);
     expect(mixed.map((s) => s.state.text)).toEqual(["Key verified", "Data available"]);
     expect(projectStatus(withApp, mixed).text).toBe(
@@ -332,6 +344,36 @@ describe("overview state", () => {
         now: NOW,
       }),
     ).toEqual([]);
+  });
+
+  it("a saved OAuth client without its sign-in needs the owner everywhere (P13.25, R-02)", () => {
+    const withApp = project("p-1", "Kashbok", [app("a1", "Kashbok", "ios")]);
+    const gads = connection({
+      connection_id: "gads",
+      source: "google_ads",
+      display_name: "Google Ads",
+      level: "account",
+      status: "untested",
+      needs_sign_in: true,
+      projects: [{ project_id: "p-1", name: "Kashbok", parts: 1 }],
+      sync: { ...WITH_DATA, has_data: false, feeds_done: 0, covered_through: null },
+    });
+    const sources = projectSources("p-1", [gads], NOW);
+    expect(sources.map((x) => x.state)).toEqual([{ kind: "needs_sign_in", text: "Needs sign-in" }]);
+    expect(projectStatus(withApp, sources, NOW)).toEqual({
+      kind: "sign_in",
+      text: "Google Ads needs sign-in",
+    });
+    const items = attentionItems({ connections: [gads], projectId: "p-1", now: NOW });
+    expect(items.map((i) => [i.text, i.action.label])).toEqual([
+      ["Google Ads: sign in with Google so MIA can sync it", "Sign in"],
+    ]);
+    expect(items[0]?.action.target).toEqual({
+      to: "/connections/$connectionId",
+      connectionId: "gads",
+    });
+    // it is a problem to fix, not a first sync that is on its way
+    expect(waitingSyncs([gads], "p-1", NOW)).toEqual([]);
   });
 
   it("states the project status in words", () => {
@@ -523,6 +565,34 @@ describe("Projects page", () => {
     await expectAccessible();
   });
 
+  it("never says 'All good' while a first sync waits: when it starts, with Sync now (P13.25, R-06)", async () => {
+    const server = new FakeHome();
+    server.projects = [project("p-1", "Kashbok", [app("a1", "Kashbok", "ios")])];
+    server.connections = [
+      connection({
+        connection_id: "rc",
+        owner_project_id: "p-1",
+        sync: {
+          ...WITH_DATA,
+          has_data: false,
+          feeds_done: 0,
+          covered_through: null,
+          next_run_at: new Date(Date.now() + 20 * 60_000).toISOString(),
+        },
+      }),
+    ];
+    server.mcp = mcp(true);
+    renderPanel(server, "/");
+    const waiting = await screen.findByRole("list", { name: "First syncs" });
+    expect(waiting).toHaveTextContent(/^RevenueCat · First sync at .+\(in about 20 min\)Sync now$/);
+    expect(within(waiting).getByRole("button", { name: "Sync now: RevenueCat" })).toBeEnabled();
+    expect(screen.getByText("Nothing else needs your attention.")).toBeInTheDocument();
+    expect(screen.queryByText(/All good/)).toBeNull();
+    const cards = await screen.findByRole("list", { name: "Projects" });
+    expect(cards).toHaveTextContent(/First sync at .+\(in about 20 min\)/);
+    await expectAccessible();
+  });
+
   it("hides the checklist once every step is done", async () => {
     const server = new FakeHome();
     server.projects = [project("p-1", "Kashbok", [app("a1", "Kashbok", "ios")])];
@@ -569,6 +639,21 @@ describe("project Overview tab", () => {
     ).toEqual(["RevenueCat: the source rejected the saved keyReconnect"]);
     expectNoBusinessNumbers();
     await expectAccessible();
+  });
+
+  it("offers Sync now next to a source waiting for its first sync (P13.25, R-06)", async () => {
+    const server = new FakeHome();
+    server.projects = [project("p-1", "Kashbok", [app("a1", "Kashbok", "ios")])];
+    server.connections = [connection({ connection_id: "rc", owner_project_id: "p-1" })];
+    renderPanel(server, "/projects/p-1/overview");
+    const waiting = await screen.findByRole("list", { name: "First syncs" });
+    expect(waiting).toHaveTextContent(/^Waiting for RevenueCat's first syncSync now$/);
+    expect(within(waiting).getByRole("button", { name: "Sync now: RevenueCat" })).toBeEnabled();
+    expect(screen.queryByText(/All good/)).toBeNull();
+    // the same status word and icon as on every other screen (R-13)
+    const sources = await screen.findByRole("list", { name: "Sources of this project" });
+    expect(sources.querySelector("[data-health]")).toHaveAttribute("data-health", "verified");
+    expect(sources.querySelector("[data-health]")).toHaveTextContent("Key verified");
   });
 
   it("shows empty states with one action each", async () => {

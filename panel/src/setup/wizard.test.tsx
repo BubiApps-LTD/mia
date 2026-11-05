@@ -55,6 +55,7 @@ class FakePanel {
     owner_project_id: string;
     status: string;
     credential_set: boolean;
+    needs_sign_in: boolean;
     expires_at: string | null;
   }[] = [];
   github: {
@@ -94,7 +95,14 @@ class FakePanel {
         })),
       },
       bindings: [],
-      connections: [],
+      // the project's own (project-only) connections, as the backend lists them (R-01)
+      connections: this.connections.map((c) => ({
+        connection_id: c.connection_id,
+        source: "example_revenue",
+        level: c.level,
+        display_name: c.display_name,
+        status: c.status,
+      })),
     };
   }
 
@@ -237,11 +245,35 @@ class FakePanel {
           owner_project_id: "p-abc",
           status: "untested",
           credential_set: true,
+          needs_sign_in: false,
           expires_at: null,
         });
         return json({ connection: { connection_id: "conn-rev" } }, 201);
       case "POST /api/connections/conn-rev/test":
+        for (const c of this.connections) c.status = "active";
         return json({ ok: true, message: "Reached 1 project.", error: null, status: "active" });
+      case "GET /api/connections":
+        return json(
+          this.connections.map((c) => ({
+            ...c,
+            source: "example_revenue",
+            writes_available: false,
+            writes_enabled: false,
+            projects: [],
+            streams_on: 1,
+            streams_total: 1,
+            last_sync_at: null,
+            sync: {
+              activity: "idle",
+              has_data: false,
+              feeds_total: 1,
+              feeds_done: 0,
+              next_run_at: null,
+              covered_through: null,
+              can_sync_now: true,
+            },
+          })),
+        );
       case "GET /api/projects/p-abc":
         return json(this.project());
       case "GET /api/projects/p-abc/repos":
@@ -662,9 +694,12 @@ describe("setup wizard", () => {
     expect(await screen.findByText(/Example Revenue is connected/)).toBeInTheDocument();
     expect(screen.getByText(/^Key works/)).toBeInTheDocument();
     click("Done");
-    expect(
-      await screen.findByRole("button", { name: /^Manage Example Revenue/ }),
-    ).toHaveTextContent("Connected");
+    // P13.25: the tile reads the one status model, never "Connected"
+    const tile = await screen.findByRole("button", { name: /^Manage Example Revenue/ });
+    await waitFor(() => {
+      expect(tile).toHaveTextContent("Key verified");
+    });
+    expect(tile).not.toHaveTextContent("Connected");
     click("Continue");
 
     // step 7: the same editor as the project's Repos tab; skippable until a repository is added
@@ -688,6 +723,50 @@ describe("setup wizard", () => {
     await step("Done");
     expect(panel.mode).toBe("connect");
     expect(panel.completed).toBe(true);
+  });
+
+  // Regression (R-01, P13.25): step 5 cached the project, the connect refreshed only the sources, and
+  // Done said "Sources: none connected yet" with the rail marking Sources skipped.
+  it("counts the source connected on step 6 on Done and on the rail", async () => {
+    const panel = projectPanel();
+    panel.mode = "connect";
+    panel.tokens = 1;
+    renderPanel(panel, "/setup?step=5");
+    await step("First project");
+    expect(await screen.findByText("Snap Notes created.")).toBeInTheDocument();
+    click("Continue");
+    await step("Sources");
+    click(/^Connect Example Revenue/);
+    await screen.findByRole("dialog", { name: "Connect Example Revenue" });
+    type("Secret key", "sk_test_1");
+    click("Test and save");
+    expect(await screen.findByText(/Example Revenue is connected/)).toBeInTheDocument();
+    click("Done");
+    await screen.findByRole("button", { name: /^Manage Example Revenue/ });
+    click("Continue");
+    await step("GitHub");
+    click("Skip for now");
+    await step("Connect your agent");
+    const progress = screen.getByRole("navigation", { name: "Setup progress" });
+    await waitFor(() => {
+      expect(within(progress).getAllByText("(skipped)")).toHaveLength(1);
+    });
+    expect(within(progress).getByRole("link", { name: /^Sources/ })).not.toHaveTextContent(
+      "(skipped)",
+    );
+    await waitFor(() => {
+      expect(button("Finish setup")).toBeEnabled();
+    });
+    click("Finish setup");
+    await step("Done");
+    const checklist = within(screen.getByRole("region", { name: "Setup checklist" }));
+    const sources = await checklist.findByText(/^Example Revenue connected · /);
+    expect(sources).toHaveTextContent(
+      "Example Revenue connected · Waiting for Example Revenue's first sync",
+    );
+    expect(sources.closest("li")).toHaveTextContent("(done)");
+    expect(checklist.queryByText("Sources: none connected yet")).toBeNull();
+    expect(screen.queryByText(/Connect a source so your agent has data/)).toBeNull();
   });
 
   // Regression (O-02, E-01): the checkbox alone never enabled Continue on the key step.

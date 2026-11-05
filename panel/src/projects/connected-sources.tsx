@@ -33,7 +33,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { HealthBadge, KindBadge, SyncLine } from "@/connections/parts";
+import { HealthBadge, KindBadge, SyncLine, SyncNowButton } from "@/connections/parts";
 import { projectConnections } from "@/projects/overview-state";
 import { assignedParts, useProjectUpdate } from "@/projects/shared";
 import { ProviderDialog } from "@/sources/provider-dialog";
@@ -171,6 +171,10 @@ function SourceRow({
               ))}
         </p>
       </div>
+      {/* R-06: Sync now on each row, so a first sync never waits on a trip to the connection page */}
+      {c.sync.can_sync_now || c.sync.activity !== "idle" ? (
+        <SyncNowButton connection={c} size="sm" label={c.display_name} />
+      ) : null}
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <Button variant="ghost" size="icon" aria-label={`More for ${c.display_name}`}>

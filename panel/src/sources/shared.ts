@@ -60,9 +60,10 @@ export interface HealthInput {
 }
 
 /**
- * The state of a set of connected connections: a rejected credential needs attention, an expired
- * token says so, one expiring within 30 days says in how many days, else "Connected"; `null` for none.
- * Status is never colour alone: the callers show an icon and these words.
+ * The credential state of a set of connected connections: a rejected credential needs attention, an
+ * expired token says so, one expiring within 30 days says in how many days; `null` for none. A
+ * `success` tone means only "no credential problem": its "Connected" never reaches the screen, the
+ * callers read the one status model (`connectionHealth`, `cardHealth`; P13.25).
  */
 export function connectionsState(
   connected: readonly HealthInput[],
@@ -86,11 +87,6 @@ export function connectionsState(
     }
   }
   return { tone: "success", text: "Connected" };
-}
-
-/** The tile's state from the card's own connected connections (`connectionsState`). */
-export function tileState(card: SourceCard, now: Date = new Date()): TileState | null {
-  return connectionsState(connectedOf(card), now);
 }
 
 export function isProviderId(source: string): source is ProviderId {

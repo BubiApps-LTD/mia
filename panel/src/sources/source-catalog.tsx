@@ -1,20 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import {
-  CircleAlert,
-  CircleCheck,
-  Lock,
-  type LucideIcon,
-  Plus,
-  Search,
-  Share2,
-  TriangleAlert,
-} from "lucide-react";
+import { CircleCheck, Lock, Plus, Search, Share2 } from "lucide-react";
 import { Link } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 
-import type { SourceCard } from "@/api/client";
-import { useSourceCards } from "@/api/queries";
+import type { ConnectionSummary, SourceCard } from "@/api/client";
+import { useConnections, useSourceCards } from "@/api/queries";
 import { QueryFallback } from "@/components/states";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -27,7 +18,9 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Kbd } from "@/components/ui/kbd";
-import { STATUS_PULSE_CLASS, STATUS_SWAP_MOTION, useJustChanged } from "@/lib/motion";
+import { StatusText } from "@/connections/parts";
+import { cardHealth } from "@/connections/state";
+import { STATUS_PULSE_CLASS, useJustChanged } from "@/lib/motion";
 import { cn } from "@/lib/utils";
 import { ProviderDialog } from "@/sources/provider-dialog";
 import { ProviderMark } from "@/sources/provider-mark";
@@ -39,18 +32,10 @@ import {
   LEVEL_TEXT,
   matchesSearch,
   TILE_SUBLINES,
-  type TileTone,
-  tileState,
 } from "@/sources/shared";
 import { CONTROL_BOUNDARY_CLASS, FOCUS_RING_CLASS } from "@/theme/controls";
 
 type Filter = SourceCard["category"] | "code" | "all";
-
-const TONE: Record<TileTone, { icon: LucideIcon; className: string }> = {
-  success: { icon: CircleCheck, className: "text-success" },
-  warning: { icon: TriangleAlert, className: "text-warning" },
-  destructive: { icon: CircleAlert, className: "text-destructive" },
-};
 
 /** The built-in ECB reference rates: no credential, always on, so a tile without a dialog. */
 const ECB_WORDS = ["ecb", "european central bank", "exchange rates", "currency", "built in"];
@@ -91,6 +76,8 @@ export function SourceCatalog({
   inWizard?: boolean;
 }) {
   const cards = useSourceCards(projectId);
+  // the tiles read the same status model as every other screen (P13.25), so they need the data state
+  const summaries = useConnections().data;
   const search = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
@@ -229,6 +216,7 @@ export function SourceCatalog({
             <li key={card.source}>
               <Tile
                 card={card}
+                summaries={summaries}
                 recommended={recommended(card)}
                 onOpen={() => {
                   setOpen(card.source);
@@ -298,18 +286,19 @@ const TILE_CLASS =
 
 function Tile({
   card,
+  summaries,
   recommended,
   onOpen,
 }: {
   card: SourceCard;
+  summaries: readonly ConnectionSummary[] | undefined;
   recommended: boolean;
   onOpen: () => void;
 }) {
-  const state = tileState(card);
+  const state = cardHealth(card, summaries);
   const shared = card.connection_level === "account";
   const level = LEVEL_TEXT[card.connection_level];
-  const tone = state === null ? null : TONE[state.tone];
-  // P13.13: when the state changes (Testing → Connected) the tile's border pulses once
+  // P13.13: when the state changes (Key not tested → Key verified) the tile's border pulses once
   const changed = useJustChanged(state === null ? "none" : state.text);
   return (
     <button
@@ -340,7 +329,7 @@ function Tile({
             Recommended
           </Badge>
         ) : null}
-        {state === null || tone === null ? (
+        {state === null ? (
           <span className="flex items-center gap-1 text-xs whitespace-nowrap text-muted-foreground">
             {shared ? (
               <Share2 aria-hidden="true" className="size-3.5 shrink-0" />
@@ -353,23 +342,10 @@ function Tile({
             </span>
           </span>
         ) : (
-          <span
-            key={state.text}
-            className={cn(
-              "flex items-center gap-1 text-xs font-medium",
-              tone.className,
-              STATUS_SWAP_MOTION,
-            )}
-          >
-            <tone.icon aria-hidden="true" className="size-3.5 shrink-0" />
-            <span className="truncate">
-              {state.tone === "warning" ? (
-                <>
-                  <span className="sr-only">Connected,</span>{" "}
-                </>
-              ) : null}
-              {state.text}
-            </span>
+          <span className="flex min-w-0 items-center text-xs font-medium">
+            {/* an expiring key still works: the screen reader hears that before the warning */}
+            {state.kind === "expiring" ? <span className="sr-only">Key verified, </span> : null}
+            <StatusText health={state} className="[&_svg]:size-3.5" />
           </span>
         )}
       </span>

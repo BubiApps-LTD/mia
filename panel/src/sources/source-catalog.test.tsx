@@ -4,7 +4,8 @@ import { fireEvent, screen, within } from "@testing-library/react";
 import { useState } from "react";
 import { describe, expect, it } from "vitest";
 
-import { tileState } from "@/sources/shared";
+import type { ConnectionSummary } from "@/api/client";
+import { cardHealth } from "@/connections/state";
 import { SourceCatalog, SourceCatalogDialog } from "@/sources/source-catalog";
 import { expectAccessible } from "@/test/axe";
 import { adsCard, connection, FakeSources, renderWithApi, revenueCard } from "@/test/sources";
@@ -179,7 +180,7 @@ describe("source catalog", () => {
     await screen.findByRole("list", { name: "Sources" });
     expect(tileNames()[0]).toBe("example_ads");
     const tile = screen.getByRole("button", { name: /^Manage Example Ads/ });
-    expect(tile).toHaveTextContent(/Connected, Expires in \d+ days?/);
+    expect(tile).toHaveTextContent(/Key verified, Expires in \d+ days?/);
     expect(screen.getByText(/1 connected/)).toHaveTextContent("1 connected");
   });
 
@@ -211,29 +212,88 @@ describe("source catalog", () => {
 });
 
 describe("tile state", () => {
-  it("says connected, expiring, expired or needs attention, from the saved connections only", () => {
-    expect(tileState(adsCard(), NOW)).toBeNull();
-    expect(tileState(adsCard([connection({ credential_set: false })]), NOW)).toBeNull();
-    expect(tileState(adsCard([connection()]), NOW)).toEqual({ tone: "success", text: "Connected" });
-    expect(tileState(adsCard([connection({ expires_at: "2026-11-08T12:00:00Z" })]), NOW)).toEqual({
-      tone: "warning",
-      text: "Expires in 3 days",
+  it("says the key state from the saved connections only, never Connected (P13.25)", () => {
+    expect(cardHealth(adsCard(), undefined, NOW)).toBeNull();
+    expect(cardHealth(adsCard([connection({ credential_set: false })]), undefined, NOW)).toBeNull();
+    expect(cardHealth(adsCard([connection()]), undefined, NOW)).toEqual({
+      kind: "verified",
+      text: "Key verified",
     });
-    expect(tileState(adsCard([connection({ expires_at: "2026-11-06T00:00:00Z" })]), NOW)).toEqual({
-      tone: "warning",
-      text: "Expires in 1 day",
-    });
-    expect(tileState(adsCard([connection({ expires_at: "2027-03-01T00:00:00Z" })]), NOW)).toEqual({
-      tone: "success",
-      text: "Connected",
-    });
-    expect(tileState(adsCard([connection({ expires_at: "2026-11-01T00:00:00Z" })]), NOW)).toEqual({
-      tone: "destructive",
-      text: "Expired",
-    });
-    expect(tileState(adsCard([connection({ status: "auth_error" })]), NOW)).toEqual({
-      tone: "destructive",
+    expect(
+      cardHealth(adsCard([connection({ expires_at: "2026-11-08T12:00:00Z" })]), undefined, NOW),
+    ).toEqual({ kind: "expiring", text: "Expires in 3 days" });
+    expect(
+      cardHealth(adsCard([connection({ expires_at: "2026-11-06T00:00:00Z" })]), undefined, NOW),
+    ).toEqual({ kind: "expiring", text: "Expires in 1 day" });
+    expect(
+      cardHealth(adsCard([connection({ expires_at: "2027-03-01T00:00:00Z" })]), undefined, NOW),
+    ).toEqual({ kind: "verified", text: "Key verified" });
+    expect(
+      cardHealth(adsCard([connection({ expires_at: "2026-11-01T00:00:00Z" })]), undefined, NOW),
+    ).toEqual({ kind: "attention", text: "Expired" });
+    expect(cardHealth(adsCard([connection({ status: "auth_error" })]), undefined, NOW)).toEqual({
+      kind: "attention",
       text: "Needs attention",
+    });
+    // R-02: an untested key or a saved OAuth client without its sign-in is never "Connected"
+    expect(cardHealth(adsCard([connection({ status: "untested" })]), undefined, NOW)).toEqual({
+      kind: "untested",
+      text: "Key not tested",
+    });
+    expect(
+      cardHealth(
+        adsCard([connection({ status: "untested", needs_sign_in: true })]),
+        undefined,
+        NOW,
+      ),
+    ).toEqual({ kind: "needs_sign_in", text: "Needs sign-in" });
+  });
+
+  it("reads the data state from the connection summaries when they are loaded", () => {
+    const summary = {
+      ...connectionSummary("conn-new"),
+      sync: { ...connectionSummary("conn-new").sync, activity: "running" as const },
+    };
+    expect(cardHealth(adsCard([connection()]), [summary], NOW)).toEqual({
+      kind: "syncing",
+      text: "Syncing",
+    });
+    const data = {
+      ...summary,
+      sync: { ...summary.sync, activity: "idle" as const, has_data: true },
+    };
+    expect(cardHealth(adsCard([connection()]), [data], NOW)).toEqual({
+      kind: "data",
+      text: "Data available",
     });
   });
 });
+
+function connectionSummary(id: string): ConnectionSummary {
+  return {
+    connection_id: id,
+    source: "example_ads",
+    display_name: "Studio ads",
+    level: "account",
+    owner_project_id: null,
+    status: "active",
+    expires_at: null,
+    credential_set: true,
+    needs_sign_in: false,
+    writes_available: false,
+    writes_enabled: false,
+    projects: [],
+    streams_on: 1,
+    streams_total: 1,
+    last_sync_at: null,
+    sync: {
+      activity: "idle",
+      has_data: false,
+      feeds_total: 1,
+      feeds_done: 0,
+      next_run_at: null,
+      covered_through: null,
+      can_sync_now: true,
+    },
+  };
+}

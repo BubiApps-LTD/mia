@@ -8,6 +8,7 @@ connection_level: account
 api_version: v26
 auth:
   type: oauth2_user
+  sign_in_field: refresh_token
   setup_minutes: 15
   credential_schema:
     type: object

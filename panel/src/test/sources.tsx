@@ -34,6 +34,7 @@ export function connection(patch: Partial<CardConnection> = {}): CardConnection 
     owner_project_id: null,
     status: "active",
     credential_set: true,
+    needs_sign_in: false,
     expires_at: null,
     ...patch,
   };

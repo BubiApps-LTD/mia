@@ -36,6 +36,7 @@ from mia.panel_api.auth import require_session
 from mia.panel_api.connections import (
     ConnectionDetail,
     connection_detail,
+    needs_sign_in,
     source_connectors,
     state_engine,
     vault_of,
@@ -85,6 +86,8 @@ class CardConnection(_Body):
     owner_project_id: str | None
     status: str
     credential_set: bool
+    needs_sign_in: bool
+    """An OAuth-user source whose saved client still waits for the browser sign-in (P13.25)."""
     expires_at: str | None
     """When the saved token expires, if the source reports it (the catalog tile says "expires in N days")."""
 
@@ -230,6 +233,7 @@ async def list_source_cards(
                 owner_project_id=c.owner_project_id,
                 status=c.status,
                 credential_set=vault.exists(credential_record_id(c.connection_id)),
+                needs_sign_in=needs_sign_in(vault, spec, c.connection_id),
                 expires_at=(
                     c.expires_at.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ") if c.expires_at else None
                 ),

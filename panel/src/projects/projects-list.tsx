@@ -36,6 +36,7 @@ import {
   projectSources,
   projectStatus,
   setupChecklist,
+  waitingSyncs,
 } from "@/projects/overview-state";
 import { useProjectUpdate } from "@/projects/shared";
 import { ProviderMark } from "@/sources/provider-mark";
@@ -103,6 +104,7 @@ export function ProjectsList() {
             actions: actions.data,
             unassigned: unassigned.data,
           })}
+          waiting={waitingSyncs(connected)}
         />
       )}
       {projects.data === undefined ? (

@@ -509,3 +509,87 @@ def test_disconnect_stops_syncing_deletes_the_credentials_and_keeps_the_data(cli
 def test_disconnect_needs_a_session(data_dir: Path) -> None:
     with TestClient(create_app()) as c:
         assert c.delete("/api/connections/conn-ex").status_code == 401
+
+
+# --- P13.25: one source state everywhere ---------------------------------------------------------------
+
+GOOGLE_ADS = Path(__file__).resolve().parents[2] / "mia" / "connectors" / "google_ads" / "connector.yaml"
+
+
+def test_each_feed_says_whether_its_own_pull_runs_or_waits(client: TestClient) -> None:
+    """R-05: the feed rows carry the queue state of their own stream, so they agree with the header."""
+    engine = client.app.state.state_engine  # type: ignore[attr-defined]
+    _fresh(client)
+    queue = JobQueue(engine)
+    first = queue.enqueue(JobKind.PULL, "conn-new", "insights_daily_country", priority=Priority.PULL, now=NOW)
+    second = queue.enqueue(JobKind.PULL, "conn-new", "campaigns", priority=Priority.PULL, now=NOW)
+    assert first is not None
+    assert second is not None
+
+    def feeds() -> dict[str, str]:
+        detail = client.get("/api/connections/conn-new").json()
+        return {s["name"]: s["activity"] for s in detail["streams"]}
+
+    assert feeds() == {"insights_daily_country": "queued", "campaigns": "queued"}
+    assert queue.claim(first, NOW)
+    assert feeds() == {"insights_daily_country": "running", "campaigns": "queued"}
+    queue.complete(first, NOW)
+    assert feeds() == {"insights_daily_country": "idle", "campaigns": "queued"}
+    # another connection's jobs never show here (U-09)
+    other = queue.enqueue(JobKind.PULL, "conn-ex", "campaigns", priority=Priority.PULL, now=NOW)
+    assert other is not None
+    assert feeds()["campaigns"] == "queued"
+    assert queue.claim(second, NOW)
+    queue.complete(second, NOW)
+    assert set(feeds().values()) == {"idle"}
+
+
+def test_a_saved_oauth_client_without_its_sign_in_needs_sign_in(data_dir: Path) -> None:
+    """R-02: Google Ads with only its OAuth client saved syncs nothing until the browser sign-in."""
+    spec = load_spec(GOOGLE_ADS)
+    assert spec.auth.sign_in_field == "refresh_token"
+    app = create_app()
+    app.state.connector_specs = {spec.id: spec}
+    with TestClient(app) as c:
+        assert c.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        engine = c.app.state.state_engine  # type: ignore[attr-defined]
+        ProjectStore(engine).add_connection(
+            "conn-gads", source="google_ads", level="account", display_name="Google Ads"
+        )
+        vault = Vault(c.app.state.master_key.key, SqliteRecordStore(engine))  # type: ignore[attr-defined]
+
+        def summary() -> dict[str, Any]:
+            listed = {x["connection_id"]: x for x in c.get("/api/connections").json()}
+            detail = c.get("/api/connections/conn-gads").json()["connection"]
+            assert listed["conn-gads"] == detail
+            return detail  # type: ignore[no-any-return]
+
+        assert summary()["needs_sign_in"] is False  # nothing saved yet: "No credential", not sign-in
+        client_only = {
+            "client_id": "1-a.apps.googleusercontent.com",
+            "client_secret": "s",
+            "customer_id": "1234567890",
+        }
+        vault.put(credential_record_id("conn-gads"), Secret(json.dumps(client_only)))
+        waiting = summary()
+        assert (waiting["credential_set"], waiting["needs_sign_in"]) == (True, True)
+        assert waiting["sync"]["can_sync_now"] is False  # "Sync now" waits for the sign-in too
+        refused = c.post("/api/connections/conn-gads/sync", headers=_headers(c))
+        assert (refused.status_code, refused.json()["detail"]) == (
+            409,
+            "sign in first; MIA syncs nothing until you do",
+        )
+        canary = "1//refresh-canary-p1325"
+        signed_in = {**client_only, "refresh_token": canary}
+        vault.put(credential_record_id("conn-gads"), Secret(json.dumps(signed_in)))
+        signed = summary()
+        assert signed["needs_sign_in"] is False
+        # only whether the token is there leaves the API, never the token (U-08)
+        assert canary not in c.get("/api/connections").text
+        assert canary not in c.get("/api/connections/conn-gads").text
+
+
+def test_an_api_key_source_never_needs_sign_in(client: TestClient) -> None:
+    _fresh(client)
+    _put(client, "/api/connections/conn-new/credential", {"values": {"token": "t"}})
+    assert client.get("/api/connections/conn-new").json()["connection"]["needs_sign_in"] is False

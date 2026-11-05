@@ -7,6 +7,7 @@ import { type ReactNode, type SyntheticEvent, useEffect, useId, useRef, useState
 
 import {
   type AuthStatus,
+  type ConnectionSummary,
   type McpIssuedToken,
   type ProjectDetail,
   type SetupState,
@@ -18,6 +19,7 @@ import {
   AUTH_QUERY_KEY,
   MCP_QUERY_KEY,
   SETUP_QUERY_KEY,
+  useConnections,
   useMcpCalls,
   useMcpTab,
   useProject,
@@ -29,11 +31,13 @@ import { ErrorText, Field } from "@/components/form";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useSignOut } from "@/components/use-sign-out";
+import { firstSyncLine } from "@/connections/state";
 import { CHECK_DRAW_CLASS, stepMotion, useDirection } from "@/lib/motion";
 import { cn, splitList } from "@/lib/utils";
 import { CodeBlock, ConnectTab } from "@/mcp/connect-tab";
 import { lastCallText } from "@/mcp/clients";
 import { AppsEditor } from "@/projects/apps-editor";
+import { projectConnections } from "@/projects/overview-state";
 import { ReposEditor } from "@/projects/repos-editor";
 import { BackContext } from "@/setup/back-context";
 import { KeyStep } from "@/setup/key-step";
@@ -826,6 +830,21 @@ function projectSourceCount(detail: ProjectDetail | undefined): number {
 const LINK_CLASS = "text-primary underline-offset-4 hover:underline";
 
 /**
+ * The Done step's sources row (P13.25, R-01): one source by name with its first-sync line in the one
+ * status model's words ("RevenueCat connected · First sync at 2:00 PM (in about 20 min)"), more as a count.
+ */
+function sourcesText(count: number, connections: readonly ConnectionSummary[]): string {
+  const [only] = connections;
+  if (count !== 1 || only === undefined) {
+    return count === 1 ? "1 source connected" : `${String(count)} sources connected`;
+  }
+  const line = only.sync.has_data ? "data available" : firstSyncLine(only);
+  return line === null
+    ? `${only.display_name} connected`
+    : `${only.display_name} connected · ${line}`;
+}
+
+/**
  * The agent row of the Done checklist (P13.21, V-06): a token is not a connection. It reads "Token
  * created · waiting for your agent's first call" until the call log has a call.
  */
@@ -866,6 +885,7 @@ function DoneStep({ setup }: { setup: SetupState }) {
   const project = useProject(projectId ?? "", projectId !== null);
   const repos = useProjectRepos(projectId ?? "", projectId !== null);
   const tab = useMcpTab();
+  const connections = useConnections();
   const detail = projectId === null ? undefined : project.data;
   const appCount = detail?.project.apps.length ?? 0;
   const sourceCount = projectSourceCount(detail);
@@ -928,9 +948,7 @@ function DoneStep({ setup }: { setup: SetupState }) {
               >
                 {sourceCount === 0
                   ? "Sources: none connected yet"
-                  : sourceCount === 1
-                    ? "1 source connected"
-                    : `${String(sourceCount)} sources connected`}
+                  : sourcesText(sourceCount, projectConnections(projectId, connections.data ?? []))}
               </ChecklistItem>
             </>
           )}

@@ -93,6 +93,7 @@ class AuthSpec:
     ] = ()  # the step-by-step guide to the official console (credential setup only)
     notice: str | None = None  # a constraint the source card states up front (e.g. R-03 for TikTok)
     setup_minutes: int | None = None  # about how long the credential setup takes; the catalog tile shows it
+    sign_in_field: str | None = None  # oauth2_user: the credential field the browser sign-in fills (P13.25)
 
 
 @dataclass(frozen=True, slots=True)
@@ -310,7 +311,12 @@ def _guides(c: _Checker, raw: object) -> tuple[GuideLink, ...]:
 
 def _auth(c: _Checker, raw: object) -> AuthSpec:
     m = (
-        c.mapping(raw, "auth", {"type"}, {"credential_schema", "guides", "steps", "notice", "setup_minutes"})
+        c.mapping(
+            raw,
+            "auth",
+            {"type"},
+            {"credential_schema", "guides", "steps", "notice", "setup_minutes", "sign_in_field"},
+        )
         or {}
     )
     kind = c.choice(m.get("type"), "auth.type", AuthType)
@@ -345,6 +351,7 @@ def _auth(c: _Checker, raw: object) -> AuthSpec:
     if notice is not None:
         notice = c.text(notice, "auth.notice")
     setup_minutes = c.optional_integer(m.get("setup_minutes"), "auth.setup_minutes", 1, 120)
+    sign_in_field = _sign_in_field(c, kind, schema, m.get("sign_in_field"))
     return AuthSpec(
         type=kind,
         credential_schema=dict(schema),
@@ -352,7 +359,31 @@ def _auth(c: _Checker, raw: object) -> AuthSpec:
         steps=tuple(steps),
         notice=notice,
         setup_minutes=setup_minutes,
+        sign_in_field=sign_in_field,
     )
+
+
+def _sign_in_field(c: _Checker, kind: AuthType, schema: object, raw: object) -> str | None:
+    """The credential field the browser sign-in fills: required for ``oauth2_user``, absent otherwise.
+
+    It must be an optional property of the credential form, so a saved connection without it reads
+    "Needs sign-in" in the panel (P13.25) instead of "Connected".
+    """
+    if kind is not AuthType.OAUTH2_USER:
+        if raw is not None:
+            c.fail("auth.sign_in_field", "is only for auth.type oauth2_user")
+        return None
+    if raw is None:
+        c.fail("auth.sign_in_field", "must name the credential field the sign-in fills")
+        return None
+    field = c.text(raw, "auth.sign_in_field")
+    properties = schema.get("properties", {}) if isinstance(schema, Mapping) else {}
+    required = schema.get("required", []) if isinstance(schema, Mapping) else []
+    if not isinstance(properties, Mapping) or field not in properties:
+        c.fail("auth.sign_in_field", "must be a property of auth.credential_schema")
+    elif isinstance(required, list) and field in required:
+        c.fail("auth.sign_in_field", "must not be required: the sign-in fills it after saving")
+    return field
 
 
 def _rate_limit(c: _Checker, raw: object) -> RateLimitSpec:

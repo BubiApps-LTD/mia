@@ -4,11 +4,11 @@ import { Link } from "@tanstack/react-router";
 import { InboxIcon, PlugIcon } from "lucide-react";
 
 import type { ConnectionSummary } from "@/api/client";
-import { useConnections, useUnassigned } from "@/api/queries";
+import { useConnections, useProjects, useUnassigned } from "@/api/queries";
 import { EmptyState, QueryState } from "@/components/states";
 import { Badge } from "@/components/ui/badge";
 import { HealthBadge, KindBadge, SyncLine } from "@/connections/parts";
-import { unassignedCount } from "@/connections/state";
+import { connectionProjects, noSyncReason, unassignedCount } from "@/connections/state";
 import { ProviderMark } from "@/sources/provider-mark";
 import { isProviderId } from "@/sources/shared";
 import { SourceCatalogDialog } from "@/sources/source-catalog";
@@ -26,13 +26,20 @@ function ConnectionMark({ connection }: { connection: ConnectionSummary }) {
   );
 }
 
-function AssignedProjects({ connection }: { connection: ConnectionSummary }) {
-  if (connection.projects.length === 0) {
+function AssignedProjects({
+  connection,
+  projectNames,
+}: {
+  connection: ConnectionSummary;
+  projectNames: ReadonlyMap<string, string>;
+}) {
+  const projects = connectionProjects(connection, projectNames);
+  if (projects.length === 0) {
     return <span className="text-muted-foreground">Not assigned</span>;
   }
   return (
     <ul className="flex flex-wrap gap-1" aria-label={`Projects of ${connection.display_name}`}>
-      {connection.projects.map((p) => (
+      {projects.map((p) => (
         <li key={p.project_id}>
           <Badge variant="secondary">{p.name}</Badge>
         </li>
@@ -50,6 +57,8 @@ function AssignedProjects({ connection }: { connection: ConnectionSummary }) {
  */
 export function ConnectionsList() {
   const connections = useConnections();
+  const projects = useProjects();
+  const projectNames = new Map((projects.data ?? []).map((p) => [p.project_id, p.name]));
   const unassigned = useUnassigned();
   const waiting = unassignedCount(unassigned.data);
   const empty = connections.data !== undefined && connections.data.length === 0;
@@ -125,10 +134,14 @@ export function ConnectionsList() {
                       <HealthBadge connection={c} />
                     </td>
                     <td className="pr-3">
-                      <SyncLine connection={c} className="text-sm" fallback="Not syncing" />
+                      <SyncLine
+                        connection={c}
+                        className="text-sm"
+                        fallback={noSyncReason(c) ?? "Not syncing"}
+                      />
                     </td>
                     <td>
-                      <AssignedProjects connection={c} />
+                      <AssignedProjects connection={c} projectNames={projectNames} />
                     </td>
                   </tr>
                 ))}

@@ -104,6 +104,7 @@ class FakeProjects {
       owner_project_id: c.owner,
       status: c.status,
       credential_set: true,
+      needs_sign_in: false,
       expires_at: null,
       last_sync_at: null,
       writes_available: false,

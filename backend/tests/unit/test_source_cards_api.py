@@ -239,9 +239,10 @@ def test_a_card_creates_an_account_connection_with_its_credential_sealed(client:
     vault = Vault(app.state.master_key.key, SqliteRecordStore(app.state.state_engine))  # type: ignore[attr-defined]
     assert TOKEN in vault.get(credential_record_id(connection_id)).reveal()
     card = next(c for c in client.get("/api/sources").json() if c["source"] == "example_ads")
-    assert [(c["connection_id"], c["credential_set"], c["expires_at"]) for c in card["connections"]] == [
-        (connection_id, True, None)
-    ]
+    assert [
+        (c["connection_id"], c["credential_set"], c["needs_sign_in"], c["expires_at"])
+        for c in card["connections"]
+    ] == [(connection_id, True, False, None)]  # an API key has no browser sign-in (P13.25)
     # an account-level source is connected once, not per project
     refused = _post(
         client,

@@ -2024,6 +2024,8 @@ export interface components {
              * @enum {string}
              */
             level: "account" | "project";
+            /** Needs Sign In */
+            needs_sign_in: boolean;
             /** Owner Project Id */
             owner_project_id: string | null;
             /** Status */
@@ -2192,6 +2194,8 @@ export interface components {
              * @enum {string}
              */
             level: "account" | "project";
+            /** Needs Sign In */
+            needs_sign_in: boolean;
             /** Owner Project Id */
             owner_project_id: string | null;
             /** Projects */
@@ -3181,6 +3185,11 @@ export interface components {
         };
         /** StreamInfo */
         StreamInfo: {
+            /**
+             * Activity
+             * @enum {string}
+             */
+            activity: "idle" | "queued" | "running";
             backfill: components["schemas"]["BackfillInfo"];
             /** Backfill Depth Days */
             backfill_depth_days: number;

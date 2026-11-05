@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 
 import { decodePng } from "./png";
+import { type Fake, mirror } from "./readiness";
 
 // P13.15: the screen capture harness for the persona verification tour and the G-JUDGE gate. It runs only
 // with MIA_CAPTURE=1 (`pnpm capture`), on a fresh instance of its own (scripts/e2e-server.sh, a new data
@@ -35,7 +36,6 @@ const DEMO_LOAD_TIMEOUT = 240_000;
 // the faked scheduler clock of the readiness captures: the page's Date, and the times the rewritten
 // connection reads carry, are set from it
 const CLOCK = new Date("2026-11-05T14:00:00Z");
-const MINUTE = 60_000;
 
 const PASSWORD = "capture-fixture-password-0001";
 // synthetic, matches RevenueCat's key pattern; it only ever reaches the local vault of the fresh instance
@@ -51,8 +51,6 @@ const GADS_CUSTOMERS = [
   { id: "1234567890", label: "Snap Notes Ads (1234567890, USD)" },
   { id: "9876543210", label: "Other Studio Ads (9876543210, EUR)" },
 ];
-
-type Readiness = "queued" | "running" | "available";
 
 interface Shot {
   n: number;
@@ -165,65 +163,6 @@ async function closeDialog(page: Page, dialog: Locator): Promise<void> {
   await expect(dialog).toHaveCount(0);
 }
 
-/** What the faked provider side has seen and what the readiness captures show. */
-interface Fake {
-  /** connections whose (faked) test passed; their reads show the status the test gave */
-  tested: Set<string>;
-  /** the source of each connection the walk created */
-  sources: Map<string, string>;
-  /** the data readiness the reads of tested connections show; `null` leaves them as the backend says */
-  readiness: Readiness | null;
-}
-
-function syncOf(readiness: Readiness, sync: Record<string, unknown>): Record<string, unknown> {
-  const total = Math.max(2, Number(sync["feeds_total"] ?? 0));
-  if (readiness === "queued") {
-    return { ...sync, activity: "queued", has_data: false, feeds_done: 0, covered_through: null };
-  }
-  if (readiness === "running") {
-    return {
-      ...sync,
-      activity: "running",
-      has_data: false,
-      feeds_total: total,
-      feeds_done: 1,
-      covered_through: null,
-    };
-  }
-  return {
-    ...sync,
-    activity: "idle",
-    has_data: true,
-    feeds_total: total,
-    feeds_done: total,
-    covered_through: "2026-11-04",
-    next_run_at: new Date(CLOCK.getTime() + 180 * MINUTE).toISOString(),
-    can_sync_now: true,
-  };
-}
-
-/** A JSON value with every tested connection's status and data readiness shown as the fake left them. */
-function mirror(value: unknown, fake: Fake): unknown {
-  if (Array.isArray(value)) return value.map((v) => mirror(v, fake));
-  if (value === null || typeof value !== "object") return value;
-  const entries = Object.entries(value).map(([k, v]) => [k, mirror(v, fake)] as const);
-  const object = Object.fromEntries(entries) as Record<string, unknown>;
-  const id = object["connection_id"];
-  if (typeof id !== "string" || !fake.tested.has(id)) return object;
-  if (object["status"] === "untested") object["status"] = "active";
-  const sync = object["sync"];
-  if (fake.readiness !== null && sync !== null && typeof sync === "object") {
-    object["sync"] = syncOf(fake.readiness, sync as Record<string, unknown>);
-    if ("last_sync_at" in object) {
-      object["last_sync_at"] =
-        fake.readiness === "available"
-          ? new Date(CLOCK.getTime() - 12 * MINUTE).toISOString()
-          : null;
-    }
-  }
-  return object;
-}
-
 function discovered(source: string | undefined) {
   const parts =
     source === "google_ads"
@@ -281,7 +220,10 @@ async function fakeProviderApi(page: Page): Promise<Fake> {
       await route.fulfill({ response });
       return;
     }
-    await route.fulfill({ response, body: JSON.stringify(mirror(await response.json(), fake)) });
+    await route.fulfill({
+      response,
+      body: JSON.stringify(mirror(await response.json(), fake, CLOCK)),
+    });
   });
   return fake;
 }

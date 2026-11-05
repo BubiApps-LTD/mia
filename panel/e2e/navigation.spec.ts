@@ -40,6 +40,7 @@ const CONNECTION = {
   status: "auth_error",
   expires_at: null,
   credential_set: true,
+  needs_sign_in: false,
   writes_available: false,
   writes_enabled: false,
   projects: [],
@@ -402,9 +403,11 @@ test("Connections lists the mark, kind, status, last sync and projects (P13.10)"
   await expect(row.locator("[data-mark-tone]")).toBeVisible();
   await expect(row).toContainText("Project-only");
   await expect(row).toContainText("Needs attention");
-  // P13.18: a rejected key reads "Not syncing", never "Never"
-  await expect(row).toContainText("Not syncing");
-  await expect(row).toContainText("Not assigned");
+  // P13.25: a rejected key says why nothing syncs, never "Never" or "Not syncing"
+  await expect(row).toContainText("Waits for a working key");
+  // R-03: a project-only connection shows its owner project, never "Not assigned"
+  await expect(row.getByRole("list", { name: "Projects of RevenueCat" })).toHaveText("Snap Notes");
+  await expect(row).not.toContainText("Not assigned");
   await row.getByRole("link", { name: "RevenueCat" }).click();
   await expect(page).toHaveURL(/\/connections\/conn-rc$/);
   // P13.19: sync errors at the top, the feeds, then Assignments, Credential and the danger zone

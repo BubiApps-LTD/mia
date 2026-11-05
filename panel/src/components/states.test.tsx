@@ -387,7 +387,13 @@ describe("motion per the design spec", () => {
   it("status change: the badge cross-fades in; the tile pulses once for 600 ms", () => {
     const { rerender } = render(
       <HealthBadge
-        connection={{ status: "untested", expires_at: null, credential_set: true, sync: SYNCED }}
+        connection={{
+          status: "untested",
+          expires_at: null,
+          credential_set: true,
+          needs_sign_in: false,
+          sync: SYNCED,
+        }}
       />,
     );
     const before = document.querySelector("[data-health]");
@@ -395,7 +401,13 @@ describe("motion per the design spec", () => {
     for (const cls of STATUS_SWAP_MOTION.split(" ")) expect(before).toHaveClass(cls);
     rerender(
       <HealthBadge
-        connection={{ status: "ok", expires_at: null, credential_set: true, sync: SYNCED }}
+        connection={{
+          status: "ok",
+          expires_at: null,
+          credential_set: true,
+          needs_sign_in: false,
+          sync: SYNCED,
+        }}
       />,
     );
     const after = document.querySelector("[data-health]");

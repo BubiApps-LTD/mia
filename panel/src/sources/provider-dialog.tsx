@@ -16,12 +16,12 @@ import type {
 import { errorMessage, useApi } from "@/api/context";
 import {
   CONNECTIONS_QUERY_KEY,
+  PROJECTS_QUERY_KEY,
   SOURCES_QUERY_KEY,
   useConnection,
   useProjects,
 } from "@/api/queries";
 import { ErrorText, Field } from "@/components/form";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import {
@@ -35,7 +35,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { SignInSection } from "@/connections/connection-page";
 import { keyWorksText } from "@/connections/feeds";
-import { FailureText, SyncNowButton, TestOutcome } from "@/connections/parts";
+import { FailureText, StatusBadge, SyncNowButton, TestOutcome } from "@/connections/parts";
 import { expiryText } from "@/connections/shared";
 import { firstSyncText, keyState } from "@/connections/state";
 import { SELECT_CLASS, SELECTOR_LABELS, useProjectUpdate } from "@/projects/shared";
@@ -57,6 +57,9 @@ function useSourcesRefresh() {
   return () => {
     void queryClient.invalidateQueries({ queryKey: SOURCES_QUERY_KEY });
     void queryClient.invalidateQueries({ queryKey: CONNECTIONS_QUERY_KEY, exact: true });
+    // R-01: the project list and each project's detail (not exact) carry the bindings and the
+    // project-only connections, so Done and the wizard rail count the source just connected
+    void queryClient.invalidateQueries({ queryKey: PROJECTS_QUERY_KEY });
   };
 }
 
@@ -695,9 +698,9 @@ function ManageView({
           <dd>{current.display_name}</dd>
           <dt className="text-muted-foreground">Status</dt>
           <dd>
-            <Badge variant={keyState(current).tone} data-key-state="">
-              {keyState(current).text}
-            </Badge>
+            <span data-key-state="">
+              <StatusBadge health={keyState(current)} />
+            </span>
           </dd>
           <dt className="text-muted-foreground">Key</dt>
           <dd>{current.credential_set ? expiryText(current.expires_at) : "Not saved"}</dd>

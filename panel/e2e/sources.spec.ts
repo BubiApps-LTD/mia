@@ -85,6 +85,7 @@ const CARDS = SOURCES.map(([source, display_name, category, level, auth_type, mi
             owner_project_id: "p-1",
             status: "active",
             credential_set: true,
+            needs_sign_in: false,
             expires_at: new Date(Date.now() + 3 * 86_400_000).toISOString(),
           },
         ]
@@ -178,7 +179,7 @@ for (const scheme of ["light", "dark"] as const) {
     // 16 sources, the ECB tile and the GitHub tile (P13.20: "Code")
     await expect(catalog.getByRole("listitem")).toHaveCount(18);
     await expect(catalog.getByRole("button", { name: "Manage RevenueCat" })).toContainText(
-      /Connected, Expires in [34] days/,
+      /Key verified, Expires in [34] days/,
     );
     await expect(catalog.getByText("ECB exchange rates")).toBeVisible();
     await expectOneScreen(page, `project Sources tab (${scheme})`);
@@ -249,6 +250,7 @@ async function fakeGoogleAdsApi(
     status: "untested",
     expires_at: null,
     credential_set: true,
+    needs_sign_in: false,
     writes_available: false,
     writes_enabled: false,
     projects: state.bound.length === 0 ? [] : [{ project_id: "p-1", name: "Snap Notes", parts: 1 }],
@@ -329,6 +331,7 @@ async function fakeGoogleAdsApi(
                     owner_project_id: null,
                     status: "untested",
                     credential_set: true,
+                    needs_sign_in: false,
                     expires_at: null,
                   },
                 ],

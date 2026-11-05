@@ -130,6 +130,8 @@ class ConnectionSummary(_Body):
     expires_at: str | None
     """When the credential or token stops working (ISO 8601 UTC), if the source has an expiry."""
     credential_set: bool
+    needs_sign_in: bool
+    """A saved user-OAuth client (Google Ads) without its sign-in token: nothing syncs (P13.25)."""
     writes_available: bool
     """The source has write actions (an ad network): the connection page offers "Enable writes"."""
     writes_enabled: bool
@@ -169,6 +171,8 @@ class StreamInfo(_Body):
     retention_window_days: int | None
     last_success_at: str | None
     backfill: BackfillInfo
+    activity: Literal["idle", "queued", "running"]
+    """A pull of this feed runs now, waits in the queue, or neither (P13.25: rows agree with the header)."""
 
 
 class ErrorInfo(_Body):
@@ -300,10 +304,29 @@ def _own_covered(pulled_through: date | None, published: str | None) -> str | No
     return min(pulled_through.isoformat(), published)
 
 
+def needs_sign_in(vault: Vault, spec: ConnectorSpec | None, connection_id: str) -> bool:
+    """A saved OAuth-user credential (client ID and secret) without the token the browser sign-in adds.
+
+    Only whether the field is filled leaves this function; the value is never returned or logged (S-01).
+    """
+    field = spec.auth.sign_in_field if spec is not None else None
+    if spec is None or spec.auth.type is not AuthType.OAUTH2_USER or field is None:
+        return False
+    record = credential_record_id(connection_id)
+    if not vault.exists(record):
+        return False
+    try:
+        values = json.loads(vault.get(record).reveal())
+    except (ValueError, RuntimeError):
+        return False  # unreadable: the connection test says what is wrong
+    return not (isinstance(values, dict) and str(values.get(field) or "").strip())
+
+
 def _sync(
     c: Connection,
     *,
     credential_set: bool,
+    signed_out: bool,
     enabled: list[str],
     activity: SyncActivity,
     covered: str | None,
@@ -318,7 +341,9 @@ def _sync(
         feeds_done=sum(1 for s in enabled if s in activity.done_streams),
         next_run_at=_iso(min(due)) if due else None,
         covered_through=_own_covered(activity.pulled_through, covered),
-        can_sync_now=credential_set and c.status != AUTH_ERROR and not expired and bool(enabled),
+        can_sync_now=(
+            credential_set and not signed_out and c.status != AUTH_ERROR and not expired and bool(enabled)
+        ),
     )
 
 
@@ -347,6 +372,7 @@ def _summary(
     streams = spec.streams if spec is not None else ()
     enabled = [s.name for s in streams if settings.get(s.name, StreamSetting()).enabled]
     credential_set = vault.exists(credential_record_id(c.connection_id))
+    signed_out = credential_set and needs_sign_in(vault, spec, c.connection_id)
     return ConnectionSummary(
         connection_id=c.connection_id,
         source=c.source,
@@ -356,6 +382,7 @@ def _summary(
         status=c.status,
         expires_at=_iso(c.expires_at),
         credential_set=credential_set,
+        needs_sign_in=signed_out,
         writes_available=c.source in PLATFORMS,
         writes_enabled=c.source in PLATFORMS and vault.exists(write_credential_record_id(c.connection_id)),
         projects=[
@@ -368,6 +395,7 @@ def _summary(
         sync=_sync(
             c,
             credential_set=credential_set,
+            signed_out=signed_out,
             enabled=enabled,
             activity=activity,
             covered=covered,
@@ -377,7 +405,11 @@ def _summary(
 
 
 def _stream(
-    s: StreamSpec, setting: StreamSetting, last: datetime | None, backfill: BackfillInfo
+    s: StreamSpec,
+    setting: StreamSetting,
+    last: datetime | None,
+    backfill: BackfillInfo,
+    activity: Literal["idle", "queued", "running"] = "idle",
 ) -> StreamInfo:
     effective = setting.every if setting.every is not None else s.schedule.every
     return StreamInfo(
@@ -391,6 +423,7 @@ def _stream(
         retention_window_days=s.retention_window_days,
         last_success_at=_iso(last),
         backfill=backfill,
+        activity=activity,
     )
 
 
@@ -402,6 +435,7 @@ def connection_detail(request: Request, connection_id: str) -> ConnectionDetail:
     streams_store = ConnectionStreamStore(engine)
     settings = streams_store.settings(connection_id)
     activity = streams_store.activity(connection_id)
+    sync_activity = streams_store.sync_activity().get(connection_id, SyncActivity())
     names = {p.project_id: p.name for p in snapshot.projects}
     streams = []
     for s in spec.streams if spec is not None else ():
@@ -413,7 +447,13 @@ def connection_detail(request: Request, connection_id: str) -> ConnectionDetail:
             pending=progress.pending if progress else 0,
         )
         streams.append(
-            _stream(s, settings.get(s.name, StreamSetting()), activity.last_success.get(s.name), backfill)
+            _stream(
+                s,
+                settings.get(s.name, StreamSetting()),
+                activity.last_success.get(s.name),
+                backfill,
+                sync_activity.streams.get(s.name, "idle"),
+            )
         )
     return ConnectionDetail(
         connection=_summary(
@@ -423,7 +463,7 @@ def connection_detail(request: Request, connection_id: str) -> ConnectionDetail:
             spec,
             settings,
             max(activity.last_success.values(), default=None),
-            streams_store.sync_activity().get(connection_id, SyncActivity()),
+            sync_activity,
             covered_through(request).get(c.source),
         ),
         connector_available=spec is not None,
@@ -569,6 +609,8 @@ async def sync_now(connection_id: ConnectionId, request: Request) -> ConnectionD
         raise HTTPException(status.HTTP_409_CONFLICT, f"MIA can't sync {c.source} yet")
     if not vault_of(request).exists(credential_record_id(connection_id)):
         raise HTTPException(status.HTTP_409_CONFLICT, "save a credential first")
+    if needs_sign_in(vault_of(request), spec, connection_id):
+        raise HTTPException(status.HTTP_409_CONFLICT, "sign in first; MIA syncs nothing until you do")
     if c.status == AUTH_ERROR:
         raise HTTPException(
             status.HTTP_409_CONFLICT, "the source rejected the saved credential; renew it first"

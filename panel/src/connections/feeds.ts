@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import type { ErrorInfo, StreamInfo } from "@/api/client";
+import type { ConnectionSummary, ErrorInfo, StreamInfo } from "@/api/client";
+import { signInProvider } from "@/connections/state";
 
 /**
  * How the connection page names and describes a data feed (P13.19, V-03): human words, never the
@@ -92,19 +93,33 @@ export function refreshText(stream: StreamInfo): string | null {
   return `Reads the last ${String(days)} ${days === 1 ? "day" : "days"} again on every sync, because the source still corrects them`;
 }
 
-/** A feed's state in the table: off, importing its history, waiting, failing or synced. */
-export function feedStatus(stream: StreamInfo, errors: readonly ErrorInfo[]): string {
+/**
+ * A feed's state in the table (P13.25, R-05): the same words as the header, per feed. Off, waits for
+ * the sign-in, failed, syncing now or queued (the job queue's per-feed state), importing its history,
+ * waiting for its first sync, or synced.
+ */
+export function feedStatus(
+  stream: StreamInfo,
+  errors: readonly ErrorInfo[],
+  connection?: Pick<ConnectionSummary, "needs_sign_in" | "source">,
+): string {
   if (!stream.enabled) return "Off";
+  if (connection?.needs_sign_in === true)
+    return `Waits for ${signInProvider(connection.source)} sign-in`;
+  if (stream.activity === "running") return "Syncing…";
   const failed = errors.find(
     (e) =>
       e.stream === stream.name &&
       e.failed_at !== null &&
       (stream.last_success_at === null || e.failed_at > stream.last_success_at),
   );
-  if (failed !== undefined) return "Last sync failed";
+  if (failed !== undefined) return "Sync failed";
   const b = stream.backfill;
   if (b.pending > 0) {
     return `Importing history (${String(b.done)} of ${String(b.total)} parts)`;
+  }
+  if (stream.activity === "queued") {
+    return stream.last_success_at === null ? "First sync queued" : "Sync queued";
   }
   if (stream.last_success_at === null) return "Waiting for first sync";
   return "Synced";

@@ -1058,6 +1058,10 @@
             "title": "Level",
             "type": "string"
           },
+          "needs_sign_in": {
+            "title": "Needs Sign In",
+            "type": "boolean"
+          },
           "owner_project_id": {
             "anyOf": [
               {
@@ -1081,6 +1085,7 @@
           "owner_project_id",
           "status",
           "credential_set",
+          "needs_sign_in",
           "expires_at"
         ],
         "title": "CardConnection",
@@ -1609,6 +1614,10 @@
             "title": "Level",
             "type": "string"
           },
+          "needs_sign_in": {
+            "title": "Needs Sign In",
+            "type": "boolean"
+          },
           "owner_project_id": {
             "anyOf": [
               {
@@ -1664,6 +1673,7 @@
           "status",
           "expires_at",
           "credential_set",
+          "needs_sign_in",
           "writes_available",
           "writes_enabled",
           "projects",
@@ -4843,6 +4853,15 @@
       "StreamInfo": {
         "additionalProperties": false,
         "properties": {
+          "activity": {
+            "enum": [
+              "idle",
+              "queued",
+              "running"
+            ],
+            "title": "Activity",
+            "type": "string"
+          },
           "backfill": {
             "$ref": "#/components/schemas/BackfillInfo"
           },
@@ -4907,7 +4926,8 @@
           "backfill_depth_days",
           "retention_window_days",
           "last_success_at",
-          "backfill"
+          "backfill",
+          "activity"
         ],
         "title": "StreamInfo",
         "type": "object"

@@ -28,6 +28,7 @@ import {
   projectConnections,
   projectSources,
   projectStatus,
+  waitingSyncs,
 } from "@/projects/overview-state";
 import { ReposEditor } from "@/projects/repos-editor";
 import { useProjectUpdate } from "@/projects/shared";
@@ -134,6 +135,7 @@ export function ProjectOverviewTab() {
             actions: actions.data,
             projectId,
           }).filter((item) => item.key !== "approvals")}
+          waiting={waitingSyncs(connections.data, projectId)}
         />
       )}
       <section className="space-y-3" aria-labelledby="overview-apps">

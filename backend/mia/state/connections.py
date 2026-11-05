@@ -24,9 +24,9 @@
 """
 
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
-from typing import Final
+from typing import Final, Literal
 
 from sqlalchemy import Engine, case, func, or_, select
 from sqlalchemy.dialects.sqlite import insert
@@ -107,6 +107,8 @@ class SyncActivity:
     """Streams with at least one successful pull."""
     next_due: Mapping[str, datetime] | None = None
     """Per stream, when the scheduler queues its next pull (``stream_schedule``)."""
+    streams: Mapping[str, Literal["queued", "running"]] = field(default_factory=dict)
+    """Per stream with a job in the queue: ``running`` while one runs, else ``queued`` (P13.25)."""
     pulled_through: date | None = None
     """The newest ``window_end`` of this connection's own successful data pulls; ``None`` for cursor pulls.
 
@@ -241,12 +243,16 @@ class ConnectionStreamStore:
         pulled = {sid: date.fromisoformat(end) for sid, end in window_rows}
         counts: dict[str, dict[str, int]] = {}
         done: dict[str, set[str]] = {}
+        per_stream: dict[str, dict[str, Literal["queued", "running"]]] = {}
         for source_id, stream, status, n in job_rows:
             if status == JobStatus.DONE.value:
                 done.setdefault(source_id, set()).add(stream)
             else:
                 per = counts.setdefault(source_id, {})
                 per[status] = per.get(status, 0) + int(n)
+                states = per_stream.setdefault(source_id, {})
+                if status == JobStatus.RUNNING.value or stream not in states:
+                    states[stream] = "running" if status == JobStatus.RUNNING.value else "queued"
         due: dict[str, dict[str, datetime]] = {}
         for r in due_rows:
             due.setdefault(r.source_id, {})[r.stream] = from_text(r.next_due)
@@ -255,6 +261,7 @@ class ConnectionStreamStore:
                 queued=counts.get(sid, {}).get(JobStatus.QUEUED.value, 0),
                 running=counts.get(sid, {}).get(JobStatus.RUNNING.value, 0),
                 done_streams=frozenset(done.get(sid, ())),
+                streams=per_stream.get(sid, {}),
                 next_due=due.get(sid, {}),
                 pulled_through=pulled.get(sid),
             )

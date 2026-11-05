@@ -4,6 +4,7 @@ import { Link } from "@tanstack/react-router";
 import {
   ChevronDownIcon,
   FolderInputIcon,
+  LogInIcon,
   PlugZapIcon,
   SearchIcon,
   TriangleAlertIcon,
@@ -66,7 +67,7 @@ import {
   scheduleText,
 } from "@/connections/feeds";
 import { expiryText, formatUtc, useConnectionUpdate } from "@/connections/shared";
-import { lastSyncText, nextRunText } from "@/connections/state";
+import { lastSyncText, nextRunText, noSyncReason, signInProvider } from "@/connections/state";
 import { credentialLabel } from "@/sources/field-label";
 import { ProviderMark } from "@/sources/provider-mark";
 import { isProviderId } from "@/sources/shared";
@@ -110,6 +111,7 @@ function ConnectionView({ detail }: { detail: ConnectionDetail }) {
   };
   return (
     <section className="space-y-8">
+      {c.needs_sign_in ? <SignInBanner detail={detail} /> : null}
       <header className="space-y-3">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="flex items-center gap-3">
@@ -143,7 +145,9 @@ function ConnectionView({ detail }: { detail: ConnectionDetail }) {
             </Button>
             {c.level === "account" ? (
               // a project-only connection belongs to its project: nothing to assign (P13.20, V-04)
+              // R-02: Assign is the primary only until something is assigned, never before sign-in
               <Button
+                variant={c.needs_sign_in || detail.bindings.length > 0 ? "outline" : "default"}
                 disabled={!canCheck}
                 onClick={() => {
                   openAssign(null);
@@ -229,7 +233,7 @@ function StatusSummary({ detail }: { detail: ConnectionDetail }) {
           : c.sync.activity === "queued"
             ? "Queued"
             : next === null
-              ? "Not scheduled"
+              ? (noSyncReason(c) ?? "Not planned yet")
               : next.text,
       ...(next?.title === undefined ? {} : { title: next.title }),
     },
@@ -469,7 +473,7 @@ function CredentialSection({ detail }: { detail: ConnectionDetail }) {
           {notice}
         </p>
       )}
-      {detail.user_oauth && c.credential_set ? (
+      {detail.user_oauth && c.credential_set && !c.needs_sign_in ? (
         <SignInSection connectionId={c.connection_id} source={c.source} />
       ) : null}
       {!detail.connector_available ? (
@@ -535,12 +539,8 @@ function CredentialSection({ detail }: { detail: ConnectionDetail }) {
   );
 }
 
-/** Who a user-OAuth source signs in with; Google unless named here (TikTok Ads since P6.04). */
-const SIGN_IN_PROVIDERS: Record<string, string> = { tiktok_ads: "TikTok" };
-
-/** User-OAuth sources (Google Ads, TikTok Ads): the token comes from a browser sign-in, never from a form. */
-export function SignInSection({ connectionId, source }: { connectionId: string; source: string }) {
-  const provider = SIGN_IN_PROVIDERS[source] ?? "Google";
+/** Starts the browser sign-in that gives a user-OAuth source its read token. */
+function useSignIn(connectionId: string) {
   const client = useApi();
   const [error, setError] = useState<string | null>(null);
 
@@ -559,7 +559,13 @@ export function SignInSection({ connectionId, source }: { connectionId: string; 
     }
     window.location.assign(data.authorization_url);
   }
+  return { error, start };
+}
 
+/** User-OAuth sources (Google Ads, TikTok Ads): the token comes from a browser sign-in, never from a form. */
+export function SignInSection({ connectionId, source }: { connectionId: string; source: string }) {
+  const provider = signInProvider(source);
+  const { error, start } = useSignIn(connectionId);
   return (
     <div className="space-y-2 rounded-md border border-border p-4">
       <p className="text-sm">
@@ -567,6 +573,34 @@ export function SignInSection({ connectionId, source }: { connectionId: string; 
         the account; MIA keeps the token sealed and never shows it.
       </p>
       <Button onClick={() => void start()}>Sign in with {provider}</Button>
+      {error === null ? null : <ErrorText>{error}</ErrorText>}
+    </div>
+  );
+}
+
+/**
+ * The top banner of a connection that waits for its sign-in (P13.25, R-02): what is missing, that
+ * nothing syncs until it is done, and the sign-in as the page's one primary action.
+ */
+function SignInBanner({ detail }: { detail: ConnectionDetail }) {
+  const c = detail.connection;
+  const provider = signInProvider(c.source);
+  const { error, start } = useSignIn(c.connection_id);
+  return (
+    <div
+      role="region"
+      aria-label="Finish connecting"
+      className="space-y-2 rounded-md border border-warning/40 bg-warning-soft p-4"
+      data-sign-in-banner=""
+    >
+      <p className="text-sm">
+        <strong>Finish connecting {c.display_name}.</strong> Sign in with a {provider} account that
+        can read this account. MIA syncs nothing until you do.
+      </p>
+      <Button onClick={() => void start()}>
+        <LogInIcon aria-hidden="true" />
+        Sign in with {provider}
+      </Button>
       {error === null ? null : <ErrorText>{error}</ErrorText>}
     </div>
   );
@@ -581,7 +615,7 @@ function WritesSection({ detail }: { detail: ConnectionDetail }) {
   const client = useApi();
   const update = useConnectionUpdate();
   const c = detail.connection;
-  const provider = SIGN_IN_PROVIDERS[c.source] ?? "Google";
+  const provider = signInProvider(c.source);
   const [open, setOpen] = useState(false);
   const [values, setValues] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
@@ -829,7 +863,9 @@ function StreamsSection({ detail }: { detail: ConnectionDetail }) {
                         }}
                       />
                     </TableCell>
-                    <TableCell className="px-3">{feedStatus(s, detail.errors)}</TableCell>
+                    <TableCell className="px-3" data-feed-status="">
+                      {feedStatus(s, detail.errors, detail.connection)}
+                    </TableCell>
                     <TableCell
                       className="px-3"
                       {...(s.last_success_at === null

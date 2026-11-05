@@ -1,16 +1,42 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import type { ConnectionSummary, SyncInfo, UnassignedList } from "@/api/client";
+import type { ConnectionSummary, SourceCard, SyncInfo, UnassignedList } from "@/api/client";
 import { formatUtc } from "@/connections/shared";
 import { connectionsState, LEVEL_TEXT } from "@/sources/shared";
 
 /**
- * How a connection's status reads: one icon kind and words, never colour alone. The credential state
- * (no credential, not tested, rejected, expiring) comes first; an accepted key then reads its data state
- * (P13.18): Key verified → First sync queued / running → Data available. There is no bare "Connected".
+ * How a connection's status reads: one icon kind and words, never colour alone (P13.25, R-13: one
+ * status model for every screen). The credential state (no credential, needs sign-in, key not tested,
+ * rejected, expiring) comes first; an accepted key then reads its data state (P13.18): Key verified →
+ * First sync queued → Syncing → Data available. There is no bare "Connected".
  */
 export type HealthKind =
-  "data" | "syncing" | "verified" | "attention" | "expiring" | "untested" | "no_credential";
+  | "data"
+  | "syncing"
+  | "queued"
+  | "verified"
+  | "needs_sign_in"
+  | "attention"
+  | "expiring"
+  | "untested"
+  | "no_credential";
+
+/** Every status word of the one model, in the order a source moves through them (docs/panel/panel.md). */
+export const STATUS_WORDS = {
+  needs_sign_in: "Needs sign-in",
+  untested: "Key not tested",
+  verified: "Key verified",
+  queued: "First sync queued",
+  syncing: "Syncing",
+  data: "Data available",
+} as const;
+
+/** The provider an OAuth-user source signs in with ("Sign in with Google"). */
+export function signInProvider(source: string): string {
+  return SIGN_IN_PROVIDERS[source] ?? "Google";
+}
+
+const SIGN_IN_PROVIDERS: Readonly<Record<string, string>> = { tiktok_ads: "TikTok" };
 
 export interface Health {
   kind: HealthKind;
@@ -19,7 +45,7 @@ export interface Health {
 
 export type HealthInput = Pick<
   ConnectionSummary,
-  "status" | "expires_at" | "credential_set" | "sync"
+  "status" | "expires_at" | "credential_set" | "sync" | "needs_sign_in"
 >;
 
 /**
@@ -38,7 +64,8 @@ export function connectionHealth(c: HealthInput, now: Date = new Date()): Health
   if (state === null) return { kind: "no_credential", text: "No credential" };
   if (state.tone === "destructive") return { kind: "attention", text: state.text };
   if (state.tone === "warning") return { kind: "expiring", text: state.text };
-  if (c.status === "untested") return { kind: "untested", text: "Not tested" };
+  if (c.needs_sign_in) return { kind: "needs_sign_in", text: STATUS_WORDS.needs_sign_in };
+  if (c.status === "untested") return { kind: "untested", text: STATUS_WORDS.untested };
   return dataState(c.sync);
 }
 
@@ -47,24 +74,109 @@ export function connectionHealth(c: HealthInput, now: Date = new Date()): Health
  * V-22): words with a badge tone, never the raw status ("active").
  */
 export function keyState(
-  c: Pick<ConnectionSummary, "status" | "expires_at" | "credential_set">,
+  c: Pick<ConnectionSummary, "status" | "expires_at" | "credential_set" | "needs_sign_in">,
   now: Date = new Date(),
-): { text: string; tone: "success" | "warning" | "destructive" | "muted" } {
+): Health {
   if (!c.credential_set) {
-    return { text: c.status === "disconnected" ? "Disconnected" : "No credential", tone: "muted" };
+    return {
+      kind: "no_credential",
+      text: c.status === "disconnected" ? "Disconnected" : "No credential",
+    };
   }
   const state = connectionsState([c], now);
-  if (state !== null && state.tone !== "success") return { text: state.text, tone: state.tone };
-  if (c.status === "untested") return { text: "Not tested", tone: "muted" };
-  return { text: "Key verified", tone: "success" };
+  if (state?.tone === "destructive") return { kind: "attention", text: state.text };
+  if (state?.tone === "warning") return { kind: "expiring", text: state.text };
+  if (c.needs_sign_in) return { kind: "needs_sign_in", text: STATUS_WORDS.needs_sign_in };
+  if (c.status === "untested") return { kind: "untested", text: STATUS_WORDS.untested };
+  return { kind: "verified", text: STATUS_WORDS.verified };
 }
 
-/** The data state of an accepted key: data arrived, a first sync is queued or running, or neither yet. */
+/**
+ * The data state of an accepted key: data arrived, a sync runs, the first sync is queued (a job waits or
+ * the scheduler has set its time), or none of these yet ("Key verified": nothing promises a start).
+ */
 export function dataState(sync: SyncInfo): Health {
-  if (sync.has_data) return { kind: "data", text: "Data available" };
-  if (sync.activity === "running") return { kind: "syncing", text: "First sync running" };
-  if (sync.activity === "queued") return { kind: "syncing", text: "First sync queued" };
-  return { kind: "verified", text: "Key verified" };
+  if (sync.has_data) return { kind: "data", text: STATUS_WORDS.data };
+  if (sync.activity === "running") return { kind: "syncing", text: STATUS_WORDS.syncing };
+  if (sync.activity === "queued" || sync.next_run_at !== null) {
+    return { kind: "queued", text: STATUS_WORDS.queued };
+  }
+  return { kind: "verified", text: STATUS_WORDS.verified };
+}
+
+/**
+ * Why a connection has no next sync, or `null` when it has one or a sync is under way (P13.25, R-02):
+ * "Waits for Google sign-in", "Paused" (every data feed off), "Waits for a working key"…, never a bare
+ * "Not scheduled".
+ */
+export function noSyncReason(
+  c: HealthInput & Pick<ConnectionSummary, "source">,
+  now: Date = new Date(),
+): string | null {
+  if (c.sync.activity !== "idle" || c.sync.next_run_at !== null) return null;
+  const health = connectionHealth(c, now);
+  switch (health.kind) {
+    case "no_credential":
+      return "Waits for a saved key";
+    case "needs_sign_in":
+      return `Waits for ${signInProvider(c.source)} sign-in`;
+    case "untested":
+      return "Waits for a key test";
+    case "attention":
+      return "Waits for a working key";
+    default:
+      break;
+  }
+  if (c.sync.feeds_total === 0) return "Paused: every data feed is off";
+  return "Not planned yet; use Sync now";
+}
+
+// a problem first (the one the owner must fix), then the furthest data state
+const HEALTH_RANK: Readonly<Record<HealthKind, number>> = {
+  attention: 0,
+  expiring: 1,
+  needs_sign_in: 2,
+  untested: 3,
+  data: 4,
+  syncing: 5,
+  queued: 6,
+  verified: 7,
+  no_credential: 8,
+};
+
+/**
+ * The state of several connections of one source (a catalog tile, a project's source row): the one
+ * that needs the owner first, else the furthest data state; `null` for none.
+ */
+export function combinedHealth(
+  list: readonly HealthInput[],
+  now: Date = new Date(),
+): Health | null {
+  const [first] = list
+    .map((c) => connectionHealth(c, now))
+    .sort((a, b) => HEALTH_RANK[a.kind] - HEALTH_RANK[b.kind]);
+  return first ?? null;
+}
+
+/**
+ * A catalog tile's state (P13.25, R-02): the same words as everywhere else, never "Connected". With
+ * the connections' summaries at hand it reads their data state; without them (still loading) the
+ * card's own fields say the key state. `null` while the source has no saved credential.
+ */
+export function cardHealth(
+  card: SourceCard,
+  summaries: readonly ConnectionSummary[] | undefined,
+  now: Date = new Date(),
+): Health | null {
+  const connected = card.connections.filter((c) => c.credential_set);
+  if (connected.length === 0) return null;
+  const byId = new Map((summaries ?? []).map((c) => [c.connection_id, c]));
+  const full = connected.map((c) => byId.get(c.connection_id));
+  if (full.every((c) => c !== undefined)) return combinedHealth(full, now);
+  const [first] = connected
+    .map((c) => keyState(c, now))
+    .sort((a, b) => HEALTH_RANK[a.kind] - HEALTH_RANK[b.kind]);
+  return first ?? null;
 }
 
 /** A line of text with the exact UTC time for its title (hover), when it names a time. */
@@ -109,18 +221,22 @@ export function dayText(day: string): string {
  * The one sync line shown wherever a connection appears (P13.18, V-01), or `null` when the credential
  * itself is the problem (no credential, not tested, rejected, expired): the status badge says that.
  *
- * - waiting: "Waiting for first sync · starts 3:20 PM (in about 20 min)" (no time while none is set);
- * - queued: "First sync queued";
+ * - needs sign-in: "Syncs after Google sign-in";
+ * - first sync planned: "Starts 3:20 PM (in about 20 min)"; queued: "Starts in a moment" (the badge
+ *   says "First sync queued", R-25); none planned: "Waiting for first sync" or "Paused…";
  * - running: "Syncing… 1 of 2 data feeds";
  * - data: "Data through Oct 30, 2026 · last sync 12 min ago · next sync 3:20 PM (in about 3 h)", or
  *   "· syncing now" while a sync runs.
  */
 export function syncLine(
-  c: HealthInput & Pick<ConnectionSummary, "last_sync_at">,
+  c: HealthInput & Pick<ConnectionSummary, "last_sync_at" | "source">,
   now: Date = new Date(),
 ): TimedText | null {
   const health = connectionHealth(c, now);
-  if (!["data", "syncing", "verified", "expiring"].includes(health.kind)) return null;
+  if (health.kind === "needs_sign_in") {
+    return { text: `Syncs after ${signInProvider(c.source)} sign-in` };
+  }
+  if (!["data", "syncing", "queued", "verified", "expiring"].includes(health.kind)) return null;
   const { sync } = c;
   const next = sync.next_run_at === null ? null : nextRunText(sync.next_run_at, now);
   if (!sync.has_data) {
@@ -129,10 +245,12 @@ export function syncLine(
         text: `Syncing… ${String(sync.feeds_done)} of ${String(sync.feeds_total)} data ${sync.feeds_total === 1 ? "feed" : "feeds"}`,
       };
     }
-    if (sync.activity === "queued") return { text: "First sync queued" };
-    return next === null
-      ? { text: "Waiting for first sync" }
-      : { text: `Waiting for first sync · starts ${next.text}`, ...withTitle(next.title) };
+    // R-25: the badge already says "First sync queued"; the line adds only when it starts
+    if (sync.activity === "queued") return { text: "Starts in a moment" };
+    if (next !== null) return { text: `Starts ${next.text}`, ...withTitle(next.title) };
+    return {
+      text: sync.feeds_total === 0 ? "Paused: every data feed is off" : "Waiting for first sync",
+    };
   }
   const parts: string[] = [];
   if (sync.covered_through !== null) parts.push(`Data through ${dayText(sync.covered_through)}`);
@@ -156,11 +274,30 @@ export function firstSyncText(sync: SyncInfo | undefined, now: Date = new Date()
   if (sync === undefined) return "Checking when the first sync starts…";
   if (sync.has_data) return "Its data is available.";
   if (sync.activity === "running") return "The first sync is running.";
-  if (sync.activity === "queued") return "The first sync is queued and starts shortly.";
+  if (sync.activity === "queued") return "The first sync is queued and starts in a moment.";
   if (sync.next_run_at === null) {
-    return "It waits for its first sync; use Sync now to start it.";
+    return "No first sync is planned yet: use Sync now to start it.";
   }
   return `The first sync starts at ${nextRunText(sync.next_run_at, now).text}.`;
+}
+
+/**
+ * A source's first-sync line on Projects, Overview and Done (P13.25, R-06): "First sync at 2:00 PM
+ * (in about 20 min)", "First sync starts in a moment", "First sync running", or `null` once it has
+ * data or when the credential is the problem.
+ */
+export function firstSyncLine(
+  c: HealthInput & Pick<ConnectionSummary, "display_name" | "source">,
+  now: Date = new Date(),
+): string | null {
+  const health = connectionHealth(c, now);
+  if (health.kind === "needs_sign_in") return `Syncs after ${signInProvider(c.source)} sign-in`;
+  if (!["queued", "syncing", "verified"].includes(health.kind)) return null;
+  if (c.sync.activity === "running") return "First sync running";
+  if (c.sync.activity === "queued") return "First sync starts in a moment";
+  if (c.sync.next_run_at !== null)
+    return `First sync at ${nextRunText(c.sync.next_run_at, now).text}`;
+  return `Waiting for ${c.display_name}'s first sync`;
 }
 
 function withTitle(title: string | undefined): { title?: string } {
@@ -208,6 +345,26 @@ export function lastSyncText(at: string | null, now: Date = new Date()): string 
   }
   const month = MONTHS[when.getUTCMonth()] ?? "";
   return `${month} ${String(when.getUTCDate())}, ${String(when.getUTCFullYear())}`;
+}
+
+/**
+ * The projects a connection serves (P13.25, R-03): a project-only connection belongs to its owner
+ * project even without a binding; "Not assigned" only for a shared connection no project uses yet.
+ */
+export function connectionProjects(
+  connection: Pick<ConnectionSummary, "level" | "owner_project_id" | "projects">,
+  projectNames: ReadonlyMap<string, string>,
+): { project_id: string; name: string }[] {
+  const listed = connection.projects.map((p) => ({ project_id: p.project_id, name: p.name }));
+  const owner = connection.owner_project_id;
+  if (
+    connection.level === "project" &&
+    owner !== null &&
+    !listed.some((p) => p.project_id === owner)
+  ) {
+    return [{ project_id: owner, name: projectNames.get(owner) ?? "Its project" }, ...listed];
+  }
+  return listed;
 }
 
 /** How many items of the published warehouse wait for a project (the Unassigned lists). */
