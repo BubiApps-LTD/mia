@@ -14,7 +14,13 @@ function BackButton({ onBack }: { onBack: () => void }) {
   const hintId = useId();
   return (
     <>
-      <Button variant="outline" title={BACK_HINT} aria-describedby={hintId} onClick={onBack}>
+      <Button
+        type="button"
+        variant="outline"
+        title={BACK_HINT}
+        aria-describedby={hintId}
+        onClick={onBack}
+      >
         <ArrowLeftIcon aria-hidden="true" />
         Back
       </Button>

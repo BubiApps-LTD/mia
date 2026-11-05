@@ -369,7 +369,7 @@ function TotpOffer({ password, onNext }: { password: string; onNext: () => void 
   }
 
   const skip = (
-    <Button variant="ghost" onClick={onNext}>
+    <Button type="button" variant="ghost" onClick={onNext}>
       Skip for now
     </Button>
   );

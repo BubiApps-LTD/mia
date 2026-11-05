@@ -37,6 +37,8 @@ class FakePanel {
   projectId: string | null = null;
   completed = false;
   tokens = 0;
+  /** Every POST /api/setup/project, whatever its body. */
+  projectPosts = 0;
   /** The MCP call log: empty until the agent's first call arrives. */
   calls: { called_at: string; token_name: string }[] = [];
   signOuts = 0;
@@ -189,6 +191,7 @@ class FakePanel {
         if (this.mode === "demo") this.demo = "running";
         return json(this.setup());
       case "POST /api/setup/project":
+        this.projectPosts += 1;
         if (this.mode === "demo") return json({ detail: "demo mode brings its own projects" }, 409);
         expect(body).toEqual({ name: "Snap Notes", aliases: ["notes", "snap"] });
         this.projectId = "p-abc";
@@ -822,6 +825,45 @@ describe("setup wizard", () => {
     expect(current).toHaveAttribute("aria-current", "step");
     expect(current).not.toHaveTextContent("(completed)");
     expect(current).toHaveTextContent("5");
+  });
+
+  // Regression (P13 review r1): Back sat inside the step's form without type="button" and submitted it.
+  it("goes back from a filled-in form without submitting it", async () => {
+    const panel = signedInPanel();
+    panel.keyServed = true;
+    panel.keyConfirmed = true;
+    panel.mode = "connect";
+    renderPanel(panel, "/setup?step=5");
+    await step("First project");
+    type("Project name", "Snap Notes");
+    type("Other project names (optional)", "notes, snap");
+    expect(button("Back")).toHaveAttribute("type", "button");
+    click("Back");
+    await step(CHOICE);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(panel.projectPosts).toBe(0);
+    expect(panel.projectId).toBeNull();
+  });
+
+  // Regression (P13 review r1): Skip sat inside the two-factor form without type="button" and submitted it.
+  it("skips two-factor sign-in from its form without turning it on", async () => {
+    const panel = new FakePanel();
+    renderPanel(panel);
+    await step("Welcome");
+    click("Start setup");
+    await step("Admin password");
+    type("Password", PASSWORD);
+    type("Repeat the password", PASSWORD);
+    click("Save password");
+    await step("Secure your account");
+    click("Set up two-factor sign-in");
+    await screen.findByText("JBSWY3DPEHPK3PXP");
+    type("Code from the app", "123456");
+    expect(button("Skip for now")).toHaveAttribute("type", "button");
+    click("Skip for now");
+    await step("Encryption key");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(panel.totpEnabled).toBe(false);
   });
 
   it("goes back from the agent step to the choice in demo mode", async () => {
