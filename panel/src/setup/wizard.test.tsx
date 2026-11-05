@@ -588,7 +588,7 @@ describe("setup wizard", () => {
     const loading = await screen.findByText("Loading demo data… about a minute.");
     expect(loading.querySelector("svg.animate-spin")).not.toBeNull();
     expect(button("Back")).toBeDisabled();
-    await screen.findByText(/The demo data is loaded/, {}, { timeout: 4000 });
+    await screen.findByText(/The demo data is loaded/);
     expect(button("Back")).toBeEnabled();
     click("Continue");
 
@@ -660,7 +660,7 @@ describe("setup wizard", () => {
     expect(panel.completed).toBe(true);
     expect(panel.mode).toBe("demo");
     expect(panel.csrfMissing).toEqual([]);
-  }, 15_000); // nine steps and a 4 s demo-load wait: the 5 s default times out under a loaded suite
+  }, 60_000); // nine steps and the demo-load wait: twice the suite budget, for a loaded host
 
   it("walks the project, source and GitHub steps in connect mode with a supplied key", async () => {
     const panel = signedInPanel();

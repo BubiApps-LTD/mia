@@ -43,6 +43,8 @@ NOW = datetime(2026, 1, 10, 18, 0, tzinfo=UTC)
 FRESH_APP = "1601234567"  # an app of the ASC docs sample without Analytics Reports requests
 WRITES = {"POST", "PUT", "PATCH", "DELETE"}
 
+ASA_INSIGHTS = "https://api.ads.apple.com/v1/insights/apps"
+
 
 class Spy:
     """Every request that reached the fake API, as ``(method, url)``."""
@@ -238,6 +240,18 @@ async def test_every_connector_pulls_its_fake_api_through_the_guard(factory: Any
         ("meta_ads", "POST", "https://graph.facebook.com/v26.0/act_1/insights", True),
         ("meta_ads", "POST", "https://graph.facebook.com/v26.0/120330000000000", False),
         ("apple_ads", "PUT", "https://api.ads.apple.com/v1/campaigns/1", False),
+        ("apple_ads", "POST", "https://api.ads.apple.com/v1/campaigns/query", True),  # P11.20
+        ("apple_ads", "POST", "https://api.ads.apple.com/v1/keywords/query", True),
+        ("apple_ads", "POST", "https://api.ads.apple.com/v1/negative-keywords/query", True),
+        ("apple_ads", "POST", f"{ASA_INSIGHTS}/impression-share/query", True),  # P11.21
+        ("apple_ads", "POST", f"{ASA_INSIGHTS}/search-term-popularity/query", True),
+        ("apple_ads", "POST", "https://api.ads.apple.com/v1/change-history/query", True),  # P11.22
+        ("apple_ads", "GET", "https://api.ads.apple.com/v1/change-history/Campaign.1.0a-b", True),
+        ("apple_ads", "POST", "https://api.ads.apple.com/v1/audit/changes/query", False),
+        ("apple_ads", "POST", "https://api.ads.apple.com/v1/insights/search-terms/popularity/query", False),
+        ("apple_ads", "POST", "https://api.ads.apple.com/v1/adgroups/1/keywords", False),
+        ("apple_ads", "POST", "https://api.ads.apple.com/v1/keywords/bulk-create", False),
+        ("apple_ads", "POST", "https://api.ads.apple.com/v1/negative-keywords/bulk-update", False),  # P11.23
         ("superwall", "POST", "https://api.superwall.com/v2/organizations/1/query", True),
         ("revenuecat", "GET", "https://api.revenuecat.com/v1/subscribers/app_user_1", False),
         ("revenuecat", "GET", "https://api.revenuecat.com/v2/projects/p/customers", True),

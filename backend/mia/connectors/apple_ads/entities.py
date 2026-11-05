@@ -2,22 +2,39 @@
 
 """Entities and change history of C-10 Apple Ads (docs/connectors/apple-ads.md).
 
-- **Snapshots** (``campaigns``, ``adgroups``, ``keywords``): the paged ``GET /v1/campaigns|adgroups|keywords``
-  lists of the ad account (``X-AP-Context``), one full snapshot a day and after every write
+- **Snapshots** (``campaigns``, ``adgroups``, ``keywords``): the paged ``POST /v1/<entity>/query`` lists of
+  the ad account (``X-AP-Context``; ``GET /v1/campaigns`` is HTTP 404 on the real Platform API, P11.20),
+  keywords one query per ad group (an ``adGroupId`` filter), one full snapshot a day and after every write
   (``keyed_upsert``) with the fields the write actions touch: status, budgets, countries or regions, bid
   strategy, default bid, CPA goal, Search Match, keyword bids. Amounts are Apple's ``{amount, currency}``
   objects as ``DECIMAL(38,9)`` with their currency (V-04). ``config_json`` keeps every field as Apple
   returned it. ``promoted_app_ref`` is the campaign's ``adamId`` (V-07).
-- **Audit history** (``audit_history``): Apple's change history of the ad account (kept for 6 months),
-  read by day windows in the ad account's time zone. One raw row per change and changed field (a change
-  without listed fields is one row with ``field`` NULL); a value that is not a string is kept as compact
-  JSON. ``effective_at`` is UTC, ``source_date`` its day in the ad account's time zone.
+- **Audit history** (``audit_history``, P11.22 the shape the owner's real account answered): Apple's change
+  history of the ad account, read by day windows in the ad account's time zone. ``POST
+  /v1/change-history/query`` takes an ``eventTime`` ``BETWEEN`` filter (UTC instants, both ends inclusive, at
+  most 183 days back) and an ``entityType`` filter (required; the types of one domain only, so MIA asks the
+  campaign domain: ``AUDIT_ENTITY_TYPES``) and answers one event per transaction and entity type in
+  ``result`` (``eventTime`` UTC without an offset, ``eventType``, ``userType``, ``modifiedBy`` — a user ID,
+  no e-mail —, ``metas[]`` with each changed object's ``detailId`` and current ``meta``) with
+  ``pagination.totalCount``. The changed fields come only from ``GET /v1/change-history/<detailId>``
+  (``result[].details[].changes[]``: ``field``, ``oldValues``, ``newValues``). One raw row per changed object
+  and field (an object without listed fields is one row with ``field`` NULL); a single value is kept as
+  Apple wrote it, several as a compact JSON list. ``effective_at`` is UTC, ``source_date`` its day in the ad
+  account's time zone.
+
+**Entity queries** (P11.20, keys corrected by the P11.24 real-account probe): the body carries
+``filters`` (``{field, operator, value: [...]}``; ``IS_NULL`` without a value), ``sorting`` (``{field, order:
+ASC}``; Apple refuses ``sortOrder`` and ``values`` with HTTP 400 ``REQUEST_UNRECOGNIZED_PROPERTY``) and
+``pagination: {offset, pageSize, fetchTotalCount}``; ``negative-keywords/query`` needs an ``adGroupId``
+condition. The answer is wrapped in ``result`` (the page's objects) with ``pagination`` (the total in
+``totalCount``). ``query_page`` also takes the objects under ``result.data``/``result.items`` and the total
+under ``totalResults`` or inside ``result``: the exact page keys were not in the probe.
 """
 
-import hashlib
+import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Any, Final
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -37,7 +54,23 @@ from mia.connectors.base import BadResponse
 _DECIMAL: Final = pa.decimal128(38, 9)
 TS: Final = pa.timestamp("us", tz="UTC")
 AUDIT_STREAM: Final = "audit_history"
-AUDIT_PATH: Final = "audit/changes/query"
+AUDIT_PATH: Final = "change-history/query"
+AUDIT_DETAIL_PATH: Final = "change-history"
+AUDIT_ENTITY_TYPES: Final = (
+    "CAMPAIGN", "ADGROUP", "KEYWORD", "NEGATIVEKEYWORD", "AD", "CREATIVE", "PRODUCTPAGE", "ADACCOUNT"
+)  # fmt: skip
+"""The campaign domain's change types: Apple refuses a filter whose types cross domains (budget orders,
+users and the organization are other domains, outside the ad account's change history)."""
+AUDIT_LOOKBACK_DAYS: Final = 183
+"""Apple refuses an ``eventTime`` start further back than this (HTTP 400)."""
+_DETAIL_ID: Final = re.compile(r"\A[A-Za-z]+\.[0-9]+\.[A-Za-z0-9-]+\Z")
+QUERY: Final = "query"
+QUERY_PAGE: Final = 1000
+"""Objects asked per entity query page."""
+EQUALS: Final = "EQUALS"
+IS_NULL: Final = "IS_NULL"
+"""A condition without a value: ``("adGroupId", IS_NULL, ())`` asks for campaign-level negative keywords."""
+NEGATIVES_ENTITY: Final = "negative-keywords"
 
 Row = dict[str, Any]
 
@@ -78,18 +111,90 @@ def countries_of(row: Mapping[str, Any], key: str = "countriesOrRegions") -> lis
     return sorted({c for c in (country(v) for v in values) if c is not None})
 
 
+# --- entity queries ------------------------------------------------------------------------------------
+
+Filter = tuple[str, str, Sequence[object]]
+"""``(field, operator, values)`` of an entity query: ``("adGroupId", "EQUALS", [1200000001])``."""
+
+
+def condition(field: str, operator: str, values: Sequence[object]) -> dict[str, Any]:
+    """One entity query filter ``{field, operator, value: [...]}``; ``IS_NULL`` carries no value."""
+    found: dict[str, Any] = {"field": field, "operator": operator}
+    if operator != IS_NULL:
+        found["value"] = list(values)
+    return found
+
+
+def query_path(entity: str) -> str:
+    """``campaigns`` → ``campaigns/query`` (``POST /v1/<entity>/query``)."""
+    return f"{entity}/{QUERY}"
+
+
+def id_value(value: str) -> int | str:
+    """An Apple ID as Apple sends it: a number when it is all digits."""
+    return int(value) if value.isdigit() else value
+
+
+def query_body(
+    offset: int, page_size: int, filters: Sequence[Filter] = (), sort: str = "id"
+) -> dict[str, Any]:
+    """One page of an entity query: filters, a stable ascending sort and the page."""
+    return {
+        "filters": [condition(f, op, values) for f, op, values in filters],
+        "sorting": [{"field": sort, "order": "ASC"}],
+        "pagination": {"offset": offset, "pageSize": page_size, "fetchTotalCount": True},
+    }
+
+
+def _total(node: object) -> int | None:
+    if not isinstance(node, Mapping):
+        return None
+    for key in ("totalCount", "totalResults"):
+        value = node.get(key)
+        if isinstance(value, int) and not isinstance(value, bool):
+            return value
+    return None
+
+
+def query_page(answer: Mapping[str, Any], what: str) -> tuple[list[Mapping[str, Any]], int | None]:
+    """The objects of one entity query answer (``result``) and the total Apple reports, if any."""
+    if "result" not in answer:
+        raise BadResponse(f"Apple Ads answer of {what}: no result")
+    result = answer.get("result")
+    total = _total(answer.get("pagination"))
+    if result is None:
+        found: object = []
+    elif isinstance(result, Mapping):
+        found = next((result[k] for k in ("data", "items") if k in result), None)
+        for node in (result.get("pagination"), result):
+            total = _total(node) if total is None else total
+    else:
+        found = result
+    if found is None:
+        found = []
+    if not isinstance(found, list) or not all(isinstance(r, Mapping) for r in found):
+        raise BadResponse(f"Apple Ads answer of {what}: result is not a list of objects")
+    return list(found), total
+
+
 # --- snapshot streams -----------------------------------------------------------------------------------
 
 
 @dataclass(frozen=True, slots=True)
 class EntityStream:
-    """One entity list of the ad account read as a full snapshot (``keyed_upsert`` on ``key``)."""
+    """One entity list of the ad account read as a full snapshot (``keyed_upsert`` on ``key``); ``entity``
+    is the query's ``POST /v1/<entity>/query``, ``per_adgroup`` queries it once per ad group."""
 
     name: str
-    path: str
+    entity: str
     schema: pa.Schema
     parse: Callable[[Mapping[str, Any], Account], Row]
     key: str
+    per_adgroup: bool = False
+
+    @property
+    def path(self) -> str:
+        return query_path(self.entity)
 
     def rows(self, results: Sequence[Mapping[str, Any]], account: Account) -> list[Row]:
         out: dict[str, Row] = {}
@@ -237,7 +342,9 @@ def _keyword(result: Mapping[str, Any], account: Account) -> Row:
 
 CAMPAIGNS: Final = EntityStream("campaigns", "campaigns", CAMPAIGNS_SCHEMA, _campaign, "campaign_id")
 ADGROUPS: Final = EntityStream("adgroups", "adgroups", ADGROUPS_SCHEMA, _adgroup, "adgroup_id")
-KEYWORDS: Final = EntityStream("keywords", "keywords", KEYWORDS_SCHEMA, _keyword, "keyword_id")
+KEYWORDS: Final = EntityStream(
+    "keywords", "keywords", KEYWORDS_SCHEMA, _keyword, "keyword_id", per_adgroup=True
+)
 ENTITY_STREAMS: Final = (CAMPAIGNS, ADGROUPS, KEYWORDS)
 
 
@@ -264,59 +371,140 @@ AUDIT_SCHEMA: Final = schema_of(
 """The raw ``audit_history`` pull: one row per change and changed field of the ad account."""
 
 
-def audit_body(since: datetime, until: datetime, offset: int, limit: int) -> dict[str, Any]:
-    """The audit query of ``[since, until)`` (UTC instants)."""
-    stamp = "%Y-%m-%dT%H:%M:%S.000Z"
+def audit_body(since: datetime, until: datetime, offset: int, size: int) -> dict[str, Any]:
+    """The change history query of ``[since, until)`` (UTC instants; Apple's ``BETWEEN`` includes both ends,
+    so the last millisecond before ``until`` closes it), oldest change first."""
+    last = until.astimezone(UTC) - timedelta(milliseconds=1)
     return {
-        "startTime": since.astimezone(UTC).strftime(stamp),
-        "endTime": until.astimezone(UTC).strftime(stamp),
-        "selector": {
-            "orderBy": [{"field": "eventTime", "sortOrder": "ASCENDING"}],
-            "pagination": {"offset": offset, "limit": limit},
-        },
+        "filters": [
+            {"field": "eventTime", "operator": "BETWEEN", "value": [_stamp(since), _stamp(last)]},
+            {"field": "entityType", "operator": "IN", "value": list(AUDIT_ENTITY_TYPES)},
+        ],
+        "sorting": [{"field": "eventTime", "order": "ASC"}],
+        "pagination": {"offset": offset, "pageSize": size},
     }
 
 
-def _value(value: object) -> str | None:
+def _stamp(moment: datetime) -> str:
+    utc = moment.astimezone(UTC)
+    return utc.strftime("%Y-%m-%dT%H:%M:%S.") + f"{utc.microsecond // 1000:03d}Z"
+
+
+def detail_path(detail_id: str) -> str:
+    """``GET /v1/change-history/<detailId>``: the ID comes from Apple's answer, so only its documented form
+    (``<EntityType>.<id>.<transaction>``) is put into the path."""
+    if not _DETAIL_ID.match(detail_id):
+        raise BadResponse(f"an Apple Ads change with an unexpected detailId {detail_id[:80]!r}")
+    return f"{AUDIT_DETAIL_PATH}/{detail_id}"
+
+
+@dataclass(frozen=True, slots=True)
+class AuditObject:
+    """One changed object of a change history event: the event, its ``metas`` entry and its detail."""
+
+    event: Mapping[str, Any]
+    entry: Mapping[str, Any]
+    detail: Mapping[str, Any]
+
+
+def event_time(event: Mapping[str, Any]) -> datetime:
+    effective = apple_time(event.get("eventTime"), "eventTime")
+    if effective is None:
+        raise BadResponse("an Apple Ads change without eventTime")
+    return effective
+
+
+def event_objects(event: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    """The ``metas`` entries of an event, each with its ``detailId``."""
+    metas = event.get("metas") or []
+    if not isinstance(metas, list) or not all(isinstance(m, Mapping) for m in metas):
+        raise BadResponse("an Apple Ads change's metas is not a list of objects")
+    for entry in metas:
+        required(entry, "detailId")
+    return metas
+
+
+def change_detail(answer: Mapping[str, Any], detail_id: str) -> Mapping[str, Any]:
+    """The detail of ``detail_id`` in a ``GET /v1/change-history/<detailId>`` answer (``result`` list)."""
+    found, _ = query_page(answer, f"GET /{AUDIT_DETAIL_PATH}/{detail_id}")
+    return next((d for d in found if text(d, "detailId") in (None, detail_id)), {})
+
+
+def _values(value: object) -> str | None:
+    """Apple's ``oldValues``/``newValues`` list: none → NULL, one → as written, several → a JSON list."""
     if value is None:
         return None
-    return value if isinstance(value, str) else as_json(value)
+    if not isinstance(value, list):
+        return value if isinstance(value, str) else as_json(value)
+    if not value:
+        return None
+    if len(value) == 1:
+        return value[0] if isinstance(value[0], str) else as_json(value[0])
+    return as_json(value)
 
 
-def audit_rows(results: Sequence[Mapping[str, Any]], account: Account, start: date, end: date) -> list[Row]:
-    """Raw rows of the changes whose account-time-zone day is in ``[start, end]``, each change once."""
+def _changes(detail: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    out: list[Mapping[str, Any]] = []
+    details = detail.get("details") or []
+    if not isinstance(details, list) or not all(isinstance(d, Mapping) for d in details):
+        raise BadResponse("an Apple Ads change detail's details is not a list of objects")
+    for part in details:
+        changes = part.get("changes") or []
+        if not isinstance(changes, list) or not all(isinstance(c, Mapping) for c in changes):
+            raise BadResponse("an Apple Ads change detail's changes is not a list of objects")
+        out += changes
+    return out
+
+
+def _parent(meta: Mapping[str, Any], key: str) -> str | None:
+    """A parent ID of the changed object; Apple writes ``adGroupId: "0"`` for a campaign-level object."""
+    value = text(meta, key)
+    return None if value in (None, "0") else value
+
+
+def audit_rows(objects: Sequence[AuditObject], account: Account, start: date, end: date) -> list[Row]:
+    """Raw rows of the changed objects whose account-time-zone day is in ``[start, end]``, one per changed
+    field (each object of each transaction once); an object of another ad account is left out (U-09)."""
     tz = zone(account.time_zone)
     out: dict[tuple[str, str], Row] = {}
-    for item in results:
-        effective = apple_time(item.get("eventTime"), "eventTime")
-        if effective is None:
-            raise BadResponse("an Apple Ads change without eventTime")
+    for found in objects:
+        effective = event_time(found.event)
         day = effective.astimezone(tz).date()
         if not start <= day <= end:
             continue
-        change_id = text(item, "id") or hashlib.sha256(as_json(item).encode()).hexdigest()[:32]
-        changes = item.get("changes") or []
-        if not isinstance(changes, list) or not all(isinstance(c, Mapping) for c in changes):
-            raise BadResponse("an Apple Ads change's changes is not a list of objects")
+        meta = found.entry.get("meta")
+        meta = meta if isinstance(meta, Mapping) else {}
+        listed = found.detail.get("entityMetaData")
+        listed = listed if isinstance(listed, Mapping) else {}
+        owner = text(meta, "adAccountId") or text(listed, "adAccountId")
+        if owner not in (None, account.account_id):
+            continue
+        entity_type = text(found.event, "entityType") or text(found.detail, "entityType")
+        object_id = text(found.detail, "entityId") or (
+            text(found.entry, entity_type) if entity_type else None
+        )
+        campaign = _parent(meta, "campaignId") or _parent(listed, "campaignId")
+        adgroup = _parent(meta, "adGroupId") or _parent(listed, "adGroupId")
+        kind = (entity_type or "").casefold()
         base = {
-            "change_id": change_id,
+            "change_id": required(found.entry, "detailId"),
             "effective_at": effective,
             "source_date": day,
             "source_tz": account.time_zone,
-            "actor": text(item, "userEmail") or text(item, "userName"),
-            "actor_source": text(item, "source"),
-            "object_type": text(item, "objectType"),
-            "object_id": text(item, "objectId"),
-            "campaign_id": text(item, "campaignId"),
-            "adgroup_id": text(item, "adGroupId"),
-            "operation": text(item, "action"),
+            "actor": text(found.event, "modifiedBy"),
+            "actor_source": text(found.event, "userType"),
+            "object_type": entity_type,
+            "object_id": object_id,
+            "campaign_id": campaign or (object_id if kind == "campaign" else None),
+            "adgroup_id": adgroup or (object_id if kind == "adgroup" else None),
+            "operation": text(found.event, "eventType"),
         }
-        for change in changes or [{}]:
+        for change in _changes(found.detail) or [{}]:
             field = text(change, "field") if change else None
-            out[(change_id, field or "")] = {
+            out[(str(base["change_id"]), field or "")] = {
                 **base,
                 "field": field,
-                "old_value": _value(change.get("oldValue")) if change else None,
-                "new_value": _value(change.get("newValue")) if change else None,
+                "old_value": _values(change.get("oldValues")) if change else None,
+                "new_value": _values(change.get("newValues")) if change else None,
             }
     return sorted(out.values(), key=lambda r: (r["effective_at"], r["change_id"], r["field"] or ""))

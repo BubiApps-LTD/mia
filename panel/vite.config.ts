@@ -26,5 +26,10 @@ export default defineConfig({
     setupFiles: ["./src/test/setup.ts"],
     include: ["src/**/*.test.{ts,tsx}"],
     css: false,
+    // K2 runs on a shared, loaded host: give a slow but passing test room, and leave half the cores to the
+    // rest of the machine instead of one jsdom worker per core (P11 review r2).
+    testTimeout: 30_000,
+    hookTimeout: 30_000,
+    maxWorkers: "50%",
   },
 });

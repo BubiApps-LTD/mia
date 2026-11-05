@@ -1,0 +1,471 @@
+{
+ "connector": "apple_ads",
+ "exchanges": [
+  {
+   "request": {
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "[REDACTED]",
+     "X-AP-Context": "adAccountId=4000001"
+    },
+    "method": "GET",
+    "url": "https://api.ads.apple.com/v1/acls"
+   },
+   "response": {
+    "headers": {
+     "Content-Type": "application/json"
+    },
+    "json": {
+     "result": {
+      "acls": [
+       {
+        "adAccount": {
+         "id": 4000001,
+         "name": "MagicWeather Apple Ads",
+         "orgId": 4000001
+        },
+        "roles": [
+         "API Account Read Only"
+        ]
+       }
+      ]
+     }
+    },
+    "status": 200
+   }
+  },
+  {
+   "request": {
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "[REDACTED]",
+     "X-AP-Context": "adAccountId=4000001"
+    },
+    "method": "GET",
+    "url": "https://api.ads.apple.com/v1/ad-accounts/4000001"
+   },
+   "response": {
+    "headers": {
+     "Content-Type": "application/json"
+    },
+    "json": {
+     "result": {
+      "currency": "USD",
+      "id": 4000001,
+      "name": "MagicWeather Apple Ads",
+      "orgId": 4000001,
+      "paymentModel": "LOC",
+      "timezone": "America/Los_Angeles"
+     }
+    },
+    "status": 200
+   }
+  },
+  {
+   "request": {
+    "body": {
+     "json": {
+      "filters": [],
+      "pagination": {
+       "fetchTotalCount": true,
+       "offset": 0,
+       "pageSize": 1000
+      },
+      "sorting": [
+       {
+        "field": "id",
+        "order": "ASC"
+       }
+      ]
+     }
+    },
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "[REDACTED]",
+     "Content-Type": "application/json",
+     "X-AP-Context": "adAccountId=4000001"
+    },
+    "method": "POST",
+    "url": "https://api.ads.apple.com/v1/campaigns/query"
+   },
+   "response": {
+    "headers": {
+     "Content-Type": "application/json"
+    },
+    "json": {
+     "pagination": {
+      "offset": 0,
+      "pageSize": 2,
+      "totalCount": 2
+     },
+     "result": [
+      {
+       "adAccountId": 4000001,
+       "adChannelType": "SEARCH",
+       "adamId": 1500000001,
+       "billingEvent": "TAPS",
+       "budgetAmount": null,
+       "countriesOrRegions": [
+        "US",
+        "TR"
+       ],
+       "dailyBudgetAmount": {
+        "amount": "50",
+        "currency": "USD"
+       },
+       "deleted": false,
+       "displayStatus": "RUNNING",
+       "id": 1100000001,
+       "modificationTime": "2026-01-05T18:15:00.000",
+       "name": "MW US search",
+       "paymentModel": "LOC",
+       "servingStatus": "RUNNING",
+       "startTime": "2025-12-01T00:00:00.000",
+       "status": "ENABLED",
+       "supplySources": [
+        "APPSTORE_SEARCH_RESULTS"
+       ]
+      },
+      {
+       "adAccountId": 4000001,
+       "adChannelType": "SEARCH",
+       "adamId": 1500000003,
+       "billingEvent": "TAPS",
+       "countriesOrRegions": [
+        "GB"
+       ],
+       "dailyBudgetAmount": {
+        "amount": "10",
+        "currency": "USD"
+       },
+       "deleted": false,
+       "displayStatus": "PAUSED",
+       "id": 1100000003,
+       "modificationTime": "2026-01-07T07:30:00.000",
+       "name": "PocketSky GB",
+       "paymentModel": "LOC",
+       "servingStatus": "NOT_RUNNING",
+       "startTime": "2025-11-20T00:00:00.000",
+       "status": "PAUSED",
+       "supplySources": [
+        "APPSTORE_SEARCH_RESULTS"
+       ]
+      }
+     ]
+    },
+    "status": 200
+   }
+  },
+  {
+   "request": {
+    "body": {
+     "json": {
+      "filters": [],
+      "pagination": {
+       "fetchTotalCount": true,
+       "offset": 0,
+       "pageSize": 1000
+      },
+      "sorting": [
+       {
+        "field": "id",
+        "order": "ASC"
+       }
+      ]
+     }
+    },
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "[REDACTED]",
+     "Content-Type": "application/json",
+     "X-AP-Context": "adAccountId=4000001"
+    },
+    "method": "POST",
+    "url": "https://api.ads.apple.com/v1/adgroups/query"
+   },
+   "response": {
+    "headers": {
+     "Content-Type": "application/json"
+    },
+    "json": {
+     "pagination": {
+      "offset": 0,
+      "pageSize": 2,
+      "totalCount": 2
+     },
+     "result": [
+      {
+       "adAccountId": 4000001,
+       "automatedKeywordsOptIn": false,
+       "bidStrategy": "MANUAL_CPT",
+       "campaignId": 1100000001,
+       "defaultBidAmount": {
+        "amount": "1.50",
+        "currency": "USD"
+       },
+       "deleted": false,
+       "displayStatus": "RUNNING",
+       "id": 1200000001,
+       "modificationTime": "2026-01-02T10:00:00.000",
+       "name": "MW exact",
+       "pricingModel": "CPC",
+       "servingStatus": "RUNNING",
+       "status": "ENABLED",
+       "targetingDimensions": {
+        "deviceClass": {
+         "included": [
+          "IPHONE"
+         ]
+        }
+       }
+      },
+      {
+       "adAccountId": 4000001,
+       "automatedKeywordsOptIn": true,
+       "bidStrategy": "MAX_CONVERSIONS",
+       "campaignId": 1100000003,
+       "cpaGoal": {
+        "amount": "4.00",
+        "currency": "USD"
+       },
+       "defaultBidAmount": {
+        "amount": "1.00",
+        "currency": "USD"
+       },
+       "deleted": false,
+       "displayStatus": "PAUSED",
+       "id": 1200000003,
+       "modificationTime": "2026-01-07T07:30:00.000",
+       "name": "PocketSky discovery",
+       "pricingModel": "CPC",
+       "servingStatus": "NOT_RUNNING",
+       "status": "PAUSED"
+      }
+     ]
+    },
+    "status": 200
+   }
+  },
+  {
+   "request": {
+    "body": {
+     "json": {
+      "filters": [],
+      "pagination": {
+       "fetchTotalCount": true,
+       "offset": 0,
+       "pageSize": 1000
+      },
+      "sorting": [
+       {
+        "field": "id",
+        "order": "ASC"
+       }
+      ]
+     }
+    },
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "[REDACTED]",
+     "Content-Type": "application/json",
+     "X-AP-Context": "adAccountId=4000001"
+    },
+    "method": "POST",
+    "url": "https://api.ads.apple.com/v1/adgroups/query"
+   },
+   "response": {
+    "headers": {
+     "Content-Type": "application/json"
+    },
+    "json": {
+     "pagination": {
+      "offset": 0,
+      "pageSize": 2,
+      "totalCount": 2
+     },
+     "result": [
+      {
+       "adAccountId": 4000001,
+       "automatedKeywordsOptIn": false,
+       "bidStrategy": "MANUAL_CPT",
+       "campaignId": 1100000001,
+       "defaultBidAmount": {
+        "amount": "1.50",
+        "currency": "USD"
+       },
+       "deleted": false,
+       "displayStatus": "RUNNING",
+       "id": 1200000001,
+       "modificationTime": "2026-01-02T10:00:00.000",
+       "name": "MW exact",
+       "pricingModel": "CPC",
+       "servingStatus": "RUNNING",
+       "status": "ENABLED",
+       "targetingDimensions": {
+        "deviceClass": {
+         "included": [
+          "IPHONE"
+         ]
+        }
+       }
+      },
+      {
+       "adAccountId": 4000001,
+       "automatedKeywordsOptIn": true,
+       "bidStrategy": "MAX_CONVERSIONS",
+       "campaignId": 1100000003,
+       "cpaGoal": {
+        "amount": "4.00",
+        "currency": "USD"
+       },
+       "defaultBidAmount": {
+        "amount": "1.00",
+        "currency": "USD"
+       },
+       "deleted": false,
+       "displayStatus": "PAUSED",
+       "id": 1200000003,
+       "modificationTime": "2026-01-07T07:30:00.000",
+       "name": "PocketSky discovery",
+       "pricingModel": "CPC",
+       "servingStatus": "NOT_RUNNING",
+       "status": "PAUSED"
+      }
+     ]
+    },
+    "status": 200
+   }
+  },
+  {
+   "request": {
+    "body": {
+     "json": {
+      "filters": [
+       {
+        "field": "adGroupId",
+        "operator": "EQUALS",
+        "value": [
+         1200000001
+        ]
+       }
+      ],
+      "pagination": {
+       "fetchTotalCount": true,
+       "offset": 0,
+       "pageSize": 1000
+      },
+      "sorting": [
+       {
+        "field": "id",
+        "order": "ASC"
+       }
+      ]
+     }
+    },
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "[REDACTED]",
+     "Content-Type": "application/json",
+     "X-AP-Context": "adAccountId=4000001"
+    },
+    "method": "POST",
+    "url": "https://api.ads.apple.com/v1/keywords/query"
+   },
+   "response": {
+    "headers": {
+     "Content-Type": "application/json"
+    },
+    "json": {
+     "pagination": {
+      "offset": 0,
+      "pageSize": 2,
+      "totalCount": 2
+     },
+     "result": [
+      {
+       "adAccountId": 4000001,
+       "adGroupId": 1200000001,
+       "bidAmount": {
+        "amount": "2.10",
+        "currency": "USD"
+       },
+       "campaignId": 1100000001,
+       "deleted": false,
+       "id": 1300000001,
+       "matchType": "EXACT",
+       "modificationTime": "2026-01-06T16:00:00.000",
+       "status": "ACTIVE",
+       "text": "weather app"
+      },
+      {
+       "adAccountId": 4000001,
+       "adGroupId": 1200000001,
+       "campaignId": 1100000001,
+       "deleted": false,
+       "id": 1300000002,
+       "matchType": "BROAD",
+       "modificationTime": "2026-01-07T15:00:00.000",
+       "status": "PAUSED",
+       "text": "rain radar"
+      }
+     ]
+    },
+    "status": 200
+   }
+  },
+  {
+   "request": {
+    "body": {
+     "json": {
+      "filters": [
+       {
+        "field": "adGroupId",
+        "operator": "EQUALS",
+        "value": [
+         1200000003
+        ]
+       }
+      ],
+      "pagination": {
+       "fetchTotalCount": true,
+       "offset": 0,
+       "pageSize": 1000
+      },
+      "sorting": [
+       {
+        "field": "id",
+        "order": "ASC"
+       }
+      ]
+     }
+    },
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "[REDACTED]",
+     "Content-Type": "application/json",
+     "X-AP-Context": "adAccountId=4000001"
+    },
+    "method": "POST",
+    "url": "https://api.ads.apple.com/v1/keywords/query"
+   },
+   "response": {
+    "headers": {
+     "Content-Type": "application/json"
+    },
+    "json": {
+     "pagination": {
+      "offset": 0,
+      "pageSize": 0,
+      "totalCount": 0
+     },
+     "result": []
+    },
+    "status": 200
+   }
+  }
+ ],
+ "fixture_origin": "docs",
+ "format": "mia-connector-fixture",
+ "redacted": true,
+ "version": 1
+}

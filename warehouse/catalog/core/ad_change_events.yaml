@@ -28,9 +28,9 @@ columns:
   - {name: effective_at, type: "TIMESTAMP WITH TIME ZONE", source_field: change_event.change_date_time, description: "When the change was made (UTC; Meta event_time)."}
   - {name: source_date, description: "The day of the change in source_tz."}
   - {name: source_tz, source_field: customer.time_zone, description: "IANA time zone of the ad account."}
-  - {name: actor_type, description: "ui, api or automation as grouped from client_type; NULL when the network names no client."}
-  - {name: actor, source_field: change_event.user_email, pii_class: direct, description: "The e-mail (Google, Apple Ads userEmail) or name (Meta actor_name) of the person who made the change; NULL for automated changes."}
-  - {name: client_type, source_field: change_event.client_type, description: "The network's client, e.g. GOOGLE_ADS_WEB_CLIENT, GOOGLE_ADS_API or GOOGLE_ADS_AUTOMATED_RULE; for Meta the app the change came through (application_name, e.g. Ads Manager)."}
+  - {name: actor_type, description: "ui, api or automation as grouped from client_type; NULL when the network names no client (Apple Ads names only the user type)."}
+  - {name: actor, source_field: change_event.user_email, pii_class: direct, description: "The e-mail (Google), user ID (Apple Ads modifiedBy) or name (Meta actor_name) of the person who made the change; NULL for automated changes."}
+  - {name: client_type, source_field: change_event.client_type, description: "The network's client, e.g. GOOGLE_ADS_WEB_CLIENT, GOOGLE_ADS_API or GOOGLE_ADS_AUTOMATED_RULE; for Meta the app the change came through (application_name, e.g. Ads Manager); for Apple Ads the user type (userType, e.g. CUSTOMER)."}
   - {name: entity_type, source_field: change_event.change_resource_type, description: "The changed resource type in lower case, e.g. campaign, campaign_budget or ad_group; for Meta campaign, adset, ad or account; for Apple Ads campaign, adgroup, keyword and the other Apple object types."}
   - {name: entity, source_field: change_event.change_resource_name, description: "The changed resource, e.g. customers/123/campaigns/456; for Meta the object id."}
   - {name: operation, source_field: change_event.resource_change_operation, description: "CREATE, UPDATE or REMOVE."}

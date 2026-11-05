@@ -6,15 +6,26 @@
   the ES256 private key whose public key the user uploaded, and the ad account ID. MIA signs the client
   secret JWT and trades it for one-hour access tokens (``token.py``), renewing both before they expire; an
   access token Apple refuses (HTTP 401) is traded anew once. Every API call carries ``X-AP-Context:
-  adAccountId=<id>``; the ad account's time zone and currency come from ``GET /v1/acls``.
-- **Reports** (``reports.py``): ``campaign_country_daily`` and ``search_terms_daily`` (daily, ad account time
-  zone, country or region, at most 90 days per request), ``impression_share`` (UTC days, 30 per request) and
-  ``search_term_popularity`` (weekly, per country the account's campaigns target); every window is one pull
-  that replaces its account days in full (V-02). Backfill runs newest first.
+  adAccountId=<id>``. ``GET /v1/acls`` (``result.acls[].adAccount.id`` and ``roles``) proves the API user
+  holds a read-capable role on the ad account; its time zone and currency come from ``GET
+  /v1/ad-accounts/{id}`` (``result.timezone``, ``result.currency``), the shape the owner's real account
+  answered (P11.19).
+- **Reports** (``reports.py``, P11.21 the real shape): ``campaign_country_daily`` and ``search_terms_daily``
+  (daily, ad account time zone, country or region, at most 90 days per request; search terms one query per
+  campaign with metrics in the window), ``impression_share`` (UTC days, 30 per request, the apps those
+  campaigns promote) and ``search_term_popularity`` (weekly, per country the account's campaigns target and
+  week); every window is one pull that replaces its account days in full (V-02). Backfill runs newest first.
 - **Entities and history** (``entities.py``, ``live.py``): daily snapshots of campaigns, ad groups and
-  keywords; Apple's audit history by day windows → ``core.ad_change_events``; ``live_get`` of one campaign,
-  ad group or keyword for the approval engine (an ad group with its keywords and negative keywords, a campaign
-  with its negative keywords).
+  keywords through ``POST /v1/<entity>/query`` (answers wrapped in ``result``; keywords one query per ad group
+  with an ``adGroupId`` filter, P11.20); Apple's audit history by day windows (``POST
+  /v1/change-history/query``, then ``GET /v1/change-history/<detailId>`` per changed object for its fields,
+  P11.22) → ``core.ad_change_events``;
+  ``live_get`` of one campaign, ad group or keyword for the approval engine (``GET /v1/<type>/<id>`` →
+  ``result``; an ad group with its keywords and negative keywords, a campaign with its negative keywords, both
+  read through the same queries).
+- **Scheduler** (P11.22): ``pull_stream_to_lake`` dispatches every declared stream for the app's scheduler
+  (``mia.connectors.pulls``: history backfill on the first plan, the daily gap scan of ``gap_streams`` on the
+  credential's ad account, ``lake_accounts``).
 - **Writes** (P9.08, ``writes.py``): the write specs of the action catalog and ``apply_write``, one request
   per approved action sent once with the connection's write credential (the "API Read & Write" role).
 - **Rate limits:** Apple publishes no number. ``Retry-After`` on HTTP 429 is obeyed by the base client;
@@ -38,29 +49,50 @@ from mia.actions.dispatch import DispatchRejectedError, DispatchRequest
 from mia.actions.links import platform_link
 from mia.connectors.apple_ads import writes
 from mia.connectors.apple_ads.entities import (
+    ADGROUPS,
     AUDIT_PATH,
     AUDIT_SCHEMA,
     AUDIT_STREAM,
     CAMPAIGNS,
     ENTITY_STREAMS,
+    EQUALS,
+    IS_NULL,
+    KEYWORDS,
+    NEGATIVES_ENTITY,
+    QUERY_PAGE,
+    AuditObject,
     EntityStream,
+    Filter,
     audit_body,
     audit_rows,
+    change_detail,
     countries_of,
+    detail_path,
+    event_objects,
+    event_time,
+    id_value,
+    query_body,
+    query_page,
+    query_path,
     zone,
 )
 from mia.connectors.apple_ads.live import ENTITY_PATHS, LiveObject, entity_fields, parse_entity
 from mia.connectors.apple_ads.reports import (
     CAMPAIGN_COUNTRY_DAILY,
     PAGE_LIMIT,
+    POPULARITY_PAGE,
     POPULARITY_PATH,
     POPULARITY_SCHEMA,
     REPORT_STREAMS,
     Account,
     ReportStream,
+    campaigns_request,
+    condition,
     items,
     popularity_body,
     popularity_rows,
+    popularity_weeks,
+    report_page,
     text,
 )
 from mia.connectors.apple_ads.token import TOKEN_HOST, AccessTokens
@@ -73,6 +105,7 @@ from mia.connectors.base import (
     PermissionMissing,
     RequestRejected,
     Transport,
+    UnknownStream,
     backfill_windows,
     load_spec,
     make_client,
@@ -80,6 +113,7 @@ from mia.connectors.base import (
 )
 from mia.connectors.base.card import ConnectionCheck, DiscoveredPart
 from mia.connectors.base.live import EntityNotFoundError, LiveEntity
+from mia.connectors.base.scope import PullScope
 from mia.connectors.base.spec import RateLimitSpec
 from mia.lake.manifest import PullRecord
 from mia.lake.writer import LakeWriter, PullMeta
@@ -91,6 +125,7 @@ API_HOST: Final = "api.ads.apple.com"
 API_URL: Final = f"https://{API_HOST}/{API_VERSION}"
 CONTEXT_HEADER: Final = "X-AP-Context"
 POPULARITY_STREAM: Final = "search_term_popularity"
+Filters = list[dict[str, Any]]
 
 ENV_PREFIX: Final = "MIA_APPLE_ADS_"
 CREDENTIAL_FIELDS: Final = ("client_id", "team_id", "key_id", "private_key", "ad_account_id")
@@ -99,9 +134,21 @@ DOCS_TOKEN: Final = "mia-docs-token"  # noqa: S105 - a placeholder only a fake A
 NO_ACCOUNT: Final = "4000001"
 _ACCOUNT: Final = re.compile(r"\A\d{1,20}\Z")
 READ_ROLE: Final = "API Account Read Only"
+READ_ROLES: Final = (
+    "Admin",
+    "API Account Manager",
+    "API Campaign Manager",
+    "API Account Read Only",
+    "Limited Access: API Read & Write",
+    "Limited Access: API Read Only",
+)
+"""Every Apple Ads role that can read through the API. "API Campaign Manager" is missing from Apple's role
+table but the owner's real account returns it (P11.19 probe, 2026-11-05)."""
+_READ_ROLES: Final = frozenset(" ".join(r.split()).casefold() for r in READ_ROLES)
+ACCOUNT_PATH: Final = "ad-accounts"
 PERMISSION_READ: Final = (
-    "the API user needs the API Account Read Only (or Limited Access: API Read Only) role on this ad "
-    "account: Apple Ads → Account Settings → User Management"
+    "the API user needs a role that can read this ad account (API Account Read Only, Limited Access: API "
+    "Read Only or a role above them): Apple Ads → Account Settings → User Management"
 )
 RATE_REMAINING: Final = "RateLimit-Remaining"
 RATE_RESET: Final = "RateLimit-Reset"
@@ -124,6 +171,25 @@ def account_digits(value: str) -> str:
     if not _ACCOUNT.match(text_value):
         raise AuthError("the Apple Ads ad account ID is digits, e.g. 1234567 (Account Settings → Overview)")
     return text_value
+
+
+def _acl_account(acl: Mapping[str, Any]) -> str | None:
+    """The ad account ID of one ACL entry (``adAccount.id``)."""
+    nested = acl.get("adAccount")
+    return text(nested, "id") if isinstance(nested, Mapping) else None
+
+
+def _roles(acl: Mapping[str, Any]) -> tuple[str, ...]:
+    """The role names of one ACL entry (``roles``: names, or objects with a ``name``)."""
+    roles = acl.get("roles")
+    if not isinstance(roles, list):
+        return ()
+    names = (r.get("name") if isinstance(r, Mapping) else r for r in roles)
+    return tuple(" ".join(n.split()) for n in names if isinstance(n, str) and n.strip())
+
+
+def _role_key(role: str) -> str:
+    return " ".join(role.split()).casefold()
 
 
 def _header(headers: Mapping[str, str], name: str) -> str | None:
@@ -277,54 +343,59 @@ class AppleAdsConnector:
             wait = DEFAULT_RESET
         client.bucket.pause(wait)
 
-    async def paged(
+    async def query(
         self,
         client: HttpClient,
-        method: str,
-        path: str,
-        rows_of: Sequence[str],
-        body: Callable[[int, int], Mapping[str, Any]] | None = None,
+        entity: str,
+        filters: Sequence[Filter] = (),
         credential: Mapping[str, str] | None = None,
     ) -> list[Mapping[str, Any]]:
-        """Every item of a paged list or query (``offset``/``limit``, ``pagination.totalResults``)."""
+        """Every object of ``POST /v1/<entity>/query`` (P11.20): filters, an ``id`` sort (``order: ASC``) and
+        ``pagination: {offset, pageSize, fetchTotalCount}`` in the body, the page in ``result``. Paging stops
+        at Apple's total, or at an empty or short page when the answer names none."""
         out: list[Mapping[str, Any]] = []
+        path = query_path(entity)
         offset = 0
         while True:
-            if body is None:
-                params = {"limit": str(PAGE_LIMIT), "offset": str(offset)}
-                page = await self.call(client, method, path, params=params, credential=credential)
-            else:
-                page = await self.call(
-                    client, method, path, body=body(offset, PAGE_LIMIT), credential=credential
-                )
-            found = items(page, *rows_of)
+            body = query_body(offset, QUERY_PAGE, filters)
+            answer = await self.call(client, "POST", path, body=body, credential=credential)
+            found, total = query_page(answer, f"POST /{path}")
             out += found
             offset += len(found)
-            pagination = page.get("pagination")
-            total = pagination.get("totalResults") if isinstance(pagination, Mapping) else None
-            if not found or not isinstance(total, int) or isinstance(total, bool) or offset >= total:
+            if not found or (offset >= total if total is not None else len(found) < QUERY_PAGE):
                 return out
 
     async def account(self, client: HttpClient, credential: Mapping[str, str] | None = None) -> Account:
-        """The ad account (name, currency, time zone, the API user's roles) from ``GET /v1/acls``."""
+        """The ad account (name, currency, time zone, the API user's roles): the API user's ACL entry for it
+        from ``GET /v1/acls`` must name a read-capable role (``READ_ROLES``), then ``GET
+        /v1/ad-accounts/{id}`` gives its time zone and currency. Test and discovery both start here, so a
+        missing role is the same ``PermissionMissing`` in both."""
         wanted = self.account_id(credential)
         body = await self.call(client, "GET", "acls", credential=credential)
-        for acl in items(body, "data"):
-            if text(acl, "adAccountId") != wanted:
-                continue
-            tz = text(acl, "timeZone")
-            if tz is None:
-                raise BadResponse(f"ad account {wanted}: no time zone")
-            roles = acl.get("roleNames") or []
-            return Account(
-                account_id=wanted,
-                name=text(acl, "name"),
-                currency=text(acl, "currency"),
-                time_zone=tz,
-                roles=tuple(str(r) for r in roles) if isinstance(roles, list) else (),
+        entry = next((a for a in items(body, "result", "acls") if _acl_account(a) == wanted), None)
+        roles = _roles(entry) if entry is not None else ()
+        if entry is None or not any(_role_key(r) in _READ_ROLES for r in roles):
+            held = f"holds {', '.join(roles)}" if roles else "has no role"
+            raise PermissionMissing(
+                f"the API user {held} on ad account {wanted} ({PERMISSION_READ})", permission=READ_ROLE
             )
-        raise PermissionMissing(
-            f"the API user has no role on ad account {wanted} ({PERMISSION_READ})", permission=READ_ROLE
+        answer = await self.call(client, "GET", f"{ACCOUNT_PATH}/{wanted}", credential=credential)
+        found = answer.get("result")
+        if not isinstance(found, Mapping):
+            raise BadResponse(f"ad account {wanted}: the answer has no result object")
+        if text(found, "id") not in (None, wanted):
+            raise BadResponse(f"ad account {wanted}: Apple answered another ad account")
+        tz = text(found, "timezone")
+        if tz is None:
+            raise BadResponse(f"ad account {wanted}: no time zone")
+        nested = entry.get("adAccount")
+        currency = text(found, "currency")
+        return Account(
+            account_id=wanted,
+            name=text(found, "name") or (text(nested, "name") if isinstance(nested, Mapping) else None),
+            currency=currency.upper() if currency else None,
+            time_zone=tz,
+            roles=roles,
         )
 
     async def account_info(self, client: HttpClient) -> Account:
@@ -335,14 +406,67 @@ class AppleAdsConnector:
 
     # --- reports -------------------------------------------------------------------------------------
 
+    async def report_query(
+        self, client: HttpClient, path: str, body: Callable[[int, int], Mapping[str, Any]], page_size: int
+    ) -> list[Mapping[str, Any]]:
+        """Every row of a report or insight query (P11.21): ``pagination: {offset, pageSize}`` in the body,
+        the rows in ``result.rows``. Paging stops at Apple's ``pagination.totalCount``, or at an empty or
+        short page when the answer names none (search term popularity)."""
+        out: list[Mapping[str, Any]] = []
+        offset = 0
+        while True:
+            answer = await self.call(client, "POST", path, body=body(offset, page_size))
+            found, total = report_page(answer, f"POST /{path}")
+            out += found
+            offset += len(found)
+            if not found or (offset >= total if total is not None else len(found) < page_size):
+                return out
+
+    async def report_campaigns(
+        self, client: HttpClient, start: date, end: date, *, utc: bool = False
+    ) -> list[Mapping[str, Any]]:
+        """The metadata of every campaign with metrics in ``[start, end]`` (the campaign report without days
+        or countries), in the ad account's time zone or in UTC."""
+        request = campaigns_request(start, end, "UTC" if utc else "ORTZ")
+
+        def body(offset: int, size: int) -> dict[str, Any]:
+            return {**request, "pagination": {"offset": offset, "pageSize": size}}
+
+        rows = await self.report_query(client, CAMPAIGN_COUNTRY_DAILY.path, body, PAGE_LIMIT)
+        out = []
+        for row in rows:
+            metadata = row.get("metadata")
+            if not isinstance(metadata, Mapping) or text(metadata, "id") is None:
+                raise BadResponse("an Apple Ads campaign report row without metadata.id")
+            out.append(metadata)
+        return out
+
+    async def _scopes(
+        self, client: HttpClient, stream: ReportStream, start: date, end: date
+    ) -> list[Filters]:
+        """The filters of each query of a window: one per campaign with metrics in it (``campaign``), one
+        naming the apps those campaigns promote (``app``) or one without (the ad account)."""
+        if stream.per is None:
+            return [[]]
+        campaigns = await self.report_campaigns(client, start, end, utc=stream.utc)
+        if stream.per == "campaign":
+            ids = sorted({str(text(c, "id")) for c in campaigns}, key=lambda i: (len(i), i))
+            return [[condition("campaignId", "EQUALS", [i])] for i in ids]
+        apps = sorted({a for c in campaigns if (a := text(c, "promotedObjectId")) is not None})
+        return [[condition("promotedObjectId", "IN", apps)]] if apps else []
+
     async def read(self, client: HttpClient, stream: ReportStream, start: date, end: date) -> list[Row]:
-        """The raw rows of ``stream`` for ``[start, end]`` (one paged query; at most ``max_days``)."""
+        """The raw rows of ``stream`` for ``[start, end]`` (paged queries; at most ``max_days``)."""
         if (end - start).days + 1 > stream.max_days:
             raise ValueError(f"{stream.name}: a window of at most {stream.max_days} days")
         account = await self.account_info(client)
-        results = await self.paged(
-            client, "POST", stream.path, stream.rows_of, lambda o, n: stream.body(start, end, o, n)
-        )
+        results: list[Mapping[str, Any]] = []
+        for filters in await self._scopes(client, stream, start, end):
+
+            def body(offset: int, size: int, only: Filters = filters) -> dict[str, Any]:
+                return stream.body(start, end, offset, size, only)
+
+            results += await self.report_query(client, stream.path, body, PAGE_LIMIT)
         return stream.rows(results, account)
 
     def _meta(self, stream: str, first: date | None = None, last: date | None = None) -> PullMeta:
@@ -407,18 +531,20 @@ class AppleAdsConnector:
 
     async def campaign_countries(self, client: HttpClient) -> list[str]:
         """The countries or regions the ad account's campaigns target (where popularity is read)."""
-        campaigns = await self.paged(client, "GET", CAMPAIGNS.path, ("data",))
+        campaigns = await self.query(client, CAMPAIGNS.entity)
         return sorted({c for campaign in campaigns for c in countries_of(campaign)})
 
     async def read_popularity(self, client: HttpClient, start: date, end: date) -> list[Row]:
-        """Apple's weekly search term popularity of ``[start, end]`` for every targeted country."""
+        """Apple's weekly search term popularity of the weeks starting in ``[start, end]`` for every targeted
+        country: one query per country and week."""
         results: list[Mapping[str, Any]] = []
         for code in await self.campaign_countries(client):
+            for week in popularity_weeks(start, end):
 
-            def body(offset: int, limit: int, country: str = code) -> dict[str, Any]:
-                return popularity_body(country, start, end, offset, limit)
+                def body(offset: int, size: int, country: str = code, first: date = week) -> dict[str, Any]:
+                    return popularity_body(country, first, offset, size)
 
-            results += await self.paged(client, "POST", POPULARITY_PATH, ("data",), body)
+                results += await self.report_query(client, POPULARITY_PATH, body, POPULARITY_PAGE)
         return popularity_rows(results)
 
     async def pull_popularity_to_lake(
@@ -439,8 +565,23 @@ class AppleAdsConnector:
     # --- entities and audit history ----------------------------------------------------------------
 
     async def read_entities(self, client: HttpClient, stream: EntityStream) -> list[Row]:
+        """Every object of an entity stream; keywords are asked per ad group (an ``adGroupId`` filter: the
+        Platform API takes no keyword query without one)."""
         account = await self.account_info(client)
-        return stream.rows(await self.paged(client, "GET", stream.path, ("data",)), account)
+        if not stream.per_adgroup:
+            return stream.rows(await self.query(client, stream.entity), account)
+        results: list[Mapping[str, Any]] = []
+        for adgroup_id in await self.adgroup_ids(client):
+            only = [("adGroupId", EQUALS, [id_value(adgroup_id)])]
+            results += await self.query(client, stream.entity, only)
+        return stream.rows(results, account)
+
+    async def adgroup_ids(self, client: HttpClient) -> list[str]:
+        """The IDs of every ad group of the ad account, in order."""
+        ids = {text(a, "id") for a in await self.query(client, ADGROUPS.entity)}
+        if None in ids:
+            raise BadResponse("an Apple Ads ad group without id")
+        return sorted((i for i in ids if i is not None), key=lambda i: (len(i), i))
 
     async def pull_snapshot_to_lake(
         self, client: HttpClient, writer: LakeWriter, stream: EntityStream
@@ -453,16 +594,33 @@ class AppleAdsConnector:
         )
 
     async def read_audit(self, client: HttpClient, start: date, end: date) -> list[Row]:
-        """Every change of the ad account days ``[start, end]`` (the account's time zone)."""
+        """Every change of the ad account days ``[start, end]`` (the account's time zone): the paged change
+        history query of the window, then the changed fields of each changed object (P11.22)."""
         account = await self.account_info(client)
         tz = zone(account.time_zone)
         since = datetime(start.year, start.month, start.day, tzinfo=tz)
         after = end + timedelta(days=1)
         until = datetime(after.year, after.month, after.day, tzinfo=tz)
-        results = await self.paged(
-            client, "POST", AUDIT_PATH, ("data",), lambda o, n: audit_body(since, until, o, n)
-        )
-        return audit_rows(results, account, start, end)
+        events: list[Mapping[str, Any]] = []
+        offset = 0
+        while True:
+            answer = await self.call(
+                client, "POST", AUDIT_PATH, body=audit_body(since, until, offset, QUERY_PAGE)
+            )
+            found, total = query_page(answer, f"POST /{AUDIT_PATH}")
+            events += found
+            offset += len(found)
+            if not found or (offset >= total if total is not None else len(found) < QUERY_PAGE):
+                break
+        objects: list[AuditObject] = []
+        for event in events:
+            if not start <= event_time(event).astimezone(tz).date() <= end:
+                continue  # Apple's range is in UTC instants; a day outside the window needs no detail
+            for entry in event_objects(event):
+                detail_id = str(entry["detailId"])
+                answer = await self.call(client, "GET", detail_path(detail_id))
+                objects.append(AuditObject(event, entry, change_detail(answer, detail_id)))
+        return audit_rows(objects, account, start, end)
 
     async def pull_audit_to_lake(
         self, client: HttpClient, writer: LakeWriter, start: date, end: date
@@ -475,6 +633,42 @@ class AppleAdsConnector:
             )
             for a, b in split_window(start, end, window)
         ]
+
+    # --- the app's scheduler (P11.22, like the pilot connectors of P11.14) --------------------------------
+
+    gap_streams: frozenset[str] = frozenset({*(s.name for s in REPORT_STREAMS), AUDIT_STREAM})
+    """The day streams the daily gap scan checks: each pull covers exactly the account days of its window
+    (search term popularity is weekly: a week's pull is dated by its Sunday, so it is not gap-scanned)."""
+
+    def lake_accounts(self, scope: PullScope) -> tuple[str, ...]:
+        """The lake account this connection's pulls write: the credential's ad account."""
+        return (self.account_id(),)
+
+    async def pull_stream_to_lake(
+        self,
+        client: HttpClient,
+        writer: LakeWriter,
+        stream: str,
+        start: date,
+        end: date,
+        *,
+        scope: PullScope | None = None,
+    ) -> list[PullRecord]:
+        """The scheduler's pull of one declared stream of the credential's ad account: a report, an insight
+        and the audit history over ``[start, end]`` (its declared 180-day history stays inside the 183 days
+        Apple answers), an entity stream as a full snapshot. A stream without a pull is ``UnknownStream``.
+        Only the writer process calls this (T-01)."""
+        reports = {s.name: s for s in REPORT_STREAMS}
+        entities = {s.name: s for s in ENTITY_STREAMS}
+        if stream in reports:
+            return await self.pull_window_to_lake(client, writer, reports[stream], start, end)
+        if stream == POPULARITY_STREAM:
+            return await self.pull_popularity_to_lake(client, writer, start, end)
+        if stream in entities:
+            return [await self.pull_snapshot_to_lake(client, writer, entities[stream])]
+        if stream == AUDIT_STREAM:
+            return await self.pull_audit_to_lake(client, writer, start, end)
+        raise UnknownStream(f"{SOURCE} has no stream {stream!r}")
 
     async def live_object(self, kind: str, entity_id: str, client: HttpClient) -> tuple[Account, LiveObject]:
         """The object of ``kind`` of the connection's ad account as read, with its keywords (an ad group),
@@ -490,23 +684,27 @@ class AppleAdsConnector:
                     f"{entity} is not a {kind} of ad account {account.account_id}"
                 ) from None
             raise
-        result = body.get("data")
+        result = body.get("result")
         if not isinstance(result, Mapping) or text(result, "id") != entity_id:
             raise EntityNotFoundError(f"{entity} is not a {kind} of ad account {account.account_id}")
         owner = text(result, "adAccountId")
         if owner is not None and owner != account.account_id:
             raise EntityNotFoundError(f"{entity} belongs to another ad account")
         if kind == "campaign":
-            negatives = await self.paged(client, "GET", f"{path}/{writes.NEGATIVES}", ("data",))
-            return account, LiveObject(result, negatives=negatives)
+            # Apple needs an adGroupId condition here; IS_NULL keeps the campaign's own negatives
+            parent = [("campaignId", EQUALS, [id_value(entity_id)]), ("adGroupId", IS_NULL, ())]
+            negatives = await self.query(client, NEGATIVES_ENTITY, parent)
+            campaign_level = [n for n in negatives if n.get("adGroupId") is None]
+            return account, LiveObject(result, negatives=campaign_level)
         if kind == "adgroup":
-            keywords = await self.paged(client, "GET", f"{path}/{writes.KEYWORDS}", ("data",))
-            negatives = await self.paged(client, "GET", f"{path}/{writes.NEGATIVES}", ("data",))
+            only = [("adGroupId", EQUALS, [id_value(entity_id)])]
+            keywords = await self.query(client, KEYWORDS.entity, only)
+            negatives = await self.query(client, NEGATIVES_ENTITY, only)
             return account, LiveObject(result, keywords=keywords, negatives=negatives)
         adgroup_id = text(result, "adGroupId")
         adgroup = None
         if adgroup_id is not None:
-            found = (await self.call(client, "GET", f"{ENTITY_PATHS['adgroup']}/{adgroup_id}")).get("data")
+            found = (await self.call(client, "GET", f"{ENTITY_PATHS['adgroup']}/{adgroup_id}")).get("result")
             adgroup = found if isinstance(found, Mapping) else None
         return account, LiveObject(result, adgroup=adgroup)
 
@@ -565,7 +763,7 @@ class AppleAdsConnector:
                 ),
             )
         ]
-        campaigns = await self.paged(client, "GET", CAMPAIGNS.path, ("data",), credential=credential)
+        campaigns = await self.query(client, CAMPAIGNS.entity, credential=credential)
         for campaign in sorted(campaigns, key=lambda c: str(c.get("id") or "")):
             campaign_id = text(campaign, "id")
             if campaign_id is None:
@@ -585,7 +783,7 @@ class AppleAdsConnector:
         tokens = self.tokens(credential)
         await tokens.bearer(client)
         account = await self.account(client, credential)
-        campaigns = await self.paged(client, "GET", CAMPAIGNS.path, ("data",), credential=credential)
+        campaigns = await self.query(client, CAMPAIGNS.entity, credential=credential)
         roles = ", ".join(account.roles) or "no role named"
         expires = tokens.client_secret_expires_at
         renewal = (

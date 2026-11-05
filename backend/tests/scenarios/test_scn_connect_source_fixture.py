@@ -1604,6 +1604,7 @@ async def test_scn_connect_source_fixture_apple_ads(data_dir: Path) -> None:
         ADGROUP_SKY,
         DOCS_ACCOUNT,
         KEYWORD_WEATHER,
+        USER_OWNER,
         FakeAppleAdsApi,
         docs_credential,
         docs_sample,
@@ -1636,14 +1637,16 @@ async def test_scn_connect_source_fixture_apple_ads(data_dir: Path) -> None:
     for stream in REPORT_STREAMS:
         [record] = await connector.pull_window_to_lake(client, writer, stream, *META_WINDOW)
         assert record.status == "written"
-    [popularity] = await connector.pull_popularity_to_lake(client, writer, *META_WINDOW)
+    # popularity is weekly: the window of the week starting Sunday 2026-01-04 (P11.21)
+    week = (date(2026, 1, 4), date(2026, 1, 10))
+    [popularity] = await connector.pull_popularity_to_lake(client, writer, *week)
     assert (popularity.status, popularity.rows) == ("written", 4)
     for entity_stream in ENTITY_STREAMS:
         assert (await connector.pull_snapshot_to_lake(client, writer, entity_stream)).status == "written"
     # Apple stops accepting the access token mid-run: the next call trades a new one and goes on
     api.revoke()
     [audit] = await connector.pull_audit_to_lake(client, writer, *META_WINDOW)
-    assert (audit.status, audit.rows) == ("written", 5)
+    assert (audit.status, audit.rows) == ("written", 7)
     assert api.token_requests == 3  # the card's, the connection's, the renewal
     assert all(
         h.get("X-AP-Context") == f"adAccountId={DOCS_ACCOUNT}"
@@ -1699,36 +1702,41 @@ async def test_scn_connect_source_fixture_apple_ads(data_dir: Path) -> None:
             "CAST(share_high AS VARCHAR), rank, search_popularity, source_tz, vendor_computed, project_id "
             "FROM core.asa_impression_share ORDER BY source_date, adam_id, search_term"
         ).fetchall() == [
-            ("2026-01-05", "1500000001", "weather app", "0.210000000", "0.300000000", "ONE", 4, "UTC", True,
+            ("2026-01-05", "1500000001", "weather app", "0.210000000", "0.210000000", "1", 4, "UTC", True,
              "prj-weather"),
-            ("2026-01-05", "1500000003", "sky map", "0.050000000", "0.100000000", "GREATER_THAN_FIVE", 2,
-             "UTC", True, "prj-other"),
-            ("2026-01-06", "1500000001", "rain radar", "0.110000000", "0.200000000", "TWO", 3, "UTC", True,
+            ("2026-01-05", "1500000003", "sky map", "0.050000000", "0.050000000", "6", 2, "UTC", True,
+             "prj-other"),
+            ("2026-01-06", "1500000001", "rain radar", "0.910000000", "1.000000000", "2", 3, "UTC", True,
              "prj-weather"),
         ]  # fmt: skip
         assert conn.execute(
             "SELECT country, genre, search_term, rank, popularity_1_5, popularity_1_100 "
             "FROM core.asa_search_term_popularity ORDER BY country, rank"
         ).fetchall() == [
-            ("GB", "Reference", "sky map", 3, 3, 40),
-            ("TR", "Weather", "hava durumu", 1, 5, 90),
-            ("US", "Weather", "weather app", 1, 5, 88),
-            ("US", "Weather", "rain radar", 2, 4, 61),
+            ("GB", "EDUCATION", "sky map", 3, 3, 40),
+            ("TR", "PRODUCTIVITY_UTILITIES", "hava durumu", 1, 5, 90),
+            ("US", "PRODUCTIVITY_UTILITIES", "weather app", 1, 5, 88),
+            ("US", "PRODUCTIVITY_UTILITIES", "rain radar", 2, 4, 61),
         ]
         assert conn.execute(
             "SELECT CAST(source_date AS VARCHAR), actor_type, entity_type, operation, campaign_id, "
             "ad_group_id, field, old_value, new_value, project_id FROM core.ad_change_events "
             "WHERE platform = 'apple_ads' ORDER BY effective_at, field"
         ).fetchall() == [
-            ("2026-01-05", "ui", "campaign", "UPDATE", APPLE_IOS, None, "dailyBudgetAmount",
-             '{"amount":"40","currency":"USD"}', '{"amount":"50","currency":"USD"}', "prj-weather"),
-            ("2026-01-06", "api", "keyword", "UPDATE", APPLE_IOS, ADGROUP_IOS, "bidAmount",
-             '{"amount":"1.80","currency":"USD"}', '{"amount":"2.10","currency":"USD"}', "prj-weather"),
-            ("2026-01-06", "ui", "adgroup", "UPDATE", APPLE_SKY, ADGROUP_SKY, "bidStrategy", "MANUAL_CPT",
-             "MAX_CONVERSIONS", "prj-other"),
-            ("2026-01-06", "ui", "adgroup", "UPDATE", APPLE_SKY, ADGROUP_SKY, "status", "ENABLED", "PAUSED",
+            # P11.22: Apple names the user type (CUSTOMER), not the client, so actor_type stays NULL
+            ("2026-01-05", None, "campaign", "UPDATE", APPLE_IOS, None, "dailyBudget.value.amount", "40.0",
+             "50.0", "prj-weather"),
+            ("2026-01-06", None, "keyword", "UPDATE", APPLE_IOS, ADGROUP_IOS, "bidAmount.amount", "1.8",
+             "2.1", "prj-weather"),
+            ("2026-01-06", None, "keyword", "UPDATE", APPLE_IOS, ADGROUP_IOS, "status", "ENABLED", "PAUSED",
+             "prj-weather"),
+            ("2026-01-06", None, "adgroup", "UPDATE", APPLE_SKY, ADGROUP_SKY, "bidStrategy.bidStrategyType",
+             "MANUAL_CPT", "MAX_CONVERSIONS", "prj-other"),
+            ("2026-01-06", None, "adgroup", "UPDATE", APPLE_SKY, ADGROUP_SKY, "status", "ENABLED", "PAUSED",
              "prj-other"),
-            ("2026-01-07", "automation", "keyword", "CREATE", APPLE_IOS, ADGROUP_IOS, None, None, None,
+            ("2026-01-07", None, "negativekeyword", "CREATE", APPLE_IOS, None,
+             "targeting.countryOrRegion.include", None, '["TR","US"]', "prj-weather"),
+            ("2026-01-07", None, "negativekeyword", "CREATE", APPLE_IOS, None, "text", None, "free weather",
              "prj-weather"),
         ]  # fmt: skip
 
@@ -1763,7 +1771,7 @@ async def test_scn_connect_source_fixture_apple_ads(data_dir: Path) -> None:
         )
         actors = {r[0] for r in conn.execute(mine.sql).fetchall()}
         assert len(actors) == 2
-        assert "owner@example.com" not in actors
+        assert USER_OWNER not in actors  # the user ID is hashed for agents (pii direct)
 
     # Apple restates inside its 7 days: 01-07 has no row left and 01-06 changed; the account days are
     # replaced in full (V-02); the unchanged search terms window writes no file (V-08)

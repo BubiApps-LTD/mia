@@ -13,6 +13,7 @@
   ``unknown`` (reconciled by a live read, never resent); a change after the proposal is ``stale``.
 """
 
+import json
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -48,7 +49,10 @@ from mia.connectors.apple_ads.writes import (
     MAX_CONVERSIONS_WARNING,
     SPECS,
     UNDO_ADD_WARNING,
+    check_answer,
 )
+from mia.connectors.base.errors import BadResponse
+from mia.connectors.base.http import Response
 from mia.connectors.base.live import LiveEntity
 from mia.state import open_state, state_path
 from mia.state.projects import ProjectStore
@@ -187,7 +191,7 @@ async def test_status_of_a_campaign_an_ad_group_and_a_keyword_is_applied_and_und
     planned, status, detail = await site.run(act(f"campaign/{CAMPAIGN_IOS}", "set_status", status="paused"))
     assert status == "applied", detail
     assert planned["diff"] == [{"field": "status", "before": "ENABLED", "after": "PAUSED"}]
-    assert site.api.writes == [("PUT", f"campaigns/{CAMPAIGN_IOS}", {"campaign": {"status": "PAUSED"}})]
+    assert site.api.writes == [("PUT", f"campaigns/{CAMPAIGN_IOS}", {"status": "PAUSED"})]  # no wrapper
     _, status, detail = await site.run(site.undo(planned))
     assert status == "applied", detail
     assert site.obj("campaigns", CAMPAIGN_IOS)["status"] == "ENABLED"
@@ -219,8 +223,8 @@ async def test_keyword_status_in_bulk_through_the_ad_group(site: Site) -> None:
     )
     assert status == "applied", detail
     assert site.api.writes[-1] == (
-        "PUT", f"adgroups/{ADGROUP_IOS}/keywords",
-        {"data": [{"id": int(KEYWORD_WEATHER), "status": "PAUSED"}]},
+        "POST", "keywords/bulk-update",
+        {"items": [{"correlationId": "1", "data": {"id": int(KEYWORD_WEATHER), "status": "PAUSED"}}]},
     )  # fmt: skip
     assert site.obj("adgroups", ADGROUP_IOS)["status"] == "ENABLED"  # the ad group itself is untouched
     assert [d["field"] for d in planned["diff"]] == ["keyword:EXACT:weather app"]
@@ -250,7 +254,7 @@ async def test_the_daily_budget_of_a_campaign_is_applied_and_undone(site: Site) 
     assert status == "applied", detail
     assert site.api.writes[-1] == (
         "PUT", f"campaigns/{CAMPAIGN_IOS}",
-        {"campaign": {"dailyBudgetAmount": {"amount": "60", "currency": "USD"}}},
+        {"dailyBudgetAmount": {"amount": "60", "currency": "USD"}},
     )  # fmt: skip
     assert planned["inverse"] == {
         "action_type": "set_daily_budget",
@@ -317,7 +321,7 @@ async def test_countries_or_regions_of_a_campaign(site: Site) -> None:
     assert COUNTRIES_WARNING in planned["warnings"]
     assert site.api.writes[-1] == (
         "PUT", f"campaigns/{CAMPAIGN_IOS}",
-        {"campaign": {"countriesOrRegions": ["GB", "US"]}, "clearGeoTargetingOnCountryOrRegionChange": False},
+        {"countriesOrRegions": ["GB", "US"]},
     )  # fmt: skip
     _, status, detail = await site.run(site.undo(planned))
     assert status == "applied", detail
@@ -343,11 +347,14 @@ async def test_keywords_added_to_an_ad_group_in_one_request_and_paused_by_undo(s
     )
     assert status == "applied", detail
     assert UNDO_ADD_WARNING in planned["warnings"]
-    assert [w[:2] for w in site.api.writes] == [("POST", f"adgroups/{ADGROUP_IOS}/keywords")]
-    assert site.api.writes[0][2] == {"data": [
-        {"text": "rain alert", "matchType": "EXACT", "status": "ACTIVE",
-         "bidAmount": {"amount": "1.2", "currency": "USD"}},
-        {"text": "storm tracker", "matchType": "BROAD", "status": "ACTIVE"},
+    assert [w[:2] for w in site.api.writes] == [("POST", "keywords/bulk-create")]
+    parent = {"campaignId": int(CAMPAIGN_IOS), "adGroupId": int(ADGROUP_IOS)}
+    usd = {"currency": "USD"}
+    assert site.api.writes[0][2] == {"items": [
+        {"correlationId": "1", "data": {**parent, "text": "rain alert", "matchType": "EXACT",
+                                        "status": "ACTIVE", "bidAmount": {"amount": "1.2", **usd}}},
+        {"correlationId": "2", "data": {**parent, "text": "storm tracker", "matchType": "BROAD",
+                                        "status": "ACTIVE"}},
     ]}  # fmt: skip
     assert planned["inverse"] == {
         "action_type": "set_status",
@@ -432,23 +439,25 @@ async def test_the_undo_of_a_partial_keyword_add_pauses_only_what_was_added(site
 async def test_negative_keywords_on_a_campaign_and_an_ad_group_are_added_and_paused_by_undo(
     site: Site,
 ) -> None:
-    for entity, path in (
-        (f"campaign/{CAMPAIGN_IOS}", f"campaigns/{CAMPAIGN_IOS}/negative-keywords"),
-        (f"adgroup/{ADGROUP_IOS}", f"adgroups/{ADGROUP_IOS}/negative-keywords"),
+    for entity, parent in (
+        (f"campaign/{CAMPAIGN_IOS}", {"campaignId": int(CAMPAIGN_IOS)}),
+        (f"adgroup/{ADGROUP_IOS}", {"campaignId": int(CAMPAIGN_IOS), "adGroupId": int(ADGROUP_IOS)}),
     ):
         planned, status, detail = await site.run(
             act(entity, "negative_keywords_add", keywords=[{"text": "Free Radar", "match_type": "exact"}])
         )
         assert status == "applied", detail
         assert site.api.writes[-1] == (
-            "POST", path, {"data": [{"text": "Free Radar", "matchType": "EXACT", "status": "ACTIVE"}]},
+            "POST", "negative-keywords/bulk-create",
+            {"items": [{"correlationId": "1",
+                        "data": {**parent, "text": "Free Radar", "matchType": "EXACT", "status": "ACTIVE"}}]},
         )  # fmt: skip
         assert planned["diff"] == [
             {"field": "negative_keyword:EXACT:free radar", "before": None, "after": "ACTIVE"}
         ]
         _, status, detail = await site.run(site.undo(planned))
         assert status == "applied", detail
-        assert site.api.writes[-1][:2] == ("PUT", path)
+        assert site.api.writes[-1][:2] == ("POST", "negative-keywords/bulk-update")
         assert (await site.fields(entity))["negative_keyword:EXACT:free radar"] == "PAUSED"
     # the documented sample's campaign-level negative is not the ad group's, and the other way round
     with pytest.raises(ProposalError, match="already has the negative keyword BROAD 'free weather'"):
@@ -533,3 +542,47 @@ async def test_an_object_of_another_account_is_refused_before_anything_is_sent(s
     with pytest.raises(DispatchRejectedError, match="nothing was sent"):
         await site.connector().apply_write(request)
     assert site.api.writes == []
+
+
+# --- the Platform API write shape (P11.23) ------------------------------------------------------------------
+
+
+async def test_the_campaign_management_v5_write_shapes_are_refused_by_the_platform_api(site: Site) -> None:
+    """P11.23: the P9.08 bodies (a campaign update wrapped in ``campaign``, nested keyword paths, ``data``
+    lists) are not the Platform API's; the fake refuses them the way the real API refuses an unknown field."""
+    connector = site.connector()
+    client = connector.client()
+    headers = {
+        "Authorization": await connector.tokens().bearer(client),
+        "X-AP-Context": f"adAccountId={DOCS_ACCOUNT}",
+        "Content-Type": "application/json",
+    }
+    base = "https://api.ads.apple.com/v1"
+    for method, path, body, status in (
+        ("PUT", f"campaigns/{CAMPAIGN_IOS}", {"campaign": {"status": "PAUSED"}}, 400),
+        ("PUT", f"campaigns/{CAMPAIGN_IOS}",
+         {"status": "PAUSED", "clearGeoTargetingOnCountryOrRegionChange": False}, 400),
+        ("POST", f"adgroups/{ADGROUP_IOS}/keywords",
+         {"data": [{"text": "rain alert", "matchType": "EXACT", "status": "ACTIVE"}]}, 404),
+        ("POST", "keywords/bulk-create",
+         {"data": [{"text": "rain alert", "matchType": "EXACT", "status": "ACTIVE"}]}, 400),
+        ("POST", "keywords/bulk-create",
+         {"items": [{"correlationId": "1", "data": {"adGroupId": int(ADGROUP_IOS), "text": "rain alert",
+                                                    "matchType": "EXACT", "status": "ACTIVE"}}]}, 400),
+        ("PUT", f"adgroups/{ADGROUP_IOS}/negative-keywords",
+         {"data": [{"id": 1, "status": "PAUSED"}]}, 404),
+    ):  # fmt: skip
+        content = json.dumps(body).encode()
+        response = await client.send_once(method, f"{base}/{path}", headers=headers, content=content)
+        assert response.status == status, (method, path, body)
+    assert site.obj("campaigns", CAMPAIGN_IOS)["status"] == "ENABLED"
+    assert "keyword:EXACT:rain alert" not in await site.fields(f"adgroup/{ADGROUP_IOS}")
+
+
+def test_a_write_answer_is_the_platform_api_result_envelope() -> None:
+    check_answer(Response(200, {"result": {"id": 1, "status": "PAUSED"}}, {}))
+    check_answer(Response(200, json.dumps({"result": {"items": []}}).encode(), {}))
+    bodies: tuple[object, ...] = ({"data": {"id": 1}}, [], b"not json", None)
+    for body in bodies:
+        with pytest.raises(BadResponse, match="result"):
+            check_answer(Response(200, body, {}))  # type: ignore[arg-type]

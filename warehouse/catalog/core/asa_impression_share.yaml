@@ -17,17 +17,17 @@ pitfalls:
   - search_term is free text (untrusted data, S-08).
 columns:
   - {name: account_id, description: "The Apple Ads ad account ID."}
-  - {name: adam_id, source_field: adamId, description: "The app's Adam ID (App Store ID)."}
+  - {name: adam_id, source_field: promotedObjectId, description: "The app's Adam ID (App Store ID)."}
   - {name: app_name, source_field: appName, description: "The app name as Apple reports it."}
-  - {name: source_date, source_field: date, description: "The UTC day Apple reports."}
+  - {name: source_date, source_field: day, description: "The UTC day Apple reports."}
   - {name: source_tz, description: "Always UTC."}
   - {name: country, description: "ISO country of Apple's countryOrRegion; NULL when Apple reports none."}
   - {name: country_reported, source_field: countryOrRegion, description: "The country or region as Apple reported it."}
   - {name: search_term, source_field: searchTerm, description: "The search term (untrusted free text)."}
-  - {name: share_low, type: "DECIMAL(38,9)", source_field: lowImpressionShare, additivity: not_additive, vendor_computed: true, description: "Low end of Apple's impression share range (a fraction of 1)."}
-  - {name: share_high, type: "DECIMAL(38,9)", source_field: highImpressionShare, additivity: not_additive, vendor_computed: true, description: "High end of Apple's impression share range (a fraction of 1)."}
-  - {name: rank, source_field: rank, vendor_computed: true, description: "Apple's rank label, e.g. ONE, TWO or GREATER_THAN_FIVE."}
-  - {name: search_popularity, source_field: searchPopularity, additivity: not_additive, vendor_computed: true, description: "Apple's search popularity of the term, 1 (low) to 5 (high)."}
+  - {name: share_low, type: "DECIMAL(38,9)", source_field: lowImpressionShare, additivity: not_additive, vendor_computed: true, description: "Low end of Apple's first-slot impression share (a fraction of 1); equal to share_high from 0 to 0.9, 0.91 in Apple's above-90% bucket."}
+  - {name: share_high, type: "DECIMAL(38,9)", source_field: highImpressionShare, additivity: not_additive, vendor_computed: true, description: "High end of Apple's first-slot impression share (a fraction of 1); 1 in Apple's above-90% bucket."}
+  - {name: rank, source_field: rank, vendor_computed: true, description: "Apple's rank of the app by impression share for the term and country (1 is the highest), as text."}
+  - {name: search_popularity, source_field: searchPopularity1to5, additivity: not_additive, vendor_computed: true, description: "Apple's search popularity of the term, 1 (low) to 5 (high)."}
   - {name: vendor_computed, description: "Always true: every value is Apple's own computation (D-10)."}
   - {name: project_id, description: "The app's project (app registry or the bound Apple Ads campaigns promoting it); NULL when none or more than one."}
   - {name: pulled_at, description: When MIA pulled the row (UTC).}
