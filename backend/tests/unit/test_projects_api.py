@@ -7,7 +7,9 @@ the connection's ``store_app`` part); source bindings; every route behind the se
 key and a project-level connection stay in one project (U-09); the demo world registers its apps.
 """
 
+import types
 import typing
+import uuid
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -307,6 +309,33 @@ def _patch(client: TestClient, path: str, body: object) -> Any:
     return client.patch(path, json=body, headers=_headers(client))
 
 
+def _app(response: Any, app_id: str) -> Any:
+    """One app of a project response, by ``app_id``: the list sorts by ``app_id``, which is random."""
+    return next(a for a in response.json()["project"]["apps"] if a["app_id"] == app_id)
+
+
+def _only_app(response: Any, **match: object) -> Any:
+    """The one app of a project response whose fields match (e.g. ``platform="android"``)."""
+    (app,) = [a for a in response.json()["project"]["apps"] if all(a[k] == v for k, v in match.items())]
+    return app
+
+
+@pytest.fixture(params=["ascending", "descending"])
+def app_id_order(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> str:
+    """Generated ids sort in creation order or in reverse, so a test cannot depend on the random order."""
+    count = iter(range(1, 1 << 20))
+    top = (1 << 48) - 1
+
+    def ordered() -> uuid.UUID:
+        n = next(count)
+        head = n if request.param == "ascending" else top - n
+        return uuid.UUID(int=(head << 80) | n)
+
+    monkeypatch.setattr("mia.state.projects.uuid", types.SimpleNamespace(uuid4=ordered))
+    return str(request.param)
+
+
+@pytest.mark.usefixtures("app_id_order")
 def test_edit_an_app_keeps_the_platform_and_moves_the_store_binding(
     client: TestClient, store: ProjectStore
 ) -> None:
@@ -324,12 +353,15 @@ def test_edit_an_app_keeps_the_platform_and_moves_the_store_binding(
             "apple_adam_id": "111",
             "connection_id": "asc",
         },
-    ).json()["project"]["apps"][0]
-    android = _post(
-        client,
-        f"/api/projects/{p1}/apps",
-        {"platform": "android", "name": "Snap", "package_name": "com.a.snap"},
-    ).json()["project"]["apps"][1]
+    ).json()["project"]["apps"][0]  # the project's only app so far
+    android = _only_app(
+        _post(
+            client,
+            f"/api/projects/{p1}/apps",
+            {"platform": "android", "name": "Snap", "package_name": "com.a.snap"},
+        ),
+        platform="android",
+    )
     _post(
         client, f"/api/projects/{p2}/apps", {"platform": "ios", "name": "Other", "bundle_id": "com.b.other"}
     )
@@ -340,7 +372,7 @@ def test_edit_an_app_keeps_the_platform_and_moves_the_store_binding(
         client, path, {"name": " Snap Notes ", "store_key": "com.a.notes", "apple_adam_id": "222"}
     )
     assert edited.status_code == 200
-    app = next(a for a in edited.json()["project"]["apps"] if a["app_id"] == picked["app_id"])
+    app = _app(edited, picked["app_id"])
     assert (app["name"], app["platform"], app["bundle_id"], app["apple_adam_id"], app["connection_id"]) == (
         "Snap Notes",
         "ios",
@@ -365,22 +397,22 @@ def test_edit_an_app_keeps_the_platform_and_moves_the_store_binding(
     android_path = f"/api/projects/{p1}/apps/{android['app_id']}"
     assert _patch(client, android_path, {"apple_adam_id": "333"}).status_code == 422
     assert _patch(client, android_path, {"store_key": "1bad"}).status_code == 422
-    assert (
-        _patch(client, android_path, {"store_key": "com.a.snap2"}).json()["project"]["apps"][1][
-            "package_name"
-        ]
-        == "com.a.snap2"
-    )
+    moved = _patch(client, android_path, {"store_key": "com.a.snap2"})
+    assert _app(moved, android["app_id"])["package_name"] == "com.a.snap2"
     assert _patch(client, f"/api/projects/{p2}/apps/{picked['app_id']}", {"name": "Y"}).status_code == 404
 
     # an app entered by hand may clear its App Store ID
-    manual = _post(
-        client,
-        f"/api/projects/{p2}/apps",
-        {"platform": "ios", "name": "M", "bundle_id": "com.b.m", "apple_adam_id": "9"},
-    ).json()["project"]["apps"][1]
+    manual = _only_app(
+        _post(
+            client,
+            f"/api/projects/{p2}/apps",
+            {"platform": "ios", "name": "M", "bundle_id": "com.b.m", "apple_adam_id": "9"},
+        ),
+        bundle_id="com.b.m",
+    )
+    assert manual["apple_adam_id"] == "9"
     cleared = _patch(client, f"/api/projects/{p2}/apps/{manual['app_id']}", {"apple_adam_id": None})
-    assert cleared.json()["project"]["apps"][1]["apple_adam_id"] is None
+    assert _app(cleared, manual["app_id"])["apple_adam_id"] is None
 
 
 def test_the_app_icon_is_404_until_a_connector_supplies_one(client: TestClient) -> None:
