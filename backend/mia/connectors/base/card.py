@@ -41,6 +41,10 @@ class DiscoveredPart:
     selector_type: str
     selector_value: str
     label: str
+    name: str | None = None
+    """The name the source gives the part on its own (no ID), e.g. a Google Ads account name; optional."""
+    detail: str | None = None
+    """A short fact the source reports with it, e.g. the account currency; optional."""
 
 
 @runtime_checkable
@@ -85,7 +89,7 @@ def readable_error(error: ConnectorError, spec: ConnectorSpec) -> ReadableError:
 
     The connector's own message is appended as the detail; callers redact it before it leaves the process.
     """
-    guide = spec.auth.guides[0] if spec.auth.guides else None
+    guide = spec.auth.guides[0].url if spec.auth.guides else None
     detail = str(error).strip()
     name = spec.display_name
     if isinstance(error, PermissionMissing):

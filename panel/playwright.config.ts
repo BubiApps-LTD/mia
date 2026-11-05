@@ -1,30 +1,56 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { defineConfig, devices } from "@playwright/test";
+import { defineConfig, devices, type PlaywrightTestConfig } from "@playwright/test";
 
 // Browsers are not installed by default; run `pnpm exec playwright install chromium` once, then `pnpm e2e`.
 //
 // Projects:
 // - "shell": the static panel build under `vite preview` (no backend).
+// - "navigation" (P13.04): the app shell, every page and its navigation, axe in both themes, on the
+//   static build with a page.route API fixture, or on the smoke container when MIA_E2E_BASE_URL is set.
+// - "contrast" (P13.01): the rendered-contrast check (e2e/contrast-rendered.spec.ts) on the static
+//   build, or on the smoke container when MIA_E2E_BASE_URL is set; it sets its own DPR per test.
+// - "sources" (P13.07): the SourceCatalog fits one screen and opens one provider form per dialog, with
+//   a page.route API fixture, on the static build or the smoke container.
 // - "wizard" (P2.11): the setup wizard end to end in demo mode against the real backend. Locally
 //   scripts/e2e-server.sh starts it on a fresh data folder; verify:smoke sets MIA_E2E_BASE_URL to the
 //   smoke container and runs only this project (`--project wizard`), so no local server starts.
+// - "capture" (P13.15): the screen capture harness (e2e/capture.spec.ts). Not in the default run: it
+//   exists only with MIA_CAPTURE=1 (`pnpm capture`), and then it is the only project and its fresh
+//   instance (scripts/e2e-server.sh on port 4175, its own build folder) the only server; P13.24 adds a
+//   second fresh instance on port 4176 (its own build folder too) for the demo path.
 const external = process.env["MIA_E2E_BASE_URL"];
+const capture = process.env["MIA_CAPTURE"] === "1";
 const SHELL_URL = "http://127.0.0.1:4173";
 const WIZARD_URL = external ?? "http://127.0.0.1:4174";
+const CAPTURE_URL = "http://127.0.0.1:4175";
+const CAPTURE_DEMO_URL = "http://127.0.0.1:4176";
 
-export default defineConfig({
-  testDir: "./e2e",
-  fullyParallel: true,
-  forbidOnly: !!process.env["CI"],
-  retries: 0,
-  reporter: "list",
-  use: { trace: "retain-on-failure" },
+type Run = Pick<PlaywrightTestConfig, "projects" | "webServer">;
+
+const DEFAULT_RUN: Run = {
   projects: [
     {
       name: "shell",
       testMatch: "shell.spec.ts",
       use: { ...devices["Desktop Chrome"], baseURL: SHELL_URL },
+    },
+    {
+      name: "contrast",
+      testMatch: "contrast-rendered.spec.ts",
+      use: { baseURL: external ?? SHELL_URL },
+    },
+    {
+      // P13.04: the app shell with a page.route API fixture, on the static build or the smoke container.
+      // Full Chromium in new headless mode, so axe judges colour contrast.
+      name: "navigation",
+      testMatch: "navigation.spec.ts",
+      use: { ...devices["Desktop Chrome"], channel: "chromium", baseURL: external ?? SHELL_URL },
+    },
+    {
+      name: "sources",
+      testMatch: "sources.spec.ts",
+      use: { ...devices["Desktop Chrome"], channel: "chromium", baseURL: external ?? SHELL_URL },
     },
     {
       name: "wizard",
@@ -58,4 +84,55 @@ export default defineConfig({
           },
         ]
       : undefined,
+};
+
+const CAPTURE_RUN: Run = {
+  projects: [
+    {
+      name: "capture",
+      testMatch: "capture.spec.ts",
+      // per test: the walk, and the demo path with its real demo load
+      timeout: 600_000,
+      // 1440x900 CSS pixels at DPR 1, never scaled into a smaller frame
+      // (docs/research/panel-ux-2026-11/followup/rendered-contrast.md).
+      use: {
+        ...devices["Desktop Chrome"],
+        channel: "chromium",
+        baseURL: CAPTURE_URL,
+        viewport: { width: 1440, height: 900 },
+        deviceScaleFactor: 1,
+        acceptDownloads: true,
+        // a step that is missing fails in seconds, not at the end of the 10-minute test
+        actionTimeout: 30_000,
+      },
+    },
+  ],
+  webServer: [
+    {
+      // a fresh data folder and key on every run, and a build folder of its own
+      command:
+        "vite build --outDir node_modules/.e2e/capture-dist && bash scripts/e2e-server.sh 4175 node_modules/.e2e/capture-dist",
+      url: `${CAPTURE_URL}/healthz`,
+      reuseExistingServer: false,
+      timeout: 180_000,
+    },
+    {
+      // the demo path (P13.24) on a second fresh instance, so the setup can choose demo data
+      command:
+        "vite build --outDir node_modules/.e2e/capture-demo-dist && bash scripts/e2e-server.sh 4176 node_modules/.e2e/capture-demo-dist",
+      url: `${CAPTURE_DEMO_URL}/healthz`,
+      reuseExistingServer: false,
+      timeout: 180_000,
+    },
+  ],
+};
+
+export default defineConfig({
+  testDir: "./e2e",
+  fullyParallel: true,
+  forbidOnly: !!process.env["CI"],
+  retries: 0,
+  reporter: "list",
+  use: { trace: "retain-on-failure" },
+  ...(capture ? CAPTURE_RUN : DEFAULT_RUN),
 });

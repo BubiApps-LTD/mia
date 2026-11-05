@@ -10,6 +10,7 @@ connection_level: project
 api_version: reports-service
 auth:
   type: api_key
+  setup_minutes: 5
   credential_schema:
     type: object
     required: [api_token, app_tokens]
@@ -31,7 +32,7 @@ auth:
         pattern: "^[A-Za-z0-9]{6,32}([ ,]+[A-Za-z0-9]{6,32})*$"
       export_provider:
         type: string
-        title: Upload bucket provider (optional)
+        title: Upload bucket provider
         description: >-
           Only for raw installs and events: where Adjust's cloud storage upload writes its CSV files, s3
           (Amazon S3) or gcs (Google Cloud Storage). Leave empty to read the Report Service only.
@@ -42,7 +43,7 @@ auth:
         description: The bucket Adjust uploads the raw data CSV files to.
       export_prefix:
         type: string
-        title: Folder inside the bucket (optional)
+        title: Folder inside the bucket
         description: The folder of the uploads inside the bucket, if any.
       export_region:
         type: string
@@ -58,8 +59,10 @@ auth:
         description: The secret of that key.
         format: password
   guides:
-    - https://dev.adjust.com/en/api/rs-api/parquet
-    - https://help.adjust.com/en/article/cloud-storage-uploads
+    - title: "Adjust docs: Parquet report export"
+      url: https://dev.adjust.com/en/api/rs-api/parquet
+    - title: "Adjust Help: cloud storage uploads"
+      url: https://help.adjust.com/en/article/cloud-storage-uploads
   notice: >-
     Adjust has no raw data pull API: per-device installs and events reach MIA only if you point Adjust's
     cloud storage upload at your own bucket. MIA tests Report Service access per app and reads only the apps

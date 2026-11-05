@@ -582,6 +582,8 @@ class GoogleAdsConnector:
                 selector_type="ad_account",
                 selector_value=customer,
                 label=f"{account['name'] or customer} ({customer}, {account['currency'] or '?'})",
+                name=account["name"] or None,
+                detail=account["currency"] or None,
             )
         ]
         parts += [
@@ -589,6 +591,7 @@ class GoogleAdsConnector:
                 selector_type="campaign",
                 selector_value=str(c["campaign_id"]),
                 label=f"{c['campaign_name'] or c['campaign_id']} ({c['promoted_app_ref'] or 'no app'})",
+                name=c["campaign_name"] or None,
             )
             for c in campaigns
         ]

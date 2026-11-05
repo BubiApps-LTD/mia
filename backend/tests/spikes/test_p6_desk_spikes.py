@@ -98,11 +98,25 @@ def test_connector_doc_records_spike_outcome(connector: str, spike: str) -> None
 
 
 def test_open_points_go_to_a_manual_task() -> None:
+    """The open points stay tied to a manual task and an account-check task.
+
+    ADR-0033 closed that manual task as not pursued and skipped the account-check task, so the connectors
+    ship docs-verified; the tie must still be on record either as an OPEN row with a blocked task, or as a
+    CLOSED row that cites ADR-0033 with the task skipped (``[~]``) in the archive.
+    """
     todo = (ROOT / "TODO.md").read_text(encoding="utf-8")
-    row = r"^\| (M\d\d) \| [^\n]*SP-14[^\n]*SP-15[^\n]*SP-17[^\n]*\| (P6\.\d\d) \| OPEN \|$"
+    archive = (ROOT / "docs" / "todo" / "archive.md").read_text(encoding="utf-8")
+    row = r"^\| (M\d\d) \| [^\n]*SP-14[^\n]*SP-15[^\n]*SP-17[^\n]*\| (P6\.\d\d) \| (OPEN|CLOSED)\b([^\n]*)\|$"
     manual = re.search(row, todo, re.M)
-    assert manual, "no OPEN manual task carries the SP-14/15/17 account checks"
-    mid, task = manual.groups()
-    assert re.search(rf"^- \[ \] ⏸{mid} ⛓P6\.01 \*\*{re.escape(task)} — ", todo, re.M), (
-        f"{task} is not a blocked account-check task waiting on {mid}"
-    )
+    assert manual, "no manual task carries the SP-14/15/17 account checks"
+    mid, task, status, note = manual.groups()
+    if status == "OPEN":
+        assert re.search(rf"^- \[ \] ⏸{mid} ⛓P6\.01 \*\*{re.escape(task)} — ", todo, re.M), (
+            f"{task} is not a blocked account-check task waiting on {mid}"
+        )
+        return
+    assert "ADR-0033" in note, f"{mid} is closed without the ADR-0033 decision"
+    skipped = re.search(rf"^- \[~\] ⛓P6\.01 \*\*{re.escape(task)} — [^\n]*", archive, re.M)
+    assert skipped, f"{task} is not recorded as a skipped account-check task"
+    assert mid in skipped.group(0), f"{task} is skipped without naming {mid}"
+    assert "ADR-0033" in skipped.group(0), f"{task} is skipped without citing ADR-0033"

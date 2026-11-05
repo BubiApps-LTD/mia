@@ -8,7 +8,8 @@ api_version: "1.0"
 auth:
   type: none
   guides:
-    - https://data.ecb.europa.eu/help/api/overview
+    - title: "ECB Data Portal: API overview"
+      url: https://data.ecb.europa.eu/help/api/overview
 egress_domains:
   - data-api.ecb.europa.eu
 rate_limit:

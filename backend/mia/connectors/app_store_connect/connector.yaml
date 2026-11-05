@@ -10,6 +10,7 @@ connection_level: account
 api_version: v1
 auth:
   type: jwt_es256
+  setup_minutes: 5
   credential_schema:
     type: object
     required: [issuer_id, key_id, private_key, vendor_number]
@@ -38,23 +39,20 @@ auth:
         description: The vendor number shown in Payments and Financial Reports (top left), usually 8 digits.
         pattern: "^[0-9]{6,12}$"
   guides:
-    - https://developer.apple.com/documentation/appstoreconnectapi/creating-api-keys-for-app-store-connect-api
-    - https://developer.apple.com/documentation/appstoreconnectapi/download-sales-and-trends-reports
+    - title: "Apple docs: create App Store Connect API keys"
+      url: https://developer.apple.com/documentation/appstoreconnectapi/creating-api-keys-for-app-store-connect-api
+    - title: "Apple docs: Sales and Trends reports"
+      url: https://developer.apple.com/documentation/appstoreconnectapi/download-sales-and-trends-reports
   notice: >-
-    Use a team key. The Sales and Reports role reads sales and subscription reports; the Finance role also
-    reads the monthly financial report; customer reviews need the Customer Support role; in-app purchase
-    and subscription price schedules, builds, custom product pages and product page experiments need the
-    App Manager role. A key with Admin is needed once
-    for Analytics Reports setup; you can switch to a narrower key afterwards.
+    Use a team key with the Sales and Reports role. Add the Finance role for the financial report, the
+    Customer Support role for reviews, and the App Manager role for prices, builds and product pages.
+    Analytics Reports need an Admin key once; you can switch to a narrower key afterwards.
   steps:
     - text: In App Store Connect open Users and Access → Integrations → App Store Connect API → Team Keys.
       url: https://appstoreconnect.apple.com/access/integrations/api
-    - text: >-
-        Generate a key with the Sales and Reports role (add Finance, Customer Support and App Manager for the
-        financial report, reviews, and price schedules, builds and product pages). Note the Issuer ID and
-        the Key ID.
+    - text: Generate a key with the roles above and note the Issuer ID and the Key ID.
       url: https://developer.apple.com/documentation/appstoreconnectapi/creating-api-keys-for-app-store-connect-api
-    - text: Download the .p8 file and paste its whole content here. Apple offers the download only once.
+    - text: Download the .p8 file and paste its whole content here.
     - text: Copy the vendor number from Payments and Financial Reports.
       url: https://appstoreconnect.apple.com/itc/payments_and_financial_reports
 egress_domains:

@@ -539,7 +539,15 @@ export interface paths {
         get: operations["getConnection"];
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Disconnect
+         * @description "Disconnect": stop syncing and delete the saved credentials; synced data stays (P13.19, U-04).
+         *
+         *     The read and write credentials leave the vault (never shown, U-08), queued pulls and the stream
+         *     schedule are dropped and the status ``disconnected`` holds the connection in the scheduler. The
+         *     connection, its assignments and every raw file and job record stay. Repeating it changes nothing.
+         */
+        delete: operations["disconnectConnection"];
         options?: never;
         head?: never;
         patch?: never;
@@ -623,6 +631,30 @@ export interface paths {
          * @description Switch a stream on or off, or change its schedule (never shorter than the declared interval).
          */
         patch: operations["updateConnectionStream"];
+        trace?: never;
+    };
+    "/api/connections/{connection_id}/sync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sync Now
+         * @description "Sync now": queue a manual-priority pull of every stream that is on (P13.18).
+         *
+         *     The pulls go into the scheduler's queue in ``state.sqlite``; the in-process scheduler of this writer
+         *     process runs them before scheduled work (T-01, U-06). Nothing is written to the source. A pull of a
+         *     stream that is already queued or running is not queued again.
+         */
+        post: operations["syncConnectionNow"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/connections/{connection_id}/test": {
@@ -869,6 +901,26 @@ export interface paths {
          * @description The endpoint, every token (never the token itself) and the projects a token can be limited to.
          */
         get: operations["getMcpTab"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/mcp/bundle": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download Mcp Bundle
+         * @description The Claude Desktop extension: the same deterministic bundle as ``mia mcp-bundle`` (no token inside).
+         */
+        get: operations["downloadMcpBundle"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1140,6 +1192,30 @@ export interface paths {
          * @description Remove the app; a store binding it created through a connection goes with it.
          */
         delete: operations["removeProjectApp"];
+        options?: never;
+        head?: never;
+        /**
+         * Update App
+         * @description Edit the app's name, store key or App Store ID; 409 when the key belongs to another app (U-09).
+         */
+        patch: operations["updateProjectApp"];
+        trace?: never;
+    };
+    "/api/projects/{project_id}/apps/{app_id}/icon": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * App Icon
+         * @description The app's stored icon. No connector stores icons yet, so this is 404 for every app (ADR-0035).
+         */
+        get: operations["getProjectAppIcon"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -1432,9 +1508,31 @@ export interface paths {
         put?: never;
         /**
          * Download Master Key
-         * @description The generated master key file, exactly once. Restore it as ``/run/secrets/mia_master_key``.
+         * @description The generated master key file until it is confirmed. Restore it as ``/run/secrets/mia_master_key``.
+         *
+         *     The first serve needs only the session; any later one needs the password or a TOTP code (ADR-0034).
          */
         post: operations["downloadMasterKey"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/setup/master-key/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm Master Key
+         * @description The owner saved the key file: close the download (a compare-and-set; one confirm wins).
+         */
+        post: operations["confirmMasterKeyBackup"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1452,7 +1550,9 @@ export interface paths {
         put?: never;
         /**
          * Choose Mode
-         * @description Demo data or a real source. "demo" starts the demo load (poll ``GET /api/setup``).
+         * @description Demo data or the owner's own apps; "demo" starts the demo load (poll the state) (P13.22, V-13).
+         *
+         *     The choice can change until the demo data starts loading; Back in the wizard never deletes anything.
          */
         post: operations["chooseSetupMode"];
         delete?: never;
@@ -1472,7 +1572,7 @@ export interface paths {
         put?: never;
         /**
          * Create First Project
-         * @description Connect mode: the first project (name and aliases).
+         * @description The first project (name and aliases) of the "connect" path; demo mode creates none (P13.22).
          */
         post: operations["createFirstProject"];
         delete?: never;
@@ -1608,6 +1708,15 @@ export interface components {
         };
         /** AccountInfo */
         AccountInfo: {
+            /** Account Id */
+            account_id?: string | null;
+            /** Account Name */
+            account_name?: string | null;
+            /**
+             * Campaigns
+             * @default []
+             */
+            campaigns: components["schemas"]["CampaignChoice"][];
             /** Connection Id */
             connection_id: string;
             daily_budget_increase_limit: components["schemas"]["BudgetAmount"] | null;
@@ -1773,6 +1882,21 @@ export interface components {
              */
             platform: "ios" | "android";
         };
+        /**
+         * AppUpdate
+         * @description Only the fields sent change; ``apple_adam_id: null`` clears the App Store ID (P13.09).
+         *
+         *     ``store_key`` is the bundle ID of an iOS app or the package name of an Android app; the platform and
+         *     the connection an app was picked through do not change (remove and add the app instead).
+         */
+        AppUpdate: {
+            /** Apple Adam Id */
+            apple_adam_id?: string | null;
+            /** Name */
+            name?: string | null;
+            /** Store Key */
+            store_key?: string | null;
+        };
         /** ApproveAllRequest */
         ApproveAllRequest: {
             /** Action Ids */
@@ -1877,6 +2001,8 @@ export interface components {
              * @enum {string}
              */
             method: "auto" | "manual";
+            /** Name */
+            name?: string | null;
             /** Selector Type */
             selector_type: string;
             /** Selector Value */
@@ -1891,6 +2017,13 @@ export interface components {
             /** Currency */
             currency: string;
         };
+        /** CampaignChoice */
+        CampaignChoice: {
+            /** Campaign Id */
+            campaign_id: string;
+            /** Name */
+            name: string | null;
+        };
         /**
          * CardConnection
          * @description An existing connection of the source the card can reuse; never a credential (U-08).
@@ -1902,11 +2035,15 @@ export interface components {
             credential_set: boolean;
             /** Display Name */
             display_name: string;
+            /** Expires At */
+            expires_at: string | null;
             /**
              * Level
              * @enum {string}
              */
             level: "account" | "project";
+            /** Needs Sign In */
+            needs_sign_in: boolean;
             /** Owner Project Id */
             owner_project_id: string | null;
             /** Status */
@@ -1992,6 +2129,8 @@ export interface components {
              * @enum {string}
              */
             method: "auto" | "manual";
+            /** Name */
+            name?: string | null;
             /** Project Id */
             project_id: string;
             /** Project Name */
@@ -2064,15 +2203,21 @@ export interface components {
             connection_id: string;
             /** Credential Set */
             credential_set: boolean;
+            /** Demo */
+            demo: boolean;
             /** Display Name */
             display_name: string;
             /** Expires At */
             expires_at: string | null;
+            /** Last Sync At */
+            last_sync_at: string | null;
             /**
              * Level
              * @enum {string}
              */
             level: "account" | "project";
+            /** Needs Sign In */
+            needs_sign_in: boolean;
             /** Owner Project Id */
             owner_project_id: string | null;
             /** Projects */
@@ -2085,6 +2230,7 @@ export interface components {
             streams_on: number;
             /** Streams Total */
             streams_total: number;
+            sync: components["schemas"]["SyncInfo"];
             /** Writes Available */
             writes_available: boolean;
             /** Writes Enabled */
@@ -2217,8 +2363,12 @@ export interface components {
         };
         /** DiscoveredPartInfo */
         DiscoveredPartInfo: {
+            /** Detail */
+            detail?: string | null;
             /** Label */
             label: string;
+            /** Name */
+            name?: string | null;
             /** Project Id */
             project_id: string | null;
             /** Project Name */
@@ -2341,6 +2491,13 @@ export interface components {
             /** Value */
             value: string;
         };
+        /** GuideLinkInfo */
+        GuideLinkInfo: {
+            /** Title */
+            title: string;
+            /** Url */
+            url: string;
+        };
         /** GuideStepInfo */
         GuideStepInfo: {
             /** Text */
@@ -2402,6 +2559,16 @@ export interface components {
             /** Totp Code */
             totp_code?: string | null;
         };
+        /**
+         * MasterKeyDownload
+         * @description Re-authentication for a download after the first serve: the password, or a TOTP code with TOTP on.
+         */
+        MasterKeyDownload: {
+            /** Password */
+            password?: string | null;
+            /** Totp Code */
+            totp_code?: string | null;
+        };
         /** MasterKeyInfo */
         MasterKeyInfo: {
             /** Key Id */
@@ -2431,6 +2598,8 @@ export interface components {
             generated: boolean;
             /** Key Id */
             key_id: string;
+            /** Served At */
+            served_at: string | null;
         };
         /** MasterSwitchRequest */
         MasterSwitchRequest: {
@@ -2976,9 +3145,11 @@ export interface components {
             /** Guide */
             guide: components["schemas"]["GuideStepInfo"][];
             /** Guides */
-            guides: string[];
+            guides: components["schemas"]["GuideLinkInfo"][];
             /** Notice */
             notice: string | null;
+            /** Setup Minutes */
+            setup_minutes: number | null;
             /** Source */
             source: string;
         };
@@ -3040,6 +3211,11 @@ export interface components {
         };
         /** StreamInfo */
         StreamInfo: {
+            /**
+             * Activity
+             * @enum {string}
+             */
+            activity: "idle" | "queued" | "running";
             backfill: components["schemas"]["BackfillInfo"];
             /** Backfill Depth Days */
             backfill_depth_days: number;
@@ -3069,6 +3245,34 @@ export interface components {
             enabled?: boolean | null;
             /** Every */
             every?: string | null;
+        };
+        /**
+         * SyncInfo
+         * @description The connection's data state (P13.18): separate from the credential state, never a metric (U-01).
+         */
+        SyncInfo: {
+            /**
+             * Activity
+             * @enum {string}
+             */
+            activity: "idle" | "queued" | "running";
+            /** Can Sync Now */
+            can_sync_now: boolean;
+            /** Covered Through */
+            covered_through: string | null;
+            /** Feeds Done */
+            feeds_done: number;
+            /**
+             * Feeds Failed
+             * @default 0
+             */
+            feeds_failed: number;
+            /** Feeds Total */
+            feeds_total: number;
+            /** Has Data */
+            has_data: boolean;
+            /** Next Run At */
+            next_run_at: string | null;
         };
         /**
          * SystemInfo
@@ -4064,6 +4268,37 @@ export interface operations {
             };
         };
     };
+    disconnectConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                connection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectionDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     replaceConnectionCredential: {
         parameters: {
             query?: never;
@@ -4180,6 +4415,37 @@ export interface operations {
                 "application/json": components["schemas"]["StreamUpdate"];
             };
         };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectionDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    syncConnectionNow: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                connection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             200: {
@@ -4641,6 +4907,26 @@ export interface operations {
             };
         };
     };
+    downloadMcpBundle: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The mia.mcpb extension. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/zip": unknown;
+                };
+            };
+        };
+    };
     listMcpCalls: {
         parameters: {
             query?: {
@@ -5092,6 +5378,81 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ProjectDetail"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    updateProjectApp: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                app_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AppUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getProjectAppIcon: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                app_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description No stored icon: the panel draws the monogram */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -5639,9 +6000,13 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["MasterKeyDownload"] | null;
+            };
+        };
         responses: {
-            /** @description The master key file (32 raw bytes), served once. */
+            /** @description The master key file (32 raw bytes). */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -5650,7 +6015,50 @@ export interface operations {
                     "application/octet-stream": string;
                 };
             };
-            /** @description Already downloaded, or the key was supplied by the owner. */
+            /** @description A download after the first serve needs the password or a TOTP code. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Confirmed, the setup is complete, or the key was supplied by the owner. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    confirmMasterKeyBackup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SetupState"];
+                };
+            };
+            /** @description Already confirmed, the setup is complete, or the key was supplied. */
             410: {
                 headers: {
                     [name: string]: unknown;

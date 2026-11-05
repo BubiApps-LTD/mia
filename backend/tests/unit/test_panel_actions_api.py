@@ -13,9 +13,11 @@
 """
 
 import hashlib
+import re
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -29,8 +31,10 @@ from mia.actions.store import ProposalStore
 from mia.app import create_app
 from mia.panel_api import actions as panel_actions
 from mia.panel_api.security import CSRF_HEADER, SESSION_COOKIE, csrf_token, totp_code
+from mia.state.part_names import PartNameStore
 from mia.state.projects import ProjectStore
-from mia.state.schema import action_approvals, action_dispatches
+from mia.state.schema import action_approvals, action_dispatches, part_names
+from mia.supervisor import NoGeneration, QueryResult
 from tests.unit.test_action_proposals import ALL, CONN, LINK, Clock, enable_writes
 from tests.unit.test_approval_service import (
     ALL_SPECS,
@@ -355,7 +359,14 @@ def test_guardrail_settings_are_changed_and_audited(panel: Panel) -> None:
     assert settings["master_switch"] is True
     meta = next(p for p in settings["platforms"] if p["platform"] == "meta_ads")
     assert meta["accounts"] == [
-        {"connection_id": CONN, "display_name": "Shared Meta", "daily_budget_increase_limit": None}
+        {
+            "connection_id": CONN,
+            "display_name": "Shared Meta",
+            "daily_budget_increase_limit": None,
+            "account_id": None,
+            "account_name": None,
+            "campaigns": [],
+        }
     ]
     toggles = {a["action_type"]: a for a in meta["actions"]}
     assert toggles["set_status"] == {
@@ -399,3 +410,198 @@ def test_guardrail_settings_are_changed_and_audited(panel: Panel) -> None:
     assert negative.status_code == 422
     foreign = panel.put("/api/actions/settings/account-limit", {**account, "connection_id": "conn-gone"})
     assert foreign.status_code == 422
+
+
+class _Campaigns:
+    """A query worker that answers the Guardrails campaign read with fixed rows (given in the query's order):
+    filtered by the platform, one page per ``LIMIT``/``OFFSET``, cut at ``max_rows``."""
+
+    def __init__(self, rows: tuple[tuple[Any, ...], ...]) -> None:
+        self.rows = rows
+        self.sql: list[str] = []
+
+    def query(self, sql: str, *, max_rows: int = 10_000, **_: Any) -> QueryResult:
+        self.sql.append(sql)
+        found = re.search(r"WHERE platform = '([a-z_]+)' .* LIMIT (\d+) OFFSET (\d+)$", sql)
+        assert found is not None, sql
+        platform, limit, offset = found.group(1), int(found.group(2)), int(found.group(3))
+        page = [r for r in self.rows if r[0] == platform][offset : offset + limit]
+        return QueryResult(
+            ("platform", "account_id", "campaign_id", "name"),
+            tuple(page[:max_rows]),
+            len(page) > max_rows,
+            Path("g1"),
+        )
+
+
+class _NoGeneration:
+    def query(self, sql: str, **_: Any) -> QueryResult:
+        raise NoGeneration("no_generation", "no generation yet")
+
+
+def test_guardrails_name_the_account_and_list_its_synced_campaigns(panel: Panel) -> None:
+    """P13.26 (R-08): account options carry the account name and ID; the campaign picker lists synced ones."""
+    projects = ProjectStore(panel.engine)
+    projects.add_connection("conn-gads", source="google_ads", level="account", display_name="Google Ads")
+    PartNameStore(panel.engine).save("conn-gads", [("ad_account", "1234567890", "Snap Notes Ads", "USD")])
+    PartNameStore(panel.engine).save("conn-gads", [("ad_account", "1234567890", "Snap Notes Ads", "USD")])
+    panel.client.app.state.query_worker = lambda: _NoGeneration()  # type: ignore[attr-defined]
+    google = next(
+        p
+        for p in panel.client.get("/api/actions/settings").json()["platforms"]
+        if p["platform"] == "google_ads"
+    )
+    [account] = google["accounts"]
+    assert (account["account_id"], account["account_name"], account["campaigns"]) == (
+        "1234567890",
+        "Snap Notes Ads",
+        [],  # before the first sync: the panel says campaigns appear after Google Ads syncs
+    )
+
+    worker = _Campaigns(
+        (
+            ("google_ads", "1234567890", "111", "Kashbok iOS"),
+            ("google_ads", "9999999999", "222", "Another account"),
+            ("meta_ads", "1234567890", "333", "Same ID, other platform"),
+        )
+    )
+    panel.client.app.state.query_worker = lambda: worker  # type: ignore[attr-defined]
+    google = next(
+        p
+        for p in panel.client.get("/api/actions/settings").json()["platforms"]
+        if p["platform"] == "google_ads"
+    )
+    assert google["accounts"][0]["campaigns"] == [{"campaign_id": "111", "name": "Kashbok iOS"}]
+    # fixed SQL, no user text: one page per platform
+    assert worker.sql == [panel_actions._campaigns_sql(p, 0) for p in catalog.PLATFORMS]
+
+
+def test_a_full_campaign_page_of_one_platform_leaves_the_others_listed(panel: Panel) -> None:
+    """P13.30: 5,000 Apple Ads campaigns (the page cap) and one Google Ads campaign; the Google Ads account
+    still lists its campaign, and the Apple Ads account lists every campaign past the first page."""
+    projects = ProjectStore(panel.engine)
+    projects.add_connection("conn-gads", source="google_ads", level="account", display_name="Google Ads")
+    projects.add_connection("conn-apple", source="apple_ads", level="account", display_name="Apple Ads")
+    cap = panel_actions.CAMPAIGNS_PAGE
+    apple = tuple(("apple_ads", "org_1", f"a{n:05d}", f"Apple {n:05d}") for n in range(cap + 1))
+    worker = _Campaigns((*apple, ("google_ads", "1234567890", "111", "Kashbok iOS")))
+    panel.client.app.state.query_worker = lambda: worker  # type: ignore[attr-defined]
+    settings = panel.client.get("/api/actions/settings").json()
+    platforms = {p["platform"]: p for p in settings["platforms"]}
+    [google] = platforms["google_ads"]["accounts"]
+    assert (google["account_id"], google["campaigns"]) == (
+        "1234567890",
+        [{"campaign_id": "111", "name": "Kashbok iOS"}],
+    )
+    [apple_account] = platforms["apple_ads"]["accounts"]
+    assert apple_account["account_id"] == "org_1"
+    assert len(apple_account["campaigns"]) == cap + 1
+    assert apple_account["campaigns"][-1] == {"campaign_id": f"a{cap:05d}", "name": f"Apple {cap:05d}"}
+    assert panel_actions._campaigns_sql("apple_ads", cap) in worker.sql  # the second page was read
+
+
+def test_a_second_account_past_a_full_page_lists_its_campaigns(panel: Panel) -> None:
+    """P13.30: one account fills the page cap of its platform; a second account of the same platform that
+    sorts after it still gets its campaigns."""
+    projects = ProjectStore(panel.engine)
+    projects.add_connection("conn-a", source="meta_ads", level="account", display_name="Meta A")
+    projects.add_connection("conn-b", source="meta_ads", level="account", display_name="Meta B")
+    projects.bind("p1", "conn-a", "ad_account", "act_1")
+    projects.bind("p1", "conn-b", "ad_account", "act_2")
+    cap = panel_actions.CAMPAIGNS_PAGE
+    full = tuple(("meta_ads", "act_1", f"c{n:05d}", f"Run {n:05d}") for n in range(cap))
+    worker = _Campaigns((*full, ("meta_ads", "act_2", "z1", "Other app")))
+    panel.client.app.state.query_worker = lambda: worker  # type: ignore[attr-defined]
+    accounts = {a["account_id"]: a for a in _platform(panel, "meta_ads")["accounts"]}
+    assert len(accounts["act_1"]["campaigns"]) == cap
+    assert accounts["act_2"]["campaigns"] == [{"campaign_id": "z1", "name": "Other app"}]
+
+
+def test_an_assigned_account_is_used_when_discovery_never_ran(panel: Panel) -> None:
+    projects = ProjectStore(panel.engine)
+    projects.add_connection("conn-gads", source="google_ads", level="account", display_name="Google Ads")
+    projects.bind("p1", "conn-gads", "ad_account", "5550001111")
+    google = next(
+        p
+        for p in panel.client.get("/api/actions/settings").json()["platforms"]
+        if p["platform"] == "google_ads"
+    )
+    assert (google["accounts"][0]["account_id"], google["accounts"][0]["account_name"]) == (
+        "5550001111",
+        None,
+    )
+
+
+def _platform(panel: Panel, platform: str) -> dict[str, Any]:
+    settings = panel.client.get("/api/actions/settings").json()
+    return next(p for p in settings["platforms"] if p["platform"] == platform)
+
+
+def test_an_account_read_through_campaign_bindings_lists_its_synced_campaigns(panel: Panel) -> None:
+    """P13 review r1: a connection assigned per campaign, with no ad_account binding and no named discovery
+    (Meta reports no account name), still resolves its account from the synced campaigns it is bound to."""
+    worker = _Campaigns(
+        (
+            ("meta_ads", "act_1", "c1", "Run Club iOS"),
+            ("meta_ads", "act_1", "c9", "Run Club Android"),
+            ("meta_ads", "act_7", "c7", "Another account"),
+        )
+    )
+    panel.client.app.state.query_worker = lambda: worker  # type: ignore[attr-defined]
+    [account] = _platform(panel, "meta_ads")["accounts"]
+    assert account["account_id"] == "act_1"
+    assert account["campaigns"] == [
+        {"campaign_id": "c1", "name": "Run Club iOS"},
+        {"campaign_id": "c9", "name": "Run Club Android"},
+    ]
+
+
+def test_the_only_synced_account_of_a_lone_connection_is_its_account(panel: Panel) -> None:
+    """P13 review r1: a lone connection of a platform, unassigned and never discovered with names, reads the
+    platform's only synced account."""
+    projects = ProjectStore(panel.engine)
+    projects.add_connection("conn-tt", source="tiktok_ads", level="account", display_name="TikTok")
+    worker = _Campaigns((("tiktok_ads", "7001", "t1", "Spring push"),))
+    panel.client.app.state.query_worker = lambda: worker  # type: ignore[attr-defined]
+    [account] = _platform(panel, "tiktok_ads")["accounts"]
+    assert (account["account_id"], account["campaigns"]) == (
+        "7001",
+        [{"campaign_id": "t1", "name": "Spring push"}],
+    )
+
+
+def test_the_current_account_wins_over_an_obsolete_discovery(panel: Panel) -> None:
+    """P13 review r1: after the credentials move to another account, the assigned account (and, without one,
+    the newest discovery) is the connection's account, never the lexicographically first old discovery."""
+    projects = ProjectStore(panel.engine)
+    projects.add_connection("conn-gads", source="google_ads", level="account", display_name="Google Ads")
+    names = PartNameStore(panel.engine)
+    names.save("conn-gads", [("ad_account", "1000000000", "Old Ads", "USD")])
+    names.save("conn-gads", [("ad_account", "9000000000", "New Ads", "EUR")])
+    with panel.engine.begin() as conn:
+        conn.execute(
+            part_names.update()
+            .where(part_names.c.selector_value == "1000000000")
+            .values(updated_at="2026-01-01T00:00:00Z")
+        )
+    worker = _Campaigns(
+        (
+            ("google_ads", "1000000000", "111", "Old campaign"),
+            ("google_ads", "9000000000", "999", "New campaign"),
+        )
+    )
+    panel.client.app.state.query_worker = lambda: worker  # type: ignore[attr-defined]
+    [account] = _platform(panel, "google_ads")["accounts"]
+    assert (account["account_id"], account["account_name"]) == ("9000000000", "New Ads")
+    assert account["campaigns"] == [{"campaign_id": "999", "name": "New campaign"}]
+
+    # an assignment names the current account even when an old discovery is newer
+    with panel.engine.begin() as conn:
+        conn.execute(
+            part_names.update()
+            .where(part_names.c.selector_value == "1000000000")
+            .values(updated_at="2027-01-01T00:00:00Z")
+        )
+    projects.bind("p1", "conn-gads", "ad_account", "9000000000")
+    [account] = _platform(panel, "google_ads")["accounts"]
+    assert account["account_id"] == "9000000000"

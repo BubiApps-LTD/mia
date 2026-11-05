@@ -1,16 +1,95 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { Link } from "@tanstack/react-router";
+import {
+  ChevronDownIcon,
+  FolderInputIcon,
+  LogInIcon,
+  PlugZapIcon,
+  SearchIcon,
+  TriangleAlertIcon,
+} from "lucide-react";
 import { type SyntheticEvent, useState } from "react";
 
-import type { ConnectionDetail, StreamInfo } from "@/api/client";
+import { ErrorState, LoadingState } from "@/components/states";
+import type { ConnectionDetail, DiscoveredPartInfo, StreamInfo } from "@/api/client";
 import { errorMessage, useApi } from "@/api/context";
-import { useConnection } from "@/api/queries";
+import { useConnection, useProjects, useWriteSettings } from "@/api/queries";
 import { ErrorText, Field } from "@/components/form";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
+import {
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyTitle,
+} from "@/components/ui/empty";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Input } from "@/components/ui/input";
-import { expiryText, formatUtc, useConnectionUpdate } from "@/connections/shared";
-import { SELECTOR_LABELS } from "@/projects/shared";
+import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
+import { Switch } from "@/components/ui/switch";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import { AssignDialog } from "@/connections/assign";
+import {
+  type Discovery,
+  discoveredText,
+  partText,
+  useConnectionTest,
+  useDiscovery,
+} from "@/connections/checks";
+import {
+  FailureText,
+  HealthBadge,
+  KindBadge,
+  SyncLine,
+  SyncNowButton,
+  TestOutcome,
+} from "@/connections/parts";
+import {
+  feedName,
+  feedStatus,
+  historyText,
+  pullKindText,
+  refreshText,
+  scheduleOptions,
+  scheduleText,
+} from "@/connections/feeds";
+import {
+  CREDENTIAL_SAVED_LINE,
+  expiryText,
+  formatUtc,
+  useConnectionUpdate,
+} from "@/connections/shared";
+import {
+  lastSyncText,
+  newestFeedSync,
+  nextRunText,
+  noSyncReason,
+  signInProvider,
+  testBlockedText,
+} from "@/connections/state";
+import { credentialLabel } from "@/sources/field-label";
+import { ProviderMark } from "@/sources/provider-mark";
+import { isProviderId } from "@/sources/shared";
+import { LocalTime } from "@/components/local-time";
 
 export function ConnectionPage({ connectionId }: { connectionId: string }) {
   const connection = useConnection(connectionId);
@@ -18,67 +97,287 @@ export function ConnectionPage({ connectionId }: { connectionId: string }) {
     return (
       <section className="space-y-2">
         <h1 className="text-2xl font-semibold">Connection</h1>
-        <ErrorText>{connection.error.message}</ErrorText>
+        <ErrorState
+          title="Couldn't load the connection"
+          message={connection.error.message}
+          onRetry={() => {
+            void connection.refetch();
+          }}
+        />
         <Link to="/connections" className="underline">
           All connections
         </Link>
       </section>
     );
   }
-  if (connection.data === undefined) return <p>Loading the connection…</p>;
+  if (connection.data === undefined) {
+    return <LoadingState label="the connection" shape="detail" />;
+  }
   return <ConnectionView detail={connection.data} />;
 }
 
 function ConnectionView({ detail }: { detail: ConnectionDetail }) {
   const c = detail.connection;
+  const projects = useProjects();
+  const discovery = useDiscovery(c.connection_id);
+  const tester = useConnectionTest(c.connection_id);
+  // `undefined`: closed; `null`: open without a part chosen; a part: opened from its row
+  const [assigning, setAssigning] = useState<DiscoveredPartInfo | null | undefined>(undefined);
+  const canCheck = detail.connector_available && c.credential_set;
+  // P13.31: an OAuth source before sign-in has nothing to test yet; the button says why it is off
+  const testBlocked = canCheck && c.needs_sign_in;
+  const openAssign = (part: DiscoveredPartInfo | null) => {
+    setAssigning(part);
+  };
   return (
     <section className="space-y-8">
-      <nav aria-label="Breadcrumb" className="text-sm">
-        <Link to="/connections" className="underline">
-          All connections
-        </Link>
-      </nav>
-      <header className="space-y-1">
-        <h1 className="text-2xl font-semibold">{c.display_name}</h1>
-        <p className="text-muted-foreground">
-          {c.source} · {c.level === "account" ? "account-level" : "project-level"} · status{" "}
-          {c.status}
-        </p>
-        <p>Token expiry: {expiryText(c.expires_at)}</p>
+      {c.needs_sign_in ? <SignInBanner detail={detail} /> : null}
+      <header className="space-y-3">
+        {/* one header template for every connection page (R-12): title block, then the actions row */}
+        <div className="space-y-3">
+          <div className="flex items-center gap-3">
+            <ConnectionMark source={c.source} />
+            <div className="space-y-1">
+              <h1 className="text-2xl font-semibold">{c.display_name}</h1>
+              <div className="flex flex-wrap items-center gap-2">
+                <KindBadge level={c.level} />
+                <HealthBadge connection={c} />
+                <SyncLine connection={c} />
+              </div>
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-2" role="group" aria-label="Connection actions">
+            {detail.connector_available ? <SyncNowButton connection={c} /> : null}
+            <Button
+              variant="outline"
+              disabled={!canCheck || testBlocked || tester.busy}
+              onClick={() => void tester.run()}
+              {...(testBlocked ? { "aria-describedby": "connection-test-blocked" } : {})}
+            >
+              <PlugZapIcon aria-hidden="true" />
+              Test
+            </Button>
+            <Button
+              variant="outline"
+              disabled={!canCheck || discovery.busy}
+              onClick={() => void discovery.run()}
+            >
+              <SearchIcon aria-hidden="true" />
+              Find apps and campaigns
+            </Button>
+            {c.level === "account" ? (
+              // a project-only connection belongs to its project: nothing to assign (P13.20, V-04)
+              // R-02: Assign is the primary only until something is assigned, never before sign-in
+              <Button
+                variant={c.needs_sign_in || detail.bindings.length > 0 ? "outline" : "default"}
+                disabled={!canCheck}
+                onClick={() => {
+                  openAssign(null);
+                }}
+              >
+                <FolderInputIcon aria-hidden="true" />
+                Assign
+              </Button>
+            ) : null}
+          </div>
+        </div>
+        <StatusSummary detail={detail} />
+        {testBlocked ? (
+          <p id="connection-test-blocked" className="text-sm text-muted-foreground">
+            {testBlockedText(c.source)}
+          </p>
+        ) : null}
+        {canCheck ? null : (
+          <p className="text-sm text-muted-foreground">
+            {detail.connector_available
+              ? "Save a credential to test it, find apps and campaigns, and assign them."
+              : "MIA can't sync this source yet, so testing, finding apps and campaigns, and assigning are off."}
+          </p>
+        )}
+        <TestOutcome test={tester.result} />
+        {tester.error === null ? null : <ErrorText>{tester.error}</ErrorText>}
       </header>
-      <ProjectsSection detail={detail} />
+      <ErrorsSection detail={detail} />
+      <StreamsSection detail={detail} key={`feeds-${c.connection_id}`} />
+      <AssignmentsSection
+        detail={detail}
+        ownerName={
+          c.owner_project_id === null
+            ? null
+            : (projects.data?.find((p) => p.project_id === c.owner_project_id)?.name ?? null)
+        }
+        discovery={discovery}
+        canAssign={canCheck}
+        onAssign={openAssign}
+      />
       <CredentialSection detail={detail} key={`cred-${c.connection_id}`} />
       {c.writes_available && detail.connector_available ? (
         <WritesSection detail={detail} key={`writes-${c.connection_id}`} />
       ) : null}
-      <StreamsSection detail={detail} />
-      <ErrorsSection detail={detail} />
+      <DangerZone detail={detail} />
+      {assigning === undefined ? null : (
+        <AssignDialog
+          connection={c}
+          projects={projects.data ?? []}
+          discovery={discovery}
+          initialPart={assigning}
+          onClose={() => {
+            setAssigning(undefined);
+          }}
+        />
+      )}
     </section>
   );
 }
 
-function ProjectsSection({ detail }: { detail: ConnectionDetail }) {
+/**
+ * The status summary under the header (P13.19, V-03): the key, the last and next sync and whether
+ * a sync failed, each in words. Queue state only, never a metric (U-01).
+ */
+function StatusSummary({ detail }: { detail: ConnectionDetail }) {
+  const c = detail.connection;
+  const next = c.sync.next_run_at === null ? null : nextRunText(c.sync.next_run_at);
+  const failures = detail.errors.length;
+  // P13.31: "Last sync" is the newest one the data feed rows below show, so the two always agree
+  const lastSync = newestFeedSync(detail.streams) ?? c.last_sync_at;
+  const items: { term: string; value: string; title?: string }[] = [
+    // P13.31: before an OAuth sign-in the key itself is not the point; "Never expires" misled
+    c.needs_sign_in
+      ? { term: "Sign-in", value: "Needed" }
+      : {
+          term: "Key",
+          value: c.credential_set
+            ? expiryText(c.expires_at)
+            : c.status === "disconnected"
+              ? "Deleted when you disconnected"
+              : "Not saved yet",
+        },
+    {
+      term: "Last sync",
+      value: lastSyncText(lastSync),
+      ...(lastSync === null ? {} : { title: formatUtc(lastSync) }),
+    },
+    {
+      term: "Next sync",
+      value:
+        c.sync.activity === "running"
+          ? "Syncing now"
+          : c.sync.activity === "queued"
+            ? "Queued"
+            : next === null
+              ? (noSyncReason(c) ?? "Not planned yet")
+              : next.text,
+      ...(next?.title === undefined ? {} : { title: next.title }),
+    },
+  ];
+  // nothing syncs before the sign-in, so the card says nothing about sync errors then (P13.31)
+  if (!c.needs_sign_in) {
+    items.push({
+      term: "Sync errors",
+      value:
+        failures === 0
+          ? "No sync errors"
+          : `${String(failures)} recent ${failures === 1 ? "error" : "errors"}`,
+    });
+  }
   return (
-    <section className="space-y-2" aria-labelledby="connection-projects">
-      <h2 id="connection-projects" className="text-lg font-semibold">
-        Projects
+    <dl
+      aria-label="Status summary"
+      className="grid grid-cols-2 gap-x-6 gap-y-2 rounded-md border border-border p-3 text-sm sm:grid-cols-4"
+    >
+      {items.map((item) => (
+        <div key={item.term} className="space-y-0.5">
+          <dt className="text-muted-foreground">{item.term}</dt>
+          <dd {...(item.title === undefined ? {} : { title: item.title })}>{item.value}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+function ConnectionMark({ source }: { source: string }) {
+  return isProviderId(source) ? (
+    <ProviderMark provider={source} className="size-12" />
+  ) : (
+    <span
+      aria-hidden="true"
+      className="inline-flex size-12 shrink-0 items-center justify-center rounded-lg border border-border bg-muted font-semibold text-muted-foreground"
+    >
+      {source.slice(0, 2).toUpperCase()}
+    </span>
+  );
+}
+
+/** Assignments: the parts bound to projects, and what discovery found with an Assign per free part. */
+function AssignmentsSection({
+  detail,
+  ownerName,
+  discovery,
+  canAssign,
+  onAssign,
+}: {
+  detail: ConnectionDetail;
+  ownerName: string | null;
+  discovery: Discovery;
+  canAssign: boolean;
+  onAssign: (part: DiscoveredPartInfo | null) => void;
+}) {
+  const found = discovery.parts;
+  return (
+    <section className="space-y-3" aria-labelledby="connection-assignments">
+      <h2 id="connection-assignments" className="text-lg font-semibold">
+        Assignments
       </h2>
-      {detail.bindings.length === 0 ? (
-        <p className="text-muted-foreground">
-          No part of this connection is bound to a project yet. Bind it from a project&apos;s
-          Sources tab.
+      {detail.bindings.length === 0 && detail.connection.level === "project" ? (
+        <p className="text-sm" data-owner-project="">
+          Belongs to{" "}
+          {detail.connection.owner_project_id === null ? (
+            "its project"
+          ) : (
+            <Link
+              to="/projects/$projectId/sources"
+              params={{ projectId: detail.connection.owner_project_id }}
+              className="underline"
+            >
+              {ownerName ?? "its project"}
+            </Link>
+          )}
+          . Everything this key reads goes to that project, so there is nothing to assign.
         </p>
+      ) : detail.bindings.length === 0 ? (
+        <Empty className="border border-dashed border-border p-6">
+          <EmptyHeader>
+            <EmptyTitle>Not assigned to a project yet</EmptyTitle>
+            <EmptyDescription>
+              Until a part of this connection is in a project, its data goes to no project.
+            </EmptyDescription>
+          </EmptyHeader>
+          <EmptyContent>
+            {canAssign ? (
+              <Button
+                onClick={() => {
+                  onAssign(null);
+                }}
+              >
+                Assign to a project
+              </Button>
+            ) : (
+              <p className="text-sm text-muted-foreground">Save a credential first.</p>
+            )}
+          </EmptyContent>
+        </Empty>
       ) : (
         <table className="w-full text-left text-sm">
-          <caption className="sr-only">Parts of this connection and their projects</caption>
+          <caption className="sr-only">
+            Accounts and apps of this connection and their projects
+          </caption>
           <thead>
-            <tr className="border-b border-border">
+            <tr className="border-b-2 border-border">
               <th scope="col" className="py-2">
                 Project
               </th>
-              <th scope="col">Part</th>
-              <th scope="col">ID</th>
-              <th scope="col">Assigned</th>
+              <th scope="col">Account or app</th>
+              <th scope="col">Added by</th>
             </tr>
           </thead>
           <tbody>
@@ -96,13 +395,56 @@ function ProjectsSection({ detail }: { detail: ConnectionDetail }) {
                     {b.project_name}
                   </Link>
                 </td>
+                <td>{partText(detail.connection.source, b)}</td>
+                <td>{b.method === "auto" ? "MIA" : "You"}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {discovery.busy ? (
+        <p role="status" className="text-sm">
+          Looking for accounts and apps…
+        </p>
+      ) : null}
+      {discovery.error === null ? null : <ErrorText>{discovery.error}</ErrorText>}
+      {discovery.failure === null ? null : <FailureText error={discovery.failure} />}
+      {found === null || discovery.failure !== null ? null : found.length === 0 ? (
+        <p className="text-sm text-muted-foreground">This credential sees nothing to assign yet.</p>
+      ) : (
+        <table className="w-full text-left text-sm">
+          <caption className="py-2 text-left font-medium">Found with this credential</caption>
+          <thead>
+            <tr className="border-b-2 border-border">
+              <th scope="col" className="py-2">
+                Account or app
+              </th>
+              <th scope="col">Project</th>
+            </tr>
+          </thead>
+          <tbody>
+            {found.map((part) => (
+              <tr
+                key={`${part.selector_type}/${part.selector_value}`}
+                className="border-b border-border"
+              >
+                <td className="py-2">{discoveredText(detail.connection.source, part)}</td>
                 <td>
-                  {b.selector_type in SELECTOR_LABELS
-                    ? SELECTOR_LABELS[b.selector_type as keyof typeof SELECTOR_LABELS]
-                    : b.selector_type}
+                  {part.project_id !== null ? (
+                    (part.project_name ?? part.project_id)
+                  ) : (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      aria-label={`Assign ${discoveredText(detail.connection.source, part)}`}
+                      onClick={() => {
+                        onAssign(part);
+                      }}
+                    >
+                      Assign
+                    </Button>
+                  )}
                 </td>
-                <td className="font-mono">{b.selector_value}</td>
-                <td>{b.method === "auto" ? "Automatic" : "By you"}</td>
               </tr>
             ))}
           </tbody>
@@ -130,7 +472,7 @@ function CredentialSection({ detail }: { detail: ConnectionDetail }) {
       (f) => f.required && (values[f.name] ?? "").trim() === "",
     );
     if (missing.length > 0) {
-      setError(`Fill in: ${missing.map((f) => f.title).join(", ")}.`);
+      setError(`Enter ${missing.map((f) => f.title).join(", ")}.`);
       return;
     }
     const { data, error: failure } = await client.PUT(
@@ -153,33 +495,31 @@ function CredentialSection({ detail }: { detail: ConnectionDetail }) {
         Credential
       </h2>
       <p>
-        {c.credential_set
-          ? "A credential is saved. It is never shown again; you can only replace it."
-          : "No credential is saved for this connection."}
+        {c.credential_set ? CREDENTIAL_SAVED_LINE : "No credential is saved for this connection."}
       </p>
       {notice === null ? null : (
         <p role="status" className="text-sm">
           {notice}
         </p>
       )}
-      {detail.user_oauth && c.credential_set ? (
+      {detail.user_oauth && c.credential_set && !c.needs_sign_in ? (
         <SignInSection connectionId={c.connection_id} source={c.source} />
       ) : null}
       {!detail.connector_available ? (
         <p className="text-sm text-muted-foreground">
-          The connector for {c.source} has not shipped yet; its credential form arrives with it.
+          MIA can&apos;t sync {c.source} yet; its credential form arrives with that support.
         </p>
       ) : open ? (
         <form
           className="space-y-3 rounded-md border border-border p-4"
           onSubmit={(event) => void submit(event)}
           noValidate
-          aria-label="Replace the credential"
+          aria-label="Replace credential"
         >
           {detail.credential_fields.map((f) => (
             <Field
               key={f.name}
-              label={f.required ? f.title : `${f.title} (optional)`}
+              label={credentialLabel(f)}
               {...(f.description === null ? {} : { hint: f.description })}
             >
               {(id, hintId) => (
@@ -199,7 +539,7 @@ function CredentialSection({ detail }: { detail: ConnectionDetail }) {
           ))}
           {error === null ? null : <ErrorText>{error}</ErrorText>}
           <div className="flex gap-2">
-            <Button type="submit">Save the new credential</Button>
+            <Button type="submit">Save new credential</Button>
             <Button
               type="button"
               variant="outline"
@@ -221,19 +561,15 @@ function CredentialSection({ detail }: { detail: ConnectionDetail }) {
             setNotice(null);
           }}
         >
-          {c.credential_set ? "Change the credential" : "Add a credential"}
+          {c.credential_set ? "Change credential" : "Add credential"}
         </Button>
       )}
     </section>
   );
 }
 
-/** Who a user-OAuth source signs in with; Google unless named here (TikTok Ads since P6.04). */
-const SIGN_IN_PROVIDERS: Record<string, string> = { tiktok_ads: "TikTok" };
-
-/** User-OAuth sources (Google Ads, TikTok Ads): the token comes from a browser sign-in, never from a form. */
-function SignInSection({ connectionId, source }: { connectionId: string; source: string }) {
-  const provider = SIGN_IN_PROVIDERS[source] ?? "Google";
+/** Starts the browser sign-in that gives a user-OAuth source its read token. */
+function useSignIn(connectionId: string) {
   const client = useApi();
   const [error, setError] = useState<string | null>(null);
 
@@ -252,14 +588,48 @@ function SignInSection({ connectionId, source }: { connectionId: string; source:
     }
     window.location.assign(data.authorization_url);
   }
+  return { error, start };
+}
 
+/** User-OAuth sources (Google Ads, TikTok Ads): the token comes from a browser sign-in, never from a form. */
+export function SignInSection({ connectionId, source }: { connectionId: string; source: string }) {
+  const provider = signInProvider(source);
+  const { error, start } = useSignIn(connectionId);
   return (
     <div className="space-y-2 rounded-md border border-border p-4">
       <p className="text-sm">
         This source reads with your own OAuth client. Sign in with a {provider} user that can read
-        the account; MIA keeps the token sealed and never shows it.
+        the account. MIA stores the sign-in encrypted and never shows it.
       </p>
       <Button onClick={() => void start()}>Sign in with {provider}</Button>
+      {error === null ? null : <ErrorText>{error}</ErrorText>}
+    </div>
+  );
+}
+
+/**
+ * The top banner of a connection that waits for its sign-in (P13.25, R-02): what is missing, that
+ * nothing syncs until it is done, and the sign-in as the page's one primary action.
+ */
+function SignInBanner({ detail }: { detail: ConnectionDetail }) {
+  const c = detail.connection;
+  const provider = signInProvider(c.source);
+  const { error, start } = useSignIn(c.connection_id);
+  return (
+    <div
+      role="region"
+      aria-label="Finish connecting"
+      className="space-y-2 rounded-md border border-warning/40 bg-warning-soft p-4"
+      data-sign-in-banner=""
+    >
+      <p className="text-sm">
+        <strong>Finish connecting {c.display_name}.</strong> Sign in with a {provider} account that
+        can read this account. MIA syncs nothing until you do.
+      </p>
+      <Button onClick={() => void start()}>
+        <LogInIcon aria-hidden="true" />
+        Sign in with {provider}
+      </Button>
       {error === null ? null : <ErrorText>{error}</ErrorText>}
     </div>
   );
@@ -274,7 +644,7 @@ function WritesSection({ detail }: { detail: ConnectionDetail }) {
   const client = useApi();
   const update = useConnectionUpdate();
   const c = detail.connection;
-  const provider = SIGN_IN_PROVIDERS[c.source] ?? "Google";
+  const provider = signInProvider(c.source);
   const [open, setOpen] = useState(false);
   const [values, setValues] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
@@ -289,7 +659,7 @@ function WritesSection({ detail }: { detail: ConnectionDetail }) {
       (f) => f.required && (values[f.name] ?? "").trim() === "",
     );
     if (missing.length > 0) {
-      setError(`Fill in: ${missing.map((f) => f.title).join(", ")}.`);
+      setError(`Enter ${missing.map((f) => f.title).join(", ")}.`);
       return;
     }
     const { data, error: failure } = await client.PUT("/api/connections/{connection_id}/writes", {
@@ -337,37 +707,35 @@ function WritesSection({ detail }: { detail: ConnectionDetail }) {
     window.location.assign(data.authorization_url);
   }
 
+  const readsWork = c.credential_set && !c.needs_sign_in;
   return (
     <section className="space-y-2" aria-labelledby="connection-writes">
       <h2 id="connection-writes" className="text-lg font-semibold">
-        Writes
+        Ad changes (optional)
       </h2>
       <p>
         {c.writes_enabled
-          ? "Writes are enabled: a separate write credential is saved. Every change still needs your approval on the Actions page."
-          : "This connection is read-only. MIA asks for a credential that can change the ad account only when you enable writes here; reading keeps its own credential."}
+          ? `Your agent can suggest changes to this account. A second ${detail.user_oauth ? "sign-in" : "key"} with edit access is saved apart from the read one, and every change still waits for your approval in Approvals.`
+          : detail.user_oauth
+            ? `MIA only reads this account. To let your agent suggest changes for you to approve, connect a second ${provider} sign-in with edit access. It's stored separately and never shown.`
+            : "MIA only reads this account. To let your agent suggest changes for you to approve, add a second key with edit access. MIA tests it first, stores it separately and never shows it."}
       </p>
+      <MasterSwitchNote />
       {notice === null ? null : (
         <p role="status" className="text-sm">
           {notice}
         </p>
       )}
       {c.writes_enabled ? (
-        <Button variant="outline" onClick={() => void disable()}>
-          Disable writes
-        </Button>
+        <DisableWrites onConfirm={() => void disable()} />
       ) : detail.user_oauth ? (
-        c.credential_set ? (
-          <div className="space-y-2 rounded-md border border-border p-4">
-            <p className="text-sm">
-              Sign in with a {provider} user that may change this account. The token is kept apart
-              from the read token, sealed and never shown.
-            </p>
-            <Button onClick={() => void signIn()}>Sign in with {provider} for writing</Button>
-          </div>
+        readsWork ? (
+          <Button variant="outline" onClick={() => void signIn()}>
+            Sign in with {provider} for ad changes
+          </Button>
         ) : (
           <p className="text-sm text-muted-foreground">
-            Save the OAuth client of this connection first.
+            Finish the read sign-in first. Ad changes use a second sign-in after that.
           </p>
         )
       ) : open ? (
@@ -384,7 +752,7 @@ function WritesSection({ detail }: { detail: ConnectionDetail }) {
           {detail.credential_fields.map((f) => (
             <Field
               key={f.name}
-              label={`Write: ${f.required ? f.title : `${f.title} (optional)`}`}
+              label={`Write: ${credentialLabel(f)}`}
               {...(f.description === null ? {} : { hint: f.description })}
             >
               {(id, hintId) => (
@@ -433,20 +801,68 @@ function WritesSection({ detail }: { detail: ConnectionDetail }) {
   );
 }
 
+/**
+ * While the Guardrails master switch is off, the Ad changes section says so (R-09): a saved edit sign-in
+ * changes nothing until ad account changes are turned on there.
+ */
+function MasterSwitchNote() {
+  const settings = useWriteSettings();
+  if (settings.data === undefined || settings.data.master_switch) return null;
+  return (
+    <p className="text-sm text-muted-foreground" data-master-switch-note="">
+      Ad account changes are off in{" "}
+      <Link to="/actions/guardrails" className="font-medium text-foreground underline">
+        Guardrails
+      </Link>
+      , so nothing can be changed until you turn them on there.
+    </p>
+  );
+}
+
+/** "Disable writes" deletes the write credential: a confirm names the consequence first (C-04). */
+function DisableWrites({ onConfirm }: { onConfirm: () => void }) {
+  return (
+    <AlertDialog>
+      <AlertDialogTrigger asChild>
+        <Button variant="outline">Disable writes</Button>
+      </AlertDialogTrigger>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Disable writes?</AlertDialogTitle>
+          <AlertDialogDescription>
+            MIA deletes the write credential. Approved changes not sent yet will fail, and you will
+            need to enter a write key again to enable writes.
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>Cancel</AlertDialogCancel>
+          <AlertDialogAction variant="destructive" onClick={onConfirm}>
+            Disable writes
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+}
+
+/**
+ * Data feeds as one compact table (P13.19, V-03): human name, an on/off switch, status, last sync and
+ * schedule. The schedules and each feed's history settings sit behind "Edit schedules" with one Save.
+ */
 function StreamsSection({ detail }: { detail: ConnectionDetail }) {
   const client = useApi();
   const update = useConnectionUpdate();
   const [error, setError] = useState<string | null>(null);
-  const connectionId = detail.connection.connection_id;
+  const [editing, setEditing] = useState(false);
+  const c = detail.connection;
 
   async function change(stream: string, body: { enabled?: boolean; every?: string | null }) {
-    setError(null);
     const { data, error: failure } = await client.PATCH(
       "/api/connections/{connection_id}/streams/{stream}",
-      { params: { path: { connection_id: connectionId, stream } }, body },
+      { params: { path: { connection_id: c.connection_id, stream } }, body },
     );
     if (data === undefined) {
-      setError(errorMessage(failure, "The stream could not be changed."));
+      setError(errorMessage(failure, "Couldn't change the data feed. Try again."));
       return false;
     }
     update(data);
@@ -454,159 +870,314 @@ function StreamsSection({ detail }: { detail: ConnectionDetail }) {
   }
 
   return (
-    <section className="space-y-2" aria-labelledby="connection-streams">
+    <section className="space-y-3" aria-labelledby="connection-streams">
       <h2 id="connection-streams" className="text-lg font-semibold">
-        Streams
+        Data feeds
       </h2>
+      <p className="text-sm text-muted-foreground">
+        What MIA pulls from {c.display_name} and how often.
+      </p>
       {detail.streams.length === 0 ? (
         <p className="text-muted-foreground">
           {detail.connector_available
-            ? "The connector declares no stream."
-            : "No stream yet: the connector for this source has not shipped."}
+            ? "This source has no data feed."
+            : "No data feed yet: MIA can't sync this source yet."}
         </p>
       ) : (
-        <ul className="space-y-3" aria-label="Streams">
-          {detail.streams.map((s) => (
-            <StreamRow key={s.name} stream={s} onChange={change} />
-          ))}
-        </ul>
+        <>
+          <div className="overflow-x-auto rounded-md border border-border">
+            <Table aria-label="Data feeds">
+              <TableHeader className="bg-muted/50">
+                <TableRow>
+                  {["Data", "Syncs", "Status", "Last sync", "Schedule"].map((name) => (
+                    <TableHead key={name} scope="col" className="px-3">
+                      {name}
+                    </TableHead>
+                  ))}
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {detail.streams.map((s) => (
+                  <TableRow key={s.name}>
+                    <TableCell className="px-3 font-medium">{feedName(s.name)}</TableCell>
+                    <TableCell className="px-3">
+                      <Switch
+                        checked={s.enabled}
+                        aria-label={`Sync ${feedName(s.name)}`}
+                        onCheckedChange={(checked) => {
+                          setError(null);
+                          void change(s.name, { enabled: checked });
+                        }}
+                      />
+                    </TableCell>
+                    <TableCell className="px-3" data-feed-status="">
+                      {feedStatus(s, detail.errors, detail.connection)}
+                    </TableCell>
+                    <TableCell
+                      className="px-3"
+                      {...(s.last_success_at === null
+                        ? {}
+                        : { title: formatUtc(s.last_success_at) })}
+                    >
+                      {lastSyncText(s.last_success_at)}
+                    </TableCell>
+                    <TableCell className="px-3">{scheduleText(s.every)}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </div>
+          <Collapsible open={editing} onOpenChange={setEditing}>
+            <CollapsibleTrigger asChild>
+              <Button variant="outline">
+                <ChevronDownIcon
+                  aria-hidden="true"
+                  className={editing ? "rotate-180 transition-transform" : "transition-transform"}
+                />
+                Edit schedules
+              </Button>
+            </CollapsibleTrigger>
+            <CollapsibleContent>
+              {editing ? (
+                <ScheduleForm
+                  streams={detail.streams}
+                  onSave={async (changes) => {
+                    setError(null);
+                    for (const [stream, every] of changes) {
+                      if (!(await change(stream, { every }))) return;
+                    }
+                    setEditing(false);
+                  }}
+                  onCancel={() => {
+                    setError(null);
+                    setEditing(false);
+                  }}
+                />
+              ) : null}
+            </CollapsibleContent>
+          </Collapsible>
+        </>
       )}
       {error === null ? null : <ErrorText>{error}</ErrorText>}
     </section>
   );
 }
 
-function StreamRow({
-  stream,
-  onChange,
+/**
+ * Every feed's schedule as one select and its history settings in words (zero-day lines hidden), saved
+ * together with one Save. The default schedule is the connector's own interval; never more often.
+ */
+function ScheduleForm({
+  streams,
+  onSave,
+  onCancel,
 }: {
-  stream: StreamInfo;
-  onChange: (
-    stream: string,
-    body: { enabled?: boolean; every?: string | null },
-  ) => Promise<boolean>;
+  streams: StreamInfo[];
+  onSave: (changes: [string, string | null][]) => Promise<void>;
+  onCancel: () => void;
 }) {
-  const [every, setEvery] = useState(stream.every);
-  const b = stream.backfill;
+  const [chosen, setChosen] = useState<Record<string, string>>(() =>
+    Object.fromEntries(streams.map((s) => [s.name, s.every])),
+  );
+  const [busy, setBusy] = useState(false);
   return (
-    <li className="space-y-2 rounded-md border border-border p-4">
-      <h3 className="font-mono font-semibold">{stream.name}</h3>
-      <label className="flex items-center gap-2 text-sm">
-        <input
-          type="checkbox"
-          checked={stream.enabled}
-          onChange={(event) => {
-            void onChange(stream.name, { enabled: event.target.checked });
-          }}
-        />
-        Pull this stream
-      </label>
-      <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-sm">
-        <dt className="text-muted-foreground">Schedule</dt>
-        <dd>
-          every {stream.every}
-          {stream.overridden ? ` (the connector plans every ${stream.declared_every})` : ""}
-        </dd>
-        <dt className="text-muted-foreground">Restatement window</dt>
-        <dd>re-reads the last {String(stream.restatement_days)} days on every pull</dd>
-        <dt className="text-muted-foreground">History depth</dt>
-        <dd>
-          {String(stream.backfill_depth_days)} days
-          {stream.retention_window_days === null
-            ? ""
-            : `; the source keeps ${String(stream.retention_window_days)} days`}
-        </dd>
-        <dt className="text-muted-foreground">Backfill</dt>
-        <dd>
-          {b.total === 0 ? (
-            "not started"
-          ) : (
-            <>
-              <progress
-                className="mr-2 align-middle"
-                max={b.total}
-                value={b.done}
-                aria-label={`Backfill of ${stream.name}`}
-              />
-              {`${String(b.done)} of ${String(b.total)} windows done`}
-              {b.failed > 0 ? `, ${String(b.failed)} failed` : ""}
-            </>
-          )}
-        </dd>
-        <dt className="text-muted-foreground">Last success</dt>
-        <dd>{stream.last_success_at === null ? "never" : formatUtc(stream.last_success_at)}</dd>
-      </dl>
-      <form
-        className="flex flex-wrap items-end gap-2"
-        aria-label={`Schedule of ${stream.name}`}
-        noValidate
-        onSubmit={(event) => {
-          event.preventDefault();
-          void onChange(stream.name, { every: every.trim() });
-        }}
-      >
-        <Field
-          label="Pull every"
-          hint={`For example 12h or 1d; not more often than ${stream.declared_every}.`}
-        >
-          {(id, hintId) => (
-            <Input
-              id={id}
-              className="w-32"
-              aria-describedby={hintId}
-              value={every}
-              onChange={(event) => {
-                setEvery(event.target.value);
-              }}
-            />
-          )}
-        </Field>
-        <Button type="submit" variant="outline">
-          Save the schedule
+    <form
+      aria-label="Feed schedules"
+      className="mt-3 space-y-4 rounded-md border border-border p-4"
+      noValidate
+      onSubmit={(event) => {
+        event.preventDefault();
+        const changes: [string, string | null][] = streams
+          .filter((s) => chosen[s.name] !== undefined && chosen[s.name] !== s.every)
+          .map((s) => {
+            const every = chosen[s.name] ?? s.every;
+            return [s.name, every === s.declared_every ? null : every];
+          });
+        setBusy(true);
+        void onSave(changes).finally(() => {
+          setBusy(false);
+        });
+      }}
+    >
+      <ul className="space-y-4">
+        {streams.map((s) => {
+          const lines = [historyText(s), refreshText(s)].filter((l): l is string => l !== null);
+          const b = s.backfill;
+          return (
+            <li key={s.name} className="space-y-1">
+              <Field label={`Schedule of ${feedName(s.name)}`}>
+                {(id) => (
+                  <NativeSelect
+                    id={id}
+                    value={chosen[s.name] ?? s.every}
+                    onChange={(event) => {
+                      setChosen({ ...chosen, [s.name]: event.target.value });
+                    }}
+                  >
+                    {scheduleOptions(s).map((every) => (
+                      <NativeSelectOption key={every} value={every}>
+                        {scheduleText(every)}
+                        {every === s.declared_every ? " (default)" : ""}
+                      </NativeSelectOption>
+                    ))}
+                  </NativeSelect>
+                )}
+              </Field>
+              {lines.map((line) => (
+                <p key={line} className="text-sm text-muted-foreground">
+                  {line}
+                </p>
+              ))}
+              {b.total === 0 ? null : (
+                <p className="text-sm text-muted-foreground">
+                  <progress
+                    className="mr-2 align-middle"
+                    max={b.total}
+                    value={b.done}
+                    aria-label={`History import of ${feedName(s.name)}`}
+                  />
+                  {`History import: ${String(b.done)} of ${String(b.total)} parts done`}
+                  {b.failed > 0 ? `, ${String(b.failed)} failed` : ""}
+                </p>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      <div className="flex gap-2">
+        <Button type="submit" disabled={busy}>
+          Save
         </Button>
-        {stream.overridden ? (
-          <Button
-            type="button"
-            variant="outline"
-            onClick={() => {
-              void onChange(stream.name, { every: null }).then((ok) => {
-                if (ok) setEvery(stream.declared_every);
-              });
-            }}
-          >
-            Use the connector&apos;s schedule
-          </Button>
-        ) : null}
-      </form>
-    </li>
+        <Button type="button" variant="outline" onClick={onCancel}>
+          Cancel
+        </Button>
+      </div>
+    </form>
   );
 }
 
+/**
+ * Sync errors at the top of the page (P13.19, V-03), only when a pull failed: what failed, when, the
+ * source's words and what to do. A rejected key points at the credential; anything else can retry.
+ */
 function ErrorsSection({ detail }: { detail: ConnectionDetail }) {
+  const c = detail.connection;
+  if (detail.errors.length === 0) return null;
   return (
-    <section className="space-y-2" aria-labelledby="connection-errors">
-      <h2 id="connection-errors" className="text-lg font-semibold">
-        Recent errors
+    <section
+      className="space-y-3 rounded-md border border-destructive p-4"
+      aria-labelledby="connection-errors"
+    >
+      <h2 id="connection-errors" className="flex items-center gap-2 text-lg font-semibold">
+        <TriangleAlertIcon aria-hidden="true" className="size-5 text-destructive" />
+        Sync errors
       </h2>
-      {detail.errors.length === 0 ? (
-        <p className="text-muted-foreground">No failed pull.</p>
-      ) : (
-        <ul className="space-y-2 text-sm" aria-label="Recent errors">
-          {detail.errors.map((e, index) => (
-            <li
-              key={`${e.stream}/${String(index)}`}
-              className="rounded-md border border-border p-3"
-            >
-              <p className="font-medium">
-                {e.stream} · {e.kind}
-                {e.window_start === null ? "" : ` · ${e.window_start} to ${e.window_end ?? "…"}`}
-                {e.failed_at === null ? "" : ` · ${formatUtc(e.failed_at)}`}
-              </p>
-              <p className="font-mono break-words">{e.error}</p>
-            </li>
-          ))}
-        </ul>
-      )}
+      <p className="text-sm">
+        {c.status === "auth_error"
+          ? `${c.display_name} rejected the saved key, so MIA stopped syncing it. Replace the key below; MIA then fills in the days it missed.`
+          : "MIA retries a failed sync on its own. Use Sync now to try again at once."}
+      </p>
+      {c.status === "auth_error" ? (
+        <Button variant="outline" asChild>
+          <a href="#connection-credential">Replace key</a>
+        </Button>
+      ) : null}
+      <ul className="space-y-2 text-sm" aria-label="Sync errors">
+        {detail.errors.map((e, index) => (
+          <li key={`${e.stream}/${String(index)}`} className="rounded-md border border-border p-3">
+            <p className="font-medium">
+              {feedName(e.stream)} · {pullKindText(e.kind)}
+              {e.window_start === null ? "" : ` · ${e.window_start} to ${e.window_end ?? "…"}`}
+              {e.failed_at === null ? null : (
+                <>
+                  {" · "}
+                  <LocalTime value={e.failed_at} />
+                </>
+              )}
+            </p>
+            <p className="font-mono break-words">{e.error}</p>
+          </li>
+        ))}
+      </ul>
     </section>
   );
+}
+
+/**
+ * "Disconnect" (P13.19, V-08) in a danger-zone card: the confirm names the source and the projects it
+ * is in. MIA stops syncing and deletes the saved keys; data already synced stays (U-04).
+ */
+function DangerZone({ detail }: { detail: ConnectionDetail }) {
+  const client = useApi();
+  const update = useConnectionUpdate();
+  const c = detail.connection;
+  const [error, setError] = useState<string | null>(null);
+  const connected = c.credential_set || c.writes_enabled;
+  const projectNames = c.projects.map((p) => p.name);
+
+  async function disconnect() {
+    setError(null);
+    const { data, error: failure } = await client.DELETE("/api/connections/{connection_id}", {
+      params: { path: { connection_id: c.connection_id } },
+    });
+    if (data === undefined) {
+      setError(errorMessage(failure, "The connection could not be disconnected."));
+      return;
+    }
+    update(data);
+  }
+
+  return (
+    <section
+      className="space-y-3 rounded-md border border-destructive/60 p-4"
+      aria-labelledby="connection-danger"
+    >
+      <h2 id="connection-danger" className="text-lg font-semibold">
+        Danger zone
+      </h2>
+      {connected ? (
+        <>
+          <p className="text-sm">
+            Disconnect {c.display_name}: MIA stops syncing it and deletes the saved key. Data
+            already synced stays.
+          </p>
+          <AlertDialog>
+            <AlertDialogTrigger asChild>
+              <Button variant="destructive">Disconnect</Button>
+            </AlertDialogTrigger>
+            <AlertDialogContent>
+              <AlertDialogHeader>
+                <AlertDialogTitle>Disconnect {c.display_name}?</AlertDialogTitle>
+                <AlertDialogDescription>
+                  MIA stops syncing {c.display_name} and deletes its saved key
+                  {c.writes_enabled ? " and its write key" : ""}. Data already synced stays
+                  {projectNames.length === 0 ? "." : ` in ${joinNames(projectNames)}.`} To connect
+                  it again, save a new key on this page.
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogCancel>Cancel</AlertDialogCancel>
+                <AlertDialogAction variant="destructive" onClick={() => void disconnect()}>
+                  Disconnect
+                </AlertDialogAction>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
+        </>
+      ) : (
+        <p className="text-sm text-muted-foreground">
+          {c.status === "disconnected"
+            ? "Disconnected: MIA doesn't sync this source. Data already synced stays. Save a new key above to connect it again."
+            : "Nothing to disconnect: no key is saved."}
+        </p>
+      )}
+      {error === null ? null : <ErrorText>{error}</ErrorText>}
+    </section>
+  );
+}
+
+/** "Run Club", "Run Club and Snap Notes", "A, B and C". */
+function joinNames(names: string[]): string {
+  if (names.length <= 1) return names.join("");
+  return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1] ?? ""}`;
 }

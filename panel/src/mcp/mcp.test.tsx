@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { beforeEach, describe, expect, it } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { App } from "@/app";
 import {
@@ -14,12 +14,30 @@ import {
   type OAuthSection,
   setCsrfToken,
 } from "@/api/client";
+import {
+  clientsFor,
+  clientSteps,
+  defaultTokenName,
+  hasPlaceholder,
+  lastCallText,
+  shellQuote,
+  TOKEN_PLACEHOLDER,
+} from "@/mcp/clients";
+import { TERMINAL_CLASS } from "@/mcp/connect-tab";
 import { createAppRouter } from "@/router";
 import { expectAccessible } from "@/test/axe";
 
 const SECRET = "mia_issued_once_token_value";
 const CLIENT_SECRET = "mia_cs_shown_once_client_secret";
 const CIMD_ID = "https://claude.ai/oauth/mcp-oauth-client-metadata";
+const LOCAL = "http://127.0.0.1:8790/mcp";
+
+/** A FakeMcp with a public HTTPS address, so OAuth is on and remote agents can connect. */
+function remoteServer(): FakeMcp {
+  const server = new FakeMcp();
+  server.publicUrl = "https://mia.example";
+  return server;
+}
 
 function token(overrides: Partial<McpTokenInfo>): McpTokenInfo {
   return {
@@ -75,6 +93,7 @@ class FakeMcp {
   ];
 
   dcr = false;
+  publicUrl: string | null = null;
   clients: OAuthClientInfo[] = [
     {
       client_id: "mia_client_dyn",
@@ -98,8 +117,8 @@ class FakeMcp {
 
   oauth(): OAuthSection {
     return {
-      enabled: true,
-      issuer: "https://mia.example",
+      enabled: this.publicUrl !== null,
+      issuer: this.publicUrl,
       dcr_enabled: this.dcr,
       clients: this.clients,
       grants: this.grants,
@@ -108,8 +127,8 @@ class FakeMcp {
 
   tab(): McpTab {
     return {
-      endpoint: "http://127.0.0.1:8790/mcp",
-      public_url: null,
+      endpoint: this.publicUrl === null ? LOCAL : `${this.publicUrl}/mcp`,
+      public_url: this.publicUrl,
       tokens: this.tokens,
       projects: [
         { project_id: "p-run", name: "Run Club" },
@@ -236,48 +255,347 @@ function renderPanel(server: FakeMcp, path = "/agents") {
   return render(<App router={createAppRouter({ initialPath: path })} client={client} />);
 }
 
+let copied: string[] = [];
+
 beforeEach(() => {
   setCsrfToken(null);
+  copied = [];
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: {
+      writeText: vi.fn((text: string) => {
+        copied.push(text);
+        return Promise.resolve();
+      }),
+    },
+  });
 });
 
-describe("MCP tab", () => {
-  it("shows the endpoint and lists the tokens without the token itself", async () => {
+/** Radix tabs switch on a primary mouse down. */
+async function openTab(name: string) {
+  fireEvent.mouseDown(await screen.findByRole("tab", { name }), { button: 0 });
+}
+
+async function openAdvanced() {
+  fireEvent.click(await screen.findByText("Advanced: register an OAuth client manually"));
+}
+
+/** The place and client choices of the connect flow are radio groups (P13.21). */
+async function choose(name: string) {
+  fireEvent.click(await screen.findByRole("radio", { name: new RegExp(`^${name}`) }));
+}
+
+async function createToken(name: string) {
+  const field = await screen.findByLabelText("Token name");
+  fireEvent.change(field, { target: { value: name } });
+  fireEvent.click(screen.getByRole("button", { name: "Create token" }));
+  await screen.findByText("Copy this token now. You can't view it again.");
+}
+
+describe("Agents page (P13.11)", () => {
+  it("has the three tabs and opens on Connect your agent", async () => {
     renderPanel(new FakeMcp());
-    await screen.findByRole("heading", { level: 1, name: "MCP" });
-    expect(await screen.findByText("http://127.0.0.1:8790/mcp")).toBeInTheDocument();
-    const list = screen.getByRole("list", { name: "Tokens" });
+    await screen.findByRole("heading", { level: 1, name: "Agents" });
+    const tabs = within(await screen.findByRole("tablist", { name: "Agents sections" }));
+    expect(tabs.getAllByRole("tab").map((t) => t.textContent)).toEqual([
+      "Connect your agent",
+      "Access tokens",
+      "Recent calls",
+    ]);
+    expect(tabs.getByRole("tab", { name: "Connect your agent" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+  });
+});
+
+describe("Agent connection starts with where the agent runs (P13.21)", () => {
+  it("asks where the agent runs first, in the order place, client, token, steps", async () => {
+    renderPanel(new FakeMcp());
+    const headings = await screen.findAllByRole("heading", { level: 2 });
+    expect(headings.map((h) => h.textContent)).toEqual([
+      "1. Where does your agent run?",
+      "2. Pick your client",
+      "3. Create an access token",
+      "4. Set up Claude Desktop",
+      "Try asking",
+    ]);
+    // without a public address the default place is this server, and ChatGPT is not offered there
+    expect(screen.getByRole("radio", { name: /^On this server/ })).toBeChecked();
+    const clients = screen.getByRole("group", { name: "Client" });
+    expect(
+      within(clients)
+        .getAllByRole("radio")
+        .map((r) => r.parentElement?.textContent),
+    ).toEqual(["Claude Desktop", "Claude Code", "Cursor", "Other"]);
+  });
+
+  it("blocks another computer without a public HTTPS address and links to Settings (V-02)", async () => {
+    renderPanel(new FakeMcp());
+    await choose("On another computer");
+    expect(
+      screen.getByText(
+        "Your agent runs on another computer, so MIA needs a public HTTPS address first.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Set up remote access" })).toHaveAttribute(
+      "href",
+      "/settings/general",
+    );
+    // nothing that cannot work: no client choice, no token form, no steps
+    expect(screen.queryByRole("group", { name: "Client" })).toBeNull();
+    expect(screen.queryByLabelText("Token name")).toBeNull();
+    await choose("On this server");
+    expect(await screen.findByLabelText("Token name")).toBeInTheDocument();
+  });
+
+  // Regression (P13.27, R-11): Claude Desktop on "On this server" got a 127.0.0.1 address with no word
+  // that a desktop client usually runs on the owner's own computer.
+  it("warns when a desktop client is set up on this server without a public address", async () => {
+    renderPanel(new FakeMcp());
+    await screen.findByLabelText("Token name");
+    const warning = () => document.querySelector("[data-desktop-warning]");
+    expect(warning()).toHaveTextContent("Claude Desktop usually runs on your own computer.");
+    expect(
+      within(warning() as HTMLElement).getByRole("link", { name: "Set up remote access" }),
+    ).toHaveAttribute("href", "/settings/general");
+    await choose("Cursor");
+    expect(warning()).toHaveTextContent("Cursor usually runs on your own computer.");
+    await choose("Claude Code");
+    expect(warning()).toBeNull();
+    // with a public address the place defaults to another computer; this server then needs no warning
+    cleanup();
+    renderPanel(remoteServer());
+    await screen.findByLabelText("Token name");
+    await choose("On this server");
+    expect(await screen.findByLabelText("Token name")).toBeInTheDocument();
+    expect(warning()).toBeNull();
+  });
+
+  it("defaults to another computer with a public address and offers ChatGPT without a token", async () => {
+    renderPanel(remoteServer());
+    expect(await screen.findByRole("radio", { name: /^On another computer/ })).toBeChecked();
+    expect(screen.getByLabelText("Token name")).toHaveValue("Claude Desktop on my computer");
+    await choose("ChatGPT");
+    expect(screen.queryByLabelText("Token name")).toBeNull();
+    expect(
+      screen.getByText("ChatGPT signs in to MIA with your panel password instead of a token."),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "ChatGPT connector URL" })).toHaveTextContent(
+      "https://mia.example/mcp",
+    );
+    expect(screen.getByRole("button", { name: "Copy ChatGPT connector URL" })).toBeEnabled();
+  });
+
+  it("names the token after the client and the place (U-28)", async () => {
+    renderPanel(new FakeMcp());
+    expect(await screen.findByLabelText("Token name")).toHaveValue("Claude Desktop on this server");
+    await choose("Cursor");
+    expect(screen.getByLabelText("Token name")).toHaveValue("Cursor on this server");
+  });
+
+  it("disables Copy on any block that still holds the placeholder, then fills the token in (V-07)", async () => {
+    const server = new FakeMcp();
+    renderPanel(server);
+    await choose("Claude Code");
+    expect(screen.getByRole("region", { name: "Claude Code command" })).toHaveTextContent(
+      TOKEN_PLACEHOLDER,
+    );
+    const copy = screen.getByRole("button", { name: "Copy Claude Code command" });
+    expect(copy).toBeDisabled();
+    expect(copy).toHaveAccessibleDescription("Create a token above first.");
+    // a block without the placeholder stays copyable
+    expect(screen.getByRole("button", { name: "Copy Claude Code check command" })).toBeEnabled();
+
+    await createToken("laptop 2");
+    expect(server.requests[0]?.body).toEqual({
+      name: "laptop 2",
+      scopes: ["read"],
+      projects: null,
+      user_level_tables: true,
+    });
+    const command =
+      "claude mcp add --transport http mia http://127.0.0.1:8790/mcp --header " +
+      `'Authorization: Bearer ${SECRET}'`;
+    expect(screen.getByRole("region", { name: "Claude Code command" })).toHaveTextContent(command);
+    expect(screen.getByRole("region", { name: "Your new token" })).toHaveTextContent(SECRET);
+    expect(screen.queryByText("Create a token above first.")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Copy Claude Code command" }));
+    await waitFor(() => {
+      expect(copied).toEqual([command]);
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Copy Claude Code check command" }));
+    await waitFor(() => {
+      expect(copied[1]).toBe("/mcp");
+    });
+    expect(screen.getByText("Claude Code command copied")).toHaveAttribute("role", "status");
+    for (const text of copied) expect(text.trimStart().startsWith("$")).toBe(false);
+
+    // Claude Desktop takes the token as an install setting
+    await choose("Claude Desktop");
+    expect(screen.getByRole("region", { name: "MIA MCP token" })).toHaveTextContent(SECRET);
+    expect(screen.getByRole("region", { name: "MIA MCP URL" })).toHaveTextContent(LOCAL);
+
+    // the new token shows up under Access tokens without the secret (U-08)
+    await openTab("Access tokens");
+    const list = await screen.findByRole("list", { name: "Tokens" });
+    await within(list).findByText("laptop 2");
+    expect(list).not.toHaveTextContent(SECRET);
+
+    await openTab("Connect your agent");
+    fireEvent.click(screen.getByRole("button", { name: "Done, hide the token" }));
+    expect(document.body).not.toHaveTextContent(SECRET);
+    expect(screen.getByLabelText("Token name")).toBeInTheDocument();
+  });
+
+  it("shows the endpoint once, inside the chosen client's steps (V-26)", async () => {
+    renderPanel(new FakeMcp());
+    await screen.findByLabelText("Token name");
+    expect(screen.queryByRole("region", { name: "MCP endpoint" })).toBeNull();
+    const withEndpoint = screen
+      .getAllByRole("region")
+      .filter((r) => r.tagName === "PRE" && r.textContent.includes(LOCAL));
+    expect(withEndpoint.map((r) => r.getAttribute("aria-label"))).toEqual(["MIA MCP URL"]);
+    await choose("Other");
+    expect(
+      screen
+        .getAllByRole("region")
+        .filter((r) => r.tagName === "PRE" && r.textContent === LOCAL)
+        .map((r) => r.getAttribute("aria-label")),
+    ).toEqual(["MCP server URL"]);
+  });
+
+  it("downloads the Claude Desktop extension from the panel; the command line is optional (V-02)", async () => {
+    renderPanel(new FakeMcp());
+    const steps = await screen.findByRole("list", { name: "Claude Desktop steps" });
+    const download = within(steps).getByRole("link", { name: "Download mia.mcpb" });
+    expect(download).toHaveAttribute("href", "/api/mcp/bundle");
+    expect(download).toHaveAttribute("download", "mia.mcpb");
+    // the docker command is only under a closed disclosure, never a numbered step
+    const summary = within(steps).getByText("Prefer the command line?");
+    expect(summary.closest("details")).not.toHaveAttribute("open");
+    expect(
+      within(steps)
+        .getAllByRole("heading", { level: 3 })
+        .map((h) => h.textContent),
+    ).toEqual([
+      // P13.28 (R-18): lettered under "4. Set up Claude Desktop", never a second 1, 2, 3
+      "4a. Download MIA extension",
+      "4b. Install it in Claude Desktop",
+      "4c. Check the connection",
+    ]);
+    expect(
+      clientSteps("claude_desktop", { endpoint: LOCAL, token: null })[0]?.code,
+    ).toBeUndefined();
+  });
+
+  it("says Waiting for first call… until the call log has one, then Last call N min ago", async () => {
+    const server = new FakeMcp();
+    server.calls = [];
+    renderPanel(server);
+    await choose("Claude Code");
+    expect(await screen.findByText("Waiting for first call…")).toBeInTheDocument();
+    expect(lastCallText(null)).toBe("Waiting for first call…");
+    const now = new Date("2026-10-31T09:14:30Z");
+    expect(lastCallText("2026-10-31T09:02:00Z", now)).toBe("Last call 12 min ago");
+    expect(lastCallText("2026-10-31T09:14:10Z", now)).toBe("Last call just now");
+    expect(lastCallText("2026-10-01T09:14:10Z", now)).toBe("Last call on Oct 1, 2026");
+  });
+
+  it("shows the newest call from the existing call log on the check step", async () => {
+    renderPanel(new FakeMcp());
+    await choose("Cursor");
+    const steps = await screen.findByRole("list", { name: "Cursor steps" });
+    const last = await within(steps).findByText(/^Last call /);
+    expect(last).toHaveTextContent(/^Last call .* · ci$/);
+    expect(last.closest("[role=status]")).not.toBeNull();
+  });
+
+  it("offers ChatGPT only for another computer and names tokens per place", () => {
+    expect(clientsFor("server").map((c) => c.id)).not.toContain("chatgpt");
+    expect(clientsFor("remote").map((c) => c.id)).toContain("chatgpt");
+    expect(defaultTokenName("claude_code", "server")).toBe("Claude Code on this server");
+    expect(defaultTokenName("cursor", "remote")).toBe("Cursor on my computer");
+    expect(hasPlaceholder(`Bearer ${TOKEN_PLACEHOLDER}`)).toBe(true);
+    expect(hasPlaceholder("Bearer mia_t")).toBe(false);
+  });
+
+  it("gives every client numbered steps ending in a check step, with copy text free of prompts", () => {
+    const ctx = { endpoint: "https://mia.example/mcp", token: "mia_t" };
+    for (const client of ["claude_desktop", "claude_code", "chatgpt", "cursor", "other"] as const) {
+      const steps = clientSteps(client, ctx);
+      expect(steps.at(-1)?.check).toBe(true);
+      for (const code of steps.flatMap((s) => s.code ?? [])) {
+        expect(code.text.startsWith("$")).toBe(false);
+        expect(code.text.startsWith("#")).toBe(false);
+      }
+    }
+    expect(clientSteps("claude_code", ctx).at(-1)?.text).toContain(
+      "run /mcp and see mia connected",
+    );
+    expect(JSON.parse(clientSteps("cursor", ctx)[0]?.code?.[0]?.text ?? "")).toEqual({
+      mcpServers: { mia: { url: ctx.endpoint, headers: { Authorization: "Bearer mia_t" } } },
+    });
+    expect(JSON.stringify(clientSteps("chatgpt", ctx))).not.toContain("mia_t");
+    expect(shellQuote("a b'c")).toBe(`'a b'"'"'c'`);
+    expect(shellQuote("https://mia.example/mcp")).toBe("https://mia.example/mcp");
+  });
+
+  it("puts the try-asking prompts under the line that MIA stores and the agent computes (U-01)", async () => {
+    renderPanel(new FakeMcp());
+    const heading = await screen.findByRole("heading", { level: 2, name: "Try asking" });
+    const section = heading.closest("section") as HTMLElement;
+    expect(section).toHaveTextContent("MIA stores the data; your agent does the math.");
+    expect(within(section).getAllByRole("listitem").length).toBeGreaterThanOrEqual(3);
+  });
+
+  it("renders terminal blocks in the foreground-on-muted pair and wraps long lines", async () => {
+    renderPanel(new FakeMcp());
+    await choose("Claude Code");
+    const block = await screen.findByRole("region", { name: "Claude Code command" });
+    // the rendered-contrast e2e holds foreground on muted to AA in both themes
+    expect(block.className).toBe(TERMINAL_CLASS);
+    expect(TERMINAL_CLASS).toContain("bg-muted");
+    expect(TERMINAL_CLASS).toContain("text-foreground");
+    expect(TERMINAL_CLASS).toContain("whitespace-pre-wrap");
+    expect(block).toHaveAttribute("tabindex", "0");
+  });
+});
+
+describe("Agents page tokens and calls", () => {
+  it("lists the tokens without the token itself", async () => {
+    renderPanel(new FakeMcp());
+    await openTab("Access tokens");
+    const list = await screen.findByRole("list", { name: "Tokens" });
     const rows = within(list).getAllByRole("listitem");
     expect(rows).toHaveLength(2);
     expect(rows[0]).toHaveTextContent("laptop");
     expect(rows[0]).toHaveTextContent("ProjectsAll projects");
     expect(rows[0]).toHaveTextContent("TablesEvery table");
-    expect(rows[1]).toHaveTextContent("Scopesread, propose");
+    expect(rows[1]).toHaveTextContent("PermissionsRead data, Suggest ad changes");
     expect(rows[1]).toHaveTextContent("ProjectsSnap Notes");
     expect(rows[1]).toHaveTextContent("user-level tables refused");
     expect(document.body).not.toHaveTextContent(SECRET);
   });
 
-  it("creates a token for selected projects and shows it once with the client snippets", async () => {
+  it("creates a token for selected projects with validation", async () => {
     const server = new FakeMcp();
     renderPanel(server);
     const name = await screen.findByLabelText("Token name");
-    fireEvent.click(screen.getByRole("button", { name: "Create a token" }));
+    fireEvent.change(name, { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create token" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Give the token a name");
 
     fireEvent.change(name, { target: { value: "cursor" } });
-    fireEvent.click(screen.getByLabelText(/^Propose/));
+    fireEvent.click(screen.getByLabelText(/^Suggest ad changes/));
     fireEvent.click(screen.getByLabelText("Selected projects only"));
-    fireEvent.click(screen.getByRole("button", { name: "Create a token" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create token" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Choose at least one project");
     const projects = screen.getByRole("list", { name: "Projects this token may read" });
     fireEvent.click(within(projects).getByLabelText("Run Club"));
-    fireEvent.click(screen.getByRole("button", { name: "Create a token" }));
-
-    await screen.findByText(/shown only now/);
-    expect(screen.getByRole("region", { name: "Token configuration" })).toHaveTextContent(SECRET);
-    for (const label of ["Claude Code", "Cursor", "Codex", "Gemini CLI"]) {
-      expect(screen.getByRole("heading", { level: 4, name: label })).toBeInTheDocument();
-    }
+    fireEvent.click(screen.getByRole("button", { name: "Create token" }));
+    await screen.findByText("Copy this token now. You can't view it again.");
     expect(server.requests).toEqual([
       {
         method: "POST",
@@ -290,40 +608,55 @@ describe("MCP tab", () => {
         },
       },
     ]);
-    const list = await screen.findByRole("list", { name: "Tokens" });
-    await within(list).findByText("cursor");
-
-    fireEvent.click(screen.getByRole("button", { name: "Done, hide the token" }));
-    expect(document.body).not.toHaveTextContent(SECRET);
-    expect(screen.getByLabelText("Token name")).toBeInTheDocument();
   });
 
   it("shows why a token was refused", async () => {
     renderPanel(new FakeMcp());
     fireEvent.change(await screen.findByLabelText("Token name"), { target: { value: "taken" } });
-    fireEvent.click(screen.getByRole("button", { name: "Create a token" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create token" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("unknown project(s): p-gone");
   });
 
   it("revokes a token", async () => {
     const server = new FakeMcp();
     renderPanel(server);
+    await openTab("Access tokens");
     const list = await screen.findByRole("list", { name: "Tokens" });
     fireEvent.click(within(list).getByRole("button", { name: "Revoke laptop" }));
     const row = within(list).getAllByRole("listitem")[0] as HTMLElement;
-    await within(row).findByText("Revoked 2026-10-31 10:00 UTC");
+    await waitFor(() => {
+      expect(row).toHaveTextContent(/Revoked Oct 31(, 2026)?, 10:00 AM/);
+    });
     expect(within(row).queryByRole("button", { name: "Revoke laptop" })).toBeNull();
     expect(server.requests).toEqual([
       { method: "POST", path: "/api/mcp/tokens/tok_laptop/revoke", body: null },
     ]);
   });
 
+  it("says what to do before the first request and how fresh the list is (V-38, P13.23)", async () => {
+    const server = new FakeMcp();
+    server.calls = [];
+    renderPanel(server);
+    await openTab("Recent calls");
+    expect(
+      await screen.findByText("No requests yet. Ask your agent a question and it shows up here."),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/^Updated /)).toBeInTheDocument();
+    expect(screen.queryByText(/No MCP call yet/)).toBeNull();
+    // page sections are underline tabs (V-20)
+    expect(screen.getByRole("tablist", { name: "Agents sections" })).toHaveAttribute(
+      "data-variant",
+      "line",
+    );
+  });
+
   it("lists the recent calls newest first and filters them by token", async () => {
     renderPanel(new FakeMcp());
+    await openTab("Recent calls");
     const table = await screen.findByRole("table");
     const rows = within(table).getAllByRole("row").slice(1);
     expect(rows).toHaveLength(2);
-    expect(rows[0]).toHaveTextContent("2026-10-31 09:02 UTC");
+    expect(rows[0]).toHaveTextContent(/Oct 31(, 2026)?, 9:02 AM/);
     expect(rows[0]).toHaveTextContent("sql_query");
     // untrusted argument text is shown as text, never as markup (S-08)
     expect(rows[0]).toHaveTextContent('"sql": "SELECT <b>1</b>"');
@@ -335,16 +668,40 @@ describe("MCP tab", () => {
     await expect.poll(() => within(screen.getByRole("table")).getAllByRole("row").length).toBe(2);
   });
 
-  it("is linked from the Projects page", async () => {
+  it("is linked from the sidebar (P13.04)", async () => {
     renderPanel(new FakeMcp(), "/");
-    const nav = await screen.findByRole("navigation", { name: "Panel sections" });
-    expect(within(nav).getByRole("link", { name: "MCP" })).toHaveAttribute("href", "/agents");
+    const nav = await screen.findByRole("navigation", { name: "Main" });
+    expect(within(nav).getByRole("link", { name: "Agents" })).toHaveAttribute("href", "/agents");
   });
 });
 
 describe("MCP tab OAuth section (P10.02)", () => {
-  it("lists registered clients as text and the connected clients", async () => {
+  it("shows one line instead of the registration form while OAuth is off (V-16)", async () => {
     renderPanel(new FakeMcp());
+    await openTab("Access tokens");
+    const line = await screen.findByText(/^Using claude\.ai or ChatGPT\?/);
+    expect(line).toHaveTextContent(
+      "Using claude.ai or ChatGPT? They connect with sign-in instead of a token once you set up remote access.",
+    );
+    expect(within(line).getByRole("link", { name: "Set up remote access" })).toHaveAttribute(
+      "href",
+      "/settings/general",
+    );
+    expect(screen.queryByLabelText("Client name")).toBeNull();
+    expect(screen.queryByLabelText("Redirect URIs")).toBeNull();
+    expect(screen.queryByText(/Advanced: register an OAuth client manually/)).toBeNull();
+  });
+
+  it("puts manual registration under an Advanced disclosure while OAuth is on (V-16)", async () => {
+    renderPanel(remoteServer());
+    await openTab("Access tokens");
+    const summary = await screen.findByText("Advanced: register an OAuth client manually");
+    expect(summary.closest("details")).not.toHaveAttribute("open");
+  });
+
+  it("lists registered clients as text and the connected clients", async () => {
+    renderPanel(remoteServer());
+    await openTab("Access tokens");
     const clients = await screen.findByRole("list", { name: "Registered clients" });
     const row = within(clients).getAllByRole("listitem")[0] as HTMLElement;
     // a dynamic client's name is untrusted text: shown as text, never as markup
@@ -357,19 +714,21 @@ describe("MCP tab OAuth section (P10.02)", () => {
   });
 
   it("registers a confidential client and shows its secret once", async () => {
-    const server = new FakeMcp();
+    const server = remoteServer();
     renderPanel(server);
-    fireEvent.click(await screen.findByRole("button", { name: "Register the client" }));
+    await openTab("Access tokens");
+    await openAdvanced();
+    fireEvent.click(await screen.findByRole("button", { name: "Register client" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Give the client a name");
     fireEvent.change(screen.getByLabelText("Client name"), { target: { value: "Claude" } });
-    fireEvent.click(screen.getByRole("button", { name: "Register the client" }));
+    fireEvent.click(screen.getByRole("button", { name: "Register client" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("redirect URIs");
     fireEvent.change(screen.getByLabelText("Redirect URIs"), {
       target: { value: "https://claude.ai/api/mcp/auth_callback\n\n" },
     });
     fireEvent.click(screen.getByLabelText(/^Confidential client/));
-    fireEvent.click(screen.getByRole("button", { name: "Register the client" }));
-    await screen.findByText(/client secret is shown only now/);
+    fireEvent.click(screen.getByRole("button", { name: "Register client" }));
+    await screen.findByText(/Copy this client secret now/);
     expect(screen.getByRole("region", { name: "Client secret configuration" })).toHaveTextContent(
       CLIENT_SECRET,
     );
@@ -392,30 +751,35 @@ describe("MCP tab OAuth section (P10.02)", () => {
   });
 
   it("shows why a client was refused", async () => {
-    renderPanel(new FakeMcp());
+    renderPanel(remoteServer());
+    await openTab("Access tokens");
+    await openAdvanced();
     fireEvent.change(await screen.findByLabelText("Client name"), { target: { value: "bad" } });
     fireEvent.change(screen.getByLabelText("Redirect URIs"), {
       target: { value: "http://evil.example/cb" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "Register the client" }));
+    fireEvent.click(screen.getByRole("button", { name: "Register client" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("a redirect URI must be https");
   });
 
   it("revokes a client and a connection, and switches DCR", async () => {
-    const server = new FakeMcp();
+    const server = remoteServer();
     renderPanel(server);
+    await openTab("Access tokens");
     const clients = await screen.findByRole("list", { name: "Registered clients" });
     fireEvent.click(
-      within(clients).getByRole("button", { name: "Revoke the client Dynamic <i>Agent</i>" }),
+      within(clients).getByRole("button", { name: "Revoke client Dynamic <i>Agent</i>" }),
     );
-    await within(clients).findByText("Revoked 2026-10-31 11:00 UTC");
-    fireEvent.click(screen.getByRole("button", { name: `Revoke the access of ${CIMD_ID}` }));
+    await waitFor(() => {
+      expect(clients).toHaveTextContent(/Revoked Oct 31(, 2026)?, 11:00 AM/);
+    });
+    fireEvent.click(screen.getByRole("button", { name: `Revoke access for ${CIMD_ID}` }));
     await screen.findByText("No client has access.");
-    const dcr = screen.getByLabelText(/Allow Dynamic Client Registration/);
+    const dcr = screen.getByLabelText(/Allow apps to register themselves/);
     expect(dcr).not.toBeChecked();
     fireEvent.click(dcr);
     await waitFor(() => {
-      expect(screen.getByLabelText(/Allow Dynamic Client Registration/)).toBeChecked();
+      expect(screen.getByLabelText(/Allow apps to register themselves/)).toBeChecked();
     });
     expect(server.requests).toEqual([
       { method: "POST", path: "/api/mcp/oauth/clients/mia_client_dyn/revoke", body: null },
@@ -426,29 +790,35 @@ describe("MCP tab OAuth section (P10.02)", () => {
 });
 
 describe("MCP tab accessibility (P2.10)", () => {
-  it("has no critical or serious axe findings", async () => {
+  it("has no critical or serious axe findings on every tab", async () => {
     renderPanel(new FakeMcp());
+    await screen.findByRole("heading", { level: 2, name: "Try asking" });
+    await expectAccessible();
+    await openTab("Access tokens");
+    await screen.findByRole("list", { name: "Tokens" });
+    await expectAccessible();
+    await openTab("Recent calls");
     await screen.findByRole("table");
     await expectAccessible();
   });
 
   it("has no critical or serious axe findings with a client secret shown", async () => {
-    renderPanel(new FakeMcp());
+    renderPanel(remoteServer());
+    await openTab("Access tokens");
+    await openAdvanced();
     fireEvent.change(await screen.findByLabelText("Client name"), { target: { value: "x" } });
     fireEvent.change(screen.getByLabelText("Redirect URIs"), {
       target: { value: "https://x.example/cb" },
     });
     fireEvent.click(screen.getByLabelText(/^Confidential client/));
-    fireEvent.click(screen.getByRole("button", { name: "Register the client" }));
-    await screen.findByText(/client secret is shown only now/);
+    fireEvent.click(screen.getByRole("button", { name: "Register client" }));
+    await screen.findByText(/Copy this client secret now/);
     await expectAccessible();
   });
 
   it("has no critical or serious axe findings with a token shown", async () => {
     renderPanel(new FakeMcp());
-    fireEvent.change(await screen.findByLabelText("Token name"), { target: { value: "x" } });
-    fireEvent.click(screen.getByRole("button", { name: "Create a token" }));
-    await screen.findByText(/shown only now/);
+    await createToken("x");
     await expectAccessible();
   });
 });

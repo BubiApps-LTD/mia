@@ -3,12 +3,13 @@
 # GA4 export's daily tables events_YYYYMMDD read with the BigQuery Storage Read API (Arrow) into the raw
 # layer as is, D-1…D-3 read again, extract → Cloud Storage as the fallback path. No SDK.
 id: bigquery_bridge
-display_name: Firebase / BigQuery export
+display_name: Firebase raw events (BigQuery)
 category: analytics
 connection_level: account
 api_version: v1
 auth:
   type: service_account
+  setup_minutes: 20
   credential_schema:
     type: object
     required: [service_account_json]
@@ -23,7 +24,7 @@ auth:
         writeOnly: true
       extract_bucket:
         type: string
-        title: Extract bucket (optional)
+        title: Extract bucket
         description: >-
           A Cloud Storage bucket for the fallback path, e.g. gs://my-mia-exports. Only used when the
           BigQuery Storage Read API is not available; MIA writes Parquet files under mia-bigquery-bridge/
@@ -31,14 +32,17 @@ auth:
         pattern: "^((gs://)?[a-z0-9][a-z0-9._-]{1,220}[a-z0-9]/?)?$"
       property_time_zone:
         type: string
-        title: GA4 property time zone (optional)
+        title: GA4 property time zone
         description: >-
           The GA4 property's reporting time zone, e.g. Europe/Istanbul. Leave empty when the service account
           is a Viewer on the GA4 property; MIA then reads it from the property.
   guides:
-    - https://support.google.com/analytics/answer/9358801
-    - https://support.google.com/firebase/answer/6318765
-    - https://cloud.google.com/bigquery/docs/reference/storage
+    - title: "Analytics Help: BigQuery export"
+      url: https://support.google.com/analytics/answer/9358801
+    - title: "Firebase Help: link Firebase to BigQuery"
+      url: https://support.google.com/firebase/answer/6318765
+    - title: "BigQuery docs: Storage Read API"
+      url: https://cloud.google.com/bigquery/docs/reference/storage
   notice: >-
     Deep mode needs the BigQuery export of your Firebase / GA4 property (daily export; streaming export is
     paid and lacks attribution fields). In the BigQuery sandbox tables are deleted after 60 days, so MIA has

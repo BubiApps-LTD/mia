@@ -8,22 +8,16 @@ import { ErrorText, Field } from "@/components/form";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
-type Scope = McpTokenInfo["scopes"][number];
+type Permission = McpTokenInfo["scopes"][number];
 type Project = McpTab["projects"][number];
 
-const CLIENT_LABELS: Record<string, string> = {
-  claude_code: "Claude Code",
-  cursor: "Cursor",
-  codex: "Codex",
-  gemini_cli: "Gemini CLI",
+const PERMISSION_LABELS: Record<Permission, string> = {
+  read: "Read data: browse tables and run queries",
+  propose:
+    "Suggest ad changes and request syncs. Each ad change waits for your approval in the panel.",
 };
 
-const SCOPE_LABELS: Record<Scope, string> = {
-  read: "Read: the read tools (catalog, queries, history)",
-  propose: "Propose: proposals and sync requests (you approve each change in the panel)",
-};
-
-const SCOPE_ORDER: Scope[] = ["read", "propose"];
+const PERMISSION_ORDER: Permission[] = ["read", "propose"];
 const NAME_MAX = 80;
 
 /** A configuration block with a copy button; the region scrolls sideways and is reachable by keyboard. */
@@ -58,24 +52,6 @@ export function CopyBlock({ label, text }: { label: string; text: string }) {
   );
 }
 
-/** The token and the client snippets right after creation: the only time the token is shown. */
-export function IssuedToken({ issued }: { issued: McpIssuedToken }) {
-  return (
-    <div className="space-y-4">
-      <p role="note" className="rounded-md border border-border p-3 font-medium">
-        The token is shown only now; MIA keeps only its hash.
-      </p>
-      <p>
-        Endpoint: <code>{issued.endpoint}</code>
-      </p>
-      <CopyBlock label="Token" text={issued.token} />
-      {Object.entries(issued.snippets).map(([clientId, snippet]) => (
-        <CopyBlock key={clientId} label={CLIENT_LABELS[clientId] ?? clientId} text={snippet} />
-      ))}
-    </div>
-  );
-}
-
 /**
  * Create an MCP token: name, scopes and all or selected projects. The panel MCP tab and the setup wizard's
  * step 8 use this same form and route (`POST /api/mcp/tokens`).
@@ -92,7 +68,7 @@ export function TokenCreateForm({
   const client = useApi();
   const id = useId();
   const [name, setName] = useState(defaultName);
-  const [scopes, setScopes] = useState<Scope[]>(["read"]);
+  const [scopes, setScopes] = useState<Permission[]>(["read"]);
   const [allProjects, setAllProjects] = useState(true);
   const [selected, setSelected] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -106,7 +82,7 @@ export function TokenCreateForm({
       return;
     }
     if (scopes.length === 0) {
-      setError("Choose at least one scope.");
+      setError("Choose at least one permission.");
       return;
     }
     if (!allProjects && selected.length === 0) {
@@ -117,7 +93,7 @@ export function TokenCreateForm({
     const { data, error: failure } = await client.POST("/api/mcp/tokens", {
       body: {
         name: name.trim(),
-        scopes: SCOPE_ORDER.filter((s) => scopes.includes(s)),
+        scopes: PERMISSION_ORDER.filter((s) => scopes.includes(s)),
         projects: allProjects ? null : selected,
         user_level_tables: true,
       },
@@ -146,8 +122,8 @@ export function TokenCreateForm({
         )}
       </Field>
       <fieldset className="space-y-1">
-        <legend className="text-sm font-medium">Scopes</legend>
-        {SCOPE_ORDER.map((scope) => (
+        <legend className="text-sm font-medium">Permissions</legend>
+        {PERMISSION_ORDER.map((scope) => (
           <label key={scope} className="flex items-center gap-2 text-sm">
             <input
               type="checkbox"
@@ -159,7 +135,7 @@ export function TokenCreateForm({
                 );
               }}
             />
-            {SCOPE_LABELS[scope]}
+            {PERMISSION_LABELS[scope]}
           </label>
         ))}
       </fieldset>
@@ -174,7 +150,7 @@ export function TokenCreateForm({
               setAllProjects(true);
             }}
           />
-          All projects (portfolio questions included)
+          All projects (lets your agent compare apps)
         </label>
         <label className="flex items-center gap-2 text-sm">
           <input
@@ -214,7 +190,7 @@ export function TokenCreateForm({
       </fieldset>
       {error === null ? null : <ErrorText>{error}</ErrorText>}
       <Button type="submit" disabled={busy}>
-        Create a token
+        Create token
       </Button>
     </form>
   );

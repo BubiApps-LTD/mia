@@ -141,7 +141,18 @@ def test_connector_level_declarations_are_required(key: str) -> None:
         (("egress_domains",), [], "egress_domains: must list at least one domain (U-05)"),
         (("rate_limit", "requests_per_second"), 0, "rate_limit.requests_per_second: must be a positive"),
         (("auth", "type"), "password", "auth.type: 'password' is not one of"),
-        (("auth", "guides"), ["http://example.com/guide"], "auth.guides[0]: must be an https URL"),
+        (("auth", "guides"), ["https://example.com/guide"], "auth.guides[0]: must be a mapping"),
+        (
+            ("auth", "guides"),
+            [{"title": "Example docs", "url": "http://example.com/guide"}],
+            "auth.guides[0].url: must be an https URL",
+        ),
+        (("auth", "guides"), [{"url": "https://example.com/guide"}], "auth.guides[0].title: is required"),
+        (
+            ("auth", "guides"),
+            [{"title": "Official setup guide 2", "url": "https://example.com/guide"}],
+            "auth.guides[0].title: must name where the link leads",
+        ),
         (("category",), "metrics", "category: 'metrics' is not one of"),
         (("id",), "mia", "id: 'mia' is reserved"),
     ],
@@ -154,6 +165,21 @@ def test_invalid_declarations_are_rejected(path: tuple[str | int, ...], value: o
     target[path[-1]] = value
     found = problems_of(raw)
     assert any(needle in p for p in found), found
+
+
+def test_a_user_oauth_source_names_the_field_its_sign_in_fills() -> None:
+    """P13.25: "Needs sign-in" reads whether this credential field is filled; only oauth2_user has one."""
+    raw = example()
+    raw["auth"]["sign_in_field"] = "token"
+    assert any("auth.sign_in_field: is only for auth.type oauth2_user" in p for p in problems_of(raw))
+    raw = example()
+    raw["auth"]["type"] = "oauth2_user"
+    raw["auth"].pop("sign_in_field", None)
+    assert any("auth.sign_in_field: must name the credential field" in p for p in problems_of(raw))
+    raw["auth"]["sign_in_field"] = "missing"
+    assert any("must be a property of auth.credential_schema" in p for p in problems_of(raw))
+    raw["auth"]["sign_in_field"] = "token"  # required in the example form
+    assert any("must not be required" in p for p in problems_of(raw))
 
 
 def test_duplicate_stream_names_are_rejected() -> None:

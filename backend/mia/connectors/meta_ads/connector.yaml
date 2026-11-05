@@ -8,6 +8,7 @@ connection_level: account
 api_version: v26.0
 auth:
   type: api_key
+  setup_minutes: 10
   credential_schema:
     type: object
     required: [access_token, ad_account_id]
@@ -26,8 +27,10 @@ auth:
         description: The ad account to read, e.g. act_123456789012345 (Ads Manager → account menu).
         pattern: "^(act_)?[0-9]{1,20}$"
   guides:
-    - https://developers.facebook.com/docs/marketing-api/system-users/overview
-    - https://developers.facebook.com/docs/marketing-api/insights/best-practices
+    - title: "Meta docs: system users"
+      url: https://developers.facebook.com/docs/marketing-api/system-users/overview
+    - title: "Meta docs: Insights API best practices"
+      url: https://developers.facebook.com/docs/marketing-api/insights/best-practices
   notice: >-
     MIA only reads with this token. Meta's default "Limited Access" tier has strict hourly limits; MIA reads
     the last 30 days first and fills older history in the background.

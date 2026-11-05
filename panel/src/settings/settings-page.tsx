@@ -2,6 +2,7 @@
 
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
+import { TriangleAlert } from "lucide-react";
 import { type ReactNode, type SyntheticEvent, useState } from "react";
 
 import { setCsrfToken, type SettingsState, type TotpEnrollmentInfo } from "@/api/client";
@@ -16,10 +17,18 @@ import {
   useSessions,
   useSettings,
 } from "@/api/queries";
+import { QueryFallback, QueryState } from "@/components/states";
 import { ErrorText, Field } from "@/components/form";
+import { SwitchField } from "@/components/switch-field";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { formatUtc } from "@/connections/shared";
+import { CopyCommand } from "@/components/copy-command";
+import { COMPOSE_PROJECT, copyKeyCommand, isContainerKeyPath, KEY_LOSS_LINE } from "@/lib/key-loss";
+import { PasswordInput } from "@/components/password-input";
+import { describeUserAgent } from "@/lib/user-agent";
+import { SETTINGS_PAGES } from "@/shell/nav";
+import { LocalTime } from "@/components/local-time";
 
 type LogLevel = "DEBUG" | "INFO" | "WARNING" | "ERROR" | "CRITICAL";
 const LOG_LEVELS: LogLevel[] = ["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"];
@@ -33,8 +42,11 @@ function formatBytes(size: number): string {
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <section aria-label={title} className="space-y-3 rounded-md border border-border p-4">
-      <h2 className="text-xl font-semibold">{title}</h2>
+    <section
+      aria-label={title}
+      className="space-y-3 rounded-lg border border-border bg-card p-4 [&_form]:max-w-[30rem]"
+    >
+      <h2 className="text-lg font-semibold">{title}</h2>
       {children}
     </section>
   );
@@ -57,32 +69,115 @@ function useSettingsUpdate() {
   };
 }
 
-/** The Settings page: public URL, backups, retention, security, update check, logs and about. */
-export function SettingsPage() {
-  const settings = useSettings();
+/**
+ * The Settings frame (P13.12): the title and the sub-page links, each one a URL (`/settings/<page>`);
+ * the chosen sub-page renders below.
+ */
+export function SettingsLayout({ children }: { children: ReactNode }) {
   return (
     <section className="space-y-6">
-      <nav aria-label="Breadcrumb" className="text-sm">
-        <Link to="/" className="underline">
-          Projects
-        </Link>
-      </nav>
       <h1 className="text-2xl font-semibold">Settings</h1>
-      {settings.isError ? <ErrorText>{settings.error.message}</ErrorText> : null}
-      {settings.data === undefined ? null : (
-        <>
-          <PublicUrlSection state={settings.data} />
-          <BackupsSection state={settings.data} />
-          <RetentionSection state={settings.data} />
-          <SecuritySection state={settings.data} />
-          <UpdateCheckSection state={settings.data} />
-          <RepoReadDenySection />
-          <LogsSection />
-          <AboutSection state={settings.data} />
-        </>
-      )}
+      <nav aria-label="Settings sections" className="border-b-2 border-border">
+        <ul className="-mb-0.5 flex flex-wrap gap-1">
+          {SETTINGS_PAGES.map(({ page, label }) => (
+            <li key={page}>
+              <Link
+                to={`/settings/${page}`}
+                activeOptions={{ exact: true, includeHash: false, includeSearch: false }}
+                className="inline-flex h-9 items-center border-b-2 border-transparent px-3 text-sm font-medium text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none aria-[current=page]:border-primary aria-[current=page]:text-foreground"
+              >
+                {label}
+              </Link>
+            </li>
+          ))}
+        </ul>
+      </nav>
+      {children}
     </section>
   );
+}
+
+/** Renders its children once the settings are loaded, or the error. */
+function WithSettings({ children }: { children: (state: SettingsState) => ReactNode }) {
+  const settings = useSettings();
+  return (
+    <QueryState query={settings} label="the settings" shape="detail">
+      {(state) => <div className="space-y-6">{children(state)}</div>}
+    </QueryState>
+  );
+}
+
+/** General: the public URL (remote access) and the update check. */
+export function SettingsGeneralPage() {
+  return (
+    <WithSettings>
+      {(state) => (
+        <>
+          <PublicUrlSection state={state} />
+          <UpdateCheckSection state={state} />
+        </>
+      )}
+    </WithSettings>
+  );
+}
+
+/** Security: password, two-factor sign-in, sessions and the master key (its path, never the key). */
+export function SettingsSecurityPage() {
+  return (
+    <WithSettings>
+      {(state) => (
+        <>
+          <Section title="Password">
+            <PasswordForm />
+          </Section>
+          <Section title="Two-factor sign-in">
+            <TotpSettings enabled={state.security.totp_enabled} />
+          </Section>
+          <Section title="Sessions">
+            <SessionsList />
+          </Section>
+          <MasterKeySection state={state} />
+        </>
+      )}
+    </WithSettings>
+  );
+}
+
+/** Backups: the local backups and how many to keep, and the data retention. */
+export function SettingsBackupsPage() {
+  return (
+    <WithSettings>
+      {(state) => (
+        <>
+          <BackupsSection state={state} />
+          <RetentionSection state={state} />
+        </>
+      )}
+    </WithSettings>
+  );
+}
+
+/** Repos: the files agents never read in connected repositories. */
+export function SettingsReposPage() {
+  return (
+    <div className="space-y-6">
+      <RepoReadDenySection />
+    </div>
+  );
+}
+
+/** Logs: the newest records of the running service. */
+export function SettingsLogsPage() {
+  return (
+    <div className="space-y-6">
+      <LogsSection />
+    </div>
+  );
+}
+
+/** About: version, license, data folder and the published generation. */
+export function SettingsAboutPage() {
+  return <WithSettings>{(state) => <AboutSection state={state} />}</WithSettings>;
 }
 
 // --- public URL ----------------------------------------------------------------------------------------
@@ -112,8 +207,9 @@ function PublicUrlSection({ state }: { state: SettingsState }) {
   return (
     <Section title="Public URL">
       <p className="text-sm">
-        The address remote agents use to reach MIA. Remote access is HTTPS only; TLS ends at your
-        reverse proxy or tunnel. Leave it empty for local use.
+        The HTTPS address agents on other computers use to reach MIA, usually through a reverse
+        proxy or a tunnel that holds the certificate. Leave it empty if your agents run on this
+        server.
       </p>
       <form
         className="space-y-3"
@@ -180,10 +276,21 @@ function BackupsSection({ state }: { state: SettingsState }) {
 
   return (
     <Section title="Backups">
+      <Alert variant="warning" role="note">
+        <TriangleAlert aria-hidden="true" />
+        <AlertTitle>Backups don&apos;t include your encryption key.</AlertTitle>
+        <AlertDescription>
+          <p data-key-loss="">{KEY_LOSS_LINE}</p>
+          <p>Keep a copy of the key file somewhere other than this server.</p>
+          <Link to="/settings/security" className="font-medium text-foreground underline">
+            Where&apos;s my encryption key?
+          </Link>
+        </AlertDescription>
+      </Alert>
       <p className="text-sm">
-        Daily local backups are kept in <code className="break-all">{backups.directory}</code>. They
-        sit on the same disk; copy them elsewhere for full recovery. The master key is never part of
-        a backup: keep it separately.
+        Daily local backups are kept in{" "}
+        <code className="font-mono break-all">{backups.directory}</code>. They sit on the same disk;
+        copy them elsewhere for full recovery.
       </p>
       <form className="flex flex-wrap items-end gap-2" onSubmit={(event) => void save(event)}>
         <Field label="Local backups to keep">
@@ -210,8 +317,8 @@ function BackupsSection({ state }: { state: SettingsState }) {
         <ul aria-label="Local backups" className="space-y-1 text-sm">
           {backups.files.map((file) => (
             <li key={file.name}>
-              <span className="font-mono">{file.name}</span> · {formatBytes(file.size_bytes)} ·{" "}
-              {formatUtc(file.modified_at)}
+              <LocalTime value={file.modified_at} /> · {formatBytes(file.size_bytes)} ·{" "}
+              <span className="font-mono text-muted-foreground">{file.name}</span>
             </li>
           ))}
         </ul>
@@ -246,11 +353,11 @@ function RetentionSection({ state }: { state: SettingsState }) {
   }
 
   return (
-    <Section title="Retention">
+    <Section title="Data retention">
       <form className="space-y-3" onSubmit={(event) => void save(event)}>
         <Field
-          label="Deep mode events: months to keep"
-          hint="Firebase deep mode events older than this are deleted in whole months; every deletion is logged."
+          label="Firebase raw events: months to keep"
+          hint="Older events are deleted a whole month at a time. Every deletion is logged."
         >
           {(id, hintId) => (
             <Input
@@ -267,16 +374,12 @@ function RetentionSection({ state }: { state: SettingsState }) {
             />
           )}
         </Field>
-        <label className="flex items-center gap-2 text-sm">
-          <input
-            type="checkbox"
-            checked={compaction}
-            onChange={(event) => {
-              setCompaction(event.target.checked);
-            }}
-          />
-          Merge the lake files of closed months into one file per month
-        </label>
+        <SwitchField
+          label="Compact older months to save disk space (recommended)"
+          hint="Merges the stored files of each closed month into one file."
+          checked={compaction}
+          onCheckedChange={setCompaction}
+        />
         <Button type="submit">Save retention</Button>
       </form>
       <Outcome saved={saved} error={error} />
@@ -286,8 +389,8 @@ function RetentionSection({ state }: { state: SettingsState }) {
 
 // --- security ------------------------------------------------------------------------------------------
 
-const ROTATION_TEXT: Record<SettingsState["security"]["master_key"]["rotation"], string> = {
-  ready: "Ready to rotate.",
+const ROTATION_TEXT: Record<SettingsState["security"]["master_key"]["rotation"], string | null> = {
+  ready: null,
   rotating:
     "A rotation started and has not finished. Run the command again to finish it; credentials cannot be saved until then.",
   restart_required:
@@ -296,49 +399,84 @@ const ROTATION_TEXT: Record<SettingsState["security"]["master_key"]["rotation"],
     "The key comes from MIA_MASTER_KEY and cannot be rotated in place. Put it in a key file first.",
 };
 
-function SecuritySection({ state }: { state: SettingsState }) {
+function MasterKeySection({ state }: { state: SettingsState }) {
   const key = state.security.master_key;
+  const fromFile = key.source !== "environment" && key.path !== null;
   return (
-    <Section title="Security">
-      <PasswordForm />
-      <TotpSettings enabled={state.security.totp_enabled} />
-      <SessionsList />
-      <div className="space-y-2">
-        <h3 className="text-lg font-semibold">Master key</h3>
-        <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-sm">
-          <dt className="text-muted-foreground">Key ID</dt>
-          <dd className="font-mono">{key.key_id}</dd>
-          <dt className="text-muted-foreground">Source</dt>
-          <dd>
-            {key.source === "environment"
-              ? "MIA_MASTER_KEY environment variable"
-              : `Key file ${key.path ?? ""}`}
-          </dd>
-        </dl>
+    <Section title="Encryption key">
+      <p className="text-sm">
+        This encryption key protects your saved source credentials. MIA never shows it here; keep a
+        copy of the key file away from this server.
+      </p>
+      <p className="text-sm" data-key-loss="">
+        {KEY_LOSS_LINE}
+      </p>
+      <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-sm">
+        <dt className="text-muted-foreground">Key ID</dt>
+        <dd className="font-mono">{key.key_id}</dd>
+        <dt className="text-muted-foreground">Kept in</dt>
+        <dd>
+          {fromFile ? "A key file on this server" : "The MIA_MASTER_KEY environment variable"}
+        </dd>
+        {fromFile ? (
+          <>
+            <dt className="text-muted-foreground">Key file path</dt>
+            <dd className="font-mono break-all">{key.path}</dd>
+          </>
+        ) : null}
+      </dl>
+      {fromFile && key.path !== null ? (
+        <div className="space-y-1 text-sm">
+          <h3 className="font-semibold">Copy key file off the server</h3>
+          {isContainerKeyPath(key.path) ? (
+            <p data-copy-key-line="">
+              This path is inside the MIA container. On the server the file sits next to{" "}
+              <code className="font-mono">compose.yaml</code> (or where{" "}
+              <code className="font-mono">MIA_MASTER_KEY_FILE</code> points). Run this on your
+              computer to copy it (<code className="font-mono">-p {COMPOSE_PROJECT}</code> is the
+              project name in <code className="font-mono">compose.yaml</code>; use yours if you
+              started MIA with another <code className="font-mono">-p</code>):
+            </p>
+          ) : (
+            <p data-copy-key-line="">Run this on your computer to copy the key file:</p>
+          )}
+          <CopyCommand label="the copy command" command={copyKeyCommand(key.path)} />
+          <p className="text-muted-foreground">
+            Store it in a password manager or on a drive you keep safe.
+          </p>
+        </div>
+      ) : null}
+      <h3 className="font-semibold">Rotate encryption key</h3>
+      <p className="text-sm">Use this if you think the key file leaked.</p>
+      {ROTATION_TEXT[key.rotation] === null ? null : (
         <p className="text-sm" role="status">
           {ROTATION_TEXT[key.rotation]}
         </p>
-        {key.rotate_command === null ? null : (
-          <>
-            <p className="text-sm">
-              Rotation re-wraps every stored credential with a new key. Run on the server, back up
-              the new key, then restart MIA:
-            </p>
-            <pre className="overflow-x-auto rounded bg-muted p-2 text-sm">
-              <code>{key.rotate_command}</code>
-            </pre>
-          </>
-        )}
-      </div>
+      )}
+      {key.rotate_command === null ? null : (
+        <>
+          <p className="text-sm">
+            It protects all saved credentials with a new key. Run this command on your server, back
+            up the new key, then restart MIA:
+          </p>
+          <CopyCommand label="the rotate command" command={key.rotate_command} />
+        </>
+      )}
     </Section>
   );
 }
 
+/**
+ * Change password (P13.28, R-20): every field has the sign-in page's show/hide switch, and the new
+ * password is typed twice, so a typo can't lock out the one admin. A mismatch is caught here and
+ * nothing is sent.
+ */
 function PasswordForm() {
   const client = useApi();
   const queryClient = useQueryClient();
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
+  const [repeat, setRepeat] = useState("");
   const [saved, setSaved] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -346,6 +484,10 @@ function PasswordForm() {
     event.preventDefault();
     setSaved(null);
     setError(null);
+    if (next !== repeat) {
+      setError("The new passwords don't match. Type the same password in both fields.");
+      return;
+    }
     const { data, error: failure } = await client.POST("/api/auth/password", {
       body: { current_password: current, new_password: next },
     });
@@ -358,17 +500,16 @@ function PasswordForm() {
     void queryClient.invalidateQueries({ queryKey: SESSIONS_QUERY_KEY });
     setCurrent("");
     setNext("");
+    setRepeat("");
     setSaved("Password changed. Every other session was signed out.");
   }
 
   return (
     <form className="space-y-3" onSubmit={(event) => void save(event)}>
-      <h3 className="text-lg font-semibold">Password</h3>
       <Field label="Current password">
         {(id) => (
-          <Input
+          <PasswordInput
             id={id}
-            type="password"
             autoComplete="current-password"
             value={current}
             onChange={(event) => {
@@ -379,14 +520,26 @@ function PasswordForm() {
       </Field>
       <Field label="New password" hint="12 to 1,024 characters.">
         {(id, hintId) => (
-          <Input
+          <PasswordInput
             id={id}
-            type="password"
             autoComplete="new-password"
             aria-describedby={hintId}
             value={next}
             onChange={(event) => {
               setNext(event.target.value);
+            }}
+          />
+        )}
+      </Field>
+      <Field label="Confirm new password">
+        {(id) => (
+          <PasswordInput
+            id={id}
+            autoComplete="new-password"
+            aria-invalid={repeat !== "" && repeat !== next ? true : undefined}
+            value={repeat}
+            onChange={(event) => {
+              setRepeat(event.target.value);
             }}
           />
         )}
@@ -403,6 +556,8 @@ function TotpSettings({ enabled }: { enabled: boolean }) {
   const [password, setPassword] = useState("");
   const [code, setCode] = useState("");
   const [enrollment, setEnrollment] = useState<TotpEnrollmentInfo | null>(null);
+  // V-41: the password is asked only after the owner chose to set up two-factor sign-in
+  const [starting, setStarting] = useState(false);
   const [saved, setSaved] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -436,6 +591,7 @@ function TotpSettings({ enabled }: { enabled: boolean }) {
       return;
     }
     setEnrollment(null);
+    setStarting(false);
     setCode("");
     setSaved("Two-factor sign-in is on.");
     refresh();
@@ -491,7 +647,6 @@ function TotpSettings({ enabled }: { enabled: boolean }) {
 
   return (
     <div className="space-y-3">
-      <h3 className="text-lg font-semibold">Two-factor sign-in</h3>
       {enabled ? (
         <form className="space-y-3" onSubmit={(event) => void disable(event)}>
           <p className="text-sm">On: sign-ins ask for a code from your authenticator app.</p>
@@ -501,18 +656,41 @@ function TotpSettings({ enabled }: { enabled: boolean }) {
             Turn off two-factor sign-in
           </Button>
         </form>
-      ) : enrollment === null ? (
-        <form className="space-y-3" onSubmit={(event) => void begin(event)}>
+      ) : enrollment === null && !starting ? (
+        <div className="space-y-3">
           <p className="text-sm">Off. Ask for a code from an authenticator app at every sign-in.</p>
-          {passwordField}
-          <Button type="submit" variant="outline">
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => {
+              setStarting(true);
+            }}
+          >
             Set up two-factor sign-in
           </Button>
+        </div>
+      ) : enrollment === null ? (
+        <form className="space-y-3" onSubmit={(event) => void begin(event)}>
+          <p className="text-sm">Enter your password to start.</p>
+          {passwordField}
+          <div className="flex gap-2">
+            <Button type="submit">Continue</Button>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => {
+                setStarting(false);
+                setPassword("");
+              }}
+            >
+              Cancel
+            </Button>
+          </div>
         </form>
       ) : (
         <form className="space-y-3" onSubmit={(event) => void confirm(event)}>
           <p className="text-sm">
-            Add this secret to your authenticator app. It is shown only now.{" "}
+            Add this secret to your authenticator app. Copy it now; you cannot view it again.{" "}
             <code className="rounded bg-muted px-1 break-all">{enrollment.secret}</code>
           </p>
           <p className="text-sm break-all text-muted-foreground">{enrollment.otpauth_uri}</p>
@@ -533,36 +711,67 @@ function SessionsList() {
   const sessions = useSessions();
   const [error, setError] = useState<string | null>(null);
 
-  async function revoke(sessionId: string) {
-    setError(null);
+  async function revoke(sessionId: string): Promise<boolean> {
     const { response, error: failure } = await client.DELETE("/api/auth/sessions/{session_id}", {
       params: { path: { session_id: sessionId } },
     });
     if (!response.ok) setError(errorMessage(failure, "The session was not signed out."));
+    return response.ok;
+  }
+
+  async function revokeOne(sessionId: string) {
+    setError(null);
+    await revoke(sessionId);
     void queryClient.invalidateQueries({ queryKey: SESSIONS_QUERY_KEY });
   }
 
+  async function revokeOthers(ids: string[]) {
+    setError(null);
+    for (const id of ids) {
+      if (!(await revoke(id))) break;
+    }
+    void queryClient.invalidateQueries({ queryKey: SESSIONS_QUERY_KEY });
+  }
+
+  const others = (sessions.data ?? []).filter((s) => !s.current).map((s) => s.session_id);
   return (
     <div className="space-y-2">
-      <h3 className="text-lg font-semibold">Sessions</h3>
-      {sessions.isError ? <ErrorText>{sessions.error.message}</ErrorText> : null}
+      <QueryFallback query={sessions} label="sessions" />
       {sessions.data === undefined ? null : (
-        <ul aria-label="Sessions" className="space-y-1 text-sm">
+        <ul aria-label="Sessions" className="divide-y divide-border text-sm">
           {sessions.data.map((session) => (
-            <li key={session.session_id} className="flex flex-wrap items-center gap-2">
-              <span>
-                {session.user_agent ?? "Unknown browser"} · signed in{" "}
-                {formatUtc(session.created_at)} · last seen {formatUtc(session.last_seen_at)}
-                {session.current ? " · this browser" : ""}
+            <li key={session.session_id} className="flex flex-wrap items-center gap-2 py-2">
+              <span className="flex-1">
+                <span className="font-medium">{describeUserAgent(session.user_agent)}</span>
+                {session.current ? " · This browser" : null} · Signed in{" "}
+                <LocalTime value={session.created_at} />
+                {session.current ? (
+                  " · Active now"
+                ) : (
+                  <>
+                    {" "}
+                    · Last active <LocalTime value={session.last_seen_at} />
+                  </>
+                )}
               </span>
               {session.current ? null : (
-                <Button size="sm" variant="outline" onClick={() => void revoke(session.session_id)}>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  aria-label={`Sign out ${describeUserAgent(session.user_agent)}`}
+                  onClick={() => void revokeOne(session.session_id)}
+                >
                   Sign out
                 </Button>
               )}
             </li>
           ))}
         </ul>
+      )}
+      {others.length === 0 ? null : (
+        <Button variant="outline" onClick={() => void revokeOthers(others)}>
+          Sign out all other sessions
+        </Button>
       )}
       {error === null ? null : <ErrorText>{error}</ErrorText>}
     </div>
@@ -587,14 +796,11 @@ function UpdateCheckSection({ state }: { state: SettingsState }) {
 
   return (
     <Section title="Update check">
-      <label className="flex items-center gap-2 text-sm">
-        <input
-          type="checkbox"
-          checked={state.update_check.enabled}
-          onChange={(event) => void toggle(event.target.checked)}
-        />
-        Check for new MIA versions
-      </label>
+      <SwitchField
+        label="Check for new MIA versions"
+        checked={state.update_check.enabled}
+        onCheckedChange={(next) => void toggle(next)}
+      />
       <p className="text-sm text-muted-foreground">
         Off by default. MIA sends no telemetry; with the check off it makes no request for it. When
         on, it asks api.github.com for the newest release once a day.
@@ -607,7 +813,11 @@ function UpdateCheckSection({ state }: { state: SettingsState }) {
 
 function UpdateCheckAnswer({ check }: { check: SettingsState["update_check"] }) {
   if (!check.enabled || !check.checked_at) return null;
-  const checked = `checked ${formatUtc(check.checked_at)}`;
+  const checked = (
+    <>
+      checked <LocalTime value={check.checked_at} />
+    </>
+  );
   if (check.error) {
     return (
       <p className="text-sm text-muted-foreground">
@@ -634,17 +844,17 @@ function UpdateCheckAnswer({ check }: { check: SettingsState["update_check"] }) 
   );
 }
 
-// --- repo read deny list (P8.03) -----------------------------------------------------------------------
+// --- files agents cannot access: the repo read deny list (P8.03) -----------------------------------------------------------------------
 
 function RepoReadDenySection() {
   const deny = useRepoReadDeny();
   return (
-    <Section title="Repo read deny list">
+    <Section title="Files agents cannot access">
       <p className="text-sm">
         Agents never read, search or list these files in connected repositories. The built-in list
         covers environment files, keys, certificates and keystores; add your own patterns below.
       </p>
-      {deny.isError ? <ErrorText>{deny.error.message}</ErrorText> : null}
+      <QueryFallback query={deny} label="the protected files" />
       {deny.data === undefined ? null : (
         <ReadDenyForm built={deny.data.built_in} extra={deny.data.extra} />
       )}
@@ -670,19 +880,31 @@ function ReadDenyForm({ built, extra }: { built: string[]; extra: string[] }) {
     const { data, error: failure } = await client.PUT("/api/github/read-deny", {
       body: { extra: patterns },
     });
-    if (data === undefined) setError(errorMessage(failure, "The deny list was not saved."));
+    if (data === undefined)
+      setError(errorMessage(failure, "Couldn't save the protected files. Try again."));
     else {
       queryClient.setQueryData(READ_DENY_QUERY_KEY, data);
       setText(data.extra.join("\n"));
-      setSaved("Deny list saved.");
+      setSaved("Protected files saved.");
     }
   }
 
   return (
     <>
-      <p className="text-sm text-muted-foreground">
-        Built in: <span className="font-mono break-all">{built.join(" ")}</span>
-      </p>
+      <div className="space-y-1 text-sm text-muted-foreground">
+        <p>Built in:</p>
+        {/* V-35: each pattern is one chip that wraps as a whole, never mid-word */}
+        <ul className="flex flex-wrap gap-1.5" aria-label="Built-in protected files">
+          {built.map((pattern) => (
+            <li
+              key={pattern}
+              className="rounded-md border border-border bg-muted px-1.5 py-0.5 font-mono text-xs break-normal whitespace-nowrap text-foreground"
+            >
+              {pattern}
+            </li>
+          ))}
+        </ul>
+      </div>
       <form className="space-y-2" onSubmit={(event) => void save(event)}>
         <Field label="Your patterns, one per line (a name such as *.secret, or a path such as config/prod/*)">
           {(id) => (
@@ -697,7 +919,7 @@ function ReadDenyForm({ built, extra }: { built: string[]; extra: string[] }) {
             />
           )}
         </Field>
-        <Button type="submit">Save</Button>
+        <Button type="submit">Save patterns</Button>
       </form>
       <Outcome saved={saved} error={error} />
     </>
@@ -716,7 +938,7 @@ function LogsSection() {
           {(id) => (
             <select
               id={id}
-              className="h-9 rounded-md border border-input bg-background px-2 text-sm"
+              className="h-9 rounded-md border-2 border-input bg-card px-2 text-sm"
               value={level}
               onChange={(event) => {
                 setLevel(event.target.value as LogLevel);
@@ -734,7 +956,7 @@ function LogsSection() {
           Refresh
         </Button>
       </div>
-      {logs.isError ? <ErrorText>{logs.error.message}</ErrorText> : null}
+      <QueryFallback query={logs} label="logs" />
       {logs.data === undefined ? null : logs.data.records.length === 0 ? (
         <p className="text-sm text-muted-foreground">No log records at this level.</p>
       ) : (
@@ -764,7 +986,7 @@ function AboutSection({ state }: { state: SettingsState }) {
   return (
     <Section title="About">
       <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-sm">
-        <dt className="text-muted-foreground">Product</dt>
+        <dt className="text-muted-foreground">Version</dt>
         <dd>
           {about.name} {about.version}
         </dd>
@@ -772,19 +994,33 @@ function AboutSection({ state }: { state: SettingsState }) {
         <dd>{about.license}</dd>
         <dt className="text-muted-foreground">Data folder</dt>
         <dd className="font-mono break-all">{about.data_dir}</dd>
-        <dt className="text-muted-foreground">State schema</dt>
-        <dd className="font-mono">{about.state_revision ?? "not created"}</dd>
-        <dt className="text-muted-foreground">Lake format</dt>
-        <dd className="font-mono">{String(about.lake_format_version)}</dd>
-        <dt className="text-muted-foreground">Last upgrade</dt>
-        <dd>{about.last_upgrade ?? "none"}</dd>
-        <dt className="text-muted-foreground">Warehouse</dt>
+        <dt className="text-muted-foreground">Data</dt>
         <dd>
-          {about.generation === null || about.published_at === null
-            ? "No generation published yet"
-            : `Generation ${String(about.generation)}, published ${formatUtc(about.published_at)}`}
+          {about.published_at === null ? (
+            "None synced yet"
+          ) : (
+            <>
+              Last updated <LocalTime value={about.published_at} />
+            </>
+          )}
         </dd>
       </dl>
+      {/* V-34: the internals stay available for support, out of the way */}
+      <details className="text-sm">
+        <summary className="cursor-pointer font-medium">Technical details</summary>
+        <dl className="mt-2 grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1">
+          <dt className="text-muted-foreground">State schema</dt>
+          <dd className="font-mono">{about.state_revision ?? "not created"}</dd>
+          <dt className="text-muted-foreground">Storage format</dt>
+          <dd className="font-mono">{String(about.lake_format_version)}</dd>
+          <dt className="text-muted-foreground">Last upgrade</dt>
+          <dd>{about.last_upgrade ?? "none"}</dd>
+          <dt className="text-muted-foreground">Published snapshot</dt>
+          <dd className="font-mono">
+            {about.generation === null ? "none" : String(about.generation)}
+          </dd>
+        </dl>
+      </details>
       <p className="text-sm text-muted-foreground">
         MIA serves your data to your agents; it computes no metric of its own.
       </p>

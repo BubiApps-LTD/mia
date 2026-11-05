@@ -6,6 +6,7 @@ import { type SyntheticEvent, useState } from "react";
 import type { AppInfo, CvEntry, CvSchemaInfo, ProjectDetail } from "@/api/client";
 import { errorMessage, useApi } from "@/api/context";
 import { cvSchemasQueryKey, useCvSchemas } from "@/api/queries";
+import { QueryFallback } from "@/components/states";
 import { ErrorText, Field } from "@/components/form";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -76,11 +77,10 @@ export function CvSchemasEditor({ detail }: { detail: ProjectDetail }) {
   return (
     <div className="space-y-6">
       <p className="text-sm text-muted-foreground">
-        Enter what your iOS apps&apos; SKAN conversion values mean when no connected source (GA4,
-        AppsFlyer) holds the schema, for example when the app sets them in its own code. A version
-        holds from its start day until the app&apos;s next version.
+        Define your iOS apps&apos; SKAdNetwork conversion values if no connected source provides
+        them. Each definition applies from its start date until the next definition starts.
       </p>
-      {schemas.isError ? <ErrorText>{schemas.error.message}</ErrorText> : null}
+      <QueryFallback query={schemas} label="conversion value schemas" />
       {schemas.data === undefined ? null : (
         <SchemaList projectId={projectId} apps={iosApps} schemas={schemas.data} />
       )}
@@ -151,7 +151,7 @@ function SchemaList({
                 <Button
                   variant="outline"
                   size="sm"
-                  aria-label={`Remove the schema of ${app} ${span}`}
+                  aria-label={`Remove schema for ${app} ${span}`}
                   onClick={() => void remove(schema)}
                 >
                   Remove
@@ -236,7 +236,7 @@ function AddSchemaForm({ projectId, apps }: { projectId: string; apps: AppInfo[]
           </select>
         )}
       </Field>
-      <Field label="Start day" hint="The first day (UTC) the app used this schema.">
+      <Field label="Start date" hint="First day the app used this schema (UTC).">
         {(id, hintId) => (
           <Input
             id={id}
@@ -271,7 +271,7 @@ function AddSchemaForm({ projectId, apps }: { projectId: string; apps: AppInfo[]
             aria-describedby={hintId}
             rows={6}
             spellCheck={false}
-            className="flex w-full rounded-md border border-input bg-background px-3 py-2 font-mono text-sm focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+            className="flex w-full rounded-md border-2 border-input bg-card px-3 py-2 font-mono text-sm focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
             value={lines}
             onChange={(event) => {
               setLines(event.target.value);
@@ -280,7 +280,7 @@ function AddSchemaForm({ projectId, apps }: { projectId: string; apps: AppInfo[]
         )}
       </Field>
       {error === null ? null : <ErrorText>{error}</ErrorText>}
-      <Button type="submit">Save the schema</Button>
+      <Button type="submit">Save schema</Button>
     </form>
   );
 }

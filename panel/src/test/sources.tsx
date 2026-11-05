@@ -1,0 +1,224 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  RouterProvider,
+} from "@tanstack/react-router";
+import { render } from "@testing-library/react";
+import type { ReactNode } from "react";
+import { expect } from "vitest";
+
+import {
+  type ConnectionTestResult,
+  createApiClient,
+  type DiscoveredPartInfo,
+  type SourceCard,
+} from "@/api/client";
+import { ApiContext } from "@/api/context";
+
+// A synthetic stand-in for the P2.06 source card API, shared by the catalog and provider dialog tests.
+
+export const GUIDE = "https://developers.example.com/docs/api-tokens";
+
+type CardConnection = SourceCard["connections"][number];
+
+export function connection(patch: Partial<CardConnection> = {}): CardConnection {
+  return {
+    connection_id: "conn-new",
+    display_name: "Studio ads",
+    level: "account",
+    owner_project_id: null,
+    status: "active",
+    credential_set: true,
+    needs_sign_in: false,
+    expires_at: null,
+    ...patch,
+  };
+}
+
+export function adsCard(connections: CardConnection[] = []): SourceCard {
+  return {
+    source: "example_ads",
+    display_name: "Example Ads",
+    category: "ads",
+    connection_level: "account",
+    auth_type: "api_key",
+    notice: "Example Ads accepts company accounts only.",
+    setup_minutes: 2,
+    guide: [
+      { text: "Open the developer console and sign in.", url: "https://console.example.com/" },
+      { text: "Create an API token with the ads_read permission.", url: null },
+    ],
+    guides: [{ title: "Example docs: API tokens", url: GUIDE }],
+    credential_fields: [
+      {
+        name: "token",
+        title: "API token",
+        description: null,
+        required: true,
+        multiline: false,
+        secret: true,
+        options: null,
+      },
+      {
+        name: "region",
+        title: "Region",
+        description: "Where the account lives.",
+        required: true,
+        multiline: false,
+        secret: false,
+        options: ["eu", "us"],
+      },
+      {
+        name: "key_file",
+        title: "Key file",
+        description: null,
+        required: false,
+        multiline: true,
+        secret: true,
+        options: null,
+      },
+    ],
+    connections,
+  };
+}
+
+export function revenueCard(connections: CardConnection[] = []): SourceCard {
+  return {
+    ...adsCard(connections),
+    source: "revenuecat",
+    display_name: "RevenueCat",
+    category: "revenue",
+    connection_level: "project",
+    notice: null,
+    setup_minutes: 2,
+    credential_fields: [
+      {
+        name: "api_key",
+        title: "Secret API key",
+        description: null,
+        required: true,
+        multiline: false,
+        secret: true,
+        options: null,
+      },
+      {
+        name: "export_prefix",
+        title: "Folder inside the bucket",
+        description: null,
+        required: false,
+        multiline: false,
+        secret: false,
+        options: null,
+      },
+    ],
+  };
+}
+
+export class FakeSources {
+  cards: SourceCard[] = [adsCard()];
+  projectId: string | null = "p-snap";
+  requests: { route: string; body: unknown }[] = [];
+  tests: ConnectionTestResult[] = [
+    {
+      ok: false,
+      message: null,
+      error: {
+        kind: "PermissionMissing",
+        reason: "The credential works, but it lacks the permission ads_read.",
+        fix_url: GUIDE,
+      },
+      status: "auth_error",
+    },
+  ];
+  parts: DiscoveredPartInfo[] = [
+    {
+      selector_type: "ad_account",
+      selector_value: "act_1",
+      label: "Snap Notes ads",
+      project_id: null,
+      project_name: null,
+    },
+    {
+      selector_type: "ad_account",
+      selector_value: "act_2",
+      label: "Run Club ads",
+      project_id: "p-run",
+      project_name: "Run Club",
+    },
+  ];
+
+  fetch = async (input: RequestInfo | URL): Promise<Response> => {
+    const request = input instanceof Request ? input : new Request(input);
+    const url = new URL(request.url);
+    const route = `${request.method} ${url.pathname}`;
+    const text = request.method === "GET" ? "" : await request.text();
+    const body: unknown = text === "" ? null : JSON.parse(text);
+    this.requests.push({ route, body });
+    switch (route) {
+      case "GET /api/sources":
+        // U-09: a project's catalog asks for that project's connections only
+        expect(url.searchParams.get("project_id")).toBe(this.projectId);
+        return json(this.cards);
+      case "GET /api/projects":
+        return json([{ project_id: "p-snap", name: "Snap Notes", apps: [] }]);
+      case "POST /api/sources/example_ads/connections":
+        // the saved card keeps its other fields (an OAuth variant stays OAuth)
+        this.cards = this.cards.map((c) =>
+          c.source === "example_ads"
+            ? { ...c, connections: [connection({ status: "untested" })] }
+            : c,
+        );
+        return json({ connection: { connection_id: "conn-new" } }, 201);
+      case "POST /api/sources/revenuecat/connections":
+        return json({ connection: { connection_id: "conn-rc" } }, 201);
+      case "PUT /api/connections/conn-new/credential":
+        return json({ connection: { connection_id: "conn-new" } });
+      case "POST /api/connections/conn-new/test":
+      case "POST /api/connections/conn-rc/test":
+        return json(this.tests.length > 1 ? this.tests.shift() : this.tests[0]);
+      case "POST /api/connections/conn-new/discover":
+        return json({ ok: true, parts: this.parts, error: null });
+      case "POST /api/projects/p-snap/bindings":
+        return json({ project: { project_id: "p-snap", name: "Snap Notes" } }, 201);
+      default:
+        return json({ detail: `unexpected ${route}` }, 500);
+    }
+  };
+
+  posts(): { route: string; body: unknown }[] {
+    return this.requests.filter((r) => !r.route.startsWith("GET"));
+  }
+}
+
+function json(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+/** Render a node with the API client, a query client and a router (the dialogs link to a connection). */
+export function renderWithApi(fake: FakeSources, node: ReactNode) {
+  const client = createApiClient({ baseUrl: "http://panel.test", fetch: fake.fetch });
+  const root = createRootRoute({ component: () => node });
+  const connectionRoute = createRoute({
+    getParentRoute: () => root,
+    path: "/connections/$connectionId",
+  });
+  const router = createRouter({
+    routeTree: root.addChildren([connectionRoute]),
+    history: createMemoryHistory({ initialEntries: ["/"] }),
+  });
+  return render(
+    <ApiContext.Provider value={client}>
+      <QueryClientProvider client={new QueryClient()}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>
+    </ApiContext.Provider>,
+  );
+}

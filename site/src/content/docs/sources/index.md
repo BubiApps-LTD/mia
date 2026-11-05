@@ -18,8 +18,8 @@ MIA ships 17 sources. Each page lists the fields the panel asks for, the console
 | [Google Ads](/sources/google-ads/) | Ads | `oauth2_user` |
 | [Meta Ads](/sources/meta-ads/) | Ads | `api_key` |
 | [Apple Ads](/sources/apple-ads/) | Ads | `jwt_es256` |
-| [Firebase / GA4](/sources/ga4/) | Analytics | `service_account` |
-| [Firebase / BigQuery export](/sources/bigquery-bridge/) | Analytics | `service_account` |
+| [GA4 (Firebase Analytics)](/sources/ga4/) | Analytics | `service_account` |
+| [Firebase raw events (BigQuery)](/sources/bigquery-bridge/) | Analytics | `service_account` |
 | [AdMob](/sources/admob/) | Ad revenue | `oauth2_user` |
 | [AppLovin MAX](/sources/applovin-max/) | Ad revenue | `api_key` |
 | [Adapty](/sources/adapty/) | Revenue | `api_key` |

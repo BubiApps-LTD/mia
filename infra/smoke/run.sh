@@ -81,6 +81,17 @@ export COREPACK_ENABLE_DOWNLOAD_PROMPT=0
 (cd panel && MIA_E2E_BASE_URL="http://$addr" "${pnpm[@]}" exec playwright test --project wizard) >"$tmp/e2e.log" 2>&1 \
   || { tail -60 "$tmp/e2e.log" | sed 's/^/    /'; fail "Playwright: the setup wizard did not complete in demo mode"; }
 ok "Playwright: setup wizard completed end to end in demo mode, no critical or serious axe finding"
+# P13.01: the panel CSS the container ships, drawn at DPR 1, 1.25 and 2 in both themes; every control
+# boundary ≥ 3:1 and text pair ≥ 4.5:1 as rendered pixels (panel/e2e/contrast-rendered.spec.ts, ADR-0035).
+(cd panel && MIA_E2E_BASE_URL="http://$addr" "${pnpm[@]}" exec playwright test --project contrast) >"$tmp/contrast.log" 2>&1 \
+  || { tail -60 "$tmp/contrast.log" | sed 's/^/    /'; fail "Playwright: a control boundary or text pair renders below its contrast minimum"; }
+ok "Playwright: rendered contrast holds at DPR 1, 1.25 and 2 in both themes"
+# P13.04: the app shell of the container's panel: every sidebar item from every signed-in page, Back,
+# project tabs and redirects, the drawer below 1024 px, axe in both themes (panel/e2e/navigation.spec.ts,
+# a page.route API fixture, so the demo data does not matter).
+(cd panel && MIA_E2E_BASE_URL="http://$addr" "${pnpm[@]}" exec playwright test --project navigation) >"$tmp/navigation.log" 2>&1 \
+  || { tail -60 "$tmp/navigation.log" | sed 's/^/    /'; fail "Playwright: the app shell navigation or its axe audit failed"; }
+ok "Playwright: app shell navigation works from every page, no critical or serious axe finding"
 
 out=$(dc exec -T mia mia init 2>&1) || fail "docker exec mia mia init: ${out:-failed}"
 ok "docker exec mia mia init"

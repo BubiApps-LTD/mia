@@ -32,27 +32,90 @@ const THEMES = {
   dark: tokens(':root[data-theme="dark"]'),
 };
 
-// [foreground, surface, minimum]: text 4.5:1 (1.4.3); control boundaries and the focus ring 3:1 (1.4.11)
+// [foreground, surface, minimum]: text 4.5:1 (1.4.3); control boundaries, the focus ring and status
+// dots 3:1 (1.4.11). The ADR-0035 pairs of ui-stack §4.3. Token math holds for flat fills; thin
+// strokes are checked as drawn by e2e/contrast-rendered.spec.ts.
+const TEXT = 4.5;
+const NON_TEXT = 3;
 const PAIRS: [string, string, number][] = [
-  ["foreground", "background", 4.5],
-  ["foreground", "muted", 4.5],
-  ["muted-foreground", "background", 4.5],
-  ["muted-foreground", "muted", 4.5],
-  ["primary-foreground", "primary", 4.5],
-  ["destructive", "background", 4.5],
-  ["destructive", "muted", 4.5],
-  ["input", "background", 3],
-  ["ring", "background", 3],
-  ["primary", "background", 3],
+  ...["background", "card", "muted", "popover"].map((bg): [string, string, number] => [
+    "foreground",
+    bg,
+    TEXT,
+  ]),
+  ["card-foreground", "card", TEXT],
+  ["popover-foreground", "popover", TEXT],
+  ...["background", "card", "muted", "popover"].map((bg): [string, string, number] => [
+    "muted-foreground",
+    bg,
+    TEXT,
+  ]),
+  ["primary-foreground", "primary", TEXT],
+  ["primary", "background", TEXT],
+  ["primary", "card", TEXT],
+  ["secondary-foreground", "secondary", TEXT],
+  ["accent-foreground", "accent", TEXT],
+  ["destructive", "background", TEXT],
+  ["destructive", "card", TEXT],
+  ["destructive", "muted", TEXT],
+  ["destructive", "destructive-soft", TEXT],
+  ["destructive-foreground", "destructive", TEXT],
+  ...(["success", "warning", "info"] as const).flatMap((s): [string, string, number][] => [
+    [s, "background", TEXT],
+    [s, "card", TEXT],
+    [s, `${s}-soft`, TEXT],
+  ]),
+  ["sidebar-foreground", "sidebar", TEXT],
+  ["sidebar-accent-foreground", "sidebar-accent", TEXT],
+  ["sidebar-accent-foreground", "sidebar", TEXT],
+  ["sidebar-primary-foreground", "sidebar-primary", TEXT],
+  ...["background", "card", "popover", "muted"].map((bg): [string, string, number] => [
+    "input",
+    bg,
+    NON_TEXT,
+  ]),
+  ["ring", "background", NON_TEXT],
+  ["ring", "card", NON_TEXT],
+  ["sidebar-ring", "sidebar", NON_TEXT],
+  ["primary", "card", NON_TEXT],
+  ["brand", "card", NON_TEXT],
+  // the active segment (V-19): its text, and its 2 px primary underline against the muted track
+  ["foreground", "segment-active", TEXT],
+  ["primary", "muted", NON_TEXT],
+  ["primary", "segment-active", NON_TEXT],
+  // provider marks (P13.03; V-27, P13.23): every mark on the one theme-neutral tile
+  ["mark-ink", "mark-tile", NON_TEXT],
+  // P13.28 (R-17): helper text on a hovered row, a secondary chip and the active segment; the filled
+  // destructive button (Disconnect) in its own deep-red pair, white text in both themes
+  ["muted-foreground", "accent", TEXT],
+  ["muted-foreground", "secondary", TEXT],
+  ["muted-foreground", "segment-active", TEXT],
+  ["destructive-solid-foreground", "destructive-solid", TEXT],
 ];
 
-function sourceFiles(dir: string): string[] {
+// Decorative separation (no WCAG minimum; O-01 "very hard to see"): card and tile edges and the
+// hover step must stay visible. 1.5 clears the 1.18-1.26:1 the owner rejected (rendered-contrast §4).
+const DECORATIVE: [string, string, number][] = [
+  ["border", "background", 1.5],
+  ["border", "card", 1.5],
+  ["border", "popover", 1.4],
+  ["accent", "popover", 1.15],
+  ["sidebar-border", "sidebar", 1.3],
+  // the active segment is a lighter step than its track in both themes, never darker (V-19)
+  ["segment-active", "muted", 1.1],
+];
+
+function sourceFiles(dir: string, pattern = /\.(ts|tsx)$/): string[] {
   return readdirSync(dir).flatMap((name) => {
     const path = join(dir, name);
-    if (statSync(path).isDirectory()) return name === "test" ? [] : sourceFiles(path);
-    return /\.(ts|tsx)$/.test(name) && !/\.(test|d)\.tsx?$/.test(name) ? [path] : [];
+    if (statSync(path).isDirectory()) return name === "test" ? [] : sourceFiles(path, pattern);
+    return pattern.test(name) && !/\.(test|d)\.tsx?$/.test(name) ? [path] : [];
   });
 }
+
+// Provider marks are third-party files kept as delivered (ADR-0035): the only place in panel/src
+// where a colour value may live outside the token blocks.
+const MARKS_DIR = join(SRC, "sources", "marks");
 
 const PALETTE =
   "red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose|slate|gray|zinc|neutral|stone|black|white";
@@ -110,6 +173,16 @@ describe("theme tokens", () => {
   for (const [name, set] of Object.entries(THEMES)) {
     it(`meets WCAG 2.2 AA contrast in the ${name} theme`, () => {
       const failures = PAIRS.flatMap(([fg, bg, min]) => {
+        expect(set[fg], `--${fg}`).toBeDefined();
+        expect(set[bg], `--${bg}`).toBeDefined();
+        const ratio = contrast(set[fg] as string, set[bg] as string);
+        return ratio >= min ? [] : [`${fg} on ${bg}: ${ratio.toFixed(2)} < ${String(min)}`];
+      });
+      expect(failures).toEqual([]);
+    });
+
+    it(`keeps surfaces, edges and the hover step apart in the ${name} theme`, () => {
+      const failures = DECORATIVE.flatMap(([fg, bg, min]) => {
         const ratio = contrast(set[fg] as string, set[bg] as string);
         return ratio >= min ? [] : [`${fg} on ${bg}: ${ratio.toFixed(2)} < ${String(min)}`];
       });
@@ -117,8 +190,85 @@ describe("theme tokens", () => {
     });
   }
 
+  // P13.28 (R-17): status pills were 11-12 px grey-on-grey; the pill text is 12 px (text-xs) and its
+  // muted pair is in PAIRS above; nothing in the panel draws text below 12 px
+  it("keeps status pills and every text at 12 px or more", () => {
+    const badge = readFileSync(join(SRC, "components", "ui", "badge.tsx"), "utf8");
+    expect(badge).toMatch(/rounded-full[^"]* text-xs /);
+    const tiny = /\btext-\[(?:[0-9]|1[01])(?:\.\d+)?px\]|\btext-\[0?\.[0-6]\d*rem\]|\btext-2xs\b/;
+    const offenders = sourceFiles(SRC).filter((path) => tiny.test(readFileSync(path, "utf8")));
+    expect(offenders).toEqual([]);
+  });
+
+  it("draws the filled destructive button and pill with the solid pair (R-17)", () => {
+    const controls = readFileSync(join(SRC, "theme", "controls.ts"), "utf8");
+    expect(controls).toContain("bg-destructive-solid text-destructive-solid-foreground");
+    const badge = readFileSync(join(SRC, "components", "ui", "badge.tsx"), "utf8");
+    expect(badge).toContain("bg-destructive-solid text-destructive-solid-foreground");
+    // white text on the fill in both themes, never the dark theme's light red
+    for (const set of Object.values(THEMES)) {
+      expect(set["destructive-solid-foreground"]).toBe("oklch(1 0 0)");
+    }
+  });
+
+  it("defines every ADR-0035 semantic token", () => {
+    const required = [
+      "card",
+      "popover",
+      "secondary",
+      "accent",
+      "brand",
+      "success",
+      "success-soft",
+      "warning",
+      "warning-soft",
+      "info",
+      "info-soft",
+      "destructive-soft",
+      "destructive-foreground",
+      "destructive-solid",
+      "destructive-solid-foreground",
+      "overlay",
+      "sidebar",
+      "sidebar-foreground",
+      "sidebar-primary",
+      "sidebar-primary-foreground",
+      "sidebar-accent",
+      "sidebar-accent-foreground",
+      "sidebar-border",
+      "sidebar-ring",
+    ];
+    for (const set of Object.values(THEMES)) {
+      expect(required.filter((k) => !(k in set))).toEqual([]);
+    }
+    // every token is usable as a Tailwind colour utility
+    for (const key of Object.keys(THEMES.dark)) {
+      expect(CSS, key).toContain(`--color-${key}: var(--${key});`);
+    }
+  });
+
+  it("keeps the rendered-contrast values: page, edge and control boundary (O-01)", () => {
+    expect(
+      contrast(THEMES.light["card"] as string, THEMES.light["background"] as string),
+    ).toBeGreaterThan(1.08);
+    expect(
+      contrast(THEMES.dark["card"] as string, THEMES.dark["background"] as string),
+    ).toBeGreaterThan(1.1);
+    expect(
+      contrast(THEMES.dark["popover"] as string, THEMES.dark["card"] as string),
+    ).toBeGreaterThan(1.05);
+    // 2 px control boundaries in every shared control, never 1 px
+    const controls = readFileSync(join(SRC, "theme/controls.ts"), "utf8");
+    expect(controls).toContain('CONTROL_BOUNDARY_CLASS = "border-2 border-input bg-card"');
+    const oneP = sourceFiles(SRC).flatMap((file) =>
+      /\bborder border-input\b/.test(readFileSync(file, "utf8")) ? [file] : [],
+    );
+    expect(oneP).toEqual([]);
+    expect(CSS).toMatch(/input\[type="radio"\] \{[^}]*border: 2px solid var\(--input\)/);
+  });
+
   it("keeps raw colour values out of the components (tokens only)", () => {
-    const files = sourceFiles(SRC);
+    const files = sourceFiles(SRC, /\.(ts|tsx|svg)$/).filter((f) => !f.startsWith(MARKS_DIR + "/"));
     expect(files.length).toBeGreaterThan(10);
     const offenders = files.flatMap((file) =>
       readFileSync(file, "utf8")
@@ -128,6 +278,40 @@ describe("theme tokens", () => {
         ),
     );
     expect(offenders).toEqual([]);
+  });
+
+  it("exempts only the provider marks folder from the raw-colour test", () => {
+    // the marks do carry vendor colours, so the exemption is real and nothing else is exempt
+    const marks = readdirSync(MARKS_DIR).filter((f) => f.endsWith(".svg"));
+    expect(marks.length).toBeGreaterThan(10);
+    expect(marks.some((f) => RAW_COLOUR.test(readFileSync(join(MARKS_DIR, f), "utf8")))).toBe(true);
+    const svgElsewhere = sourceFiles(SRC, /\.svg$/).filter((f) => !f.startsWith(MARKS_DIR + "/"));
+    expect(svgElsewhere.filter((f) => RAW_COLOUR.test(readFileSync(f, "utf8")))).toEqual([]);
+  });
+
+  it("draws every provider mark on one theme-neutral tile, monochrome ones in black (ADR-0035, V-27)", () => {
+    // AppLovin forbids recolouring and AppsFlyer allows black or white only: black on the white tile
+    expect(THEMES.light["mark-ink"]).toBe("oklch(0 0 0)");
+    expect(THEMES.dark["mark-ink"]).toBe("oklch(0 0 0)");
+    // the same white tile in both themes, so monochrome and multi-colour marks read as one set
+    expect(THEMES.light["mark-tile"]).toBe("oklch(1 0 0)");
+    expect(THEMES.dark["mark-tile"]).toBe("oklch(1 0 0)");
+  });
+
+  it("marks the active segment with the token fill and a 2 px primary underline (V-19)", () => {
+    const tabs = readFileSync(join(SRC, "components/ui/tabs.tsx"), "utf8");
+    expect(tabs).toContain(
+      "group-data-[variant=default]/tabs-list:data-[state=active]:bg-segment-active",
+    );
+    expect(tabs).toContain(
+      "group-data-[variant=default]/tabs-list:data-[state=active]:shadow-[inset_0_-2px_0_var(--color-primary)]",
+    );
+    // lighter than the track in both themes (the old dark pill was darker than its track, ~1.1:1)
+    const lightness = (value: string | undefined) =>
+      Number(/oklch\(([\d.]+)/.exec(value ?? "")?.[1]);
+    for (const set of Object.values(THEMES)) {
+      expect(lightness(set["segment-active"])).toBeGreaterThan(lightness(set["muted"]));
+    }
   });
 
   it("contrast helper rejects a failing pair", () => {
@@ -141,21 +325,22 @@ describe("theme choice", () => {
     const media = mediaStub(true);
     expect(applyTheme()).toBe("dark");
     await renderShell();
-    const select = screen.getByLabelText("Theme");
-    expect(select).toHaveValue("system");
+    // P13.22 (V-14): outside the shell the theme is a sun/moon switch, not a native select
+    expect(screen.queryByRole("combobox")).toBeNull();
     expect(document.documentElement.dataset["theme"]).toBe("dark");
     media.flip(false);
     expect(document.documentElement.dataset["theme"]).toBe("light");
+    expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBeNull();
 
-    fireEvent.change(select, { target: { value: "dark" } });
+    fireEvent.click(await screen.findByRole("button", { name: "Switch to dark theme" }));
     expect(document.documentElement.dataset["theme"]).toBe("dark");
     expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe("dark");
     media.flip(false);
     expect(document.documentElement.dataset["theme"]).toBe("dark");
 
-    fireEvent.change(select, { target: { value: "system" } });
+    fireEvent.click(await screen.findByRole("button", { name: "Switch to light theme" }));
     expect(document.documentElement.dataset["theme"]).toBe("light");
-    expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBeNull();
+    expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe("light");
   });
 
   it("restores a stored choice and ignores an unknown value", () => {
@@ -186,13 +371,23 @@ describe("keyboard use", () => {
   });
 
   it("shows a visible focus ring on every shared control", () => {
-    for (const file of [
-      "components/ui/button.tsx",
-      "components/ui/input.tsx",
-      "projects/shared.ts",
-    ]) {
-      expect(readFileSync(join(SRC, file), "utf8"), file).toContain("focus-visible:ring-2");
+    const controls = readFileSync(join(SRC, "theme/controls.ts"), "utf8");
+    expect(controls).toContain("focus-visible:ring-2 focus-visible:ring-ring");
+    for (const name of ["INPUT_CLASS", "SELECT_CLASS", "BUTTON_BASE_CLASS"]) {
+      expect(controls, name).toMatch(new RegExp(`${name} =[^;]*\\$\\{FOCUS_RING_CLASS\\}`));
     }
+    for (const [file, name] of [
+      ["components/ui/button.tsx", "BUTTON_BASE_CLASS"],
+      ["components/ui/input.tsx", "INPUT_CLASS"],
+      ["projects/shared.ts", "SELECT_CLASS"],
+    ] as const) {
+      expect(readFileSync(join(SRC, file), "utf8"), file).toMatch(
+        new RegExp(
+          `import \\{[^}]*\\b${name}\\b[^}]*\\} from "@/theme/controls"|export \\{ ${name} \\} from "@/theme/controls"`,
+        ),
+      );
+    }
+    expect(CSS).toContain("outline: 2px solid var(--ring);");
   });
 });
 

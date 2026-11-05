@@ -1,6 +1,6 @@
 ---
-title: "Firebase / GA4"
-description: "How to connect Firebase / GA4 to MIA."
+title: "GA4 (Firebase Analytics)"
+description: "How to connect GA4 (Firebase Analytics) to MIA."
 sidebar:
   order: 8
 ---
@@ -13,7 +13,7 @@ sidebar:
 Add the service account's e-mail to each GA4 property (the Firebase project's Analytics property) with the Viewer role. MIA asks for the analytics.readonly scope only and keeps a reserve of every GA4 quota for your own use.
 :::
 
-Connect it on the Firebase / GA4 card of the project's **Sources** tab (or the setup wizard's sources step). The form asks for the fields below. A saved credential is encrypted with your master key and never shown again; to change it, enter a new one.
+Connect it on the GA4 (Firebase Analytics) card of the project's **Sources** tab (or the setup wizard's sources step). The form asks for the fields below. A saved credential is encrypted with your master key and never shown again; to change it, enter a new one.
 
 ## Credential fields
 
@@ -29,8 +29,8 @@ Connect it on the Firebase / GA4 card of the project's **Sources** tab (or the s
 
 ## Official setup guides
 
-- <https://developers.google.com/analytics/devguides/reporting/data/v1/quickstart-client-libraries>
-- <https://support.google.com/analytics/answer/9305788>
+- [GA4 docs: Data API quickstart](https://developers.google.com/analytics/devguides/reporting/data/v1/quickstart-client-libraries)
+- [Analytics Help: add users and roles](https://support.google.com/analytics/answer/9305788)
 
 ## Streams
 

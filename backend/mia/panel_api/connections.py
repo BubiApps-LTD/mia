@@ -4,7 +4,7 @@
 
 - ``GET /api/connections``: every connection with the projects it is bound to, whether a credential is
   saved, whether writes are enabled (a separate write credential, D-13; ``write_credentials``), its token
-  expiry and how many of its streams are on.
+  expiry, how many of its streams are on and its last successful pull (``last_sync_at``).
 - ``GET /api/connections/{id}``: one connection with its bindings, the credential form's fields, its
   streams (on/off, declared and effective schedule, restatement window, history depth, backfill progress,
   last success) and its most recent errors.
@@ -13,6 +13,22 @@
   The status becomes ``untested``, which also ends the hold of a rejected credential (J-09).
 - ``PATCH /api/connections/{id}/streams/{stream}``: switch a stream on or off, or pull it less often
   than the connector declares (``every`` like ``12h``; ``null`` restores the declared interval).
+- ``POST /api/connections/{id}/sync``: "Sync now" (P13.18). Queues a manual-priority pull of every stream
+  that is on in the scheduler's own queue (``state.sqlite``), which the in-process scheduler of this writer
+  process dispatches first (T-01, U-06: no other process or service). A pull already queued or running is
+  not queued twice. Refused without a saved credential, while the source rejects it (J-09: renew it
+  first), for an expired credential and when every stream is off.
+
+- ``DELETE /api/connections/{id}``: "Disconnect" (P13.19). MIA stops syncing the connection and deletes
+  its saved credential and write credential; its queued pulls and schedule are dropped and the scheduler
+  holds it (status ``disconnected``). Data already synced stays: raw data is never deleted by this (U-04;
+  erasure keeps its own path), and the connection and its assignments stay so that data keeps its
+  project (U-09). Saving a new credential reconnects it (status ``untested``).
+
+Every summary carries ``sync`` (P13.18): the data state next to the credential state. Whether a sync is
+queued or running, whether data arrived (a successful pull, or the newest day the published warehouse
+covers for the source), how many of the streams that are on have finished a pull, and the next scheduled
+run (``next_due``). It is queue state, not a metric (U-01).
 
 The streams come from the connector's ``connector.yaml`` (``app.state.connector_specs`` when set, else
 the shipped connectors that carry a ``spec``); a source whose connector has not shipped lists none.
@@ -21,7 +37,7 @@ the shipped connectors that carry a ``spec``); a source whose connector has not 
 import json
 import re
 from collections.abc import Mapping
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Request, status
@@ -30,17 +46,21 @@ from sqlalchemy import Engine
 
 from mia.actions.catalog import PLATFORMS
 from mia.connectors.base.card import CardConnector
+from mia.connectors.base.jobs import AUTH_ERROR, DISCONNECTED
 from mia.connectors.base.spec import AuthType, ConnectorSpec, StreamSpec
 from mia.connectors.registry import CONNECTORS
 from mia.panel_api.auth import require_session
 from mia.panel_api.forms import CredentialField, credential_fields, validate_credential
+from mia.scheduler import JobKind, JobQueue, Priority
 from mia.state import SqliteRecordStore
 from mia.state.connections import (
     ConnectionStreamStore,
     StreamSetting,
+    SyncActivity,
     credential_record_id,
     write_credential_record_id,
 )
+from mia.state.part_names import PartNameStore
 from mia.state.projects import (
     Connection,
     ProjectModelError,
@@ -54,6 +74,7 @@ __all__ = [
     "CredentialField",
     "connection_detail",
     "connector_specs",
+    "plan_first_sync",
     "router",
     "source_connectors",
     "state_engine",
@@ -80,6 +101,27 @@ class ConnectionProject(_Body):
     parts: int
 
 
+class SyncInfo(_Body):
+    """The connection's data state (P13.18): separate from the credential state, never a metric (U-01)."""
+
+    activity: Literal["idle", "queued", "running"]
+    """A pull of the connection is running now, waits in the queue, or neither."""
+    has_data: bool
+    """A pull finished successfully, or the published warehouse holds days of the source."""
+    feeds_total: int
+    """Streams that are on."""
+    feeds_done: int
+    """Streams that are on and have finished at least one pull."""
+    next_run_at: str | None
+    """The earliest next scheduled pull of a stream that is on (ISO 8601 UTC); ``None`` if none is set."""
+    covered_through: str | None
+    """The newest day the published warehouse covers for the connection's source."""
+    can_sync_now: bool
+    """"Sync now" is offered: a credential is saved and accepted, not expired, and a stream is on."""
+    feeds_failed: int = 0
+    """Streams that are on whose newest finished pull failed, with no successful pull since (P13.25)."""
+
+
 class ConnectionSummary(_Body):
     """A connection without any credential (U-08): only whether one is saved."""
 
@@ -92,6 +134,10 @@ class ConnectionSummary(_Body):
     expires_at: str | None
     """When the credential or token stops working (ISO 8601 UTC), if the source has an expiry."""
     credential_set: bool
+    demo: bool
+    """A connection of the demo data set (P13.27, R-04): it has demo data in the lake and never syncs."""
+    needs_sign_in: bool
+    """A saved user-OAuth client (Google Ads) without its sign-in token: nothing syncs (P13.25)."""
     writes_available: bool
     """The source has write actions (an ad network): the connection page offers "Enable writes"."""
     writes_enabled: bool
@@ -99,6 +145,9 @@ class ConnectionSummary(_Body):
     projects: list[ConnectionProject]
     streams_on: int
     streams_total: int
+    last_sync_at: str | None
+    """The newest successful pull of any of its streams (ISO 8601 UTC); ``None`` before the first one."""
+    sync: SyncInfo
 
 
 class ConnectionBindingInfo(_Body):
@@ -107,6 +156,8 @@ class ConnectionBindingInfo(_Body):
     selector_type: str
     selector_value: str
     method: Literal["auto", "manual"]
+    name: str | None = None
+    """The name the source reported for the part at its last discovery (P13.31, R-27); untrusted (S-08)."""
 
 
 class BackfillInfo(_Body):
@@ -128,6 +179,8 @@ class StreamInfo(_Body):
     retention_window_days: int | None
     last_success_at: str | None
     backfill: BackfillInfo
+    activity: Literal["idle", "queued", "running"]
+    """A pull of this feed runs now, waits in the queue, or neither (P13.25: rows agree with the header)."""
 
 
 class ErrorInfo(_Body):
@@ -227,6 +280,114 @@ def _parse_every(text: str) -> timedelta:
     return every
 
 
+def covered_through(request: Request) -> dict[str, str]:
+    """Per source, the newest day the published warehouse covers (``meta.pulls``); empty before one.
+
+    Keyed by source only: a connection reads it through ``_own_covered``, never directly (U-09).
+    """
+    reader = getattr(request.app.state, "read_service", None)
+    if reader is None:
+        return {}
+    try:
+        meta = reader.generation_meta()
+    except (RuntimeError, OSError, ValueError):
+        return {}  # the warehouse is unreadable now: the queue state still answers
+    newest: dict[str, str] = {}
+    for p in meta.pulls if meta is not None else ():
+        if p.covered_through is not None and p.covered_through > newest.get(p.source, ""):
+            newest[p.source] = str(p.covered_through)
+    return newest
+
+
+def _own_covered(pulled_through: date | None, published: str | None) -> str | None:
+    """The newest day this connection itself pulled that the published warehouse also covers.
+
+    The warehouse day is per source (``meta.pulls`` has no connection), so alone it would lend one
+    connection's day to another of the same source, even another project's (U-09). The connection's own
+    pulled window says the day is its own; the warehouse day says it is published. A cursor pull without
+    a window claims no day.
+    """
+    if pulled_through is None or published is None:
+        return None
+    return min(pulled_through.isoformat(), published)
+
+
+def is_demo(status: str, credential_set: bool) -> bool:
+    """A connection the demo data set registered (``mia demo`` or the wizard's demo choice, P13.27).
+
+    The panel and the GitHub flow create a connection only together with its credential (``untested``
+    or, for GitHub, ``active`` after its test); Disconnect sets ``disconnected``. So an ``active``
+    connection without a saved credential is one the demo registered: its data sits in the lake and the
+    scheduler never pulls it.
+    """
+    return status == "active" and not credential_set
+
+
+def needs_sign_in(vault: Vault, spec: ConnectorSpec | None, connection_id: str) -> bool:
+    """A saved OAuth-user credential (client ID and secret) without the token the browser sign-in adds.
+
+    Only whether the field is filled leaves this function; the value is never returned or logged (S-01).
+    """
+    field = spec.auth.sign_in_field if spec is not None else None
+    if spec is None or spec.auth.type is not AuthType.OAUTH2_USER or field is None:
+        return False
+    record = credential_record_id(connection_id)
+    if not vault.exists(record):
+        return False
+    try:
+        values = json.loads(vault.get(record).reveal())
+    except (ValueError, RuntimeError):
+        return False  # unreadable: the connection test says what is wrong
+    return not (isinstance(values, dict) and str(values.get(field) or "").strip())
+
+
+def _sync(
+    c: Connection,
+    *,
+    credential_set: bool,
+    signed_out: bool,
+    enabled: list[str],
+    activity: SyncActivity,
+    covered: str | None,
+    now: datetime,
+) -> SyncInfo:
+    due = [t for stream, t in (activity.next_due or {}).items() if stream in enabled]
+    expired = c.expires_at is not None and c.expires_at <= now
+    return SyncInfo(
+        activity="running" if activity.running else "queued" if activity.queued else "idle",
+        has_data=bool(activity.done_streams),
+        feeds_total=len(enabled),
+        feeds_done=sum(1 for s in enabled if s in activity.done_streams),
+        next_run_at=_iso(min(due)) if due else None,
+        covered_through=_own_covered(activity.pulled_through, covered),
+        can_sync_now=(
+            credential_set and not signed_out and c.status != AUTH_ERROR and not expired and bool(enabled)
+        ),
+        feeds_failed=sum(1 for s in enabled if s in activity.failed_streams),
+    )
+
+
+def plan_first_sync(engine: Engine, connection_id: str, spec: ConnectorSpec, now: datetime) -> int:
+    """Plan the first sync of a newly verified connection (P13.31, R-06, V-01): every stream that is on and
+    has no scheduled run yet gets ``next_due`` = now, so every screen can say when the first sync starts
+    ("Starts in a moment") instead of "No first sync is planned yet". A stream that already has a run
+    planned keeps it (a repeated test never moves the schedule). Queue state only (U-01); the in-process
+    scheduler queues the pulls on its next tick. The test route calls this only when the app's scheduler
+    pulls connectors (``app.state.pulls_connectors``, P11.13), so no screen promises a sync that never
+    starts. Returns how many streams were planned.
+    """
+    settings = ConnectionStreamStore(engine).settings(connection_id)
+    queue = JobQueue(engine)
+    planned = 0
+    for s in spec.streams:
+        if not settings.get(s.name, StreamSetting()).enabled:
+            continue
+        if queue.next_due(connection_id, s.name) is None:
+            queue.set_next_due(connection_id, s.name, now)
+            planned += 1
+    return planned
+
+
 def _connection(snapshot: ProjectSnapshot, connection_id: str) -> Connection:
     found = next((c for c in snapshot.connections if c.connection_id == connection_id), None)
     if found is None:
@@ -240,6 +401,9 @@ def _summary(
     vault: Vault,
     spec: ConnectorSpec | None,
     settings: Mapping[str, StreamSetting],
+    last_sync: datetime | None,
+    activity: SyncActivity,
+    covered: str | None,
 ) -> ConnectionSummary:
     parts: dict[str, int] = {}
     for b in snapshot.bindings:
@@ -247,6 +411,9 @@ def _summary(
             parts[b.project_id] = parts.get(b.project_id, 0) + 1
     names = {p.project_id: p.name for p in snapshot.projects}
     streams = spec.streams if spec is not None else ()
+    enabled = [s.name for s in streams if settings.get(s.name, StreamSetting()).enabled]
+    credential_set = vault.exists(credential_record_id(c.connection_id))
+    signed_out = credential_set and needs_sign_in(vault, spec, c.connection_id)
     return ConnectionSummary(
         connection_id=c.connection_id,
         source=c.source,
@@ -255,20 +422,36 @@ def _summary(
         owner_project_id=c.owner_project_id,
         status=c.status,
         expires_at=_iso(c.expires_at),
-        credential_set=vault.exists(credential_record_id(c.connection_id)),
+        credential_set=credential_set,
+        demo=is_demo(c.status, credential_set),
+        needs_sign_in=signed_out,
         writes_available=c.source in PLATFORMS,
         writes_enabled=c.source in PLATFORMS and vault.exists(write_credential_record_id(c.connection_id)),
         projects=[
             ConnectionProject(project_id=pid, name=names.get(pid, pid), parts=count)
             for pid, count in sorted(parts.items())
         ],
-        streams_on=sum(1 for s in streams if settings.get(s.name, StreamSetting()).enabled),
+        streams_on=len(enabled),
         streams_total=len(streams),
+        last_sync_at=_iso(last_sync),
+        sync=_sync(
+            c,
+            credential_set=credential_set,
+            signed_out=signed_out,
+            enabled=enabled,
+            activity=activity,
+            covered=covered,
+            now=datetime.now(UTC),
+        ),
     )
 
 
 def _stream(
-    s: StreamSpec, setting: StreamSetting, last: datetime | None, backfill: BackfillInfo
+    s: StreamSpec,
+    setting: StreamSetting,
+    last: datetime | None,
+    backfill: BackfillInfo,
+    activity: Literal["idle", "queued", "running"] = "idle",
 ) -> StreamInfo:
     effective = setting.every if setting.every is not None else s.schedule.every
     return StreamInfo(
@@ -282,6 +465,7 @@ def _stream(
         retention_window_days=s.retention_window_days,
         last_success_at=_iso(last),
         backfill=backfill,
+        activity=activity,
     )
 
 
@@ -293,7 +477,9 @@ def connection_detail(request: Request, connection_id: str) -> ConnectionDetail:
     streams_store = ConnectionStreamStore(engine)
     settings = streams_store.settings(connection_id)
     activity = streams_store.activity(connection_id)
+    sync_activity = streams_store.sync_activity().get(connection_id, SyncActivity())
     names = {p.project_id: p.name for p in snapshot.projects}
+    part_names = PartNameStore(engine).all()
     streams = []
     for s in spec.streams if spec is not None else ():
         progress = activity.backfill.get(s.name)
@@ -304,10 +490,25 @@ def connection_detail(request: Request, connection_id: str) -> ConnectionDetail:
             pending=progress.pending if progress else 0,
         )
         streams.append(
-            _stream(s, settings.get(s.name, StreamSetting()), activity.last_success.get(s.name), backfill)
+            _stream(
+                s,
+                settings.get(s.name, StreamSetting()),
+                activity.last_success.get(s.name),
+                backfill,
+                sync_activity.streams.get(s.name, "idle"),
+            )
         )
     return ConnectionDetail(
-        connection=_summary(c, snapshot, vault_of(request), spec, settings),
+        connection=_summary(
+            c,
+            snapshot,
+            vault_of(request),
+            spec,
+            settings,
+            max(activity.last_success.values(), default=None),
+            sync_activity,
+            covered_through(request).get(c.source),
+        ),
         connector_available=spec is not None,
         user_oauth=spec is not None and spec.auth.type is AuthType.OAUTH2_USER,
         credential_fields=credential_fields(spec),
@@ -318,6 +519,11 @@ def connection_detail(request: Request, connection_id: str) -> ConnectionDetail:
                 selector_type=b.selector_type,
                 selector_value=b.selector_value,
                 method=b.method,  # type: ignore[arg-type]  # the store admits only METHODS
+                name=(
+                    named.name
+                    if (named := part_names.get((connection_id, b.selector_type, b.selector_value)))
+                    else None
+                ),
             )
             for b in snapshot.bindings
             if b.connection_id == connection_id
@@ -352,11 +558,24 @@ async def list_connections(request: Request) -> list[ConnectionSummary]:
     vault = vault_of(request)
     specs = connector_specs(request)
     streams = ConnectionStreamStore(engine)
+    last = streams.last_syncs()
+    activity = streams.sync_activity()
+    covered = covered_through(request)
     ordered = sorted(
         snapshot.connections, key=lambda c: (c.level != "account", c.display_name.lower(), c.connection_id)
     )
     return [
-        _summary(c, snapshot, vault, specs.get(c.source), streams.settings(c.connection_id)) for c in ordered
+        _summary(
+            c,
+            snapshot,
+            vault,
+            specs.get(c.source),
+            streams.settings(c.connection_id),
+            last.get(c.connection_id),
+            activity.get(c.connection_id, SyncActivity()),
+            covered.get(c.source),
+        )
+        for c in ordered
     ]
 
 
@@ -420,4 +639,58 @@ async def update_stream(
         raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from None
     except ProjectModelError as exc:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from None
+    return connection_detail(request, connection_id)
+
+
+@router.post("/{connection_id}/sync", operation_id="syncConnectionNow")
+async def sync_now(connection_id: ConnectionId, request: Request) -> ConnectionDetail:
+    """ "Sync now": queue a manual-priority pull of every stream that is on (P13.18).
+
+    The pulls go into the scheduler's queue in ``state.sqlite``; the in-process scheduler of this writer
+    process runs them before scheduled work (T-01, U-06). Nothing is written to the source. A pull of a
+    stream that is already queued or running is not queued again.
+    """
+    engine = state_engine(request)
+    c = _connection(ProjectStore(engine).snapshot(), connection_id)
+    spec = connector_specs(request).get(c.source)
+    if spec is None:
+        raise HTTPException(status.HTTP_409_CONFLICT, f"MIA can't sync {c.source} yet")
+    if not vault_of(request).exists(credential_record_id(connection_id)):
+        raise HTTPException(status.HTTP_409_CONFLICT, "save a credential first")
+    if needs_sign_in(vault_of(request), spec, connection_id):
+        raise HTTPException(status.HTTP_409_CONFLICT, "sign in first; MIA syncs nothing until you do")
+    if c.status == AUTH_ERROR:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "the source rejected the saved credential; renew it first"
+        )
+    now = datetime.now(UTC)
+    if c.expires_at is not None and c.expires_at <= now:
+        raise HTTPException(status.HTTP_409_CONFLICT, "the credential has expired; renew it first")
+    settings = ConnectionStreamStore(engine).settings(connection_id)
+    enabled = [s.name for s in spec.streams if settings.get(s.name, StreamSetting()).enabled]
+    if not enabled:
+        raise HTTPException(status.HTTP_409_CONFLICT, "every data feed is off; switch one on first")
+    queue = JobQueue(engine)
+    for stream in enabled:
+        queue.enqueue(JobKind.PULL, connection_id, stream, priority=Priority.MANUAL, now=now)
+    return connection_detail(request, connection_id)
+
+
+@router.delete("/{connection_id}", operation_id="disconnectConnection")
+async def disconnect(connection_id: ConnectionId, request: Request) -> ConnectionDetail:
+    """ "Disconnect": stop syncing and delete the saved credentials; synced data stays (P13.19, U-04).
+
+    The read and write credentials leave the vault (never shown, U-08), queued pulls and the stream
+    schedule are dropped and the status ``disconnected`` holds the connection in the scheduler. The
+    connection, its assignments and every raw file and job record stay. Repeating it changes nothing.
+    """
+    engine = state_engine(request)
+    store = ProjectStore(engine)
+    _connection(store.snapshot(), connection_id)
+    vault = vault_of(request)
+    vault.delete(credential_record_id(connection_id))
+    vault.delete(write_credential_record_id(connection_id))
+    if store.connection_status(connection_id) != DISCONNECTED:
+        store.set_connection_status(connection_id, DISCONNECTED)
+    JobQueue(engine).stop_source(connection_id)
     return connection_detail(request, connection_id)

@@ -3,12 +3,13 @@
 # default report definitions (meta.ga4_report_defs), property quota tracking and GA4's thresholding,
 # sampling and (other) flags on every row. No SDK; the BigQuery bridge (C-07) is the deep mode.
 id: ga4
-display_name: Firebase / GA4
+display_name: GA4 (Firebase Analytics)
 category: analytics
 connection_level: account
 api_version: v1beta
 auth:
   type: service_account
+  setup_minutes: 10
   credential_schema:
     type: object
     required: [service_account_json]
@@ -22,8 +23,10 @@ auth:
         format: textarea
         writeOnly: true
   guides:
-    - https://developers.google.com/analytics/devguides/reporting/data/v1/quickstart-client-libraries
-    - https://support.google.com/analytics/answer/9305788
+    - title: "GA4 docs: Data API quickstart"
+      url: https://developers.google.com/analytics/devguides/reporting/data/v1/quickstart-client-libraries
+    - title: "Analytics Help: add users and roles"
+      url: https://support.google.com/analytics/answer/9305788
   notice: >-
     Add the service account's e-mail to each GA4 property (the Firebase project's Analytics property) with
     the Viewer role. MIA asks for the analytics.readonly scope only and keeps a reserve of every GA4 quota

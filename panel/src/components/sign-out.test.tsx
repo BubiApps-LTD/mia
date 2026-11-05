@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
 import { createApiClient, getCsrfToken, setCsrfToken } from "@/api/client";
@@ -62,7 +62,16 @@ class FakePanel {
   }
 }
 
-describe("sign out from the panel header (P2.16)", () => {
+/** Sign out from the shell's account menu (P13.04; it was a header button before). */
+async function clickSignOut() {
+  const account = await screen.findByRole("button", { name: /^Account/ });
+  expect(account.closest("[data-slot=sidebar]")).not.toBeNull();
+  fireEvent.keyDown(account, { key: "Enter" });
+  const menu = await screen.findByRole("menu");
+  fireEvent.click(within(menu).getByRole("menuitem", { name: "Sign out" }));
+}
+
+describe("sign out from the account menu (P2.16, P13.04)", () => {
   it("ends the session, clears the cache and lands on the sign-in page", async () => {
     setCsrfToken(null);
     const panel = new FakePanel();
@@ -70,11 +79,10 @@ describe("sign out from the panel header (P2.16)", () => {
     render(<App router={router} client={panel.client()} />);
 
     expect(await screen.findByRole("heading", { level: 1, name: "Projects" })).toBeInTheDocument();
-    const signOut = await screen.findByRole("button", { name: "Sign out" });
-    expect(signOut.closest("header")).not.toBeNull();
+    await screen.findByRole("button", { name: /^Account/ });
     await expectAccessible();
 
-    fireEvent.click(signOut);
+    await clickSignOut();
 
     expect(
       await screen.findByRole("heading", { level: 1, name: "Sign in to MIA" }),
@@ -96,13 +104,13 @@ describe("sign out from the panel header (P2.16)", () => {
     const router = createAppRouter({ initialPath: "/" });
     render(<App router={router} client={panel.client()} />);
 
-    fireEvent.click(await screen.findByRole("button", { name: "Sign out" }));
+    await clickSignOut();
 
     expect(await screen.findByRole("alert")).toHaveTextContent("The panel is busy.");
     expect(router.state.location.pathname).toBe("/");
     expect(getCsrfToken()).toBe("csrf-1");
     await waitFor(() => {
-      expect(screen.getByRole("button", { name: "Sign out" })).toBeEnabled();
+      expect(screen.queryByRole("menu")).toBeNull();
     });
     await expectAccessible();
   });
@@ -114,13 +122,13 @@ describe("sign out from the panel header (P2.16)", () => {
     const router = createAppRouter({ initialPath: "/" });
     render(<App router={router} client={panel.client()} />);
 
-    fireEvent.click(await screen.findByRole("button", { name: "Sign out" }));
+    await clickSignOut();
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Sign-out failed: the panel could not be reached.",
     );
     await waitFor(() => {
-      expect(screen.getByRole("button", { name: "Sign out" })).toBeEnabled();
+      expect(screen.queryByRole("menu")).toBeNull();
     });
     expect(router.state.location.pathname).toBe("/");
     expect(getCsrfToken()).toBe("csrf-1");
@@ -128,7 +136,7 @@ describe("sign out from the panel header (P2.16)", () => {
 
     // Connectivity returns: the same button works again.
     panel.offline = false;
-    fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    await clickSignOut();
     expect(
       await screen.findByRole("heading", { level: 1, name: "Sign in to MIA" }),
     ).toBeInTheDocument();

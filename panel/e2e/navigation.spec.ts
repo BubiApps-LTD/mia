@@ -1,0 +1,605 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import { expect, type Page, test } from "@playwright/test";
+
+import { blockingFindings } from "./axe";
+
+// P13.04: the app shell in a real browser. The panel API is answered by page.route with a small
+// signed-in fixture, so the spec runs on the static build and on the smoke container alike. From
+// every signed-in page each sidebar item is followed and the browser's Back returns; axe (colour
+// contrast included) audits every page in both themes; below 1024 px the sidebar is a drawer.
+
+const PROJECT = {
+  project_id: "p-1",
+  name: "Snap Notes",
+  aliases: ["notes"],
+  description: null,
+  reporting_currency_hint: null,
+  created_at: "2026-10-31T12:00:00Z",
+  apps: [
+    {
+      app_id: "a-1",
+      name: "Snap Notes",
+      platform: "ios",
+      bundle_id: "com.example.snap",
+      package_name: null,
+      apple_adam_id: null,
+      connection_id: null,
+    },
+  ],
+};
+
+// P13.08: one connected source with a rejected key, so the Projects page shows a card with its mark,
+// the "Finish setting up" checklist and a "Needs your attention" row in both themes.
+const CONNECTION = {
+  connection_id: "conn-rc",
+  source: "revenuecat",
+  display_name: "RevenueCat",
+  level: "project",
+  owner_project_id: "p-1",
+  status: "auth_error",
+  expires_at: null,
+  credential_set: true,
+  needs_sign_in: false,
+  demo: false,
+  writes_available: false,
+  writes_enabled: false,
+  projects: [],
+  streams_on: 1,
+  streams_total: 1,
+  last_sync_at: null,
+  sync: {
+    activity: "idle",
+    has_data: false,
+    feeds_total: 1,
+    feeds_done: 0,
+    feeds_failed: 0,
+    next_run_at: null,
+    covered_through: null,
+    can_sync_now: false,
+  },
+};
+
+const API: Record<string, unknown> = {
+  "/api/auth/status": {
+    setup_required: false,
+    authenticated: true,
+    totp_enabled: false,
+    csrf_token: "csrf-e2e",
+  },
+  "/api/system": { name: "MIA", version: "0.0.0-e2e" },
+  "/api/setup": {
+    completed: true,
+    completed_at: "2026-10-31T12:05:00Z",
+    mode: "connect",
+    project_id: "p-1",
+    demo: { status: "idle", error: null },
+    master_key: {
+      key_id: "mk_e2e",
+      generated: true,
+      served_at: "2026-10-31T12:00:00Z",
+      downloadable: false,
+      downloaded_at: "2026-10-31T12:01:00Z",
+    },
+  },
+  "/api/connections": [CONNECTION],
+  // P13.10: the detail page of that connection, with one stream and one recent error
+  "/api/connections/conn-rc": {
+    connection: CONNECTION,
+    connector_available: true,
+    user_oauth: false,
+    credential_fields: [],
+    bindings: [],
+    streams: [
+      {
+        name: "subscriptions",
+        enabled: true,
+        every: "6h",
+        declared_every: "6h",
+        overridden: false,
+        restatement_days: 7,
+        backfill_depth_days: 730,
+        retention_window_days: null,
+        last_success_at: null,
+        backfill: { total: 0, done: 0, failed: 0, pending: 0 },
+      },
+    ],
+    errors: [
+      {
+        stream: "subscriptions",
+        kind: "pull",
+        window_start: null,
+        window_end: null,
+        failed_at: "2026-10-31T12:00:00Z",
+        error: "401 key rejected",
+      },
+    ],
+  },
+  "/api/mcp": { endpoint: "http://127.0.0.1/mcp", public_url: null, projects: [], tokens: [] },
+  // P13.11: an empty call log, so the Agents page's check step waits for the first call
+  "/api/mcp/calls": { calls: [], limit: 50 },
+  "/api/projects": [PROJECT],
+  "/api/projects/p-1": { project: PROJECT, bindings: [], connections: [] },
+  "/api/projects/p-1/repos": [],
+  "/api/projects/p-1/cv-schemas": [],
+  "/api/actions": { pending_approval: 2, proposals: [] },
+  // P13.12: the guardrails with one connected platform and one not connected
+  "/api/actions/settings": {
+    master_switch: false,
+    platforms: [
+      {
+        platform: "meta_ads",
+        constraints: ["At most 4 budget changes per ad set per hour."],
+        actions: [
+          {
+            action_type: "set_status",
+            entity_kinds: ["campaign"],
+            description: "Pause or start an entity.",
+            supported: true,
+            enabled: false,
+          },
+        ],
+        accounts: [
+          {
+            connection_id: "conn-meta",
+            display_name: "Meta",
+            daily_budget_increase_limit: null,
+            campaigns: [],
+          },
+        ],
+      },
+      { platform: "google_ads", constraints: [], actions: [], accounts: [] },
+    ],
+    limits: [
+      {
+        name: "budget_increase_per_action",
+        value: 30,
+        default: 30,
+        min: 1,
+        max: 1000,
+        percent: true,
+      },
+    ],
+    ceilings: [],
+    events: [],
+    reauthentication: "budget increase, adding countries, starting a paused campaign",
+    notice: "Undo does not bring back money already spent.",
+  },
+  // P13.12: the Settings sub-pages
+  "/api/settings": {
+    public_url: { public_url: null, mcp_endpoint: "http://127.0.0.1/mcp" },
+    backups: {
+      keep: 7,
+      max_keep: 90,
+      directory: "/data/backups",
+      files: [
+        {
+          name: "mia-backup-20261104T211522Z.tar",
+          size_bytes: 389120,
+          modified_at: "2026-11-04T21:15:22Z",
+        },
+      ],
+    },
+    retention: { deep_mode_months: 25, max_deep_mode_months: 120, compaction: true },
+    security: {
+      totp_enabled: false,
+      master_key: {
+        key_id: "mk_e2e",
+        source: "file",
+        path: "/run/secrets/mia_master_key",
+        rotation: "ready",
+        rotate_command: "docker exec mia mia rotate-key",
+      },
+    },
+    update_check: { enabled: false },
+    about: {
+      name: "MIA",
+      version: "0.0.0-e2e",
+      license: "AGPL-3.0-only",
+      data_dir: "/data",
+      state_revision: "0018",
+      generation: null,
+      published_at: null,
+      lake_format_version: 1,
+      last_upgrade: null,
+    },
+  },
+  "/api/settings/logs": {
+    records: [
+      {
+        seq: 1,
+        time: "2026-11-04T21:15:22.000000Z",
+        level: "INFO",
+        logger: "mia.backup",
+        message: "backup written",
+      },
+    ],
+    capacity: 1000,
+  },
+  "/api/auth/sessions": [
+    {
+      session_id: "s-me",
+      created_at: "2026-11-04T20:00:00Z",
+      last_seen_at: "2026-11-04T21:00:00Z",
+      expires_at: "2026-11-11T20:00:00Z",
+      user_agent: "Chromium",
+      current: true,
+    },
+  ],
+  "/api/github/read-deny": { built_in: [".env", "*.pem"], extra: [] },
+  "/api/unassigned": {
+    campaigns: [],
+    store_apps: [],
+    ad_units: [],
+    projects: [],
+    generation: null,
+    published_at: null,
+    truncated: false,
+  },
+};
+
+const PAGES: { path: string; crumb: string; active: string | null }[] = [
+  { path: "/", crumb: "Projects", active: "Projects" },
+  { path: "/projects/p-1/overview", crumb: "Overview", active: "Projects" },
+  { path: "/projects/p-1/sources", crumb: "Sources", active: "Projects" },
+  { path: "/projects/p-1/apps", crumb: "Apps", active: "Projects" },
+  { path: "/projects/p-1/repos", crumb: "Repositories", active: "Projects" },
+  { path: "/projects/p-1/skan", crumb: "SKAN", active: "Projects" },
+  { path: "/projects/p-1/settings", crumb: "Settings", active: "Projects" },
+  { path: "/connections", crumb: "Connections", active: "Connections" },
+  {
+    path: "/connections/unassigned",
+    crumb: "Needs project assignment",
+    // V-28: nothing waits in the fixture, so the sidebar has no "Needs assignment" item
+    active: null,
+  },
+  { path: "/connections/conn-x", crumb: "conn-x", active: "Connections" },
+  { path: "/data", crumb: "Data", active: "Data" },
+  { path: "/actions", crumb: "Approvals", active: "Approvals" },
+  { path: "/actions/prop_1", crumb: "Suggested change prop_1", active: "Approvals" },
+  { path: "/actions/guardrails", crumb: "Guardrails", active: "Approvals" },
+  { path: "/agents", crumb: "Agents", active: "Agents" },
+  { path: "/settings/general", crumb: "General", active: "Settings" },
+  { path: "/settings/security", crumb: "Security", active: "Settings" },
+  { path: "/settings/backups", crumb: "Backups", active: "Settings" },
+  { path: "/settings/repos", crumb: "Repositories", active: "Settings" },
+  { path: "/settings/logs", crumb: "Logs", active: "Settings" },
+  { path: "/settings/about", crumb: "About", active: "Settings" },
+  { path: "/does-not-exist", crumb: "Page not found", active: null },
+];
+
+const SIDEBAR: [string, string][] = [
+  ["Projects", "/"],
+  ["Approvals", "/actions"],
+  ["Data", "/data"],
+  ["Connections", "/connections"],
+  ["Agents", "/agents"],
+  ["Settings", "/settings/general"],
+];
+
+async function fakeApi(page: Page): Promise<void> {
+  await page.route("**/api/**", async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    const body = API[path];
+    await route.fulfill({
+      status: body === undefined ? 404 : 200,
+      contentType: "application/json",
+      body: JSON.stringify(body ?? { detail: `not in the e2e fixture: ${path}` }),
+    });
+  });
+}
+
+async function openAt(page: Page, path: string): Promise<void> {
+  await page.goto(path);
+  await expectShell(page, path);
+}
+
+async function expectShell(page: Page, path: string): Promise<void> {
+  const want = PAGES.find((p) => p.path === path);
+  const crumbs = page.getByRole("navigation", { name: "Breadcrumb" });
+  await expect(crumbs.getByRole("listitem").last()).toHaveText(want?.crumb ?? /./);
+  const nav = page.getByRole("navigation", { name: "Main" });
+  await expect(nav).toBeVisible();
+  if (want?.active) {
+    await expect(nav.getByRole("link", { name: want.active, exact: true })).toHaveAttribute(
+      "aria-current",
+      /page|true/,
+    );
+  }
+}
+
+test.beforeEach(async ({ page }) => {
+  await fakeApi(page);
+});
+
+test("the Projects page shows the card, the setup checklist and the problem to fix", async ({
+  page,
+}) => {
+  await openAt(page, "/");
+  const card = page.getByRole("list", { name: "Projects" }).getByRole("listitem").first();
+  await expect(card.getByRole("img", { name: "RevenueCat" })).toBeVisible();
+  await expect(card.getByText("1 source needs attention")).toBeVisible();
+  const checklist = page.getByRole("region", { name: "Finish setting up" });
+  await expect(checklist.getByRole("link", { name: "Create token" })).toBeVisible();
+  const problems = page.getByRole("list", { name: "Problems to fix" });
+  await expect(problems.getByRole("link", { name: "Reconnect" })).toHaveAttribute(
+    "href",
+    "/connections/conn-rc",
+  );
+});
+
+test("every sidebar item is reachable from every signed-in page, and Back returns", async ({
+  page,
+}) => {
+  test.setTimeout(180_000);
+  for (const { path } of PAGES) {
+    await openAt(page, path);
+    for (const [label, target] of SIDEBAR) {
+      await page
+        .getByRole("navigation", { name: "Main" })
+        .getByRole("link", { name: label, exact: true })
+        .click();
+      await expect(page).toHaveURL((url) => url.pathname === target);
+      await expectShell(page, target);
+      if (target === path) continue; // the current page's own item adds no history entry
+      await page.goBack();
+      await expect(page).toHaveURL((url) => url.pathname === path);
+    }
+  }
+});
+
+test("project tabs, the breadcrumb and the redirects move through the URL", async ({ page }) => {
+  await page.goto("/projects/p-1");
+  await expect(page).toHaveURL(/\/projects\/p-1\/overview$/);
+  const tabs = page.getByRole("navigation", { name: "Project sections" });
+  for (const [label, tab] of [
+    ["Sources", "sources"],
+    ["Apps", "apps"],
+    ["Repositories", "repos"],
+    ["SKAN", "skan"],
+    ["Settings", "settings"],
+    ["Overview", "overview"],
+  ] as const) {
+    await tabs.getByRole("link", { name: label, exact: true }).click();
+    await expect(page).toHaveURL(new RegExp(`/projects/p-1/${tab}$`));
+    await expect(tabs.getByRole("link", { name: label, exact: true })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+  }
+  await page.goto("/projects/p-1/repos");
+  await page
+    .getByRole("navigation", { name: "Breadcrumb" })
+    .getByRole("link", { name: "Snap Notes" })
+    .click();
+  await expect(page).toHaveURL(/\/projects\/p-1\/overview$/);
+  await expect(page).toHaveTitle("Overview · Snap Notes · MIA");
+
+  await page.goto("/unassigned");
+  await expect(page).toHaveURL(/\/connections\/unassigned$/);
+
+  // the project switcher
+  await page.getByRole("button", { name: /^Project / }).click();
+  await page.getByRole("menuitem", { name: "Snap Notes" }).click();
+  await expect(page).toHaveURL(/\/projects\/p-1\/overview$/);
+});
+
+test("the keyboard reaches the skip link first and the page content through it", async ({
+  page,
+}) => {
+  await openAt(page, "/data");
+  await page.keyboard.press("Tab");
+  const skip = page.getByRole("link", { name: "Skip to main content" });
+  await expect(skip).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("main")).toBeFocused();
+  // Tab from the top walks the sidebar before the page: logo, switcher, then the first nav item.
+  await page.goto("/data");
+  await expectShell(page, "/data");
+  for (let i = 0; i < 4; i += 1) await page.keyboard.press("Tab");
+  await expect(
+    page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Projects" }),
+  ).toBeFocused();
+});
+
+test("Connections lists the mark, kind, status, last sync and projects (P13.10)", async ({
+  page,
+}) => {
+  await openAt(page, "/connections");
+  const row = page.getByRole("table", { name: "Saved connections" }).getByRole("row").nth(1);
+  await expect(row.locator("[data-mark-tone]")).toBeVisible();
+  await expect(row).toContainText("Project-only");
+  await expect(row).toContainText("Needs attention");
+  // P13.25: a rejected key says why nothing syncs, never "Never" or "Not syncing"
+  await expect(row).toContainText("Waits for a working key");
+  // R-03: a project-only connection shows its owner project, never "Not assigned"
+  await expect(row.getByRole("list", { name: "Projects of RevenueCat" })).toHaveText("Snap Notes");
+  await expect(row).not.toContainText("Not assigned");
+  await row.getByRole("link", { name: "RevenueCat" }).click();
+  await expect(page).toHaveURL(/\/connections\/conn-rc$/);
+  // P13.19: sync errors at the top, the feeds, then Assignments, Credential and the danger zone
+  await expect(page.getByRole("heading", { level: 2 })).toHaveText([
+    "Sync errors",
+    "Data feeds",
+    "Assignments",
+    "Credential",
+    "Danger zone",
+  ]);
+  await expect(page.getByRole("table", { name: "Data feeds" })).toContainText("Subscriptions");
+  await expect(page.getByRole("link", { name: "Replace key" })).toBeVisible();
+  // P13.20: a project-only connection belongs to its project; there is nothing to assign
+  await expect(page.getByText(/Everything this key reads goes to that project/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Assign to a project" })).toHaveCount(0);
+});
+
+test("an app row keeps its monogram when the icon endpoint answers 404 (P13.09)", async ({
+  page,
+}) => {
+  const icon = page.waitForResponse((r) => r.url().endsWith("/api/projects/p-1/apps/a-1/icon"));
+  await openAt(page, "/projects/p-1/apps");
+  expect((await icon).status()).toBe(404);
+  const row = page.getByRole("list", { name: "Apps" }).getByRole("listitem").first();
+  await expect(row.locator("[data-app-monogram]")).toHaveText("SN");
+  await expect(row.locator("img[data-app-icon]")).toHaveCount(0);
+  // a pasted Play link switches the dialog to Android and fills the package name
+  await page.getByRole("button", { name: "Add app" }).click();
+  const dialog = page.getByRole("dialog", { name: "Add app" });
+  await dialog
+    .getByLabel("Store link or App Store ID (optional)")
+    .fill("https://play.google.com/store/apps/details?id=com.example.notes");
+  await expect(dialog.getByRole("radio", { name: /Android/ })).toBeChecked();
+  await expect(dialog.getByLabel("Package name")).toHaveValue("com.example.notes");
+});
+
+test("Agents connects a client with numbered steps and waits for the first call (P13.11)", async ({
+  page,
+}) => {
+  await openAt(page, "/agents");
+  await expect(page.getByRole("tablist", { name: "Agents sections" }).getByRole("tab")).toHaveText([
+    "Connect your agent",
+    "Access tokens",
+    "Recent calls",
+  ]);
+  // P13.21: where the agent runs comes first, then the client
+  await expect(page.getByRole("radio", { name: /^On this server/ })).toBeChecked();
+  await page
+    .getByRole("group", { name: "Client" })
+    .getByText("Claude Code", { exact: true })
+    .click();
+  const steps = page.getByRole("list", { name: "Claude Code steps" });
+  await expect(steps.getByRole("heading", { level: 3 })).toHaveText([
+    "4a. Add MIA to Claude Code",
+    "4b. Check the connection",
+  ]);
+  await expect(steps.getByRole("region", { name: "Claude Code command" })).toHaveText(
+    "claude mcp add --transport http mia http://127.0.0.1/mcp --header 'Authorization: Bearer YOUR_MIA_TOKEN'",
+  );
+  await expect(steps.getByRole("button", { name: "Copy Claude Code command" })).toBeDisabled();
+  await expect(steps.getByText("Waiting for first call…")).toBeVisible();
+  await expect(page.getByText("MIA stores the data; your agent does the math.")).toBeVisible();
+});
+
+test("Guardrails turns writes on only through the confirm dialog; Settings has sub-pages (P13.12)", async ({
+  page,
+}) => {
+  await openAt(page, "/actions");
+  await page.getByRole("link", { name: "Guardrails" }).click();
+  await expect(page).toHaveURL(/\/actions\/guardrails$/);
+  await expectShell(page, "/actions/guardrails");
+  const writes: unknown[] = [];
+  await page.route("**/api/actions/settings/master-switch", async (route) => {
+    writes.push(route.request().postDataJSON());
+    await route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({ ...(API["/api/actions/settings"] as object), master_switch: true }),
+    });
+  });
+  await page.getByRole("switch", { name: /Allow ad account changes/ }).click();
+  const dialog = page.getByRole("alertdialog", { name: "Allow ad account changes?" });
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(writes).toEqual([]);
+  await page.getByRole("switch", { name: /Allow ad account changes/ }).click();
+  await page.getByRole("button", { name: "Turn on" }).click();
+  await expect(
+    page.getByRole("heading", { level: 2, name: "Ad account changes" }).locator(".."),
+  ).toContainText("On");
+  expect(writes).toEqual([{ on: true }]);
+
+  await page.goto("/settings");
+  await expect(page).toHaveURL(/\/settings\/general$/);
+  const sections = page.getByRole("navigation", { name: "Settings sections" });
+  await sections.getByRole("link", { name: "Security" }).click();
+  await expect(page).toHaveURL(/\/settings\/security$/);
+  await expect(page.getByRole("region", { name: "Encryption key" })).toContainText(
+    "/run/secrets/mia_master_key",
+  );
+  await page.goBack();
+  await expect(page).toHaveURL(/\/settings\/general$/);
+});
+
+for (const theme of ["light", "dark"] as const) {
+  test(`no critical or serious axe finding on any signed-in page (${theme})`, async ({ page }) => {
+    test.setTimeout(180_000);
+    await page.addInitScript((value) => {
+      // This file is type-checked without the DOM library: reach the page's storage through globalThis.
+      (
+        globalThis as unknown as { localStorage: { setItem: (k: string, v: string) => void } }
+      ).localStorage.setItem("mia.theme", value);
+    }, theme);
+    for (const { path } of PAGES) {
+      await openAt(page, path);
+      expect(await blockingFindings(page), `axe on ${path} (${theme})`).toEqual([]);
+    }
+    // P13.11: the Agents page's client steps with their terminal blocks
+    await openAt(page, "/agents");
+    await page
+      .getByRole("group", { name: "Client" })
+      .getByText("Claude Code", { exact: true })
+      .click();
+    await expect(page.getByRole("region", { name: "Claude Code command" })).toBeVisible();
+    expect(await blockingFindings(page), `axe on the client steps (${theme})`).toEqual([]);
+    // P13.12: the write master switch's confirm dialog
+    await openAt(page, "/actions/guardrails");
+    await page.getByRole("switch", { name: /Allow ad account changes/ }).click();
+    await expect(
+      page.getByRole("alertdialog", { name: "Allow ad account changes?" }),
+    ).toBeVisible();
+    expect(await blockingFindings(page), `axe with the guardrails dialog open (${theme})`).toEqual(
+      [],
+    );
+    await page.keyboard.press("Escape");
+    // P13.10: a connection's detail page with its status header and actions
+    await openAt(page, "/connections/conn-rc");
+    await expect(page.getByRole("group", { name: "Connection actions" })).toBeVisible();
+    expect(await blockingFindings(page), `axe on a connection (${theme})`).toEqual([]);
+    // P13.09: the app dialog open over the Apps tab
+    await openAt(page, "/projects/p-1/apps");
+    await page.getByRole("button", { name: "Add app" }).click();
+    await expect(page.getByRole("dialog", { name: "Add app" })).toBeVisible();
+    expect(await blockingFindings(page), `axe with the app dialog open (${theme})`).toEqual([]);
+    await page.keyboard.press("Escape");
+    // the account menu open, over the page
+    await page.getByRole("button", { name: /^Account/ }).click();
+    await expect(page.getByRole("menu")).toBeVisible();
+    expect(await blockingFindings(page), `axe with the account menu open (${theme})`).toEqual([]);
+  });
+}
+
+test("below 1024 px the sidebar is a drawer opened from the top bar", async ({ page }) => {
+  await page.setViewportSize({ width: 800, height: 900 });
+  await page.goto("/data");
+  await expect(page.getByRole("navigation", { name: "Breadcrumb" })).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "Main" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Toggle sidebar" }).click();
+  const drawer = page.getByRole("dialog");
+  await expect(drawer.getByRole("navigation", { name: "Main" })).toBeVisible();
+  expect(await blockingFindings(page), "axe with the drawer open").toEqual([]);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  // following a link closes the drawer
+  await page.getByRole("button", { name: "Toggle sidebar" }).click();
+  await page.getByRole("dialog").getByRole("link", { name: "Agents" }).click();
+  await expect(page).toHaveURL(/\/agents$/);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+});
+
+test("login renders outside the shell", async ({ page }) => {
+  await page.route("**/api/auth/status", (route) =>
+    route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({
+        setup_required: false,
+        authenticated: false,
+        totp_enabled: false,
+        csrf_token: null,
+      }),
+    }),
+  );
+  await page.goto("/data");
+  await expect(page).toHaveURL(/\/login$/);
+  await expect(page.getByRole("heading", { level: 1, name: "Sign in to MIA" })).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "Main" })).toHaveCount(0);
+  expect(await blockingFindings(page), "axe on the sign-in page").toEqual([]);
+});

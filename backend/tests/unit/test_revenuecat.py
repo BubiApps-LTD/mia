@@ -86,7 +86,7 @@ def test_declaration_is_a_project_level_api_key_revenue_source() -> None:
     )
     assert spec.auth.credential_schema["required"] == ["secret_key"]
     assert spec.auth.steps
-    assert all(g.startswith("https://") for g in spec.auth.guides)
+    assert all(g.url.startswith("https://") for g in spec.auth.guides)
     # 480 requests a minute on the customer information endpoints (T-03)
     assert spec.rate_limit.requests_per_second * 60 == 480
     assert spec.rate_limit.requests_per_hour == 480 * 60

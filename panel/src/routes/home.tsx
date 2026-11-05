@@ -2,26 +2,25 @@
 
 import { Navigate } from "@tanstack/react-router";
 
-import { useAuthStatus, useSetupState } from "@/api/queries";
+import { useSetupState } from "@/api/queries";
+import { ErrorState, LoadingState } from "@/components/states";
 import { ProjectsList } from "@/projects/projects-list";
 
+/** The Projects page; an unfinished setup sends the owner back to the wizard. */
 export function HomePage() {
-  const auth = useAuthStatus();
-  const signedIn = auth.data !== undefined && auth.data.authenticated && !auth.data.setup_required;
-  const setup = useSetupState(signedIn);
-
-  if (auth.data?.setup_required) return <Navigate to="/setup" />;
-  if (auth.data !== undefined && !auth.data.authenticated) return <Navigate to="/login" />;
+  const setup = useSetupState(true);
   if (setup.data !== undefined && !setup.data.completed) return <Navigate to="/setup" />;
-  if (signedIn && setup.data?.completed) return <ProjectsList />;
-  return (
-    <section className="space-y-2">
-      <h1 className="text-2xl font-semibold">MIA</h1>
-      {auth.isError ? (
-        <p role="alert">{auth.error.message}</p>
-      ) : (
-        <p className="text-muted-foreground">Loading the panel…</p>
-      )}
-    </section>
-  );
+  if (setup.data?.completed) return <ProjectsList />;
+  if (setup.isError) {
+    return (
+      <ErrorState
+        title="Couldn't load the panel"
+        message={setup.error.message}
+        onRetry={() => {
+          void setup.refetch();
+        }}
+      />
+    );
+  }
+  return <LoadingState label="the panel" shape="cards" />;
 }

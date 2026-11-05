@@ -3,22 +3,43 @@
 import { Link } from "@tanstack/react-router";
 import { type SyntheticEvent, useId, useState } from "react";
 
-import type { CatalogTable, DataCatalog, QueryRows } from "@/api/client";
+import type { CatalogTable, ConnectionSummary, DataCatalog, QueryRows } from "@/api/client";
 import { errorMessage, useApi } from "@/api/context";
-import { useDataCatalog, useDataFreshness, useDataTable, useTablePreview } from "@/api/queries";
+import {
+  useConnections,
+  useDataCatalog,
+  useDataFreshness,
+  useDataTable,
+  useTablePreview,
+} from "@/api/queries";
+import { QueryFallback } from "@/components/states";
 import { ErrorText } from "@/components/form";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { formatUtc } from "@/connections/shared";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
 import { SELECT_CLASS } from "@/projects/shared";
+import { LocalTime } from "@/components/local-time";
 
 const PORTFOLIO = "portfolio";
 const LAYERS = ["core", "link", "hist", "meta", "raw"] as const;
 const DEFAULT_SQL = "SELECT * FROM core.projects";
 
-function when(value: string | null | undefined): string {
-  return value === null || value === undefined ? "never" : formatUtc(value);
+/** A sync time in local time with UTC on hover, or "never" (U-55). */
+function When({ value }: { value: string | null | undefined }) {
+  return value === null || value === undefined ? "never" : <LocalTime value={value} />;
 }
+
+// Compact tables (P13.12): short rows, small headers, identifiers (tables, columns, types, streams) in mono.
+const FRAME = "rounded-md border border-border";
+const HEAD = "h-8 px-2 text-xs text-muted-foreground";
+const CELL = "px-2 py-1 align-top";
 
 function cellText(value: QueryRows["rows"][number][number]): string {
   if (value === null) return "NULL";
@@ -36,29 +57,32 @@ function ResultTable({ result, label }: { result: QueryRows; label: string }) {
       {result.rows.length === 0 ? (
         <p className="text-muted-foreground">No rows.</p>
       ) : (
-        <div className="overflow-x-auto rounded-md border border-border">
-          <table className="w-full text-left text-sm" aria-label={label}>
-            <thead className="bg-muted/50">
-              <tr>
+        <div className={FRAME}>
+          <Table aria-label={label}>
+            <TableHeader className="bg-muted/50">
+              <TableRow>
                 {result.columns.map((column, i) => (
-                  <th key={i} scope="col" className="px-2 py-1 font-medium whitespace-nowrap">
+                  <TableHead key={i} scope="col" className={`${HEAD} font-mono`}>
                     {column}
-                  </th>
+                  </TableHead>
                 ))}
-              </tr>
-            </thead>
-            <tbody>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
               {result.rows.map((row, r) => (
-                <tr key={r} className="border-t border-border">
+                <TableRow key={r}>
                   {row.map((value, c) => (
-                    <td key={c} className="px-2 py-1 align-top whitespace-nowrap">
+                    <TableCell
+                      key={c}
+                      className={value === null ? `${CELL} text-muted-foreground` : CELL}
+                    >
                       {cellText(value)}
-                    </td>
+                    </TableCell>
                   ))}
-                </tr>
+                </TableRow>
               ))}
-            </tbody>
-          </table>
+            </TableBody>
+          </Table>
         </div>
       )}
       <p className="text-sm text-muted-foreground">
@@ -82,7 +106,7 @@ function ScopeSelect({
   return (
     <div className="max-w-xs space-y-1">
       <label htmlFor={id} className="block text-sm font-medium">
-        Scope
+        Project
       </label>
       <select
         id={id}
@@ -92,7 +116,7 @@ function ScopeSelect({
           onChange(e.target.value);
         }}
       >
-        <option value={PORTFOLIO}>Portfolio (all projects and unassigned data)</option>
+        <option value={PORTFOLIO}>All projects (and data without a project)</option>
         {projects.map((p) => (
           <option key={p.project_id} value={p.project_id}>
             {p.name}
@@ -166,9 +190,12 @@ function CatalogList({
       {shown.length === 0 ? (
         <p className="text-muted-foreground">No table matches.</p>
       ) : (
-        <ul className="divide-y divide-border rounded-md border border-border" aria-label="Tables">
+        <ul className={`divide-y divide-border ${FRAME}`} aria-label="Tables">
           {shown.map((t) => (
-            <li key={t.table} className="p-2">
+            <li
+              key={t.table}
+              className={selected === t.table ? "bg-muted/50 px-2 py-1.5" : "px-2 py-1.5"}
+            >
               <button
                 type="button"
                 className="text-left font-mono text-sm underline"
@@ -179,9 +206,9 @@ function CatalogList({
               >
                 {t.table}
               </button>
-              <p className="text-sm text-muted-foreground">{t.description}</p>
+              <p className="line-clamp-2 text-xs text-muted-foreground">{t.description}</p>
               <p className="text-xs text-muted-foreground">
-                Last pull {when(t.last_pull)}
+                Last sync <When value={t.last_pull} />
                 {t.restatement_window === null ? null : ` · restated ${t.restatement_window}`}
                 {t.in_generation ? null : " · not built yet (no source connected)"}
               </p>
@@ -202,7 +229,7 @@ function TablePanel({ table, project }: { table: string; project: string }) {
       <h2 id="data-table-heading" className="font-mono text-lg font-semibold">
         {table}
       </h2>
-      {detail.isError ? <ErrorText>{detail.error.message}</ErrorText> : null}
+      <QueryFallback query={detail} label="the table" shape="detail" />
       {d === undefined ? null : (
         <>
           <p className="text-sm text-muted-foreground">{d.provenance}</p>
@@ -211,12 +238,18 @@ function TablePanel({ table, project }: { table: string; project: string }) {
             <dt className="font-medium">Grain</dt>
             <dd>{d.grain ?? "not documented"}</dd>
             <dt className="font-medium">Keys</dt>
-            <dd>{d.keys.length === 0 ? "not documented" : d.keys.join(", ")}</dd>
+            <dd className={d.keys.length === 0 ? undefined : "font-mono text-xs"}>
+              {d.keys.length === 0 ? "not documented" : d.keys.join(", ")}
+            </dd>
             <dt className="font-medium">Sources</dt>
-            <dd>{d.sources.length === 0 ? "not documented" : d.sources.join(", ")}</dd>
-            <dt className="font-medium">Last pull</dt>
-            <dd>{when(d.last_pull)}</dd>
-            <dt className="font-medium">Restatement window</dt>
+            <dd className={d.sources.length === 0 ? undefined : "font-mono text-xs"}>
+              {d.sources.length === 0 ? "not documented" : d.sources.join(", ")}
+            </dd>
+            <dt className="font-medium">Last sync</dt>
+            <dd>
+              <When value={d.last_pull} />
+            </dd>
+            <dt className="font-medium">Recent data refresh window</dt>
             <dd>{d.restatement_window ?? "none documented"}</dd>
           </dl>
           {d.pitfalls.length === 0 ? null : (
@@ -241,49 +274,49 @@ function TablePanel({ table, project }: { table: string; project: string }) {
           )}
           <div className="space-y-1">
             <h3 className="font-semibold">Column dictionary</h3>
-            <div className="overflow-x-auto rounded-md border border-border">
-              <table className="w-full text-left text-sm" aria-label="Column dictionary">
-                <thead className="bg-muted/50">
-                  <tr>
-                    <th scope="col" className="px-2 py-1 font-medium">
+            <div className={FRAME}>
+              <Table aria-label="Column dictionary">
+                <TableHeader className="bg-muted/50">
+                  <TableRow>
+                    <TableHead scope="col" className={HEAD}>
                       Column
-                    </th>
-                    <th scope="col" className="px-2 py-1 font-medium">
+                    </TableHead>
+                    <TableHead scope="col" className={HEAD}>
                       Type
-                    </th>
-                    <th scope="col" className="px-2 py-1 font-medium">
+                    </TableHead>
+                    <TableHead scope="col" className={HEAD}>
                       Description
-                    </th>
-                    <th scope="col" className="px-2 py-1 font-medium">
+                    </TableHead>
+                    <TableHead scope="col" className={HEAD}>
                       Unit
-                    </th>
-                    <th scope="col" className="px-2 py-1 font-medium">
+                    </TableHead>
+                    <TableHead scope="col" className={HEAD}>
                       Agent exposure
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
+                    </TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
                   {d.columns.map((c) => (
-                    <tr key={c.name} className="border-t border-border align-top">
-                      <td className="px-2 py-1 font-mono">{c.name}</td>
-                      <td className="px-2 py-1 font-mono text-xs">{c.type ?? ""}</td>
-                      <td className="px-2 py-1">
+                    <TableRow key={c.name}>
+                      <TableCell className={`${CELL} font-mono text-xs`}>{c.name}</TableCell>
+                      <TableCell className={`${CELL} font-mono text-xs`}>{c.type ?? ""}</TableCell>
+                      <TableCell className={`${CELL} whitespace-normal`}>
                         {c.description ?? "not documented"}
                         {c.vendor_computed === true ? " (computed by the source)" : null}
-                      </td>
-                      <td className="px-2 py-1">{c.unit ?? ""}</td>
-                      <td className="px-2 py-1">{c.mcp_exposure ?? "show"}</td>
-                    </tr>
+                      </TableCell>
+                      <TableCell className={CELL}>{c.unit ?? ""}</TableCell>
+                      <TableCell className={CELL}>{c.mcp_exposure ?? "show"}</TableCell>
+                    </TableRow>
                   ))}
-                </tbody>
-              </table>
+                </TableBody>
+              </Table>
             </div>
           </div>
         </>
       )}
       <div className="space-y-1">
         <h3 className="font-semibold">Preview</h3>
-        {preview.isError ? <ErrorText>{preview.error.message}</ErrorText> : null}
+        <QueryFallback query={preview} label="the preview" />
         {preview.data === undefined ? null : (
           <ResultTable result={preview.data} label={`Preview of ${table}`} />
         )}
@@ -300,69 +333,68 @@ function FreshnessPanel({ project }: { project: string }) {
       <h2 id="data-freshness-heading" className="text-lg font-semibold">
         Freshness
       </h2>
-      {freshness.isError ? <ErrorText>{freshness.error.message}</ErrorText> : null}
+      <QueryFallback query={freshness} label="freshness" />
       {f === undefined ? null : (
         <>
           <p className="text-sm text-muted-foreground">{f.provenance}</p>
           {f.streams.length === 0 ? (
-            <p className="text-muted-foreground">No stream has been pulled in this scope yet.</p>
+            <p className="text-muted-foreground">No data feed has synced here yet.</p>
           ) : (
-            <div className="overflow-x-auto rounded-md border border-border">
-              <table className="w-full text-left text-sm" aria-label="Streams">
-                <thead className="bg-muted/50">
-                  <tr>
-                    <th scope="col" className="px-2 py-1 font-medium">
-                      Stream
-                    </th>
-                    <th scope="col" className="px-2 py-1 font-medium">
-                      Last complete pull
-                    </th>
-                    <th scope="col" className="px-2 py-1 font-medium">
-                      Covered through
-                    </th>
-                    <th scope="col" className="px-2 py-1 font-medium">
-                      Next pull
-                    </th>
-                    <th scope="col" className="px-2 py-1 font-medium">
-                      Gaps
-                    </th>
-                    <th scope="col" className="px-2 py-1 font-medium">
-                      Last error
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
+            <div className={FRAME}>
+              <Table aria-label="Data feeds">
+                <TableHeader className="bg-muted/50">
+                  <TableRow>
+                    {[
+                      "Data feed",
+                      "Last complete sync",
+                      "Covered through",
+                      "Next sync",
+                      "Gaps",
+                      "Last error",
+                    ].map((name) => (
+                      <TableHead key={name} scope="col" className={HEAD}>
+                        {name}
+                      </TableHead>
+                    ))}
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
                   {f.streams.map((s) => (
-                    <tr
-                      key={`${s.source}/${s.stream}`}
-                      className="border-t border-border align-top"
-                    >
-                      <td className="px-2 py-1 font-mono">
+                    <TableRow key={`${s.source}/${s.stream}`}>
+                      <TableCell className={`${CELL} font-mono text-xs`}>
                         {s.source}/{s.stream}
-                      </td>
-                      <td className="px-2 py-1">{when(s.last_complete_pull)}</td>
-                      <td className="px-2 py-1">{s.covered_through ?? ""}</td>
-                      <td className="px-2 py-1">{s.next_due === null ? "" : when(s.next_due)}</td>
-                      <td className="px-2 py-1">
+                      </TableCell>
+                      <TableCell className={CELL}>
+                        <When value={s.last_complete_pull} />
+                      </TableCell>
+                      <TableCell className={CELL}>{s.covered_through ?? ""}</TableCell>
+                      <TableCell className={CELL}>
+                        {s.next_due === null ? "" : <When value={s.next_due} />}
+                      </TableCell>
+                      <TableCell className={CELL}>
                         {s.open_gaps === 0 && s.permanent_gaps === 0
                           ? "none"
                           : `${String(s.open_gaps)} open, ${String(s.permanent_gaps)} permanent`}
-                      </td>
-                      <td className="px-2 py-1">{s.last_error ?? ""}</td>
-                    </tr>
+                      </TableCell>
+                      <TableCell className={`${CELL} whitespace-normal`}>
+                        {s.last_error ?? ""}
+                      </TableCell>
+                    </TableRow>
                   ))}
-                </tbody>
-              </table>
+                </TableBody>
+              </Table>
             </div>
           )}
-          <h3 className="font-semibold">Gaps (meta.gaps)</h3>
+          <h3 className="font-semibold">
+            Gaps (<span className="font-mono">meta.gaps</span>)
+          </h3>
           {f.gaps.length === 0 ? (
-            <p className="text-muted-foreground">No gap is recorded in this scope.</p>
+            <p className="text-muted-foreground">No gap is recorded here.</p>
           ) : (
             <ul className="space-y-1 text-sm" aria-label="Gaps">
               {f.gaps.map((g) => (
                 <li key={`${g.source}/${g.stream}/${g.source_date}`}>
-                  <span className="font-mono">
+                  <span className="font-mono text-xs">
                     {g.source}/{g.stream}
                   </span>{" "}
                   {g.source_date} · {g.status === "permanent" ? "permanent" : "open, retried"} ·{" "}
@@ -413,8 +445,8 @@ function SqlConsole({ project }: { project: string }) {
         SQL console
       </h2>
       <p className="text-sm text-muted-foreground">
-        Read-only: the query runs through the same sandbox as an agent&apos;s, on the published
-        warehouse generation and filtered to the chosen scope.
+        Read-only: the query runs in the same sandbox as an agent&apos;s, on the published snapshot
+        and filtered to the chosen project.
       </p>
       <form className="space-y-2" onSubmit={(e) => void run(e)}>
         <div className="space-y-1">
@@ -423,7 +455,7 @@ function SqlConsole({ project }: { project: string }) {
           </label>
           <textarea
             id={`${id}-sql`}
-            className="min-h-32 w-full rounded-md border border-input bg-background p-2 font-mono text-sm focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+            className="min-h-32 w-full rounded-md border-2 border-input bg-card p-2 font-mono text-sm focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
             spellCheck={false}
             value={sql}
             onChange={(e) => {
@@ -460,38 +492,79 @@ function SqlConsole({ project }: { project: string }) {
 }
 
 /**
+ * The empty Data page (P13.18, V-01): with a connected source it says the first sync hasn't finished
+ * and links to its sync status; "Connect a source" only when nothing is connected.
+ */
+function NoDataYet({ connections }: { connections: readonly ConnectionSummary[] | undefined }) {
+  if (connections === undefined) return null;
+  const connected = connections.filter((c) => c.credential_set);
+  const [first] = connected;
+  return (
+    <div className="space-y-3 rounded-lg border border-dashed border-border p-6 text-center">
+      {first === undefined ? (
+        <>
+          <p className="text-muted-foreground">
+            No data yet. Connect a source and MIA starts the first sync; tables appear here after
+            it.
+          </p>
+          <Button asChild>
+            <Link to="/connections">Connect a source</Link>
+          </Button>
+        </>
+      ) : (
+        <>
+          <p className="text-muted-foreground">
+            {connected.length === 1
+              ? `${first.display_name} is connected. Its first sync hasn't finished yet; tables appear here when it does.`
+              : `${String(connected.length)} sources are connected. Their first sync hasn't finished yet; tables appear here when it does.`}
+          </p>
+          <Button asChild>
+            {connected.length === 1 ? (
+              <Link to="/connections/$connectionId" params={{ connectionId: first.connection_id }}>
+                View sync status
+              </Link>
+            ) : (
+              <Link to="/connections">View sync status</Link>
+            )}
+          </Button>
+        </>
+      )}
+    </div>
+  );
+}
+
+/**
  * The Data page: the catalog of the published warehouse generation, a table's column dictionary, caveats
  * and preview, the freshness of every stream with its gaps, and a read-only SQL console. It shows what the
  * warehouse holds and computes nothing (U-01).
  */
 export function DataPage() {
   const catalog = useDataCatalog();
+  const connections = useConnections();
   const [project, setProject] = useState(PORTFOLIO);
   const [table, setTable] = useState<string | null>(null);
   const data = catalog.data;
   return (
     <section className="space-y-6">
-      <nav aria-label="Breadcrumb" className="text-sm">
-        <Link to="/" className="underline">
-          All projects
-        </Link>
-      </nav>
-      <h1 className="text-2xl font-semibold">Data</h1>
+      <h1 className="text-2xl font-semibold">Data explorer</h1>
       <p className="text-muted-foreground">
-        What the warehouse holds: tables and their columns, how fresh each source is, recorded gaps,
-        and a read-only SQL console that reads exactly what an agent would.
+        Browse tables, check how fresh each source is, and run read-only SQL: exactly what your
+        agent sees.
       </p>
-      {catalog.isError ? <ErrorText>{catalog.error.message}</ErrorText> : null}
+      <QueryFallback query={catalog} label="the data catalog" />
       {data === undefined ? null : data.generation === null ? (
-        <p className="text-muted-foreground">
-          Nothing has been pulled into the warehouse yet. Tables appear after the first warehouse
-          run.
-        </p>
+        <NoDataYet connections={connections.data} />
       ) : (
         <>
           <p className="text-sm text-muted-foreground">
-            As of warehouse generation {data.generation}
-            {data.published_at === null ? null : `, published ${formatUtc(data.published_at)}`}.
+            Published snapshot {data.generation}
+            {data.published_at === null ? null : (
+              <>
+                {" · "}
+                <LocalTime value={data.published_at} />
+              </>
+            )}
+            .
           </p>
           <ScopeSelect projects={data.projects} value={project} onChange={setProject} />
           <div className="grid gap-6 lg:grid-cols-[minmax(0,20rem)_minmax(0,1fr)]">

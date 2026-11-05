@@ -9,7 +9,8 @@
   vault, never shown again, U-08). A project-level connection names its owner project.
 - ``POST /api/connections/{id}/test``: the connector's ``test_connection``; a failure comes back as a
   readable reason with a link to the fix, and the connection's status follows (``auth_error`` turns the
-  card red, J-09).
+  card red, J-09). A passed test plans the first sync of every stream that is on and has none planned
+  (``next_due`` = now, P13.31), so the panel says when it starts.
 - ``POST /api/connections/{id}/discover``: the accounts, apps and properties the credential sees, each
   with the project it is bound to; the owner marks the project's parts with ``POST
   /api/projects/{id}/bindings``.
@@ -23,6 +24,7 @@ import asyncio
 import json
 import secrets
 from collections.abc import Mapping
+from datetime import UTC, datetime
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, status
@@ -35,12 +37,15 @@ from mia.panel_api.auth import require_session
 from mia.panel_api.connections import (
     ConnectionDetail,
     connection_detail,
+    needs_sign_in,
+    plan_first_sync,
     source_connectors,
     state_engine,
     vault_of,
 )
 from mia.panel_api.forms import CredentialField, credential_fields, validate_credential
 from mia.state.connections import credential_record_id
+from mia.state.part_names import PartNameStore
 from mia.state.projects import SELECTOR_TYPES, Connection, ProjectModelError, ProjectStore
 from mia.vault import REDACTOR, Secret
 
@@ -69,6 +74,12 @@ class GuideStepInfo(_Body):
     """The official console page for this step, if it has one."""
 
 
+class GuideLinkInfo(_Body):
+    title: str
+    """The link text: where the guide leads (P13.14), e.g. "Adapty docs: S3 export"."""
+    url: str
+
+
 class CardConnection(_Body):
     """An existing connection of the source the card can reuse; never a credential (U-08)."""
 
@@ -78,6 +89,10 @@ class CardConnection(_Body):
     owner_project_id: str | None
     status: str
     credential_set: bool
+    needs_sign_in: bool
+    """An OAuth-user source whose saved client still waits for the browser sign-in (P13.25)."""
+    expires_at: str | None
+    """When the saved token expires, if the source reports it (the catalog tile says "expires in N days")."""
 
 
 class SourceCard(_Body):
@@ -88,9 +103,11 @@ class SourceCard(_Body):
     auth_type: Literal["oauth2_user", "service_account", "api_key", "jwt_es256"]
     notice: str | None
     """A constraint stated before anything is entered (e.g. TikTok accepts companies only, R-03)."""
+    setup_minutes: int | None
+    """About how long getting the required fields takes (``auth.setup_minutes``); the tile says "~N min"."""
     guide: list[GuideStepInfo]
-    guides: list[str]
-    """The official setup guides (https)."""
+    guides: list[GuideLinkInfo]
+    """The official setup guides (https), each named by its destination."""
     credential_fields: list[CredentialField]
     connections: list[CardConnection]
 
@@ -121,6 +138,10 @@ class DiscoveredPartInfo(_Body):
     selector_type: str
     selector_value: str
     label: str
+    name: str | None = None
+    """The name the source gives the part without its ID (P13.26); ``None`` when it reports none."""
+    detail: str | None = None
+    """A short fact the source reports with it, e.g. the account currency (P13.26)."""
     project_id: str | None
     """The project this part is bound to, if any."""
     project_name: str | None
@@ -219,6 +240,10 @@ async def list_source_cards(
                 owner_project_id=c.owner_project_id,
                 status=c.status,
                 credential_set=vault.exists(credential_record_id(c.connection_id)),
+                needs_sign_in=needs_sign_in(vault, spec, c.connection_id),
+                expires_at=(
+                    c.expires_at.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ") if c.expires_at else None
+                ),
             )
             for c in snapshot.connections
             if c.source == spec.id
@@ -232,8 +257,9 @@ async def list_source_cards(
                 connection_level=spec.connection_level.value,
                 auth_type=spec.auth.type.value,  # type: ignore[arg-type]  # NONE is filtered out
                 notice=spec.auth.notice,
+                setup_minutes=spec.auth.setup_minutes,
                 guide=[GuideStepInfo(text=s.text, url=s.url) for s in spec.auth.steps],
-                guides=list(spec.auth.guides),
+                guides=[GuideLinkInfo(title=g.title, url=g.url) for g in spec.auth.guides],
                 credential_fields=credential_fields(spec),
                 connections=connections,
             )
@@ -299,11 +325,17 @@ async def test_connection(connection_id: ConnectionId, request: Request) -> Conn
     except ConnectorError as exc:
         failure = exc
     else:
+        new_status = _status_after(store, connection, None)
+        # P13.31 (R-06, V-01): a verified key gets its first sync planned right away, but only where this
+        # process's scheduler pulls connectors: a plan nothing consumes would promise a sync that never
+        # starts (P11.13, P13 review r1)
+        if getattr(request.app.state, "pulls_connectors", False) is True:
+            plan_first_sync(state_engine(request), connection_id, connector.spec, datetime.now(UTC))
         return ConnectionTestResult(
             ok=True,
             message=REDACTOR.redact(check.message),
             error=None,
-            status=_status_after(store, connection, None),
+            status=new_status,
         )
     return ConnectionTestResult(
         ok=False,
@@ -344,9 +376,14 @@ async def discover_connection(connection_id: ConnectionId, request: Request) -> 
                 selector_type=part.selector_type,
                 selector_value=part.selector_value,
                 label=REDACTOR.redact(part.label),
+                name=None if part.name is None else REDACTOR.redact(part.name),
+                detail=None if part.detail is None else REDACTOR.redact(part.detail),
                 project_id=owner,
                 project_name=names.get(owner) if owner is not None else None,
             )
+        PartNameStore(state_engine(request)).save(
+            connection_id, ((p.selector_type, p.selector_value, p.name, p.detail) for p in parts.values())
+        )
         _status_after(store, connection, None)
         return DiscoveryResult(ok=True, parts=[parts[k] for k in sorted(parts)], error=None)
     _status_after(store, connection, failure)

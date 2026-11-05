@@ -50,7 +50,9 @@ from mia.actions.proposals import EVIDENCE_ACCESS, ProposalError, ProposalServic
 from mia.actions.store import ActionRecord, ProposalStore
 from mia.panel_api.auth import reauthenticate, require_session
 from mia.panel_api.security import PASSWORD_MAX, PanelSession
+from mia.state.part_names import PartName, PartNameStore
 from mia.state.projects import ProjectSnapshot, ProjectStore
+from mia.supervisor import NoGeneration, QueryError
 
 __all__ = ["APPROVE_ALL_MAX", "router"]
 
@@ -212,10 +214,22 @@ class ActionToggle(_Body):
     enabled: bool
 
 
+class CampaignChoice(_Body):
+    campaign_id: str
+    name: str | None
+    """The campaign name the network reported (untrusted text, S-08); ``None`` when it reports none."""
+
+
 class AccountInfo(_Body):
     connection_id: str
     display_name: str
     daily_budget_increase_limit: BudgetAmount | None
+    account_id: str | None = None
+    """The ad account this connection reads (its discovered or assigned ``ad_account``), if known (P13.26)."""
+    account_name: str | None = None
+    """The account name the source reported at the last discovery (untrusted text, S-08)."""
+    campaigns: list[CampaignChoice] = []
+    """The account's synced campaigns from the published generation (empty before the first sync)."""
 
 
 class PlatformSettings(_Body):
@@ -623,10 +637,125 @@ def _undo_key(service: ProposalService, store: ProposalStore, action: ActionReco
 # --- guardrail settings ----------------------------------------------------------------------------------
 
 
+CAMPAIGNS_PAGE: Final = 5_000
+"""Rows per page of the campaign read; a full page reads the next one."""
+CAMPAIGN_PAGES: Final = 20
+"""Pages read per platform at most (100,000 campaigns), so one huge account cannot stall the settings page."""
+
+
+def _campaigns_sql(platform: str, offset: int) -> str:
+    """One page of one platform's synced campaigns (P13.30): fixed SQL, the platform from the catalog and an
+    integer offset, never user text; read through the query worker on the published generation (T-01).
+
+    Paged per platform so a platform with a full page (5,000 Apple Ads campaigns) never hides another
+    platform's campaigns, and a full page reads the next one so a later account of the same platform is
+    listed too. ``LIMIT`` is one past the page so the worker's ``truncated`` says whether a next page exists.
+    """
+    if platform not in catalog.PLATFORMS or offset < 0:
+        raise ValueError(f"no campaign read for {platform!r} at {offset}")
+    return (
+        "SELECT platform, account_id, campaign_id, name FROM core.ad_campaigns "  # noqa: S608 - catalog name
+        f"WHERE platform = '{platform}' ORDER BY platform, account_id, name, campaign_id "
+        f"LIMIT {CAMPAIGNS_PAGE + 1} OFFSET {int(offset)}"
+    )
+
+
+def _synced_campaigns(request: Request) -> dict[tuple[str, str], list[CampaignChoice]]:
+    """``(platform, account_id) -> campaigns`` of the published generation; empty before the first sync.
+
+    Every platform is read page by page until a page is not full (at most ``CAMPAIGN_PAGES``). When a new
+    generation is published between two pages the read starts over once, so one answer never mixes two
+    generations; if it moves again the platform lists the pages read before the move.
+    """
+    getter = getattr(request.app.state, "query_worker", None)
+    worker = getter() if callable(getter) else None
+    if worker is None:
+        return {}
+    found: dict[tuple[str, str], list[CampaignChoice]] = {}
+    for platform in catalog.PLATFORMS:
+        try:
+            rows = _platform_campaigns(worker, platform)
+        except (NoGeneration, QueryError):
+            return {}  # no generation yet, or the table is not built: the panel says campaigns appear later
+        for account, campaign, name in rows:
+            found.setdefault((platform, account), []).append(CampaignChoice(campaign_id=campaign, name=name))
+    return found
+
+
+def _platform_campaigns(worker: Any, platform: str) -> list[tuple[str, str, str | None]]:
+    """``(account_id, campaign_id, name)`` of one platform, read page by page (see ``_synced_campaigns``)."""
+    for _attempt in range(2):
+        rows: list[tuple[str, str, str | None]] = []
+        generation = None
+        moved = False
+        for page in range(CAMPAIGN_PAGES):
+            result = worker.query(
+                _campaigns_sql(platform, page * CAMPAIGNS_PAGE),
+                timeout=30.0,
+                max_rows=CAMPAIGNS_PAGE,
+                interrupt_after=15.0,
+            )
+            if generation is None:
+                generation = result.generation
+            elif result.generation != generation:
+                moved = True
+                break
+            for _platform, account, campaign, name in result.rows:
+                if account is None or campaign is None:
+                    continue
+                rows.append((str(account), str(campaign), None if name is None else str(name)))
+            if not result.truncated:
+                break
+        if not moved:
+            return rows
+    return rows
+
+
+def _account_of(
+    snapshot: ProjectSnapshot,
+    names: Mapping[tuple[str, str, str], PartName],
+    campaigns: Mapping[tuple[str, str], list[CampaignChoice]],
+    source: str,
+    connection_id: str,
+) -> str | None:
+    """The ad account a connection reads now (P13 review r1), in this order:
+
+    1. an assigned ``ad_account`` (the newest discovered first when several are assigned);
+    2. the synced account of the campaigns assigned through this connection;
+    3. the newest discovered ``ad_account`` (an old discovery after a credential change stays behind);
+    4. the platform's only synced account when this is the platform's only connection.
+    """
+
+    def discovered_at(value: str) -> str:
+        named = names.get((connection_id, "ad_account", value))
+        return named.updated_at if named is not None else ""
+
+    mine = [b for b in snapshot.bindings if b.connection_id == connection_id]
+    bound = {b.selector_value for b in mine if b.selector_type == "ad_account"}
+    if bound:
+        return max(sorted(bound), key=discovered_at)  # the first ID among equally new ones
+    bound_campaigns = {b.selector_value for b in mine if b.selector_type == "campaign"}
+    holding = sorted(
+        account
+        for (platform, account), listed in campaigns.items()
+        if platform == source and any(c.campaign_id in bound_campaigns for c in listed)
+    )
+    if holding:
+        return holding[0]
+    discovered = [v for (c, t, v) in names if c == connection_id and t == "ad_account"]
+    if discovered:
+        return max(sorted(discovered), key=discovered_at)
+    synced = [account for (platform, account) in campaigns if platform == source]
+    alone = sum(1 for c in snapshot.connections if c.source == source) == 1
+    return synced[0] if alone and len(synced) == 1 else None
+
+
 def _settings(request: Request) -> WriteSettings:
     service, engine = _proposals(request), _engine(request)
     rules = service.guardrails().settings()
     snapshot = ProjectStore(engine).snapshot()
+    names = PartNameStore(engine).all()
+    campaigns = _synced_campaigns(request)
     platforms = []
     for source in catalog.PLATFORMS:
         actions = [
@@ -652,9 +781,17 @@ def _settings(request: Request) -> WriteSettings:
                     if c.connection_id in rules.account_limits
                     else None
                 ),
+                account_id=account,
+                account_name=(
+                    named.name
+                    if account is not None and (named := names.get((c.connection_id, "ad_account", account)))
+                    else None
+                ),
+                campaigns=campaigns.get((source, account), []) if account is not None else [],
             )
             for c in sorted(snapshot.connections, key=lambda c: (c.display_name, c.connection_id))
             if c.source == source
+            for account in (_account_of(snapshot, names, campaigns, source, c.connection_id),)
         ]
         platforms.append(
             PlatformSettings(

@@ -4,13 +4,18 @@
 // only (localStorage) and "system" follows `prefers-color-scheme`. The resolved theme is written to
 // `<html data-theme>`, which selects the token block in index.css; components read tokens only.
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 
 export type ThemePreference = "system" | "light" | "dark";
 export type Theme = "light" | "dark";
 
 export const THEME_STORAGE_KEY = "mia.theme";
 export const THEME_PREFERENCES: readonly ThemePreference[] = ["system", "light", "dark"];
+export const THEME_LABELS: Record<ThemePreference, string> = {
+  system: "System",
+  light: "Light",
+  dark: "Dark",
+};
 const DARK_QUERY = "(prefers-color-scheme: dark)";
 
 function isPreference(value: unknown): value is ThemePreference {
@@ -68,4 +73,22 @@ export function useThemePreference(): [ThemePreference, (next: ThemePreference) 
   }, []);
 
   return [preference, choose];
+}
+
+function subscribeToRootTheme(onChange: () => void): () => void {
+  const observer = new MutationObserver(onChange);
+  observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+  return () => {
+    observer.disconnect();
+  };
+}
+
+function rootTheme(): Theme {
+  return document.documentElement.dataset["theme"] === "dark" ? "dark" : "light";
+}
+
+/** The theme the page shows now (`<html data-theme>`), for widgets that pick their own palette
+ * (the toaster). It follows every change, whoever made it; P13.02 replaces `next-themes` with it. */
+export function useResolvedTheme(): Theme {
+  return useSyncExternalStore(subscribeToRootTheme, rootTheme, () => "light");
 }

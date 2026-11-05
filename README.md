@@ -55,7 +55,7 @@ One container (`mia`) and one data volume (`mia-data`). The panel and the MCP se
 
 ### 3. Set up in the panel and connect your agent
 
-Open <http://127.0.0.1:8790> (on a remote server: `ssh -L 8790:127.0.0.1:8790 <server>` first). The setup wizard asks for an admin password, then offers **Try with demo data** (3 synthetic projects, 12 months) or **Connect a source**. Its "Connect your agent" step creates an MCP token and shows the command for your client; for Claude Code:
+Open <http://127.0.0.1:8790> (on a remote server: `ssh -L 8790:127.0.0.1:8790 <server>` first). The setup wizard asks for an admin password, an encryption key backup and your first project, then offers **Try with demo data** (3 synthetic projects, 12 months) or **Connect a source**. Its "Connect your agent" step creates an MCP token and shows the command for your client; for Claude Code:
 
 ```bash
 claude mcp add --transport http mia http://127.0.0.1:8790/mcp --header "Authorization: Bearer mia_…"

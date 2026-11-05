@@ -85,6 +85,36 @@
       "AccountInfo": {
         "additionalProperties": false,
         "properties": {
+          "account_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account Id"
+          },
+          "account_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account Name"
+          },
+          "campaigns": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/CampaignChoice"
+            },
+            "title": "Campaigns",
+            "type": "array"
+          },
           "connection_id": {
             "title": "Connection Id",
             "type": "string"
@@ -629,6 +659,52 @@
         "title": "AppInfo",
         "type": "object"
       },
+      "AppUpdate": {
+        "additionalProperties": false,
+        "description": "Only the fields sent change; ``apple_adam_id: null`` clears the App Store ID (P13.09).\n\n``store_key`` is the bundle ID of an iOS app or the package name of an Android app; the platform and\nthe connection an app was picked through do not change (remove and add the app instead).",
+        "properties": {
+          "apple_adam_id": {
+            "anyOf": [
+              {
+                "maxLength": 20,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Apple Adam Id"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "store_key": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Store Key"
+          }
+        },
+        "title": "AppUpdate",
+        "type": "object"
+      },
       "ApproveAllRequest": {
         "additionalProperties": false,
         "properties": {
@@ -935,6 +1011,17 @@
             "title": "Method",
             "type": "string"
           },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
           "selector_type": {
             "title": "Selector Type",
             "type": "string"
@@ -977,6 +1064,32 @@
         "title": "BudgetAmount",
         "type": "object"
       },
+      "CampaignChoice": {
+        "additionalProperties": false,
+        "properties": {
+          "campaign_id": {
+            "title": "Campaign Id",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "required": [
+          "campaign_id",
+          "name"
+        ],
+        "title": "CampaignChoice",
+        "type": "object"
+      },
       "CardConnection": {
         "additionalProperties": false,
         "description": "An existing connection of the source the card can reuse; never a credential (U-08).",
@@ -993,6 +1106,17 @@
             "title": "Display Name",
             "type": "string"
           },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
           "level": {
             "enum": [
               "account",
@@ -1000,6 +1124,10 @@
             ],
             "title": "Level",
             "type": "string"
+          },
+          "needs_sign_in": {
+            "title": "Needs Sign In",
+            "type": "boolean"
           },
           "owner_project_id": {
             "anyOf": [
@@ -1023,7 +1151,9 @@
           "level",
           "owner_project_id",
           "status",
-          "credential_set"
+          "credential_set",
+          "needs_sign_in",
+          "expires_at"
         ],
         "title": "CardConnection",
         "type": "object"
@@ -1340,6 +1470,17 @@
             "title": "Method",
             "type": "string"
           },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
           "project_id": {
             "title": "Project Id",
             "type": "string"
@@ -1517,6 +1658,10 @@
             "title": "Credential Set",
             "type": "boolean"
           },
+          "demo": {
+            "title": "Demo",
+            "type": "boolean"
+          },
           "display_name": {
             "title": "Display Name",
             "type": "string"
@@ -1532,6 +1677,17 @@
             ],
             "title": "Expires At"
           },
+          "last_sync_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Sync At"
+          },
           "level": {
             "enum": [
               "account",
@@ -1539,6 +1695,10 @@
             ],
             "title": "Level",
             "type": "string"
+          },
+          "needs_sign_in": {
+            "title": "Needs Sign In",
+            "type": "boolean"
           },
           "owner_project_id": {
             "anyOf": [
@@ -1574,6 +1734,9 @@
             "title": "Streams Total",
             "type": "integer"
           },
+          "sync": {
+            "$ref": "#/components/schemas/SyncInfo"
+          },
           "writes_available": {
             "title": "Writes Available",
             "type": "boolean"
@@ -1592,11 +1755,15 @@
           "status",
           "expires_at",
           "credential_set",
+          "demo",
+          "needs_sign_in",
           "writes_available",
           "writes_enabled",
           "projects",
           "streams_on",
-          "streams_total"
+          "streams_total",
+          "last_sync_at",
+          "sync"
         ],
         "title": "ConnectionSummary",
         "type": "object"
@@ -2036,9 +2203,31 @@
       "DiscoveredPartInfo": {
         "additionalProperties": false,
         "properties": {
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
           "label": {
             "title": "Label",
             "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
           },
           "project_id": {
             "anyOf": [
@@ -2434,6 +2623,25 @@
         "title": "GuardrailCheck",
         "type": "object"
       },
+      "GuideLinkInfo": {
+        "additionalProperties": false,
+        "properties": {
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "url"
+        ],
+        "title": "GuideLinkInfo",
+        "type": "object"
+      },
       "GuideStepInfo": {
         "additionalProperties": false,
         "properties": {
@@ -2615,6 +2823,38 @@
         "title": "LoginRequest",
         "type": "object"
       },
+      "MasterKeyDownload": {
+        "additionalProperties": false,
+        "description": "Re-authentication for a download after the first serve: the password, or a TOTP code with TOTP on.",
+        "properties": {
+          "password": {
+            "anyOf": [
+              {
+                "maxLength": 1024,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Password"
+          },
+          "totp_code": {
+            "anyOf": [
+              {
+                "maxLength": 16,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Totp Code"
+          }
+        },
+        "title": "MasterKeyDownload",
+        "type": "object"
+      },
       "MasterKeyInfo": {
         "additionalProperties": false,
         "properties": {
@@ -2699,12 +2939,24 @@
           "key_id": {
             "title": "Key Id",
             "type": "string"
+          },
+          "served_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Served At"
           }
         },
         "required": [
           "key_id",
           "generated",
           "downloadable",
+          "served_at",
           "downloaded_at"
         ],
         "title": "MasterKeyState",
@@ -4456,7 +4708,7 @@
           },
           "guides": {
             "items": {
-              "type": "string"
+              "$ref": "#/components/schemas/GuideLinkInfo"
             },
             "title": "Guides",
             "type": "array"
@@ -4472,6 +4724,17 @@
             ],
             "title": "Notice"
           },
+          "setup_minutes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Setup Minutes"
+          },
           "source": {
             "title": "Source",
             "type": "string"
@@ -4484,6 +4747,7 @@
           "connection_level",
           "auth_type",
           "notice",
+          "setup_minutes",
           "guide",
           "guides",
           "credential_fields",
@@ -4694,6 +4958,15 @@
       "StreamInfo": {
         "additionalProperties": false,
         "properties": {
+          "activity": {
+            "enum": [
+              "idle",
+              "queued",
+              "running"
+            ],
+            "title": "Activity",
+            "type": "string"
+          },
           "backfill": {
             "$ref": "#/components/schemas/BackfillInfo"
           },
@@ -4758,7 +5031,8 @@
           "backfill_depth_days",
           "retention_window_days",
           "last_success_at",
-          "backfill"
+          "backfill",
+          "activity"
         ],
         "title": "StreamInfo",
         "type": "object"
@@ -4792,6 +5066,75 @@
           }
         },
         "title": "StreamUpdate",
+        "type": "object"
+      },
+      "SyncInfo": {
+        "additionalProperties": false,
+        "description": "The connection's data state (P13.18): separate from the credential state, never a metric (U-01).",
+        "properties": {
+          "activity": {
+            "enum": [
+              "idle",
+              "queued",
+              "running"
+            ],
+            "title": "Activity",
+            "type": "string"
+          },
+          "can_sync_now": {
+            "title": "Can Sync Now",
+            "type": "boolean"
+          },
+          "covered_through": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Covered Through"
+          },
+          "feeds_done": {
+            "title": "Feeds Done",
+            "type": "integer"
+          },
+          "feeds_failed": {
+            "default": 0,
+            "title": "Feeds Failed",
+            "type": "integer"
+          },
+          "feeds_total": {
+            "title": "Feeds Total",
+            "type": "integer"
+          },
+          "has_data": {
+            "title": "Has Data",
+            "type": "boolean"
+          },
+          "next_run_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Run At"
+          }
+        },
+        "required": [
+          "activity",
+          "has_data",
+          "feeds_total",
+          "feeds_done",
+          "next_run_at",
+          "covered_through",
+          "can_sync_now"
+        ],
+        "title": "SyncInfo",
         "type": "object"
       },
       "SystemInfo": {
@@ -6486,6 +6829,50 @@
       }
     },
     "/api/connections/{connection_id}": {
+      "delete": {
+        "description": "\"Disconnect\": stop syncing and delete the saved credentials; synced data stays (P13.19, U-04).\n\nThe read and write credentials leave the vault (never shown, U-08), queued pulls and the stream\nschedule are dropped and the status ``disconnected`` holds the connection in the scheduler. The\nconnection, its assignments and every raw file and job record stay. Repeating it changes nothing.",
+        "operationId": "disconnectConnection",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connection_id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "minLength": 1,
+              "title": "Connection Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Disconnect",
+        "tags": [
+          "panel",
+          "connections"
+        ]
+      },
       "get": {
         "description": "The connection's bindings, credential form, streams and recent errors.",
         "operationId": "getConnection",
@@ -6750,6 +7137,52 @@
           }
         },
         "summary": "Update Stream",
+        "tags": [
+          "panel",
+          "connections"
+        ]
+      }
+    },
+    "/api/connections/{connection_id}/sync": {
+      "post": {
+        "description": "\"Sync now\": queue a manual-priority pull of every stream that is on (P13.18).\n\nThe pulls go into the scheduler's queue in ``state.sqlite``; the in-process scheduler of this writer\nprocess runs them before scheduled work (T-01, U-06). Nothing is written to the source. A pull of a\nstream that is already queued or running is not queued again.",
+        "operationId": "syncConnectionNow",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connection_id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "minLength": 1,
+              "title": "Connection Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Sync Now",
         "tags": [
           "panel",
           "connections"
@@ -7386,6 +7819,25 @@
           }
         },
         "summary": "Get Mcp Tab",
+        "tags": [
+          "panel",
+          "mcp"
+        ]
+      }
+    },
+    "/api/mcp/bundle": {
+      "get": {
+        "description": "The Claude Desktop extension: the same deterministic bundle as ``mia mcp-bundle`` (no token inside).",
+        "operationId": "downloadMcpBundle",
+        "responses": {
+          "200": {
+            "content": {
+              "application/zip": {}
+            },
+            "description": "The mia.mcpb extension."
+          }
+        },
+        "summary": "Download Mcp Bundle",
         "tags": [
           "panel",
           "mcp"
@@ -8048,6 +8500,121 @@
           }
         },
         "summary": "Remove App",
+        "tags": [
+          "panel",
+          "projects"
+        ]
+      },
+      "patch": {
+        "description": "Edit the app's name, store key or App Store ID; 409 when the key belongs to another app (U-09).",
+        "operationId": "updateProjectApp",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "app_id",
+            "required": true,
+            "schema": {
+              "title": "App Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AppUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update App",
+        "tags": [
+          "panel",
+          "projects"
+        ]
+      }
+    },
+    "/api/projects/{project_id}/apps/{app_id}/icon": {
+      "get": {
+        "description": "The app's stored icon. No connector stores icons yet, so this is 404 for every app (ADR-0035).",
+        "operationId": "getProjectAppIcon",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "app_id",
+            "required": true,
+            "schema": {
+              "title": "App Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "No stored icon: the panel draws the monogram"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "App Icon",
         "tags": [
           "panel",
           "projects"
@@ -8922,8 +9489,25 @@
     },
     "/api/setup/master-key": {
       "post": {
-        "description": "The generated master key file, exactly once. Restore it as ``/run/secrets/mia_master_key``.",
+        "description": "The generated master key file until it is confirmed. Restore it as ``/run/secrets/mia_master_key``.\n\nThe first serve needs only the session; any later one needs the password or a TOTP code (ADR-0034).",
         "operationId": "downloadMasterKey",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/MasterKeyDownload"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "content": {
@@ -8934,10 +9518,23 @@
                 }
               }
             },
-            "description": "The master key file (32 raw bytes), served once."
+            "description": "The master key file (32 raw bytes)."
+          },
+          "403": {
+            "description": "A download after the first serve needs the password or a TOTP code."
           },
           "410": {
-            "description": "Already downloaded, or the key was supplied by the owner."
+            "description": "Confirmed, the setup is complete, or the key was supplied by the owner."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
         "summary": "Download Master Key",
@@ -8947,9 +9544,35 @@
         ]
       }
     },
+    "/api/setup/master-key/confirm": {
+      "post": {
+        "description": "The owner saved the key file: close the download (a compare-and-set; one confirm wins).",
+        "operationId": "confirmMasterKeyBackup",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SetupState"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "410": {
+            "description": "Already confirmed, the setup is complete, or the key was supplied."
+          }
+        },
+        "summary": "Confirm Master Key",
+        "tags": [
+          "panel",
+          "setup"
+        ]
+      }
+    },
     "/api/setup/mode": {
       "post": {
-        "description": "Demo data or a real source. \"demo\" starts the demo load (poll ``GET /api/setup``).",
+        "description": "Demo data or the owner's own apps; \"demo\" starts the demo load (poll the state) (P13.22, V-13).\n\nThe choice can change until the demo data starts loading; Back in the wizard never deletes anything.",
         "operationId": "chooseSetupMode",
         "requestBody": {
           "content": {
@@ -8992,7 +9615,7 @@
     },
     "/api/setup/project": {
       "post": {
-        "description": "Connect mode: the first project (name and aliases).",
+        "description": "The first project (name and aliases) of the \"connect\" path; demo mode creates none (P13.22).",
         "operationId": "createFirstProject",
         "requestBody": {
           "content": {

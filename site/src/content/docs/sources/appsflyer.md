@@ -29,8 +29,8 @@ Connect it on the AppsFlyer card of the project's **Sources** tab (or the setup 
 
 ## Official setup guides
 
-- <https://support.appsflyer.com/hc/en-us/articles/207034366>
-- <https://dev.appsflyer.com/hc/reference/get_app-id-installs-report-v5>
+- [AppsFlyer Help: API tokens](https://support.appsflyer.com/hc/en-us/articles/207034366)
+- [AppsFlyer docs: raw data reports](https://dev.appsflyer.com/hc/reference/get_app-id-installs-report-v5)
 
 ## Streams
 

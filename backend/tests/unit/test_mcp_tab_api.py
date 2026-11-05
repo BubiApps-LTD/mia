@@ -8,8 +8,11 @@ request with them gets 401 (S-03); the recent-calls view reads ``mcp_calls`` new
 name and an optional token filter. Every route needs a session and every change a CSRF token.
 """
 
+import io
+import zipfile
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -17,6 +20,7 @@ from fastapi.testclient import TestClient
 
 from mia.app import create_app
 from mia.mcp.audit import AuditLog
+from mia.mcp.mcpb import build_mcpb
 from mia.mcp.tokens import TokenStore, hash_token
 from mia.panel_api.security import CSRF_HEADER, SESSION_COOKIE, csrf_token
 from mia.state.projects import ProjectStore
@@ -213,3 +217,20 @@ def test_recent_calls_newest_first_with_token_name_and_filter(client: TestClient
     assert len(client.get("/api/mcp/calls", params={"limit": 1}).json()["calls"]) == 1
     assert client.get("/api/mcp/calls", params={"limit": 0}).status_code == 422
     assert client.get("/api/mcp/calls", params={"limit": 501}).status_code == 422
+
+
+def test_the_claude_desktop_bundle_downloads_like_mia_mcp_bundle(client: TestClient, tmp_path: Path) -> None:
+    """P13.21: the panel serves the same ``mia.mcpb`` as ``mia mcp-bundle``, behind the session, no token."""
+    issued = TokenStore(_engine(client)).create("laptop", scopes=["read"])
+    response = client.get("/api/mcp/bundle")
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "application/zip"
+    assert response.headers["content-disposition"] == 'attachment; filename="mia.mcpb"'
+    assert response.content == build_mcpb(tmp_path / "cli.mcpb").read_bytes()
+    with zipfile.ZipFile(io.BytesIO(response.content)) as bundle:
+        names = bundle.namelist()
+        text = b"".join(bundle.read(name) for name in names)
+    assert "manifest.json" in names
+    assert issued.token.encode() not in text
+    with TestClient(create_app()) as anonymous:
+        assert anonymous.get("/api/mcp/bundle").status_code == 401

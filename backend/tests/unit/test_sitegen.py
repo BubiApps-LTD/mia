@@ -77,7 +77,7 @@ def test_every_shipped_source_has_a_guide_with_its_fields_and_hosts(pages: dict[
             if step.url:
                 assert f"([open]({step.url}))" in page
         for guide in spec.auth.guides:
-            assert f"<{guide}>" in page
+            assert f"]({guide.url})" in page
         for domain in spec.egress_domains:
             assert f"- `{domain}`" in page
         for stream in spec.streams:

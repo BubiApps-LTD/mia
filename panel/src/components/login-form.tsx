@@ -4,10 +4,14 @@ import { type SyntheticEvent, useId, useState } from "react";
 
 import { setCsrfToken } from "@/api/client";
 import { errorMessage, useApi } from "@/api/context";
+import { PasswordInput } from "@/components/password-input";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
-/** Password (and a code when two-factor sign-in is on); calls `onSignedIn` with a live session. */
+/**
+ * Password with a show/hide switch (P13.22, V-14), and a code when two-factor sign-in is on; calls
+ * `onSignedIn` with a live session.
+ */
 export function LoginForm({ totp, onSignedIn }: { totp: boolean; onSignedIn: () => void }) {
   const client = useApi();
   const passwordId = useId();
@@ -31,14 +35,13 @@ export function LoginForm({ totp, onSignedIn }: { totp: boolean; onSignedIn: () 
   }
 
   return (
-    <form className="max-w-sm space-y-4" onSubmit={(event) => void submit(event)}>
+    <form className="w-full max-w-sm space-y-4" onSubmit={(event) => void submit(event)}>
       <div className="space-y-1">
         <label htmlFor={passwordId} className="block text-sm font-medium">
           Password
         </label>
-        <Input
+        <PasswordInput
           id={passwordId}
-          type="password"
           autoComplete="current-password"
           value={password}
           onChange={(event) => {
@@ -67,7 +70,9 @@ export function LoginForm({ totp, onSignedIn }: { totp: boolean; onSignedIn: () 
           {error}
         </p>
       )}
-      <Button type="submit">Sign in</Button>
+      <Button type="submit" className="w-full">
+        Sign in
+      </Button>
     </form>
   );
 }

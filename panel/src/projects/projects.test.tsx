@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
 
 import { App } from "@/app";
 import {
   type AppInfo,
+  type AppUpdate,
   type BindingInfo,
   type ConnectionInfo,
+  type ConnectionSummary,
   createApiClient,
   type CvSchemaCreate,
   type CvSchemaInfo,
@@ -21,6 +23,7 @@ import {
 } from "@/api/client";
 import { createAppRouter } from "@/router";
 import { expectAccessible } from "@/test/axe";
+import { adsCard, connection as cardConnection, revenueCard } from "@/test/sources";
 
 /** An in-memory stand-in for the P2.04 projects API (one shared account connection, one project-level). */
 class FakeProjects {
@@ -45,6 +48,7 @@ class FakeProjects {
     },
   ];
   requests: string[] = [];
+  patches: AppUpdate[] = [];
   github: GitHubConnectionInfo[] = [
     {
       connection_id: "github-1",
@@ -90,6 +94,46 @@ class FakeProjects {
     };
   }
 
+  /** `GET /api/connections`: each connection with the projects its parts are bound to (P13.20). */
+  summaries(): ConnectionSummary[] {
+    return this.connections.map((c) => ({
+      connection_id: c.connection_id,
+      source: c.source,
+      display_name: c.display_name,
+      level: c.level,
+      owner_project_id: c.owner,
+      status: c.status,
+      credential_set: true,
+      needs_sign_in: false,
+      demo: false,
+      expires_at: null,
+      last_sync_at: null,
+      writes_available: false,
+      writes_enabled: false,
+      streams_on: 1,
+      streams_total: 1,
+      projects: this.projects
+        .map((p) => ({
+          project_id: p.project_id,
+          name: p.name,
+          parts: (this.bindings.get(p.project_id) ?? []).filter(
+            (b) => b.connection_id === c.connection_id,
+          ).length,
+        }))
+        .filter((p) => p.parts > 0),
+      sync: {
+        activity: "idle",
+        has_data: false,
+        feeds_total: 1,
+        feeds_done: 0,
+        feeds_failed: 0,
+        next_run_at: null,
+        covered_through: null,
+        can_sync_now: true,
+      },
+    }));
+  }
+
   fetch = async (input: RequestInfo | URL): Promise<Response> => {
     const request = input instanceof Request ? input : new Request(input);
     const url = new URL(request.url);
@@ -106,6 +150,25 @@ class FakeProjects {
       });
     }
     if (url.pathname === "/api/setup") return json({ completed: true });
+    if (url.pathname === "/api/connections") return json(this.summaries());
+    if (url.pathname === "/api/sources") {
+      // the project's catalog (U-09): the shared Meta card and the project's own RevenueCat card
+      return json([
+        {
+          ...adsCard([cardConnection({ connection_id: "conn-meta", display_name: "Meta" })]),
+          source: "meta_ads",
+          display_name: "Meta Ads",
+        },
+        revenueCard([
+          cardConnection({
+            connection_id: "conn-rc",
+            display_name: "RevenueCat",
+            level: "project",
+            owner_project_id: "p-1",
+          }),
+        ]),
+      ]);
+    }
     if (url.pathname === "/api/github/connections") return json(this.github);
     if (url.pathname === "/api/github/connections/github-1/repos") {
       return json(
@@ -145,6 +208,19 @@ class FakeProjects {
         ...app,
       });
       return json(this.detail(id), 201);
+    }
+    if (parts[3] === "apps" && request.method === "PATCH") {
+      const app = project.apps.find((a) => a.app_id === parts[4]);
+      if (app === undefined) return json({ detail: `app ${parts[4] ?? ""} does not exist` }, 404);
+      const change = body as AppUpdate;
+      if (change.name !== undefined && change.name !== null) app.name = change.name;
+      if (change.store_key !== undefined && change.store_key !== null) {
+        if (app.platform === "ios") app.bundle_id = change.store_key;
+        else app.package_name = change.store_key;
+      }
+      if (change.apple_adam_id !== undefined) app.apple_adam_id = change.apple_adam_id;
+      this.patches.push(change);
+      return json(this.detail(id));
     }
     if (parts[3] === "apps" && request.method === "DELETE") {
       project.apps = project.apps.filter((a) => a.app_id !== parts[4]);
@@ -236,8 +312,18 @@ function type(label: string, value: string) {
   fireEvent.change(screen.getByLabelText(label), { target: { value } });
 }
 
-function click(name: string | RegExp) {
-  fireEvent.click(screen.getByRole("button", { name }));
+/** Open a project tab: each tab is a link with its own URL (P13.04). */
+async function openTab(name: string) {
+  const tabs = await screen.findByRole("navigation", { name: "Project sections" });
+  fireEvent.click(within(tabs).getByRole("link", { name }));
+  await waitFor(() => {
+    expect(within(tabs).getByRole("link", { name })).toHaveAttribute("aria-current", "page");
+  });
+}
+
+function click(name: string | RegExp, inside?: "dialog") {
+  const scope = inside === undefined ? screen : within(screen.getByRole(inside));
+  fireEvent.click(scope.getByRole("button", { name }));
 }
 
 beforeEach(() => {
@@ -261,74 +347,196 @@ describe("projects", () => {
     await screen.findByRole("heading", { level: 1, name: "Projects" });
     const cards = await screen.findByRole("list", { name: "Projects" });
     expect(within(cards).getByRole("link", { name: "Snap Notes" })).toBeInTheDocument();
-    expect(within(cards).getByText("Snap Notes (iOS)")).toBeInTheDocument();
+    const apps = within(cards).getByRole("list", { name: "Apps of Snap Notes" });
+    expect(within(apps).getByText("Snap Notes")).toBeInTheDocument();
+    expect(within(apps).getByText("iOS")).toBeInTheDocument();
     expect(within(cards).getByText("Also called: notes")).toBeInTheDocument();
+    // V-40: the whole card opens the project, with a chevron; U-35: "New project" is a dialog
+    const card = within(cards).getAllByRole("listitem")[0] as HTMLElement;
+    expect(card.className).toContain("hover:shadow-md");
+    expect(card.querySelector("svg.lucide-chevron-right")).not.toBeNull();
+    expect(within(card).getByRole("link", { name: "Snap Notes" }).className).toContain(
+      "after:inset-0",
+    );
+    expect(screen.queryByRole("form", { name: "New project" })).toBeNull();
+    fireEvent.click(screen.getByRole("link", { name: "New project" }));
+    const dialog = await screen.findByRole("dialog", { name: "New project" });
+    expect(within(dialog).getByRole("form", { name: "New project" })).toBeInTheDocument();
 
     type("Project name", "Habit Harbor");
-    type("Aliases", "habits, hh");
-    click("Create the project");
+    type("Other project names (optional)", "habits, hh");
+    click("Create project");
     await screen.findByRole("heading", { level: 1, name: "Habit Harbor" });
     expect(screen.getByText("Also called: habits, hh")).toBeInTheDocument();
-    // a new project is offered the account connection, not another project's project-level one
-    expect(screen.getByLabelText("Store connection")).toHaveTextContent("Meta (meta_ads)");
-    expect(screen.getByLabelText("Store connection")).not.toHaveTextContent("RevenueCat");
+    await openTab("Apps");
+    // no store account yet: the dialog says what connecting one brings and offers no dropdown (U-20)
+    click("Add app");
+    expect(await screen.findByText(/Once you connect App Store Connect/)).toBeInTheDocument();
+    expect(screen.queryByLabelText("Store account")).toBeNull();
   });
 
   it("adds and removes apps, binds sources and binds repositories", async () => {
     const server = new FakeProjects();
     server.add("Snap Notes");
+    server.bindings.set("p-1", [
+      {
+        connection_id: "conn-meta",
+        source: "meta_ads",
+        selector_type: "ad_account",
+        selector_value: "act_123",
+        method: "manual",
+        name: "Snap Notes Meta",
+      },
+      {
+        connection_id: "conn-meta",
+        source: "meta_ads",
+        selector_type: "store_app",
+        selector_value: "com.example.notes",
+        method: "auto",
+      },
+    ]);
     renderPanel(server, "/projects/p-1");
 
     await screen.findByRole("heading", { level: 1, name: "Snap Notes" });
-    const tabs = screen.getByRole("tablist", { name: "Project sections" });
+    const tabs = screen.getByRole("navigation", { name: "Project sections" });
     expect(
       within(tabs)
-        .getAllByRole("tab")
+        .getAllByRole("link")
         .map((t) => t.textContent),
-    ).toEqual(["Apps", "Sources", "Repos", "SKAN schemas"]);
-    expect(screen.getByRole("tab", { name: "Apps" })).toHaveAttribute("aria-selected", "true");
+    ).toEqual(["Overview", "Sources", "Apps", "Repositories", "SKAN", "Settings"]);
+    expect(within(tabs).getByRole("link", { name: "Overview" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    await openTab("Apps");
 
-    // Apps: an empty key is caught before the request; then an iOS app by bundle ID
-    click("Add the app");
+    // Apps: the dialog opens empty; an empty key is caught before the request; then an iOS app
+    click("Add app");
+    await screen.findByRole("dialog", { name: "Add app" });
+    expect(screen.getByLabelText("App name")).toHaveValue("");
+    type("App name", "Snap Notes");
+    click("Add app", "dialog");
     expect(await screen.findByRole("alert")).toHaveTextContent("bundle ID");
     type("Bundle ID", "com.example.snap");
-    click("Add the app");
+    click("Add app", "dialog");
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
     const apps = await screen.findByRole("list", { name: "Apps" });
     expect(within(apps).getByText("com.example.snap")).toBeInTheDocument();
-    // the same bundle ID in another project is refused by the server and the reason is shown
+    // the same bundle ID again is refused by the server and the reason is shown in the dialog
+    click("Add app");
+    await screen.findByRole("dialog", { name: "Add app" });
+    type("App name", "Snap Notes");
     type("Bundle ID", "com.example.snap");
-    click("Add the app");
+    click("Add app", "dialog");
     expect(await screen.findByRole("alert")).toHaveTextContent("already registered");
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
     click("Remove Snap Notes (iOS)");
     await screen.findByText("No apps yet.");
 
-    // Sources: the project's own project-level connection and the shared account connection
-    fireEvent.keyDown(screen.getByRole("tab", { name: "Apps" }), { key: "ArrowRight" });
-    expect(screen.getByRole("tab", { name: "Sources" })).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByRole("tab", { name: "Sources" })).toHaveFocus();
-    expect(screen.getByText("No source is bound to this project yet.")).toBeInTheDocument();
-    type("Part ID", "act_1");
-    click("Bind to this project");
-    const table = await screen.findByRole("table");
-    expect(within(table).getByText("act_1")).toBeInTheDocument();
-    expect(within(table).getByText("Ad account")).toBeInTheDocument();
-    click("Unbind Ad account act_1");
-    await screen.findByText("No source is bound to this project yet.");
-    expect(server.requests).toContain("DELETE /api/projects/p-1/bindings");
+    // Sources (P13.20): one row per connected source in plain words, no slug, "Part" or "By you"
+    await openTab("Sources");
+    const listed = await screen.findByRole("list", { name: "Connected to this project" });
+    const rows = within(listed).getAllByRole("listitem");
+    expect(
+      rows.map((r) => r.querySelector("[data-connection]")?.getAttribute("data-connection")),
+    ).toEqual(["conn-meta", "conn-rc"]);
+    const [meta, rc] = rows as [HTMLElement, HTMLElement];
+    expect(meta).toHaveTextContent("Shared");
+    expect(meta.querySelector("[data-assigned]")).toHaveTextContent(
+      "Campaigns in Snap Notes Meta (act_123) · App com.example.notes", // R-27: the account by name
+    );
+    expect(meta.querySelector("[data-health]")).toHaveTextContent("Key verified");
+    expect(meta.querySelector("[data-sync-line]")).toHaveTextContent("Waiting for first sync");
+    expect(rc).toHaveTextContent("Project-only");
+    expect(rc.querySelector("[data-assigned]")).toHaveTextContent(
+      "Everything this key reads belongs to this project.",
+    );
+    const tab = screen.getByRole("heading", { name: "Connected to this project" }).closest("div");
+    for (const word of [/\bPart\b/, /By you/, /meta_ads/, /\(revenuecat\)/, /Assign by ID/]) {
+      expect(tab).not.toHaveTextContent(word);
+    }
+    // the browse grid leaves out what is listed above: only the built-in tiles stay
+    const grid = await screen.findByRole("list", { name: "Sources" });
+    expect(
+      within(grid)
+        .getAllByRole("listitem")
+        .map((li) => li.querySelector("[data-source]")?.getAttribute("data-source")),
+    ).toEqual(["ecb_fx", "github"]);
+
+    // a project-only source has no "Remove from project"; Manage opens its provider dialog
+    fireEvent.keyDown(within(rc).getByRole("button", { name: "More for RevenueCat" }), {
+      key: "Enter",
+    });
+    let menu = await screen.findByRole("menu");
+    expect(
+      within(menu)
+        .getAllByRole("menuitem")
+        .map((m) => m.textContent),
+    ).toEqual(["Manage", "Open connection"]);
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "Manage" }));
+    expect(await screen.findByRole("dialog", { name: "Manage RevenueCat" })).toBeInTheDocument();
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    // removing a shared source asks first, names the source and the project, then unbinds its parts
+    fireEvent.keyDown(within(meta).getByRole("button", { name: "More for Meta" }), {
+      key: "Enter",
+    });
+    menu = await screen.findByRole("menu");
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "Remove from project…" }));
+    const confirm = await screen.findByRole("alertdialog", {
+      name: "Remove Meta from Snap Notes?",
+    });
+    expect(confirm).toHaveTextContent(
+      "MIA stops pulling its data into this project. Data already synced stays.",
+    );
+    expect(server.requests).not.toContain("DELETE /api/projects/p-1/bindings");
+    fireEvent.click(within(confirm).getByRole("button", { name: "Remove from project" }));
+    await waitFor(() => {
+      expect(
+        within(screen.getByRole("list", { name: "Connected to this project" })).getAllByRole(
+          "listitem",
+        ),
+      ).toHaveLength(1);
+    });
+    expect(server.requests.filter((r) => r === "DELETE /api/projects/p-1/bindings")).toHaveLength(
+      2,
+    );
+    expect(server.bindings.get("p-1")).toEqual([]);
 
     // Repos (P8.01): the GitHub tokens with their expiry; a repository with its role and monorepo paths
-    fireEvent.click(screen.getByRole("tab", { name: "Repos" }));
+    await openTab("Repositories");
     expect(await screen.findByText(/No repository is connected/)).toBeInTheDocument();
     expect(await screen.findByRole("list", { name: "GitHub tokens" })).toHaveTextContent(
       "Acme org · expires 2027-01-31",
     );
+    // U-37, U-47: one clear sentence, a read-only badge, and "Name (optional)" above "Token"
+    const tokenForm = screen.getByRole("form", { name: "Connect GitHub token" });
+    expect(tokenForm).toHaveTextContent(
+      "Each token covers one GitHub user or organization; add one per organization.",
+    );
+    expect(tokenForm).toHaveTextContent("Read-only: MIA never writes to your repositories");
+    const labels = within(tokenForm)
+      .getAllByRole("textbox")
+      .map((el) => el.id);
+    expect(labels).toHaveLength(1); // the token is a password field
+    const name = within(tokenForm).getByLabelText("Name (optional)");
+    const token = within(tokenForm).getByLabelText("Token");
+    expect(name.compareDocumentPosition(token) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     type("Repository", "acme/mono");
     type("Paths", "../outside");
-    click("Add the repository");
+    click("Add repository");
     expect(await screen.findByRole("alert")).toHaveTextContent("cannot leave the repository");
     fireEvent.change(screen.getByLabelText("Role"), { target: { value: "shared" } });
     type("Paths", "apps/ios, packages/ui");
-    click("Add the repository");
+    click("Add repository");
     const repos = await screen.findByRole("table", { name: "Repositories of this project" });
     expect(within(repos).getByText("acme/mono")).toBeInTheDocument();
     expect(within(repos).getByText("Shared package")).toBeInTheDocument();
@@ -351,17 +559,17 @@ describe("projects", () => {
     });
     renderPanel(server, "/projects/p-1");
     await screen.findByRole("heading", { level: 1, name: "Snap Notes" });
-    fireEvent.click(screen.getByRole("tab", { name: "SKAN schemas" }));
+    await openTab("SKAN");
     expect(await screen.findByText("No schemas entered yet.")).toBeInTheDocument();
-    click("Save the schema");
+    click("Save schema");
     expect(await screen.findByRole("alert")).toHaveTextContent("first day");
-    type("Start day", "2026-01-01");
+    type("Start date", "2026-01-01");
     type("Values", "2, 24, high, Purchase");
-    click("Save the schema");
+    click("Save schema");
     expect(await screen.findByRole("alert")).toHaveTextContent("only in window 1");
     type("Values", "1, 24, high, Purchase 0.99-4.99\n2, , medium, Second session");
     type("Note", "v3.2");
-    click("Save the schema");
+    click("Save schema");
     const list = await screen.findByRole("list", { name: "Conversion value schemas" });
     expect(within(list).getByText(/from 2026-01-01/)).toBeInTheDocument();
     expect(
@@ -369,7 +577,7 @@ describe("projects", () => {
     ).toBeInTheDocument();
     expect(within(list).getByText("Window 2 · coarse medium: Second session")).toBeInTheDocument();
     expect(server.requests).toContain("POST /api/projects/p-1/cv-schemas");
-    click(/Remove the schema of Snap Notes/);
+    click(/Remove schema for Snap Notes/);
     expect(await screen.findByText("No schemas entered yet.")).toBeInTheDocument();
   });
 
@@ -378,10 +586,18 @@ describe("projects", () => {
     server.add("Snap", ["s"]);
     renderPanel(server, "/projects/p-1");
     await screen.findByRole("heading", { level: 1, name: "Snap" });
-    fireEvent.click(screen.getByText("Edit name and aliases"));
+    await openTab("Settings");
+    // V-39: a plain heading and a description that says what it is for; P13.32: the heading matches
+    // the section's fields (name, other names, description)
+    expect(
+      screen.getByRole("heading", { level: 2, name: "Name and description" }),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText("Description (optional)")).toHaveAccessibleDescription(
+      "A sentence your agent sees about this project.",
+    );
     type("Project name", "Snap Notes");
-    type("Aliases", "notes, snap");
-    click("Save");
+    type("Other project names (optional)", "notes, snap");
+    click("Save project");
     await screen.findByRole("heading", { level: 1, name: "Snap Notes" });
     expect(await screen.findByRole("status")).toHaveTextContent("Saved.");
     expect(server.projects[0]?.aliases).toEqual(["notes", "snap"]);
@@ -405,9 +621,144 @@ describe("projects accessibility (P2.10)", () => {
     renderPanel(server, "/projects/p-1");
     await screen.findByRole("heading", { level: 1, name: "Snap Notes" });
     await expectAccessible();
-    for (const tab of ["Sources", "Repos", "SKAN schemas"]) {
-      fireEvent.click(screen.getByRole("tab", { name: tab }));
+    for (const tab of ["Sources", "Apps", "Repositories", "SKAN", "Settings"]) {
+      await openTab(tab);
       await expectAccessible();
     }
+  });
+});
+
+describe("apps dialog (P13.09)", () => {
+  function withStoreAccounts(server: FakeProjects) {
+    server.connections.push(
+      {
+        connection_id: "conn-asc",
+        source: "app_store_connect",
+        level: "account",
+        display_name: "Acme App Store",
+        status: "active",
+        owner: null,
+      },
+      {
+        connection_id: "conn-play",
+        source: "google_play",
+        level: "account",
+        display_name: "Acme Play",
+        status: "active",
+        owner: null,
+      },
+    );
+  }
+
+  it("fills the IDs from a pasted store link and lists only the platform's store accounts", async () => {
+    const server = new FakeProjects();
+    withStoreAccounts(server);
+    server.add("Snap Notes");
+    renderPanel(server, "/projects/p-1/apps");
+
+    fireEvent.click(await screen.findByRole("button", { name: "Add app" }));
+    const dialog = await screen.findByRole("dialog", { name: "Add app" });
+    // platform cards: iOS first and chosen; only App Store Connect accounts are offered for iOS
+    expect(within(dialog).getByRole("radio", { name: /iOS/ })).toBeChecked();
+    const accounts = () => within(dialog).getByLabelText("Store account");
+    expect(
+      within(accounts())
+        .getAllByRole("option")
+        .map((o) => o.textContent),
+    ).toEqual(["No store account: enter details manually", "Acme App Store"]);
+
+    // P13.22 (V-31): one store field; a Google Play link switches to Android and fills the package name
+    expect(screen.queryByLabelText(/^App Store ID/)).toBeNull();
+    type(
+      "Store link or App Store ID (optional)",
+      "https://play.google.com/store/apps/details?id=com.acme.snap&hl=en",
+    );
+    expect(within(dialog).getByRole("radio", { name: /Android/ })).toBeChecked();
+    expect(screen.getByLabelText("Package name")).toHaveValue("com.acme.snap");
+    expect(
+      within(accounts())
+        .getAllByRole("option")
+        .map((o) => o.textContent),
+    ).toEqual(["No store account: enter details manually", "Acme Play"]);
+
+    // an App Store link switches back and fills the App Store ID; the bundle ID is typed
+    type("Store link (optional)", "apps.apple.com/us/app/snap-notes/id6450000001");
+    expect(within(dialog).getByRole("radio", { name: /iOS/ })).toBeChecked();
+    expect(within(dialog).getByRole("status")).toHaveTextContent(
+      "Filled in the App Store ID 6450000001",
+    );
+    expect(within(dialog).getByRole("status")).toHaveTextContent("Enter the bundle ID");
+    type("Store link or App Store ID (optional)", "https://example.com/app/id1");
+    expect(within(dialog).getByRole("status")).toHaveTextContent("not an App Store or Google Play");
+
+    // through a store account the App Store ID is required; the bare number works as well as the link
+    fireEvent.change(accounts(), { target: { value: "conn-asc" } });
+    type("Store link or App Store ID", "");
+    type("App name", "Snap Notes");
+    type("Bundle ID", "com.acme.snap");
+    click("Add app", "dialog");
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("App Store ID");
+    type("Store link or App Store ID", "6450000001");
+    expect(within(dialog).queryByRole("status")).toBeNull();
+    click("Add app", "dialog");
+    const apps = await screen.findByRole("list", { name: "Apps" });
+    expect(within(apps).getByText(/from Acme App Store/)).toBeInTheDocument();
+    expect(server.projects[0]?.apps[0]).toMatchObject({
+      platform: "ios",
+      name: "Snap Notes",
+      bundle_id: "com.acme.snap",
+      apple_adam_id: "6450000001",
+      connection_id: "conn-asc",
+    });
+  });
+
+  it("edits an app in the dialog, sending only what changed, and keeps the platform", async () => {
+    const server = new FakeProjects();
+    const project = server.add("Snap Notes");
+    project.apps.push({
+      app_id: "a-1",
+      name: "Snap",
+      platform: "android",
+      bundle_id: null,
+      package_name: "com.acme.snap",
+      apple_adam_id: null,
+      connection_id: null,
+    });
+    renderPanel(server, "/projects/p-1/apps");
+
+    const apps = await screen.findByRole("list", { name: "Apps" });
+    // the row shows a monogram until the icon endpoint answers with an icon
+    expect(apps.querySelector("[data-app-monogram]")).toHaveTextContent("SN");
+    expect(apps.querySelector("img[data-app-icon]")).toHaveAttribute(
+      "src",
+      "/api/projects/p-1/apps/a-1/icon",
+    );
+    click("Edit Snap (Android)");
+    const dialog = await screen.findByRole("dialog", { name: "Edit Snap" });
+    // P13.22 (V-31): the platform is a read-only chip, not cards that look clickable
+    expect(within(dialog).queryByRole("radio")).toBeNull();
+    expect(within(dialog).getByText("Android · Google Play")).toBeInTheDocument();
+    expect(
+      within(dialog).getByText(
+        "To change the platform or the store account, remove this app and add it again.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText("App name")).toHaveValue("Snap");
+    expect(screen.getByLabelText("Package name")).toHaveValue("com.acme.snap");
+    expect(screen.queryByLabelText(/App Store ID/)).toBeNull();
+    // a link of the other platform is refused, not applied
+    type("Store link (optional)", "https://apps.apple.com/app/id12");
+    expect(within(dialog).getByRole("status")).toHaveTextContent("this app is Android");
+    type("App name", "Snap Notes");
+    // a refused link blocks Save until it is fixed or cleared
+    click("Save", "dialog");
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("this app is Android");
+    type("Store link (optional)", "");
+    click("Save", "dialog");
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    expect(server.patches).toEqual([{ name: "Snap Notes" }]);
+    expect(within(apps).getByText("Snap Notes")).toBeInTheDocument();
   });
 });

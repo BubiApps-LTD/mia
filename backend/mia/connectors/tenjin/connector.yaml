@@ -10,6 +10,7 @@ connection_level: project
 api_version: v2
 auth:
   type: api_key
+  setup_minutes: 2
   credential_schema:
     type: object
     required: [api_token, app_ids]
@@ -24,21 +25,23 @@ auth:
         format: password
       app_ids:
         type: string
-        title: App ids
+        title: App IDs
         description: >-
-          The Tenjin app ids of this project's apps, separated by commas (Tenjin → Apps, e.g.
+          Tenjin app IDs for this project's apps, separated by commas (Tenjin → Apps, e.g.
           5ca0d40e-a595-430d-bb99-e188ee10d291).
         pattern: "^[0-9A-Fa-f-]{36}([ ,]+[0-9A-Fa-f-]{36})*$"
   guides:
-    - https://api-docs.tenjin.com/reporting-metrics-api
-    - https://api-docs.tenjin.com/metric_definitions
+    - title: "Tenjin docs: Reporting Metrics API"
+      url: https://api-docs.tenjin.com/reporting-metrics-api
+    - title: "Tenjin docs: metric definitions"
+      url: https://api-docs.tenjin.com/metric_definitions
   notice: >-
-    MIA tests Reporting Metrics API access per app and report and reads only what your Tenjin plan allows;
-    the rest is listed as unavailable. Cohort values (retention, LTV, ROAS) are Tenjin's own computation.
+    MIA reads only the reports your Tenjin plan includes. Anything else shows as unavailable. Retention, LTV
+    and ROAS come straight from Tenjin; MIA doesn't recalculate them.
   steps:
     - text: In Tenjin open Access Tokens and create a token with the "Reporting Metrics API" permission.
       url: https://api-docs.tenjin.com/reporting-metrics-api
-    - text: Enter the token and the Tenjin app ids of this project's apps.
+    - text: Enter the token and the Tenjin app IDs of this project's apps.
 egress_domains:
   - api.tenjin.com
 rate_limit:

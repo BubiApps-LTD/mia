@@ -26,6 +26,7 @@ import {
   type QueryRows,
   type SessionInfo,
   type SettingsState,
+  type SystemInfo,
   type UnassignedList,
   type WriteSettings,
   setCsrfToken,
@@ -47,6 +48,7 @@ export const OAUTH_QUERY_KEY = ["mcp-oauth"] as const;
 export const GITHUB_QUERY_KEY = ["github-connections"] as const;
 export const ACTIONS_QUERY_KEY = ["actions"] as const;
 export const WRITE_SETTINGS_QUERY_KEY = ["actions", "settings"] as const;
+export const SYSTEM_QUERY_KEY = ["system"] as const;
 
 export function proposalQueryKey(proposalId: string) {
   return ["actions", "proposal", proposalId] as const;
@@ -77,6 +79,20 @@ export function useAuthStatus() {
       const { data, error } = await client.GET("/api/auth/status");
       if (data === undefined) throw new Error(errorMessage(error, "The panel is not reachable."));
       setCsrfToken(data.csrf_token);
+      return data;
+    },
+  });
+}
+
+/** The product name and the running version (the account menu shows the version). */
+export function useSystemInfo() {
+  const client = useApi();
+  return useQuery({
+    queryKey: SYSTEM_QUERY_KEY,
+    staleTime: Infinity,
+    queryFn: async (): Promise<SystemInfo> => {
+      const { data, error } = await client.GET("/api/system");
+      if (data === undefined) throw new Error(errorMessage(error, "The version is not available."));
       return data;
     },
   });
@@ -113,10 +129,11 @@ export function useProjects(enabled = true) {
 }
 
 /** One project with its apps, source bindings and the connections it may use. */
-export function useProject(projectId: string) {
+export function useProject(projectId: string, enabled = true) {
   const client = useApi();
   return useQuery({
     queryKey: projectQueryKey(projectId),
+    enabled,
     retry: false, // a missing project is shown at once; the next mount or focus asks again
     queryFn: async (): Promise<ProjectDetail> => {
       const { data, error } = await client.GET("/api/projects/{project_id}", {
@@ -178,10 +195,18 @@ export function useCvSchemas(projectId: string) {
 }
 
 /** Every connection with its projects, credential state, expiry and stream count (the Connections page). */
+/** While a sync is queued or running, the connection state is asked again this often (P13.18). */
+export const SYNC_POLL_MS = 15_000;
+
+function syncing(list: readonly Pick<ConnectionSummary, "sync">[] | undefined): boolean {
+  return list?.some((c) => c.sync.activity !== "idle") ?? false;
+}
+
 export function useConnections() {
   const client = useApi();
   return useQuery({
     queryKey: CONNECTIONS_QUERY_KEY,
+    refetchInterval: (query) => (syncing(query.state.data) ? SYNC_POLL_MS : false),
     queryFn: async (): Promise<ConnectionSummary[]> => {
       const { data, error } = await client.GET("/api/connections");
       if (data === undefined)
@@ -192,11 +217,16 @@ export function useConnections() {
 }
 
 /** One connection with its bindings, credential form, streams and recent errors. */
-export function useConnection(connectionId: string) {
+export function useConnection(connectionId: string, enabled = true) {
   const client = useApi();
   return useQuery({
     queryKey: connectionQueryKey(connectionId),
+    enabled,
     retry: false,
+    refetchInterval: (query) =>
+      syncing(query.state.data === undefined ? undefined : [query.state.data.connection])
+        ? SYNC_POLL_MS
+        : false,
     queryFn: async (): Promise<ConnectionDetail> => {
       const { data, error } = await client.GET("/api/connections/{connection_id}", {
         params: { path: { connection_id: connectionId } },
@@ -209,13 +239,14 @@ export function useConnection(connectionId: string) {
 }
 
 /** The source cards of the shipped connectors in category order; project-level connections of `projectId`. */
-export function useSourceCards(projectId: string) {
+/** The source cards; with a project, its own project-level connections only (U-09), else all of them. */
+export function useSourceCards(projectId: string | null) {
   const client = useApi();
   return useQuery({
     queryKey: [...SOURCES_QUERY_KEY, projectId] as const,
     queryFn: async (): Promise<SourceCard[]> => {
       const { data, error } = await client.GET("/api/sources", {
-        params: { query: { project_id: projectId } },
+        params: { query: projectId === null ? {} : { project_id: projectId } },
       });
       if (data === undefined)
         throw new Error(errorMessage(error, "The source cards are not available."));
@@ -372,11 +403,15 @@ export function useOAuthSection() {
   });
 }
 
-/** The recent MCP tool calls, newest first; `tokenId` narrows them to one token. */
-export function useMcpCalls(tokenId: string) {
+/**
+ * The recent MCP tool calls, newest first; `tokenId` narrows them to one token and `refetchInterval` (ms)
+ * polls them, e.g. while the Agents page waits for an agent's first call.
+ */
+export function useMcpCalls(tokenId: string, refetchInterval: number | false = false) {
   const client = useApi();
   return useQuery({
     queryKey: [...MCP_QUERY_KEY, "calls", tokenId] as const,
+    refetchInterval,
     placeholderData: (previous) => previous, // keep the table while another token's calls load
     queryFn: async (): Promise<McpCalls> => {
       const { data, error } = await client.GET("/api/mcp/calls", {
@@ -397,7 +432,7 @@ export function useRepoReadDeny() {
     queryFn: async (): Promise<ReadDenyInfo> => {
       const { data, error } = await client.GET("/api/github/read-deny");
       if (data === undefined)
-        throw new Error(errorMessage(error, "The repo read deny list is not available."));
+        throw new Error(errorMessage(error, "Couldn't load the files agents cannot access."));
       return data;
     },
   });
@@ -411,7 +446,7 @@ export function useActions(view: "open" | "history") {
     queryFn: async (): Promise<ActionsList> => {
       const { data, error } = await client.GET("/api/actions", { params: { query: { view } } });
       if (data === undefined)
-        throw new Error(errorMessage(error, "The proposals are not available."));
+        throw new Error(errorMessage(error, "The suggested changes are not available."));
       return data;
     },
   });
@@ -427,7 +462,7 @@ export function useProposalReview(proposalId: string) {
         params: { path: { proposal_id: proposalId } },
       });
       if (data === undefined)
-        throw new Error(errorMessage(error, "The proposal is not available."));
+        throw new Error(errorMessage(error, "The suggested change is not available."));
       return data;
     },
   });

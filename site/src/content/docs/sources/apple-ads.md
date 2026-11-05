@@ -19,8 +19,8 @@ Connect it on the Apple Ads card of the project's **Sources** tab (or the setup 
 
 | Field | Required | What to enter |
 |---|---|---|
-| Client ID (`client_id`) | yes | The client ID Apple Ads shows for the API user after you upload the public key (SEARCHADS.…). |
-| Team ID (`team_id`) | yes | The team ID shown next to the client ID (SEARCHADS.…). |
+| Client ID (`client_id`) | yes | The client ID Apple Ads shows for the API user after you upload the public key. Starts with SEARCHADS. |
+| Team ID (`team_id`) | yes | The team ID shown next to the client ID. Starts with SEARCHADS. |
 | Key ID (`key_id`) | yes | The key ID shown next to the client ID. |
 | Private key (`private_key`) | yes | The whole content of the ES256 (prime256v1) private key file whose public key you uploaded, including the BEGIN and END lines. MIA signs the client secret with it and renews it itself. |
 | Ad account ID (`ad_account_id`) | yes | The ad account to read (Account Settings → Overview), digits only. |
@@ -34,8 +34,8 @@ Connect it on the Apple Ads card of the project's **Sources** tab (or the setup 
 
 ## Official setup guides
 
-- <https://developer.apple.com/documentation/apple_ads>
-- <https://ads.apple.com/help/campaigns/0022-use-the-campaign-management-api>
+- [Apple docs: Apple Ads API](https://developer.apple.com/documentation/apple_ads)
+- [Apple Ads Help: Campaign Management API access](https://ads.apple.com/help/campaigns/0022-use-the-campaign-management-api)
 
 ## Streams
 

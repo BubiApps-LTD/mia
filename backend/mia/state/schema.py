@@ -194,6 +194,24 @@ project_repos = Table(
     Index("ix_project_repos_connection_id", "connection_id"),
 )
 
+# --- part names (revision 0020, P13.26) -------------------------------------------------------------------
+# The name (and a short detail such as the currency) the source reported for a part the last discovery of a
+# connection found, e.g. the Google Ads account "Snap Notes Ads" for customer 1234567890. The panel shows
+# it next to the ID; it is source text and untrusted (S-08), never a credential (U-08).
+
+part_names = Table(
+    "part_names",
+    metadata,
+    Column(
+        "connection_id", Text, ForeignKey("connections.connection_id", ondelete="RESTRICT"), primary_key=True
+    ),
+    Column("selector_type", Text, primary_key=True),
+    Column("selector_value", Text, primary_key=True),
+    Column("name", Text, nullable=False),
+    Column("detail", Text),
+    Column("updated_at", Text, nullable=False),  # ISO 8601 UTC
+)
+
 # --- SKAN conversion value schemas (revision 0019, P6.11) -------------------------------------------------
 # A conversion value schema the user entered in the panel for one iOS app of a project: what each fine or
 # coarse value of a postback window meant from ``valid_from`` on (until the app's next entered version).

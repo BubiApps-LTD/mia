@@ -115,7 +115,7 @@ def test_unassigned_campaigns_are_listed_and_assigned_with_one_click(
     google = next(c for c in campaigns if c["source"] == "google_ads")
     assert google["account_id"]
     assert google["connections"] == [
-        {"connection_id": "conn-google_ads", "display_name": "Demo Studio google_ads"}
+        {"connection_id": "conn-google_ads", "display_name": "Demo Studio · Google Ads"}
     ]
     assert body["store_apps"] == []
     assert body["ad_units"] == []

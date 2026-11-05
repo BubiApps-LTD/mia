@@ -1,120 +1,261 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { Link } from "@tanstack/react-router";
-import { type KeyboardEvent, type SyntheticEvent, useId, useRef, useState } from "react";
+import { createContext, type ReactNode, type SyntheticEvent, useContext, useState } from "react";
 
+import { ErrorState, LoadingState, QueryFallback } from "@/components/states";
 import type { ProjectDetail } from "@/api/client";
 import { errorMessage, useApi } from "@/api/context";
-import { useProject } from "@/api/queries";
+import { useActions, useConnections, useProject } from "@/api/queries";
 import { ErrorText, Field } from "@/components/form";
 import { Button } from "@/components/ui/button";
+import {
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyTitle,
+} from "@/components/ui/empty";
 import { Input } from "@/components/ui/input";
 import { splitList } from "@/lib/utils";
 import { AppsEditor } from "@/projects/apps-editor";
+import { ConnectedSources } from "@/projects/connected-sources";
 import { CvSchemasEditor } from "@/projects/cv-schemas-editor";
+import { AppChip, AttentionList, FixLink, SourceRow, StatusLine } from "@/projects/overview-parts";
+import {
+  attentionItems,
+  pendingApprovals,
+  projectConnections,
+  projectSources,
+  projectStatus,
+  statusRepeated,
+  shownAliases,
+  waitingSyncs,
+} from "@/projects/overview-state";
 import { ReposEditor } from "@/projects/repos-editor";
 import { useProjectUpdate } from "@/projects/shared";
-import { SourcesEditor } from "@/projects/sources-editor";
-import { SourceCards } from "@/sources/source-cards";
+import { PROJECT_TABS } from "@/shell/nav";
+import { SourceCatalog } from "@/sources/source-catalog";
 
-const TABS = ["Apps", "Sources", "Repos", "SKAN schemas"] as const;
-type Tab = (typeof TABS)[number];
+const ProjectContext = createContext<ProjectDetail | null>(null);
 
-export function ProjectPage({ projectId }: { projectId: string }) {
+function useProjectDetail(): ProjectDetail {
+  const detail = useContext(ProjectContext);
+  if (detail === null) throw new Error("A project tab renders inside the project layout.");
+  return detail;
+}
+
+/**
+ * A project's page (P13.04): its name and the URL-backed tabs
+ * `/projects/$projectId/{overview,sources,apps,repos,skan,settings}`; the tab's route renders below.
+ */
+export function ProjectLayout({ projectId, children }: { projectId: string; children: ReactNode }) {
   const project = useProject(projectId);
   if (project.isError) {
     return (
       <section className="space-y-2">
         <h1 className="text-2xl font-semibold">Project</h1>
-        <ErrorText>{project.error.message}</ErrorText>
+        <ErrorState
+          title="Couldn't load the project"
+          message={project.error.message}
+          onRetry={() => {
+            void project.refetch();
+          }}
+        />
         <Link to="/" className="underline">
           All projects
         </Link>
       </section>
     );
   }
-  if (project.data === undefined) return <p>Loading the project…</p>;
-  return <ProjectView detail={project.data} />;
-}
-
-function ProjectView({ detail }: { detail: ProjectDetail }) {
-  const [tab, setTab] = useState<Tab>("Apps");
-  const ids = useId();
-  const tabs = useRef<(HTMLButtonElement | null)[]>([]);
-  const { project } = detail;
-
-  function onKey(event: KeyboardEvent<HTMLDivElement>) {
-    const index = TABS.indexOf(tab);
-    let next: number | null = null;
-    if (event.key === "ArrowRight") next = (index + 1) % TABS.length;
-    if (event.key === "ArrowLeft") next = (index + TABS.length - 1) % TABS.length;
-    if (event.key === "Home") next = 0;
-    if (event.key === "End") next = TABS.length - 1;
-    if (next === null) return;
-    event.preventDefault();
-    setTab(TABS[next] ?? "Apps");
-    tabs.current[next]?.focus();
-  }
-
+  if (project.data === undefined) return <LoadingState label="the project" shape="detail" />;
+  const { project: info } = project.data;
   return (
     <section className="space-y-6">
-      <nav aria-label="Breadcrumb" className="text-sm">
-        <Link to="/" className="underline">
-          All projects
-        </Link>
-      </nav>
       <header className="space-y-1">
-        <h1 className="text-2xl font-semibold">{project.name}</h1>
-        {project.aliases.length === 0 ? null : (
-          <p className="text-muted-foreground">Also called: {project.aliases.join(", ")}</p>
+        <h1 className="text-2xl font-semibold">{info.name}</h1>
+        {shownAliases(info.name, info.aliases).length === 0 ? null : (
+          <p className="text-muted-foreground">
+            Also called: {shownAliases(info.name, info.aliases).join(", ")}
+          </p>
         )}
       </header>
-      <ProjectDetailsForm detail={detail} key={project.project_id} />
-      <div>
-        <div role="tablist" aria-label="Project sections" className="flex gap-2" onKeyDown={onKey}>
-          {TABS.map((name, index) => (
-            <Button
-              key={name}
-              ref={(node) => {
-                tabs.current[index] = node;
-              }}
-              role="tab"
-              id={`${ids}-tab-${String(index)}`}
-              aria-selected={tab === name}
-              aria-controls={`${ids}-panel-${String(index)}`}
-              tabIndex={tab === name ? 0 : -1}
-              variant={tab === name ? "default" : "ghost"}
-              onClick={() => {
-                setTab(name);
-              }}
-            >
-              {name}
-            </Button>
+      <nav aria-label="Project sections" className="border-b-2 border-border">
+        <ul className="-mb-0.5 flex flex-wrap gap-1">
+          {PROJECT_TABS.map(({ tab, label }) => (
+            <li key={tab}>
+              <Link
+                to={`/projects/$projectId/${tab}`}
+                params={{ projectId: info.project_id }}
+                activeOptions={{ exact: true, includeHash: false, includeSearch: false }}
+                className="inline-flex h-9 items-center border-b-2 border-transparent px-3 text-sm font-medium text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none aria-[current=page]:border-primary aria-[current=page]:text-foreground"
+              >
+                {label}
+              </Link>
+            </li>
           ))}
-        </div>
-        <div
-          role="tabpanel"
-          id={`${ids}-panel-${String(TABS.indexOf(tab))}`}
-          aria-labelledby={`${ids}-tab-${String(TABS.indexOf(tab))}`}
-          tabIndex={0}
-          className="pt-4"
-        >
-          {tab === "Apps" ? <AppsEditor detail={detail} /> : null}
-          {tab === "Sources" ? (
-            <div className="space-y-8">
-              <SourcesEditor detail={detail} />
-              <section className="space-y-3" aria-label="Connect a source">
-                <p className="font-medium">Connect a source</p>
-                <SourceCards projectId={detail.project.project_id} />
-              </section>
-            </div>
-          ) : null}
-          {tab === "Repos" ? <ReposEditor projectId={detail.project.project_id} /> : null}
-          {tab === "SKAN schemas" ? <CvSchemasEditor detail={detail} /> : null}
-        </div>
-      </div>
+        </ul>
+      </nav>
+      <ProjectContext.Provider value={project.data}>{children}</ProjectContext.Provider>
     </section>
   );
+}
+
+/**
+ * Overview tab (P13.08): the project's status, its apps (monogram + platform), its connected sources with
+ * their state, the approvals waiting and what needs attention here. Setup and sync state only (U-01).
+ */
+export function ProjectOverviewTab() {
+  const { project } = useProjectDetail();
+  const connections = useConnections();
+  const actions = useActions("open");
+  const projectId = project.project_id;
+  const sources =
+    connections.data === undefined ? undefined : projectSources(projectId, connections.data);
+  const pending = pendingApprovals(projectId, actions.data);
+  const items =
+    connections.data === undefined
+      ? []
+      : attentionItems({ connections: connections.data, actions: actions.data, projectId }).filter(
+          (item) => item.key !== "approvals",
+        );
+  const waiting = connections.data === undefined ? [] : waitingSyncs(connections.data, projectId);
+  const status = sources === undefined ? undefined : projectStatus(project, sources);
+  return (
+    <div className="space-y-8">
+      {project.description === null ? null : <p>{project.description}</p>}
+      <QueryFallback query={connections} label="sources" />
+      {status === undefined ? null : (
+        <div className="flex flex-wrap items-center gap-3">
+          {/* P13.31: the same state is said once, by the list below when it says it */}
+          {statusRepeated(status, items, waiting) ? null : <StatusLine status={status} />}
+          {pending > 0 ? (
+            <Link
+              to="/actions"
+              className="text-sm font-medium text-primary underline-offset-4 hover:underline"
+            >
+              {pending === 1
+                ? "1 ad change waits for your approval"
+                : `${String(pending)} ad changes wait for your approval`}
+            </Link>
+          ) : null}
+        </div>
+      )}
+      {connections.data === undefined ? null : <AttentionList items={items} waiting={waiting} />}
+      <section className="space-y-3" aria-labelledby="overview-apps">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <h2 id="overview-apps" className="text-lg font-semibold">
+            Apps
+          </h2>
+          {project.apps.length === 0 ? null : (
+            <FixLink target={{ to: "/projects/$projectId/apps", projectId }}>Manage apps</FixLink>
+          )}
+        </div>
+        {project.apps.length === 0 ? (
+          <Empty className="border border-dashed border-border md:p-6">
+            <EmptyHeader>
+              <EmptyTitle>No apps yet</EmptyTitle>
+              <EmptyDescription>
+                Add the iOS and Android apps of this project so its data can be matched to them.
+              </EmptyDescription>
+            </EmptyHeader>
+            <EmptyContent>
+              <FixLink target={{ to: "/projects/$projectId/apps", projectId }}>Add app</FixLink>
+            </EmptyContent>
+          </Empty>
+        ) : (
+          <ul className="space-y-2" aria-label="Apps of this project">
+            {project.apps.map((app) => (
+              <li key={app.app_id} className="flex flex-wrap items-center gap-3">
+                <AppChip app={app} />
+                <span className="font-mono text-sm text-muted-foreground">
+                  {app.bundle_id ?? app.package_name}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+      <section className="space-y-3" aria-labelledby="overview-sources">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <h2 id="overview-sources" className="text-lg font-semibold">
+            Sources
+          </h2>
+          {sources === undefined || sources.length === 0 ? null : (
+            <FixLink target={{ to: "/projects/$projectId/sources", projectId }}>
+              Manage sources
+            </FixLink>
+          )}
+        </div>
+        {sources === undefined ? null : sources.length === 0 ? (
+          <Empty className="border border-dashed border-border md:p-6">
+            <EmptyHeader>
+              <EmptyTitle>No source connected</EmptyTitle>
+              <EmptyDescription>
+                Connect a store, ad network or revenue source so your agent has data to read.
+              </EmptyDescription>
+            </EmptyHeader>
+            <EmptyContent>
+              <FixLink target={{ to: "/projects/$projectId/sources", projectId }}>
+                Connect a source
+              </FixLink>
+            </EmptyContent>
+          </Empty>
+        ) : (
+          <ul className="space-y-2" aria-label="Sources of this project">
+            {sources.map((source) => (
+              <li key={source.source}>
+                <SourceRow source={source} />
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    </div>
+  );
+}
+
+/**
+ * Sources tab (P13.20): what is connected to this project, then the catalog of the sources not listed
+ * there. Managing a listed source opens its provider dialog from its row.
+ */
+export function ProjectSourcesTab() {
+  const detail = useProjectDetail();
+  const connections = useConnections();
+  const projectId = detail.project.project_id;
+  const listed =
+    connections.data === undefined
+      ? []
+      : [...new Set(projectConnections(projectId, connections.data).map((c) => c.source))];
+  return (
+    <div className="space-y-6">
+      <ConnectedSources detail={detail} />
+      <section className="space-y-3" aria-labelledby="add-a-source">
+        <h2 id="add-a-source" className="text-lg font-semibold">
+          Add more sources
+        </h2>
+        <SourceCatalog projectId={projectId} exclude={listed} />
+      </section>
+    </div>
+  );
+}
+
+export function ProjectAppsTab() {
+  return <AppsEditor detail={useProjectDetail()} />;
+}
+
+export function ProjectReposTab() {
+  return <ReposEditor projectId={useProjectDetail().project.project_id} />;
+}
+
+export function ProjectSkanTab() {
+  return <CvSchemasEditor detail={useProjectDetail()} />;
+}
+
+/** Settings tab: the project's name, aliases and description (ux-audit N-09). */
+export function ProjectSettingsTab() {
+  const detail = useProjectDetail();
+  return <ProjectDetailsForm detail={detail} key={detail.project.project_id} />;
 }
 
 function ProjectDetailsForm({ detail }: { detail: ProjectDetail }) {
@@ -152,9 +293,12 @@ function ProjectDetailsForm({ detail }: { detail: ProjectDetail }) {
   }
 
   return (
-    <details className="rounded-md border border-border p-4">
-      <summary className="cursor-pointer font-semibold">Edit name and aliases</summary>
-      <form className="mt-3 space-y-3" onSubmit={(event) => void save(event)} noValidate>
+    <section className="max-w-xl space-y-3" aria-labelledby="project-settings">
+      {/* the heading names all three fields below it (P13.32) */}
+      <h2 id="project-settings" className="text-lg font-semibold">
+        Name and description
+      </h2>
+      <form className="space-y-3" onSubmit={(event) => void save(event)} noValidate>
         <Field label="Project name">
           {(id) => (
             <Input
@@ -166,7 +310,10 @@ function ProjectDetailsForm({ detail }: { detail: ProjectDetail }) {
             />
           )}
         </Field>
-        <Field label="Aliases" hint="Other names your agent may use for it, separated by commas.">
+        <Field
+          label="Other project names (optional)"
+          hint="Other names you might use when asking your agent, separated by commas."
+        >
           {(id, hintId) => (
             <Input
               id={id}
@@ -178,10 +325,11 @@ function ProjectDetailsForm({ detail }: { detail: ProjectDetail }) {
             />
           )}
         </Field>
-        <Field label="Description">
-          {(id) => (
+        <Field label="Description (optional)" hint="A sentence your agent sees about this project.">
+          {(id, hintId) => (
             <Input
               id={id}
+              aria-describedby={hintId}
               value={description}
               onChange={(event) => {
                 setDescription(event.target.value);
@@ -191,8 +339,8 @@ function ProjectDetailsForm({ detail }: { detail: ProjectDetail }) {
         </Field>
         {error === null ? null : <ErrorText>{error}</ErrorText>}
         {saved ? <p role="status">Saved.</p> : null}
-        <Button type="submit">Save</Button>
+        <Button type="submit">Save project</Button>
       </form>
-    </details>
+    </section>
   );
 }

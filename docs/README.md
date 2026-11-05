@@ -1,6 +1,6 @@
 # Documentation map
 
-> Last updated: 2026-11-04 — P4.01
+> Last updated: 2026-11-05 — P13 registration
 
 If you are asking …, read … . Every file traces back to a section of the frozen blueprint ([blueprint map](reference/blueprint-map.md)).
 
@@ -24,7 +24,7 @@ If you are asking …, read … . Every file traces back to a section of the fro
 | Rules, trust boundaries, ADR index, deferred decisions | [../ARCHITECTURE.md](../ARCHITECTURE.md) |
 | Every invariant (U, T, V, S) and how it is enforced | [architecture/invariants.md](architecture/invariants.md) |
 | Components, processes, data flows, ports, data volume | [architecture/overview.md](architecture/overview.md) |
-| Decisions and their reasons | [architecture/adr/](architecture/adr/0001-product-name-mia.md) (0001–0033) |
+| Decisions and their reasons | [architecture/adr/](architecture/adr/0001-product-name-mia.md) (0001–0036) |
 | Storage choice, layers, retention | [data/storage.md](data/storage.md) |
 | `core` tables and common columns | [data/core-tables.md](data/core-tables.md) |
 | `hist`, `link`, `meta` layers; catalog | [data/hist-layer.md](data/hist-layer.md), [data/link-layer.md](data/link-layer.md), [data/meta-layer.md](data/meta-layer.md), [data/catalog.md](data/catalog.md) |
@@ -49,6 +49,7 @@ If you are asking …, read … . Every file traces back to a section of the fro
 | Guardrail defaults | [writes/guardrails.md](writes/guardrails.md) |
 | GitHub repos | [integrations/github.md](integrations/github.md) |
 | Panel pages and setup wizard | [panel/panel.md](panel/panel.md) |
+| Why the panel looks and flows the way it does (P13 research: competitors, UX audit, UI stack, copy, persona, judging) | [research/panel-ux-2026-11/](research/panel-ux-2026-11/README.md) |
 
 ## Security and operations
 | Question | File |

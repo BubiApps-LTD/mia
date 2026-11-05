@@ -9,6 +9,7 @@ connection_level: account
 api_version: v3
 auth:
   type: service_account
+  setup_minutes: 15
   credential_schema:
     type: object
     required: [service_account_json, bucket_uri]
@@ -28,8 +29,10 @@ auth:
           Play Console → Download reports → Copy Cloud Storage URI, e.g. gs://pubsite_prod_rev_01234567890123456789/
         pattern: "^(gs://)?pubsite_prod(_rev)?_[0-9]+/?$"
   guides:
-    - https://support.google.com/googleplay/android-developer/answer/6135870
-    - https://developers.google.com/play/developer/reporting/quickstart
+    - title: "Play Console Help: download reports"
+      url: https://support.google.com/googleplay/android-developer/answer/6135870
+    - title: "Play Developer Reporting API: quickstart"
+      url: https://developers.google.com/play/developer/reporting/quickstart
   notice: >-
     Invite the service account as a user in Play Console (Users and permissions) with "View app
     information" (Global); it also reads subscription, offer and in-app product prices and the track

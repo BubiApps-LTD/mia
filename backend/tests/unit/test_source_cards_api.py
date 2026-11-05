@@ -10,6 +10,7 @@ connection's status follows; discovered parts carry the project they are bound t
 
 import copy
 from collections.abc import Iterator, Mapping, Sequence
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -29,8 +30,10 @@ from mia.connectors.base.errors import (
     RequestRejected,
     TransientError,
 )
-from mia.connectors.base.spec import ConnectorSpec, SpecError, parse_spec
+from mia.connectors.base.spec import AuthType, ConnectorSpec, SpecError, load_spec, parse_spec
 from mia.panel_api.security import CSRF_HEADER, SESSION_COOKIE, csrf_token
+from mia.scheduler import JobQueue
+from mia.scheduler.model import from_text
 from mia.state import SqliteRecordStore
 from mia.state.connections import credential_record_id
 from mia.state.projects import ProjectStore
@@ -54,6 +57,7 @@ def ads_spec() -> ConnectorSpec:
         {"text": "Create an API token with the ads_read permission."},
     ]
     raw["auth"]["notice"] = "Example Ads accepts company accounts only."
+    raw["auth"]["setup_minutes"] = 2
     return parse_spec(raw, "ads")
 
 
@@ -112,7 +116,7 @@ class FakeCardConnector:
         self._check(credential)
         return [
             DiscoveredPart("ad_account", "act_2", "Run Club ads"),
-            DiscoveredPart("ad_account", "act_1", "Snap Notes ads"),
+            DiscoveredPart("ad_account", "act_1", "Snap Notes ads", name="Snap Notes Ads", detail="USD"),
             DiscoveredPart("ad_account", "act_1", "duplicate"),
             DiscoveredPart("pixel", "px_1", "not a binding type"),
         ]
@@ -199,11 +203,12 @@ def test_cards_follow_the_category_order_with_guide_and_generated_form(client: T
     assert ads["connection_level"] == "account"
     assert ads["auth_type"] == "api_key"
     assert ads["notice"] == "Example Ads accepts company accounts only."
+    assert (ads["setup_minutes"], revenue["setup_minutes"]) == (2, None)  # the catalog tile's "~2 min"
     assert ads["guide"] == [
         {"text": "Open the developer console and sign in.", "url": "https://console.example.com/"},
         {"text": "Create an API token with the ads_read permission.", "url": None},
     ]
-    assert ads["guides"] == [GUIDE]
+    assert ads["guides"] == [{"title": "Example Ads docs: API tokens", "url": GUIDE}]  # a named link (P13.14)
     assert ads["credential_fields"] == [
         {
             "name": "token",
@@ -237,7 +242,10 @@ def test_a_card_creates_an_account_connection_with_its_credential_sealed(client:
     vault = Vault(app.state.master_key.key, SqliteRecordStore(app.state.state_engine))  # type: ignore[attr-defined]
     assert TOKEN in vault.get(credential_record_id(connection_id)).reveal()
     card = next(c for c in client.get("/api/sources").json() if c["source"] == "example_ads")
-    assert [(c["connection_id"], c["credential_set"]) for c in card["connections"]] == [(connection_id, True)]
+    assert [
+        (c["connection_id"], c["credential_set"], c["needs_sign_in"], c["expires_at"])
+        for c in card["connections"]
+    ] == [(connection_id, True, False, None)]  # an API key has no browser sign-in (P13.25)
     # an account-level source is connected once, not per project
     refused = _post(
         client,
@@ -291,6 +299,67 @@ def test_a_passing_test_activates_the_connection(
     assert connectors["example_ads"].calls == ["test"]
 
 
+def test_a_passing_test_plans_the_first_sync(client: TestClient) -> None:
+    """P13.31 (R-06, V-01): a verified key has its first sync planned, so no screen says "none planned".
+
+    Only where the app's scheduler pulls connectors (P11.13); the next test covers the app without one.
+    """
+    client.app.state.pulls_connectors = True  # type: ignore[attr-defined]
+    connection_id = _connect(client)
+    before = client.get(f"/api/connections/{connection_id}").json()["connection"]["sync"]
+    assert before["next_run_at"] is None
+    engine = client.app.state.state_engine  # type: ignore[attr-defined]
+    queue = JobQueue(engine)
+    streams = [s["name"] for s in client.get(f"/api/connections/{connection_id}").json()["streams"]]
+    assert len(streams) >= 2
+    # a feed that is off gets no plan
+    off = streams[-1]
+    response = client.patch(
+        f"/api/connections/{connection_id}/streams/{off}", json={"enabled": False}, headers=_headers(client)
+    )
+    assert response.status_code == 200, response.text
+    started = datetime.now(UTC).replace(microsecond=0)
+    assert _post(client, f"/api/connections/{connection_id}/test").json()["ok"] is True
+    for stream in streams[:-1]:
+        due = queue.next_due(connection_id, stream)
+        assert due is not None
+        assert started <= from_text(due) <= datetime.now(UTC)
+    assert queue.next_due(connection_id, off) is None
+    sync = client.get(f"/api/connections/{connection_id}").json()["connection"]["sync"]
+    assert sync["next_run_at"] is not None
+    # a repeated test never moves a planned run
+    later = datetime(2030, 1, 1, tzinfo=UTC)
+    queue.set_next_due(connection_id, streams[0], later)
+    assert _post(client, f"/api/connections/{connection_id}/test").json()["ok"] is True
+    assert from_text(queue.next_due(connection_id, streams[0]) or "") == later
+    # a failed test plans nothing
+    rejected = _connect(client, "bad")
+    assert _post(client, f"/api/connections/{rejected}/test").json()["ok"] is False
+    assert all(queue.next_due(rejected, s) is None for s in streams)
+
+
+@pytest.mark.parametrize("scheduler", [False, True])
+def test_no_first_sync_is_promised_without_a_scheduler_that_pulls(
+    scheduler: bool, connectors: dict[str, FakeCardConnector]
+) -> None:
+    """P13 review r1: the app's scheduler runs only repo syncs (P11.13), so nothing would ever consume a
+    planned ``next_due``; a passed test then plans nothing and no screen says "Starts in a moment"."""
+    app = create_app(scheduler=scheduler)
+    app.state.source_connectors = connectors
+    with TestClient(app) as client:
+        assert client.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        assert app.state.pulls_connectors is False
+        connection_id = _connect(client)
+        assert _post(client, f"/api/connections/{connection_id}/test").json()["ok"] is True
+        queue = JobQueue(app.state.state_engine)
+        streams = [s["name"] for s in client.get(f"/api/connections/{connection_id}").json()["streams"]]
+        assert streams
+        assert all(queue.next_due(connection_id, s) is None for s in streams)
+        sync = client.get(f"/api/connections/{connection_id}").json()["connection"]["sync"]
+        assert sync["next_run_at"] is None
+        assert sync["activity"] == "idle"
+
+
 @pytest.mark.parametrize(
     ("token", "kind", "needle", "fix", "status"),
     [
@@ -340,6 +409,8 @@ def test_discovery_lists_parts_with_their_project(client: TestClient) -> None:
             "selector_type": "ad_account",
             "selector_value": "act_1",
             "label": "Snap Notes ads",
+            "name": "Snap Notes Ads",
+            "detail": "USD",
             "project_id": "p-snap",
             "project_name": "Snap Notes",
         },
@@ -347,10 +418,18 @@ def test_discovery_lists_parts_with_their_project(client: TestClient) -> None:
             "selector_type": "ad_account",
             "selector_value": "act_2",
             "label": "Run Club ads",
+            "name": None,
+            "detail": None,
             "project_id": None,
             "project_name": None,
         },
     ]
+    # P13.26 (R-27): the reported name is kept, so the project's Sources tab names the account.
+    detail = client.get("/api/projects/p-snap").json()
+    assert [(b["selector_value"], b["name"]) for b in detail["bindings"]] == [("act_1", "Snap Notes Ads")]
+    # P13.31 (R-27, V-05): the connection page's assignment table names the account too
+    page = client.get(f"/api/connections/{connection_id}").json()
+    assert [(b["selector_value"], b["name"]) for b in page["bindings"]] == [("act_1", "Snap Notes Ads")]
     failed = _post(client, f"/api/connections/{_connect(client, 'bad')}/discover").json()
     assert (failed["ok"], failed["parts"], failed["error"]["fix_url"]) == (False, [], GUIDE)
 
@@ -398,6 +477,18 @@ def test_readable_errors(error: ConnectorError, needle: str, fixed: bool) -> Non
         ({"steps": [{"url": "https://console.example.com"}]}, "auth.steps[0].text: is required"),
         ({"steps": "open the console"}, "auth.steps: must be a list"),
         ({"notice": ""}, "auth.notice: must be a non-empty string"),
+        ({"setup_minutes": 0}, "auth.setup_minutes: must be between 1 and 120"),
+        ({"setup_minutes": "2 min"}, "auth.setup_minutes: must be an integer"),
+        (
+            # E-05 / U-26: the panel appends "(optional)" itself, so a manifest title never says it
+            {
+                "credential_schema": {
+                    "type": "object",
+                    "properties": {"n": {"type": "string", "title": "Folder inside the bucket (Optional)"}},
+                }
+            },
+            "properties.n.title: must not say (optional)",
+        ),
         (
             {"credential_schema": {"type": "object", "properties": {"n": {"type": "integer"}}}},
             "properties.n: must be a mapping with type: string",
@@ -427,3 +518,21 @@ def test_guide_steps_and_form_schema_are_validated(patch: dict[str, Any], needle
     with pytest.raises(SpecError) as caught:
         parse_spec(raw, "t")
     assert any(needle in p for p in caught.value.problems), caught.value.problems
+
+
+def test_no_shipped_manifest_title_says_optional() -> None:
+    """E-05 regression ("Secret API key (optional) (optional)"): no shipped manifest title says it."""
+    manifests = sorted((Path(__file__).resolve().parents[2] / "mia" / "connectors").glob("*/connector.yaml"))
+    specs = [load_spec(path) for path in manifests]
+    assert specs
+    titles = [
+        str(prop.get("title", ""))
+        for spec in specs
+        for prop in (spec.auth.credential_schema.get("properties") or {}).values()
+    ]
+    assert titles
+    assert not [t for t in titles if "(optional)" in t.lower()]
+    cards = [s for s in specs if s.auth.type is not AuthType.NONE and s.category.value != "reference"]
+    assert all(s.auth.setup_minutes is not None for s in cards), [
+        s.id for s in cards if s.auth.setup_minutes is None
+    ]

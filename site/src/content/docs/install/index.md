@@ -42,7 +42,7 @@ The container runs as uid 10001 with a read-only root file system, no capabiliti
 
 ### 3. Set up in the panel
 
-Open `http://127.0.0.1:8790`. The setup wizard asks for an admin password, then offers **Try with demo data** (three synthetic projects, twelve months, no account needed) or **Connect a source**. Its agent step creates an MCP token and prints the command for your agent ([connecting agents](/connect-agents/)).
+Open `http://127.0.0.1:8790`. The setup wizard asks for an admin password, an encryption key backup and your first project, then offers **Try with demo data** (three synthetic projects, twelve months, no account needed) or **Connect a source**. Its agent step creates an MCP token and prints the command for your agent ([connecting agents](/connect-agents/)).
 
 On a remote machine, reach the panel through an SSH tunnel first:
 

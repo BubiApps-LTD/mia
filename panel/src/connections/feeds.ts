@@ -1,0 +1,186 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import type { ConnectionSummary, ErrorInfo, StreamInfo } from "@/api/client";
+import { signInProvider } from "@/connections/state";
+
+/**
+ * How the connection page names and describes a data feed (P13.19, V-03): human words, never the
+ * connector's snake_case stream name, and no line for a setting that is zero.
+ */
+
+/** Words a feed name keeps in their own spelling, or spells out (P13.28, R-26: no half-internal "perf"). */
+const WORDS: Record<string, string> = {
+  adgroup: "ad group",
+  adgroups: "ad groups",
+  adsets: "ad sets",
+  agg: "aggregated",
+  api: "API",
+  cv: "CV",
+  ga4: "GA4",
+  iap: "IAP",
+  id: "ID",
+  ids: "IDs",
+  ios: "iOS",
+  perf: "performance",
+  skad: "SKAdNetwork",
+  skan: "SKAdNetwork",
+  sku: "SKU",
+  skus: "SKUs",
+  url: "URL",
+};
+
+/** Feeds whose stream name says too little on its own (R-26): the SKAdNetwork postback feeds. */
+const NAMES: Record<string, string> = {
+  skan_daily: "SKAdNetwork postbacks (daily)",
+  skad_daily: "SKAdNetwork postbacks (daily)",
+  sk_ad_network_daily: "SKAdNetwork postbacks (daily)",
+  skan_ad_network_daily: "SKAdNetwork postbacks by network (daily)",
+  skan_apple_daily: "SKAdNetwork postbacks from Apple (daily)",
+};
+
+/** A trailing period word becomes a bracket: "asset_perf_daily" → "Asset performance (daily)". */
+const PERIODS = new Set(["hourly", "daily", "weekly", "monthly"]);
+
+/**
+ * "customer_attributes" → "Customer attributes", "asset_perf_daily" → "Asset performance (daily)",
+ * "skan_daily" → "SKAdNetwork postbacks (daily)".
+ */
+export function feedName(stream: string): string {
+  const named = NAMES[stream.toLowerCase()];
+  if (named !== undefined) return named;
+  const words = stream
+    .split(/[_\s]+/)
+    .filter((w) => w !== "")
+    .map((w) => WORDS[w.toLowerCase()] ?? w.toLowerCase());
+  const last = words.at(-1);
+  const period = words.length > 1 && last !== undefined && PERIODS.has(last) ? words.pop() : null;
+  const first = words[0];
+  if (first === undefined) return stream;
+  // a word with its own spelling (iOS, GA4, SKAdNetwork) keeps it; a plain word gets a capital
+  words[0] = first === first.toLowerCase() ? first.charAt(0).toUpperCase() + first.slice(1) : first;
+  return period === null || period === undefined
+    ? words.join(" ")
+    : `${words.join(" ")} (${period})`;
+}
+
+const UNIT_SECONDS = { m: 60, h: 3600, d: 86400 } as const;
+
+/** "6h" → seconds; `null` for a value the API never sends. */
+export function everySeconds(every: string): number | null {
+  const match = /^(\d+)([mhd])$/.exec(every);
+  if (match === null) return null;
+  return Number(match[1]) * UNIT_SECONDS[match[2] as keyof typeof UNIT_SECONDS];
+}
+
+/** "1h" → "Hourly", "6h" → "Every 6 hours", "1d" → "Daily", "30m" → "Every 30 minutes". */
+export function scheduleText(every: string): string {
+  const match = /^(\d+)([mhd])$/.exec(every);
+  if (match === null) return `Every ${every}`;
+  const n = Number(match[1]);
+  const unit = match[2];
+  if (unit === "m") return n === 1 ? "Every minute" : `Every ${String(n)} minutes`;
+  if (unit === "h") {
+    if (n === 1) return "Hourly";
+    return n % 24 === 0 ? scheduleText(`${String(n / 24)}d`) : `Every ${String(n)} hours`;
+  }
+  if (n === 1) return "Daily";
+  return n === 7 ? "Weekly" : `Every ${String(n)} days`;
+}
+
+/** The schedules a feed can take: its own interval and the common longer ones (never more often). */
+const COMMON = ["1h", "6h", "12h", "1d", "7d"] as const;
+
+export function scheduleOptions(stream: Pick<StreamInfo, "every" | "declared_every">): string[] {
+  const floor = everySeconds(stream.declared_every) ?? 0;
+  const seen = new Map<number, string>();
+  for (const every of [stream.declared_every, ...COMMON, stream.every]) {
+    const seconds = everySeconds(every);
+    if (seconds === null || seconds < floor || seen.has(seconds)) continue;
+    seen.set(seconds, every);
+  }
+  return [...seen.entries()].sort((a, b) => a[0] - b[0]).map(([, every]) => every);
+}
+
+/** The history a feed imports on its first sync; `null` when it imports none (the line is hidden). */
+export function historyText(stream: StreamInfo): string | null {
+  if (stream.backfill_depth_days <= 0) return null;
+  const kept =
+    stream.retention_window_days === null
+      ? ""
+      : `; the source keeps ${String(stream.retention_window_days)} days`;
+  return `Imports the last ${String(stream.backfill_depth_days)} days on first sync${kept}`;
+}
+
+/** The recent days a feed reads again on every sync; `null` when it reads none again (hidden). */
+export function refreshText(stream: StreamInfo): string | null {
+  if (stream.restatement_days <= 0) return null;
+  const days = stream.restatement_days;
+  return `Reads the last ${String(days)} ${days === 1 ? "day" : "days"} again on every sync, because the source still corrects them`;
+}
+
+/**
+ * A feed's state in the table (P13.25, R-05): the same words as the header, per feed. Off, waits for
+ * the sign-in, failed, syncing now or queued (the job queue's per-feed state), importing its history,
+ * waiting for its first sync, or synced.
+ */
+export function feedStatus(
+  stream: StreamInfo,
+  errors: readonly ErrorInfo[],
+  connection?: Pick<ConnectionSummary, "needs_sign_in" | "source">,
+): string {
+  if (!stream.enabled) return "Off";
+  if (connection?.needs_sign_in === true)
+    return `Waits for ${signInProvider(connection.source)} sign-in`;
+  if (stream.activity === "running") return "Syncing…";
+  const failed = errors.find(
+    (e) =>
+      e.stream === stream.name &&
+      e.failed_at !== null &&
+      (stream.last_success_at === null || e.failed_at > stream.last_success_at),
+  );
+  if (failed !== undefined) return "Sync failed";
+  const b = stream.backfill;
+  if (b.pending > 0) {
+    return `Importing history (${String(b.done)} of ${String(b.total)} parts)`;
+  }
+  if (stream.activity === "queued") {
+    return stream.last_success_at === null ? "First sync queued" : "Sync queued";
+  }
+  if (stream.last_success_at === null) return "Waiting for first sync";
+  return "Synced";
+}
+
+/** What kind of pull failed, in words (the job kinds of the scheduler). */
+export function pullKindText(kind: string): string {
+  switch (kind) {
+    case "backfill":
+      return "History import";
+    case "gap_fill":
+      return "Missing-day refill";
+    case "pull":
+      return "Scheduled sync";
+    default:
+      return feedName(kind);
+  }
+}
+
+/** A feed's name inside a sentence: "customers", "SKAN postbacks". */
+function feedWords(stream: string): string {
+  const name = feedName(stream);
+  const first = stream.split(/[_\s]+/).find((w) => w !== "") ?? "";
+  return WORDS[first.toLowerCase()] === undefined
+    ? name.charAt(0).toLowerCase() + name.slice(1)
+    : name;
+}
+
+/**
+ * The inline result of a passed "Test and save" (P13.22, V-33): "Key works · reads customers,
+ * subscriptions and products" from the connection's turned-on feeds; just "Key works" without them.
+ */
+export function keyWorksText(streams: readonly Pick<StreamInfo, "name" | "enabled">[]): string {
+  const names = streams.filter((s) => s.enabled).map((s) => feedWords(s.name));
+  const last = names.at(-1);
+  if (last === undefined) return "Key works";
+  const list = names.length === 1 ? last : `${names.slice(0, -1).join(", ")} and ${last}`;
+  return `Key works · reads ${list}`;
+}

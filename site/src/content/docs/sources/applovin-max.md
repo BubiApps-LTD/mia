@@ -10,7 +10,7 @@ sidebar:
 **Category:** Ad revenue · **Connected per:** account · **API version:** `max` · **Credential type:** `api_key`
 
 :::caution
-AppLovin keeps MAX report data for 45 days only. MIA reads it every day and fills a missed day while AppLovin still has it; a day older than 45 days that was never read is lost for good (meta.gaps).
+MAX reports are available for 45 days. MIA syncs daily and retries missed days while they remain available. Missing days older than 45 days cannot be recovered from AppLovin.
 :::
 
 Connect it on the AppLovin MAX card of the project's **Sources** tab (or the setup wizard's sources step). The form asks for the fields below. A saved credential is encrypted with your master key and never shown again; to change it, enter a new one.
@@ -20,7 +20,7 @@ Connect it on the AppLovin MAX card of the project's **Sources** tab (or the set
 | Field | Required | What to enter |
 |---|---|---|
 | Report Key (`report_key`) | yes | The Report Key of your AppLovin account (AppLovin dashboard → Account → Keys). It reads the MAX Revenue Reporting and User-Level Ad Revenue APIs. |
-| Account name (optional) (`account_name`) | no | A short name for this AppLovin account, kept with every row (letters, digits, - and _). Give each AppLovin account a different name when you connect several; default max. |
+| Account name (`account_name`) | no | A short name for this AppLovin account, kept with every row (letters, digits, - and _). Give each AppLovin account a different name when you connect several; default max. |
 
 ## Step by step
 
@@ -29,8 +29,8 @@ Connect it on the AppLovin MAX card of the project's **Sources** tab (or the set
 
 ## Official setup guides
 
-- <https://support.applovin.com/en/max/reporting-apis/revenue-reporting-api/>
-- <https://support.applovin.com/en/max/reporting-apis/user-level-ad-revenue-api/>
+- [AppLovin docs: Revenue Reporting API](https://support.applovin.com/en/max/reporting-apis/revenue-reporting-api/)
+- [AppLovin docs: User-Level Ad Revenue API](https://support.applovin.com/en/max/reporting-apis/user-level-ad-revenue-api/)
 
 ## Streams
 

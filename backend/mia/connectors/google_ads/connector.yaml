@@ -8,6 +8,8 @@ connection_level: account
 api_version: v26
 auth:
   type: oauth2_user
+  sign_in_field: refresh_token
+  setup_minutes: 15
   credential_schema:
     type: object
     required: [client_id, client_secret, customer_id]
@@ -31,23 +33,25 @@ auth:
         pattern: "^[0-9]{3}-?[0-9]{3}-?[0-9]{4}$"
       login_customer_id:
         type: string
-        title: Manager account ID (optional)
+        title: Manager account ID
         description: Only when you reach the account through a manager account (MCC); its ID, e.g. 111-222-3333.
         pattern: "^[0-9]{3}-?[0-9]{3}-?[0-9]{4}$"
       refresh_token:
         type: string
-        title: Refresh token (optional)
+        title: Refresh token
         description: >-
           Filled by "Sign in with Google" after you save the connection. Paste one only when the browser
           cannot reach MIA's address.
         writeOnly: true
   guides:
-    - https://developers.google.com/google-ads/api/docs/oauth/cloud-project
-    - https://developers.google.com/google-ads/api/docs/oauth/overview
+    - title: "Google Ads API docs: set up a Cloud project"
+      url: https://developers.google.com/google-ads/api/docs/oauth/cloud-project
+    - title: "Google Ads API docs: OAuth overview"
+      url: https://developers.google.com/google-ads/api/docs/oauth/overview
   notice: >-
-    Set the OAuth consent screen of your Google Cloud project to "In production" (the unverified-app warning
-    is expected for your own app). In "Testing" status Google expires the refresh token after 7 days and the
-    connection stops with invalid_grant. No developer token is needed.
+    Set your Google Cloud OAuth consent screen to "In production." In "Testing," Google expires the refresh
+    token after 7 days, stopping the connection. Your own app may show an unverified-app warning. No
+    developer token is needed.
   steps:
     - text: In your Google Cloud project enable the Google Ads API.
       url: https://console.cloud.google.com/apis/library/googleads.googleapis.com

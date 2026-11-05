@@ -2,9 +2,12 @@
 
 """Setup wizard progress in the ``settings`` table of ``state.sqlite`` (P2.03, docs/panel/panel.md).
 
-- ``setup.master_key_backup`` (``{"key_id", "downloaded_at"}``): written when MIA generates the master key
-  (the app on first start or ``mia init``). While ``downloaded_at`` is null and ``key_id`` names the loaded
-  key, the wizard offers the key file for download **once**; a key the owner supplied is never offered.
+- ``setup.master_key_backup`` (``{"key_id", "served_at", "downloaded_at"}``): written when MIA generates the
+  master key (the app on first start or ``mia init``). Contract B (ADR-0034): while ``key_id`` names the
+  loaded key, ``downloaded_at`` (the owner's confirm) is null and the wizard is not complete, the wizard
+  offers the key file; the first serve sets ``served_at``, after which a download needs re-authentication.
+  A key the owner supplied, or a rotated key, is never offered. A value written before P13.05 has no
+  ``served_at`` (read as null).
 - ``setup.mode`` (``"demo"`` or ``"connect"``): the wizard's mode choice.
 - ``setup.project_id``: the first project created in connect mode.
 - ``setup.demo`` (``{"status", "error"}``): the demo load started from the wizard (``running``/``done``/
@@ -19,7 +22,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Final
 
-from sqlalchemy import Engine, and_, update
+from sqlalchemy import Engine, and_, select, update
 from sqlalchemy.dialects.sqlite import insert
 
 from mia.state.schema import settings
@@ -44,10 +47,10 @@ def _dump(value: Any) -> str:
 
 
 def mark_master_key_generated(engine: Engine, key_id: str) -> None:
-    """MIA has just generated the master key ``key_id``: offer its one-time download in the wizard."""
+    """MIA has just generated the master key ``key_id``: offer its backup download in the wizard."""
     stmt = insert(settings).values(
         key=MASTER_KEY_BACKUP_KEY,
-        value=_dump({"key_id": key_id, "downloaded_at": None}),
+        value=_dump({"key_id": key_id, "served_at": None, "downloaded_at": None}),
         updated_at=_now(),
     )
     with engine.begin() as conn:
@@ -64,32 +67,79 @@ class MasterKeyBackup:
     generated: bool
     """MIA generated the loaded master key (the owner did not supply it)."""
     downloadable: bool
-    """The one-time download is still available."""
+    """The download is open: generated, not confirmed and the wizard not complete."""
+    served_at: str | None
+    """When the key file was first served; a download after it needs re-authentication."""
     downloaded_at: str | None
+    """When the owner confirmed the backup (``POST /api/setup/master-key/confirm``)."""
 
 
-def master_key_backup(engine: Engine, key_id: str) -> MasterKeyBackup:
-    value = get_setting(engine, MASTER_KEY_BACKUP_KEY)
-    if not isinstance(value, dict) or value.get("key_id") != key_id:
-        return MasterKeyBackup(generated=False, downloadable=False, downloaded_at=None)
-    downloaded_at = value.get("downloaded_at")
-    return MasterKeyBackup(generated=True, downloadable=downloaded_at is None, downloaded_at=downloaded_at)
+def _stored_backup(engine: Engine) -> tuple[str, dict[str, Any]] | None:
+    """The stored text (for a compare-and-set) and its parsed value; ``None`` when absent or malformed."""
+    with engine.connect() as conn:
+        text = conn.execute(
+            select(settings.c.value).where(settings.c.key == MASTER_KEY_BACKUP_KEY)
+        ).scalar_one_or_none()
+    if text is None:
+        return None
+    value = json.loads(text)
+    return (text, value) if isinstance(value, dict) else None
 
 
-def claim_master_key_download(engine: Engine, key_id: str) -> bool:
-    """Spend the one-time download of ``key_id``; ``False`` when it was spent already or never offered.
-
-    A compare-and-set on the stored value: of two concurrent requests exactly one wins.
-    """
-    pending = _dump({"key_id": key_id, "downloaded_at": None})
+def _compare_and_set(engine: Engine, expected: str, value: dict[str, Any]) -> bool:
     now = _now()
     with engine.begin() as conn:
         result = conn.execute(
             update(settings)
-            .where(and_(settings.c.key == MASTER_KEY_BACKUP_KEY, settings.c.value == pending))
-            .values(value=_dump({"key_id": key_id, "downloaded_at": now}), updated_at=now)
+            .where(and_(settings.c.key == MASTER_KEY_BACKUP_KEY, settings.c.value == expected))
+            .values(value=_dump(value), updated_at=now)
         )
     return result.rowcount == 1
+
+
+def master_key_backup(engine: Engine, key_id: str) -> MasterKeyBackup:
+    stored = _stored_backup(engine)
+    if stored is None or stored[1].get("key_id") != key_id:
+        return MasterKeyBackup(generated=False, downloadable=False, served_at=None, downloaded_at=None)
+    value = stored[1]
+    served_at, downloaded_at = value.get("served_at"), value.get("downloaded_at")
+    completed = get_setting(engine, COMPLETED_KEY) is not None
+    return MasterKeyBackup(
+        generated=True,
+        downloadable=downloaded_at is None and not completed,
+        served_at=served_at if isinstance(served_at, str) else None,
+        downloaded_at=downloaded_at if isinstance(downloaded_at, str) else None,
+    )
+
+
+def mark_master_key_served(engine: Engine, key_id: str) -> bool:
+    """Record the first serve of ``key_id``; ``True`` only for the request that set ``served_at``.
+
+    A compare-and-set on the stored value: of two concurrent first downloads exactly one wins, and the other
+    needs re-authentication like any later download. ``False`` too when the download is not open.
+    """
+    stored = _stored_backup(engine)
+    if stored is None or not master_key_backup(engine, key_id).downloadable:
+        return False
+    text, value = stored
+    if value.get("served_at") is not None:
+        return False
+    return _compare_and_set(engine, text, {**value, "served_at": _now()})
+
+
+def confirm_master_key_backup(engine: Engine, key_id: str) -> bool:
+    """Close the download of ``key_id`` (set ``downloaded_at``); ``False`` when it was not open.
+
+    A compare-and-set on the stored value: of concurrent confirms exactly one writes ``downloaded_at``. A lost
+    race retries once the value settles, so a confirm that raced a first serve still closes the download.
+    """
+    while True:
+        stored = _stored_backup(engine)
+        if stored is None or not master_key_backup(engine, key_id).downloadable:
+            return False
+        text, value = stored
+        if _compare_and_set(engine, text, {**value, "downloaded_at": _now()}):
+            return True
 
 
 @dataclass(frozen=True)

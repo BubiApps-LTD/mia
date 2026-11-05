@@ -12,6 +12,7 @@ import {
   setCsrfToken,
   type SettingsState,
 } from "@/api/client";
+import { copyKeyCommand, KEY_LOSS_LINE } from "@/lib/key-loss";
 import { createAppRouter } from "@/router";
 import { expectAccessible } from "@/test/axe";
 
@@ -62,7 +63,8 @@ class FakeSettings {
       created_at: "2026-10-31T08:00:00Z",
       last_seen_at: "2026-10-31T09:00:00Z",
       expires_at: "2026-11-07T08:00:00Z",
-      user_agent: "Firefox",
+      user_agent:
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
       current: true,
     },
     {
@@ -70,7 +72,8 @@ class FakeSettings {
       created_at: "2026-10-29T08:00:00Z",
       last_seen_at: "2026-10-30T09:00:00Z",
       expires_at: "2026-11-05T08:00:00Z",
-      user_agent: "Safari",
+      user_agent:
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1",
       current: false,
     },
   ];
@@ -191,13 +194,15 @@ function json(body: unknown, status = 200): Response {
   });
 }
 
-function renderPanel(server: FakeSettings, path = "/settings") {
+function renderPanel(server: FakeSettings, path = "/settings/general") {
   const client = createApiClient({
     baseUrl: "http://panel.test",
     fetch: server.fetch,
     csrfToken: getCsrfToken,
   });
-  return render(<App router={createAppRouter({ initialPath: path })} client={client} />);
+  const router = createAppRouter({ initialPath: path });
+  render(<App router={router} client={client} />);
+  return router;
 }
 
 function section(name: string): Promise<HTMLElement> {
@@ -206,6 +211,115 @@ function section(name: string): Promise<HTMLElement> {
 
 beforeEach(() => {
   setCsrfToken(null);
+});
+
+describe("settings sub-pages (P13.12)", () => {
+  it("opens General from /settings and links every sub-page in order", async () => {
+    const router = renderPanel(new FakeSettings(), "/settings");
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe("/settings/general");
+    });
+    const nav = await screen.findByRole("navigation", { name: "Settings sections" });
+    const links = within(nav).getAllByRole("link");
+    expect(links.map((l) => [l.textContent, l.getAttribute("href")])).toEqual([
+      ["General", "/settings/general"],
+      ["Security", "/settings/security"],
+      ["Backups", "/settings/backups"],
+      ["Repositories", "/settings/repos"],
+      ["Logs", "/settings/logs"],
+      ["About", "/settings/about"],
+    ]);
+    expect(within(nav).getByRole("link", { name: "General" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    // one sub-page at a time
+    await section("Public URL");
+    expect(screen.queryByRole("region", { name: "About" })).toBeNull();
+    fireEvent.click(within(nav).getByRole("link", { name: "Security" }));
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe("/settings/security");
+    });
+    expect(await section("Encryption key")).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Public URL" })).toBeNull();
+  });
+
+  it("quotes a key file path a shell would split in the copy command (P13.32)", () => {
+    expect(copyKeyCommand("/data/mia_master_key")).toBe(
+      "scp you@your-server:/data/mia_master_key ./mia_master_key",
+    );
+    expect(copyKeyCommand("/srv/my keys/it's.key")).toBe(
+      "scp 'you@your-server:/srv/my keys/it'\\''s.key' './it'\\''s.key'",
+    );
+  });
+
+  it("copies a Docker Compose secret through the container, not by its in-container path (P13.33)", () => {
+    // /run/secrets/... exists only inside the container; the host file sits next to compose.yaml and
+    // belongs to the container user, so a scp of the in-container path fails on the host
+    const command = copyKeyCommand("/run/secrets/mia_master_key");
+    expect(command).toBe(
+      'mia_tmp=$(mktemp ./.mia_master_key.XXXXXX) && ssh you@your-server \'docker compose -p mia exec -T mia cat /run/secrets/mia_master_key\' > "$mia_tmp" && mv -f "$mia_tmp" ./mia_master_key || { rm -f "$mia_tmp"; false; }',
+    );
+    expect(command).not.toMatch(/^scp /);
+    // P13 review r1: Compose names the container <project>-mia-1, so `docker exec mia` finds nothing
+    expect(command).not.toContain("docker exec mia");
+    expect(copyKeyCommand("/run/secrets/my key")).toBe(
+      "mia_tmp=$(mktemp './.my key.XXXXXX') && ssh you@your-server 'docker compose -p mia exec -T mia cat '\\''/run/secrets/my key'\\''' > \"$mia_tmp\" && mv -f \"$mia_tmp\" './my key' || { rm -f \"$mia_tmp\"; false; }",
+    );
+  });
+
+  it("shows the master key file path and how to copy it off the server", async () => {
+    renderPanel(new FakeSettings(), "/settings/security");
+    const key = await section("Encryption key");
+    expect(key).toHaveTextContent("Key file path/run/secrets/mia_master_key");
+    expect(
+      within(key).getByRole("heading", { name: "Copy key file off the server" }),
+    ).toBeInTheDocument();
+    // P13.32/P13.33: the copy command uses the path shown above it, read through the container
+    expect(key).toHaveTextContent(
+      'mia_tmp=$(mktemp ./.mia_master_key.XXXXXX) && ssh you@your-server \'docker compose -p mia exec -T mia cat /run/secrets/mia_master_key\' > "$mia_tmp" && mv -f "$mia_tmp" ./mia_master_key || { rm -f "$mia_tmp"; false; }',
+    );
+    expect(key).not.toHaveTextContent("scp you@your-server:/run/secrets/");
+    expect(key).not.toHaveTextContent("/path/to/");
+    // P13.28 (R-21): plain words for where the key lives and how to copy it
+    expect(key).toHaveTextContent("Kept inA key file on this server");
+    expect(key).toHaveTextContent(
+      "This path is inside the MIA container. On the server the file sits next to compose.yaml (or where MIA_MASTER_KEY_FILE points). Run this on your computer to copy it (-p mia is the project name in compose.yaml; use yours if you started MIA with another -p):",
+    );
+    expect(key).not.toHaveTextContent(/The path is where|SourceKey file/);
+    // P13.22 (V-09): the one key-loss line, the same as the wizard's key step; a restore needs no key
+    expect(within(key).getByText(KEY_LOSS_LINE)).toBeInTheDocument();
+    expect(key).not.toHaveTextContent(/can.t be restored/);
+  });
+
+  it("has no file to copy when the key comes from the environment", async () => {
+    const server = new FakeSettings();
+    server.state.security.master_key = {
+      ...server.state.security.master_key,
+      source: "environment",
+      path: null,
+      rotation: "environment",
+      rotate_command: null,
+    };
+    renderPanel(server, "/settings/security");
+    const key = await section("Encryption key");
+    expect(key).toHaveTextContent("MIA_MASTER_KEY environment variable");
+    expect(key).not.toHaveTextContent("Key file path");
+    expect(within(key).queryByRole("heading", { name: /Copy key file/ })).toBeNull();
+  });
+
+  it("warns on Backups that the master key is not in a backup and links to Security", async () => {
+    renderPanel(new FakeSettings(), "/settings/backups");
+    const backups = await section("Backups");
+    expect(within(backups).getByRole("note")).toHaveTextContent(
+      "Backups don't include your encryption key.",
+    );
+    expect(within(backups).getByRole("note")).toHaveTextContent(KEY_LOSS_LINE);
+    expect(backups).not.toHaveTextContent(/can.t be restored/);
+    expect(
+      within(backups).getByRole("link", { name: "Where's my encryption key?" }),
+    ).toHaveAttribute("href", "/settings/security");
+  });
 });
 
 describe("settings page", () => {
@@ -238,11 +352,11 @@ describe("settings page", () => {
 
   it("saves the backup count and retention and lists the local backups", async () => {
     const server = new FakeSettings();
-    renderPanel(server);
+    renderPanel(server, "/settings/backups");
     await screen.findByRole("heading", { level: 1, name: "Settings" });
     const backups = await section("Backups");
     expect(within(backups).getByRole("list", { name: "Local backups" })).toHaveTextContent(
-      "mia-2026-10-30.tar · 2.0 KB · 2026-10-30 03:00 UTC",
+      /Oct 30(, 2026)?, 3:00 AM · 2\.0 KB · mia-2026-10-30\.tar/,
     );
     fireEvent.change(within(backups).getByLabelText("Local backups to keep"), {
       target: { value: "14" },
@@ -254,11 +368,13 @@ describe("settings page", () => {
       body: { keep: 14 },
     });
 
-    const retention = await section("Retention");
-    fireEvent.change(within(retention).getByLabelText("Deep mode events: months to keep"), {
+    const retention = await section("Data retention");
+    fireEvent.change(within(retention).getByLabelText("Firebase raw events: months to keep"), {
       target: { value: "13" },
     });
-    fireEvent.click(within(retention).getByRole("checkbox"));
+    fireEvent.click(
+      within(retention).getByRole("switch", { name: /Compact older months to save disk space/ }),
+    );
     fireEvent.click(within(retention).getByRole("button", { name: "Save retention" }));
     await within(retention).findByText("Retention saved.");
     expect(server.requests.at(-1)).toMatchObject({
@@ -269,13 +385,22 @@ describe("settings page", () => {
 
   it("shows the built-in repo read deny list and saves the owner's patterns", async () => {
     const server = new FakeSettings();
-    renderPanel(server);
-    const region = await section("Repo read deny list");
-    expect(await within(region).findByText(".env *.pem")).toBeInTheDocument();
+    renderPanel(server, "/settings/repos");
+    const region = await section("Files agents cannot access");
+    // V-35: each built-in pattern is its own chip, so a pattern never breaks mid-word
+    const built = await within(region).findByRole("list", { name: "Built-in protected files" });
+    expect(
+      within(built)
+        .getAllByRole("listitem")
+        .map((li) => li.textContent),
+    ).toEqual([".env", "*.pem"]);
+    for (const chip of within(built).getAllByRole("listitem")) {
+      expect(chip.className).toContain("whitespace-nowrap");
+    }
     const box = within(region).getByRole("textbox");
     fireEvent.change(box, { target: { value: "*.secret\n\n config/prod/* " } });
-    fireEvent.click(within(region).getByRole("button", { name: "Save" }));
-    expect(await within(region).findByText("Deny list saved.")).toBeInTheDocument();
+    fireEvent.click(within(region).getByRole("button", { name: "Save patterns" }));
+    expect(await within(region).findByText("Protected files saved.")).toBeInTheDocument();
     expect(server.requests.at(-1)).toMatchObject({
       method: "PUT",
       path: "/api/github/read-deny",
@@ -286,11 +411,11 @@ describe("settings page", () => {
   it("keeps the update check off until the owner turns it on", async () => {
     const server = new FakeSettings();
     renderPanel(server);
-    const box = await screen.findByRole("checkbox", { name: "Check for new MIA versions" });
+    const box = await screen.findByRole("switch", { name: "Check for new MIA versions" });
     expect(box).not.toBeChecked();
     fireEvent.click(box);
     await waitFor(() => {
-      expect(screen.getByRole("checkbox", { name: "Check for new MIA versions" })).toBeChecked();
+      expect(screen.getByRole("switch", { name: "Check for new MIA versions" })).toBeChecked();
     });
     expect(server.requests.at(-1)).toMatchObject({
       path: "/api/settings/update-check",
@@ -316,57 +441,120 @@ describe("settings page", () => {
       "href",
       "https://github.com/BubiApps-LTD/mia/releases/tag/v1.5.0",
     );
+    fireEvent.click(
+      within(screen.getByRole("navigation", { name: "Settings sections" })).getByRole("link", {
+        name: "About",
+      }),
+    );
     const about = await section("About");
     expect(within(about).getByText("1.4.2 -> 1.5.0 at 2026-10-31T09:00:00Z")).toBeInTheDocument();
   });
 
   it("changes the password, enrolls TOTP, signs out another session and shows key rotation", async () => {
     const server = new FakeSettings();
-    renderPanel(server);
+    renderPanel(server, "/settings/security");
     await screen.findByRole("heading", { level: 1, name: "Settings" });
-    const security = await section("Security");
+    const password = await section("Password");
+    const twoFactor = await section("Two-factor sign-in");
 
-    fireEvent.change(within(security).getByLabelText("Current password"), {
+    fireEvent.change(within(password).getByLabelText("Current password"), {
       target: { value: "old password long" },
     });
-    fireEvent.change(within(security).getByLabelText("New password"), {
+    fireEvent.change(within(password).getByLabelText("New password"), {
       target: { value: "new password longer" },
     });
-    fireEvent.click(within(security).getByRole("button", { name: "Change password" }));
-    await within(security).findByText(/Password changed/);
+    // P13.28 (R-20): the new password is typed twice; a mismatch is caught before anything is sent
+    fireEvent.change(within(password).getByLabelText("Confirm new password"), {
+      target: { value: "new password longre" },
+    });
+    fireEvent.click(within(password).getByRole("button", { name: "Change password" }));
+    expect(await within(password).findByText(/The new passwords don't match/)).toBeInTheDocument();
+    expect(server.requests.some((r) => r.path === "/api/auth/password")).toBe(false);
+    // every field has the sign-in page's show/hide switch
+    const toggles = within(password).getAllByRole("button", { name: "Show password" });
+    expect(toggles).toHaveLength(3);
+    const confirm = within(password).getByLabelText("Confirm new password");
+    expect(confirm).toHaveAttribute("type", "password");
+    fireEvent.click(toggles[2] as HTMLElement);
+    expect(confirm).toHaveAttribute("type", "text");
+    expect(within(password).getByRole("button", { name: "Hide password" })).toHaveAttribute(
+      "aria-controls",
+      confirm.id,
+    );
+    fireEvent.change(confirm, { target: { value: "new password longer" } });
+    fireEvent.click(within(password).getByRole("button", { name: "Change password" }));
+    await within(password).findByText(/Password changed/);
     expect(getCsrfToken()).toBe("fresh");
 
-    fireEvent.change(within(security).getByLabelText("Password"), {
+    // V-41: the password is asked only after "Set up two-factor sign-in"
+    expect(within(twoFactor).queryByLabelText("Password")).toBeNull();
+    fireEvent.click(within(twoFactor).getByRole("button", { name: "Set up two-factor sign-in" }));
+    fireEvent.change(within(twoFactor).getByLabelText("Password"), {
       target: { value: "new password longer" },
     });
-    fireEvent.click(within(security).getByRole("button", { name: "Set up two-factor sign-in" }));
-    await within(security).findByText("JBSWY3DPEHPK3PXP");
-    fireEvent.change(within(security).getByLabelText("Code from the app"), {
+    fireEvent.click(within(twoFactor).getByRole("button", { name: "Continue" }));
+    await within(twoFactor).findByText("JBSWY3DPEHPK3PXP");
+    fireEvent.change(within(twoFactor).getByLabelText("Code from the app"), {
       target: { value: "123456" },
     });
-    fireEvent.click(within(security).getByRole("button", { name: "Turn on two-factor sign-in" }));
-    await within(security).findByText("Two-factor sign-in is on.");
+    fireEvent.click(within(twoFactor).getByRole("button", { name: "Turn on two-factor sign-in" }));
+    await within(twoFactor).findByText("Two-factor sign-in is on.");
     expect(
-      await within(security).findByRole("button", { name: "Turn off two-factor sign-in" }),
+      await within(twoFactor).findByRole("button", { name: "Turn off two-factor sign-in" }),
     ).toBeInTheDocument();
 
-    const sessions = within(security).getByRole("list", { name: "Sessions" });
-    expect(sessions).toHaveTextContent("Firefox");
-    expect(sessions).toHaveTextContent("this browser");
-    fireEvent.click(within(sessions).getByRole("button", { name: "Sign out" }));
-    await screen.findByText(/Firefox/);
+    // V-12: the browser in words, local times with UTC on hover, no raw user-agent string
+    const sessionsSection = await section("Sessions");
+    const sessions = within(sessionsSection).getByRole("list", { name: "Sessions" });
+    const rows = within(sessions).getAllByRole("listitem");
+    expect(rows[0]).toHaveTextContent(
+      /^Chrome on Windows · This browser · Signed in Oct 31(, 2026)?, 8:00 AM · Active now$/,
+    );
+    expect(within(rows[0] as HTMLElement).getByText(/Oct 31/)).toHaveAttribute(
+      "title",
+      "2026-10-31 08:00 UTC",
+    );
+    expect(rows[1]).toHaveTextContent(/^Safari on iOS · Signed in Oct 29(, 2026)?, 8:00 AM/);
+    expect(sessions).not.toHaveTextContent("Mozilla");
+    fireEvent.click(
+      within(sessionsSection).getByRole("button", { name: "Sign out all other sessions" }),
+    );
+    await waitFor(() => {
+      expect(within(sessions).getAllByRole("listitem")).toHaveLength(1);
+    });
     expect(server.requests.some((r) => r.method === "DELETE")).toBe(true);
+    expect(
+      within(sessionsSection).queryByRole("button", { name: "Sign out all other sessions" }),
+    ).toBeNull();
 
-    expect(security).toHaveTextContent("mk_0123456789abcdef");
-    expect(security).toHaveTextContent("Ready to rotate.");
-    expect(security).toHaveTextContent(
+    const key = await section("Encryption key");
+    expect(key).toHaveTextContent("mk_0123456789abcdef");
+    expect(within(key).getByRole("heading", { name: "Rotate encryption key" })).toBeInTheDocument();
+    expect(key).toHaveTextContent("Use this if you think the key file leaked.");
+    expect(key).not.toHaveTextContent("Ready to rotate.");
+    expect(key).toHaveTextContent(
       "docker exec mia mia rotate-key --keep-old-key --new-key-file /data/mia_master_key.new",
     );
+    // both commands have a Copy button that copies exactly the command
+    const writes: string[] = [];
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: {
+        writeText: (text: string) => {
+          writes.push(text);
+          return Promise.resolve();
+        },
+      },
+    });
+    fireEvent.click(within(key).getByRole("button", { name: "Copy the rotate command" }));
+    expect(writes).toEqual([
+      "docker exec mia mia rotate-key --keep-old-key --new-key-file /data/mia_master_key.new",
+    ]);
   });
 
   it("shows the logs as plain text and filters by level", async () => {
     const server = new FakeSettings();
-    renderPanel(server);
+    renderPanel(server, "/settings/logs");
     const records = await screen.findByRole("list", { name: "Log records" });
     expect(within(records).getAllByRole("listitem")).toHaveLength(2);
     expect(records).toHaveTextContent(HOSTILE);
@@ -381,30 +569,44 @@ describe("settings page", () => {
   });
 
   it("shows about: version, license and the published generation", async () => {
-    renderPanel(new FakeSettings());
+    renderPanel(new FakeSettings(), "/settings/about");
     await screen.findByRole("heading", { level: 1, name: "Settings" });
     const about = await section("About");
-    expect(about).toHaveTextContent("MIA 0.0.0");
+    expect(about).toHaveTextContent("VersionMIA 0.0.0");
     expect(about).toHaveTextContent("AGPL-3.0-only");
-    expect(about).toHaveTextContent("Generation 4, published 2026-10-31 09:00 UTC");
+    // V-34: when the data was last updated, in words; the internals under "Technical details"
+    expect(about).toHaveTextContent(/DataLast updated Oct 31(, 2026)?, 9:00 AM/);
+    const details = within(about).getByText("Technical details").closest("details");
+    expect(details).not.toBeNull();
+    expect(details).toHaveTextContent("State schema");
+    expect(details).toHaveTextContent("Published snapshot4");
+    expect(details).not.toHaveAttribute("open");
   });
 
-  it("is linked from the Projects page", async () => {
+  it("is linked from the sidebar (P13.04)", async () => {
     renderPanel(new FakeSettings(), "/");
-    const nav = await screen.findByRole("navigation", { name: "Panel sections" });
+    const nav = await screen.findByRole("navigation", { name: "Main" });
     expect(within(nav).getByRole("link", { name: "Settings" })).toHaveAttribute(
       "href",
-      "/settings",
+      "/settings/general",
     );
   });
 });
 
 describe("settings page accessibility (P2.10)", () => {
-  it("has no critical or serious axe findings", async () => {
-    renderPanel(new FakeSettings());
-    await screen.findByRole("heading", { level: 1, name: "Settings" });
-    await section("Public URL");
-    await screen.findByRole("heading", { name: "About" });
-    await expectAccessible();
-  });
+  for (const [page, region] of [
+    ["general", "Public URL"],
+    ["security", "Encryption key"],
+    ["backups", "Data retention"],
+    ["repos", "Files agents cannot access"],
+    ["logs", "Logs"],
+    ["about", "About"],
+  ] as const) {
+    it(`has no critical or serious axe findings on ${page}`, async () => {
+      renderPanel(new FakeSettings(), `/settings/${page}`);
+      await screen.findByRole("heading", { level: 1, name: "Settings" });
+      await section(region);
+      await expectAccessible();
+    });
+  }
 });

@@ -1,0 +1,34 @@
+# Polish round 1 — task specs (P13.18–P13.24)
+
+> Last updated: 2026-11-05 — P13.16 verification round 1
+> Source: [verify-round1.md](verify-round1.md), [judging.md](judging.md); tasks in [TODO](../../../TODO.md) P13.
+
+Each section is the full acceptance of its TODO task; the V-numbers point to [verify-round1.md](verify-round1.md).
+
+## P13.18 — Data readiness instead of a bare "Connected".
+
+Fixes V-01 (and the Codex judge's two readiness majors): a connection shows Key verified → First sync queued/running (with feed progress) → Data available (newest `covered_through`), never a green "Connected" with "Last sync: Never"; the next run time from the scheduler's `next_due` in the reader's local time (UTC on hover); a "Sync now" action backed by a new panel route that asks the in-process scheduler for an immediate run of that connection's due feeds (writer process only, T-01; same guard as the MCP sync request; no new service, U-06); the provider dialog's Done step, project cards, Overview, Connections list, Data page and "Needs your attention" all read this state (a first sync in progress is not an error); tests for each state and the route.
+
+## P13.19 — Connection detail page as a status summary.
+
+Fixes V-03, V-08, V-22: header with logo, readiness (P13.18), next sync, Sync now and actionable errors at the top; feeds as one compact table (human names, status, last success, schedule) with per-feed settings behind an expander and one Save; zero-day lines hidden; Credential and Writes sections below; "Disconnect" in a danger-zone card with a confirm that names the source: MIA stops syncing and deletes the saved credential, data already synced stays (U-04, raw data is never deleted; erasure keeps its own path); the dialog's Manage view uses human labels; tests.
+
+## P13.20 — Project Sources tab without internal terms.
+
+Fixes V-04, V-05, V-29: a connected-sources list (logo, name, Shared/Project-only badge, readiness, last and next sync, what is assigned in plain words, e.g. "Campaigns in act_123 · App com.example.notes"), row menu with Manage and Remove from project (confirm); "Assign by ID" moves into the Manage dialog as an advanced option; a project-only source skips the Assign step (it belongs to this project) and its detail page has no primary "Assign"; Continue in the dialog's Assign step is disabled until something is assigned for shared sources; category chips "All · Revenue · Stores · Ads · Ad monetization · Analytics · Attribution · Code"; the browse grid excludes sources already listed above; tests.
+
+## P13.21 — Agent connection starts with where the agent runs.
+
+Fixes V-02, V-06, V-07, V-16, V-19, V-26 and the wizard's old token form (U-14, U-28, U-29): Agents and the wizard's agent step share one flow: 1) where does your agent run (this server / another computer — the latter needs the public HTTPS address from Settings → General and links there when it is missing), 2) pick the client, 3) create the scoped token (default name from the client and place), 4) only that client's steps with the real endpoint and token filled in; Copy disabled on any block that still contains a placeholder ("Create a token above first"); Claude Desktop gets a "Download mia.mcpb" button backed by a panel route that builds the same bundle as `mia mcp-bundle` (no `docker exec` step); the endpoint shown once with Copy; with OAuth off the Access tokens tab shows one line instead of the client-registration form; active segmented tab ≥ 3:1 in dark (theme contrast test extended); the Done step says "Token created · waiting for your agent's first call" until a call arrives, shows one list (no duplicate summary), and the rail does not tick skipped steps; tests.
+
+## P13.22 — Wizard and sign-in fixes.
+
+Fixes V-09, V-13, V-14, V-23, V-24, V-25, V-31, V-32, V-33 and old U-16: "How do you want to start?" (demo data / my apps) right after the encryption key, demo goes straight to the agent step and creates no empty user project; the two-factor step has its own heading and "Set up two-factor sign-in" as the primary action with Skip secondary; one canonical key-loss line on the key step and in Settings → Security, checked against docs/security/secrets.md and docs/operations/backup-restore.md (state exactly what a lost key costs); key step: one disabled reason, no byte size, "Skip backup…" hidden after a successful download, the re-download dialog with Cancel and plain copy; Back hidden on step 1 and placed left of the primary button, the reassurance line once; the Sources step recommends RevenueCat and App Store Connect and its button reads "Skip for now" with 0 connected; app form: one "Store link or App Store ID" field that fills the IDs, read-only platform chip in edit mode; inline "Key works · reads …" result after Test and save; toasts dismissed on step and route change, at most one visible (V-21); sign-in as a centered card with the logo, show/hide password and a sun/moon theme toggle (also in the wizard header, replacing the native select); tests for the demo path, the gate copy and the toast rule.
+
+## P13.23 — Copy and visual polish across the panel.
+
+Fixes V-10, V-11, V-12, V-15, V-17, V-18, V-20, V-27, V-28, V-30, V-34–V-41 and old U-35, U-37, U-47, U-55, U-57: one term for agent-suggested ad changes everywhere ("suggested changes"; Approvals subtitle and an explained "Ad account changes: Off" with the Guardrails link); guardrails copy, labels with units and one Save; RevenueCat rendered with its full logo (not a cramped "RC"), multi-colour marks on a theme-neutral tile; Settings → Security sessions as "Chrome on Windows · This browser · Signed in Nov 5, 4:50 AM", Copy on commands; dates everywhere as readable local time with UTC on hover; Firebase tiles "GA4 (Firebase Analytics)" and "Firebase raw events (BigQuery)" without truncation; RevenueCat guide shortened (S3/HMAC/Azure steps under "Advanced: export bucket"); tabs: underline tabs for page sections, segmented control only for choices; sidebar "Needs assignment (n)" only when n > 0, real version or none; cards and tiles back to 1 px borders with hover elevation (2 px stays on form controls only, ADR-0035), project cards clickable with hover and chevron, empty attention section collapsed to one line; "New project" as a dialog (U-35); About, 404, Unassigned, Recent calls, project Settings and deny-list copy per the verify table; lang:check and the rendered-contrast e2e pass.
+
+## P13.24 — Capture harness and e2e completeness.
+
+The capture waits for loaded content, not only `aria-busy` (V-42); adds a Google Ads assignment path with a faked API (connect the shared account, discover two customer accounts, assign one to the project) to the e2e suite and the captures; captures the demo path; the harness writes the readiness states of P13.18 (queued, running, available) with a faked scheduler clock.

@@ -1,6 +1,6 @@
 ---
-title: "Firebase / BigQuery export"
-description: "How to connect Firebase / BigQuery export to MIA."
+title: "Firebase raw events (BigQuery)"
+description: "How to connect Firebase raw events (BigQuery) to MIA."
 sidebar:
   order: 9
 ---
@@ -13,15 +13,15 @@ sidebar:
 Deep mode needs the BigQuery export of your Firebase / GA4 property (daily export; streaming export is paid and lacks attribution fields). In the BigQuery sandbox tables are deleted after 60 days, so MIA has to pull every day; a standard property's daily export stops above 1M events a day. A short table expiration in BigQuery (e.g. 7 days) keeps your BigQuery cost near zero once MIA has pulled the days; MIA recommends it but never changes your dataset.
 :::
 
-Connect it on the Firebase / BigQuery export card of the project's **Sources** tab (or the setup wizard's sources step). The form asks for the fields below. A saved credential is encrypted with your master key and never shown again; to change it, enter a new one.
+Connect it on the Firebase raw events (BigQuery) card of the project's **Sources** tab (or the setup wizard's sources step). The form asks for the fields below. A saved credential is encrypted with your master key and never shown again; to change it, enter a new one.
 
 ## Credential fields
 
 | Field | Required | What to enter |
 |---|---|---|
 | Service account JSON key (`service_account_json`) | yes | The whole content of the service account's JSON key file (type service_account), as Google Cloud downloaded it. |
-| Extract bucket (optional) (`extract_bucket`) | no | A Cloud Storage bucket for the fallback path, e.g. gs://my-mia-exports. Only used when the BigQuery Storage Read API is not available; MIA writes Parquet files under mia-bigquery-bridge/ and never deletes them, so give the bucket a short lifecycle rule. |
-| GA4 property time zone (optional) (`property_time_zone`) | no | The GA4 property's reporting time zone, e.g. Europe/Istanbul. Leave empty when the service account is a Viewer on the GA4 property; MIA then reads it from the property. |
+| Extract bucket (`extract_bucket`) | no | A Cloud Storage bucket for the fallback path, e.g. gs://my-mia-exports. Only used when the BigQuery Storage Read API is not available; MIA writes Parquet files under mia-bigquery-bridge/ and never deletes them, so give the bucket a short lifecycle rule. |
+| GA4 property time zone (`property_time_zone`) | no | The GA4 property's reporting time zone, e.g. Europe/Istanbul. Leave empty when the service account is a Viewer on the GA4 property; MIA then reads it from the property. |
 
 ## Step by step
 
@@ -32,9 +32,9 @@ Connect it on the Firebase / BigQuery export card of the project's **Sources** t
 
 ## Official setup guides
 
-- <https://support.google.com/analytics/answer/9358801>
-- <https://support.google.com/firebase/answer/6318765>
-- <https://cloud.google.com/bigquery/docs/reference/storage>
+- [Analytics Help: BigQuery export](https://support.google.com/analytics/answer/9358801)
+- [Firebase Help: link Firebase to BigQuery](https://support.google.com/firebase/answer/6318765)
+- [BigQuery docs: Storage Read API](https://cloud.google.com/bigquery/docs/reference/storage)
 
 ## Streams
 

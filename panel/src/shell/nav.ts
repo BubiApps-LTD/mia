@@ -1,0 +1,171 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// The app shell's navigation model (P13.04, ADR-0035, docs/panel/panel.md#app-shell-and-sitemap-target-p13).
+// Labels follow the target sitemap: "Approvals" lives at /actions and "Agents" at /agents; those paths
+// never change (agents receive /actions/$proposalId from actions_propose, and /mcp is the MCP endpoint).
+
+export type NavKey =
+  "projects" | "approvals" | "data" | "connections" | "unassigned" | "agents" | "settings";
+
+export interface NavItem {
+  key: NavKey;
+  label: string;
+  to:
+    | "/"
+    | "/actions"
+    | "/data"
+    | "/connections"
+    | "/connections/unassigned"
+    | "/agents"
+    | "/settings/general";
+  /** Shown indented under the item before it. */
+  sub?: boolean;
+}
+
+export interface NavGroup {
+  label: "Work" | "Setup" | "System";
+  items: NavItem[];
+}
+
+export const NAV_GROUPS: readonly NavGroup[] = [
+  {
+    label: "Work",
+    items: [
+      { key: "projects", label: "Projects", to: "/" },
+      { key: "approvals", label: "Approvals", to: "/actions" },
+      { key: "data", label: "Data", to: "/data" },
+    ],
+  },
+  {
+    label: "Setup",
+    items: [
+      { key: "connections", label: "Connections", to: "/connections" },
+      {
+        key: "unassigned",
+        label: "Needs project assignment",
+        to: "/connections/unassigned",
+        sub: true,
+      },
+      { key: "agents", label: "Agents", to: "/agents" },
+    ],
+  },
+  { label: "System", items: [{ key: "settings", label: "Settings", to: "/settings/general" }] },
+];
+
+/** The project tabs, in order; each one is a URL (`/projects/$projectId/<tab>`). */
+export const PROJECT_TABS = [
+  { tab: "overview", label: "Overview" },
+  { tab: "sources", label: "Sources" },
+  { tab: "apps", label: "Apps" },
+  { tab: "repos", label: "Repositories" },
+  { tab: "skan", label: "SKAN" },
+  { tab: "settings", label: "Settings" },
+] as const;
+
+export type ProjectTab = (typeof PROJECT_TABS)[number]["tab"];
+
+/** The Settings sub-pages (P13.12), in order; each one is a URL (`/settings/<page>`). */
+export const SETTINGS_PAGES = [
+  { page: "general", label: "General" },
+  { page: "security", label: "Security" },
+  { page: "backups", label: "Backups" },
+  { page: "repos", label: "Repositories" },
+  { page: "logs", label: "Logs" },
+  { page: "about", label: "About" },
+] as const;
+
+export type SettingsPageKey = (typeof SETTINGS_PAGES)[number]["page"];
+
+/** The sidebar item a path belongs to, or null (the not-found page). */
+export function activeNav(pathname: string): NavKey | null {
+  const path = normalise(pathname);
+  if (path === "/" || path.startsWith("/projects/")) return "projects";
+  if (path === "/actions" || path.startsWith("/actions/")) return "approvals";
+  if (path === "/data") return "data";
+  if (path === "/connections/unassigned") return "unassigned";
+  if (path === "/connections" || path.startsWith("/connections/") || path === "/oauth/callback")
+    return "connections";
+  if (path === "/agents") return "agents";
+  if (path === "/settings" || path.startsWith("/settings/")) return "settings";
+  return null;
+}
+
+export type CrumbLink =
+  | { to: "/" | "/connections" | "/actions" | "/settings/general" }
+  | { to: "/projects/$projectId/overview"; projectId: string };
+
+export interface Crumb {
+  label: string;
+  /** A link to an ancestor; the last crumb (the current page) has none. */
+  link?: CrumbLink;
+}
+
+/** Display names the breadcrumb looks up by id; missing ones fall back to the id. */
+export interface CrumbNames {
+  project?: (projectId: string) => string | undefined;
+  connection?: (connectionId: string) => string | undefined;
+}
+
+/** The breadcrumb of a path: only true hierarchy (ux-audit N-03), the current page last. */
+export function crumbsFor(pathname: string, names: CrumbNames = {}): Crumb[] {
+  const path = normalise(pathname);
+  const parts = path.split("/").filter((p) => p !== "");
+  const [first, second, third] = parts.map(decodeURIComponent);
+
+  if (path === "/") return [{ label: "Projects" }];
+  if (first === "projects" && second !== undefined) {
+    const name = names.project?.(second) ?? second;
+    const tab = PROJECT_TABS.find((t) => t.tab === third);
+    if (tab === undefined) return [{ label: "Projects", link: { to: "/" } }, { label: name }];
+    return [
+      { label: "Projects", link: { to: "/" } },
+      { label: name, link: { to: "/projects/$projectId/overview", projectId: second } },
+      { label: tab.label },
+    ];
+  }
+  if (first === "connections") {
+    if (second === undefined) return [{ label: "Connections" }];
+    const label =
+      second === "unassigned" ? "Needs project assignment" : (names.connection?.(second) ?? second);
+    return [{ label: "Connections", link: { to: "/connections" } }, { label }];
+  }
+  if (first === "oauth")
+    return [{ label: "Connections", link: { to: "/connections" } }, { label: "Provider sign-in" }];
+  if (first === "actions") {
+    if (second === undefined) return [{ label: "Approvals" }];
+    const label = second === "guardrails" ? "Guardrails" : `Suggested change ${second}`;
+    return [{ label: "Approvals", link: { to: "/actions" } }, { label }];
+  }
+  if (path === "/data") return [{ label: "Data" }];
+  if (path === "/agents") return [{ label: "Agents" }];
+  if (first === "settings") {
+    const sub = SETTINGS_PAGES.find((p) => p.page === second);
+    if (sub === undefined) return [{ label: "Settings" }];
+    return [{ label: "Settings", link: { to: "/settings/general" } }, { label: sub.label }];
+  }
+  return [{ label: "Page not found" }];
+}
+
+/**
+ * The document title (WCAG 2.4.2, ux-audit N-08): the current page and its parent, then MIA,
+ * e.g. "Sources · Simple Kashbok · MIA".
+ */
+export function titleFor(crumbs: readonly Crumb[]): string {
+  return [
+    ...crumbs
+      .map((c) => c.label)
+      .reverse()
+      .slice(0, 2),
+    "MIA",
+  ].join(" · ");
+}
+
+function normalise(pathname: string): string {
+  return pathname.length > 1 ? pathname.replace(/\/+$/, "") : pathname;
+}
+
+/** The release version, or `undefined` for none or the unreleased "0.0.0" (V-28: show a real version or none). */
+export function releaseVersion(version: string | undefined): string | undefined {
+  if (version === undefined || version === "" || /^0\.0\.0(\b|$)/.test(version)) return undefined;
+  return version;
+}

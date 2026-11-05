@@ -2,6 +2,7 @@
 
 import createClient, { type Middleware } from "openapi-fetch";
 
+import { confirmationMiddleware } from "@/api/confirmations";
 import type { components, paths } from "@/api/schema";
 
 /** The header the backend checks on every state-changing request of a session (S-06, P2.02). */
@@ -34,6 +35,8 @@ export function createApiClient(
     ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
   });
   client.use(csrfMiddleware(options.csrfToken ?? (() => null)));
+  // P13.13: every successful state-changing request confirms itself with a toast.
+  client.use(confirmationMiddleware());
   return client;
 }
 
@@ -47,6 +50,7 @@ export type ReadDenyInfo = components["schemas"]["ReadDenyInfo"];
 export type ProjectDetail = components["schemas"]["ProjectDetail"];
 export type AppInfo = components["schemas"]["AppInfo"];
 export type AppCreate = components["schemas"]["AppCreate"];
+export type AppUpdate = components["schemas"]["AppUpdate"];
 export type CvSchemaInfo = components["schemas"]["CvSchemaInfo"];
 export type CvSchemaCreate = components["schemas"]["CvSchemaCreate"];
 export type CvEntry = components["schemas"]["CvEntryBody"];
@@ -56,6 +60,8 @@ export type ConnectionInfo = components["schemas"]["ConnectionInfo"];
 export type ConnectionSummary = components["schemas"]["ConnectionSummary"];
 export type ConnectionDetail = components["schemas"]["ConnectionDetail"];
 export type StreamInfo = components["schemas"]["StreamInfo"];
+export type ErrorInfo = components["schemas"]["ErrorInfo"];
+export type SyncInfo = components["schemas"]["SyncInfo"];
 export type CredentialField = components["schemas"]["CredentialField"];
 export type SourceCard = components["schemas"]["SourceCard"];
 export type CardError = components["schemas"]["CardError"];
@@ -94,6 +100,7 @@ export type ActionOutcome = components["schemas"]["ActionOutcome"];
 export type WriteSettings = components["schemas"]["WriteSettings"];
 export type PlatformSettings = components["schemas"]["PlatformSettings"];
 export type LimitInfo = components["schemas"]["LimitInfo"];
+export type AccountInfo = components["schemas"]["AccountInfo"];
 
 let currentCsrfToken: string | null = null;
 

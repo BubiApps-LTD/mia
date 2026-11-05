@@ -1,0 +1,302 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import { fireEvent, screen, within } from "@testing-library/react";
+import { useState } from "react";
+import { describe, expect, it } from "vitest";
+
+import type { ConnectionSummary } from "@/api/client";
+import { cardHealth } from "@/connections/state";
+import { SourceCatalog, SourceCatalogDialog } from "@/sources/source-catalog";
+import { expectAccessible } from "@/test/axe";
+import { adsCard, connection, FakeSources, renderWithApi, revenueCard } from "@/test/sources";
+
+// P13.07: one catalog for the wizard's Sources step, the project's Sources tab and Connections.
+
+const NOW = new Date("2026-11-05T12:00:00Z");
+
+function renderCatalog(fake: FakeSources) {
+  renderWithApi(fake, <SourceCatalog projectId={fake.projectId} />);
+}
+
+function catalogFake(): FakeSources {
+  const fake = new FakeSources();
+  fake.cards = [revenueCard(), adsCard()];
+  return fake;
+}
+
+function tileNames(): string[] {
+  const list = screen.getByRole("list", { name: "Sources" });
+  return within(list)
+    .getAllByRole("listitem")
+    .map((li) => li.querySelector("[data-source]")?.getAttribute("data-source") ?? "");
+}
+
+describe("source catalog", () => {
+  it("wraps long tile names instead of cutting them and tells the two Firebase sources apart (V-17)", async () => {
+    const fake = new FakeSources();
+    fake.cards = [
+      {
+        ...adsCard(),
+        source: "ga4",
+        display_name: "GA4 (Firebase Analytics)",
+        category: "analytics",
+      },
+      {
+        ...adsCard(),
+        source: "bigquery_bridge",
+        display_name: "Firebase raw events (BigQuery)",
+        category: "analytics",
+      },
+    ];
+    renderCatalog(fake);
+    const ga4 = await screen.findByRole("button", { name: /GA4 \(Firebase Analytics\)/ });
+    expect(ga4).toHaveTextContent("Events and audiences via the GA4 API");
+    const bq = screen.getByRole("button", { name: /Firebase raw events \(BigQuery\)/ });
+    expect(bq).toHaveTextContent("Needs the BigQuery export");
+    const name = within(bq).getByText("Firebase raw events (BigQuery)");
+    expect(name.className).not.toContain("truncate");
+    expect(name.className).toContain("line-clamp-2");
+    // V-40: a tile is a card with a 1 px border and a hover lift; 2 px is for form controls only
+    expect(bq.className).not.toContain("border-2");
+    expect(bq.className).toContain("hover:shadow-md");
+  });
+
+  it("shows search, category chips with counts, the legend, tiles and the built-in ECB tile", async () => {
+    renderCatalog(catalogFake());
+    const search = await screen.findByRole("searchbox", { name: "Search sources" });
+    // P13.28 (R-15): one label, no count that differs between the setup and project catalogs
+    expect(search).toHaveAttribute("placeholder", "Search sources, e.g. RevenueCat or ads");
+    // equal tile heights in a row (R-15): each tile fills its stretched grid cell (measured as drawn
+    // in e2e/sources.spec.ts)
+    const grid = screen.getByRole("list", { name: "Sources" });
+    for (const tile of within(grid).getAllByRole("listitem")) {
+      expect((tile.firstElementChild as HTMLElement).className).toContain("h-full");
+    }
+    const chips = within(screen.getByRole("group", { name: "Categories" })).getAllByRole("button");
+    // P13.20 (V-29): the glossary's words, and "Code" for the GitHub tile; P13.32: a category with no
+    // source on this screen has no chip
+    expect(chips.map((c) => c.textContent)).toEqual(["All4", "Revenue1", "Ads1", "Code1"]);
+    expect(chips[0]).toHaveAttribute("aria-pressed", "true");
+    expect(
+      screen.getByText("Shared: connect once, assign to the projects you choose"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Project-only: a key for this project alone")).toBeInTheDocument();
+    expect(tileNames()).toEqual(["revenuecat", "example_ads", "ecb_fx", "github"]);
+    const rc = screen.getByRole("button", { name: /^Connect RevenueCat/ });
+    expect(rc).toHaveTextContent("Project-only · ~2 min");
+    expect(screen.getByRole("button", { name: /^Connect Example Ads/ })).toHaveTextContent(
+      "Shared · ~2 min",
+    );
+    // ECB is built in: a tile without a dialog
+    expect(screen.getByText("ECB exchange rates")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /ECB/ })).toBeNull();
+  });
+
+  it("filters by search and category and offers to search all categories", async () => {
+    renderCatalog(catalogFake());
+    const search = await screen.findByRole("searchbox", { name: "Search sources" });
+    fireEvent.change(search, { target: { value: "revenue" } });
+    expect(tileNames()).toEqual(["revenuecat"]);
+    fireEvent.change(search, { target: { value: "exchange" } });
+    expect(tileNames()).toEqual(["ecb_fx"]);
+    fireEvent.change(search, { target: { value: "ads" } });
+    expect(tileNames()).toEqual(["example_ads"]);
+    fireEvent.click(screen.getByRole("button", { name: "Revenue1" }));
+    expect(screen.getByRole("status")).toHaveTextContent("No sources match “ads” in Revenue.");
+    fireEvent.click(screen.getByRole("button", { name: "Search all categories" }));
+    expect(tileNames()).toEqual(["example_ads"]);
+  });
+
+  it("shows GitHub under Code as a link to the project's Repositories tab (P13.20)", async () => {
+    renderCatalog(catalogFake());
+    await screen.findByRole("list", { name: "Sources" });
+    fireEvent.click(screen.getByRole("button", { name: "Code1" }));
+    expect(tileNames()).toEqual(["github"]);
+    expect(screen.getByRole("link", { name: /GitHub/ })).toHaveAttribute(
+      "href",
+      "/projects/p-snap/repos",
+    );
+  });
+
+  it("leaves out the sources listed above it and the connected count (P13.20)", async () => {
+    const fake = catalogFake();
+    renderWithApi(fake, <SourceCatalog projectId="p-snap" exclude={["revenuecat"]} />);
+    await screen.findByRole("list", { name: "Sources" });
+    expect(tileNames()).toEqual(["example_ads", "ecb_fx", "github"]);
+    // P13.32: its only source is listed above, so the Revenue chip is gone, not "Revenue 0"
+    expect(screen.queryByRole("button", { name: /^Revenue/ })).toBeNull();
+    expect(screen.getByRole("button", { name: "Ads1" })).toBeInTheDocument();
+    expect(screen.queryByText(/connected to this project/)).toBeNull();
+  });
+
+  it("keeps a provider's dialog open when its source moves to the list above (P13.24)", async () => {
+    // assigning a shared source in its dialog lists it above the catalog, which then leaves its tile out
+    function Tab() {
+      const [exclude, setExclude] = useState<string[]>([]);
+      return (
+        <>
+          <button
+            type="button"
+            onClick={() => {
+              setExclude(["example_ads"]);
+            }}
+          >
+            list it above
+          </button>
+          <SourceCatalog projectId="p-snap" exclude={exclude} />
+        </>
+      );
+    }
+    renderWithApi(catalogFake(), <Tab />);
+    fireEvent.click(await screen.findByRole("button", { name: /^Connect Example Ads/ }));
+    expect(screen.getByRole("dialog", { name: "Connect Example Ads" })).toBeInTheDocument();
+    fireEvent.click(screen.getByText("list it above"));
+    // the tile is gone (the open modal hides the grid from the accessibility tree)
+    expect(document.querySelector("li [data-source=example_ads]")).toBeNull();
+    expect(screen.getByRole("dialog", { name: "Connect Example Ads" })).toBeInTheDocument();
+  });
+
+  it("leaves GitHub and the Code chip out of the wizard, whose next step is GitHub", async () => {
+    renderWithApi(catalogFake(), <SourceCatalog projectId="p-snap" inWizard />);
+    await screen.findByRole("list", { name: "Sources" });
+    expect(tileNames()).toEqual(["revenuecat", "example_ads", "ecb_fx"]);
+    expect(screen.queryByRole("button", { name: /^Code/ })).toBeNull();
+    expect(screen.getByRole("button", { name: "All3" })).toBeInTheDocument();
+  });
+
+  it('focuses the search with "/" unless the owner is typing', async () => {
+    renderCatalog(catalogFake());
+    const search = await screen.findByRole("searchbox", { name: "Search sources" });
+    fireEvent.keyDown(document.body, { key: "/" });
+    expect(search).toHaveFocus();
+    fireEvent.change(search, { target: { value: "x" } });
+    fireEvent.keyDown(search, { key: "/" });
+    expect(search).toHaveFocus();
+  });
+
+  it("puts connected sources first with their state", async () => {
+    const fake = catalogFake();
+    fake.cards = [revenueCard(), adsCard([connection({ expires_at: "2026-11-08T12:00:00Z" })])];
+    renderCatalog(fake);
+    await screen.findByRole("list", { name: "Sources" });
+    expect(tileNames()[0]).toBe("example_ads");
+    const tile = screen.getByRole("button", { name: /^Manage Example Ads/ });
+    expect(tile).toHaveTextContent(/Key verified, Expires in \d+ days?/);
+    expect(screen.getByText(/1 connected/)).toHaveTextContent("1 connected");
+  });
+
+  it("asks a project-only source's project when opened from Connections", async () => {
+    const fake = catalogFake();
+    fake.projectId = null;
+    renderWithApi(fake, <SourceCatalogDialog projectId={null} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Connect a source" }));
+    const catalog = await screen.findByRole("dialog", { name: "Connect a source" });
+    // V-42: plain copy, no keyboard hint
+    expect(catalog).toHaveAccessibleDescription("Pick a source. Each one takes a few minutes.");
+    fireEvent.click(await within(catalog).findByRole("button", { name: /^Connect RevenueCat/ }));
+    const dialog = await screen.findByRole("dialog", { name: "Connect RevenueCat" });
+    const project = within(dialog).getByLabelText("Project");
+    expect(await within(project).findByRole("option", { name: "Snap Notes" })).toBeInTheDocument();
+    // Esc closes the provider dialog first, then the catalog
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    expect(screen.queryByRole("dialog", { name: "Connect RevenueCat" })).toBeNull();
+    expect(screen.getByRole("dialog", { name: "Connect a source" })).toBeInTheDocument();
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("has no critical or serious axe findings", async () => {
+    renderCatalog(catalogFake());
+    await screen.findByRole("list", { name: "Sources" });
+    await expectAccessible();
+  });
+});
+
+describe("tile state", () => {
+  it("says the key state from the saved connections only, never Connected (P13.25)", () => {
+    expect(cardHealth(adsCard(), undefined, NOW)).toBeNull();
+    expect(cardHealth(adsCard([connection({ credential_set: false })]), undefined, NOW)).toBeNull();
+    expect(cardHealth(adsCard([connection()]), undefined, NOW)).toEqual({
+      kind: "verified",
+      text: "Key verified",
+    });
+    expect(
+      cardHealth(adsCard([connection({ expires_at: "2026-11-08T12:00:00Z" })]), undefined, NOW),
+    ).toEqual({ kind: "expiring", text: "Expires in 3 days" });
+    expect(
+      cardHealth(adsCard([connection({ expires_at: "2026-11-06T00:00:00Z" })]), undefined, NOW),
+    ).toEqual({ kind: "expiring", text: "Expires in 1 day" });
+    expect(
+      cardHealth(adsCard([connection({ expires_at: "2027-03-01T00:00:00Z" })]), undefined, NOW),
+    ).toEqual({ kind: "verified", text: "Key verified" });
+    expect(
+      cardHealth(adsCard([connection({ expires_at: "2026-11-01T00:00:00Z" })]), undefined, NOW),
+    ).toEqual({ kind: "attention", text: "Expired" });
+    expect(cardHealth(adsCard([connection({ status: "auth_error" })]), undefined, NOW)).toEqual({
+      kind: "attention",
+      text: "Needs attention",
+    });
+    // R-02: an untested key or a saved OAuth client without its sign-in is never "Connected"
+    expect(cardHealth(adsCard([connection({ status: "untested" })]), undefined, NOW)).toEqual({
+      kind: "untested",
+      text: "Key not tested",
+    });
+    expect(
+      cardHealth(
+        adsCard([connection({ status: "untested", needs_sign_in: true })]),
+        undefined,
+        NOW,
+      ),
+    ).toEqual({ kind: "needs_sign_in", text: "Needs sign-in" });
+  });
+
+  it("reads the data state from the connection summaries when they are loaded", () => {
+    const summary = {
+      ...connectionSummary("conn-new"),
+      sync: { ...connectionSummary("conn-new").sync, activity: "running" as const },
+    };
+    expect(cardHealth(adsCard([connection()]), [summary], NOW)).toEqual({
+      kind: "syncing",
+      text: "Syncing",
+    });
+    const data = {
+      ...summary,
+      sync: { ...summary.sync, activity: "idle" as const, has_data: true },
+    };
+    expect(cardHealth(adsCard([connection()]), [data], NOW)).toEqual({
+      kind: "data",
+      text: "Data available",
+    });
+  });
+});
+
+function connectionSummary(id: string): ConnectionSummary {
+  return {
+    connection_id: id,
+    source: "example_ads",
+    display_name: "Studio ads",
+    level: "account",
+    owner_project_id: null,
+    status: "active",
+    expires_at: null,
+    credential_set: true,
+    needs_sign_in: false,
+    demo: false,
+    writes_available: false,
+    writes_enabled: false,
+    projects: [],
+    streams_on: 1,
+    streams_total: 1,
+    last_sync_at: null,
+    sync: {
+      activity: "idle",
+      has_data: false,
+      feeds_total: 1,
+      feeds_done: 0,
+      feeds_failed: 0,
+      next_run_at: null,
+      covered_through: null,
+      can_sync_now: true,
+    },
+  };
+}

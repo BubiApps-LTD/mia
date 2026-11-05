@@ -10,7 +10,7 @@ sidebar:
 **Category:** Ads · **Connected per:** account · **API version:** `v26` · **Credential type:** `oauth2_user`
 
 :::caution
-Set the OAuth consent screen of your Google Cloud project to "In production" (the unverified-app warning is expected for your own app). In "Testing" status Google expires the refresh token after 7 days and the connection stops with invalid_grant. No developer token is needed.
+Set your Google Cloud OAuth consent screen to "In production." In "Testing," Google expires the refresh token after 7 days, stopping the connection. Your own app may show an unverified-app warning. No developer token is needed.
 :::
 
 Connect it on the Google Ads card of the project's **Sources** tab (or the setup wizard's sources step). The form asks for the fields below. A saved credential is encrypted with your master key and never shown again; to change it, enter a new one.
@@ -22,8 +22,8 @@ Connect it on the Google Ads card of the project's **Sources** tab (or the setup
 | OAuth client ID (`client_id`) | yes | The client ID of the OAuth client you created in your own Google Cloud project (type Desktop app for a local MIA, Web application with the redirect URI &lt;public URL&gt;/oauth/callback for a remote one). |
 | OAuth client secret (`client_secret`) | yes | The client secret of the same OAuth client. |
 | Google Ads customer ID (`customer_id`) | yes | The advertising account to read, e.g. 123-456-7890 (top right in Google Ads). |
-| Manager account ID (optional) (`login_customer_id`) | no | Only when you reach the account through a manager account (MCC); its ID, e.g. 111-222-3333. |
-| Refresh token (optional) (`refresh_token`) | no | Filled by "Sign in with Google" after you save the connection. Paste one only when the browser cannot reach MIA's address. |
+| Manager account ID (`login_customer_id`) | no | Only when you reach the account through a manager account (MCC); its ID, e.g. 111-222-3333. |
+| Refresh token (`refresh_token`) | no | Filled by "Sign in with Google" after you save the connection. Paste one only when the browser cannot reach MIA's address. |
 
 ## Step by step
 
@@ -34,8 +34,8 @@ Connect it on the Google Ads card of the project's **Sources** tab (or the setup
 
 ## Official setup guides
 
-- <https://developers.google.com/google-ads/api/docs/oauth/cloud-project>
-- <https://developers.google.com/google-ads/api/docs/oauth/overview>
+- [Google Ads API docs: set up a Cloud project](https://developers.google.com/google-ads/api/docs/oauth/cloud-project)
+- [Google Ads API docs: OAuth overview](https://developers.google.com/google-ads/api/docs/oauth/overview)
 
 ## Streams
 

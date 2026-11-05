@@ -115,7 +115,7 @@ function json(body: unknown, status = 200): Response {
   });
 }
 
-function renderPanel(server: FakeUnassigned, path = "/unassigned") {
+function renderPanel(server: FakeUnassigned, path = "/connections/unassigned") {
   const client = createApiClient({
     baseUrl: "http://panel.test",
     fetch: server.fetch,
@@ -131,14 +131,14 @@ beforeEach(() => {
 describe("unassigned", () => {
   it("lists unassigned campaigns, store apps and ad units with why they belong to no project", async () => {
     renderPanel(new FakeUnassigned());
-    await screen.findByRole("heading", { level: 1, name: "Unassigned" });
+    await screen.findByRole("heading", { level: 1, name: "Needs project assignment" });
     const campaigns = await screen.findByRole("list", { name: "Campaigns" });
     const rows = within(campaigns).getAllByRole("listitem");
     expect(rows).toHaveLength(2);
     expect(rows[0]).toHaveTextContent("Website traffic");
     expect(rows[0]).toHaveTextContent("google_ads · account 1234567890 · ID 111 · ENABLED");
-    expect(rows[0]).toHaveTextContent("Not bound to any project");
-    expect(rows[1]).toHaveTextContent("Bound to several projects");
+    expect(rows[0]).toHaveTextContent("Not assigned to any project");
+    expect(rows[1]).toHaveTextContent("Assigned to several projects");
     // a source with several connections asks which one
     expect(within(rows[1] as HTMLElement).getByLabelText("Through connection")).toBeInTheDocument();
     expect(within(rows[0] as HTMLElement).queryByLabelText("Through connection")).toBeNull();
@@ -147,8 +147,8 @@ describe("unassigned", () => {
     expect(apps).toHaveTextContent("com.example.lost");
     expect(apps).toHaveTextContent("No connection of google_play is saved");
     expect(screen.getByText("Every ad unit belongs to a project.")).toBeInTheDocument();
-    expect(screen.getByText(/As of warehouse generation 3/)).toHaveTextContent(
-      "published 2026-10-31 09:00 UTC",
+    expect(screen.getByText(/Published snapshot 3/)).toHaveTextContent(
+      /· Oct 31(, 2026)?, 9:00 AM/,
     );
   });
 
@@ -165,9 +165,7 @@ describe("unassigned", () => {
       target: { value: "p-snap" },
     });
     fireEvent.click(within(row).getByRole("button", { name: "Assign Website traffic" }));
-    await within(row).findByText(
-      /Assigned to Snap Notes; it moves there with the next warehouse run/,
-    );
+    await within(row).findByText(/Assigned to Snap Notes; it moves there with the next sync/);
     expect(server.requests).toEqual([
       {
         path: "/api/unassigned/assign",
@@ -278,16 +276,47 @@ describe("unassigned", () => {
     const server = new FakeUnassigned();
     server.generation = null;
     renderPanel(server);
-    await screen.findByText(/Nothing has been pulled into the warehouse yet/);
+    // V-37: a title and a body that say different things
+    expect(await screen.findByText("Nothing to assign")).toBeInTheDocument();
+    expect(
+      screen.getByText("Campaigns and apps that aren't in a project show up here after a sync."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/No data yet/)).toBeNull();
+    // P13.10: the empty state has an action
+    expect(screen.getByRole("link", { name: "Go to connections" })).toHaveAttribute(
+      "href",
+      "/connections",
+    );
   });
 
-  it("is linked from the Projects page", async () => {
-    renderPanel(new FakeUnassigned(), "/");
-    const nav = await screen.findByRole("navigation", { name: "Panel sections" });
-    expect(within(nav).getByRole("link", { name: "Unassigned" })).toHaveAttribute(
+  it("says everything is in a project, with a way back to Connections (P13.10)", async () => {
+    const server = new FakeUnassigned();
+    server.campaigns = [];
+    server.storeApps = [];
+    renderPanel(server);
+    await screen.findByText("Everything is in a project");
+    expect(screen.queryByRole("heading", { level: 2 })).toBeNull();
+    expect(screen.getByRole("link", { name: "Go to connections" })).toHaveAttribute(
       "href",
-      "/unassigned",
+      "/connections",
     );
+  });
+
+  it("links an item without a saved connection to Connections, not a dead end (P13.10)", async () => {
+    renderPanel(new FakeUnassigned());
+    const apps = await screen.findByRole("list", { name: "Store apps" });
+    expect(within(apps).getByRole("link", { name: "Connect it on Connections" })).toHaveAttribute(
+      "href",
+      "/connections",
+    );
+  });
+
+  it("is linked from the sidebar (P13.04)", async () => {
+    renderPanel(new FakeUnassigned(), "/");
+    const nav = await screen.findByRole("navigation", { name: "Main" });
+    expect(
+      await within(nav).findByRole("link", { name: /^Needs assignment \(\d+\)$/ }),
+    ).toHaveAttribute("href", "/connections/unassigned");
   });
 });
 

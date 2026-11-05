@@ -76,14 +76,24 @@ class GuideStep:
 
 
 @dataclass(frozen=True, slots=True)
+class GuideLink:
+    """One official setup guide; the panel shows ``title`` as the link text, so it names the destination."""
+
+    title: str
+    url: str
+
+
+@dataclass(frozen=True, slots=True)
 class AuthSpec:
     type: AuthType
     credential_schema: Mapping[str, Any]  # JSON schema; the panel form is generated from it
-    guides: tuple[str, ...]  # official setup guide URLs
+    guides: tuple[GuideLink, ...]  # official setup guides, each named by where it leads
     steps: tuple[
         GuideStep, ...
     ] = ()  # the step-by-step guide to the official console (credential setup only)
     notice: str | None = None  # a constraint the source card states up front (e.g. R-03 for TikTok)
+    setup_minutes: int | None = None  # about how long the credential setup takes; the catalog tile shows it
+    sign_in_field: str | None = None  # oauth2_user: the credential field the browser sign-in fills (P13.25)
 
 
 @dataclass(frozen=True, slots=True)
@@ -252,6 +262,9 @@ def _credential_form(c: _Checker, schema: Mapping[str, Any]) -> None:
         if not isinstance(prop, Mapping) or prop.get("type") != "string":
             c.fail(path, "must be a mapping with type: string (the panel form has text fields only)")
             continue
+        if "(optional)" in str(prop.get("title", "")).lower():
+            # The panel appends " (optional)" to every field not listed in `required` (E-05, U-26).
+            c.fail(f"{path}.title", "must not say (optional); the panel marks optional fields itself")
         enum = prop.get("enum")
         if enum is not None and (
             not isinstance(enum, list) or not enum or not all(isinstance(v, str) and v for v in enum)
@@ -268,8 +281,44 @@ def _credential_form(c: _Checker, schema: Mapping[str, Any]) -> None:
         c.fail("auth.credential_schema.required", "must list properties of the schema")
 
 
+_GUIDE_TITLE_MAX = 60
+
+
+def _guides(c: _Checker, raw: object) -> tuple[GuideLink, ...]:
+    """``auth.guides``: ``{title, url}`` items; the title is the panel's link text (P13.14), not a number."""
+    if raw is None:
+        return ()
+    if not isinstance(raw, list):
+        c.fail("auth.guides", "must be a list")
+        return ()
+    guides: list[GuideLink] = []
+    for i, item in enumerate(raw):
+        path = f"auth.guides[{i}]"
+        m = c.mapping(item, path, {"title", "url"}) or {}
+        title = c.text(m.get("title"), f"{path}.title")
+        url = c.text(m.get("url"), f"{path}.url")
+        if url and not url.startswith("https://"):
+            c.fail(f"{path}.url", "must be an https URL")
+        if len(title) > _GUIDE_TITLE_MAX:
+            c.fail(f"{path}.title", f"must be at most {_GUIDE_TITLE_MAX} characters")
+        if re.search(r"\bguide\s*\d|\(optional\)", title, re.IGNORECASE):
+            c.fail(f"{path}.title", "must name where the link leads, not number it")
+        guides.append(GuideLink(title=title, url=url))
+    if len({g.url for g in guides}) != len(guides):
+        c.fail("auth.guides", "has duplicates")
+    return tuple(guides)
+
+
 def _auth(c: _Checker, raw: object) -> AuthSpec:
-    m = c.mapping(raw, "auth", {"type"}, {"credential_schema", "guides", "steps", "notice"}) or {}
+    m = (
+        c.mapping(
+            raw,
+            "auth",
+            {"type"},
+            {"credential_schema", "guides", "steps", "notice", "setup_minutes", "sign_in_field"},
+        )
+        or {}
+    )
     kind = c.choice(m.get("type"), "auth.type", AuthType)
     schema = m.get("credential_schema", {})
     if not isinstance(schema, Mapping):
@@ -281,10 +330,7 @@ def _auth(c: _Checker, raw: object) -> AuthSpec:
         c.fail("auth.credential_schema", "must be empty when auth.type is none")
     else:
         _credential_form(c, schema)
-    guides = c.strings(m.get("guides"), "auth.guides")
-    for i, guide in enumerate(guides):
-        if not guide.startswith("https://"):
-            c.fail(f"auth.guides[{i}]", "must be an https URL")
+    guides = _guides(c, m.get("guides"))
     if kind is not AuthType.NONE and not guides:
         c.fail("auth.guides", "must link at least one official setup guide")
     steps_raw = m.get("steps", [])
@@ -304,13 +350,40 @@ def _auth(c: _Checker, raw: object) -> AuthSpec:
     notice = m.get("notice")
     if notice is not None:
         notice = c.text(notice, "auth.notice")
+    setup_minutes = c.optional_integer(m.get("setup_minutes"), "auth.setup_minutes", 1, 120)
+    sign_in_field = _sign_in_field(c, kind, schema, m.get("sign_in_field"))
     return AuthSpec(
         type=kind,
         credential_schema=dict(schema),
         guides=guides,
         steps=tuple(steps),
         notice=notice,
+        setup_minutes=setup_minutes,
+        sign_in_field=sign_in_field,
     )
+
+
+def _sign_in_field(c: _Checker, kind: AuthType, schema: object, raw: object) -> str | None:
+    """The credential field the browser sign-in fills: required for ``oauth2_user``, absent otherwise.
+
+    It must be an optional property of the credential form, so a saved connection without it reads
+    "Needs sign-in" in the panel (P13.25) instead of "Connected".
+    """
+    if kind is not AuthType.OAUTH2_USER:
+        if raw is not None:
+            c.fail("auth.sign_in_field", "is only for auth.type oauth2_user")
+        return None
+    if raw is None:
+        c.fail("auth.sign_in_field", "must name the credential field the sign-in fills")
+        return None
+    field = c.text(raw, "auth.sign_in_field")
+    properties = schema.get("properties", {}) if isinstance(schema, Mapping) else {}
+    required = schema.get("required", []) if isinstance(schema, Mapping) else []
+    if not isinstance(properties, Mapping) or field not in properties:
+        c.fail("auth.sign_in_field", "must be a property of auth.credential_schema")
+    elif isinstance(required, list) and field in required:
+        c.fail("auth.sign_in_field", "must not be required: the sign-in fills it after saving")
+    return field
 
 
 def _rate_limit(c: _Checker, raw: object) -> RateLimitSpec:

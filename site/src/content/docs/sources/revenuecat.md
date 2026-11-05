@@ -15,26 +15,25 @@ Connect it on the RevenueCat card of the project's **Sources** tab (or the setup
 
 | Field | Required | What to enter |
 |---|---|---|
-| Secret API key (v2) (`secret_key`) | yes | A v2 secret key of one RevenueCat project with read access to customer information and project configuration. It starts with sk_. |
-| Export bucket provider (optional) (`export_provider`) | no | Where RevenueCat's Scheduled Data Exports arrive: s3 (Amazon S3), gcs (Google Cloud Storage) or azure (Azure Blob Storage). Leave empty without an export plan; transactions then come from the nightly scan. One of: `s3`, `gcs`, `azure`. |
+| Secret API key (v2) (`secret_key`) | yes | Starts with sk_. Use a v2 secret key with read-only access. |
+| Export bucket provider (`export_provider`) | no | Optional, about 20 min, only with an export plan. Where RevenueCat's Scheduled Data Exports arrive (Integrations → Scheduled Data Exports): s3 (Amazon S3), gcs (Google Cloud Storage) or azure (Azure Blob Storage). Then create a key that can only list and read that bucket: an S3 IAM policy with s3:ListBucket and s3:GetObject, a GCS HMAC key of a Storage Object Viewer, or an Azure SAS token with read and list rights. Leave empty without an export plan; transactions then come from the nightly scan. One of: `s3`, `gcs`, `azure`. |
 | Export bucket or container (`export_bucket`) | no | The bucket (S3, GCS) or container (Azure) RevenueCat writes the export files to. |
-| Export path prefix (optional) (`export_prefix`) | no | The folder inside the bucket that holds the export files, if any. |
+| Export path prefix (`export_prefix`) | no | The folder inside the bucket that holds the export files, if any. |
 | S3 region (`export_region`) | no | The AWS region of an S3 bucket, e.g. us-east-1. Not used for GCS or Azure. |
 | Read-only access key id (S3, GCS HMAC) or storage account name (Azure) (`export_access_id`) | no | A key that can only list and read the export bucket: an IAM access key id (S3), an HMAC access id (GCS) or the storage account name (Azure). |
 | Read-only secret (S3, GCS HMAC) or SAS token (Azure) (`export_secret`) | no | The secret of that key, or for Azure a container SAS token with read and list rights only. |
-| Webhook authorization value (optional) (`webhook_authorization`) | no | Only with a public MIA URL: the Authorization header value you set for the RevenueCat webhook. MIA accepts a webhook delivery only with this value. |
+| Webhook authorization value (`webhook_authorization`) | no | Only with a public MIA URL: the Authorization header value you set for the RevenueCat webhook. MIA accepts a webhook delivery only with this value. |
 
 ## Step by step
 
-1. Open the RevenueCat dashboard, choose the project and go to Project settings → API keys. ([open](https://app.revenuecat.com/))
-2. Create a new secret API key, version v2. Give it read-only access to Customer information (customers, subscriptions, purchases) and to Project configuration (projects, apps, products, offerings, packages). Charts &amp; metrics read is optional; without offerings and packages read MIA keeps no offering history. ([open](https://www.revenuecat.com/docs/projects/authentication))
-3. Copy the key (it starts with sk_) and paste it here. RevenueCat shows it only once.
-4. Optional, with an export plan: in Integrations → Scheduled Data Exports, note the bucket RevenueCat writes to, then create a key that can only list and read that bucket (S3 IAM policy with s3:ListBucket and s3:GetObject, a GCS HMAC key of a Storage Object Viewer, or an Azure SAS token with read and list rights) and enter it below. ([open](https://www.revenuecat.com/docs/integrations/scheduled-data-exports))
+1. In RevenueCat, open Project settings → API keys. ([open](https://app.revenuecat.com/))
+2. Create a v2 secret key with read-only access to Customer information and Project configuration (offerings, packages included, for offering history). Charts &amp; metrics access is optional.
+3. Copy the key (starts with sk_) and paste it above. RevenueCat shows it only once.
 
 ## Official setup guides
 
-- <https://www.revenuecat.com/docs/projects/authentication>
-- <https://www.revenuecat.com/docs/api-v2>
+- [RevenueCat docs: API keys](https://www.revenuecat.com/docs/projects/authentication)
+- [RevenueCat docs: API v2](https://www.revenuecat.com/docs/api-v2)
 
 ## Streams
 

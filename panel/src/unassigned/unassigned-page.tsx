@@ -2,15 +2,26 @@
 
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
+import { CircleCheckIcon, InboxIcon } from "lucide-react";
 import { type SyntheticEvent, useId, useState } from "react";
 
 import type { UnassignedItem, UnassignedList } from "@/api/client";
 import { errorMessage, useApi } from "@/api/context";
 import { PROJECTS_QUERY_KEY, UNASSIGNED_QUERY_KEY, useUnassigned } from "@/api/queries";
+import { QueryFallback } from "@/components/states";
 import { ErrorText } from "@/components/form";
 import { Button } from "@/components/ui/button";
-import { formatUtc } from "@/connections/shared";
+import {
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "@/components/ui/empty";
+import { unassignedCount } from "@/connections/state";
 import { SELECT_CLASS } from "@/projects/shared";
+import { LocalTime } from "@/components/local-time";
 
 type Project = UnassignedList["projects"][number];
 
@@ -43,7 +54,7 @@ function stateText(item: UnassignedItem, projects: Project[]): string {
     const name =
       projects.find((p) => p.project_id === item.assigned_project_id)?.name ??
       item.assigned_project_id;
-    return `Assigned to ${name}; it moves there with the next warehouse run.`;
+    return `Assigned to ${name}; it moves there with the next sync.`;
   }
   switch (item.reason) {
     case "candidate": {
@@ -56,7 +67,7 @@ function stateText(item: UnassignedItem, projects: Project[]): string {
     case "ambiguous":
       return "Its store keys match more than one registered app, so it was not suggested; assign it here.";
     case "conflict":
-      return "Bound to several projects, so its data goes to none of them.";
+      return "Assigned to several projects, so its data goes to none of them.";
     case "no_app":
       return "It promotes no app (e.g. web traffic), so it was not assigned automatically.";
     case "unmatched":
@@ -66,7 +77,7 @@ function stateText(item: UnassignedItem, projects: Project[]): string {
     case "unsupported":
       return "MIA cannot assign this promotion type automatically; assign it here.";
     default:
-      return "Not bound to any project; its data goes to none of them.";
+      return "Not assigned to any project; its data goes to none of them.";
   }
 }
 
@@ -130,7 +141,10 @@ function UnassignedRow({ item, projects }: { item: UnassignedItem; projects: Pro
       </div>
       {item.connections.length === 0 ? (
         <p className="text-sm text-muted-foreground">
-          No connection of {item.source} is saved; add one on a project&apos;s source cards first.
+          No connection of {item.source} is saved.{" "}
+          <Link to="/connections" className="underline">
+            Connect it on Connections
+          </Link>
         </p>
       ) : (
         <form className="flex flex-wrap items-end gap-2" onSubmit={(e) => void assign(e)}>
@@ -190,6 +204,35 @@ function UnassignedRow({ item, projects }: { item: UnassignedItem; projects: Pro
   );
 }
 
+/** The page's empty state: what is (not) there, and the way to Connections. */
+function UnassignedEmpty({
+  icon,
+  title,
+  text,
+}: {
+  icon: "inbox" | "done";
+  title: string;
+  text: string;
+}) {
+  const Icon = icon === "inbox" ? InboxIcon : CircleCheckIcon;
+  return (
+    <Empty className="border border-dashed border-border">
+      <EmptyHeader>
+        <EmptyMedia variant="icon">
+          <Icon aria-hidden="true" />
+        </EmptyMedia>
+        <EmptyTitle>{title}</EmptyTitle>
+        <EmptyDescription>{text}</EmptyDescription>
+      </EmptyHeader>
+      <EmptyContent>
+        <Button asChild variant="outline">
+          <Link to="/connections">Go to connections</Link>
+        </Button>
+      </EmptyContent>
+    </Empty>
+  );
+}
+
 /**
  * The Unassigned page: campaigns, store apps and ad units the sources report that belong to no project.
  * Their data mixes into no project (U-09) until they are assigned here.
@@ -199,29 +242,35 @@ export function UnassignedPage() {
   const data = unassigned.data;
   return (
     <section className="space-y-6">
-      <nav aria-label="Breadcrumb" className="text-sm">
-        <Link to="/" className="underline">
-          All projects
-        </Link>
-      </nav>
-      <h1 className="text-2xl font-semibold">Unassigned</h1>
+      <h1 className="text-2xl font-semibold">Needs project assignment</h1>
       <p className="text-muted-foreground">
-        Campaigns, store apps and ad units the sources report that belong to no project. Their data
-        goes to no project until you assign them; an assignment moves their whole history with the
-        next warehouse run.
+        Campaigns, apps and ad units MIA found that aren&apos;t in a project yet. Assign them and
+        their full history moves over on the next sync.
       </p>
-      {unassigned.isError ? <ErrorText>{unassigned.error.message}</ErrorText> : null}
+      <QueryFallback query={unassigned} label="items without a project" />
       {data === undefined ? null : data.generation === null ? (
-        <p className="text-muted-foreground">
-          Nothing has been pulled into the warehouse yet. Unassigned items appear after the first
-          warehouse run.
-        </p>
+        <UnassignedEmpty
+          icon="inbox"
+          title="Nothing to assign"
+          text="Campaigns and apps that aren't in a project show up here after a sync."
+        />
+      ) : unassignedCount(data) === 0 ? (
+        <UnassignedEmpty
+          icon="done"
+          title="Everything is in a project"
+          text="Every campaign, app and ad unit the sources report belongs to a project."
+        />
       ) : (
         <>
           <p className="text-sm text-muted-foreground">
-            As of warehouse generation {data.generation}
-            {data.published_at === null ? null : `, published ${formatUtc(data.published_at)}`}.
-            {data.truncated ? " Only the first items are shown." : null}
+            Published snapshot {data.generation}
+            {data.published_at === null ? null : (
+              <>
+                {" · "}
+                <LocalTime value={data.published_at} />
+              </>
+            )}
+            .{data.truncated ? " Only the first items are shown." : null}
           </p>
           {SECTIONS.map((section) => {
             const items = data[section.key];

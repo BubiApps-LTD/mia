@@ -17,7 +17,7 @@ None: this source is public and needs no account.
 
 ## Official setup guides
 
-- <https://data.ecb.europa.eu/help/api/overview>
+- [ECB Data Portal: API overview](https://data.ecb.europa.eu/help/api/overview)
 
 ## Streams
 

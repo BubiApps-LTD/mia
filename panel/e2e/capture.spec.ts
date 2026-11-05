@@ -1,0 +1,594 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+import { expect, type Locator, type Page, test } from "@playwright/test";
+
+import { decodePng } from "./png";
+import { type Fake, mirror, nameKey } from "./readiness";
+
+// P13.15: the screen capture harness for the persona verification tour and the G-JUDGE gate. It runs only
+// with MIA_CAPTURE=1 (`pnpm capture`), on a fresh instance of its own (scripts/e2e-server.sh, a new data
+// folder and key), and walks setup → first project → app → source → agent token, then every signed-in
+// page and the sign-in page. Every page and dialog is captured at 1440x900 CSS pixels and DPR 1 in light
+// and dark into a git-ignored folder (panel/captures/<UTC time>/, or MIA_CAPTURE_DIR), with a
+// manifest.json. The source is RevenueCat: the panel saves its credential in the real backend, and the
+// provider's API is faked (page.route on the connection test and discovery), so nothing leaves the machine.
+// Captures are not assertions about the design; the walk fails only when a step it needs is missing.
+//
+// P13.24: a capture waits for loaded content, not only for no `aria-busy` (V-42: a skeleton appears only
+// after 300 ms, so "no aria-busy" held before the data or the skeleton existed): every capture waits
+// until the page's API traffic has been quiet for a moment, then for no loading region, and a dialog
+// whose content loads names the element it waits for. The walk also connects Google Ads (a shared
+// account, OAuth; its discovery is faked with two customer accounts) and assigns one to the project,
+// captures the data readiness states of P13.18 (queued, running, available; the connection reads are
+// rewritten under a fixed page clock, the faked scheduler clock), and walks the demo path on a second
+// fresh instance (port 4176): the demo load is real, only the walk differs.
+
+const SCHEMES = ["light", "dark"] as const;
+const PANEL = join(import.meta.dirname, "..");
+const STAMP = new Date().toISOString().replace(/[:.]/g, "-");
+const OUT = process.env["MIA_CAPTURE_DIR"] || join(PANEL, "captures", STAMP);
+const VIEWPORT = { width: 1440, height: 900 };
+const DEMO_URL = "http://127.0.0.1:4176";
+const DEMO_LOAD_TIMEOUT = 240_000;
+// the faked scheduler clock of the readiness captures: the page's Date, and the times the rewritten
+// connection reads carry, are set from it
+const CLOCK = new Date("2026-11-05T14:00:00Z");
+
+const PASSWORD = "capture-fixture-password-0001";
+// synthetic, matches RevenueCat's key pattern; it only ever reaches the local vault of the fresh instance
+const RC_KEY = "sk_capturefixture0001";
+const RC_PROJECT = { id: "proj1a2b3c4d", label: "Snap Notes (RevenueCat)" };
+// synthetic OAuth client of the user's own Google Cloud project; the sign-in itself is never started
+const GADS = {
+  clientId: "capturefixture-0001.apps.googleusercontent.com",
+  clientSecret: "capture-fixture-secret-0001",
+  customerId: "123-456-7890",
+};
+const GADS_CUSTOMERS = [
+  {
+    id: "1234567890",
+    label: "Snap Notes Ads (1234567890, USD)",
+    name: "Snap Notes Ads",
+    detail: "USD",
+  },
+  {
+    id: "9876543210",
+    label: "Other Studio Ads (9876543210, EUR)",
+    name: "Other Studio Ads",
+    detail: "EUR",
+  },
+];
+
+interface Shot {
+  n: number;
+  name: string;
+  kind: "page" | "dialog";
+  url: string;
+  files: Record<(typeof SCHEMES)[number], string>;
+}
+
+const shots: Shot[] = [];
+
+/** The page's API requests in flight and when the last one started or ended (Node's clock). */
+const traffic = new WeakMap<Page, { open: number; last: number }>();
+
+function trackApi(page: Page): void {
+  const t = { open: 0, last: Date.now() };
+  traffic.set(page, t);
+  const api = (url: string) => new URL(url).pathname.startsWith("/api/");
+  page.on("request", (r) => {
+    if (!api(r.url())) return;
+    t.open += 1;
+    t.last = Date.now();
+  });
+  const done = (url: string) => {
+    if (!api(url)) return;
+    t.open = Math.max(0, t.open - 1);
+    t.last = Date.now();
+  };
+  page.on("requestfinished", (r) => {
+    done(r.url());
+  });
+  page.on("requestfailed", (r) => {
+    done(r.url());
+  });
+}
+
+/**
+ * Loaded content (V-42): the API has been quiet for 600 ms (longer than the 300 ms skeleton delay of
+ * components/states.tsx), no loading region is left, and `ready`, when given, is visible.
+ */
+async function settle(page: Page, ready?: Locator): Promise<void> {
+  if (ready !== undefined) await expect(ready).toBeVisible();
+  const t = traffic.get(page);
+  if (t !== undefined) {
+    await expect
+      .poll(() => t.open === 0 && Date.now() - t.last >= 600, {
+        message: "the page's API requests settle",
+        timeout: 20_000,
+        intervals: [100],
+      })
+      .toBe(true);
+  }
+  await expect(page.locator('[aria-busy="true"], [data-state="loading"]')).toHaveCount(0);
+}
+
+/**
+ * Capture the current screen in both themes; a page in full length, a dialog as the viewport shows it.
+ * `ready` is the content the capture waits for; `live` skips the quiet-API wait for a screen that polls
+ * on purpose (the demo load).
+ */
+async function shoot(
+  page: Page,
+  name: string,
+  kind: Shot["kind"] = "page",
+  { ready, live = false }: { ready?: Locator; live?: boolean } = {},
+): Promise<void> {
+  if (kind === "dialog")
+    await expect(page.getByRole("dialog").or(page.getByRole("alertdialog"))).toBeVisible();
+  if (live) {
+    if (ready !== undefined) await expect(ready).toBeVisible();
+  } else {
+    await settle(page, ready);
+  }
+  const n = shots.length + 1;
+  const stem = `${String(n).padStart(2, "0")}-${name}`;
+  const files = { light: `${stem}-light.png`, dark: `${stem}-dark.png` };
+  for (const scheme of SCHEMES) {
+    await page.emulateMedia({ colorScheme: scheme });
+    await expect(page.locator("html")).toHaveAttribute("data-theme", scheme);
+    await page.screenshot({
+      path: join(OUT, files[scheme]),
+      fullPage: kind === "page",
+      animations: "disabled",
+    });
+  }
+  await page.emulateMedia({ colorScheme: "light" });
+  shots.push({
+    n,
+    name,
+    kind,
+    url: new URL(page.url()).pathname + new URL(page.url()).search,
+    files,
+  });
+}
+
+async function heading(page: Page, name: string | RegExp): Promise<void> {
+  await expect(page.getByRole("heading", { level: 1, name })).toBeVisible();
+}
+
+/** Open a signed-in page, wait for its heading and its data, and capture it. */
+async function visit(page: Page, path: string, name: string): Promise<void> {
+  await page.goto(path);
+  await expect(page.getByRole("heading", { level: 1 }).first()).toBeVisible();
+  await page.waitForLoadState("networkidle");
+  await shoot(page, name);
+}
+
+async function closeDialog(page: Page, dialog: Locator): Promise<void> {
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+}
+
+function discovered(source: string | undefined) {
+  const parts =
+    source === "google_ads"
+      ? GADS_CUSTOMERS.map((c) => ({
+          selector_type: "ad_account",
+          selector_value: c.id,
+          label: c.label,
+          name: c.name,
+          detail: c.detail,
+        }))
+      : [{ selector_type: "rc_project", selector_value: RC_PROJECT.id, label: RC_PROJECT.label }];
+  return {
+    ok: true,
+    parts: parts.map((p) => ({ ...p, project_id: null, project_name: null })),
+    error: null,
+  };
+}
+
+/**
+ * The providers' side of the connections: a passing RevenueCat test with one project to assign, and two
+ * Google Ads customer accounts to assign. The backend never saw those calls, so its reads still say
+ * "untested"; they are shown with the status the test gave (and, for the readiness captures, the data
+ * readiness the walk sets).
+ */
+async function fakeProviderApi(page: Page): Promise<Fake> {
+  const fake: Fake = { tested: new Set(), sources: new Map(), readiness: null, names: new Map() };
+  await page.route("**/api/**", async (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    const created = /^\/api\/sources\/([^/]+)\/connections$/.exec(url.pathname);
+    if (request.method() === "POST" && created !== null) {
+      const response = await route.fetch();
+      const body = (await response.json()) as { connection?: { connection_id?: string } };
+      const id = body.connection?.connection_id;
+      if (id !== undefined) fake.sources.set(id, created[1]);
+      await route.fulfill({ response, body: JSON.stringify(body) });
+      return;
+    }
+    const call = /^\/api\/connections\/([^/]+)\/(test|discover)$/.exec(url.pathname);
+    if (request.method() === "POST" && call !== null) {
+      const [, id = "", kind] = call;
+      if (kind === "test") fake.tested.add(id);
+      const body =
+        kind === "test"
+          ? { ok: true, message: "Reached 1 RevenueCat project.", error: null, status: "active" }
+          : discovered(fake.sources.get(id));
+      if (kind === "discover" && "parts" in body) {
+        // P13.31: the reads name what this discovery reported, as the backend's part names would
+        for (const part of body.parts as {
+          selector_type: string;
+          selector_value: string;
+          name?: string;
+        }[]) {
+          if (part.name !== undefined) {
+            fake.names?.set(nameKey(id, part.selector_type, part.selector_value), part.name);
+          }
+        }
+      }
+      await route.fulfill({ contentType: "application/json", body: JSON.stringify(body) });
+      return;
+    }
+    if (request.method() !== "GET" || (fake.tested.size === 0 && fake.names?.size === 0)) {
+      await route.continue();
+      return;
+    }
+    const response = await route.fetch();
+    const type = response.headers()["content-type"] ?? "";
+    if (!type.includes("application/json")) {
+      await route.fulfill({ response });
+      return;
+    }
+    await route.fulfill({
+      response,
+      body: JSON.stringify(mirror(await response.json(), fake, CLOCK)),
+    });
+  });
+  return fake;
+}
+
+async function walkSetup(page: Page): Promise<void> {
+  await page.goto("/");
+  await heading(page, "Welcome");
+  await shoot(page, "setup-welcome");
+  await page.getByRole("button", { name: "Start setup" }).click();
+
+  await heading(page, "Admin password");
+  await shoot(page, "setup-admin-password");
+  await page.getByLabel("Password", { exact: true }).fill(PASSWORD);
+  await page.getByLabel("Repeat the password").fill(PASSWORD);
+  await page.getByRole("button", { name: "Save password" }).click();
+  await expect(page.getByText("The password is saved and you are signed in.")).toBeVisible();
+  await heading(page, "Secure your account");
+  await shoot(page, "setup-two-factor-offer");
+  await page.getByRole("button", { name: "Skip for now" }).click();
+
+  // the fresh instance generates its key, so the download path shows
+  await heading(page, "Encryption key");
+  await shoot(page, "setup-encryption-key");
+  await page.getByRole("button", { name: "Skip backup…" }).click();
+  await shoot(page, "dialog-skip-backup", "dialog");
+  await page.getByRole("alertdialog").getByRole("button", { name: "Cancel" }).click();
+  await expect(page.getByRole("alertdialog")).toHaveCount(0);
+  await Promise.all([
+    page.waitForEvent("download"),
+    page.getByRole("button", { name: "Download key file" }).click(),
+  ]);
+  await page.getByLabel("I saved the key file somewhere other than this server").check();
+  await shoot(page, "setup-encryption-key-saved");
+  await page.getByRole("button", { name: "Download again" }).click();
+  await shoot(page, "dialog-download-key-again", "dialog");
+  await closeDialog(page, page.getByRole("dialog"));
+  await page.getByRole("button", { name: "Continue" }).click();
+
+  // P13.22 (V-13): how to start comes right after the key
+  await heading(page, "How do you want to start?");
+  await shoot(page, "setup-demo-or-your-apps");
+  await page.getByRole("button", { name: "Set up my apps" }).click();
+
+  await heading(page, "First project");
+  await shoot(page, "setup-first-project");
+  await page.getByLabel("Project name", { exact: true }).fill("Snap Notes");
+  await page.getByRole("button", { name: "Create project" }).click();
+  await page.getByRole("button", { name: "Add app" }).click();
+  const app = page.getByRole("dialog", { name: "Add app" });
+  await shoot(page, "dialog-add-app", "dialog");
+  await app.getByLabel("App name").fill("Snap Notes");
+  await app.getByLabel("Bundle ID").fill("com.example.snapnotes");
+  await shoot(page, "dialog-add-app-filled", "dialog");
+  await app.getByRole("button", { name: "Add app" }).click();
+  await expect(app).toHaveCount(0);
+  await expect(page.getByText("com.example.snapnotes")).toBeVisible();
+  await shoot(page, "setup-first-project-with-app");
+  await page.getByRole("button", { name: "Continue" }).click();
+
+  await heading(page, "Sources");
+  await expect(page.getByRole("searchbox", { name: "Search sources" })).toBeVisible();
+  await shoot(page, "setup-sources");
+  await page.getByRole("button", { name: /^Connect RevenueCat/ }).click();
+  const source = page.getByRole("dialog", { name: "Connect RevenueCat" });
+  await shoot(page, "dialog-connect-revenuecat", "dialog");
+  await source.getByRole("button", { name: /How to get the key/ }).click();
+  await shoot(page, "dialog-connect-revenuecat-guide", "dialog");
+  await source.getByLabel(/^Secret API key \(v2\)/).fill(RC_KEY);
+  await source.getByRole("button", { name: "Test and save" }).click();
+  // P13.20 (V-04): a project-only source belongs to this project, so it goes Connect → Done
+  await expect(source.getByText(/RevenueCat is connected/)).toBeVisible();
+  await shoot(page, "dialog-connect-revenuecat-done", "dialog");
+  await source.getByRole("button", { name: "Done" }).click();
+  await expect(page.getByRole("button", { name: /^Manage RevenueCat/ })).toBeVisible();
+  await shoot(page, "setup-sources-connected");
+  await page.getByRole("button", { name: "Continue" }).click();
+
+  await heading(page, "GitHub");
+  await shoot(page, "setup-github");
+  await page.getByRole("button", { name: "Skip for now" }).click();
+
+  await heading(page, "Connect your agent");
+  await shoot(page, "setup-connect-your-agent");
+  await page.getByRole("button", { name: "Create token" }).click();
+  await expect(page.getByText("Copy this token now. You can't view it again.")).toBeVisible();
+  await shoot(page, "setup-agent-token");
+  await page.getByRole("button", { name: "Finish setup" }).click();
+
+  await heading(page, "Done");
+  await shoot(page, "setup-done");
+}
+
+/**
+ * P13.24: connect the shared Google Ads account, then discover two customer accounts and assign one. An
+ * OAuth source signs in on Done before it can discover (P13 review r1); the walk cannot leave for Google,
+ * so it reopens the source in Manage, where the faked discovery stands in for the signed-in account.
+ */
+async function walkGoogleAds(page: Page, p: string): Promise<void> {
+  const catalog = page.getByRole("region", { name: "Source catalog" });
+  await catalog.getByRole("button", { name: /^Connect Google Ads/ }).click();
+  const dialog = page.getByRole("dialog", { name: "Connect Google Ads" });
+  await shoot(page, "dialog-connect-google-ads", "dialog");
+  await dialog.getByLabel(/^OAuth client ID/).fill(GADS.clientId);
+  await dialog.getByLabel(/^OAuth client secret/).fill(GADS.clientSecret);
+  await dialog.getByLabel(/^Google Ads customer ID/).fill(GADS.customerId);
+  await dialog.getByRole("button", { name: "Save and continue" }).click();
+  await expect(dialog.getByRole("button", { name: "Sign in with Google" })).toBeVisible();
+  await shoot(page, "dialog-google-ads-done", "dialog");
+  await dialog.getByRole("button", { name: "Done" }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+
+  await catalog.getByRole("button", { name: /^Manage Google Ads/ }).click();
+  const manage = page.getByRole("dialog", { name: "Manage Google Ads" });
+  await shoot(page, "dialog-google-ads-assign", "dialog");
+  await manage.getByRole("button", { name: "Find apps and campaigns" }).click();
+  const table = manage.getByRole("table");
+  await shoot(page, "dialog-google-ads-two-customers", "dialog", {
+    ready: table.getByRole("row").nth(GADS_CUSTOMERS.length),
+  });
+  await manage
+    .getByRole("button", { name: new RegExp(`^Add to .+: ${GADS_CUSTOMERS[0]?.name ?? ""}$`) })
+    .click();
+  await expect(table.getByRole("row", { name: /Snap Notes Ads/ })).toContainText("This project");
+  await shoot(page, "dialog-google-ads-assigned", "dialog");
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page).toHaveURL(new RegExp(`${p}/sources$`));
+  const connected = page.getByRole("list", { name: "Connected to this project" });
+  await expect(connected).toContainText("Google Ads");
+  await expect(connected).toContainText("123-456-7890");
+  await shoot(page, "project-sources-with-google-ads");
+}
+
+/** P13.18's readiness states under the faked scheduler clock, on the connection page and the project. */
+async function walkReadiness(page: Page, fake: Fake, p: string): Promise<void> {
+  const connections = (await (await page.request.get("/api/connections")).json()) as {
+    connection_id: string;
+    source: string;
+  }[];
+  const rc = connections.find((c) => c.source === "revenuecat");
+  if (rc === undefined) throw new Error("the setup connected no RevenueCat");
+  await page.clock.setFixedTime(CLOCK);
+  for (const readiness of ["queued", "running", "available"] as const) {
+    fake.readiness = readiness;
+    await visit(page, `/connections/${rc.connection_id}`, `readiness-${readiness}-connection`);
+    await visit(page, `${p}/sources`, `readiness-${readiness}-project-sources`);
+    await visit(page, `${p}/overview`, `readiness-${readiness}-project-overview`);
+  }
+  fake.readiness = null;
+}
+
+async function walkPages(page: Page, fake: Fake): Promise<void> {
+  const projects = (await (await page.request.get("/api/projects")).json()) as {
+    project_id: string;
+  }[];
+  if (projects.length === 0) throw new Error("the setup created no project");
+  const project = projects[0].project_id;
+  const p = `/projects/${project}`;
+
+  await visit(page, "/", "projects");
+  await visit(page, `${p}/overview`, "project-overview");
+  await visit(page, `${p}/sources`, "project-sources");
+  // P13.20: a connected source is a row of "Connected to this project"; Manage is in its menu
+  await page.getByRole("button", { name: "More for RevenueCat" }).click();
+  await page.getByRole("menuitem", { name: "Manage" }).click();
+  await shoot(page, "dialog-manage-revenuecat", "dialog");
+  await closeDialog(page, page.getByRole("dialog"));
+  await walkGoogleAds(page, p);
+  await visit(page, `${p}/apps`, "project-apps");
+  await page.getByRole("button", { name: /^Edit Snap Notes/ }).click();
+  await shoot(page, "dialog-edit-app", "dialog");
+  await closeDialog(page, page.getByRole("dialog"));
+  await visit(page, `${p}/repos`, "project-repositories");
+  await visit(page, `${p}/skan`, "project-skan");
+  await visit(page, `${p}/settings`, "project-settings");
+
+  await visit(page, "/connections", "connections");
+  await page.getByRole("button", { name: "Connect a source" }).click();
+  // V-42: the catalog's list, not only "no aria-busy"
+  await shoot(page, "dialog-connect-a-source", "dialog", {
+    ready: page.getByRole("dialog").getByRole("list", { name: "Sources" }),
+  });
+  await closeDialog(page, page.getByRole("dialog"));
+  const connections = (await (await page.request.get("/api/connections")).json()) as {
+    connection_id: string;
+  }[];
+  for (const [i, c] of connections.entries()) {
+    await visit(page, `/connections/${c.connection_id}`, `connection-${String(i + 1)}`);
+  }
+  await visit(page, "/connections/unassigned", "needs-project-assignment");
+  await visit(page, "/data", "data");
+
+  await visit(page, "/actions", "approvals");
+  await visit(page, "/actions/guardrails", "guardrails");
+  await page.getByRole("switch", { name: /Allow ad account changes/ }).click();
+  await shoot(page, "dialog-allow-ad-account-changes", "dialog");
+  await page.getByRole("alertdialog").getByRole("button", { name: "Cancel" }).click();
+  await expect(page.getByRole("alertdialog")).toHaveCount(0);
+
+  await visit(page, "/agents", "agents-connect-your-agent");
+  for (const [tab, name] of [
+    ["Access tokens", "agents-access-tokens"],
+    ["Recent calls", "agents-recent-calls"],
+  ] as const) {
+    await page.getByRole("tab", { name: tab }).click();
+    await page.waitForLoadState("networkidle");
+    await shoot(page, name);
+  }
+
+  for (const section of ["general", "security", "backups", "repos", "logs", "about"]) {
+    await visit(page, `/settings/${section}`, `settings-${section}`);
+  }
+  await visit(page, "/does-not-exist", "page-not-found");
+  // last, so the fixed page clock touches no other capture
+  await walkReadiness(page, fake, p);
+
+  // signed out: the sign-in page
+  await page.context().clearCookies();
+  await page.goto("/");
+  await heading(page, "Sign in to MIA");
+  await shoot(page, "sign-in");
+}
+
+/** P13.24: the demo path on its own fresh instance: the demo choice, the real load, agent, projects. */
+async function walkDemo(page: Page): Promise<void> {
+  await page.goto("/");
+  await heading(page, "Welcome");
+  await page.getByRole("button", { name: "Start setup" }).click();
+  await heading(page, "Admin password");
+  await page.getByLabel("Password", { exact: true }).fill(PASSWORD);
+  await page.getByLabel("Repeat the password").fill(PASSWORD);
+  await page.getByRole("button", { name: "Save password" }).click();
+  await heading(page, "Secure your account");
+  await page.getByRole("button", { name: "Skip for now" }).click();
+  await heading(page, "Encryption key");
+  await Promise.all([
+    page.waitForEvent("download"),
+    page.getByRole("button", { name: "Download key file" }).click(),
+  ]);
+  await page.getByLabel("I saved the key file somewhere other than this server").check();
+  await page.getByRole("button", { name: "Continue" }).click();
+
+  await heading(page, "How do you want to start?");
+  await page.getByRole("button", { name: "Try with demo data" }).click();
+  // the load polls every second on purpose, so this one capture does not wait for a quiet API
+  await shoot(page, "demo-loading", "page", {
+    ready: page.getByText(/^Loading demo data/),
+    live: true,
+  });
+  await expect(page.getByText(/^The demo data is loaded/)).toBeVisible({
+    timeout: DEMO_LOAD_TIMEOUT,
+  });
+  await shoot(page, "demo-loaded");
+  await page.getByRole("button", { name: "Continue" }).click();
+
+  await heading(page, "Connect your agent");
+  await shoot(page, "demo-connect-your-agent");
+  await page.getByRole("button", { name: "Create token" }).click();
+  await expect(page.getByText("Copy this token now. You can't view it again.")).toBeVisible();
+  await shoot(page, "demo-agent-token");
+  await page.getByRole("button", { name: "Finish setup" }).click();
+  await heading(page, "Done");
+  await shoot(page, "demo-done");
+
+  await visit(page, "/", "demo-projects");
+  await expect(page.getByRole("list", { name: "Projects" }).locator(":scope > li")).toHaveCount(3);
+  const projects = (await (await page.request.get("/api/projects")).json()) as {
+    project_id: string;
+  }[];
+  if (projects.length === 0) throw new Error("the demo load created no project");
+  const first = projects[0].project_id;
+  await visit(page, `/projects/${first}/overview`, "demo-project-overview");
+  await visit(page, `/projects/${first}/sources`, "demo-project-sources");
+  await visit(page, "/connections", "demo-connections");
+  await visit(page, "/data", "demo-data");
+}
+
+/** Every capture of `from` on exists in both themes at 1440 CSS pixels wide, and the themes differ. */
+function checkShots(from: number): void {
+  for (const shot of shots.slice(from)) {
+    const light = readFileSync(join(OUT, shot.files.light));
+    const dark = readFileSync(join(OUT, shot.files.dark));
+    for (const png of [light, dark]) {
+      const image = decodePng(png);
+      expect(image.width, shot.name).toBe(VIEWPORT.width);
+      expect(image.height, shot.name).toBeGreaterThanOrEqual(VIEWPORT.height);
+    }
+    expect(light.equals(dark), `${shot.name}: light and dark are identical`).toBe(false);
+  }
+}
+
+// one worker, in order: the shots share one numbering and one manifest
+test.describe.configure({ mode: "serial" });
+
+test.beforeAll(() => {
+  mkdirSync(OUT, { recursive: true });
+});
+
+test("captures every page and dialog in light and dark", async ({ page }) => {
+  trackApi(page);
+  const fake = await fakeProviderApi(page);
+  await walkSetup(page);
+  await walkPages(page, fake);
+  checkShots(0);
+});
+
+test("captures the demo path in light and dark", async ({ browser }) => {
+  const context = await browser.newContext({
+    baseURL: DEMO_URL,
+    viewport: VIEWPORT,
+    deviceScaleFactor: 1,
+    acceptDownloads: true,
+  });
+  context.setDefaultTimeout(30_000);
+  const page = await context.newPage();
+  trackApi(page);
+  const from = shots.length;
+  try {
+    await walkDemo(page);
+  } finally {
+    await context.close();
+  }
+  checkShots(from);
+});
+
+test.afterAll(() => {
+  writeFileSync(
+    join(OUT, "manifest.json"),
+    `${JSON.stringify(
+      {
+        created_at: new Date().toISOString(),
+        viewport: VIEWPORT,
+        device_scale_factor: 1,
+        schemes: SCHEMES,
+        note: "Pages are full length at 1440 CSS px wide; dialogs show the 1440x900 viewport. In a full-length page the fixed sidebar covers only the first 900 px (a capture artifact). The RevenueCat test and discovery and the Google Ads discovery answers are faked. The readiness-* captures show RevenueCat's data readiness as rewritten by the harness under a fixed page clock (the faked scheduler clock). The demo-* captures come from a second fresh instance with the real demo load.",
+        scheduler_clock: CLOCK.toISOString(),
+        shots,
+      },
+      null,
+      2,
+    )}\n`,
+  );
+  console.log(`captures: ${String(shots.length * SCHEMES.length)} files in ${OUT}`);
+});

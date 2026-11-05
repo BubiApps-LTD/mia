@@ -8,6 +8,8 @@ connection_level: account
 api_version: v1
 auth:
   type: oauth2_user
+  sign_in_field: refresh_token
+  setup_minutes: 15
   credential_schema:
     type: object
     required: [client_id, client_secret]
@@ -26,21 +28,23 @@ auth:
         writeOnly: true
       publisher_id:
         type: string
-        title: AdMob publisher ID (optional)
+        title: AdMob publisher ID
         description: >-
           Only when the signed-in Google user reaches several AdMob accounts: the one to read, e.g.
           pub-1234567890123456 (AdMob → Settings → Account information).
         pattern: "^pub-[0-9]{1,20}$"
       refresh_token:
         type: string
-        title: Refresh token (optional)
+        title: Refresh token
         description: >-
           Filled by "Sign in with Google" after you save the connection. Paste one only when the browser
           cannot reach MIA's address.
         writeOnly: true
   guides:
-    - https://developers.google.com/admob/api/v1/getting-started
-    - https://developers.google.com/admob/api/v1/how-tos/authorizing
+    - title: "AdMob API docs: get started"
+      url: https://developers.google.com/admob/api/v1/getting-started
+    - title: "AdMob API docs: authorize requests"
+      url: https://developers.google.com/admob/api/v1/how-tos/authorizing
   notice: >-
     AdMob accepts only a signed-in Google user (no service account). Set the OAuth consent screen of your
     Google Cloud project to "In production" (the unverified-app warning is expected for your own app); in

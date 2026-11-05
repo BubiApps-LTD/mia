@@ -8,11 +8,35 @@ import {
   type ConnectionDetail,
   type ConnectionSummary,
   createApiClient,
+  type DiscoveredPartInfo,
+  type ProjectInfo,
   getCsrfToken,
   setCsrfToken,
   type StreamInfo,
+  type SyncInfo,
 } from "@/api/client";
-import { expiryText } from "@/connections/shared";
+import {
+  feedName,
+  feedStatus,
+  keyWorksText,
+  scheduleOptions,
+  scheduleText,
+} from "@/connections/feeds";
+import { CREDENTIAL_SAVED_LINE, expiryText } from "@/connections/shared";
+import {
+  cardHealth,
+  combinedHealth,
+  connectionHealth,
+  connectionProjects,
+  dataState,
+  dayText,
+  firstSyncLine,
+  firstSyncText,
+  lastSyncText,
+  nextRunText,
+  noSyncReason,
+  syncLine,
+} from "@/connections/state";
 import { createAppRouter } from "@/router";
 import { expectAccessible } from "@/test/axe";
 
@@ -25,8 +49,48 @@ class FakeConnections {
   writesAvailable = true;
   startBodies: unknown[] = [];
   userOAuth = false;
+  /** P13.25: a saved OAuth client whose read sign-in has not happened yet. */
+  needsSignIn = false;
+  /** P13.26: the Guardrails master switch the Ad changes section reads. */
+  masterSwitch = false;
   completed: unknown = null;
   requests: string[] = [];
+  /** P13.10: the list's connections (`null`: the one example connection), discovery and bindings. */
+  listed: ConnectionSummary[] | null = null;
+  unassignedCampaigns = 0;
+  status = "active";
+  expiresAt: string | null = "2026-12-01T00:00:00Z";
+  lastSyncAt: string | null = "2026-10-31T11:00:00Z";
+  /** P13.18: the connection's data state; "Sync now" moves it to `queued`. */
+  sync: SyncInfo = {
+    activity: "idle",
+    has_data: true,
+    feeds_total: 2,
+    feeds_done: 2,
+    feeds_failed: 0,
+    next_run_at: "2026-10-31T18:00:00Z",
+    covered_through: "2026-10-30",
+    can_sync_now: true,
+  };
+  syncRequests = 0;
+  boundExtra: { project_id: string; project_name: string; selector_value: string }[] = [];
+  bindingBodies: { project: string; body: unknown }[] = [];
+  discovered: DiscoveredPartInfo[] = [
+    {
+      label: "Studio main",
+      selector_type: "ad_account",
+      selector_value: "act_1",
+      project_id: "p-snap",
+      project_name: "Snap Notes",
+    },
+    {
+      label: "Studio spare",
+      selector_type: "ad_account",
+      selector_value: "act_9",
+      project_id: null,
+      project_name: null,
+    },
+  ];
   streams: StreamInfo[] = [
     stream("insights_daily", "6h", { total: 4, done: 2, failed: 1, pending: 1 }),
     stream("campaigns", "1d", { total: 0, done: 0, failed: 0, pending: 0 }),
@@ -39,9 +103,11 @@ class FakeConnections {
       display_name: "Example Ads (Studio)",
       level: "account",
       owner_project_id: null,
-      status: "active",
-      expires_at: "2026-12-01T00:00:00Z",
+      status: this.status,
+      expires_at: this.expiresAt,
       credential_set: this.credential !== null,
+      needs_sign_in: this.needsSignIn,
+      demo: false,
       writes_available: this.writesAvailable,
       writes_enabled: this.writeCredential !== null,
       projects: [
@@ -50,6 +116,8 @@ class FakeConnections {
       ],
       streams_on: this.streams.filter((s) => s.enabled).length,
       streams_total: this.streams.length,
+      last_sync_at: this.lastSyncAt,
+      sync: this.sync,
     };
   }
 
@@ -84,20 +152,27 @@ class FakeConnections {
           selector_value: "act_2",
           method: "auto",
         },
+        ...this.boundExtra.map((b) => ({
+          ...b,
+          selector_type: "ad_account",
+          method: "manual" as const,
+        })),
       ],
       streams: this.streams,
-      errors: [
-        {
-          stream: "insights_daily",
-          kind: "backfill",
-          window_start: "2026-01-01",
-          window_end: "2026-01-30",
-          failed_at: "2026-10-31T12:05:00Z",
-          error: "401 token rejected",
-        },
-      ],
+      errors: this.errors,
     };
   }
+
+  errors: ConnectionDetail["errors"] = [
+    {
+      stream: "insights_daily",
+      kind: "backfill",
+      window_start: "2026-01-01",
+      window_end: "2026-01-30",
+      failed_at: "2026-10-31T12:05:00Z",
+      error: "401 token rejected",
+    },
+  ];
 
   fetch = async (input: RequestInfo | URL): Promise<Response> => {
     const request = input instanceof Request ? input : new Request(input);
@@ -113,7 +188,63 @@ class FakeConnections {
         csrf_token: "c",
       });
     }
-    if (url.pathname === "/api/connections") return json([this.summary()]);
+    if (url.pathname === "/api/connections") return json(this.listed ?? [this.summary()]);
+    if (url.pathname === "/api/projects") return json(PROJECTS);
+    if (url.pathname === "/api/unassigned") {
+      const campaign = (n: number) => ({
+        kind: "campaign",
+        source: "example_ads",
+        value: `c-${String(n)}`,
+        name: `Campaign ${String(n)}`,
+        account_id: null,
+        status: null,
+        reason: "unbound",
+        assigned_project_id: null,
+        connections: [],
+      });
+      return json({
+        campaigns: Array.from({ length: this.unassignedCampaigns }, (_, n) => campaign(n)),
+        store_apps: [],
+        ad_units: [],
+        projects: [],
+        generation: this.unassignedCampaigns === 0 ? null : 7,
+        published_at: null,
+        truncated: false,
+      });
+    }
+    if (url.pathname === "/api/connections/conn-ex/test" && request.method === "POST") {
+      this.status = "active";
+      return json({ ok: true, status: "active", message: "Read 2 ad accounts.", error: null });
+    }
+    if (url.pathname === "/api/connections/conn-ex/sync" && request.method === "POST") {
+      this.syncRequests += 1;
+      this.sync = { ...this.sync, activity: "queued" };
+      return json(this.detail());
+    }
+    if (url.pathname === "/api/connections/conn-ex/discover" && request.method === "POST") {
+      return json({ ok: true, parts: this.discovered, error: null });
+    }
+    const bind = /^\/api\/projects\/([\w-]+)\/bindings$/.exec(url.pathname);
+    if (bind !== null && request.method === "POST") {
+      const projectId = bind[1] ?? "";
+      const target = PROJECTS.find((p) => p.project_id === projectId);
+      if (target === undefined) return json({ detail: "no such project" }, 404);
+      const sent = body as { selector_value: string };
+      this.bindingBodies.push({ project: projectId, body });
+      this.boundExtra.push({
+        project_id: projectId,
+        project_name: target.name,
+        selector_value: sent.selector_value,
+      });
+      return json({ project: target, bindings: [], connections: [] });
+    }
+    if (url.pathname === "/api/connections/conn-ex" && request.method === "DELETE") {
+      this.credential = null;
+      this.writeCredential = null;
+      this.status = "disconnected";
+      this.sync = { ...this.sync, activity: "idle", next_run_at: null, can_sync_now: false };
+      return json(this.detail());
+    }
     if (url.pathname === "/api/connections/conn-ex") return json(this.detail());
     if (url.pathname === "/api/connections/conn-ex/credential" && request.method === "PUT") {
       this.credential = (body as { values: Record<string, string> }).values;
@@ -176,9 +307,39 @@ class FakeConnections {
     if (url.pathname.startsWith("/api/connections/")) {
       return json({ detail: "connection nope does not exist" }, 404);
     }
+    if (url.pathname === "/api/actions/settings") {
+      return json({
+        master_switch: this.masterSwitch,
+        platforms: [],
+        limits: [],
+        ceilings: [],
+        events: [],
+        reauthentication: "",
+        notice: "",
+      });
+    }
     return json({ detail: `unexpected ${request.method} ${url.pathname}` }, 500);
   };
 }
+
+function projectInfo(id: string, name: string): ProjectInfo {
+  return {
+    project_id: id,
+    name,
+    aliases: [],
+    description: null,
+    reporting_currency_hint: null,
+    created_at: "2026-11-01T12:00:00Z",
+    apps: [],
+  };
+}
+
+const PROJECTS: ProjectInfo[] = [
+  projectInfo("p-run", "Run Club"),
+  projectInfo("p-snap", "Snap Notes"),
+];
+
+const NO_BACKFILL: StreamInfo["backfill"] = { total: 0, done: 0, failed: 0, pending: 0 };
 
 function stream(name: string, every: string, backfill: StreamInfo["backfill"]): StreamInfo {
   return {
@@ -192,6 +353,7 @@ function stream(name: string, every: string, backfill: StreamInfo["backfill"]): 
     retention_window_days: null,
     last_success_at: null,
     backfill,
+    activity: "idle",
   };
 }
 
@@ -216,16 +378,125 @@ beforeEach(() => {
 });
 
 describe("connections", () => {
-  it("lists connections with their projects, credential state, expiry and streams", async () => {
-    renderPanel(new FakeConnections(), "/connections");
-    await screen.findByRole("heading", { level: 1, name: "Connections" });
+  it("lists connections with mark, kind, status, last sync and assigned projects (P13.10)", async () => {
+    vi.useFakeTimers({ now: new Date("2026-10-31T12:00:00Z"), toFake: ["Date"] });
+    try {
+      const server = new FakeConnections();
+      server.credential = { token: "x" };
+      server.listed = [
+        server.summary(),
+        {
+          ...server.summary(),
+          connection_id: "conn-rc",
+          source: "revenuecat",
+          display_name: "RevenueCat (Snap)",
+          level: "project",
+          owner_project_id: "p-snap",
+          status: "auth_error",
+          expires_at: null,
+          projects: [],
+          last_sync_at: null,
+        },
+      ];
+      renderPanel(server, "/connections");
+      await screen.findByRole("heading", { level: 1, name: "Connections" });
+      const table = await screen.findByRole("table", { name: "Saved connections" });
+      expect(
+        within(table)
+          .getAllByRole("columnheader")
+          .map((h) => h.textContent),
+      ).toEqual(["Connection", "Kind", "Status", "Sync", "Projects"]);
+      const ex = within(table).getByRole("row", { name: /Example Ads/ });
+      expect(within(ex).getByRole("link", { name: "Example Ads (Studio)" })).toHaveAttribute(
+        "href",
+        "/connections/conn-ex",
+      );
+      expect(ex).toHaveTextContent("Shared");
+      // P13.18: the data state, never a bare "Connected"; the newest day and the next run in one line
+      expect(ex.querySelector("[data-health]")).toHaveTextContent("Data available");
+      expect(ex.querySelector("[data-sync-line]")).toHaveTextContent(
+        /^Data through Oct 30, 2026 · last sync 1 h ago · next sync .+\(in about 6 h\)$/,
+      );
+      expect(ex.querySelector("[data-sync-line]")).toHaveAttribute("title", "2026-10-31 18:00 UTC");
+      const projects = within(ex).getByRole("list", { name: "Projects of Example Ads (Studio)" });
+      expect(
+        within(projects)
+          .getAllByRole("listitem")
+          .map((li) => li.textContent),
+      ).toEqual(["Run Club", "Snap Notes"]);
+      expect(ex).not.toHaveTextContent("example_ads"); // no raw source ID (C-02)
+
+      const rc = within(table).getByRole("row", { name: /RevenueCat/ });
+      // the provider's mark from the P13.03 registry, never a raw source ID
+      expect(rc.querySelector("[data-mark-tone]")).not.toBeNull();
+      expect(rc).toHaveTextContent("Project-only");
+      expect(rc.querySelector("[data-health]")).toHaveTextContent("Needs attention");
+      expect(rc).toHaveTextContent("Not syncing");
+      expect(rc).not.toHaveTextContent("Never");
+      // R-03: a project-only connection belongs to its owner project even without a binding
+      expect(rc).not.toHaveTextContent("Not assigned");
+      expect(
+        within(within(rc).getByRole("list", { name: "Projects of RevenueCat (Snap)" }))
+          .getAllByRole("listitem")
+          .map((li) => li.textContent),
+      ).toEqual(["Snap Notes"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // Regression (P13.27, R-04): the demo's connections read "No credential" on Connections
+  it("shows the demo's connections with a Demo data badge", async () => {
+    const server = new FakeConnections();
+    server.listed = [{ ...server.summary(), status: "active", credential_set: false, demo: true }];
+    renderPanel(server, "/connections");
     const table = await screen.findByRole("table", { name: "Saved connections" });
     const row = within(table).getByRole("row", { name: /Example Ads/ });
-    expect(within(row).getByRole("link", { name: "Example Ads (Studio)" })).toBeInTheDocument();
-    expect(row).toHaveTextContent("Run Club, Snap Notes");
-    expect(row).toHaveTextContent("Not saved");
-    expect(row).toHaveTextContent("Expires on 2026-12-01 00:00 UTC");
-    expect(row).toHaveTextContent("2 of 2");
+    expect(within(row).getByText("Demo data")).toBeInTheDocument();
+    expect(row).toHaveTextContent("Sample data, never syncs");
+    expect(row).not.toHaveTextContent("No credential");
+  });
+
+  it("opens the catalog from the header in a dialog with Close and Esc", async () => {
+    renderPanel(new FakeConnections(), "/connections");
+    await screen.findByRole("table", { name: "Saved connections" });
+    fireEvent.click(screen.getByRole("button", { name: "Connect a source" }));
+    const catalog = await screen.findByRole("dialog", { name: "Connect a source" });
+    expect(within(catalog).getByRole("button", { name: "Close" })).toBeInTheDocument();
+    fireEvent.keyDown(catalog, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("offers Connect a source in the empty state (U-10, E-22)", async () => {
+    const server = new FakeConnections();
+    server.listed = [];
+    renderPanel(server, "/connections");
+    await screen.findByText("No connections yet");
+    expect(screen.queryByRole("table")).toBeNull();
+    // exactly one action: the empty state's, not a second one in the header
+    const buttons = screen.getAllByRole("button", { name: "Connect a source" });
+    expect(buttons).toHaveLength(1);
+    fireEvent.click(buttons[0] as HTMLElement);
+    expect(await screen.findByRole("dialog", { name: "Connect a source" })).toBeInTheDocument();
+  });
+
+  it("announces items without a project and links to Needs project assignment", async () => {
+    const server = new FakeConnections();
+    server.unassignedCampaigns = 3;
+    renderPanel(server, "/connections");
+    const banner = await screen.findByRole("region", { name: "Needs project assignment" });
+    // P13.32: the words Projects' "Needs your attention" uses
+    expect(banner).toHaveTextContent("3 campaigns aren't in a project yet.");
+    expect(within(banner).getByRole("link", { name: "Review" })).toHaveAttribute(
+      "href",
+      "/connections/unassigned",
+    );
+  });
+
+  it("shows no assignment banner when nothing waits for a project", async () => {
+    renderPanel(new FakeConnections(), "/connections");
+    await screen.findByRole("table", { name: "Saved connections" });
+    expect(screen.queryByRole("region", { name: "Needs project assignment" })).toBeNull();
   });
 
   it("replaces the credential without ever showing it", async () => {
@@ -234,61 +505,269 @@ describe("connections", () => {
     await screen.findByRole("heading", { level: 1, name: "Example Ads (Studio)" });
     expect(screen.getByText("No credential is saved for this connection.")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Add a credential" }));
-    fireEvent.click(screen.getByRole("button", { name: "Save the new credential" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("Fill in: API token.");
+    fireEvent.click(screen.getByRole("button", { name: "Add credential" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save new credential" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Enter API token.");
 
     const field = screen.getByLabelText("API token");
     expect(field).toHaveAttribute("type", "password");
     fireEvent.change(field, { target: { value: SECRET } });
-    fireEvent.click(screen.getByRole("button", { name: "Save the new credential" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save new credential" }));
     expect(await screen.findByRole("status")).toHaveTextContent("will not be shown again");
     expect(server.credential).toEqual({ token: SECRET });
-    expect(screen.getByText(/A credential is saved/)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Change the credential" })).toBeInTheDocument();
+    // P13.28 (R-21): plain words, no "sealed", no "A credential is saved"
+    expect(screen.getByText(CREDENTIAL_SAVED_LINE)).toBeInTheDocument();
+    expect(CREDENTIAL_SAVED_LINE).toBe(
+      "Your key is saved and encrypted. For security it can't be shown again, only replaced.",
+    );
+    expect(screen.getByRole("button", { name: "Change credential" })).toBeInTheDocument();
     expect(view.container.innerHTML).not.toContain(SECRET);
   });
 
-  it("switches a stream off, reschedules it and shows backfill progress and errors", async () => {
+  it("lists data feeds in one table with human names and saves every schedule at once (P13.19)", async () => {
     const server = new FakeConnections();
+    server.streams[1] = {
+      ...stream("campaigns", "1d", NO_BACKFILL),
+      restatement_days: 0,
+      backfill_depth_days: 0,
+    };
     renderPanel(server, "/connections/conn-ex");
-    const streams = await screen.findByRole("list", { name: "Streams" });
-    const insights = within(streams).getAllByRole("listitem")[0];
-    if (insights === undefined) throw new Error("no stream row");
-    expect(within(insights).getByLabelText("Backfill of insights_daily")).toHaveAttribute(
+    const table = await screen.findByRole("table", { name: "Data feeds" });
+    expect(
+      within(table)
+        .getAllByRole("columnheader")
+        .map((h) => h.textContent),
+    ).toEqual(["Data", "Syncs", "Status", "Last sync", "Schedule"]);
+    const insights = within(table).getByRole("row", { name: /Insights \(daily\)/ });
+    // human words, never snake_case or a raw interval
+    expect(table).not.toHaveTextContent("insights_daily");
+    expect(insights).toHaveTextContent("Every 6 hours");
+    expect(insights).toHaveTextContent("Sync failed");
+    expect(within(table).getByRole("row", { name: /Campaigns/ })).toHaveTextContent("Daily");
+    // one Save for all schedules, behind an expander; no per-feed Save
+    expect(screen.queryByRole("button", { name: /Save schedule/ })).toBeNull();
+    expect(screen.queryByRole("form", { name: "Feed schedules" })).toBeNull();
+
+    fireEvent.click(within(insights).getByRole("switch", { name: "Sync Insights (daily)" }));
+    await waitFor(() => {
+      expect(
+        within(insights).getByRole("switch", { name: "Sync Insights (daily)" }),
+      ).toHaveAttribute("aria-checked", "false");
+    });
+    expect(server.requests).toContain("PATCH /api/connections/conn-ex/streams/insights_daily");
+    expect(insights).toHaveTextContent("Off");
+
+    fireEvent.click(screen.getByRole("button", { name: "Edit schedules" }));
+    const form = screen.getByRole("form", { name: "Feed schedules" });
+    expect(within(form).getByLabelText("History import of Insights (daily)")).toHaveAttribute(
       "value",
       "2",
     );
-    expect(insights).toHaveTextContent("2 of 4 windows done, 1 failed");
-    expect(insights).toHaveTextContent("re-reads the last 28 days");
-
-    fireEvent.click(within(insights).getByLabelText("Pull this stream"));
-    await waitFor(() => {
-      expect(within(insights).getByLabelText("Pull this stream")).not.toBeChecked();
-    });
-    expect(server.requests).toContain("PATCH /api/connections/conn-ex/streams/insights_daily");
-
-    const schedule = within(insights).getByLabelText("Pull every");
-    fireEvent.change(schedule, { target: { value: "1h" } });
-    fireEvent.click(within(insights).getByRole("button", { name: "Save the schedule" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("cannot be shorter");
-
+    expect(form).toHaveTextContent("History import: 2 of 4 parts done, 1 failed");
+    expect(form).toHaveTextContent("Imports the last 1095 days on first sync");
+    expect(form).toHaveTextContent("Reads the last 28 days again on every sync");
+    // zero-day lines are hidden: campaigns imports no history and reads nothing again
+    expect(form).not.toHaveTextContent(/\b0 days\b/);
+    const schedule = within(form).getByLabelText("Schedule of Insights (daily)");
+    expect(
+      within(schedule)
+        .getAllByRole("option")
+        .map((o) => o.textContent),
+    ).toEqual(["Every 6 hours (default)", "Every 12 hours", "Daily", "Weekly"]);
     fireEvent.change(schedule, { target: { value: "12h" } });
-    fireEvent.click(within(insights).getByRole("button", { name: "Save the schedule" }));
-    await within(insights).findByText("every 12h (the connector plans every 6h)");
-    fireEvent.click(within(insights).getByRole("button", { name: "Use the connector's schedule" }));
-    await within(insights).findByText("every 6h");
-    expect(within(insights).getByLabelText("Pull every")).toHaveValue("6h");
+    fireEvent.change(within(form).getByLabelText("Schedule of Campaigns"), {
+      target: { value: "7d" },
+    });
+    const before = server.requests.length;
+    fireEvent.click(within(form).getByRole("button", { name: "Save" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("form", { name: "Feed schedules" })).toBeNull();
+    });
+    expect(server.requests.slice(before)).toEqual([
+      "PATCH /api/connections/conn-ex/streams/insights_daily",
+      "PATCH /api/connections/conn-ex/streams/campaigns",
+    ]);
+    expect(insights).toHaveTextContent("Every 12 hours");
 
-    const errors = screen.getByRole("list", { name: "Recent errors" });
-    expect(errors).toHaveTextContent("insights_daily · backfill · 2026-01-01 to 2026-01-30");
+    // back to the default: the API gets null, not the interval
+    fireEvent.click(screen.getByRole("button", { name: "Edit schedules" }));
+    fireEvent.change(screen.getByLabelText("Schedule of Insights (daily)"), {
+      target: { value: "6h" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => {
+      expect(insights).toHaveTextContent("Every 6 hours");
+    });
+  });
+
+  it("shows sync errors at the top with what to do (P13.19)", async () => {
+    const server = new FakeConnections();
+    server.credential = { token: "x" };
+    server.status = "auth_error";
+    renderPanel(server, "/connections/conn-ex");
+    await screen.findByRole("heading", { level: 1, name: "Example Ads (Studio)" });
+    expect(screen.getAllByRole("heading", { level: 2 })[0]).toHaveTextContent("Sync errors");
+    const errors = screen.getByRole("list", { name: "Sync errors" });
+    expect(errors).toHaveTextContent(
+      "Insights (daily) · History import · 2026-01-01 to 2026-01-30",
+    );
     expect(errors).toHaveTextContent("401 token rejected");
+    expect(screen.getByRole("link", { name: "Replace key" })).toHaveAttribute(
+      "href",
+      "#connection-credential",
+    );
+    expect(screen.getByLabelText("Status summary")).toHaveTextContent("1 recent error");
+  });
+
+  it("summarizes the key, last and next sync and says when there is no sync error", async () => {
+    const server = new FakeConnections();
+    server.credential = { token: "x" };
+    server.expiresAt = null;
+    server.errors = [];
+    renderPanel(server, "/connections/conn-ex");
+    await screen.findByRole("heading", { level: 1, name: "Example Ads (Studio)" });
+    const summary = screen.getByLabelText("Status summary");
+    expect(summary).toHaveTextContent("KeyNever expires");
+    expect(summary).toHaveTextContent("No sync errors");
+    expect(summary).toHaveTextContent("Last sync");
+    expect(summary).toHaveTextContent("Next sync");
+    expect(screen.queryByRole("list", { name: "Sync errors" })).toBeNull();
+    expect(screen.queryByText("No failed pull.")).toBeNull();
+  });
+
+  it("takes Last sync from the data feed rows, so the card and the rows agree (P13.31)", async () => {
+    const server = new FakeConnections();
+    server.credential = { token: "x" };
+    server.lastSyncAt = null;
+    const now = Date.now();
+    const newest = new Date(now - 5 * 60_000).toISOString();
+    server.streams = server.streams.map((st, index) => ({
+      ...st,
+      last_success_at: index === 0 ? newest : new Date(now - 3 * 3_600_000).toISOString(),
+    }));
+    renderPanel(server, "/connections/conn-ex");
+    await screen.findByRole("heading", { level: 1, name: "Example Ads (Studio)" });
+    const summary = screen.getByLabelText("Status summary");
+    expect(summary).toHaveTextContent("Last sync5 min ago");
+    expect(summary).not.toHaveTextContent("Never");
+  });
+
+  it("names accounts in the Assignments table with plain columns (P13.31, R-27, V-05)", async () => {
+    const server = new FakeConnections();
+    server.credential = { token: "x" };
+    const base = server.detail.bind(server);
+    server.detail = () => {
+      const detail = base();
+      return {
+        ...detail,
+        connection: { ...detail.connection, source: "google_ads" },
+        bindings: detail.bindings.map((b) =>
+          b.selector_value === "act_1"
+            ? { ...b, selector_value: "1234567890", name: "Snap Notes Ads" }
+            : b,
+        ),
+      };
+    };
+    renderPanel(server, "/connections/conn-ex");
+    const table = await screen.findByRole("table", {
+      name: "Accounts and apps of this connection and their projects",
+    });
+    expect(
+      within(table)
+        .getAllByRole("columnheader")
+        .map((h) => h.textContent),
+    ).toEqual(["Project", "Account or app", "Added by"]);
+    const rows = within(table)
+      .getAllByRole("row")
+      .slice(1)
+      .map((r) => [...r.querySelectorAll("td")].map((td) => td.textContent));
+    expect(rows).toEqual([
+      ["Snap Notes", "Snap Notes Ads (123-456-7890)", "You"],
+      ["Run Club", "Ad account act_2", "MIA"],
+    ]);
+    expect(table).not.toHaveTextContent(/Part|By you/);
+  });
+
+  it("disconnects after a confirm that names the source and its projects; data stays (P13.19)", async () => {
+    const server = new FakeConnections();
+    server.credential = { token: "x" };
+    server.writeCredential = { token: "w" };
+    renderPanel(server, "/connections/conn-ex");
+    const zone = (await screen.findByRole("heading", { level: 2, name: "Danger zone" })).closest(
+      "section",
+    );
+    if (zone === null) throw new Error("no danger zone");
+    expect(zone).toHaveTextContent("Data already synced stays.");
+    fireEvent.click(within(zone).getByRole("button", { name: "Disconnect" }));
+    const confirm = await screen.findByRole("alertdialog", {
+      name: "Disconnect Example Ads (Studio)?",
+    });
+    expect(confirm).toHaveTextContent(
+      "MIA stops syncing Example Ads (Studio) and deletes its saved key and its write key. Data already synced stays in Run Club and Snap Notes.",
+    );
+    // Cancel changes nothing
+    fireEvent.click(within(confirm).getByRole("button", { name: "Cancel" }));
+    expect(server.requests).not.toContain("DELETE /api/connections/conn-ex");
+
+    fireEvent.click(within(zone).getByRole("button", { name: "Disconnect" }));
+    const again = await screen.findByRole("alertdialog");
+    fireEvent.click(within(again).getByRole("button", { name: "Disconnect" }));
+    await waitFor(() => {
+      expect(document.querySelector("header [data-health]")).toHaveTextContent("Disconnected");
+    });
+    expect(server.requests).toContain("DELETE /api/connections/conn-ex");
+    expect(zone).toHaveTextContent("Save a new key above to connect it again.");
+    expect(within(zone).queryByRole("button", { name: "Disconnect" })).toBeNull();
+    expect(screen.getByLabelText("Status summary")).toHaveTextContent(
+      "Deleted when you disconnected",
+    );
+    expect(screen.getByRole("button", { name: "Add credential" })).toBeInTheDocument();
+  });
+
+  it("names data feeds and schedules in words", () => {
+    expect(feedName("customer_attributes")).toBe("Customer attributes");
+    expect(feedName("skan_postbacks")).toBe("SKAdNetwork postbacks");
+    expect(feedName("ios_installs")).toBe("iOS installs");
+    // P13.28 (R-26): no half-internal names; the period is a bracket
+    expect(feedName("asset_perf_daily")).toBe("Asset performance (daily)");
+    expect(feedName("skan_daily")).toBe("SKAdNetwork postbacks (daily)");
+    expect(feedName("campaign_country_daily")).toBe("Campaign country (daily)");
+    expect(feedName("adgroup_country_daily")).toBe("Ad group country (daily)");
+    expect(feedName("finance_monthly")).toBe("Finance (monthly)");
+    expect(feedName("ga4_events")).toBe("GA4 events");
+    expect(feedName("daily_rates")).toBe("Daily rates");
+    expect(scheduleText("1h")).toBe("Hourly");
+    expect(scheduleText("6h")).toBe("Every 6 hours");
+    expect(scheduleText("24h")).toBe("Daily");
+    expect(scheduleText("1d")).toBe("Daily");
+    expect(scheduleText("30m")).toBe("Every 30 minutes");
+    expect(scheduleText("3d")).toBe("Every 3 days");
+    // never more often than the connector declares; a saved override stays selectable
+    expect(scheduleOptions({ every: "2d", declared_every: "12h" })).toEqual([
+      "12h",
+      "1d",
+      "2d",
+      "7d",
+    ]);
+  });
+
+  // P13.22 (V-33): a passed "Test and save" says what the key reads, inline, not only in a toast
+  it("says what a working key reads, from the turned-on feeds", () => {
+    const feed = (name: string, enabled = true) => ({ name, enabled });
+    expect(
+      keyWorksText([feed("customers"), feed("subscriptions"), feed("products"), feed("x", false)]),
+    ).toBe("Key works · reads customers, subscriptions and products");
+    expect(keyWorksText([feed("skan_postbacks")])).toBe("Key works · reads SKAdNetwork postbacks");
+    expect(keyWorksText([feed("customer_attributes"), feed("ios_installs")])).toBe(
+      "Key works · reads customer attributes and iOS installs",
+    );
+    expect(keyWorksText([])).toBe("Key works");
   });
 
   it("shows token expiry in the past as expired", () => {
-    expect(expiryText(null)).toBe("No expiry");
+    expect(expiryText(null)).toBe("Never expires");
     expect(expiryText("2026-01-01T00:00:00Z", new Date("2026-10-31T00:00:00Z"))).toBe(
-      "Expired on 2026-01-01 00:00 UTC",
+      "Expired on Jan 1, 12:00 AM",
     );
   });
 });
@@ -308,6 +787,77 @@ describe("sign in with the user's own OAuth client (P4.08)", () => {
           "https://accounts.google.com/o/oauth2/v2/auth?redirect_uri=http://127.0.0.1:8484/oauth/callback",
         );
       });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("a saved client without its sign-in reads Needs sign-in, with the sign-in on top (P13.25, R-02)", async () => {
+    const server = new FakeConnections();
+    server.userOAuth = true;
+    server.credential = { client_id: "x" };
+    server.needsSignIn = true;
+    server.status = "untested";
+    server.expiresAt = null;
+    server.lastSyncAt = null;
+    server.sync = {
+      activity: "idle",
+      has_data: false,
+      feeds_total: 2,
+      feeds_done: 0,
+      feeds_failed: 0,
+      next_run_at: null,
+      covered_through: null,
+      can_sync_now: false,
+    };
+    server.streams = server.streams.map((st) => ({ ...st, backfill: NO_BACKFILL }));
+    const assign = vi.fn();
+    vi.stubGlobal("location", { origin: "http://127.0.0.1:8484", assign });
+    try {
+      renderPanel(server, "/connections/conn-ex");
+      const banner = await screen.findByRole("region", { name: "Finish connecting" });
+      expect(banner).toHaveTextContent(
+        "Finish connecting Example Ads (Studio). Sign in with a Google account that can read this account. MIA syncs nothing until you do.",
+      );
+      // one sign-in on the page: the banner's, never a second one under Credential
+      expect(screen.getAllByRole("button", { name: "Sign in with Google" })).toHaveLength(1);
+      const header = screen
+        .getByRole("heading", { level: 1, name: "Example Ads (Studio)" })
+        .closest("header");
+      expect(header?.querySelector("[data-health]")).toHaveTextContent("Needs sign-in");
+      expect(header).not.toHaveTextContent(/Connected|Not tested/);
+      expect(header?.querySelector("[data-sync-line]")).toHaveTextContent(
+        "Syncs after Google sign-in",
+      );
+      // Assign is not the primary before the sign-in
+      expect(screen.getByRole("button", { name: "Assign" })).toHaveAttribute(
+        "data-variant",
+        "outline",
+      );
+      const summary = document.querySelector('dl[aria-label="Status summary"]');
+      expect(summary).toHaveTextContent("Next syncWaits for Google sign-in");
+      // P13.31: the card asks for the sign-in instead of "Key: Never expires", and has no Sync errors
+      expect(summary).toHaveTextContent("Sign-inNeeded");
+      expect(summary).not.toHaveTextContent(/Never expires|Sync errors/);
+      // Test is off with its reason until the sign-in
+      const test = screen.getByRole("button", { name: "Test" });
+      expect(test).toBeDisabled();
+      expect(test).toHaveAccessibleDescription(
+        "Sign in with Google first: Test checks the signed-in account.",
+      );
+      expect(screen.queryByText("Not scheduled")).toBeNull();
+      const rows = document.querySelectorAll("[data-feed-status]");
+      expect([...rows].map((r) => r.textContent)).toEqual([
+        "Waits for Google sign-in",
+        "Waits for Google sign-in",
+      ]);
+      fireEvent.click(within(banner).getByRole("button", { name: "Sign in with Google" }));
+      await waitFor(() => {
+        expect(assign).toHaveBeenCalled();
+      });
+      expect(server.startBodies).toEqual([
+        { redirect_uri: "http://127.0.0.1:8484/oauth/callback", purpose: "read" },
+      ]);
     } finally {
       vi.unstubAllGlobals();
     }
@@ -346,8 +896,8 @@ describe("enable writes (P9.05, D-13)", () => {
     const server = new FakeConnections();
     server.credential = { token: "read" };
     const view = renderPanel(server, "/connections/conn-ex");
-    await screen.findByRole("heading", { level: 2, name: "Writes" });
-    expect(screen.getByText(/This connection is read-only/)).toBeInTheDocument();
+    await screen.findByRole("heading", { level: 2, name: "Ad changes (optional)" });
+    expect(screen.getByText(/^MIA only reads this account\./)).toBeInTheDocument();
     expect(screen.queryByLabelText("Write: API token")).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "Enable writes" }));
@@ -365,23 +915,68 @@ describe("enable writes (P9.05, D-13)", () => {
     expect(server.credential).toEqual({ token: "read" });
     expect(view.container.innerHTML).not.toContain(SECRET);
 
+    // C-04: deleting the write credential asks first and names the consequence
     fireEvent.click(screen.getByRole("button", { name: "Disable writes" }));
+    const confirm = await screen.findByRole("alertdialog", { name: "Disable writes?" });
+    expect(confirm).toHaveTextContent("enter a write key again");
+    fireEvent.click(within(confirm).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+    });
+    expect(server.writeCredential).toEqual({ token: SECRET });
+    fireEvent.click(screen.getByRole("button", { name: "Disable writes" }));
+    fireEvent.click(
+      within(await screen.findByRole("alertdialog")).getByRole("button", {
+        name: "Disable writes",
+      }),
+    );
     expect(await screen.findByRole("status")).toHaveTextContent("Writes are disabled");
     expect(server.writeCredential).toBeNull();
     expect(server.requests).toContain("DELETE /api/connections/conn-ex/writes");
   });
 
-  it("signs in a second time for writing on an OAuth source", async () => {
+  it("offers the ad-changes sign-in as an outline button only after the read sign-in (P13.26, R-09)", async () => {
     const server = new FakeConnections();
     server.userOAuth = true;
     server.credential = { client_id: "x" };
+    server.needsSignIn = true;
     const assign = vi.fn();
     vi.stubGlobal("location", { origin: "http://127.0.0.1:8484", assign });
     try {
-      renderPanel(server, "/connections/conn-ex");
-      fireEvent.click(
-        await screen.findByRole("button", { name: "Sign in with Google for writing" }),
+      const view = renderPanel(server, "/connections/conn-ex");
+      const section = (
+        await screen.findByRole("heading", { level: 2, name: "Ad changes (optional)" })
+      ).closest("section");
+      if (section === null) throw new Error("no section");
+      expect(section).toHaveTextContent(
+        "MIA only reads this account. To let your agent suggest changes for you to approve, connect a second Google sign-in with edit access. It's stored separately and never shown.",
       );
+      // before the read sign-in: no button, a reason
+      expect(within(section).queryByRole("button")).toBeNull();
+      expect(section).toHaveTextContent("Finish the read sign-in first.");
+      // the master switch is off: the section says so and links to Guardrails
+      expect(
+        await within(section).findByText(/so nothing can be changed until you turn them on there/),
+      ).toBeInTheDocument();
+      expect(within(section).getByRole("link", { name: "Guardrails" })).toHaveAttribute(
+        "href",
+        "/actions/guardrails",
+      );
+      expect(view.container.textContent).not.toMatch(/sealed/);
+      view.unmount();
+
+      server.needsSignIn = false;
+      server.masterSwitch = true;
+      renderPanel(server, "/connections/conn-ex");
+      const button = await screen.findByRole("button", {
+        name: "Sign in with Google for ad changes",
+      });
+      expect(button.className).toMatch(/border/); // the outline variant, never the filled primary
+      expect(button.className).not.toMatch(/bg-primary/);
+      await waitFor(() => {
+        expect(document.querySelector("[data-master-switch-note]")).toBeNull();
+      });
+      fireEvent.click(button);
       await waitFor(() => {
         expect(assign).toHaveBeenCalled();
       });
@@ -398,7 +993,7 @@ describe("enable writes (P9.05, D-13)", () => {
     server.writesAvailable = false;
     renderPanel(server, "/connections/conn-ex");
     await screen.findByRole("heading", { level: 1, name: "Example Ads (Studio)" });
-    expect(screen.queryByRole("heading", { level: 2, name: "Writes" })).toBeNull();
+    expect(screen.queryByRole("heading", { level: 2, name: "Ad changes (optional)" })).toBeNull();
   });
 });
 
@@ -412,5 +1007,584 @@ describe("connections accessibility (P2.10)", () => {
     renderPanel(new FakeConnections(), "/connections/conn-ex");
     await screen.findByRole("heading", { level: 1, name: "Example Ads (Studio)" });
     await expectAccessible();
+  });
+});
+
+describe("connection detail header and sections (P13.10)", () => {
+  it("shows mark, kind, status and the sections in order", async () => {
+    const server = new FakeConnections();
+    server.credential = { token: "x" };
+    server.expiresAt = null;
+    renderPanel(server, "/connections/conn-ex");
+    const heading = await screen.findByRole("heading", { level: 1, name: "Example Ads (Studio)" });
+    const header = heading.closest("header");
+    if (header === null) throw new Error("no header");
+    expect(header).toHaveTextContent("Shared");
+    expect(header.querySelector("[data-health]")).toHaveTextContent("Data available");
+    expect(header.querySelector("[data-sync-line]")).toHaveTextContent(/^Data through /);
+    const actions = within(header).getByRole("group", { name: "Connection actions" });
+    expect(
+      within(actions)
+        .getAllByRole("button")
+        .map((b) => b.textContent),
+    ).toEqual(["Sync now", "Test", "Find apps and campaigns", "Assign"]);
+    // P13.19: sync errors first, then the feeds; Credential, Writes and the danger zone below
+    expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual([
+      "Sync errors",
+      "Data feeds",
+      "Assignments",
+      "Credential",
+      "Ad changes (optional)",
+      "Danger zone",
+    ]);
+  });
+
+  it("tests the connection from the header", async () => {
+    const server = new FakeConnections();
+    server.credential = { token: "x" };
+    server.expiresAt = null;
+    server.status = "untested";
+    renderPanel(server, "/connections/conn-ex");
+    await screen.findByRole("heading", { level: 1, name: "Example Ads (Studio)" });
+    expect(document.querySelector("header [data-health]")).toHaveTextContent("Key not tested");
+    fireEvent.click(screen.getByRole("button", { name: "Test" }));
+    expect(await screen.findByText(/Connection works\. Read 2 ad accounts\./)).toBeInTheDocument();
+    expect(server.requests).toContain("POST /api/connections/conn-ex/test");
+    await waitFor(() => {
+      expect(document.querySelector("header [data-health]")).toHaveTextContent("Data available");
+    });
+  });
+
+  it("discovers parts and assigns a free one from its row", async () => {
+    const server = new FakeConnections();
+    server.credential = { token: "x" };
+    renderPanel(server, "/connections/conn-ex");
+    await screen.findByRole("heading", { level: 1, name: "Example Ads (Studio)" });
+    fireEvent.click(screen.getByRole("button", { name: "Find apps and campaigns" }));
+    const found = await screen.findByRole("table", { name: "Found with this credential" });
+    expect(within(found).getByRole("row", { name: /Studio main/ })).toHaveTextContent("Snap Notes");
+    // P13.31 (V-05): plain columns, the account named with its ID, never "Part"
+    expect(
+      within(found)
+        .getAllByRole("columnheader")
+        .map((h) => h.textContent),
+    ).toEqual(["Account or app", "Project"]);
+    fireEvent.click(within(found).getByRole("button", { name: "Assign Studio spare (act_9)" }));
+
+    const dialog = await screen.findByRole("dialog", { name: "Assign to a project" });
+    expect(within(dialog).getByLabelText("What to assign")).toHaveValue("ad_account/act_9");
+    fireEvent.change(within(dialog).getByLabelText("Project"), { target: { value: "p-run" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Assign" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    expect(server.bindingBodies).toEqual([
+      {
+        project: "p-run",
+        body: { connection_id: "conn-ex", selector_type: "ad_account", selector_value: "act_9" },
+      },
+    ]);
+    expect(within(found).getByRole("row", { name: /Studio spare/ })).toHaveTextContent("Run Club");
+    // the Assignments table follows the refreshed connection
+    const assigned = await screen.findByRole("table", {
+      name: "Accounts and apps of this connection and their projects",
+    });
+    await within(assigned).findByText("Ad account act_9");
+    expect(
+      within(assigned)
+        .getAllByRole("columnheader")
+        .map((h) => h.textContent),
+    ).toEqual(["Project", "Account or app", "Added by"]);
+  });
+
+  it("opens Assign from the header, discovering first, and offers only free parts", async () => {
+    const server = new FakeConnections();
+    server.credential = { token: "x" };
+    renderPanel(server, "/connections/conn-ex");
+    await screen.findByRole("heading", { level: 1, name: "Example Ads (Studio)" });
+    fireEvent.click(screen.getByRole("button", { name: "Assign" }));
+    const dialog = await screen.findByRole("dialog", { name: "Assign to a project" });
+    const part = await within(dialog).findByLabelText("What to assign");
+    expect(server.requests).toContain("POST /api/connections/conn-ex/discover");
+    expect(
+      within(part)
+        .getAllByRole("option")
+        .map((o) => o.textContent),
+    ).toEqual(["Studio spare (act_9)"]);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    expect(server.bindingBodies).toEqual([]);
+  });
+
+  it("disables Test, Find apps and campaigns and Assign until a credential is saved and says why", async () => {
+    renderPanel(new FakeConnections(), "/connections/conn-ex");
+    await screen.findByRole("heading", { level: 1, name: "Example Ads (Studio)" });
+    for (const name of ["Test", "Find apps and campaigns", "Assign"]) {
+      expect(screen.getByRole("button", { name })).toBeDisabled();
+    }
+    expect(
+      screen.getByText(/Save a credential to test it, find apps and campaigns, and assign them\./),
+    ).toBeInTheDocument();
+    // R-12: "Discover" is gone from every connection page
+    expect(screen.queryByRole("button", { name: "Discover" })).toBeNull();
+  });
+
+  it("gives a project-only connection no Assign: it belongs to its project (P13.20)", async () => {
+    const server = new FakeConnections();
+    server.credential = { token: "x" };
+    server.detail = ((original) => () => {
+      const d = original();
+      return {
+        ...d,
+        connection: { ...d.connection, level: "project", owner_project_id: "p-snap" },
+        bindings: [],
+      };
+    })(server.detail.bind(server));
+    renderPanel(server, "/connections/conn-ex");
+    const heading = await screen.findByRole("heading", { level: 1, name: "Example Ads (Studio)" });
+    const actions = within(heading.closest("header") ?? document.body).getByRole("group", {
+      name: "Connection actions",
+    });
+    expect(within(actions).queryByRole("button", { name: "Assign" })).toBeNull();
+    const owner = await screen.findByText(/Everything this key reads goes to that project/);
+    expect(within(owner).getByRole("link", { name: "Snap Notes" })).toHaveAttribute(
+      "href",
+      "/projects/p-snap/sources",
+    );
+    expect(screen.queryByText("Not assigned to a project yet")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Assign to a project" })).toBeNull();
+  });
+
+  it("gives an unassigned connection an empty state with Assign to a project", async () => {
+    const server = new FakeConnections();
+    server.credential = { token: "x" };
+    server.detail = ((original) => () => ({ ...original(), bindings: [] }))(
+      server.detail.bind(server),
+    );
+    renderPanel(server, "/connections/conn-ex");
+    await screen.findByText("Not assigned to a project yet");
+    fireEvent.click(screen.getByRole("button", { name: "Assign to a project" }));
+    expect(await screen.findByRole("dialog", { name: "Assign to a project" })).toBeInTheDocument();
+  });
+});
+
+const IDLE: SyncInfo = {
+  activity: "idle",
+  has_data: false,
+  feeds_total: 2,
+  feeds_done: 0,
+  feeds_failed: 0,
+  next_run_at: null,
+  covered_through: null,
+  can_sync_now: true,
+};
+
+describe("connection state words (P13.10)", () => {
+  const now = new Date("2026-10-31T12:00:00Z");
+  const base = {
+    status: "active",
+    expires_at: null,
+    credential_set: true,
+    needs_sign_in: false,
+    demo: false,
+    sync: { ...IDLE, has_data: true },
+  };
+
+  it("names every status with words", () => {
+    expect(connectionHealth({ ...base, credential_set: false }, now)).toEqual({
+      kind: "no_credential",
+      text: "No credential",
+    });
+    expect(connectionHealth({ ...base, status: "auth_error" }, now).kind).toBe("attention");
+    expect(connectionHealth({ ...base, expires_at: "2026-10-01T00:00:00Z" }, now)).toEqual({
+      kind: "attention",
+      text: "Expired",
+    });
+    expect(connectionHealth({ ...base, expires_at: "2026-11-05T00:00:00Z" }, now)).toEqual({
+      kind: "expiring",
+      text: "Expires in 5 days",
+    });
+    expect(connectionHealth({ ...base, status: "untested" }, now)).toEqual({
+      kind: "untested",
+      text: "Key not tested",
+    });
+    // P13.25, R-02: a saved OAuth client without its sign-in is never "Connected" or "Not tested"
+    expect(
+      connectionHealth({ ...base, status: "untested", needs_sign_in: true, sync: IDLE }, now),
+    ).toEqual({ kind: "needs_sign_in", text: "Needs sign-in" });
+    expect(connectionHealth(base, now)).toEqual({ kind: "data", text: "Data available" });
+  });
+
+  // Regression (P13.27, R-04): a demo connection has no credential and read "No credential"
+  it("reads a demo connection as Demo data that never syncs", () => {
+    const demo = {
+      ...base,
+      source: "revenuecat",
+      credential_set: false,
+      demo: true,
+      last_sync_at: null,
+      sync: { ...IDLE, can_sync_now: false },
+    };
+    expect(connectionHealth(demo, now)).toEqual({ kind: "demo", text: "Demo data" });
+    expect(syncLine(demo, now)).toBeNull();
+    expect(firstSyncLine({ ...demo, display_name: "RevenueCat" }, now)).toBeNull();
+    expect(noSyncReason(demo, now)).toBe("Sample data, never syncs");
+    // a real problem still comes first; demo ranks next to data
+    expect(combinedHealth([demo, { ...base, status: "auth_error" }], now)?.kind).toBe("attention");
+    expect(combinedHealth([demo, base], now)?.kind).toBe("data");
+    const card = {
+      source: "revenuecat",
+      connections: [
+        {
+          connection_id: "conn-rc",
+          display_name: "RevenueCat",
+          level: "project" as const,
+          owner_project_id: "p-1",
+          status: "active",
+          credential_set: false,
+          needs_sign_in: false,
+          expires_at: null,
+        },
+      ],
+    } as unknown as Parameters<typeof cardHealth>[0];
+    const summary = {
+      ...demo,
+      connection_id: "conn-rc",
+    } as unknown as ConnectionSummary;
+    expect(cardHealth(card, [summary], now)).toEqual({ kind: "demo", text: "Demo data" });
+    expect(cardHealth(card, [], now)).toBeNull();
+  });
+
+  it("says when the last sync was, relative within a week", () => {
+    expect(lastSyncText(null, now)).toBe("Never");
+    expect(lastSyncText("2026-10-31T11:59:40Z", now)).toBe("Just now");
+    expect(lastSyncText("2026-10-31T11:48:00Z", now)).toBe("12 min ago");
+    expect(lastSyncText("2026-10-31T09:00:00Z", now)).toBe("3 h ago");
+    expect(lastSyncText("2026-10-30T12:00:00Z", now)).toBe("1 day ago");
+    expect(lastSyncText("2026-10-26T12:00:00Z", now)).toBe("5 days ago");
+    expect(lastSyncText("2026-10-02T08:00:00Z", now)).toBe("Oct 2, 2026");
+  });
+});
+
+describe("data readiness (P13.18)", () => {
+  const now = new Date("2026-10-31T12:00:00Z");
+  const verified = {
+    source: "example_ads",
+    status: "active",
+    expires_at: null,
+    credential_set: true,
+    needs_sign_in: false,
+    demo: false,
+    last_sync_at: null,
+    sync: IDLE,
+  };
+
+  it("an accepted key moves Key verified → First sync queued → Syncing → Data available", () => {
+    expect(dataState(IDLE)).toEqual({ kind: "verified", text: "Key verified" });
+    expect(dataState({ ...IDLE, activity: "queued" })).toEqual({
+      kind: "queued",
+      text: "First sync queued",
+    });
+    // P13.25: a first sync the scheduler has set a time for is queued too
+    expect(dataState({ ...IDLE, next_run_at: "2026-10-31T12:20:00Z" })).toEqual({
+      kind: "queued",
+      text: "First sync queued",
+    });
+    expect(dataState({ ...IDLE, activity: "running" })).toEqual({
+      kind: "syncing",
+      text: "Syncing",
+    });
+    expect(dataState({ ...IDLE, has_data: true, activity: "running" })).toEqual({
+      kind: "data",
+      text: "Data available",
+    });
+    // never a bare "Connected", and never "Data available" before a pull finished
+    for (const activity of ["idle", "queued", "running"] as const) {
+      expect(connectionHealth({ ...verified, sync: { ...IDLE, activity } }, now).text).not.toMatch(
+        /^Connected$|Data available/,
+      );
+    }
+  });
+
+  it("one sync line per state, the next run in local time with UTC on hover", () => {
+    expect(syncLine(verified, now)).toEqual({ text: "Waiting for first sync" });
+    const soon = { ...verified, sync: { ...IDLE, next_run_at: "2026-10-31T12:20:00Z" } };
+    const waiting = syncLine(soon, now);
+    expect(waiting?.text).toMatch(/^Starts .+ \(in about 20 min\)$/);
+    expect(waiting?.title).toBe("2026-10-31 12:20 UTC");
+    const local = new Date("2026-10-31T12:20:00Z").toLocaleString(undefined, {
+      hour: "numeric",
+      minute: "2-digit",
+    });
+    expect(waiting?.text).toContain(local);
+    // R-25: the badge says "First sync queued"; the line says only when it starts
+    expect(syncLine({ ...verified, sync: { ...IDLE, activity: "queued" } }, now)).toEqual({
+      text: "Starts in a moment",
+    });
+    expect(syncLine({ ...verified, sync: { ...IDLE, feeds_total: 0 } }, now)).toEqual({
+      text: "Paused: every data feed is off",
+    });
+    expect(syncLine({ ...verified, source: "google_ads", needs_sign_in: true }, now)).toEqual({
+      text: "Syncs after Google sign-in",
+    });
+    expect(
+      syncLine({ ...verified, sync: { ...IDLE, activity: "running", feeds_done: 1 } }, now),
+    ).toEqual({ text: "Syncing… 1 of 2 data feeds" });
+    const ready = {
+      ...verified,
+      last_sync_at: "2026-10-31T11:48:00Z",
+      sync: {
+        ...IDLE,
+        has_data: true,
+        feeds_done: 2,
+        feeds_failed: 0,
+        covered_through: "2026-10-30",
+        next_run_at: "2026-10-31T15:00:00Z",
+      },
+    };
+    const line = syncLine(ready, now);
+    expect(line?.text).toMatch(
+      /^Data through Oct 30, 2026 · last sync 12 min ago · next sync .+ \(in about 3 h\)$/,
+    );
+    expect(line?.title).toBe("2026-10-31 15:00 UTC");
+    expect(syncLine({ ...ready, sync: { ...ready.sync, activity: "running" } }, now)?.text).toBe(
+      "Data through Oct 30, 2026 · last sync 12 min ago · syncing now",
+    );
+    // the credential is the problem: the badge says so, no sync line
+    expect(syncLine({ ...verified, credential_set: false }, now)).toBeNull();
+    expect(syncLine({ ...verified, status: "auth_error" }, now)).toBeNull();
+    expect(syncLine({ ...verified, status: "untested" }, now)).toBeNull();
+  });
+
+  it("says when a run is due and which day the data reaches", () => {
+    expect(nextRunText("2026-10-31T11:59:00Z", now).text).toBe("any moment now");
+    expect(nextRunText("2026-11-02T12:00:00Z", now).text).toMatch(/\(in about 2 days\)$/);
+    expect(dayText("2026-10-30")).toBe("Oct 30, 2026");
+    expect(firstSyncText(undefined)).toBe("Checking when the first sync starts…");
+    expect(firstSyncText(IDLE)).toBe("No first sync is planned yet: use Sync now to start it.");
+    expect(firstSyncText({ ...IDLE, activity: "queued" })).toBe(
+      "The first sync is queued and starts in a moment.",
+    );
+    expect(firstSyncText({ ...IDLE, next_run_at: "2026-10-31T12:20:00Z" }, now)).toMatch(
+      /^The first sync starts at .+ \(in about 20 min\)\.$/,
+    );
+  });
+
+  // Regression (P13.31, R-06, V-01): a key that just passed its test has its first sync planned for
+  // that moment; no screen says "No first sync is planned yet" or a clock time that has passed.
+  it("says a first sync planned for now starts in a moment on every screen", () => {
+    const planned = { ...IDLE, next_run_at: "2026-10-31T12:00:00Z" };
+    expect(firstSyncText(planned, now)).toBe("The first sync starts in a moment.");
+    const c = { ...verified, display_name: "RevenueCat", sync: planned };
+    expect(connectionHealth(c, now).text).toBe("First sync queued");
+    expect(syncLine(c, now)?.text).toBe("Starts in a moment");
+    expect(firstSyncLine(c, now)).toBe("First sync starts in a moment");
+    expect(noSyncReason(c, now)).toBeNull();
+    for (const text of [
+      firstSyncText(planned, now),
+      syncLine(c, now)?.text,
+      firstSyncLine(c, now),
+    ]) {
+      expect(text).not.toMatch(/No first sync|any moment now|planned yet/);
+    }
+  });
+
+  it("Sync now on the connection page queues a sync and the state follows", async () => {
+    vi.useFakeTimers({ now: new Date("2026-10-31T12:00:00Z"), toFake: ["Date"] });
+    try {
+      const server = new FakeConnections();
+      server.credential = { token: "x" };
+      server.lastSyncAt = null;
+      server.sync = { ...IDLE, next_run_at: "2026-10-31T12:20:00Z" };
+      renderPanel(server, "/connections/conn-ex");
+      const heading = await screen.findByRole("heading", {
+        level: 1,
+        name: "Example Ads (Studio)",
+      });
+      const banner = heading.closest("header");
+      if (banner === null) throw new Error("no header");
+      const header = within(banner);
+      expect(header.getByText("First sync queued")).toBeInTheDocument();
+      expect(header.queryByText("Connected")).toBeNull();
+      expect(header.getByText(/^Starts .+ \(in about 20 min\)$/)).toHaveAttribute(
+        "title",
+        "2026-10-31 12:20 UTC",
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Sync now" }));
+      expect(
+        await header.findByText("Starts in a moment", { selector: "[data-sync-line]" }),
+      ).toBeInTheDocument();
+      expect(server.syncRequests).toBe(1);
+      // R-25: queued is not "in progress"
+      expect(screen.getByRole("button", { name: "Sync queued" })).toBeDisabled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("the Connections list shows the sync line instead of a bare last sync", async () => {
+    vi.useFakeTimers({ now: new Date("2026-10-31T12:00:00Z"), toFake: ["Date"] });
+    try {
+      const server = new FakeConnections();
+      server.credential = { token: "x" };
+      server.lastSyncAt = null;
+      server.sync = { ...IDLE, activity: "running", feeds_done: 1 };
+      renderPanel(server, "/connections");
+      const row = (await screen.findByRole("link", { name: "Example Ads (Studio)" })).closest("tr");
+      expect(row).not.toBeNull();
+      const cells = within(row as HTMLElement);
+      expect(cells.getByText("Syncing")).toBeInTheDocument();
+      expect(cells.getByText("Syncing… 1 of 2 data feeds")).toBeInTheDocument();
+      expect(cells.queryByText("Never")).toBeNull();
+      expect(screen.getByRole("columnheader", { name: "Sync" })).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("one source state everywhere (P13.25)", () => {
+  const now = new Date("2026-10-31T12:00:00Z");
+
+  it("names each feed's own state, so the rows agree with the header (R-05)", () => {
+    const base = stream("customers", "6h", NO_BACKFILL);
+    expect(feedStatus({ ...base, activity: "running" }, [])).toBe("Syncing…");
+    expect(feedStatus({ ...base, activity: "queued" }, [])).toBe("First sync queued");
+    expect(
+      feedStatus({ ...base, activity: "queued", last_success_at: "2026-10-31T11:00:00Z" }, []),
+    ).toBe("Sync queued");
+    expect(feedStatus(base, [])).toBe("Waiting for first sync");
+    expect(feedStatus({ ...base, last_success_at: "2026-10-31T11:00:00Z" }, [])).toBe("Synced");
+    expect(feedStatus({ ...base, enabled: false, activity: "running" }, [])).toBe("Off");
+    expect(feedStatus(base, [], { needs_sign_in: true, source: "tiktok_ads" })).toBe(
+      "Waits for TikTok sign-in",
+    );
+  });
+
+  it("says why there is no next sync instead of 'Not scheduled' (R-02)", () => {
+    const c = {
+      source: "google_ads",
+      status: "active",
+      expires_at: null,
+      credential_set: true,
+      needs_sign_in: false,
+      demo: false,
+      sync: { ...IDLE },
+    };
+    expect(noSyncReason({ ...c, status: "untested", needs_sign_in: true }, now)).toBe(
+      "Waits for Google sign-in",
+    );
+    expect(noSyncReason({ ...c, sync: { ...IDLE, feeds_total: 0 } }, now)).toBe(
+      "Paused: every data feed is off",
+    );
+    expect(noSyncReason({ ...c, status: "untested" }, now)).toBe("Waits for a key test");
+    expect(noSyncReason({ ...c, status: "auth_error" }, now)).toBe("Waits for a working key");
+    expect(noSyncReason(c, now)).toBe("Not planned yet; use Sync now");
+    expect(
+      noSyncReason({ ...c, sync: { ...IDLE, next_run_at: "2026-10-31T13:00:00Z" } }, now),
+    ).toBeNull();
+    expect(noSyncReason({ ...c, sync: { ...IDLE, activity: "queued" } }, now)).toBeNull();
+  });
+
+  it("reads Sync failed for the whole connection when a feed's newest pull failed (R-13)", () => {
+    const c = {
+      source: "revenuecat",
+      display_name: "RevenueCat",
+      status: "active",
+      expires_at: null,
+      credential_set: true,
+      needs_sign_in: false,
+      demo: false,
+      last_sync_at: null,
+      sync: { ...IDLE, feeds_failed: 1 },
+    };
+    const failed = { kind: "failed", text: "Sync failed" };
+    expect(dataState(c.sync)).toEqual(failed);
+    expect(connectionHealth(c, now)).toEqual(failed);
+    // with data too: a failed feed is never "Data available"
+    const stale = { ...c, sync: { ...IDLE, has_data: true, feeds_done: 1, feeds_failed: 1 } };
+    expect(connectionHealth(stale, now)).toEqual(failed);
+    // a retry that runs reads Syncing; a credential problem still comes first
+    expect(connectionHealth({ ...c, sync: { ...c.sync, activity: "running" } }, now).kind).toBe(
+      "syncing",
+    );
+    expect(connectionHealth({ ...c, status: "auth_error" }, now).kind).toBe("attention");
+    expect(connectionHealth({ ...c, status: "untested" }, now).kind).toBe("untested");
+    // a source's combined state names the failure before another connection's data
+    const fine = { ...c, sync: { ...IDLE, has_data: true, feeds_done: 2 } };
+    expect(combinedHealth([fine, c], now)).toEqual(failed);
+    // the sync lines and the Done step say so too
+    expect(syncLine(c, now)?.text).toBe("First sync failed for 1 of 2 data feeds");
+    expect(
+      syncLine({ ...c, sync: { ...c.sync, next_run_at: "2026-10-31T12:30:00Z" } }, now)?.text,
+    ).toMatch(/^First sync failed for 1 of 2 data feeds · next try .+\(in about 30 min\)$/);
+    expect(syncLine({ ...stale, last_sync_at: "2026-10-31T11:00:00Z" }, now)?.text).toBe(
+      "Last sync 1 h ago · 1 data feed failed",
+    );
+    expect(firstSyncLine(c, now)).toBe("First sync failed");
+    expect(firstSyncText(c.sync, now)).toBe(
+      "The first sync failed: open the connection to see why, or use Sync now to try again.",
+    );
+  });
+
+  it("the Connections list shows Sync failed, not Data available (R-13)", async () => {
+    const server = new FakeConnections();
+    server.credential = { token: "x" };
+    server.expiresAt = null;
+    server.sync = { ...server.sync, feeds_failed: 1 };
+    renderPanel(server, "/connections");
+    const table = await screen.findByRole("table", { name: "Saved connections" });
+    await waitFor(() => {
+      expect(within(table).getAllByRole("row")[1]).toHaveTextContent("Sync failed");
+    });
+    expect(within(table).getAllByRole("row")[1]).not.toHaveTextContent("Data available");
+  });
+
+  it("lists the owning project of a project-only connection; Not assigned only for an unbound shared one (R-03)", () => {
+    const names = new Map([["p-snap", "Snap Notes"]]);
+    expect(
+      connectionProjects({ level: "project", owner_project_id: "p-snap", projects: [] }, names),
+    ).toEqual([{ project_id: "p-snap", name: "Snap Notes" }]);
+    expect(
+      connectionProjects({ level: "account", owner_project_id: null, projects: [] }, names),
+    ).toEqual([]);
+    expect(
+      connectionProjects(
+        {
+          level: "project",
+          owner_project_id: "p-snap",
+          projects: [{ project_id: "p-snap", name: "Snap Notes", parts: 1 }],
+        },
+        names,
+      ),
+    ).toEqual([{ project_id: "p-snap", name: "Snap Notes" }]);
+  });
+
+  it("the Connections list shows the owner of a project-only key and Not assigned for an unbound shared one (R-03)", async () => {
+    const server = new FakeConnections();
+    server.credential = { token: "x" };
+    const shared = server.summary();
+    server.listed = [
+      { ...shared, connection_id: "conn-unbound", display_name: "Spare Ads", projects: [] },
+      {
+        ...shared,
+        connection_id: "conn-rc",
+        source: "revenuecat",
+        display_name: "RevenueCat (Snap)",
+        level: "project",
+        owner_project_id: "p-snap",
+        projects: [],
+      },
+    ];
+    renderPanel(server, "/connections");
+    const table = await screen.findByRole("table", { name: "Saved connections" });
+    const rc = within(table).getByRole("row", { name: /RevenueCat/ });
+    await waitFor(() => {
+      expect(within(rc).getByRole("listitem")).toHaveTextContent("Snap Notes");
+    });
+    expect(rc).not.toHaveTextContent("Not assigned");
+    expect(within(table).getByRole("row", { name: /Spare Ads/ })).toHaveTextContent("Not assigned");
   });
 });

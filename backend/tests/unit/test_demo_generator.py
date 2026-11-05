@@ -343,6 +343,23 @@ def test_project_ids_come_from_bindings_and_some_campaigns_stay_unassigned(demo:
     )
 
 
+def test_demo_connections_have_readable_names(demo: Demo) -> None:
+    # P13.32: the panel shows these names; never a raw source key or a project ID
+    engine = open_state(state_path(demo.folder))
+    try:
+        connections = ProjectStore(engine).snapshot().connections
+    finally:
+        engine.dispose()
+    names = {c.connection_id: c.display_name for c in connections}
+    assert names["conn-app_store_connect"] == "Demo Studio · App Store Connect"
+    assert names["conn-google_play"] == "Demo Studio · Google Play"
+    assert names["conn-meta_ads"] == "Demo Studio · Meta Ads"
+    assert names["conn-revenuecat-habit-harbor"] == "RevenueCat · Habit Harbor"
+    for c in connections:
+        assert c.source not in c.display_name, c.display_name
+        assert "prj-" not in c.display_name, c.display_name
+
+
 # --- determinism, idempotency and rebuild equality ----------------------------------------------------------
 
 

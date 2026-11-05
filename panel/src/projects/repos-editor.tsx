@@ -18,7 +18,9 @@ import {
   useGitHubConnections,
   useProjectRepos,
 } from "@/api/queries";
+import { QueryFallback } from "@/components/states";
 import { ErrorText, Field } from "@/components/form";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { splitList } from "@/lib/utils";
@@ -47,10 +49,10 @@ export function ReposEditor({ projectId }: { projectId: string }) {
   return (
     <div className="space-y-8">
       <section className="space-y-3" aria-label="Repositories">
-        {repos.isError ? <ErrorText>{repos.error.message}</ErrorText> : null}
+        <QueryFallback query={repos} label="repositories" />
         {repos.data === undefined ? null : <RepoTable projectId={projectId} repos={repos.data} />}
       </section>
-      {connections.isError ? <ErrorText>{connections.error.message}</ErrorText> : null}
+      <QueryFallback query={connections} label="GitHub connections" />
       {connections.data === undefined ? null : (
         <>
           {connections.data.length === 0 ? null : (
@@ -205,9 +207,9 @@ function AddRepoForm({
       className="space-y-3 rounded-md border border-border p-4"
       onSubmit={(event) => void add(event)}
       noValidate
-      aria-label="Add a repository"
+      aria-label="Add repository"
     >
-      <h3 className="font-semibold">Add a repository</h3>
+      <h3 className="font-semibold">Add repository</h3>
       <Field label="GitHub token">
         {(id) => (
           <select
@@ -297,7 +299,7 @@ function AddRepoForm({
       </Field>
       {error === null ? null : <ErrorText>{error}</ErrorText>}
       {saved === null ? null : <p role="status">Added {saved}.</p>}
-      <Button type="submit">Add the repository</Button>
+      <Button type="submit">Add repository</Button>
     </form>
   );
 }
@@ -353,17 +355,29 @@ function TokenSection({ connections }: { connections: GitHubConnectionInfo[] }) 
         className="space-y-3 rounded-md border border-border p-4"
         onSubmit={(event) => void connect(event)}
         noValidate
-        aria-label="Connect a GitHub token"
+        aria-label="Connect GitHub token"
       >
         <p className="text-sm">
           Create a{" "}
           <a href={TOKEN_GUIDE} target="_blank" rel="noreferrer" className="underline">
             fine-grained personal access token
           </a>{" "}
-          for the owner or organization of the repositories, with Contents and Metadata set to
-          read-only. One token reaches one owner; add one token per organization. MIA never writes
-          to a repository.
+          with <strong>Contents</strong> and <strong>Metadata</strong> set to read-only. Each token
+          covers one GitHub user or organization; add one per organization.
         </p>
+        <Badge variant="muted">Read-only: MIA never writes to your repositories</Badge>
+        <Field label="Name (optional)" hint="For example the organization's name.">
+          {(id, hintId) => (
+            <Input
+              id={id}
+              aria-describedby={hintId}
+              value={name}
+              onChange={(event) => {
+                setName(event.target.value);
+              }}
+            />
+          )}
+        </Field>
         <Field label="Token">
           {(id) => (
             <Input
@@ -377,20 +391,8 @@ function TokenSection({ connections }: { connections: GitHubConnectionInfo[] }) 
             />
           )}
         </Field>
-        <Field label="Name" hint="Optional, for example the organization's name.">
-          {(id, hintId) => (
-            <Input
-              id={id}
-              aria-describedby={hintId}
-              value={name}
-              onChange={(event) => {
-                setName(event.target.value);
-              }}
-            />
-          )}
-        </Field>
         {error === null ? null : <ErrorText>{error}</ErrorText>}
-        <Button type="submit">Connect the token</Button>
+        <Button type="submit">Connect token</Button>
       </form>
     </section>
   );
@@ -428,7 +430,7 @@ function RenewToken({ connection }: { connection: GitHubConnectionInfo }) {
   return (
     <details>
       <summary className="cursor-pointer text-muted-foreground">
-        Replace the token of {connection.display_name}
+        Replace token for {connection.display_name}
       </summary>
       <form className="mt-2 space-y-2" onSubmit={(event) => void renew(event)} noValidate>
         <Field label={`New token for ${connection.display_name}`}>
@@ -447,7 +449,7 @@ function RenewToken({ connection }: { connection: GitHubConnectionInfo }) {
         {error === null ? null : <ErrorText>{error}</ErrorText>}
         {saved ? <p role="status">Token replaced.</p> : null}
         <Button type="submit" size="sm">
-          Save the new token
+          Save new token
         </Button>
       </form>
     </details>

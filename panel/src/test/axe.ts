@@ -7,13 +7,26 @@ import { expect } from "vitest";
 // here; the theme tokens test checks the contrast of every token pair instead.
 const TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"];
 
+// axe-core allows one run at a time and rejects a second with "Axe is already running". A test that
+// times out or fails leaves its run going, so every run starts only after the previous one settled,
+// whether it resolved or rejected; one slow audit can then never fail the next test (P13.35).
+let previousRun: Promise<unknown> = Promise.resolve();
+
+function runAxe(root: Element): Promise<axe.AxeResults> {
+  const run = previousRun.then(() =>
+    axe.run(root, {
+      runOnly: { type: "tag", values: TAGS },
+      rules: { "color-contrast": { enabled: false }, region: { enabled: false } },
+      resultTypes: ["violations"],
+    }),
+  );
+  previousRun = run.catch(() => undefined);
+  return run;
+}
+
 /** Run axe over a rendered page; one line per critical or serious finding. */
 export async function blockingFindings(root: Element = document.body): Promise<string[]> {
-  const result = await axe.run(root, {
-    runOnly: { type: "tag", values: TAGS },
-    rules: { "color-contrast": { enabled: false }, region: { enabled: false } },
-    resultTypes: ["violations"],
-  });
+  const result = await runAxe(root);
   return result.violations
     .filter((v) => v.impact === "critical" || v.impact === "serious")
     .map(

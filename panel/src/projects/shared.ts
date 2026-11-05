@@ -3,10 +3,10 @@
 import { useQueryClient } from "@tanstack/react-query";
 
 import type { BindingCreate, ProjectDetail } from "@/api/client";
-import { PROJECTS_QUERY_KEY, projectQueryKey } from "@/api/queries";
+import { CONNECTIONS_QUERY_KEY, PROJECTS_QUERY_KEY, projectQueryKey } from "@/api/queries";
+import { formatAccountId } from "@/lib/ad-account";
 
-export const SELECT_CLASS =
-  "flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none";
+export { SELECT_CLASS } from "@/theme/controls";
 
 /** What part of a connection a binding selects, in the words the panel uses. */
 export const SELECTOR_LABELS: Record<BindingCreate["selector_type"], string> = {
@@ -23,12 +23,67 @@ export const SELECTOR_LABELS: Record<BindingCreate["selector_type"], string> = {
   repo: "Repository",
 };
 
-/** Keeps the project's cached detail and the project list in step after a change. */
+/**
+ * Keeps the project's cached detail, the project list and the connections (each lists the projects it
+ * feeds, so an assignment changes it; P13.24) in step after a change.
+ */
 export function useProjectUpdate(onChange?: (detail: ProjectDetail) => void) {
   const queryClient = useQueryClient();
   return (detail: ProjectDetail) => {
     queryClient.setQueryData(projectQueryKey(detail.project.project_id), detail);
     void queryClient.invalidateQueries({ queryKey: PROJECTS_QUERY_KEY, exact: true });
+    void queryClient.invalidateQueries({ queryKey: CONNECTIONS_QUERY_KEY, exact: true });
     onChange?.(detail);
   };
+}
+
+/** How one assigned part reads on the Sources tab: what it brings, then its ID (P13.20, V-05). */
+const ASSIGNED_WORDS: Record<BindingCreate["selector_type"], string> = {
+  store_app: "App",
+  ad_account: "Campaigns in",
+  campaign: "Campaign",
+  rc_project: "RevenueCat project",
+  adapty_app: "Adapty app",
+  superwall_app: "Superwall application",
+  ga4_property: "GA4 property",
+  bq_dataset: "BigQuery dataset",
+  ad_unit: "Ad unit",
+  mmp_app: "App",
+  repo: "Repository",
+};
+
+/**
+ * One assigned part in plain words with its ID apart, e.g. `{ words: "Campaigns in", name: null,
+ * id: "act_123" }`; with the name the source reported (P13.26, R-27) `name` is "Snap Notes Ads" and `id`
+ * is written the network's way ("123-456-7890").
+ */
+export interface AssignedPart {
+  words: string;
+  name: string | null;
+  id: string;
+}
+
+/**
+ * The parts of a connection assigned to a project, in plain words ("Campaigns in Snap Notes Ads
+ * (123-456-7890)", "Campaigns in act_123", "App …").
+ */
+export function assignedParts(
+  bindings: readonly {
+    source?: string;
+    selector_type: string;
+    selector_value: string;
+    name?: string | null;
+  }[],
+): AssignedPart[] {
+  return bindings.map((b) => ({
+    words:
+      b.selector_type in ASSIGNED_WORDS
+        ? ASSIGNED_WORDS[b.selector_type as BindingCreate["selector_type"]]
+        : "Part",
+    name: b.name ?? null,
+    id:
+      b.selector_type === "ad_account"
+        ? formatAccountId(b.source ?? "", b.selector_value)
+        : b.selector_value,
+  }));
 }

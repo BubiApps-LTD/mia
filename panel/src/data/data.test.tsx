@@ -22,6 +22,13 @@ const HOSTILE = "<img src=x onerror=alert(1)>";
 class FakeData {
   requests: { method: string; path: string; query: string; body: unknown }[] = [];
   generation: number | null = 4;
+  /** P13.18: saved connections (`/api/connections`); none by default. */
+  connections: {
+    connection_id: string;
+    display_name: string;
+    credential_set: boolean;
+    sync: { activity: "idle" | "queued" | "running" };
+  }[] = [];
 
   catalog(): DataCatalog {
     return {
@@ -165,6 +172,7 @@ class FakeData {
       return json(this.rows(query.project, [["222", null]]));
     }
     if (url.pathname === "/api/projects") return json([]);
+    if (url.pathname === "/api/connections") return json(this.connections);
     if (url.pathname === "/api/setup") return json({ completed: true });
     return json({ detail: `unexpected ${request.method} ${url.pathname}` }, 500);
   };
@@ -194,11 +202,11 @@ describe("data page", () => {
   it("browses the catalog, a column dictionary and a project-scoped preview", async () => {
     const server = new FakeData();
     renderPanel(server);
-    await screen.findByRole("heading", { level: 1, name: "Data" });
+    await screen.findByRole("heading", { level: 1, name: "Data explorer" });
     const tables = await screen.findByRole("list", { name: "Tables" });
     expect(within(tables).getAllByRole("listitem")).toHaveLength(2);
-    expect(screen.getByText(/As of warehouse generation 4/)).toHaveTextContent(
-      "published 2026-10-31 09:00 UTC",
+    expect(screen.getByText(/Published snapshot 4/)).toHaveTextContent(
+      /· Oct 31(, 2026)?, 9:00 AM/,
     );
 
     fireEvent.change(screen.getByLabelText("Layer"), { target: { value: "raw" } });
@@ -207,7 +215,7 @@ describe("data page", () => {
     fireEvent.change(screen.getByLabelText("Search tables"), { target: { value: "campaigns of" } });
     expect(within(tables).getAllByRole("listitem")).toHaveLength(1);
 
-    fireEvent.change(screen.getByLabelText("Scope"), { target: { value: "p-snap" } });
+    fireEvent.change(screen.getByLabelText("Project"), { target: { value: "p-snap" } });
     fireEvent.click(within(tables).getByRole("button", { name: "core.ad_campaigns" }));
     const dictionary = await screen.findByRole("table", { name: "Column dictionary" });
     expect(dictionary).toHaveTextContent("campaign_id");
@@ -224,9 +232,11 @@ describe("data page", () => {
 
   it("shows the freshness of every stream and the recorded gaps", async () => {
     renderPanel(new FakeData());
-    const streams = await screen.findByRole("table", { name: "Streams" });
+    const streams = await screen.findByRole("table", { name: "Data feeds" });
     expect(streams).toHaveTextContent("meta_ads/campaigns");
-    expect(streams).toHaveTextContent("2026-10-30 05:05 UTC");
+    // local time in the cell, the exact UTC time on hover (U-55)
+    expect(streams).toHaveTextContent(/Oct 30(, 2026)?, 5:05 AM/);
+    expect(within(streams).getAllByTitle("2026-10-30 05:05 UTC").length).toBeGreaterThan(0);
     expect(streams).toHaveTextContent("0 open, 1 permanent");
     const gaps = screen.getByRole("list", { name: "Gaps" });
     expect(gaps).toHaveTextContent("2026-09-20 · permanent · the source's retention window closed");
@@ -236,7 +246,7 @@ describe("data page", () => {
     const server = new FakeData();
     renderPanel(server);
     await screen.findByRole("list", { name: "Tables" });
-    fireEvent.change(screen.getByLabelText("Scope"), { target: { value: "p-snap" } });
+    fireEvent.change(screen.getByLabelText("Project"), { target: { value: "p-snap" } });
     fireEvent.change(screen.getByLabelText("SQL"), {
       target: { value: "SELECT campaign_id, name FROM core.ad_campaigns" },
     });
@@ -268,12 +278,63 @@ describe("data page", () => {
     const server = new FakeData();
     server.generation = null;
     renderPanel(server);
-    await screen.findByText(/Nothing has been pulled into the warehouse yet/);
+    await screen.findByText(/No data yet\. Connect a source and MIA starts the first sync/);
+    expect(screen.getByRole("link", { name: "Connect a source" })).toHaveAttribute(
+      "href",
+      "/connections",
+    );
   });
 
-  it("is linked from the Projects page", async () => {
+  it("with a connected source, says its first sync hasn't finished instead of 'Connect a source' (P13.18)", async () => {
+    const server = new FakeData();
+    server.generation = null;
+    server.connections = [
+      {
+        connection_id: "conn-rc",
+        display_name: "RevenueCat",
+        credential_set: true,
+        sync: { activity: "queued" },
+      },
+      {
+        connection_id: "conn-x",
+        display_name: "Unsaved",
+        credential_set: false,
+        sync: { activity: "idle" },
+      },
+    ];
+    renderPanel(server);
+    await screen.findByText(
+      "RevenueCat is connected. Its first sync hasn't finished yet; tables appear here when it does.",
+    );
+    expect(screen.getByRole("link", { name: "View sync status" })).toHaveAttribute(
+      "href",
+      "/connections/conn-rc",
+    );
+    expect(screen.queryByRole("link", { name: "Connect a source" })).toBeNull();
+    expect(screen.queryByText(/Connect a source and MIA/)).toBeNull();
+  });
+
+  it("shows identifiers in mono in compact tables (P13.12)", async () => {
+    renderPanel(new FakeData());
+    const tables = await screen.findByRole("list", { name: "Tables" });
+    fireEvent.click(within(tables).getByRole("button", { name: "core.ad_campaigns" }));
+    const dictionary = await screen.findByRole("table", { name: "Column dictionary" });
+    expect(within(dictionary).getByText("campaign_id")).toHaveClass("font-mono");
+    const preview = await screen.findByRole("table", { name: "Preview of core.ad_campaigns" });
+    for (const header of within(preview).getAllByRole("columnheader")) {
+      expect(header).toHaveClass("font-mono");
+    }
+    const streams = screen.getByRole("table", { name: "Data feeds" });
+    expect(within(streams).getByText("meta_ads/campaigns")).toHaveClass("font-mono");
+    // compact rows: no cell keeps the default padding of the kit table
+    for (const cell of within(streams).getAllByRole("cell")) {
+      expect(cell).toHaveClass("py-1");
+    }
+  });
+
+  it("is linked from the sidebar (P13.04)", async () => {
     renderPanel(new FakeData(), "/");
-    const nav = await screen.findByRole("navigation", { name: "Panel sections" });
+    const nav = await screen.findByRole("navigation", { name: "Main" });
     expect(within(nav).getByRole("link", { name: "Data" })).toHaveAttribute("href", "/data");
   });
 });
