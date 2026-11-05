@@ -79,7 +79,7 @@ import {
   type ThemePreference,
   useThemePreference,
 } from "@/theme/theme";
-import { ThemeSelect } from "@/theme/theme-select";
+import { ThemeToggle } from "@/theme/theme-toggle";
 
 const ICONS: Record<NavKey, LucideIcon> = {
   projects: FolderIcon,
@@ -93,7 +93,8 @@ const ICONS: Record<NavKey, LucideIcon> = {
 
 /**
  * The frame of the pages outside the shell (P13.04): login, the setup wizard and anything shown
- * before the browser is known to be signed in. Theme and Sign out stay reachable here.
+ * before the browser is known to be signed in. The theme switch (sun/moon, V-14) and Sign out stay
+ * reachable here.
  */
 export function OuterFrame({ children }: { children: ReactNode }) {
   return (
@@ -101,7 +102,7 @@ export function OuterFrame({ children }: { children: ReactNode }) {
       <header className="mx-auto flex max-w-5xl items-center justify-between gap-4 px-6 pt-4">
         <BrandLogo variant="mark" />
         <div className="flex items-center gap-4">
-          <ThemeSelect />
+          <ThemeToggle />
           <SignOutButton />
         </div>
       </header>

@@ -15,7 +15,7 @@ import {
   type StreamInfo,
   type SyncInfo,
 } from "@/api/client";
-import { feedName, scheduleOptions, scheduleText } from "@/connections/feeds";
+import { feedName, keyWorksText, scheduleOptions, scheduleText } from "@/connections/feeds";
 import { expiryText } from "@/connections/shared";
 import {
   connectionHealth,
@@ -634,6 +634,19 @@ describe("connections", () => {
       "2d",
       "7d",
     ]);
+  });
+
+  // P13.22 (V-33): a passed "Test and save" says what the key reads, inline, not only in a toast
+  it("says what a working key reads, from the turned-on feeds", () => {
+    const feed = (name: string, enabled = true) => ({ name, enabled });
+    expect(
+      keyWorksText([feed("customers"), feed("subscriptions"), feed("products"), feed("x", false)]),
+    ).toBe("Key works · reads customers, subscriptions and products");
+    expect(keyWorksText([feed("skan_postbacks")])).toBe("Key works · reads SKAN postbacks");
+    expect(keyWorksText([feed("customer_attributes"), feed("ios_installs")])).toBe(
+      "Key works · reads customer attributes and iOS installs",
+    );
+    expect(keyWorksText([])).toBe("Key works");
   });
 
   it("shows token expiry in the past as expired", () => {

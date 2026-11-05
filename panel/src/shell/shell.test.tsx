@@ -406,7 +406,21 @@ describe("redirects and the frame outside the shell (P13.04)", () => {
     await screen.findByRole("heading", { level: 1, name: "Sign in to MIA" });
     expect(screen.queryByRole("navigation", { name: "Main" })).toBeNull();
     expect(screen.queryByRole("navigation", { name: "Breadcrumb" })).toBeNull();
-    expect(screen.getByLabelText("Theme")).toBeInTheDocument();
+    // P13.22 (V-14): a centered card with the logo, a sun/moon switch instead of a native select
+    const card = screen.getByRole("region", { name: "Sign in to MIA" });
+    expect(card).toHaveAttribute("data-sign-in-card");
+    expect(card.querySelector("img")).toHaveAttribute("src", "/brand/mia-logo.svg");
+    expect(screen.queryByRole("combobox")).toBeNull();
+    expect(screen.getByRole("button", { name: /^Switch to (dark|light) theme$/ })).toBeVisible();
+    // the password can be shown and hidden again
+    const password = screen.getByLabelText("Password");
+    expect(password).toHaveAttribute("type", "password");
+    fireEvent.click(screen.getByRole("button", { name: "Show password" }));
+    expect(password).toHaveAttribute("type", "text");
+    fireEvent.click(screen.getByRole("button", { name: "Hide password" }));
+    expect(password).toHaveAttribute("type", "password");
+    expect(screen.getByRole("button", { name: "Sign in" })).toHaveClass("w-full");
+    await expectAccessible();
   });
 
   it("renders the setup wizard outside the shell", async () => {

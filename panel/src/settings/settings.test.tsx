@@ -12,6 +12,7 @@ import {
   setCsrfToken,
   type SettingsState,
 } from "@/api/client";
+import { KEY_LOSS_LINE } from "@/lib/key-loss";
 import { createAppRouter } from "@/router";
 import { expectAccessible } from "@/test/axe";
 
@@ -249,6 +250,9 @@ describe("settings sub-pages (P13.12)", () => {
       within(key).getByRole("heading", { name: "Copy key file off the server" }),
     ).toBeInTheDocument();
     expect(key).toHaveTextContent("scp you@your-server:/path/to/mia_master_key");
+    // P13.22 (V-09): the one key-loss line, the same as the wizard's key step; a restore needs no key
+    expect(within(key).getByText(KEY_LOSS_LINE)).toBeInTheDocument();
+    expect(key).not.toHaveTextContent(/can.t be restored/);
   });
 
   it("has no file to copy when the key comes from the environment", async () => {
@@ -273,6 +277,8 @@ describe("settings sub-pages (P13.12)", () => {
     expect(within(backups).getByRole("note")).toHaveTextContent(
       "Backups don't include your encryption key.",
     );
+    expect(within(backups).getByRole("note")).toHaveTextContent(KEY_LOSS_LINE);
+    expect(backups).not.toHaveTextContent(/can.t be restored/);
     expect(
       within(backups).getByRole("link", { name: "Where's my encryption key?" }),
     ).toHaveAttribute("href", "/settings/security");

@@ -5,9 +5,9 @@
 Welcome and admin password (``/api/auth/setup``) -> the generated master key, downloadable until the owner
 confirms the backup (contract B, ADR-0034, P13.05: a download after the first serve needs re-authentication)
 ->
-the first project (P13.06: it comes before the mode) -> "Try with demo data" loads the demo set next to it
-in the background and publishes a generation -> an agent token with client snippets -> done. Connect mode
-goes on to the project's sources instead. Every wizard route needs a session.
+"Try with demo data" right after the key (P13.22: no project of the owner's) loads the demo set in the
+background and publishes a generation -> an agent token with client snippets -> done. Connect mode goes on
+to the first project and its sources instead. Every wizard route needs a session.
 """
 
 import time
@@ -115,26 +115,22 @@ def test_wizard_end_to_end_in_demo_mode(fresh: TestClient, new_key_path: Path, d
     assert after["downloaded_at"] is not None
     assert key.material().hex() not in (data_dir / "state.sqlite").read_bytes().hex()
 
-    # 4. the first project comes before the demo-or-source choice (P13.06)
-    assert _post(fresh, "/api/setup/mode", {"mode": "demo"}).status_code == 409
-    created = _post(fresh, "/api/setup/project", {"name": "Snap Notes"})
-    assert created.status_code == 201
-    own_project = created.json()["project_id"]
-    assert created.json()["mode"] is None
-
-    # 5. mode: demo data, loaded in the background next to the project; completing early is refused
+    # 4. the demo-or-your-apps choice comes right after the key (P13.22, V-13): demo data loads in the
+    # background with no project of the owner's; completing early is refused
     state = _post(fresh, "/api/setup/mode", {"mode": "demo"}).json()
     assert state["mode"] == "demo"
+    assert state["project_id"] is None
     assert state["demo"]["status"] in {"running", "done"}
     state = _wait_for_demo(fresh)
     assert state["demo"] == {"status": "done", "error": None}
     # the other mode cannot be chosen once the demo data is in
     assert _post(fresh, "/api/setup/mode", {"mode": "connect"}).status_code == 409
-    # 6-7 are the connect flow: in demo mode the demo world brings its projects and sources; the owner's
-    # project stays
+    # 5-7 are the connect flow: in demo mode the demo world brings its projects and sources, and no empty
+    # project of the owner's is created
     assert _post(fresh, "/api/setup/project", {"name": "X"}).status_code == 409
     engine = fresh.app.state.state_engine  # type: ignore[attr-defined]
-    assert {p.project_id for p in ProjectStore(engine).snapshot().projects} == DEMO_PROJECTS | {own_project}
+    assert {p.project_id for p in ProjectStore(engine).snapshot().projects} == DEMO_PROJECTS
+    assert fresh.get("/api/setup").json()["project_id"] is None
     assert GenerationStore(engine).current() is not None
 
     # 8. connect your agent: the MCP tab's token flow (P2.12), shown once with the client snippets
@@ -208,8 +204,10 @@ def test_mia_init_marks_a_generated_key_for_the_wizard(tmp_path: Path) -> None:
 def test_connect_mode_creates_the_first_project(fresh: TestClient) -> None:
     assert fresh.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
     assert _post(fresh, "/api/setup/complete").status_code == 409
-    # the project comes first: no mode before it
-    assert _post(fresh, "/api/setup/mode", {"mode": "connect"}).status_code == 409
+    # P13.22: the choice comes first; "connect" without a project cannot finish yet
+    state = _post(fresh, "/api/setup/mode", {"mode": "connect"}).json()
+    assert (state["mode"], state["project_id"]) == ("connect", None)
+    assert _post(fresh, "/api/setup/complete").status_code == 409
     assert _post(fresh, "/api/setup/project", {"name": "  "}).status_code == 422
     created = _post(fresh, "/api/setup/project", {"name": "Snap Notes", "aliases": ["notes", "snap"]})
     assert created.status_code == 201
@@ -219,11 +217,17 @@ def test_connect_mode_creates_the_first_project(fresh: TestClient) -> None:
     assert project.project_id == project_id
     assert (project.name, project.aliases) == ("Snap Notes", ("notes", "snap"))
     assert _post(fresh, "/api/setup/project", {"name": "Again"}).status_code == 409
-    # a project without a mode cannot finish yet
+    assert fresh.get("/api/setup").json()["demo"]["status"] == "idle"
+    assert _post(fresh, "/api/setup/complete").json()["completed"] is True
+
+
+def test_a_project_from_before_the_choice_still_finishes(fresh: TestClient) -> None:
+    # an install that created its first project before P13.22 (project first, then the choice) carries on
+    assert fresh.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+    project_id = _post(fresh, "/api/setup/project", {"name": "Snap Notes"}).json()["project_id"]
     assert _post(fresh, "/api/setup/complete").status_code == 409
     state = _post(fresh, "/api/setup/mode", {"mode": "connect"}).json()
-    assert state["mode"] == "connect"
-    assert state["demo"]["status"] == "idle"
+    assert (state["mode"], state["project_id"]) == ("connect", project_id)
     assert _post(fresh, "/api/setup/complete").json()["completed"] is True
 
 
@@ -237,7 +241,6 @@ def test_a_failed_demo_load_is_reported_and_can_be_started_again(fresh: TestClie
             raise RuntimeError("disk full")
 
     fresh.app.state.demo_loader = DemoLoader(Path("/nowhere"), load=broken)  # type: ignore[attr-defined]
-    assert _post(fresh, "/api/setup/project", {"name": "Snap Notes"}).status_code == 201
     _post(fresh, "/api/setup/mode", {"mode": "demo"})
     state = _wait_for_demo(fresh)
     assert state["demo"] == {"status": "failed", "error": "RuntimeError: disk full"}
@@ -249,7 +252,7 @@ def test_a_failed_demo_load_is_reported_and_can_be_started_again(fresh: TestClie
 
 
 def test_the_choice_can_change_until_the_demo_data_starts_loading(fresh: TestClient) -> None:
-    # P13.06: Back in the wizard may revisit the choice; it never deletes the project
+    # P13.06/P13.22: Back in the wizard may revisit the choice; it never deletes the project
     assert fresh.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
     loads: list[Path] = []
 
@@ -257,8 +260,8 @@ def test_the_choice_can_change_until_the_demo_data_starts_loading(fresh: TestCli
         loads.append(folder)
 
     fresh.app.state.demo_loader = DemoLoader(Path("/nowhere"), load=held)  # type: ignore[attr-defined]
-    project_id = _post(fresh, "/api/setup/project", {"name": "Snap Notes"}).json()["project_id"]
     assert _post(fresh, "/api/setup/mode", {"mode": "connect"}).json()["mode"] == "connect"
+    project_id = _post(fresh, "/api/setup/project", {"name": "Snap Notes"}).json()["project_id"]
     switched = _post(fresh, "/api/setup/mode", {"mode": "demo"}).json()
     assert switched["mode"] == "demo"
     assert switched["project_id"] == project_id

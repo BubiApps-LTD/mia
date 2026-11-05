@@ -123,3 +123,24 @@ export function pullKindText(kind: string): string {
       return feedName(kind);
   }
 }
+
+/** A feed's name inside a sentence: "customers", "SKAN postbacks". */
+function feedWords(stream: string): string {
+  const name = feedName(stream);
+  const first = stream.split(/[_\s]+/).find((w) => w !== "") ?? "";
+  return WORDS[first.toLowerCase()] === undefined
+    ? name.charAt(0).toLowerCase() + name.slice(1)
+    : name;
+}
+
+/**
+ * The inline result of a passed "Test and save" (P13.22, V-33): "Key works · reads customers,
+ * subscriptions and products" from the connection's turned-on feeds; just "Key works" without them.
+ */
+export function keyWorksText(streams: readonly Pick<StreamInfo, "name" | "enabled">[]): string {
+  const names = streams.filter((s) => s.enabled).map((s) => feedWords(s.name));
+  const last = names.at(-1);
+  if (last === undefined) return "Key works";
+  const list = names.length === 1 ? last : `${names.slice(0, -1).join(", ")} and ${last}`;
+  return `Key works · reads ${list}`;
+}

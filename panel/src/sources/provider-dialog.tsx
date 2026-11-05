@@ -2,7 +2,7 @@
 
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { ChevronDown, ExternalLink, Lock, Share2 } from "lucide-react";
+import { ChevronDown, CircleCheck, ExternalLink, Lock, Share2 } from "lucide-react";
 import { type SyntheticEvent, useId, useState } from "react";
 
 import type {
@@ -34,6 +34,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { SignInSection } from "@/connections/connection-page";
+import { keyWorksText } from "@/connections/feeds";
 import { FailureText, SyncNowButton, TestOutcome } from "@/connections/parts";
 import { expiryText } from "@/connections/shared";
 import { firstSyncText, keyState } from "@/connections/state";
@@ -145,6 +146,11 @@ export function ProviderDialog({
               />
             ) : step === "assign" && connectionId !== null && projectId !== null ? (
               <div className="space-y-3">
+                {card.auth_type === "oauth2_user" ? null : (
+                  <div role="status">
+                    <KeyWorks connectionId={connectionId} />
+                  </div>
+                )}
                 <p className="text-sm">
                   Assign what belongs to this project. You can change it later on the Sources tab.
                 </p>
@@ -579,6 +585,7 @@ function DoneView({
   const connection = detail.data?.connection;
   return (
     <div className="space-y-3" role="status">
+      {oauth || connectionId === null ? null : <KeyWorks connectionId={connectionId} />}
       <p className="font-medium">
         {oauth
           ? `${card.display_name} is saved. Sign in to finish.`
@@ -599,6 +606,17 @@ function DoneView({
         <Button onClick={onClose}>Done</Button>
       </DialogFooter>
     </div>
+  );
+}
+
+/** The inline result of a passed "Test and save" at the top of the next step (P13.22, V-33). */
+function KeyWorks({ connectionId }: { connectionId: string }) {
+  const detail = useConnection(connectionId);
+  return (
+    <p className="flex items-center gap-2 text-sm font-medium" data-key-works="">
+      <CircleCheck aria-hidden="true" className="size-4 shrink-0 text-success" />
+      {keyWorksText(detail.data?.streams ?? [])}
+    </p>
   );
 }
 

@@ -7,6 +7,8 @@ import { type SyntheticEvent, useId, useState } from "react";
 import type { SetupState } from "@/api/client";
 import { errorMessage, useApi } from "@/api/context";
 import { SETUP_QUERY_KEY } from "@/api/queries";
+import { KEY_LOSS_LINE } from "@/lib/key-loss";
+import { StepActions } from "@/setup/step-actions";
 import { ErrorText, Field } from "@/components/form";
 import {
   AlertDialog,
@@ -97,7 +99,6 @@ export function KeyStep({
   const [reauthOpen, setReauthOpen] = useState(false);
   const [skipOpen, setSkipOpen] = useState(false);
   const storedId = useId();
-  const storedHintId = useId();
   const continueHintId = useId();
 
   async function fetchKey(body?: { password?: string; totp_code?: string }): Promise<Fetched> {
@@ -182,9 +183,9 @@ export function KeyStep({
           You supplied the encryption key file yourself, so MIA has nothing to download. Keep your
           copy backed up: it opens your saved source keys and your backups.
         </p>
-        <div>
+        <StepActions>
           <Button onClick={onNext}>Continue</Button>
-        </div>
+        </StepActions>
       </>
     );
   }
@@ -198,9 +199,9 @@ export function KeyStep({
             ? "The key file download closed when the setup finished. The key itself stays on this server."
             : `You confirmed the key file backup on ${formatWhen(key.downloaded_at)}.`}
         </p>
-        <div>
+        <StepActions>
           <Button onClick={onNext}>Continue</Button>
-        </div>
+        </StepActions>
       </>
     );
   }
@@ -217,32 +218,35 @@ export function KeyStep({
         <dd>Your saved source keys. Not your data.</dd>
         <dt className="text-muted-foreground">When you need it</dt>
         <dd>To restore MIA on a new server, or to move it.</dd>
-        <dt className="text-muted-foreground">If you lose it</dt>
-        <dd>Your data stays, but you&apos;ll have to enter every source key again.</dd>
       </dl>
+      <p
+        role="note"
+        className="flex items-start gap-2 rounded-lg border-2 border-warning/40 bg-warning-soft p-3 text-sm text-foreground"
+      >
+        <TriangleAlertIcon className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden="true" />
+        <span data-key-loss="">{KEY_LOSS_LINE}</span>
+      </p>
       <div className="space-y-3 rounded-lg border border-border p-4">
         <p className="flex items-center gap-2">
           <KeyRoundIcon className="size-4" aria-hidden="true" />
           <code>{KEY_FILE_NAME}</code>
-          <span className="text-sm text-muted-foreground">· 32 bytes</span>
         </p>
         {downloaded ? (
-          <>
-            <p role="status">
-              Your browser should have saved <code>{KEY_FILE_NAME}</code>. Look in your Downloads
-              folder.
-            </p>
+          <p role="status" className="flex flex-wrap items-center gap-x-1">
+            <span>
+              Saved to your Downloads as <code>{KEY_FILE_NAME}</code>. Didn&apos;t get it?
+            </span>
             <Button
-              variant="outline"
+              variant="link"
+              className="h-auto px-0"
               onClick={() => {
                 setError(null);
                 setReauthOpen(true);
               }}
             >
-              <DownloadIcon aria-hidden="true" />
               Download again
             </Button>
-          </>
+          </p>
         ) : (
           <Button disabled={busy} onClick={() => void download()}>
             <DownloadIcon aria-hidden="true" />
@@ -269,34 +273,21 @@ export function KeyStep({
             id={storedId}
             checked={stored}
             disabled={!downloaded}
-            aria-describedby={downloaded ? undefined : storedHintId}
             onCheckedChange={(value) => {
               setStored(value === true);
             }}
           />
           <label htmlFor={storedId}>I saved the key file somewhere other than this server</label>
         </div>
-        {downloaded ? null : (
-          <p id={storedHintId} className="text-sm text-muted-foreground">
-            Download the key file first.
-          </p>
-        )}
       </div>
-      <div className="flex flex-wrap items-center gap-3">
+      {/* one disabled reason, next to the disabled Continue (V-23) */}
+      <StepActions>
         <Button
           disabled={!canContinue || busy}
           aria-describedby={canContinue ? undefined : continueHintId}
           onClick={() => void confirm()}
         >
           Continue
-        </Button>
-        <Button
-          variant="link"
-          onClick={() => {
-            setSkipOpen(true);
-          }}
-        >
-          Skip backup…
         </Button>
         {canContinue ? null : (
           <p id={continueHintId} className="text-sm text-muted-foreground">
@@ -305,7 +296,19 @@ export function KeyStep({
               : "Download the key file to continue."}
           </p>
         )}
-      </div>
+        {/* after a download there is nothing to skip (V-23) */}
+        {downloaded ? null : (
+          <Button
+            variant="link"
+            className="ml-auto"
+            onClick={() => {
+              setSkipOpen(true);
+            }}
+          >
+            Skip backup…
+          </Button>
+        )}
+      </StepActions>
       <SkipBackupDialog open={skipOpen} onOpenChange={setSkipOpen} onSkip={onNext} />
       <ReauthDialog
         open={reauthOpen}
@@ -411,7 +414,9 @@ function ReauthDialog({
           <DialogHeader>
             <DialogTitle>Download key file again</DialogTitle>
             <DialogDescription>
-              The key file was already sent once. Confirm it&apos;s you to get another copy.
+              {totpEnabled
+                ? "You've already downloaded this file. Enter your password or a code to download it again."
+                : "You've already downloaded this file. Enter your password to download it again."}
             </DialogDescription>
           </DialogHeader>
           <Field label="Password">
@@ -444,6 +449,15 @@ function ReauthDialog({
           ) : null}
           {error === null ? null : <ErrorText>{error}</ErrorText>}
           <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => {
+                close(false);
+              }}
+            >
+              Cancel
+            </Button>
             <Button type="submit" disabled={busy}>
               <DownloadIcon aria-hidden="true" />
               Download key file

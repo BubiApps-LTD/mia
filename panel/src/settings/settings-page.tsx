@@ -24,6 +24,7 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { formatUtc } from "@/connections/shared";
+import { KEY_LOSS_LINE } from "@/lib/key-loss";
 import { SETTINGS_PAGES } from "@/shell/nav";
 
 type LogLevel = "DEBUG" | "INFO" | "WARNING" | "ERROR" | "CRITICAL";
@@ -272,10 +273,8 @@ function BackupsSection({ state }: { state: SettingsState }) {
         <TriangleAlert aria-hidden="true" />
         <AlertTitle>Backups don&apos;t include your encryption key.</AlertTitle>
         <AlertDescription>
-          <p>
-            Without it, a backup can&apos;t be restored. Keep a copy of the key file somewhere other
-            than this server.
-          </p>
+          <p data-key-loss="">{KEY_LOSS_LINE}</p>
+          <p>Keep a copy of the key file somewhere other than this server.</p>
           <Link to="/settings/security" className="font-medium text-foreground underline">
             Where&apos;s my encryption key?
           </Link>
@@ -400,8 +399,10 @@ function MasterKeySection({ state }: { state: SettingsState }) {
     <Section title="Encryption key">
       <p className="text-sm">
         This encryption key protects your saved source credentials. MIA never shows it here; keep a
-        copy of the key file away from this server, because a backup can&apos;t be restored without
-        it.
+        copy of the key file away from this server.
+      </p>
+      <p className="text-sm" data-key-loss="">
+        {KEY_LOSS_LINE}
       </p>
       <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-sm">
         <dt className="text-muted-foreground">Key ID</dt>

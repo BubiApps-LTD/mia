@@ -12,6 +12,7 @@ import {
   type SetupState,
   setCsrfToken,
 } from "@/api/client";
+import { KEY_LOSS_LINE } from "@/lib/key-loss";
 import { createAppRouter } from "@/router";
 import { previousStep, resumeStep, shownStep } from "@/setup/steps";
 import { expectAccessible } from "@/test/axe";
@@ -183,12 +184,12 @@ class FakePanel {
         this.signOuts += 1;
         return new Response(null, { status: 204 });
       case "POST /api/setup/mode":
-        // P13.06: the first project comes before the demo-or-source choice
-        if (this.projectId === null) return json({ detail: "create the first project first" }, 409);
+        // P13.22: the choice comes right after the key; demo mode needs no project of the owner's
         this.mode = (body as { mode: "demo" | "connect" }).mode;
         if (this.mode === "demo") this.demo = "running";
         return json(this.setup());
       case "POST /api/setup/project":
+        if (this.mode === "demo") return json({ detail: "demo mode brings its own projects" }, 409);
         expect(body).toEqual({ name: "Snap Notes", aliases: ["notes", "snap"] });
         this.projectId = "p-abc";
         return json(this.setup(), 201);
@@ -393,6 +394,16 @@ function type(label: string, value: string) {
 }
 
 const KEY_BOX = "I saved the key file somewhere other than this server";
+const CHOICE = "How do you want to start?";
+
+/** The names of the buttons in the step's button row, left to right (V-24: Back first). */
+function actionRow(): string[] {
+  const rows = document.querySelectorAll("[data-step-actions]");
+  expect(rows).toHaveLength(1);
+  return Array.from((rows[0] as HTMLElement).querySelectorAll("button, a")).map(
+    (b) => b.textContent,
+  );
+}
 
 /** A signed-in owner whose password is set; the wizard starts at the encryption key step. */
 function signedInPanel() {
@@ -441,13 +452,11 @@ describe("setup wizard", () => {
     const panel = new FakePanel();
     const router = renderPanel(panel);
 
-    // 1. welcome: what MIA does and does not do, in three points; Back is disabled with a reason
+    // 1. welcome: what MIA does and does not do, in three points; no Back on the first step (V-24)
     await step("Welcome");
     expect(screen.getByText(/MIA does not compute metrics/)).toBeInTheDocument();
-    expect(button("Back")).toBeDisabled();
-    expect(button("Back")).toHaveAccessibleDescription(
-      "This is the first step, so there is nothing to go back to.",
-    );
+    expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
+    expect(actionRow()).toEqual(["Start setup"]);
     expect(screen.queryByRole("button", { name: "Sign out" })).toBeNull();
     click("Start setup");
 
@@ -462,6 +471,11 @@ describe("setup wizard", () => {
     type("Repeat the password", PASSWORD);
     click("Save password");
     await screen.findByText("The password is saved and you are signed in.");
+    // U-16: the two-factor sub-step has its own heading; setting it up is the primary action, Skip secondary
+    await step("Secure your account");
+    expect(actionRow()).toEqual(["Back", "Set up two-factor sign-in", "Skip for now"]);
+    expect(button("Skip for now").className).not.toMatch(/bg-primary/);
+    expect(button("Set up two-factor sign-in").className).toMatch(/bg-primary/);
     click("Set up two-factor sign-in");
     await screen.findByText("JBSWY3DPEHPK3PXP");
     type("Code from the app", "123456");
@@ -474,8 +488,17 @@ describe("setup wizard", () => {
     await step("Encryption key");
     expect(button("Continue")).toBeDisabled();
     expect(screen.getByLabelText(KEY_BOX)).toBeDisabled();
+    expect(screen.queryByText(/32 bytes/)).toBeNull();
+    // V-09: the canonical key-loss line, shared with Settings, as a warning
+    expect(screen.getByRole("note")).toHaveTextContent(KEY_LOSS_LINE);
+    expect(KEY_LOSS_LINE).toBe(
+      "If you lose it, your data and your backups stay, but MIA can't open the source keys you saved, on this server or a new one: you'll have to enter each one again.",
+    );
+    expect(actionRow()).toEqual(["Back", "Continue", "Skip backup…"]);
     click("Download key file");
-    await screen.findByText(/Your browser should have saved/);
+    await screen.findByText(/Saved to your Downloads as/);
+    // after a download there is nothing left to skip (V-23)
+    expect(screen.queryByRole("button", { name: "Skip backup…" })).toBeNull();
     expect(panel.keyDownloads).toBe(1);
     expect(saved).toHaveLength(1);
     expect(new Uint8Array(await (saved[0] as Blob).arrayBuffer())).toEqual(KEY_BYTES);
@@ -485,26 +508,24 @@ describe("setup wizard", () => {
     fireEvent.click(screen.getByLabelText(KEY_BOX));
     click("Continue");
 
-    // 4. the first project comes before the demo-or-source choice
-    await step("First project");
+    // 4. how to start comes right after the key (V-13); demo data loads in the background
+    await step(CHOICE);
     expect(panel.keyConfirmed).toBe(true);
-    type("Project name", "Snap Notes");
-    type("Other project names (optional)", "notes, snap");
-    click("Create project");
-    await screen.findByRole("button", { name: "Add app" });
-    click("Continue");
-
-    // 5. demo or your data: demo data loads in the background next to the project
-    await step("Demo or your data");
+    expect(
+      screen.getByText(
+        "Three sample app projects with ads, revenue and store data. Ask your agent questions in a couple of minutes.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 2, name: "Set up my apps" })).toBeInTheDocument();
     click("Try with demo data");
     await screen.findByText(/Loading the demo data/);
     await screen.findByText(/The demo data is loaded/, {}, { timeout: 4000 });
     click("Continue");
 
-    // 8. connect your agent: the source steps are skipped in demo mode
+    // 8. connect your agent: the project and source steps are skipped in demo mode
     await step("Connect your agent");
     const progress = screen.getByRole("navigation", { name: "Setup progress" });
-    expect(within(progress).getAllByText("(skipped in demo mode)")).toHaveLength(2);
+    expect(within(progress).getAllByText("(skipped in demo mode)")).toHaveLength(3);
     expect(progress.querySelector('[aria-current="step"]')).toHaveTextContent("Connect your agent");
     // P13.21: the same flow as the Agents page: place, client, a token named after both, the steps
     expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual([
@@ -537,22 +558,20 @@ describe("setup wizard", () => {
     expect(button("Finish setup")).toBeEnabled();
     click("Finish setup");
 
-    // 9. done: one checklist from the real state; a token is not yet a connected agent (V-06)
+    // 9. done: one checklist from the real state; a token is not yet a connected agent (V-06); the demo
+    // path created no empty project of the owner's (V-13)
     await step("Done");
     expect(screen.getByText("You're set up.")).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "What the setup created" })).toBeNull();
     const checklist = screen.getByRole("region", { name: "Setup checklist" });
     expect(checklist).toHaveTextContent("Encryption key saved");
     expect(checklist).toHaveTextContent("Demo data: three sample projects");
-    expect(await within(checklist).findByText(/Snap Notes \(0 apps\)/)).toBeInTheDocument();
     expect(
       await within(checklist).findByText("Token created · waiting for your agent's first call"),
     ).toBeInTheDocument();
-    expect(within(checklist).getByRole("link", { name: "Connect a source" })).toHaveAttribute(
-      "href",
-      "/projects/p-abc/sources",
-    );
-    expect(within(checklist).getByRole("link", { name: "Add repository" })).toBeInTheDocument();
+    expect(within(checklist).queryByText(/Snap Notes/)).toBeNull();
+    expect(within(checklist).queryByRole("link", { name: "Connect a source" })).toBeNull();
+    expect(panel.projectId).toBeNull();
     expect(screen.getByRole("region", { name: "Question for your agent" })).toHaveTextContent(
       "What's connected in MIA and how fresh is the data?",
     );
@@ -575,12 +594,18 @@ describe("setup wizard", () => {
     expect(screen.queryByRole("button", { name: "Download key file" })).toBeNull();
     click("Continue");
 
+    await step(CHOICE);
+    click("Set up my apps");
+
     await step("First project");
+    expect(panel.mode).toBe("connect");
     type("Project name", "Snap Notes");
     type("Other project names (optional)", "notes, snap");
     click("Create project");
 
-    // still step 4: the project's apps, with the same editor as the project's Apps tab
+    // still step 5: the project's apps, with the same editor as the project's Apps tab (V-32 copy)
+    expect(await screen.findByText("Snap Notes created.")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 2, name: "Add your apps" })).toBeInTheDocument();
     fireEvent.click(await screen.findByRole("button", { name: "Add app" }));
     expect(
       screen.getByRole("heading", { level: 1, name: "First project", hidden: true }),
@@ -595,10 +620,15 @@ describe("setup wizard", () => {
     ]);
     click("Continue");
 
-    await step("Demo or your data");
-    click("Connect a source");
-
     await step("Sources");
+    // V-25: where most studios start; with nothing connected the button reads "Skip for now"
+    expect(
+      screen.getByText("Most studios start with RevenueCat and App Store Connect."),
+    ).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Skip for now" })).toHaveAccessibleDescription(
+      "You can connect sources later from the project.",
+    );
+    expect(screen.queryByRole("button", { name: "Continue" })).toBeNull();
     // P13.07: the catalog; a tile opens that provider's dialog, which tests on save
     await screen.findByRole("searchbox", { name: "Search sources" });
     expect(
@@ -624,6 +654,7 @@ describe("setup wizard", () => {
     click("Test and save");
     // P13.20: a project-only source belongs to the project, so Connect → Done without Assign
     expect(await screen.findByText(/Example Revenue is connected/)).toBeInTheDocument();
+    expect(screen.getByText(/^Key works/)).toBeInTheDocument();
     click("Done");
     expect(
       await screen.findByRole("button", { name: /^Manage Example Revenue/ }),
@@ -660,11 +691,13 @@ describe("setup wizard", () => {
     await step("Encryption key");
     const box = screen.getByLabelText(KEY_BOX);
     expect(box).toBeDisabled();
-    expect(box).toHaveAccessibleDescription("Download the key file first.");
     fireEvent.click(box);
     expect(box).not.toBeChecked();
     expect(button("Continue")).toBeDisabled();
+    // V-23: one disabled reason, next to the disabled Continue, said once
     expect(button("Continue")).toHaveAccessibleDescription("Download the key file to continue.");
+    expect(screen.getAllByText(/Download the key file (first|to continue)/)).toHaveLength(1);
+    expect(box).not.toHaveAccessibleDescription();
     expect(panel.keyConfirmed).toBe(false);
   });
 
@@ -678,7 +711,7 @@ describe("setup wizard", () => {
     expect(saved).toHaveLength(0);
     expect(screen.getByLabelText(KEY_BOX)).toBeDisabled();
     click("Retry");
-    await screen.findByText(/Your browser should have saved/);
+    await screen.findByText(/Saved to your Downloads as/);
     expect(saved).toHaveLength(1);
     expect(screen.getByLabelText(KEY_BOX)).toBeEnabled();
   });
@@ -688,10 +721,20 @@ describe("setup wizard", () => {
     renderPanel(panel);
     await step("Encryption key");
     click("Download key file");
-    await screen.findByText(/Your browser should have saved/);
+    await screen.findByText(/Saved to your Downloads as/);
+    click("Download again");
+    const first = await screen.findByRole("dialog", { name: "Download key file again" });
+    await expectAccessible();
+    // V-23: plain copy and a way out
+    expect(first).toHaveTextContent(
+      "You've already downloaded this file. Enter your password to download it again.",
+    );
+    fireEvent.click(within(first).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
     click("Download again");
     const dialog = await screen.findByRole("dialog", { name: "Download key file again" });
-    await expectAccessible();
     fireEvent.change(within(dialog).getByLabelText("Password"), { target: { value: "wrong" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Download key file" }));
     expect(await within(dialog).findByText(/was not accepted/)).toBeInTheDocument();
@@ -721,7 +764,7 @@ describe("setup wizard", () => {
         name: "Continue without a backup",
       }),
     );
-    await step("First project");
+    await step(CHOICE);
     expect(panel.keyConfirmed).toBe(false);
     expect(panel.keyDownloads).toBe(0);
   });
@@ -733,18 +776,22 @@ describe("setup wizard", () => {
     const router = renderPanel(panel);
 
     await step("Sources");
-    click("Continue");
+    fireEvent.click(await screen.findByRole("button", { name: "Skip for now" }));
     await step("GitHub");
     expect(router.state.location.pathname).toBe("/setup");
     expect(router.state.location.search).toEqual({ step: 7 });
+    // V-24: Back sits left of the primary button and says its reassurance once, as its tooltip
     expect(button("Back")).toHaveAccessibleDescription("Going back doesn't delete what you saved.");
+    expect(button("Back")).toHaveAttribute("title", "Going back doesn't delete what you saved.");
+    expect(screen.getAllByText("Going back doesn't delete what you saved.")).toHaveLength(1);
+    expect(actionRow()[0]).toBe("Back");
 
     // browser Back stays in the wizard
     router.history.back();
     await step("Sources");
     expect(router.state.location.pathname).toBe("/setup");
 
-    const expected = ["Demo or your data", "First project", "Encryption key", "Admin password"];
+    const expected = ["First project", CHOICE, "Encryption key", "Admin password"];
     for (const name of expected) {
       click("Back");
       await step(name);
@@ -753,7 +800,7 @@ describe("setup wizard", () => {
     expect(screen.getByText("Your admin password is set.")).toBeInTheDocument();
     click("Back");
     await step("Welcome");
-    expect(button("Back")).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
     expect(panel.projectId).toBe("p-abc");
     expect(panel.keyConfirmed).toBe(true);
     expect(panel.mode).toBe("connect");
@@ -761,16 +808,19 @@ describe("setup wizard", () => {
     // completed steps are links in the grouped stepper; future steps are not
     const progress = screen.getByRole("navigation", { name: "Setup progress" });
     expect(within(progress).getByRole("list", { name: "Set up your server" })).toBeInTheDocument();
-    expect(
-      within(progress).getByRole("list", { name: "Add your first project" }),
-    ).toBeInTheDocument();
+    expect(within(progress).getByRole("list", { name: "Add your data" })).toBeInTheDocument();
     expect(within(progress).getByRole("list", { name: "Connect your agent" })).toBeInTheDocument();
     expect(within(progress).queryByRole("link", { name: /Connect your agent/ })).toBeNull();
     const projectLink = within(progress).getByRole("link", { name: /^First project/ });
     expect(projectLink).toHaveTextContent("First project (completed)");
     fireEvent.click(projectLink);
     await step("First project");
-    expect(router.state.location.search).toEqual({ step: 4 });
+    expect(router.state.location.search).toEqual({ step: 5 });
+    // V-24: the shown step is a number in a ring, never a tick, even though it was completed before
+    const current = within(progress).getByText("First project").closest("li") as HTMLElement;
+    expect(current).toHaveAttribute("aria-current", "step");
+    expect(current).not.toHaveTextContent("(completed)");
+    expect(current).toHaveTextContent("5");
   });
 
   it("goes back from the agent step to the choice in demo mode", async () => {
@@ -780,7 +830,7 @@ describe("setup wizard", () => {
     renderPanel(panel);
     await step("Connect your agent");
     click("Back");
-    await step("Demo or your data");
+    await step(CHOICE);
     expect(screen.getByText(/The demo data is loaded/)).toBeInTheDocument();
   });
 
@@ -796,7 +846,7 @@ describe("setup wizard", () => {
     panel.mode = "connect";
     renderPanel(panel, "/setup?step=6");
     await step("Sources");
-    click("Continue");
+    fireEvent.click(await screen.findByRole("button", { name: "Skip for now" }));
     await step("GitHub");
     click("Skip for now");
     await step("Connect your agent");
@@ -845,7 +895,7 @@ describe("setup wizard", () => {
     panel.mode = "connect";
     renderPanel(panel, "/setup?step=6");
     await step("Sources");
-    click("Continue");
+    fireEvent.click(await screen.findByRole("button", { name: "Skip for now" }));
     await step("GitHub");
     click("Skip for now");
     await step("Connect your agent");
@@ -875,7 +925,7 @@ describe("setup wizard", () => {
     expect(await screen.findByRole("button", { name: "Sign out" })).toBeInTheDocument();
     // the step keeps its state: the two-factor offer is still there
     expect(screen.getByText("The password is saved and you are signed in.")).toBeInTheDocument();
-    click("Skip");
+    click("Skip for now");
     await step("Encryption key");
     expect(button("Sign out")).toBeInTheDocument();
   });
@@ -883,7 +933,7 @@ describe("setup wizard", () => {
   it("saves and exits to the sign-in page, and resumes there after signing in", async () => {
     const panel = projectPanel();
     const router = renderPanel(panel);
-    await step("Demo or your data");
+    await step(CHOICE);
     click("Save and exit");
     await waitFor(() => {
       expect(router.state.location.pathname).toBe("/login");
@@ -925,25 +975,28 @@ describe("resumeStep", () => {
   it("maps the server's progress to a step", () => {
     expect(resumeStep({ ...auth, setup_required: true }, null)).toBe(1);
     expect(resumeStep(auth, base)).toBe(3);
+    // P13.22: the choice comes right after the key
     expect(resumeStep(auth, closed)).toBe(4);
-    expect(resumeStep(auth, project)).toBe(5);
     expect(
-      resumeStep(auth, { ...project, mode: "demo", demo: { status: "running", error: null } }),
-    ).toBe(5);
+      resumeStep(auth, { ...closed, mode: "demo", demo: { status: "running", error: null } }),
+    ).toBe(4);
     expect(
-      resumeStep(auth, { ...project, mode: "demo", demo: { status: "failed", error: "x" } }),
-    ).toBe(5);
+      resumeStep(auth, { ...closed, mode: "demo", demo: { status: "failed", error: "x" } }),
+    ).toBe(4);
     expect(
-      resumeStep(auth, { ...project, mode: "demo", demo: { status: "done", error: null } }),
+      resumeStep(auth, { ...closed, mode: "demo", demo: { status: "done", error: null } }),
     ).toBe(8);
+    expect(resumeStep(auth, { ...closed, mode: "connect" })).toBe(5);
     expect(resumeStep(auth, { ...project, mode: "connect" })).toBe(6);
     expect(resumeStep(auth, { ...base, completed: true })).toBe(9);
   });
 
-  it("keeps an install that loaded demo data before the project step", () => {
-    expect(resumeStep(auth, { ...base, mode: "demo", demo: { status: "done", error: null } })).toBe(
-      8,
-    );
+  it("keeps installs from the older step orders", () => {
+    // P13.06 order: a project before the choice resumes at the choice
+    expect(resumeStep(auth, project)).toBe(4);
+    expect(
+      resumeStep(auth, { ...project, mode: "demo", demo: { status: "done", error: null } }),
+    ).toBe(8);
   });
 });
 
@@ -951,10 +1004,12 @@ describe("previousStep and shownStep", () => {
   it("skips the source steps in demo mode and never goes before step 1", () => {
     expect(previousStep(1, false)).toBeNull();
     expect(previousStep(8, false)).toBe(7);
-    expect(previousStep(8, true)).toBe(5);
+    expect(previousStep(8, true)).toBe(4);
+    expect(previousStep(5, false)).toBe(4);
     expect(shownStep(undefined, 6, false)).toBe(6);
     expect(shownStep(9, 6, false)).toBe(6);
     expect(shownStep(6, 8, true)).toBe(8);
+    expect(shownStep(5, 4, true)).toBe(4);
     expect(shownStep(2, 8, false)).toBe(2);
   });
 });

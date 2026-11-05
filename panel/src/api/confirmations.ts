@@ -4,7 +4,7 @@ import type { Middleware } from "openapi-fetch";
 import { toast } from "sonner";
 
 // Toasts confirm something the user just did (P13.13, design-mobbin §2.11): sonner, bottom-right,
-// 4 s, paused on hover. One table names the confirmation of every state-changing panel request, so
+// 4 s, paused on hover, at most one at a time and gone when the user leaves the screen (P13.22, V-21). One table names the confirmation of every state-changing panel request, so
 // every page confirms its actions the same way. A request whose answer the page shows in place (a
 // connection test, a SQL result, an approval's outcome, a setup step) is listed with `null`. Errors
 // are never toasts: the page shows them inline with what to do. These are in-panel confirmations, not
@@ -97,12 +97,53 @@ export function confirmationFor(method: string, schemaPath: string, ok: boolean)
   return CONFIRMATIONS[`${verb} ${schemaPath}`] ?? null;
 }
 
+/**
+ * A toast shown this long before a route or wizard-step change survives it: the confirmation of the
+ * request that caused the change ("Project created", then the project page) stays readable.
+ */
+export const NAVIGATION_GRACE_MS = 1000;
+
+/** The confirmations on screen, by toast id, with when each was shown. */
+const shown = new Map<string | number, number>();
+
+/**
+ * Shows one confirmation (P13.22, V-21): at most one is visible, so a new one replaces the last, and
+ * the same message twice is one toast.
+ */
+export function showConfirmation(message: string, now: number = Date.now()): void {
+  for (const id of shown.keys()) if (id !== message) toast.dismiss(id);
+  shown.clear();
+  const forget = () => {
+    shown.delete(message);
+  };
+  const id = toast.success(message, {
+    id: message,
+    duration: TOAST_DURATION_MS,
+    onDismiss: forget,
+    onAutoClose: forget,
+  });
+  shown.set(id, now);
+}
+
+/**
+ * Dismisses the confirmations that belong to the screen being left (V-21); called on every route and
+ * wizard-step change. One shown within `NAVIGATION_GRACE_MS` belongs to the action that navigated.
+ */
+export function dismissStaleConfirmations(now: number = Date.now()): void {
+  for (const [id, at] of shown) {
+    if (now - at > NAVIGATION_GRACE_MS) {
+      toast.dismiss(id);
+      shown.delete(id);
+    }
+  }
+}
+
 /** Shows the confirmation toast of every successful state-changing request. */
 export function confirmationMiddleware(): Middleware {
   return {
     onResponse({ request, response, schemaPath }) {
       const message = confirmationFor(request.method, schemaPath, response.ok);
-      if (message !== null) toast.success(message, { duration: TOAST_DURATION_MS });
+      if (message !== null) showConfirmation(message);
       return undefined;
     },
   };

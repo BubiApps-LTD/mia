@@ -155,8 +155,9 @@ async function walkSetup(page: Page): Promise<void> {
   await page.getByLabel("Repeat the password").fill(PASSWORD);
   await page.getByRole("button", { name: "Save password" }).click();
   await expect(page.getByText("The password is saved and you are signed in.")).toBeVisible();
+  await heading(page, "Secure your account");
   await shoot(page, "setup-two-factor-offer");
-  await page.getByRole("button", { name: "Skip" }).click();
+  await page.getByRole("button", { name: "Skip for now" }).click();
 
   // the fresh instance generates its key, so the download path shows
   await heading(page, "Encryption key");
@@ -176,6 +177,11 @@ async function walkSetup(page: Page): Promise<void> {
   await closeDialog(page, page.getByRole("dialog"));
   await page.getByRole("button", { name: "Continue" }).click();
 
+  // P13.22 (V-13): how to start comes right after the key
+  await heading(page, "How do you want to start?");
+  await shoot(page, "setup-demo-or-your-apps");
+  await page.getByRole("button", { name: "Set up my apps" }).click();
+
   await heading(page, "First project");
   await shoot(page, "setup-first-project");
   await page.getByLabel("Project name", { exact: true }).fill("Snap Notes");
@@ -191,10 +197,6 @@ async function walkSetup(page: Page): Promise<void> {
   await expect(page.getByText("com.example.snapnotes")).toBeVisible();
   await shoot(page, "setup-first-project-with-app");
   await page.getByRole("button", { name: "Continue" }).click();
-
-  await heading(page, "Demo or your data");
-  await shoot(page, "setup-demo-or-your-data");
-  await page.getByRole("button", { name: "Connect a source" }).click();
 
   await heading(page, "Sources");
   await expect(page.getByRole("searchbox", { name: "Search sources" })).toBeVisible();

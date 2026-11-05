@@ -35,11 +35,27 @@ const PLATFORM_CARDS: readonly {
   value: Platform;
   title: string;
   detail: string;
+  store: string;
   icon: typeof SmartphoneIcon;
 }[] = [
-  { value: "ios", title: "iOS", detail: "App Store: iPhone and iPad", icon: TabletSmartphoneIcon },
-  { value: "android", title: "Android", detail: "Google Play", icon: SmartphoneIcon },
+  {
+    value: "ios",
+    title: "iOS",
+    detail: "App Store: iPhone and iPad",
+    store: "App Store",
+    icon: TabletSmartphoneIcon,
+  },
+  {
+    value: "android",
+    title: "Android",
+    detail: "Google Play",
+    store: "Google Play",
+    icon: SmartphoneIcon,
+  },
 ];
+
+/** A bare App Store ID typed into the store field (the number of an App Store link). */
+const APP_STORE_ID = /^[1-9][0-9]{0,19}$/;
 
 function storeKey(app: AppInfo): string {
   return app.platform === "ios" ? (app.bundle_id ?? "") : (app.package_name ?? "");
@@ -169,9 +185,10 @@ type LinkNote = { ok: boolean; text: string } | null;
 
 /**
  * The add/edit app dialog's form. Adding: platform cards, an optional store connection (App Store
- * Connect for iOS, Google Play for Android; hidden while none exists), a store link that fills the IDs,
- * the name, the bundle ID or package name and the App Store ID. Editing keeps the platform and the
- * connection (remove and add the app to change them) and sends only the changed fields.
+ * Connect for iOS, Google Play for Android; hidden while none exists), one "Store link or App Store ID"
+ * field that fills the IDs (P13.22, V-31), the name and the bundle ID or package name. Editing shows the
+ * platform as a read-only chip, keeps the connection (remove and add the app to change them) and sends
+ * only the changed fields.
  */
 function AppForm({
   detail,
@@ -189,7 +206,8 @@ function AppForm({
   const [name, setName] = useState(app?.name ?? "");
   const [key, setKey] = useState(app === null ? "" : storeKey(app));
   const [adamId, setAdamId] = useState(app?.apple_adam_id ?? "");
-  const [link, setLink] = useState("");
+  // the store field: a store link, or for iOS the App Store ID itself
+  const [link, setLink] = useState(app?.apple_adam_id ?? "");
   const [linkNote, setLinkNote] = useState<LinkNote>(null);
   const [error, setError] = useState<string | null>(null);
   const ios = platform === "ios";
@@ -210,11 +228,31 @@ function AppForm({
     setLink(text);
     if (text.trim() === "") {
       setLinkNote(null);
+      if (platform === "ios") setAdamId("");
+      return;
+    }
+    const number = text.trim();
+    if (APP_STORE_ID.test(number)) {
+      if (editing && platform !== "ios") {
+        setLinkNote({
+          ok: false,
+          text: `An App Store ID is for iOS; this app is ${platformLabel(platform)}.`,
+        });
+        return;
+      }
+      if (!editing) choosePlatform("ios");
+      setAdamId(number);
+      setLinkNote(null);
       return;
     }
     const parsed = parseStoreLink(text);
     if (parsed === null) {
-      setLinkNote({ ok: false, text: "This is not an App Store or Google Play app link." });
+      setLinkNote({
+        ok: false,
+        text: ios
+          ? "This is not an App Store or Google Play app link, or an App Store ID."
+          : "This is not an App Store or Google Play app link.",
+      });
       return;
     }
     if (editing && parsed.platform !== platform) {
@@ -247,8 +285,12 @@ function AppForm({
       );
       return;
     }
+    if (linkNote !== null && !linkNote.ok) {
+      setError(linkNote.text);
+      return;
+    }
     if (adamRequired && adamId.trim() === "") {
-      setError("Enter the App Store ID: an app from App Store Connect needs it.");
+      setError("Enter the store link or the App Store ID: an app from App Store Connect needs it.");
       return;
     }
     const result = editing ? await save(app) : await add();
@@ -302,49 +344,69 @@ function AppForm({
         <DialogTitle>{editing ? `Edit ${app.name}` : "Add app"}</DialogTitle>
         <DialogDescription>
           {editing
-            ? "The platform and the store account stay; remove the app and add it again to change them."
+            ? "Change the app's name or its store IDs."
             : "Paste its App Store or Google Play link, or enter the details yourself."}
         </DialogDescription>
       </DialogHeader>
-      <fieldset className="space-y-2" disabled={editing}>
-        <legend className="text-sm font-medium">Platform</legend>
-        <div className="grid grid-cols-2 gap-3">
-          {PLATFORM_CARDS.map(({ value, title, detail: line, icon: Icon }) => (
-            <label
-              key={value}
-              className={cn(
-                "flex cursor-pointer items-start gap-3 rounded-lg border-2 border-input bg-card p-3 has-checked:border-primary has-focus-visible:ring-2 has-focus-visible:ring-ring has-disabled:cursor-not-allowed has-disabled:opacity-70",
-              )}
-            >
-              <input
-                type="radio"
-                name={platformName}
-                value={value}
-                className="sr-only"
-                checked={platform === value}
-                onChange={() => {
-                  choosePlatform(value);
-                }}
-              />
-              <Icon className="mt-0.5 size-5 shrink-0" aria-hidden="true" />
-              <span>
-                <span className="block font-medium">{title}</span>
-                <span className="block text-sm text-muted-foreground">{line}</span>
-              </span>
-            </label>
-          ))}
+      {editing ? (
+        <div className="space-y-1" data-platform-chip="">
+          <p className="text-sm font-medium">Platform</p>
+          <PlatformChip platform={platform} />
+          <p className="text-sm text-muted-foreground">
+            To change the platform or the store account, remove this app and add it again.
+          </p>
         </div>
-      </fieldset>
+      ) : (
+        <fieldset className="space-y-2">
+          <legend className="text-sm font-medium">Platform</legend>
+          <div className="grid grid-cols-2 gap-3">
+            {PLATFORM_CARDS.map(({ value, title, detail: line, icon: Icon }) => (
+              <label
+                key={value}
+                className={cn(
+                  "flex cursor-pointer items-start gap-3 rounded-lg border-2 border-input bg-card p-3 has-checked:border-primary has-focus-visible:ring-2 has-focus-visible:ring-ring",
+                )}
+              >
+                <input
+                  type="radio"
+                  name={platformName}
+                  value={value}
+                  className="sr-only"
+                  checked={platform === value}
+                  onChange={() => {
+                    choosePlatform(value);
+                  }}
+                />
+                <Icon className="mt-0.5 size-5 shrink-0" aria-hidden="true" />
+                <span>
+                  <span className="block font-medium">{title}</span>
+                  <span className="block text-sm text-muted-foreground">{line}</span>
+                </span>
+              </label>
+            ))}
+          </div>
+        </fieldset>
+      )}
       <div className="space-y-1">
         <Field
-          label="Store link (optional)"
-          hint="For example: https://apps.apple.com/app/id1234567890 or https://play.google.com/store/apps/details?id=com.example.notes"
+          label={
+            ios
+              ? adamRequired
+                ? "Store link or App Store ID"
+                : "Store link or App Store ID (optional)"
+              : "Store link (optional)"
+          }
+          hint={
+            ios
+              ? "For example: https://apps.apple.com/app/id1234567890 or 1234567890. Lets MIA match store data to this app."
+              : "For example: https://play.google.com/store/apps/details?id=com.example.notes"
+          }
         >
           {(id, hintId) => (
             <Input
               id={id}
               aria-describedby={hintId}
-              type="url"
+              type="text"
               autoComplete="off"
               spellCheck={false}
               value={link}
@@ -429,30 +491,23 @@ function AppForm({
           />
         )}
       </Field>
-      {ios ? (
-        <Field
-          label={adamRequired ? "App Store ID" : "App Store ID (optional)"}
-          hint="The number at the end of your App Store link (…/id1234567890). Lets MIA match store data to this app."
-        >
-          {(id, hintId) => (
-            <Input
-              id={id}
-              aria-describedby={hintId}
-              className="font-mono"
-              inputMode="numeric"
-              autoComplete="off"
-              value={adamId}
-              onChange={(event) => {
-                setAdamId(event.target.value);
-              }}
-            />
-          )}
-        </Field>
-      ) : null}
       {error === null ? null : <ErrorText>{error}</ErrorText>}
       <DialogFooter>
         <Button type="submit">{editing ? "Save" : "Add app"}</Button>
       </DialogFooter>
     </form>
+  );
+}
+
+/** The read-only platform of an app being edited (V-31): "iOS · App Store", "Android · Google Play". */
+function PlatformChip({ platform }: { platform: Platform }) {
+  const card = PLATFORM_CARDS.find((c) => c.value === platform);
+  if (card === undefined) return null;
+  const Icon = card.icon;
+  return (
+    <Badge variant="outline" className="gap-1.5 py-1">
+      <Icon aria-hidden="true" className="size-4" />
+      {card.title} · {card.store}
+    </Badge>
   );
 }

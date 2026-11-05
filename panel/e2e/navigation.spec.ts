@@ -435,7 +435,7 @@ test("an app row keeps its monogram when the icon endpoint answers 404 (P13.09)"
   await page.getByRole("button", { name: "Add app" }).click();
   const dialog = page.getByRole("dialog", { name: "Add app" });
   await dialog
-    .getByLabel("Store link (optional)")
+    .getByLabel("Store link or App Store ID (optional)")
     .fill("https://play.google.com/store/apps/details?id=com.example.notes");
   await expect(dialog.getByRole("radio", { name: /Android/ })).toBeChecked();
   await expect(dialog.getByLabel("Package name")).toHaveValue("com.example.notes");

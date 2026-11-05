@@ -297,21 +297,22 @@ describe("theme choice", () => {
     const media = mediaStub(true);
     expect(applyTheme()).toBe("dark");
     await renderShell();
-    const select = screen.getByLabelText("Theme");
-    expect(select).toHaveValue("system");
+    // P13.22 (V-14): outside the shell the theme is a sun/moon switch, not a native select
+    expect(screen.queryByRole("combobox")).toBeNull();
     expect(document.documentElement.dataset["theme"]).toBe("dark");
     media.flip(false);
     expect(document.documentElement.dataset["theme"]).toBe("light");
+    expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBeNull();
 
-    fireEvent.change(select, { target: { value: "dark" } });
+    fireEvent.click(await screen.findByRole("button", { name: "Switch to dark theme" }));
     expect(document.documentElement.dataset["theme"]).toBe("dark");
     expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe("dark");
     media.flip(false);
     expect(document.documentElement.dataset["theme"]).toBe("dark");
 
-    fireEvent.change(select, { target: { value: "system" } });
+    fireEvent.click(await screen.findByRole("button", { name: "Switch to light theme" }));
     expect(document.documentElement.dataset["theme"]).toBe("light");
-    expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBeNull();
+    expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe("light");
   });
 
   it("restores a stored choice and ignores an unknown value", () => {

@@ -16,6 +16,7 @@ import { useEffect, useRef, useState } from "react";
 import type { SourceCard } from "@/api/client";
 import { useSourceCards } from "@/api/queries";
 import { QueryFallback } from "@/components/states";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -53,6 +54,9 @@ const TONE: Record<TileTone, { icon: LucideIcon; className: string }> = {
 /** The built-in ECB reference rates: no credential, always on, so a tile without a dialog. */
 const ECB_WORDS = ["ecb", "european central bank", "exchange rates", "currency", "built in"];
 
+/** Where most studios start (P13.22, V-25): tagged "Recommended" in the wizard's catalog. */
+const RECOMMENDED: readonly string[] = ["revenuecat", "app_store_connect"];
+
 /** GitHub is read through the Repositories tab (P8.01), so its tile is a link, not a dialog. */
 const GITHUB_WORDS = ["github", "code", "repositories", "repository", "repo"];
 
@@ -73,7 +77,8 @@ function isTyping(target: EventTarget | null): boolean {
  * A tile opens that provider's dialog, so exactly one provider form is ever on screen. With a project
  * the cards carry only its own project-level connections (U-09); without one, every connection.
  * `exclude` drops sources already listed above the catalog (the project's Sources tab, P13.20); the
- * GitHub tile ("Code") links to the Repositories tab; the wizard leaves it out (GitHub is its next step).
+ * GitHub tile ("Code") links to the Repositories tab; the wizard leaves it out (GitHub is its next step)
+ * and names where most studios start, with a "Recommended" tag on those tiles (V-25).
  */
 export function SourceCatalog({
   projectId,
@@ -111,9 +116,14 @@ export function SourceCatalog({
   const categories = inWizard ? CARD_CATEGORIES.filter((c) => c.id !== "code") : CARD_CATEGORIES;
   const total = all.length + (inWizard ? 1 : 2); // and the built-in ECB (and GitHub) tiles
   const connectedCount = all.filter((c) => connectedOf(c).length > 0).length;
+  const recommended = (card: SourceCard) => inWizard && RECOMMENDED.includes(card.source);
   const shown = all
     .filter((c) => (filter === "all" || c.category === filter) && matchesSearch(c, query))
-    .sort((a, b) => Number(connectedOf(b).length > 0) - Number(connectedOf(a).length > 0));
+    .sort(
+      (a, b) =>
+        Number(connectedOf(b).length > 0) - Number(connectedOf(a).length > 0) ||
+        Number(recommended(b)) - Number(recommended(a)),
+    );
   const q = query.trim().toLowerCase();
   const showEcb = filter === "all" && (q === "" || ECB_WORDS.some((w) => w.includes(q)));
   const showGithub =
@@ -186,6 +196,9 @@ export function SourceCatalog({
           </span>
         )}
       </div>
+      {inWizard ? (
+        <p className="text-sm">Most studios start with RevenueCat and App Store Connect.</p>
+      ) : null}
       {shown.length === 0 && !showEcb && !showGithub ? (
         <div className="space-y-2 rounded-md border border-border p-4 text-sm" role="status">
           <p>
@@ -213,6 +226,7 @@ export function SourceCatalog({
             <li key={card.source}>
               <Tile
                 card={card}
+                recommended={recommended(card)}
                 onOpen={() => {
                   setOpen(card.source);
                 }}
@@ -277,7 +291,15 @@ function Chip({
 
 const TILE_CLASS = `flex h-full w-full items-center gap-2.5 rounded-lg ${CONTROL_BOUNDARY_CLASS} p-2 text-left`;
 
-function Tile({ card, onOpen }: { card: SourceCard; onOpen: () => void }) {
+function Tile({
+  card,
+  recommended,
+  onOpen,
+}: {
+  card: SourceCard;
+  recommended: boolean;
+  onOpen: () => void;
+}) {
   const state = tileState(card);
   const shared = card.connection_level === "account";
   const level = LEVEL_TEXT[card.connection_level];
@@ -302,6 +324,11 @@ function Tile({ card, onOpen }: { card: SourceCard; onOpen: () => void }) {
           <span className="sr-only">{state === null ? "Connect" : "Manage"}</span>{" "}
           {card.display_name}
         </span>
+        {recommended ? (
+          <Badge variant="secondary" className="mt-0.5" data-recommended="">
+            Recommended
+          </Badge>
+        ) : null}
         {state === null || tone === null ? (
           <span className="flex items-center gap-1 text-xs whitespace-nowrap text-muted-foreground">
             {shared ? (

@@ -631,9 +631,10 @@ describe("apps dialog (P13.09)", () => {
         .map((o) => o.textContent),
     ).toEqual(["No store account: enter details manually", "Acme App Store"]);
 
-    // a Google Play link switches to Android and fills the package name
+    // P13.22 (V-31): one store field; a Google Play link switches to Android and fills the package name
+    expect(screen.queryByLabelText(/^App Store ID/)).toBeNull();
     type(
-      "Store link (optional)",
+      "Store link or App Store ID (optional)",
       "https://play.google.com/store/apps/details?id=com.acme.snap&hl=en",
     );
     expect(within(dialog).getByRole("radio", { name: /Android/ })).toBeChecked();
@@ -647,19 +648,22 @@ describe("apps dialog (P13.09)", () => {
     // an App Store link switches back and fills the App Store ID; the bundle ID is typed
     type("Store link (optional)", "apps.apple.com/us/app/snap-notes/id6450000001");
     expect(within(dialog).getByRole("radio", { name: /iOS/ })).toBeChecked();
-    expect(screen.getByLabelText("App Store ID (optional)")).toHaveValue("6450000001");
+    expect(within(dialog).getByRole("status")).toHaveTextContent(
+      "Filled in the App Store ID 6450000001",
+    );
     expect(within(dialog).getByRole("status")).toHaveTextContent("Enter the bundle ID");
-    type("Store link (optional)", "https://example.com/app/id1");
+    type("Store link or App Store ID (optional)", "https://example.com/app/id1");
     expect(within(dialog).getByRole("status")).toHaveTextContent("not an App Store or Google Play");
 
-    // through a store account the App Store ID is required; then the app is added with its binding
+    // through a store account the App Store ID is required; the bare number works as well as the link
     fireEvent.change(accounts(), { target: { value: "conn-asc" } });
-    type("App Store ID", "");
+    type("Store link or App Store ID", "");
     type("App name", "Snap Notes");
     type("Bundle ID", "com.acme.snap");
     click("Add app", "dialog");
     expect(await within(dialog).findByRole("alert")).toHaveTextContent("App Store ID");
-    type("App Store ID", "6450000001");
+    type("Store link or App Store ID", "6450000001");
+    expect(within(dialog).queryByRole("status")).toBeNull();
     click("Add app", "dialog");
     const apps = await screen.findByRole("list", { name: "Apps" });
     expect(within(apps).getByText(/from Acme App Store/)).toBeInTheDocument();
@@ -695,7 +699,14 @@ describe("apps dialog (P13.09)", () => {
     );
     click("Edit Snap (Android)");
     const dialog = await screen.findByRole("dialog", { name: "Edit Snap" });
-    expect(within(dialog).getByRole("radio", { name: /Android/ })).toBeDisabled();
+    // P13.22 (V-31): the platform is a read-only chip, not cards that look clickable
+    expect(within(dialog).queryByRole("radio")).toBeNull();
+    expect(within(dialog).getByText("Android · Google Play")).toBeInTheDocument();
+    expect(
+      within(dialog).getByText(
+        "To change the platform or the store account, remove this app and add it again.",
+      ),
+    ).toBeInTheDocument();
     expect(screen.getByLabelText("App name")).toHaveValue("Snap");
     expect(screen.getByLabelText("Package name")).toHaveValue("com.acme.snap");
     expect(screen.queryByLabelText(/App Store ID/)).toBeNull();
@@ -703,6 +714,10 @@ describe("apps dialog (P13.09)", () => {
     type("Store link (optional)", "https://apps.apple.com/app/id12");
     expect(within(dialog).getByRole("status")).toHaveTextContent("this app is Android");
     type("App name", "Snap Notes");
+    // a refused link blocks Save until it is fixed or cleared
+    click("Save", "dialog");
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("this app is Android");
+    type("Store link (optional)", "");
     click("Save", "dialog");
     await waitFor(() => {
       expect(screen.queryByRole("dialog")).toBeNull();

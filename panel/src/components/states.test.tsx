@@ -15,7 +15,13 @@ import { PlugIcon } from "lucide-react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createApiClient } from "@/api/client";
-import { CONFIRMATIONS, confirmationFor, TOAST_DURATION_MS } from "@/api/confirmations";
+import {
+  CONFIRMATIONS,
+  confirmationFor,
+  NAVIGATION_GRACE_MS,
+  showConfirmation,
+  TOAST_DURATION_MS,
+} from "@/api/confirmations";
 import { EmptyState, ErrorState, LoadingState, QueryFallback } from "@/components/states";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
@@ -247,6 +253,74 @@ describe("toasts confirm what the user just did", () => {
     await screen.findByRole("heading", { name: "Page" });
     await waitFor(() => {
       expect(document.querySelectorAll("section[aria-label^='Notifications']")).toHaveLength(1);
+    });
+  });
+});
+
+// P13.22 (V-21): toasts outlived their step and stacked into blank cards.
+describe("one toast at a time, gone with the screen it belongs to", () => {
+  function renderRoot() {
+    const root = createRootRoute({ component: RootLayout });
+    const pages = ["/", "/next", "/last"].map((path) =>
+      createRoute({
+        getParentRoute: () => root,
+        path,
+        component: () => <h1>{`Page ${path}`}</h1>,
+      }),
+    );
+    const router = createRouter({
+      routeTree: root.addChildren(pages),
+      history: createMemoryHistory({ initialEntries: ["/"] }),
+    });
+    render(<RouterProvider router={router} />);
+    return router;
+  }
+
+  const toasts = () => document.querySelectorAll("[data-sonner-toast]:not([data-removed='true'])");
+
+  it("shows at most one confirmation and collapses a repeated one", async () => {
+    renderRoot();
+    await screen.findByRole("heading", { name: "Page /" });
+    act(() => {
+      showConfirmation("App added");
+    });
+    expect(await screen.findByText("App added")).toBeInTheDocument();
+    act(() => {
+      showConfirmation("App added");
+    });
+    act(() => {
+      showConfirmation("Connection saved");
+    });
+    expect(await screen.findByText("Connection saved")).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.queryByText("App added")).toBeNull();
+    });
+    expect(toasts()).toHaveLength(1);
+  });
+
+  it("dismisses the toasts of the screen left on a route or step change, not the one that navigated", async () => {
+    const router = renderRoot();
+    await screen.findByRole("heading", { name: "Page /" });
+    const now = vi.spyOn(Date, "now").mockReturnValue(10_000);
+    act(() => {
+      showConfirmation("App added");
+    });
+    expect(await screen.findByText("App added")).toBeInTheDocument();
+    // the request that caused a navigation: its toast survives the change it caused
+    now.mockReturnValue(10_000 + NAVIGATION_GRACE_MS - 1);
+    act(() => {
+      router.history.push("/next");
+    });
+    await screen.findByRole("heading", { name: "Page /next" });
+    expect(screen.getByText("App added")).toBeInTheDocument();
+    // later the owner moves on (another route, or the wizard's ?step=): the toast goes with the screen
+    now.mockReturnValue(10_000 + NAVIGATION_GRACE_MS + 1);
+    act(() => {
+      router.history.push("/last?step=2");
+    });
+    await screen.findByRole("heading", { name: "Page /last" });
+    await waitFor(() => {
+      expect(screen.queryByText("App added")).toBeNull();
     });
   });
 });

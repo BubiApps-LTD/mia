@@ -121,6 +121,7 @@ describe("provider dialog", () => {
       "POST /api/connections/conn-new/test",
     ]);
     expect(screen.getByRole("list", { name: "Steps" })).toHaveTextContent("Assign");
+    expect(screen.getByText(/^Key works/)).toBeInTheDocument();
 
     // P13.20 (V-04): Continue waits until a part is assigned to the project
     expect(screen.getByRole("button", { name: "Continue" })).toBeDisabled();
@@ -157,6 +158,8 @@ describe("provider dialog", () => {
     fireEvent.change(screen.getByLabelText("Secret API key"), { target: { value: "sk_1" } });
     click("Test and save");
     expect(await screen.findByText(/RevenueCat is connected/)).toBeInTheDocument();
+    // P13.22 (V-33): the passed test shows inline at the top of the next step, not only as a toast
+    expect(screen.getByText(/^Key works/)).toBeInTheDocument();
     expect(screen.queryByText(/Assign what belongs to this project/)).toBeNull();
     expect(fake.requests.some((r) => r.route.endsWith("/discover"))).toBe(false);
     expect(fake.posts()[0]).toEqual({
