@@ -238,6 +238,11 @@ async def test_every_connector_pulls_its_fake_api_through_the_guard(factory: Any
         ("meta_ads", "POST", "https://graph.facebook.com/v26.0/act_1/insights", True),
         ("meta_ads", "POST", "https://graph.facebook.com/v26.0/120330000000000", False),
         ("apple_ads", "PUT", "https://api.ads.apple.com/v1/campaigns/1", False),
+        ("apple_ads", "POST", "https://api.ads.apple.com/v1/campaigns/query", True),  # P11.20
+        ("apple_ads", "POST", "https://api.ads.apple.com/v1/keywords/query", True),
+        ("apple_ads", "POST", "https://api.ads.apple.com/v1/negative-keywords/query", True),
+        ("apple_ads", "POST", "https://api.ads.apple.com/v1/adgroups/1/keywords", False),
+        ("apple_ads", "POST", "https://api.ads.apple.com/v1/keywords/bulk-create", False),
         ("superwall", "POST", "https://api.superwall.com/v2/organizations/1/query", True),
         ("revenuecat", "GET", "https://api.revenuecat.com/v1/subscribers/app_user_1", False),
         ("revenuecat", "GET", "https://api.revenuecat.com/v2/projects/p/customers", True),

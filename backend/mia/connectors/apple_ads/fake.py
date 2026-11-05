@@ -15,16 +15,19 @@ and reaches no network. It answers the way the documented API does:
   401, and ``X-AP-Context: adAccountId=<id>`` of an account the fake has, else HTTP 403.
 - ``GET /v1/acls`` (``{"result": {"acls": [{"roles", "adAccount": {"id", "name", "orgId"}}]}}``) and ``GET
   /v1/ad-accounts/<id>`` (``{"result": {"id", "name", "currency", "timezone", ...}}``), the shape of the
-  owner's real account (P11.19); ``GET /v1/campaigns|adgroups|keywords`` (``limit``/``offset``) and ``GET
-  /v1/<type>/<id>`` (HTTP 404 for an id of another account or type).
+  owner's real account (P11.19). Entities the way the real account answered (P11.20): ``POST
+  /v1/campaigns|adgroups|keywords|negative-keywords/query`` with ``filters`` (``{field, operator EQUALS|IN,
+  values}``), ``sorting`` (``{field, sortOrder}``) and ``pagination: {offset, pageSize, fetchTotalCount}``,
+  answered ``{"result": [...], "pagination": {"offset", "pageSize", "totalCount"}}``; a keyword query without
+  an ``adGroupId`` filter is HTTP 400, ``GET /v1/campaigns`` (any list GET) HTTP 404. ``GET
+  /v1/<type>/<id>`` answers ``{"result": {...}}`` (HTTP 404 for an id of another account or type).
 - ``POST /v1/reports/apps/campaigns/query`` and ``/searchterms/query`` (daily, ``timeZone: ORTZ``, at most 90
   days, ``countryOrRegion`` grouping): one report row per entity and country with its days in
   ``granularity``; ``POST /v1/insights/apps/impression-share/query`` (at most 30 days);
   ``POST /v1/insights/search-terms/popularity/query`` (one country per query); ``POST
   /v1/audit/changes/query`` (``startTime``/``endTime`` UTC). Queries page by ``selector.pagination``,
   ``page_size`` rows at most, with ``pagination.totalResults``.
-- ``GET /v1/adgroups/<id>/keywords``, ``/v1/adgroups/<id>/negative-keywords`` and
-  ``/v1/campaigns/<id>/negative-keywords`` (paged; campaign-level negatives have no ``adGroupId``).
+- Campaign-level negative keywords have no ``adGroupId``.
 - Writes (P9.08): ``PUT /v1/campaigns/<id>`` (``{"campaign": {status, dailyBudgetAmount,
   countriesOrRegions}}``), ``PUT /v1/adgroups/<id>`` (``status``, ``defaultBidAmount``), ``PUT
   /v1/keywords/<id>`` (``status``, ``bidAmount``); ``POST`` (create) and ``PUT`` (``[{id, status}]``) of
@@ -61,6 +64,7 @@ from mia.connectors.base.http import Request, Response
 JSON: Final = {"Content-Type": "application/json"}
 KEYWORDS: Final = "keywords"
 NEGATIVES: Final = "negative-keywords"
+ENTITY_QUERIES: Final = ("campaigns", "adgroups", KEYWORDS, NEGATIVES)
 DOCS_ACCOUNT: Final = NO_ACCOUNT
 CAMPAIGN_IOS: Final = "1100000001"
 CAMPAIGN_SKY: Final = "1100000003"
@@ -244,6 +248,13 @@ def docs_credential(**extra: str) -> dict[str, str]:
     }
 
 
+def _sort_key(value: object) -> tuple[int, int, str]:
+    """IDs sort as numbers, anything else as text after them."""
+    if isinstance(value, int) and not isinstance(value, bool):
+        return 0, value, ""
+    return 1, 0, str(value)
+
+
 def _error(status: int, code: str, message: str) -> Response:
     return Response(
         status, {"error": {"errors": [{"messageCode": code, "message": message, "field": ""}]}}, JSON
@@ -340,6 +351,8 @@ class FakeAppleAdsApi:
         if request.method == "PUT" or path[-1] in (KEYWORDS, NEGATIVES):
             return self._write(account, request.method, path, body)
         self.bodies_seen.append(("/".join(path), body))
+        if len(path) == 2 and path[1] == "query" and path[0] in ENTITY_QUERIES:
+            return self._entity_query(account, path[0], body)
         return self._query(account, "/".join(path), body)
 
     # --- the token endpoint ------------------------------------------------------------------------------
@@ -402,18 +415,11 @@ class FakeAppleAdsApi:
                 "timezone": found_account.time_zone, "paymentModel": "LOC",
             }})  # fmt: skip
         lists = {"campaigns": account.campaigns, "adgroups": account.adgroups, "keywords": account.keywords}
-        if len(path) == 1 and path[0] in lists:
-            return self._page(lists[path[0]], int(query.get("offset", "0")), int(query.get("limit", "20")))
-        if len(path) == 2 and path[0] in lists:
+        if len(path) == 2 and path[0] in lists:  # a list GET (one segment) is 404, like the real API
             found = next((o for o in lists[path[0]] if str(o["id"]) == path[1]), None)
             if found is None:
                 return _error(404, "NOT_FOUND", f"No {path[0][:-1]} with id {path[1]}")
-            return self._ok({"data": found})
-        if len(path) == 3 and path[0] in ("campaigns", "adgroups") and path[2] in (KEYWORDS, NEGATIVES):
-            if self._find(account, path[0], path[1]) is None:
-                return _error(404, "NOT_FOUND", f"No {path[0][:-1]} with id {path[1]}")
-            rows = self._children(account, path[0], path[1], path[2])
-            return self._page(rows, int(query.get("offset", "0")), int(query.get("limit", "20")))
+            return self._ok({"result": found})
         return _error(404, "NOT_FOUND", "Unknown path")
 
     # --- writes (P9.08) -------------------------------------------------------------------------------------
@@ -545,6 +551,46 @@ class FakeAppleAdsApi:
             "data": list(rows[offset : offset + size]),
             "pagination": {"totalResults": len(rows), "startIndex": offset, "itemsPerPage": size},
         })  # fmt: skip
+
+    # --- entity queries (P11.20) -------------------------------------------------------------------------
+
+    def _entity_query(self, account: FakeAccount, entity: str, body: Mapping[str, Any]) -> Response:
+        rows: list[dict[str, Any]] = {
+            "campaigns": account.campaigns, "adgroups": account.adgroups,
+            "keywords": account.keywords, NEGATIVES: account.negatives,
+        }[entity]  # fmt: skip
+        page = body.get("pagination")
+        if set(body) - {"filters", "sorting", "pagination"} or not isinstance(page, Mapping):
+            return _error(400, "INVALID_BODY", "A query is {filters, sorting, pagination}")
+        offset, size = page.get("offset"), page.get("pageSize")
+        if not isinstance(offset, int) or not isinstance(size, int) or offset < 0 or not 0 < size <= 1000:
+            return _error(400, "INVALID_PAGINATION", "pagination needs offset and a pageSize of 1-1000")
+        filters = body.get("filters") or []
+        for condition in filters:
+            if not isinstance(condition, Mapping):
+                return _error(400, "INVALID_FILTER", "A filter is {field, operator EQUALS|IN, values}")
+            values = condition.get("values")
+            if (
+                condition.get("operator") not in ("EQUALS", "IN")
+                or not isinstance(values, list)
+                or not values
+            ):
+                return _error(400, "INVALID_FILTER", "A filter is {field, operator EQUALS|IN, values}")
+            wanted = {str(v) for v in values}
+            name = str(condition.get("field"))
+            rows = [r for r in rows if str(r.get(name)) in wanted]
+        if entity == KEYWORDS and not any(c.get("field") == "adGroupId" for c in filters):
+            return _error(400, "INVALID_FILTER", "A keyword query needs an adGroupId filter")
+        for order in reversed(body.get("sorting") or []):
+            key = str(order.get("field"))
+            rows = sorted(
+                rows, key=lambda r: _sort_key(r.get(key)), reverse=order.get("sortOrder") == "DESCENDING"
+            )
+        served = rows[offset : offset + min(size, self.page_size)]
+        pagination: dict[str, Any] = {"offset": offset, "pageSize": len(served)}
+        if page.get("fetchTotalCount") is True:
+            pagination["totalCount"] = len(rows)
+        return self._ok({"result": served, "pagination": pagination})
 
     # --- queries ---------------------------------------------------------------------------------------------
 

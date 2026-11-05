@@ -22,7 +22,7 @@ import pytest
 
 from mia.connectors.apple_ads import API_VERSION, REPORT_STREAMS, AppleAdsConnector
 from mia.connectors.apple_ads.connector import READ_ROLES, account_digits
-from mia.connectors.apple_ads.entities import ADGROUPS, CAMPAIGNS, KEYWORDS
+from mia.connectors.apple_ads.entities import ADGROUPS, CAMPAIGNS, KEYWORDS, query_page
 from mia.connectors.apple_ads.fake import (
     ADGROUP_IOS,
     ADGROUP_SKY,
@@ -48,6 +48,7 @@ from mia.connectors.apple_ads.token import (
 )
 from mia.connectors.base import (
     AuthError,
+    BadResponse,
     Category,
     ConnectionLevel,
     EgressRefused,
@@ -55,11 +56,21 @@ from mia.connectors.base import (
     HttpClient,
     PermissionMissing,
     RateLimited,
+    RequestRejected,
     TransientError,
     make_client,
 )
 from mia.connectors.base.card import CardConnector, readable_error
-from mia.connectors.base.recorder import ReplayTransport, fixture_leaks, load_fixture, record
+from mia.connectors.base.readonly import ReadOnlyTransport
+from mia.connectors.base.recorder import (
+    FixtureRedactor,
+    RecordingTransport,
+    ReplayTransport,
+    fixture_document,
+    fixture_leaks,
+    load_fixture,
+    record,
+)
 from mia.connectors.base.spec import AuthType, Cursor, ReplacementMode
 from mia.connectors.registry import connector_by_id
 from mia.lake.writer import LakeWriter
@@ -67,6 +78,7 @@ from mia.lake.writer import LakeWriter
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
 APPLE_FIXTURE = FIXTURES / "connectors" / "apple_ads" / "2026-01-05_2026-01-07.json"
 APPLE_ACLS = FIXTURES / "connectors" / "apple_ads" / "acls_real_shape.json"
+APPLE_ENTITIES = FIXTURES / "connectors" / "apple_ads" / "entities_query.json"
 APPLE_GOLDEN = FIXTURES / "golden" / "apple_ads" / "raw_campaign_country_daily.json"
 WINDOW = (date(2026, 1, 5), date(2026, 1, 7))
 FIXED_SALT = b"apple-ads-docs-fixture"
@@ -399,6 +411,89 @@ async def test_snapshots_carry_budgets_bids_and_countries_across_pages() -> None
         ("1300000002", None),
     ]
     assert json.loads(keywords[0]["config_json"])["text"] == "weather app"
+
+
+async def test_entities_are_read_through_post_query_in_the_result_envelope() -> None:
+    # P11.20: the real Platform API answers GET /v1/campaigns with 404; lists are POST /v1/<entity>/query
+    connector, api, _ = setup(page_size=1)
+    client = client_for(connector, api)
+    for stream in (CAMPAIGNS, ADGROUPS, KEYWORDS):
+        await connector.read_entities(client, stream)
+    api_urls = [u.split(f"/{API_VERSION}/", 1)[1] for u in api.seen if "api.ads.apple.com" in u]
+    assert not [u for u in api_urls if u.split("?")[0] in ("campaigns", "adgroups", "keywords")]
+    queries = [(p, b) for p, b in api.bodies_seen if p.endswith("/query")]
+    assert {p for p, _ in queries} == {"campaigns/query", "adgroups/query", "keywords/query"}
+    for _, body in queries:
+        assert body["sorting"] == [{"field": "id", "sortOrder": "ASCENDING"}]
+        assert set(body["pagination"]) == {"offset", "pageSize", "fetchTotalCount"}
+        assert body["pagination"]["fetchTotalCount"] is True
+    # page by page (the fake serves one object a page) until Apple's totalCount
+    assert [b["pagination"]["offset"] for p, b in queries if p == "campaigns/query"] == [0, 1]
+    # keywords: one query per ad group, each with its adGroupId filter
+    keyword_filters = [b["filters"] for p, b in queries if p == "keywords/query"]
+    assert {json.dumps(f) for f in keyword_filters} == {
+        json.dumps([{"field": "adGroupId", "operator": "EQUALS", "values": [int(ADGROUP_IOS)]}]),
+        json.dumps([{"field": "adGroupId", "operator": "EQUALS", "values": [int(ADGROUP_SKY)]}]),
+    }
+
+
+async def test_the_fake_refuses_list_gets_and_keyword_queries_without_an_ad_group() -> None:
+    connector, api, _ = setup()
+    client = client_for(connector, api)
+    with pytest.raises(RequestRejected) as missing:
+        await connector.call(client, "GET", "campaigns")
+    assert missing.value.status == 404
+    with pytest.raises(RequestRejected) as unfiltered:
+        await connector.query(client, "keywords")
+    assert unfiltered.value.status == 400
+
+
+def test_a_query_page_reads_result_and_its_total() -> None:
+    rows = [{"id": 1}, {"id": 2}]
+    assert query_page({"result": rows, "pagination": {"totalCount": 7}}, "q") == (rows, 7)
+    assert query_page({"result": {"data": rows, "pagination": {"totalResults": 2}}}, "q") == (rows, 2)
+    assert query_page({"result": None}, "q") == ([], None)
+    with pytest.raises(BadResponse, match="no result"):
+        query_page({"data": rows}, "q")  # the old Campaign Management envelope
+    with pytest.raises(BadResponse, match="not a list"):
+        query_page({"result": [1, 2]}, "q")
+
+
+async def test_paging_without_a_total_stops_at_a_short_page() -> None:
+    connector, api, _ = setup()
+    answers = iter([{"result": [{"id": n} for n in range(1000)]}, {"result": [{"id": 1000}]}])
+
+    async def answer(*_: object, **__: object) -> dict[str, Any]:
+        return next(answers)
+
+    connector.call = answer  # type: ignore[method-assign]
+    assert len(await connector.query(client_for(connector, api), "campaigns")) == 1001
+
+
+async def test_entity_fixture_is_the_recorded_query_exchange_of_the_documented_sample() -> None:
+    # P11.20: the fixture follows the query shape; it is recorded through the read-only guard, which
+    # lets the entity queries pass and would refuse any write
+    api = FakeAppleAdsApi(accounts=[docs_sample()], page_size=1000)
+    recording = RecordingTransport(api, FixtureRedactor(salt=FIXED_SALT))
+    connector = AppleAdsConnector()
+    client = make_client(connector.egress_domains, ReadOnlyTransport(recording, "apple_ads"))
+    recorded = [await connector.read_entities(client, s) for s in (CAMPAIGNS, ADGROUPS, KEYWORDS)]
+    document = {**fixture_document("apple_ads", recording.exchanges), "fixture_origin": "docs"}
+    if os.environ.get("MIA_REGENERATE_FIXTURES") == "1":
+        APPLE_ENTITIES.write_text(json.dumps(document, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+    committed = load_fixture(APPLE_ENTITIES)
+    assert committed == document
+    assert fixture_leaks(committed) == []
+    urls = [e["request"]["url"].split(f"/{API_VERSION}/", 1)[1] for e in committed["exchanges"]]
+    assert {u for u in urls if u.endswith("/query")} == {
+        "campaigns/query",
+        "adgroups/query",
+        "keywords/query",
+    }
+    assert all("result" in e["response"]["json"] for e in committed["exchanges"])
+    replay = AppleAdsConnector()
+    replay_client = make_client(replay.egress_domains, ReplayTransport(committed))
+    assert [await replay.read_entities(replay_client, s) for s in (CAMPAIGNS, ADGROUPS, KEYWORDS)] == recorded
 
 
 async def test_a_snapshot_is_one_pull_and_an_unchanged_one_writes_no_file(tmp_path: Path) -> None:

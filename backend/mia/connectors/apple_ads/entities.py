@@ -2,8 +2,9 @@
 
 """Entities and change history of C-10 Apple Ads (docs/connectors/apple-ads.md).
 
-- **Snapshots** (``campaigns``, ``adgroups``, ``keywords``): the paged ``GET /v1/campaigns|adgroups|keywords``
-  lists of the ad account (``X-AP-Context``), one full snapshot a day and after every write
+- **Snapshots** (``campaigns``, ``adgroups``, ``keywords``): the paged ``POST /v1/<entity>/query`` lists of
+  the ad account (``X-AP-Context``; ``GET /v1/campaigns`` is HTTP 404 on the real Platform API, P11.20),
+  keywords one query per ad group (an ``adGroupId`` filter), one full snapshot a day and after every write
   (``keyed_upsert``) with the fields the write actions touch: status, budgets, countries or regions, bid
   strategy, default bid, CPA goal, Search Match, keyword bids. Amounts are Apple's ``{amount, currency}``
   objects as ``DECIMAL(38,9)`` with their currency (V-04). ``config_json`` keeps every field as Apple
@@ -12,6 +13,12 @@
   read by day windows in the ad account's time zone. One raw row per change and changed field (a change
   without listed fields is one row with ``field`` NULL); a value that is not a string is kept as compact
   JSON. ``effective_at`` is UTC, ``source_date`` its day in the ad account's time zone.
+
+**Entity queries** (P11.20, the shape of the owner's real account): the body carries ``filters`` (``{field,
+operator, values}``), ``sorting`` (``{field, sortOrder}``) and ``pagination: {offset, pageSize,
+fetchTotalCount}``; the answer is wrapped in ``result`` (the page's objects) with ``pagination`` (the total in
+``totalCount``). ``query_page`` also takes the objects under ``result.data``/``result.items`` and the total
+under ``totalResults`` or inside ``result``: the exact page keys were not in the probe.
 """
 
 import hashlib
@@ -38,6 +45,11 @@ _DECIMAL: Final = pa.decimal128(38, 9)
 TS: Final = pa.timestamp("us", tz="UTC")
 AUDIT_STREAM: Final = "audit_history"
 AUDIT_PATH: Final = "audit/changes/query"
+QUERY: Final = "query"
+QUERY_PAGE: Final = 1000
+"""Objects asked per entity query page."""
+EQUALS: Final = "EQUALS"
+NEGATIVES_ENTITY: Final = "negative-keywords"
 
 Row = dict[str, Any]
 
@@ -78,18 +90,82 @@ def countries_of(row: Mapping[str, Any], key: str = "countriesOrRegions") -> lis
     return sorted({c for c in (country(v) for v in values) if c is not None})
 
 
+# --- entity queries ------------------------------------------------------------------------------------
+
+Filter = tuple[str, str, Sequence[object]]
+"""``(field, operator, values)`` of an entity query: ``("adGroupId", "EQUALS", [1200000001])``."""
+
+
+def query_path(entity: str) -> str:
+    """``campaigns`` → ``campaigns/query`` (``POST /v1/<entity>/query``)."""
+    return f"{entity}/{QUERY}"
+
+
+def id_value(value: str) -> int | str:
+    """An Apple ID as Apple sends it: a number when it is all digits."""
+    return int(value) if value.isdigit() else value
+
+
+def query_body(
+    offset: int, page_size: int, filters: Sequence[Filter] = (), sort: str = "id"
+) -> dict[str, Any]:
+    """One page of an entity query: filters, a stable ascending sort and the page."""
+    return {
+        "filters": [{"field": f, "operator": op, "values": list(values)} for f, op, values in filters],
+        "sorting": [{"field": sort, "sortOrder": "ASCENDING"}],
+        "pagination": {"offset": offset, "pageSize": page_size, "fetchTotalCount": True},
+    }
+
+
+def _total(node: object) -> int | None:
+    if not isinstance(node, Mapping):
+        return None
+    for key in ("totalCount", "totalResults"):
+        value = node.get(key)
+        if isinstance(value, int) and not isinstance(value, bool):
+            return value
+    return None
+
+
+def query_page(answer: Mapping[str, Any], what: str) -> tuple[list[Mapping[str, Any]], int | None]:
+    """The objects of one entity query answer (``result``) and the total Apple reports, if any."""
+    if "result" not in answer:
+        raise BadResponse(f"Apple Ads answer of {what}: no result")
+    result = answer.get("result")
+    total = _total(answer.get("pagination"))
+    if result is None:
+        found: object = []
+    elif isinstance(result, Mapping):
+        found = next((result[k] for k in ("data", "items") if k in result), None)
+        for node in (result.get("pagination"), result):
+            total = _total(node) if total is None else total
+    else:
+        found = result
+    if found is None:
+        found = []
+    if not isinstance(found, list) or not all(isinstance(r, Mapping) for r in found):
+        raise BadResponse(f"Apple Ads answer of {what}: result is not a list of objects")
+    return list(found), total
+
+
 # --- snapshot streams -----------------------------------------------------------------------------------
 
 
 @dataclass(frozen=True, slots=True)
 class EntityStream:
-    """One entity list of the ad account read as a full snapshot (``keyed_upsert`` on ``key``)."""
+    """One entity list of the ad account read as a full snapshot (``keyed_upsert`` on ``key``); ``entity``
+    is the query's ``POST /v1/<entity>/query``, ``per_adgroup`` queries it once per ad group."""
 
     name: str
-    path: str
+    entity: str
     schema: pa.Schema
     parse: Callable[[Mapping[str, Any], Account], Row]
     key: str
+    per_adgroup: bool = False
+
+    @property
+    def path(self) -> str:
+        return query_path(self.entity)
 
     def rows(self, results: Sequence[Mapping[str, Any]], account: Account) -> list[Row]:
         out: dict[str, Row] = {}
@@ -237,7 +313,9 @@ def _keyword(result: Mapping[str, Any], account: Account) -> Row:
 
 CAMPAIGNS: Final = EntityStream("campaigns", "campaigns", CAMPAIGNS_SCHEMA, _campaign, "campaign_id")
 ADGROUPS: Final = EntityStream("adgroups", "adgroups", ADGROUPS_SCHEMA, _adgroup, "adgroup_id")
-KEYWORDS: Final = EntityStream("keywords", "keywords", KEYWORDS_SCHEMA, _keyword, "keyword_id")
+KEYWORDS: Final = EntityStream(
+    "keywords", "keywords", KEYWORDS_SCHEMA, _keyword, "keyword_id", per_adgroup=True
+)
 ENTITY_STREAMS: Final = (CAMPAIGNS, ADGROUPS, KEYWORDS)
 
 

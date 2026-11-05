@@ -82,6 +82,12 @@ READ_POSTS: Final[Mapping[str, tuple[Call, ...]]] = {
         Call("POST", "api.ads.apple.com", "/v1/reports/apps/(campaigns|searchterms)/query", "report query"),
         Call("POST", "api.ads.apple.com", "/v1/insights/search-terms/popularity/query", "popularity query"),
         Call("POST", "api.ads.apple.com", "/v1/audit/changes/query", "audit history query"),
+        Call(
+            "POST",
+            "api.ads.apple.com",
+            "/v1/(campaigns|adgroups|keywords|negative-keywords)/query",
+            "entity list query (P11.20)",
+        ),
     ),
     "bigquery_bridge": (
         _GOOGLE_TOKEN,
