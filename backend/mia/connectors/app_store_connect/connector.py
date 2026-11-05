@@ -113,6 +113,7 @@ from mia.connectors.base import (
     split_window,
 )
 from mia.connectors.base.card import ConnectionCheck, DiscoveredPart
+from mia.connectors.base.scope import PullScope
 from mia.connectors.base.spec import RateLimitSpec
 from mia.lake.manifest import PullRecord
 from mia.lake.writer import LakeWriter, PullMeta
@@ -1012,6 +1013,58 @@ class AppStoreConnectConnector:
         meta = PullMeta(source=SOURCE, stream=stream, account_id=self._vendor(), api_version=API_VERSION)
         batches = [pa.RecordBatch.from_pylist(rows, schema=schema)] if rows else []
         return writer.write_pull(meta, schema, batches)
+
+    # --- the app's scheduler (P11.14) --------------------------------------------------------------------
+
+    gap_streams: frozenset[str] = frozenset(k.stream for k in SALES_REPORTS)
+    """The day streams the daily gap scan checks: each daily report file is a pull of exactly its day."""
+
+    def lake_accounts(self, scope: PullScope) -> tuple[str, ...]:
+        """The lake account this connection's pulls write: the credential's vendor number."""
+        return (self._vendor(),)
+
+    async def pull_stream_to_lake(
+        self,
+        client: HttpClient,
+        writer: LakeWriter,
+        stream: str,
+        start: date,
+        end: date,
+        *,
+        scope: PullScope | None = None,
+    ) -> list[PullRecord]:
+        """The scheduler's pull of one declared stream of the team (the credential's vendor number).
+
+        The Sales and Trends reports read ``[start, end]`` day by day and the financial report its fiscal
+        months; the Analytics Reports, reviews and the snapshots read every app of the team (an analytics
+        instance or review read again writes no new file, V-08). Only the writer process calls this (T-01).
+        """
+        sales = {k.stream: k for k in SALES_REPORTS}
+        analytics = {r.stream: r for r in ANALYTICS_REPORTS}
+        snapshots = {
+            APPS_STREAM: self.pull_apps_to_lake,
+            PRICE_SCHEDULES_STREAM: self.pull_price_schedules_to_lake,
+            BUILDS_STREAM: self.pull_builds_to_lake,
+            CUSTOM_PRODUCT_PAGES_STREAM: self.pull_custom_product_pages_to_lake,
+            PRODUCT_PAGE_EXPERIMENTS_STREAM: self.pull_product_page_experiments_to_lake,
+        }
+        if stream in sales:
+            return await self.pull_reports_to_lake(client, writer, start, end, (sales[stream],))
+        if stream == FINANCE.stream:
+            return await self.pull_finance_to_lake(client, writer, start, end)
+        if stream in snapshots:
+            return [await snapshots[stream](client, writer)]
+        if stream not in analytics and stream != REVIEWS_STREAM:
+            raise KeyError(f"{SOURCE} has no stream {stream!r}")
+        records: list[PullRecord] = []
+        for app_id in await self._team_app_ids(client, self._tokens_for(None)):
+            if stream == REVIEWS_STREAM:
+                records.append((await self.pull_reviews_to_lake(client, writer, app_id)).record)
+            else:
+                records += (
+                    await self.pull_analytics_to_lake(client, writer, app_id, (analytics[stream],))
+                ).records
+        return records
 
     # --- source card ----------------------------------------------------------------------------------
 

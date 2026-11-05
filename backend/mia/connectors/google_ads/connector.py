@@ -55,6 +55,7 @@ from mia.connectors.base import (
 )
 from mia.connectors.base.card import ConnectionCheck, DiscoveredPart
 from mia.connectors.base.errors import ConnectorError
+from mia.connectors.base.scope import PullScope
 from mia.connectors.base.spec import RateLimitSpec
 from mia.connectors.google_ads import writes
 from mia.connectors.google_ads.gaql import (
@@ -538,6 +539,37 @@ class GoogleAdsConnector:
         url = f"{API_URL}/customers/{customer}/{mutate.service}:mutate"
         response = await client.send_once("POST", url, headers=headers, content=body)
         writes.check_answer(response, len(mutate.operations))
+
+    # --- the app's scheduler (P11.14) --------------------------------------------------------------------
+
+    gap_streams: frozenset[str] = frozenset({*(s.name for s in DATED_STREAMS), CHANGE_EVENTS_STREAM})
+    """The day streams the daily gap scan checks: each pull covers exactly the account days of its window."""
+
+    def lake_accounts(self, scope: PullScope) -> tuple[str, ...]:
+        """The lake account this connection's pulls write: the credential's customer ID."""
+        return (self.customer_id(),)
+
+    async def pull_stream_to_lake(
+        self,
+        client: HttpClient,
+        writer: LakeWriter,
+        stream: str,
+        start: date,
+        end: date,
+        *,
+        scope: PullScope | None = None,
+    ) -> list[PullRecord]:
+        """The scheduler's pull of one declared stream of the credential's account: an entity stream as a
+        full snapshot, a day stream and the change history over ``[start, end]``. Only the writer process
+        calls this (T-01)."""
+        if stream == CHANGE_EVENTS_STREAM:
+            return await self.pull_change_events_to_lake(client, writer, start, end)
+        found = next((s for s in STREAMS if s.name == stream), None)
+        if found is None:
+            raise KeyError(f"{SOURCE} has no stream {stream!r}")
+        if found.dated:
+            return await self.pull_window_to_lake(client, writer, found, start, end)
+        return [await self.pull_snapshot_to_lake(client, writer, found)]
 
     # --- source card --------------------------------------------------------------------------------
 

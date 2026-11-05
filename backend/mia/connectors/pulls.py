@@ -20,10 +20,24 @@ The app is the writer process: its scheduler runs the saved connections' pulls n
   stream it never pulled starts at the newest published day (history comes from backfill). A
   ``full_snapshot`` stream is a snapshot taken now: its window is today.
 
+- **Scope (P11.14).** A connector whose ``pull_stream_to_lake`` takes ``scope`` gets a ``PullScope``: the
+  connection's bound parts (a RevenueCat project, a GA4 property) and the GA4 definitions the agent put on
+  the schedule. A pull that needs a bound part and finds none stops with that reason (``NothingBound``).
+  A connector that takes ``transport`` is built with the pulls' transport (tests drive the fake APIs).
+- **Backfill (P11.14).** The first time a connection is planned (it passed its connection test), every
+  ``date_window`` stream that is on and declares a history gets its backfill queued once
+  (``JobQueue.enqueue_backfill``: ``[today - backfill_depth_days, today - publication lag]`` in
+  ``max_window_days`` chunks, newest first, at the lowest priority), so the newest days arrive first.
+- **Gap scan (P11.14).** ``ConnectionPulls`` is the scheduler's ``Coverage``: a stream the connector lists in
+  ``gap_streams`` is covered on the days the lake holds for this connection's own accounts
+  (``lake_accounts(scope)``, every one of them, ``LakeCoverage``); other streams (snapshots, file listings,
+  report instances) are not gap-scanned. A connection without an account in the lake has no coverage.
+
 A connector without ``pull_stream_to_lake`` cannot be pulled by this version: its job stops at once with a
 message the panel shows ("Sync failed"), instead of waiting in the queue for a pull that never starts.
 """
 
+import inspect
 import logging
 from collections.abc import Awaitable, Callable, Mapping
 from datetime import date, timedelta
@@ -33,15 +47,20 @@ from typing import Any, Final
 import anyio.to_thread
 from sqlalchemy import Engine
 
+from mia.connectors.base.errors import ConnectorError
 from mia.connectors.base.http import Transport, make_client
 from mia.connectors.base.jobs import credential_guard, credential_hold
+from mia.connectors.base.scope import NothingBound, PullScope
 from mia.connectors.base.spec import ConnectorSpec, Cursor, StreamSpec
 from mia.connectors.base.windows import pull_window
+from mia.lake.coverage import ConnectionLake, LakeCoverage
 from mia.lake.writer import LakeWriter
 from mia.scheduler.model import Clock, Job, JobKind, StreamPlan, utc_now
+from mia.scheduler.queue import JobQueue
 from mia.scheduler.runner import Handler, StopJob
 from mia.state.connections import ConnectionStreamStore, credential_record_id
-from mia.state.projects import ProjectStore
+from mia.state.ga4 import SavedReportStore
+from mia.state.projects import Connection, ProjectStore
 from mia.state.records import SqliteRecordStore
 
 __all__ = ["PULL_KINDS", "ConnectionPulls", "shipped_connectors"]
@@ -59,6 +78,14 @@ Connectors = Callable[[], Mapping[str, Any]]
 """The connector instances of this build by connector id; a pull builds a new one with the credential."""
 Credential = Callable[[str], Mapping[str, str]]
 Refresh = Callable[[Engine], object]
+
+
+def _takes(function: Callable[..., object], name: str) -> bool:
+    """Whether ``function`` accepts the keyword argument ``name``."""
+    try:
+        return name in inspect.signature(function).parameters
+    except (TypeError, ValueError):
+        return False
 
 
 def shipped_connectors() -> dict[str, Any]:
@@ -98,6 +125,8 @@ class ConnectionPulls:
         self._clock = clock
         self._projects = ProjectStore(engine)
         self._streams = ConnectionStreamStore(engine)
+        self._queue = JobQueue(engine)
+        self._backfilled: set[tuple[str, str]] = set()  # streams whose backfill is known to be queued
 
     # --- planning ---------------------------------------------------------------------------------------
 
@@ -113,8 +142,42 @@ class ConnectionPulls:
             if records.load(credential_record_id(c.connection_id)) is None:
                 continue  # the demo's connections: their data is in the lake, nothing to pull
             spec: ConnectorSpec = connector.spec
-            out += self._streams.plans(c.connection_id, [s.plan(c.connection_id) for s in spec.streams])
+            planned = self._streams.plans(c.connection_id, [s.plan(c.connection_id) for s in spec.streams])
+            if getattr(connector, "pull_stream_to_lake", None) is not None:
+                self._queue_backfill(c.connection_id, spec, planned)
+            out += planned
         return out
+
+    def _queue_backfill(self, connection_id: str, spec: ConnectorSpec, planned: list[StreamPlan]) -> None:
+        """Queue the history backfill of each planned ``date_window`` stream once (newest chunk first)."""
+        wanted = [
+            spec.stream(p.stream)
+            for p in planned
+            if (connection_id, p.stream) not in self._backfilled
+            and spec.stream(p.stream).cursor is Cursor.DATE_WINDOW
+            and spec.stream(p.stream).backfill_depth_days > 0
+        ]
+        if not wanted:
+            return
+        queued = {(j.source_id, j.stream) for j in self._queue.jobs(kind=JobKind.BACKFILL)}
+        now = self._clock()
+        for declared in wanted:
+            self._backfilled.add((connection_id, declared.name))
+            if (connection_id, declared.name) in queued:
+                continue  # queued before (this run or an earlier one): never twice
+            today = now.date()
+            newest = today - timedelta(days=declared.schedule.publication_lag_days)
+            oldest = today - timedelta(days=declared.backfill_depth_days)
+            if oldest > newest:
+                continue
+            self._queue.enqueue_backfill(
+                connection_id,
+                declared.name,
+                oldest=oldest,
+                newest=newest,
+                max_window_days=declared.max_window_days,
+                now=now,
+            )
 
     def held(self) -> Callable[[str], bool]:
         """The scheduler's ``held`` predicate: rejected or disconnected connections wait (J-09)."""
@@ -124,13 +187,55 @@ class ConnectionPulls:
         guarded = credential_guard(self.handle, self._projects)
         return dict.fromkeys(PULL_KINDS, guarded)
 
+    # --- gap scan coverage ------------------------------------------------------------------------------
+
+    def covered_days(self, source_id: str, stream: str) -> set[date]:
+        """The scheduler's ``Coverage``: the days of ``stream`` the lake holds for this connection's own
+        accounts; empty for a stream its connector does not gap-scan or a connection without an account."""
+        connection = self._connection(source_id)
+        shipped = self._connectors().get(connection.source) if connection is not None else None
+        if connection is None or shipped is None or stream not in getattr(shipped, "gap_streams", ()):
+            return set()
+        try:
+            values = self._credential(source_id)
+            connector = self._build(shipped, values)
+            accounts = tuple(connector.lake_accounts(self._scope(source_id)))
+        except (LookupError, ConnectorError):
+            return set()  # no credential, or one that names no account: nothing of this connection to scan
+        if not accounts:
+            return set()
+        lake = {source_id: ConnectionLake(shipped.spec.id, accounts)}
+        return LakeCoverage(self._lake, lake).covered_days(source_id, stream)
+
     # --- running ----------------------------------------------------------------------------------------
+
+    def _connection(self, connection_id: str) -> Connection | None:
+        return next(
+            (c for c in self._projects.snapshot().connections if c.connection_id == connection_id), None
+        )
+
+    def _scope(self, connection_id: str) -> PullScope:
+        bound: dict[str, set[str]] = {}
+        for b in self._projects.snapshot().bindings:
+            if b.connection_id == connection_id:
+                bound.setdefault(b.selector_type, set()).add(b.selector_value)
+        saved = SavedReportStore(self._engine)
+
+        def scheduled(property_id: str) -> list[str]:
+            return [r.definition_json for r in saved.scheduled(property_id)]
+
+        return PullScope({k: tuple(sorted(v)) for k, v in bound.items()}, scheduled)
+
+    def _build(self, shipped: Any, values: Mapping[str, str]) -> Any:
+        """A new connector of ``shipped``'s kind holding the credential (and the pulls' transport)."""
+        factory = type(shipped)
+        if self._transport is not None and _takes(factory, "transport"):
+            return factory(dict(values), transport=self._transport)
+        return factory(dict(values))
 
     async def handle(self, job: Job) -> None:
         """Pull one stream of one connection into the lake, then publish the warehouse."""
-        connection = next(
-            (c for c in self._projects.snapshot().connections if c.connection_id == job.source_id), None
-        )
+        connection = self._connection(job.source_id)
         if connection is None:
             raise StopJob(f"connection {job.source_id} does not exist any more")
         shipped = self._connectors().get(connection.source)
@@ -148,10 +253,14 @@ class ConnectionPulls:
         except LookupError:
             raise StopJob("no credential is saved for this connection") from None
         start, end = self._window(job, declared)
-        connector = type(shipped)(dict(values))
+        connector = self._build(shipped, values)
         client = make_client(spec.egress_domains, self._transport, rate_limit=spec.rate_limit)
         pull: Callable[..., Awaitable[object]] = connector.pull_stream_to_lake
-        await pull(client, LakeWriter(self._lake), job.stream, start, end)
+        extra = {"scope": self._scope(job.source_id)} if _takes(pull, "scope") else {}
+        try:
+            await pull(client, LakeWriter(self._lake), job.stream, start, end, **extra)
+        except NothingBound as exc:
+            raise StopJob(str(exc)) from None
         try:
             await anyio.to_thread.run_sync(self._refresh, self._engine)
         except Exception:

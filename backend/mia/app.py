@@ -383,8 +383,9 @@ def create_app(
         if run_scheduler:
             # ADR-0004: the scheduler runs in this process. It runs only the kinds it has a handler for: the
             # repo syncs (P8.02: first clone, hourly fetch, removal of clones no project binds any more) and
-            # the connections' pulls (P11.13: scheduled, "Sync now", backfill and gap fill), each followed by
-            # the warehouse run; the credential is decrypted here, in the writer (T-01, U-06, U-08).
+            # the connections' pulls (P11.13: scheduled, "Sync now", backfill and gap fill; P11.14: backfill
+            # queued on the first plan, daily gap scan), each followed by the warehouse run; the credential
+            # is decrypted here, in the writer (T-01, U-06, U-08).
             pulls = ConnectionPulls(
                 app.state.state_engine,
                 folder / "lake",
@@ -398,6 +399,7 @@ def create_app(
                 JobQueue(app.state.state_engine),
                 handlers,
                 plans=planned_pulls(pulls),
+                coverage=pulls,  # P11.14: the daily gap scan of each connection's own days
                 held=pulls.held(),
                 planners=[plan_repo_syncs],
                 default_bucket=REPO_BUCKET,

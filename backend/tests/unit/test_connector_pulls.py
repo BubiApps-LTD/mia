@@ -169,10 +169,22 @@ def test_a_passed_connection_test_plans_the_first_scheduled_sync(app_client: Tes
     tested = app_client.post("/api/connections/conn-ex/test", headers=_headers(app_client))
     assert tested.json()["ok"] is True
     # no "Sync now": the scheduler's plan of the now active connection queues and runs the first pulls
-    _wait(lambda: _sync(app_client)["feeds_done"] == 2 and _sync(app_client)["activity"] == "idle")
+    queue = JobQueue(app_client.app.state.state_engine)  # type: ignore[attr-defined]
+
+    def first_pulls_done() -> bool:
+        return {(j.stream, j.status) for j in queue.jobs(kind=JobKind.PULL)} == {
+            ("insights_daily_country", JobStatus.DONE),
+            ("campaigns", JobStatus.DONE),
+        }
+
+    _wait(first_pulls_done)
     sync = _sync(app_client)
+    assert sync["feeds_done"] == 2
     assert sync["next_run_at"] is not None  # the next scheduled pull is planned
-    assert len(FakeConnector.pulls) == 2
+    # P11.14: the history of the day stream is backfilled behind it, newest chunk first
+    backfill = queue.jobs(kind=JobKind.BACKFILL)
+    assert {j.stream for j in backfill} == {"insights_daily_country"}
+    assert backfill[0].window_end == max(j.window_end for j in backfill if j.window_end)
 
 
 # --- the pull service on its own ---------------------------------------------------------------------------

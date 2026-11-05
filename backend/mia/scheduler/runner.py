@@ -84,9 +84,10 @@ class Scheduler:
         only_handled: bool = False,
     ) -> None:
         """``only_handled`` dispatches and recovers only the kinds in ``handlers`` (the app's scheduler, which
-        runs the repo syncs, P8.02): other queued jobs wait for the process that handles them instead of
-        failing with "no handler". ``plans`` may be a callable: it is asked once per tick, so a connection
-        saved, switched off or disconnected since the last tick is planned accordingly (P11.13)."""
+        runs the repo syncs, P8.02), plus the built-in gap scan when a ``coverage`` is given (P11.14): other
+        queued jobs wait for the process that handles them instead of failing with "no handler". ``plans``
+        may be a callable: it is asked once per tick, so a connection saved, switched off or disconnected
+        since the last tick is planned accordingly (P11.13)."""
         if JobKind.GAP_SCAN in handlers:
             raise ValueError("the gap scan is built in")
         self.queue = queue
@@ -106,7 +107,9 @@ class Scheduler:
         self._held = held
         self._holding: set[str] = set()  # plan sources held at the last tick
         self._planners = list(planners)
-        self._kinds: frozenset[JobKind] | None = frozenset(self._handlers) if only_handled else None
+        # the built-in gap scan is handled whenever there is a coverage to scan (P11.14)
+        handled = {*self._handlers, *((JobKind.GAP_SCAN,) if coverage is not None else ())}
+        self._kinds: frozenset[JobKind] | None = frozenset(handled) if only_handled else None
 
     # --- planning --------------------------------------------------------------------------------------
 
