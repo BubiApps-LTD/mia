@@ -24,7 +24,7 @@ NOT_STARTED · IN_PROGRESS (at least one task done) · BLOCKED (only manual task
 | P10 | BLOCKED | Remote access, OAuth, backup | P10.07 (⏸M24 public HTTPS name; P10.01–P10.06, P10.08 done, phase recorded) |
 | P11 | BLOCKED | Pilot | P11.03 (waits on P13 (O-06, closed with G-VISUAL M25) and ⏸M22 owner panel setup; pilot server up 2026-11-04; P11.04–P11.09 wait on P11.03; P11.01, P11.02, P11.10, P11.11, P11.12 done, phase recorded; P11.13 open: connector pulls are not wired into the app's scheduler) |
 | P12 | BLOCKED | Open source launch preparation | P12.12 (⏸M21 waits on the first scheduled routine run; P12.09 ⏸M20 needs a person; P12.07 ⏸M12, P12.08 ⏸M02,M08, P12.10 ⏸M07,M08,M13,M14; P12.01–P12.06, P12.11, P12.13, P12.14 done, phase recorded) |
-| P13 | IN_PROGRESS | Panel UX round | P13.28 (judging round 2 failed on contradicting states; defect closure P13.25–P13.28, then P13.16 closes with the owner, M25) |
+| P13 | IN_PROGRESS | Panel UX round | P13.16 (judging round 2 failed on contradicting states; defect closure P13.25–P13.28 done, P13.16 closes with the owner, M25) |
 
 ## Next task
 `infra/scripts/gate next` (one task) · `gate next --list` (everything an agent can do) · `gate next --summary` · workflow: `/isler` (chain plan), `/faz zincir`
@@ -258,6 +258,7 @@ infra/scripts/gate verify:smoke
 - [x] ⛓P12.05 **P12.13 — Landing session recording (P12.05 follow-up).** Replace the landing's "Talk to your agent" text transcript (`site/src/content/docs/index.mdx`) with a short recording of a real Claude Code session against the demo data (launch block 4); keep the file small and free of third-party players; `site:check` green.
 - [x] **P12.14 — Credential file parser: quoted value with trailing space or comment.** `open()` in `infra/routines/mia-connector-health/run.sh:43` treats `MIA_A_ID="abc" ` (trailing space or ` # note` after the closing quote) as an unclosed quote and swallows the following lines into that value, so later connectors are never exported, report `not_configured` and silently drop out of monitoring; close the quote at the matching quote, ignore trailing whitespace/comments, add a regression test. Kaynak: P12 faz review.
 - [ ] **P12.15 — Docs-verified connector label and report template.** Connectors without a real-account check (AdMob, Meta Ads, Apple Ads, TikTok Ads, Adapty, Superwall, AppsFlyer, Adjust, Tenjin, BigQuery bridge) declare `verification: docs` in `connector.yaml` (the others `account`); the source catalog, README, site and the panel source cards show the label; add a `connector-report.yml` issue template (connector, API version, `mia dev live-check` output, redacted response shape, never a credential); a test checks every connector declares its level and the docs-verified set matches the catalog ([ADR-0033](docs/architecture/adr/0033-internal-pilot-first-and-docs-verified-connectors.md)).
+- [ ] **P12.16 — `mia reset-password` (P13.28 follow-up, R-22).** The blueprint lists `reset-password` in the CLI but `backend/mia/cli.py` has none, so a forgotten admin password has no way back: add `docker exec -it mia mia reset-password` (prompts twice, never echoes, revokes every panel session, works with TOTP on); the sign-in page then names that command instead of "Ask the server owner to reset it with the MIA CLI" (the shell test fails until it does); docs/panel/panel.md and the overview CLI row.
 
 ### Kabul kriterleri
 - A new person (or a fresh agent) completes J-01 from the README without help on a clean machine.
@@ -303,7 +304,7 @@ infra/scripts/gate verify:smoke
 - [x] **P13.25 — One source state everywhere.** Spec: [polish round 2](docs/research/panel-ux-2026-11/polish-round2.md#p1325--one-source-state-everywhere); fixes R-01, R-02, R-03, R-05, R-06, R-13, R-25.
 - [x] ⛓P13.25 **P13.26 — Google Ads, writes and guardrails in plain words.** Spec: [polish round 2](docs/research/panel-ux-2026-11/polish-round2.md#p1326--google-ads-writes-and-guardrails-in-plain-words); fixes R-07–R-10, R-12, R-27.
 - [x] ⛓P13.25 **P13.27 — Demo path and agent placement.** Spec: [polish round 2](docs/research/panel-ux-2026-11/polish-round2.md#p1327--demo-path-and-agent-placement); fixes R-04, R-11, R-23, R-24.
-- [ ] ⛓P13.26,P13.27 **P13.28 — Accessibility and copy polish.** Spec: [polish round 2](docs/research/panel-ux-2026-11/polish-round2.md#p1328--accessibility-and-copy-polish); fixes R-14–R-22, R-26.
+- [x] ⛓P13.26,P13.27 **P13.28 — Accessibility and copy polish.** Spec: [polish round 2](docs/research/panel-ux-2026-11/polish-round2.md#p1328--accessibility-and-copy-polish); fixes R-14–R-22, R-26.
 
 ### Kabul kriterleri
 - Owner items O-01…O-05 visibly closed: sidebar on every page, Back everywhere, the key gate correct, Sources on one screen with a dialog per provider, real provider logos (by the ADR-0035 source rule; each monogram fallback listed with its reason), both themes legible as rendered.

@@ -5,6 +5,10 @@ import { useQueryClient } from "@tanstack/react-query";
 import type { ConnectionDetail } from "@/api/client";
 import { CONNECTIONS_QUERY_KEY, connectionQueryKey } from "@/api/queries";
 
+/** A saved credential in plain words (P13.28, R-21): encrypted, never shown again, only replaced (U-08). */
+export const CREDENTIAL_SAVED_LINE =
+  "Your key is saved and encrypted. For security it can't be shown again, only replaced.";
+
 /** "2026-12-01T00:00:00Z" -> "2026-12-01 00:00 UTC": the exact time, kept for hover titles (U-55). */
 export function formatUtc(value: string): string {
   return `${value.slice(0, 10)} ${value.slice(11, 16)} UTC`;

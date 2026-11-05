@@ -3,8 +3,10 @@
 import type { Middleware } from "openapi-fetch";
 import { toast } from "sonner";
 
-// Toasts confirm something the user just did (P13.13, design-mobbin §2.11): sonner, bottom-right,
-// 4 s, paused on hover, at most one at a time and gone when the user leaves the screen (P13.22, V-21). One table names the confirmation of every state-changing panel request, so
+// Toasts confirm something the user just did (P13.13, design-mobbin §2.11): sonner, top-right (clear
+// of sticky footers and tile grids, P13.28 R-14), 4 s, paused on hover, at most one at a time and gone
+// when the user leaves the screen or opens a dialog (P13.22 V-21, P13.28 R-14). One table names the
+// confirmation of every state-changing panel request, so
 // every page confirms its actions the same way. A request whose answer the page shows in place (a
 // connection test, a SQL result, an approval's outcome, a setup step) is listed with `null`. Errors
 // are never toasts: the page shows them inline with what to do. These are in-panel confirmations, not
@@ -12,6 +14,9 @@ import { toast } from "sonner";
 
 /** The toast's lifetime: 4 s, paused while the pointer is over it (sonner's default). */
 export const TOAST_DURATION_MS = 4000;
+
+/** The one toast region's corner (P13.28, R-14): top-right, so it never covers a footer or a grid. */
+export const TOAST_POSITION = "top-right";
 
 /** `METHOD /schema/path` → the confirmation, or `null` when the page shows the result itself. */
 export const CONFIRMATIONS: Readonly<Record<string, string | null>> = {
@@ -136,6 +141,15 @@ export function dismissStaleConfirmations(now: number = Date.now()): void {
       shown.delete(id);
     }
   }
+}
+
+/**
+ * Dismisses every confirmation on screen (P13.28, R-14): opening a dialog starts a new step, so the
+ * toast of the step before must not sit over it.
+ */
+export function dismissAllConfirmations(): void {
+  for (const id of shown.keys()) toast.dismiss(id);
+  shown.clear();
 }
 
 /** Shows the confirmation toast of every successful state-changing request. */

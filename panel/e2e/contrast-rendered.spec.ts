@@ -42,6 +42,11 @@ const TEXT_PAIRS: [string, string][] = [
   ["destructive", "card"],
   ["destructive", "destructive-soft"],
   ["destructive-foreground", "destructive"],
+  // P13.28 (R-17)
+  ["muted-foreground", "accent"],
+  ["muted-foreground", "secondary"],
+  ["muted-foreground", "segment-active"],
+  ["destructive-solid-foreground", "destructive-solid"],
   ...["success", "warning", "info"].flatMap((s): [string, string][] => [
     [s, "background"],
     [s, "card"],

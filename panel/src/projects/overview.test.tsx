@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { App } from "@/app";
@@ -665,8 +665,19 @@ describe("Projects page", () => {
     expect(card.getByText("iOS")).toBeInTheDocument();
     expect(card.getByText("Android")).toBeInTheDocument();
     const marks = await card.findByRole("list", { name: "Sources of Simple Kashbok" });
-    expect(within(marks).getByRole("img", { name: "Google Ads" })).toBeInTheDocument();
-    expect(within(marks).getByRole("img", { name: "RevenueCat" })).toBeInTheDocument();
+    // P13.28 (R-16): each logo is named with its source and state, and shows it in a tooltip
+    const googleAds = within(marks).getByRole("img", { name: /^Google Ads: \S/ });
+    expect(within(marks).getByRole("img", { name: /^RevenueCat: \S/ })).toBeInTheDocument();
+    expect(googleAds).toHaveAttribute("tabindex", "0");
+    expect(googleAds.querySelector("[title]")).toBeNull();
+    act(() => {
+      googleAds.focus();
+    });
+    const tip = await screen.findByRole("tooltip");
+    expect(tip).toHaveTextContent(googleAds.getAttribute("aria-label") ?? "missing");
+    act(() => {
+      googleAds.blur();
+    });
     await waitFor(() => {
       expect(card.getByText("1 source needs attention")).toBeInTheDocument();
     });

@@ -480,9 +480,10 @@ describe("Agent connection starts with where the agent runs (P13.21)", () => {
         .getAllByRole("heading", { level: 3 })
         .map((h) => h.textContent),
     ).toEqual([
-      "1. Download MIA extension",
-      "2. Install it in Claude Desktop",
-      "3. Check the connection",
+      // P13.28 (R-18): lettered under "4. Set up Claude Desktop", never a second 1, 2, 3
+      "4a. Download MIA extension",
+      "4b. Install it in Claude Desktop",
+      "4c. Check the connection",
     ]);
     expect(
       clientSteps("claude_desktop", { endpoint: LOCAL, token: null })[0]?.code,

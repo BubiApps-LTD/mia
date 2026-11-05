@@ -233,8 +233,10 @@ export function KeyStep({
         </p>
         {downloaded ? (
           <p role="status" className="flex flex-wrap items-center gap-x-1">
+            {/* R-21: MIA can't see where the browser put the file, so it doesn't claim a folder */}
             <span>
-              Saved to your Downloads as <code>{KEY_FILE_NAME}</code>. Didn&apos;t get it?
+              MIA sent <code>{KEY_FILE_NAME}</code> to your browser as a download. Keep it somewhere
+              safe. Didn&apos;t get it?
             </span>
             <Button
               variant="link"

@@ -46,7 +46,9 @@ test("the setup wizard completes end to end in demo mode", async ({ page }) => {
     const [file] = await Promise.all([page.waitForEvent("download"), download.click()]);
     expect(file.suggestedFilename()).toBe("mia_master_key");
     expect((await readFile(await file.path())).length).toBe(32);
-    await expect(page.getByText(/Saved to your Downloads as/)).toBeVisible();
+    await expect(
+      page.getByText(/MIA sent mia_master_key to your browser as a download/),
+    ).toBeVisible();
     await box.check();
   } else {
     await expect(page.getByText(/You supplied the encryption key file/)).toBeVisible();

@@ -27,6 +27,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { splitList } from "@/lib/utils";
 import { AppChip, AttentionList, SetupChecklist, StatusLine } from "@/projects/overview-parts";
 import {
@@ -199,22 +200,49 @@ function ProjectCard({
         </ul>
       )}
       {shown.length === 0 ? null : (
-        // above the card's link, so each mark's name shows on hover (V-11)
-        <ul
-          className="relative z-10 flex w-fit flex-wrap items-center gap-1.5"
-          aria-label={`Sources of ${project.name}`}
-        >
-          {shown.map((source) => (
-            <li key={source.source} title={`${source.name}: ${source.state.text}`}>
-              {isProviderId(source.source) ? (
-                <ProviderMark provider={source.source} label />
-              ) : (
-                <span className="text-sm">{source.name}</span>
-              )}
-            </li>
-          ))}
-          {more > 0 ? <li className="text-sm text-muted-foreground">+{more}</li> : null}
-        </ul>
+        // above the card's link, so each mark can be hovered and focused (V-11). P13.28 (R-16): every
+        // mark is named with its source and state ("RevenueCat: Data available") for assistive
+        // technology, and the same words show in a tooltip on hover and keyboard focus.
+        <TooltipProvider delayDuration={200}>
+          <ul
+            className="relative z-10 flex w-fit flex-wrap items-center gap-1.5"
+            aria-label={`Sources of ${project.name}`}
+          >
+            {shown.map((source) => {
+              const text = `${source.name}: ${source.state.text}`;
+              return (
+                <li key={source.source}>
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <span
+                        role="img"
+                        aria-label={text}
+                        tabIndex={0}
+                        className="inline-flex rounded-lg focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                        data-source-mark={source.source}
+                      >
+                        {isProviderId(source.source) ? (
+                          <ProviderMark provider={source.source} title={null} />
+                        ) : (
+                          <span aria-hidden="true" className="text-sm">
+                            {source.name}
+                          </span>
+                        )}
+                      </span>
+                    </TooltipTrigger>
+                    <TooltipContent>{text}</TooltipContent>
+                  </Tooltip>
+                </li>
+              );
+            })}
+            {more > 0 ? (
+              <li className="text-sm text-muted-foreground">
+                <span aria-hidden="true">+{more}</span>
+                <span className="sr-only">{`and ${String(more)} more`}</span>
+              </li>
+            ) : null}
+          </ul>
+        </TooltipProvider>
       )}
       <div className="mt-auto flex flex-wrap items-center gap-2">
         {sources === undefined ? null : (

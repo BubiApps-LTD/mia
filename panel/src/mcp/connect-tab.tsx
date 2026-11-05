@@ -113,6 +113,14 @@ function CallStatus() {
   );
 }
 
+/** The number of the "Set up {client}" step; its own steps are lettered under it (R-18). */
+const SETUP_STEP = 4;
+
+/** 4, 0 → "4a"; 4, 2 → "4c". */
+function subStep(parent: number, index: number): string {
+  return `${String(parent)}${String.fromCharCode(97 + index)}`;
+}
+
 function ClientSteps({
   client,
   tab,
@@ -124,12 +132,13 @@ function ClientSteps({
 }) {
   const steps = clientSteps(client, { endpoint: tab.endpoint, token });
   const label = CLIENTS.find((c) => c.id === client)?.label ?? client;
+  // P13.28 (R-18): the client's steps sit inside step 4, so they are 4a, 4b, 4c, never a second 1, 2, 3
   return (
     <ol className="space-y-4" aria-label={`${label} steps`}>
       {steps.map((step, index) => (
         <li key={step.title} className="space-y-2 rounded-md border border-border p-3">
           <h3 className="font-semibold">
-            {String(index + 1)}. {step.title}
+            {subStep(SETUP_STEP, index)}. {step.title}
           </h3>
           {step.text === undefined ? null : <p className="text-sm">{step.text}</p>}
           {step.download === undefined ? null : (
@@ -390,7 +399,7 @@ export function ConnectTab({
           </section>
           <section className="space-y-3" aria-labelledby={`${id}-steps`}>
             <h2 id={`${id}-steps`} className="text-lg font-semibold">
-              4. Set up {label}
+              {SETUP_STEP}. Set up {label}
             </h2>
             <ClientSteps client={shown} tab={tab} token={issued?.token ?? null} />
           </section>

@@ -22,7 +22,7 @@ import {
   scheduleOptions,
   scheduleText,
 } from "@/connections/feeds";
-import { expiryText } from "@/connections/shared";
+import { CREDENTIAL_SAVED_LINE, expiryText } from "@/connections/shared";
 import {
   cardHealth,
   combinedHealth,
@@ -514,7 +514,11 @@ describe("connections", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save new credential" }));
     expect(await screen.findByRole("status")).toHaveTextContent("will not be shown again");
     expect(server.credential).toEqual({ token: SECRET });
-    expect(screen.getByText(/A credential is saved/)).toBeInTheDocument();
+    // P13.28 (R-21): plain words, no "sealed", no "A credential is saved"
+    expect(screen.getByText(CREDENTIAL_SAVED_LINE)).toBeInTheDocument();
+    expect(CREDENTIAL_SAVED_LINE).toBe(
+      "Your key is saved and encrypted. For security it can't be shown again, only replaced.",
+    );
     expect(screen.getByRole("button", { name: "Change credential" })).toBeInTheDocument();
     expect(view.container.innerHTML).not.toContain(SECRET);
   });
@@ -533,7 +537,7 @@ describe("connections", () => {
         .getAllByRole("columnheader")
         .map((h) => h.textContent),
     ).toEqual(["Data", "Syncs", "Status", "Last sync", "Schedule"]);
-    const insights = within(table).getByRole("row", { name: /Insights daily/ });
+    const insights = within(table).getByRole("row", { name: /Insights \(daily\)/ });
     // human words, never snake_case or a raw interval
     expect(table).not.toHaveTextContent("insights_daily");
     expect(insights).toHaveTextContent("Every 6 hours");
@@ -543,19 +547,18 @@ describe("connections", () => {
     expect(screen.queryByRole("button", { name: /Save schedule/ })).toBeNull();
     expect(screen.queryByRole("form", { name: "Feed schedules" })).toBeNull();
 
-    fireEvent.click(within(insights).getByRole("switch", { name: "Sync Insights daily" }));
+    fireEvent.click(within(insights).getByRole("switch", { name: "Sync Insights (daily)" }));
     await waitFor(() => {
-      expect(within(insights).getByRole("switch", { name: "Sync Insights daily" })).toHaveAttribute(
-        "aria-checked",
-        "false",
-      );
+      expect(
+        within(insights).getByRole("switch", { name: "Sync Insights (daily)" }),
+      ).toHaveAttribute("aria-checked", "false");
     });
     expect(server.requests).toContain("PATCH /api/connections/conn-ex/streams/insights_daily");
     expect(insights).toHaveTextContent("Off");
 
     fireEvent.click(screen.getByRole("button", { name: "Edit schedules" }));
     const form = screen.getByRole("form", { name: "Feed schedules" });
-    expect(within(form).getByLabelText("History import of Insights daily")).toHaveAttribute(
+    expect(within(form).getByLabelText("History import of Insights (daily)")).toHaveAttribute(
       "value",
       "2",
     );
@@ -564,7 +567,7 @@ describe("connections", () => {
     expect(form).toHaveTextContent("Reads the last 28 days again on every sync");
     // zero-day lines are hidden: campaigns imports no history and reads nothing again
     expect(form).not.toHaveTextContent(/\b0 days\b/);
-    const schedule = within(form).getByLabelText("Schedule of Insights daily");
+    const schedule = within(form).getByLabelText("Schedule of Insights (daily)");
     expect(
       within(schedule)
         .getAllByRole("option")
@@ -587,7 +590,7 @@ describe("connections", () => {
 
     // back to the default: the API gets null, not the interval
     fireEvent.click(screen.getByRole("button", { name: "Edit schedules" }));
-    fireEvent.change(screen.getByLabelText("Schedule of Insights daily"), {
+    fireEvent.change(screen.getByLabelText("Schedule of Insights (daily)"), {
       target: { value: "6h" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
@@ -604,7 +607,9 @@ describe("connections", () => {
     await screen.findByRole("heading", { level: 1, name: "Example Ads (Studio)" });
     expect(screen.getAllByRole("heading", { level: 2 })[0]).toHaveTextContent("Sync errors");
     const errors = screen.getByRole("list", { name: "Sync errors" });
-    expect(errors).toHaveTextContent("Insights daily · History import · 2026-01-01 to 2026-01-30");
+    expect(errors).toHaveTextContent(
+      "Insights (daily) · History import · 2026-01-01 to 2026-01-30",
+    );
     expect(errors).toHaveTextContent("401 token rejected");
     expect(screen.getByRole("link", { name: "Replace key" })).toHaveAttribute(
       "href",
@@ -667,8 +672,16 @@ describe("connections", () => {
 
   it("names data feeds and schedules in words", () => {
     expect(feedName("customer_attributes")).toBe("Customer attributes");
-    expect(feedName("skan_postbacks")).toBe("SKAN postbacks");
+    expect(feedName("skan_postbacks")).toBe("SKAdNetwork postbacks");
     expect(feedName("ios_installs")).toBe("iOS installs");
+    // P13.28 (R-26): no half-internal names; the period is a bracket
+    expect(feedName("asset_perf_daily")).toBe("Asset performance (daily)");
+    expect(feedName("skan_daily")).toBe("SKAdNetwork postbacks (daily)");
+    expect(feedName("campaign_country_daily")).toBe("Campaign country (daily)");
+    expect(feedName("adgroup_country_daily")).toBe("Ad group country (daily)");
+    expect(feedName("finance_monthly")).toBe("Finance (monthly)");
+    expect(feedName("ga4_events")).toBe("GA4 events");
+    expect(feedName("daily_rates")).toBe("Daily rates");
     expect(scheduleText("1h")).toBe("Hourly");
     expect(scheduleText("6h")).toBe("Every 6 hours");
     expect(scheduleText("24h")).toBe("Daily");
@@ -690,7 +703,7 @@ describe("connections", () => {
     expect(
       keyWorksText([feed("customers"), feed("subscriptions"), feed("products"), feed("x", false)]),
     ).toBe("Key works · reads customers, subscriptions and products");
-    expect(keyWorksText([feed("skan_postbacks")])).toBe("Key works · reads SKAN postbacks");
+    expect(keyWorksText([feed("skan_postbacks")])).toBe("Key works · reads SKAdNetwork postbacks");
     expect(keyWorksText([feed("customer_attributes"), feed("ios_installs")])).toBe(
       "Key works · reads customer attributes and iOS installs",
     );

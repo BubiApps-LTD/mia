@@ -66,7 +66,12 @@ import {
   scheduleOptions,
   scheduleText,
 } from "@/connections/feeds";
-import { expiryText, formatUtc, useConnectionUpdate } from "@/connections/shared";
+import {
+  CREDENTIAL_SAVED_LINE,
+  expiryText,
+  formatUtc,
+  useConnectionUpdate,
+} from "@/connections/shared";
 import { lastSyncText, nextRunText, noSyncReason, signInProvider } from "@/connections/state";
 import { credentialLabel } from "@/sources/field-label";
 import { ProviderMark } from "@/sources/provider-mark";
@@ -465,9 +470,7 @@ function CredentialSection({ detail }: { detail: ConnectionDetail }) {
         Credential
       </h2>
       <p>
-        {c.credential_set
-          ? "A credential is saved. It is never shown again; you can only replace it."
-          : "No credential is saved for this connection."}
+        {c.credential_set ? CREDENTIAL_SAVED_LINE : "No credential is saved for this connection."}
       </p>
       {notice === null ? null : (
         <p role="status" className="text-sm">

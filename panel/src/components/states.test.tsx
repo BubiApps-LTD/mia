@@ -21,8 +21,15 @@ import {
   NAVIGATION_GRACE_MS,
   showConfirmation,
   TOAST_DURATION_MS,
+  TOAST_POSITION,
 } from "@/api/confirmations";
 import { EmptyState, ErrorState, LoadingState, QueryFallback } from "@/components/states";
+import {
+  AlertDialog,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import { Toaster } from "@/components/ui/sonner";
@@ -215,7 +222,7 @@ describe("toasts confirm what the user just did", () => {
     expect(confirmationFor("POST", "/api/data/sql", true)).toBeNull();
   });
 
-  it("toasts a successful request, bottom-right for 4 s, and stays quiet on a refusal", async () => {
+  it("toasts a successful request, top-right for 4 s, and stays quiet on a refusal", async () => {
     let ok = true;
     const client = createApiClient({
       baseUrl: "http://panel.test",
@@ -226,7 +233,7 @@ describe("toasts confirm what the user just did", () => {
             : Response.json({ detail: "A project with this name exists." }, { status: 409 }),
         ),
     });
-    render(<Toaster position="bottom-right" duration={TOAST_DURATION_MS} />);
+    render(<Toaster position={TOAST_POSITION} duration={TOAST_DURATION_MS} />);
     ok = false;
     await act(() => client.POST("/api/projects", { body: { name: "Snap Notes", aliases: [] } }));
     ok = true;
@@ -234,7 +241,8 @@ describe("toasts confirm what the user just did", () => {
     expect(await screen.findByText("Project created")).toBeInTheDocument();
     expect(screen.getAllByText("Project created")).toHaveLength(1);
     const toaster = document.querySelector("[data-sonner-toaster]");
-    expect(toaster).toHaveAttribute("data-y-position", "bottom");
+    // P13.28 (R-14): top-right, clear of sticky footers and the tile grid it used to cover
+    expect(toaster).toHaveAttribute("data-y-position", "top");
     expect(toaster).toHaveAttribute("data-x-position", "right");
     expect(TOAST_DURATION_MS).toBe(4000);
   });
@@ -324,6 +332,71 @@ describe("one toast at a time, gone with the screen it belongs to", () => {
       expect(screen.queryByText("App added")).toBeNull();
     });
   });
+});
+
+// P13.28 (R-14): a toast of the step before sat over a dialog opened right after it for up to 4 s.
+describe("a dialog opening dismisses the toast of the step before", () => {
+  it("the document root draws the one toast region top-right", async () => {
+    const root = createRootRoute({ component: RootLayout });
+    const page = createRoute({
+      getParentRoute: () => root,
+      path: "/",
+      component: () => <h1>Page</h1>,
+    });
+    const router = createRouter({
+      routeTree: root.addChildren([page]),
+      history: createMemoryHistory({ initialEntries: ["/"] }),
+    });
+    render(<RouterProvider router={router} />);
+    await screen.findByRole("heading", { name: "Page" });
+    act(() => {
+      showConfirmation("App added");
+    });
+    await screen.findByText("App added");
+    const toaster = document.querySelector("[data-sonner-toaster]");
+    expect(toaster).toHaveAttribute("data-y-position", "top");
+    expect(toaster).toHaveAttribute("data-x-position", "right");
+  });
+
+  for (const kind of ["dialog", "alert dialog"] as const) {
+    it(`dismisses the toast when a ${kind} opens, and not while it stays closed`, async () => {
+      function Harness({ open }: { open: boolean }) {
+        return (
+          <>
+            <Toaster position={TOAST_POSITION} duration={TOAST_DURATION_MS} />
+            {kind === "dialog" ? (
+              <Dialog open={open}>
+                <DialogContent>
+                  <DialogTitle>Connect Adjust</DialogTitle>
+                  <DialogDescription>Paste the key.</DialogDescription>
+                </DialogContent>
+              </Dialog>
+            ) : (
+              <AlertDialog open={open}>
+                <AlertDialogContent>
+                  <AlertDialogTitle>Disconnect Adjust?</AlertDialogTitle>
+                  <AlertDialogDescription>MIA stops syncing it.</AlertDialogDescription>
+                </AlertDialogContent>
+              </AlertDialog>
+            )}
+          </>
+        );
+      }
+      const view = render(<Harness open={false} />);
+      act(() => {
+        showConfirmation("Added to the project");
+      });
+      expect(await screen.findByText("Added to the project")).toBeInTheDocument();
+      // a closed dialog in the tree leaves the toast alone
+      await act(() => new Promise((done) => setTimeout(done, 50)));
+      expect(screen.getByText("Added to the project")).toBeInTheDocument();
+      view.rerender(<Harness open />);
+      await screen.findByRole(kind === "dialog" ? "dialog" : "alertdialog");
+      await waitFor(() => {
+        expect(screen.queryByText("Added to the project")).toBeNull();
+      });
+    });
+  }
 });
 
 describe("motion per the design spec", () => {

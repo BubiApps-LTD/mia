@@ -134,7 +134,8 @@ export function SourceCatalog({
           ref={search}
           type="search"
           aria-label="Search sources"
-          placeholder={`Search ${String(total)} sources, e.g. RevenueCat or ads`}
+          // R-15: no count in the label; the catalog differs per screen, so a number disagreed
+          placeholder="Search sources, e.g. RevenueCat or ads"
           className="pr-10 pl-9"
           value={query}
           onChange={(event) => {
@@ -210,6 +211,7 @@ export function SourceCatalog({
       ) : (
         <ul
           aria-label="Sources"
+          // R-15: grid items stretch, so every tile in a row (h-full) is as tall as the row
           className="grid gap-2 @lg:grid-cols-2 @2xl:grid-cols-3 @4xl:grid-cols-4"
         >
           {shown.map((card) => (
@@ -320,7 +322,8 @@ function Tile({
           {card.display_name}
         </span>
         {TILE_SUBLINES[card.source] === undefined || state !== null ? null : (
-          <span className="block text-xs leading-tight text-muted-foreground">
+          // R-15: one clamped line, so a long hint never makes its tile taller than one more line
+          <span className="line-clamp-1 block text-xs leading-tight text-muted-foreground">
             {TILE_SUBLINES[card.source]}
           </span>
         )}

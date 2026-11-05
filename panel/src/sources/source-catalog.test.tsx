@@ -64,7 +64,14 @@ describe("source catalog", () => {
   it("shows search, category chips with counts, the legend, tiles and the built-in ECB tile", async () => {
     renderCatalog(catalogFake());
     const search = await screen.findByRole("searchbox", { name: "Search sources" });
-    expect(search).toHaveAttribute("placeholder", "Search 4 sources, e.g. RevenueCat or ads");
+    // P13.28 (R-15): one label, no count that differs between the setup and project catalogs
+    expect(search).toHaveAttribute("placeholder", "Search sources, e.g. RevenueCat or ads");
+    // equal tile heights in a row (R-15): each tile fills its stretched grid cell (measured as drawn
+    // in e2e/sources.spec.ts)
+    const grid = screen.getByRole("list", { name: "Sources" });
+    for (const tile of within(grid).getAllByRole("listitem")) {
+      expect((tile.firstElementChild as HTMLElement).className).toContain("h-full");
+    }
     const chips = within(screen.getByRole("group", { name: "Categories" })).getAllByRole("button");
     // P13.20 (V-29): the glossary's words, and "Code" for the GitHub tile
     expect(chips.map((c) => c.textContent)).toEqual([

@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Derived from shadcn/ui new-york-v4 (MIT, see panel/NOTICE); adapted to the panel gates (P13.02).
 
-import type { ComponentProps } from "react";
+import { type ComponentProps, useEffect } from "react";
+
+import { dismissAllConfirmations } from "@/api/confirmations";
 import { DIALOG_MOTION, OVERLAY_MOTION } from "@/lib/motion";
 import { cn } from "@/lib/utils";
 import { XIcon } from "lucide-react";
@@ -35,6 +37,17 @@ function DialogOverlay({ className, ...props }: ComponentProps<typeof DialogPrim
   );
 }
 
+/**
+ * Rendered inside an open dialog's content (P13.28, R-14): a confirmation toast of the step before is
+ * dismissed when the dialog opens, so it never sits over the dialog.
+ */
+function DismissConfirmations() {
+  useEffect(() => {
+    dismissAllConfirmations();
+  }, []);
+  return null;
+}
+
 function DialogContent({
   className,
   children,
@@ -54,6 +67,7 @@ function DialogContent({
         )}
         {...props}
       >
+        <DismissConfirmations />
         {children}
         {showCloseButton && (
           <DialogPrimitive.Close
@@ -127,6 +141,7 @@ function DialogDescription({
 }
 
 export {
+  DismissConfirmations,
   Dialog,
   DialogClose,
   DialogContent,

@@ -39,6 +39,11 @@
   --destructive: oklch(0.535 0.203 27.6);
   --destructive-foreground: oklch(1 0 0);
   --destructive-soft: oklch(0.956 0.019 21.6);
+  /* The filled destructive control (Disconnect, Delete; P13.28 R-17): a deep red with white text in
+     both themes. The dark theme's `--destructive` is a light red for text on dark surfaces; as a
+     button fill it read washed out, so the fill has its own pair. */
+  --destructive-solid: oklch(0.535 0.203 27.6);
+  --destructive-solid-foreground: oklch(1 0 0);
   --success: oklch(0.527 0.137 150.1);
   --success-soft: oklch(0.974 0.016 156.9);
   --warning: oklch(0.52 0.13 52.7);
@@ -85,6 +90,8 @@
   --destructive: oklch(0.756 0.137 20.8);
   --destructive-foreground: oklch(0.199 0.055 23.6);
   --destructive-soft: oklch(0.233 0.041 15.6);
+  --destructive-solid: oklch(0.505 0.213 27.5);
+  --destructive-solid-foreground: oklch(1 0 0);
   --success: oklch(0.8 0.182 151.7);
   --success-soft: oklch(0.259 0.042 160.5);
   --warning: oklch(0.837 0.164 84.4);
@@ -127,6 +134,8 @@
   --color-destructive: var(--destructive);
   --color-destructive-foreground: var(--destructive-foreground);
   --color-destructive-soft: var(--destructive-soft);
+  --color-destructive-solid: var(--destructive-solid);
+  --color-destructive-solid-foreground: var(--destructive-solid-foreground);
   --color-success: var(--success);
   --color-success-soft: var(--success-soft);
   --color-warning: var(--warning);

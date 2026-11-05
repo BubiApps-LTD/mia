@@ -25,6 +25,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { CopyCommand } from "@/components/copy-command";
 import { KEY_LOSS_LINE } from "@/lib/key-loss";
+import { PasswordInput } from "@/components/password-input";
 import { describeUserAgent } from "@/lib/user-agent";
 import { SETTINGS_PAGES } from "@/shell/nav";
 import { LocalTime } from "@/components/local-time";
@@ -413,8 +414,10 @@ function MasterKeySection({ state }: { state: SettingsState }) {
       <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-sm">
         <dt className="text-muted-foreground">Key ID</dt>
         <dd className="font-mono">{key.key_id}</dd>
-        <dt className="text-muted-foreground">Source</dt>
-        <dd>{fromFile ? "Key file" : "MIA_MASTER_KEY environment variable"}</dd>
+        <dt className="text-muted-foreground">Kept in</dt>
+        <dd>
+          {fromFile ? "A key file on this server" : "The MIA_MASTER_KEY environment variable"}
+        </dd>
         {fromFile ? (
           <>
             <dt className="text-muted-foreground">Key file path</dt>
@@ -425,10 +428,9 @@ function MasterKeySection({ state }: { state: SettingsState }) {
       {fromFile ? (
         <div className="space-y-1 text-sm">
           <h3 className="font-semibold">Copy key file off the server</h3>
-          <p>
-            The path is where MIA reads the file. With the Docker Compose install the same file is{" "}
-            <code className="font-mono">mia_master_key</code> next to your compose file. From your
-            own computer, for example:
+          <p data-copy-key-line="">
+            To copy the key file to your computer (Docker Compose keeps it next to{" "}
+            <code className="font-mono">docker-compose.yml</code>):
           </p>
           <CopyCommand
             label="the copy command"
@@ -459,11 +461,17 @@ function MasterKeySection({ state }: { state: SettingsState }) {
   );
 }
 
+/**
+ * Change password (P13.28, R-20): every field has the sign-in page's show/hide switch, and the new
+ * password is typed twice, so a typo can't lock out the one admin. A mismatch is caught here and
+ * nothing is sent.
+ */
 function PasswordForm() {
   const client = useApi();
   const queryClient = useQueryClient();
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
+  const [repeat, setRepeat] = useState("");
   const [saved, setSaved] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -471,6 +479,10 @@ function PasswordForm() {
     event.preventDefault();
     setSaved(null);
     setError(null);
+    if (next !== repeat) {
+      setError("The new passwords don't match. Type the same password in both fields.");
+      return;
+    }
     const { data, error: failure } = await client.POST("/api/auth/password", {
       body: { current_password: current, new_password: next },
     });
@@ -483,6 +495,7 @@ function PasswordForm() {
     void queryClient.invalidateQueries({ queryKey: SESSIONS_QUERY_KEY });
     setCurrent("");
     setNext("");
+    setRepeat("");
     setSaved("Password changed. Every other session was signed out.");
   }
 
@@ -490,9 +503,8 @@ function PasswordForm() {
     <form className="space-y-3" onSubmit={(event) => void save(event)}>
       <Field label="Current password">
         {(id) => (
-          <Input
+          <PasswordInput
             id={id}
-            type="password"
             autoComplete="current-password"
             value={current}
             onChange={(event) => {
@@ -503,14 +515,26 @@ function PasswordForm() {
       </Field>
       <Field label="New password" hint="12 to 1,024 characters.">
         {(id, hintId) => (
-          <Input
+          <PasswordInput
             id={id}
-            type="password"
             autoComplete="new-password"
             aria-describedby={hintId}
             value={next}
             onChange={(event) => {
               setNext(event.target.value);
+            }}
+          />
+        )}
+      </Field>
+      <Field label="Confirm new password">
+        {(id) => (
+          <PasswordInput
+            id={id}
+            autoComplete="new-password"
+            aria-invalid={repeat !== "" && repeat !== next ? true : undefined}
+            value={repeat}
+            onChange={(event) => {
+              setRepeat(event.target.value);
             }}
           />
         )}

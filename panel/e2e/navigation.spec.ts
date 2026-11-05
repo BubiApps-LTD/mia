@@ -468,8 +468,8 @@ test("Agents connects a client with numbered steps and waits for the first call 
     .click();
   const steps = page.getByRole("list", { name: "Claude Code steps" });
   await expect(steps.getByRole("heading", { level: 3 })).toHaveText([
-    "1. Add MIA to Claude Code",
-    "2. Check the connection",
+    "4a. Add MIA to Claude Code",
+    "4b. Check the connection",
   ]);
   await expect(steps.getByRole("region", { name: "Claude Code command" })).toHaveText(
     "claude mcp add --transport http mia http://127.0.0.1/mcp --header 'Authorization: Bearer YOUR_MIA_TOKEN'",

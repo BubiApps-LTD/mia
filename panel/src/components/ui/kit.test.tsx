@@ -233,7 +233,9 @@ const RENDER: Record<string, () => Promise<void>> = {
       </p>,
     );
     expect(screen.getByText("Connected").className).toContain("bg-success-soft");
-    expect(screen.getByText("Sync failed").className).toContain("text-destructive-foreground");
+    expect(screen.getByText("Sync failed").className).toContain(
+      "text-destructive-solid-foreground",
+    );
     await expectAccessible();
   },
   breadcrumb: async () => {

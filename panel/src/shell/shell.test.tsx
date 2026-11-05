@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
@@ -434,6 +437,14 @@ describe("redirects and the frame outside the shell (P13.04)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Hide password" }));
     expect(password).toHaveAttribute("type", "password");
     expect(screen.getByRole("button", { name: "Sign in" })).toHaveClass("w-full");
+    // P13.28 (R-22): recovery guidance under the button; no made-up command (none exists yet)
+    expect(card).toHaveTextContent(
+      "Forgot your password? Ask the server owner to reset it with the MIA CLI.",
+    );
+    // the day `mia reset-password` exists, this fails and the line must name the real command
+    const cli = readFileSync(resolve(process.cwd(), "../backend/mia/cli.py"), "utf8");
+    expect(cli).not.toMatch(/add_parser\(\s*"reset-password"/);
+    expect(card).not.toHaveTextContent(/reset-password/);
     await expectAccessible();
   });
 

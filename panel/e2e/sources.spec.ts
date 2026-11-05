@@ -156,6 +156,19 @@ async function expectOneScreen(page: Page, where: string): Promise<void> {
   ).toBeLessThanOrEqual(1.2 * viewport);
 }
 
+/** R-15 (P13.28): every tile in a grid row is as tall as the row, so the tiles line up. */
+async function expectEqualRows(page: Page, where: string): Promise<void> {
+  const rows = await page.evaluate<[number, number][]>(
+    "[...document.querySelectorAll('[aria-label=Sources] > li')].map((li) => [Math.round(li.getBoundingClientRect().top), Math.round(li.firstElementChild.getBoundingClientRect().height)])",
+  );
+  const byRow = new Map<number, Set<number>>();
+  for (const [top, height] of rows) byRow.set(top, (byRow.get(top) ?? new Set()).add(height));
+  expect(byRow.size, `${where}: more than one row`).toBeGreaterThan(1);
+  for (const [top, heights] of byRow) {
+    expect([...heights], `${where}: tile heights in the row at ${String(top)} px`).toHaveLength(1);
+  }
+}
+
 async function expectOneProviderForm(page: Page, tile: string): Promise<void> {
   await page.getByRole("button", { name: tile }).click();
   const dialog = page.getByRole("dialog");
@@ -184,6 +197,7 @@ for (const scheme of ["light", "dark"] as const) {
     );
     await expect(catalog.getByText("ECB exchange rates")).toBeVisible();
     await expectOneScreen(page, `project Sources tab (${scheme})`);
+    await expectEqualRows(page, `project Sources tab (${scheme})`);
     expect(await blockingFindings(page), `axe on the catalog (${scheme})`).toEqual([]);
 
     // "/" focuses the search; the search narrows the tiles
@@ -215,6 +229,7 @@ test("the wizard's Sources step fits one screen and opens one provider form", as
     page.getByRole("region", { name: "Source catalog" }).getByRole("listitem"),
   ).toHaveCount(17);
   await expectOneScreen(page, "wizard Sources step");
+  await expectEqualRows(page, "wizard Sources step");
   expect(await blockingFindings(page), "axe on the wizard's catalog").toEqual([]);
   await expectOneProviderForm(page, "Connect App Store Connect");
 });

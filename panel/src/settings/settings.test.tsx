@@ -252,6 +252,12 @@ describe("settings sub-pages (P13.12)", () => {
       within(key).getByRole("heading", { name: "Copy key file off the server" }),
     ).toBeInTheDocument();
     expect(key).toHaveTextContent("scp you@your-server:/path/to/mia_master_key");
+    // P13.28 (R-21): plain words for where the key lives and how to copy it
+    expect(key).toHaveTextContent("Kept inA key file on this server");
+    expect(key).toHaveTextContent(
+      "To copy the key file to your computer (Docker Compose keeps it next to docker-compose.yml):",
+    );
+    expect(key).not.toHaveTextContent(/The path is where|SourceKey file/);
     // P13.22 (V-09): the one key-loss line, the same as the wizard's key step; a restore needs no key
     expect(within(key).getByText(KEY_LOSS_LINE)).toBeInTheDocument();
     expect(key).not.toHaveTextContent(/can.t be restored/);
@@ -428,6 +434,25 @@ describe("settings page", () => {
     fireEvent.change(within(password).getByLabelText("New password"), {
       target: { value: "new password longer" },
     });
+    // P13.28 (R-20): the new password is typed twice; a mismatch is caught before anything is sent
+    fireEvent.change(within(password).getByLabelText("Confirm new password"), {
+      target: { value: "new password longre" },
+    });
+    fireEvent.click(within(password).getByRole("button", { name: "Change password" }));
+    expect(await within(password).findByText(/The new passwords don't match/)).toBeInTheDocument();
+    expect(server.requests.some((r) => r.path === "/api/auth/password")).toBe(false);
+    // every field has the sign-in page's show/hide switch
+    const toggles = within(password).getAllByRole("button", { name: "Show password" });
+    expect(toggles).toHaveLength(3);
+    const confirm = within(password).getByLabelText("Confirm new password");
+    expect(confirm).toHaveAttribute("type", "password");
+    fireEvent.click(toggles[2] as HTMLElement);
+    expect(confirm).toHaveAttribute("type", "text");
+    expect(within(password).getByRole("button", { name: "Hide password" })).toHaveAttribute(
+      "aria-controls",
+      confirm.id,
+    );
+    fireEvent.change(confirm, { target: { value: "new password longer" } });
     fireEvent.click(within(password).getByRole("button", { name: "Change password" }));
     await within(password).findByText(/Password changed/);
     expect(getCsrfToken()).toBe("fresh");

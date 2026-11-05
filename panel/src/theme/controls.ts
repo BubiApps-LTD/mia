@@ -26,7 +26,9 @@ export const BUTTON_BASE_CLASS = `inline-flex shrink-0 items-center justify-cent
 export const BUTTON_VARIANT_CLASSES = {
   // The press scale is on primary buttons only, never under reduced motion (P13.13).
   default: "bg-primary text-primary-foreground hover:bg-primary/90 motion-safe:active:scale-[0.98]",
-  destructive: "bg-destructive text-destructive-foreground hover:bg-destructive/90",
+  // R-17: the solid pair, deep red with white text in both themes (never the dark theme's light red)
+  destructive:
+    "bg-destructive-solid text-destructive-solid-foreground hover:bg-destructive-solid/90",
   outline: `${CONTROL_BOUNDARY_CLASS} hover:bg-accent hover:text-accent-foreground`,
   secondary: "bg-secondary text-secondary-foreground hover:bg-secondary/80",
   ghost: "hover:bg-accent hover:text-accent-foreground",

@@ -8,8 +8,12 @@ import { signInProvider } from "@/connections/state";
  * connector's snake_case stream name, and no line for a setting that is zero.
  */
 
-/** Words a feed name keeps in their own spelling. */
+/** Words a feed name keeps in their own spelling, or spells out (P13.28, R-26: no half-internal "perf"). */
 const WORDS: Record<string, string> = {
+  adgroup: "ad group",
+  adgroups: "ad groups",
+  adsets: "ad sets",
+  agg: "aggregated",
   api: "API",
   cv: "CV",
   ga4: "GA4",
@@ -17,25 +21,46 @@ const WORDS: Record<string, string> = {
   id: "ID",
   ids: "IDs",
   ios: "iOS",
-  skan: "SKAN",
+  perf: "performance",
+  skad: "SKAdNetwork",
+  skan: "SKAdNetwork",
   sku: "SKU",
   skus: "SKUs",
   url: "URL",
 };
 
-/** "customer_attributes" → "Customer attributes", "skan_postbacks" → "SKAN postbacks". */
+/** Feeds whose stream name says too little on its own (R-26): the SKAdNetwork postback feeds. */
+const NAMES: Record<string, string> = {
+  skan_daily: "SKAdNetwork postbacks (daily)",
+  skad_daily: "SKAdNetwork postbacks (daily)",
+  sk_ad_network_daily: "SKAdNetwork postbacks (daily)",
+  skan_ad_network_daily: "SKAdNetwork postbacks by network (daily)",
+  skan_apple_daily: "SKAdNetwork postbacks from Apple (daily)",
+};
+
+/** A trailing period word becomes a bracket: "asset_perf_daily" → "Asset performance (daily)". */
+const PERIODS = new Set(["hourly", "daily", "weekly", "monthly"]);
+
+/**
+ * "customer_attributes" → "Customer attributes", "asset_perf_daily" → "Asset performance (daily)",
+ * "skan_daily" → "SKAdNetwork postbacks (daily)".
+ */
 export function feedName(stream: string): string {
+  const named = NAMES[stream.toLowerCase()];
+  if (named !== undefined) return named;
   const words = stream
     .split(/[_\s]+/)
     .filter((w) => w !== "")
     .map((w) => WORDS[w.toLowerCase()] ?? w.toLowerCase());
+  const last = words.at(-1);
+  const period = words.length > 1 && last !== undefined && PERIODS.has(last) ? words.pop() : null;
   const first = words[0];
   if (first === undefined) return stream;
-  words[0] =
-    WORDS[first.toLowerCase()] === undefined
-      ? first.charAt(0).toUpperCase() + first.slice(1)
-      : first;
-  return words.join(" ");
+  // a word with its own spelling (iOS, GA4, SKAdNetwork) keeps it; a plain word gets a capital
+  words[0] = first === first.toLowerCase() ? first.charAt(0).toUpperCase() + first.slice(1) : first;
+  return period === null || period === undefined
+    ? words.join(" ")
+    : `${words.join(" ")} (${period})`;
 }
 
 const UNIT_SECONDS = { m: 60, h: 3600, d: 86400 } as const;

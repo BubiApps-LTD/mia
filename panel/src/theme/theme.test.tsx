@@ -85,6 +85,12 @@ const PAIRS: [string, string, number][] = [
   ["primary", "segment-active", NON_TEXT],
   // provider marks (P13.03; V-27, P13.23): every mark on the one theme-neutral tile
   ["mark-ink", "mark-tile", NON_TEXT],
+  // P13.28 (R-17): helper text on a hovered row, a secondary chip and the active segment; the filled
+  // destructive button (Disconnect) in its own deep-red pair, white text in both themes
+  ["muted-foreground", "accent", TEXT],
+  ["muted-foreground", "secondary", TEXT],
+  ["muted-foreground", "segment-active", TEXT],
+  ["destructive-solid-foreground", "destructive-solid", TEXT],
 ];
 
 // Decorative separation (no WCAG minimum; O-01 "very hard to see"): card and tile edges and the
@@ -184,6 +190,27 @@ describe("theme tokens", () => {
     });
   }
 
+  // P13.28 (R-17): status pills were 11-12 px grey-on-grey; the pill text is 12 px (text-xs) and its
+  // muted pair is in PAIRS above; nothing in the panel draws text below 12 px
+  it("keeps status pills and every text at 12 px or more", () => {
+    const badge = readFileSync(join(SRC, "components", "ui", "badge.tsx"), "utf8");
+    expect(badge).toMatch(/rounded-full[^"]* text-xs /);
+    const tiny = /\btext-\[(?:[0-9]|1[01])(?:\.\d+)?px\]|\btext-\[0?\.[0-6]\d*rem\]|\btext-2xs\b/;
+    const offenders = sourceFiles(SRC).filter((path) => tiny.test(readFileSync(path, "utf8")));
+    expect(offenders).toEqual([]);
+  });
+
+  it("draws the filled destructive button and pill with the solid pair (R-17)", () => {
+    const controls = readFileSync(join(SRC, "theme", "controls.ts"), "utf8");
+    expect(controls).toContain("bg-destructive-solid text-destructive-solid-foreground");
+    const badge = readFileSync(join(SRC, "components", "ui", "badge.tsx"), "utf8");
+    expect(badge).toContain("bg-destructive-solid text-destructive-solid-foreground");
+    // white text on the fill in both themes, never the dark theme's light red
+    for (const set of Object.values(THEMES)) {
+      expect(set["destructive-solid-foreground"]).toBe("oklch(1 0 0)");
+    }
+  });
+
   it("defines every ADR-0035 semantic token", () => {
     const required = [
       "card",
@@ -199,6 +226,8 @@ describe("theme tokens", () => {
       "info-soft",
       "destructive-soft",
       "destructive-foreground",
+      "destructive-solid",
+      "destructive-solid-foreground",
       "overlay",
       "sidebar",
       "sidebar-foreground",

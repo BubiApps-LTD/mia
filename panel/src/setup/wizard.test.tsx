@@ -536,11 +536,13 @@ describe("setup wizard", () => {
     // V-09: the canonical key-loss line, shared with Settings, as a warning
     expect(screen.getByRole("note")).toHaveTextContent(KEY_LOSS_LINE);
     expect(KEY_LOSS_LINE).toBe(
-      "If you lose it, your data and your backups stay, but MIA can't open the source keys you saved, on this server or a new one: you'll have to enter each one again.",
+      "If you lose it, your data and backups are safe, but you'll need to re-enter every source key, on this server or a new one.",
     );
     expect(actionRow()).toEqual(["Back", "Continue", "Skip backup…"]);
     click("Download key file");
-    await screen.findByText(/Saved to your Downloads as/);
+    await screen.findByText(/to your browser as a download\. Keep it somewhere safe/);
+    // P13.28 (R-21): no claim about where the browser saved the file
+    expect(screen.queryByText(/Downloads/)).toBeNull();
     // after a download there is nothing left to skip (V-23)
     expect(screen.queryByRole("button", { name: "Skip backup…" })).toBeNull();
     expect(panel.keyDownloads).toBe(1);
@@ -817,7 +819,7 @@ describe("setup wizard", () => {
     expect(saved).toHaveLength(0);
     expect(screen.getByLabelText(KEY_BOX)).toBeDisabled();
     click("Retry");
-    await screen.findByText(/Saved to your Downloads as/);
+    await screen.findByText(/to your browser as a download\. Keep it somewhere safe/);
     expect(saved).toHaveLength(1);
     expect(screen.getByLabelText(KEY_BOX)).toBeEnabled();
   });
@@ -827,7 +829,7 @@ describe("setup wizard", () => {
     renderPanel(panel);
     await step("Encryption key");
     click("Download key file");
-    await screen.findByText(/Saved to your Downloads as/);
+    await screen.findByText(/to your browser as a download\. Keep it somewhere safe/);
     click("Download again");
     const first = await screen.findByRole("dialog", { name: "Download key file again" });
     await expectAccessible();

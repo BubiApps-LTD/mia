@@ -3,13 +3,14 @@
 import { Outlet, useRouterState } from "@tanstack/react-router";
 import { useEffect } from "react";
 
-import { dismissStaleConfirmations, TOAST_DURATION_MS } from "@/api/confirmations";
+import { dismissStaleConfirmations, TOAST_DURATION_MS, TOAST_POSITION } from "@/api/confirmations";
 import { Toaster } from "@/components/ui/sonner";
 
 /**
  * The document root: the skip link, then the shell (signed in) or the outer frame (login, setup), and
- * the one toast region (bottom-right, 4 s, paused on hover; P13.13). One toast at a time, and a route
- * or wizard-step change (the step is in the URL) dismisses the toasts of the screen left (V-21).
+ * the one toast region (top-right, 4 s, paused on hover; P13.13, R-14). One toast at a time, and a
+ * route or wizard-step change (the step is in the URL) dismisses the toasts of the screen left (V-21);
+ * opening a dialog dismisses them too (R-14, `DismissConfirmations` in the dialog kit).
  */
 export function RootLayout() {
   const href = useRouterState({ select: (state) => state.location.href });
@@ -26,7 +27,7 @@ export function RootLayout() {
         Skip to main content
       </a>
       <Outlet />
-      <Toaster position="bottom-right" duration={TOAST_DURATION_MS} visibleToasts={1} />
+      <Toaster position={TOAST_POSITION} duration={TOAST_DURATION_MS} visibleToasts={1} />
     </>
   );
 }
