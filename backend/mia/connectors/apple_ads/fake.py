@@ -44,16 +44,15 @@ and reaches no network. It answers the way the documented API does:
   ``dailyBudget: {value: {amount, currency}}`` and ``targeting.countryOrRegion.include``, an ad group a
   ``bidStrategy`` object (``bidStrategyType``, ``bid``), a keyword ``bid``. Campaign-level negative keywords
   have no ``adGroupId``.
-- Writes (P9.08, Platform API shape P11.23): ``PUT /v1/campaigns/<id>`` (``status``, ``dailyBudgetAmount``,
-  ``countriesOrRegions``), ``PUT /v1/adgroups/<id>`` (``status``, ``defaultBidAmount``), ``PUT
-  /v1/keywords/<id>`` (``status``, ``bidAmount``), the fields themselves (a ``campaign`` wrapper or any other
-  field is HTTP 400); ``POST /v1/keywords|negative-keywords/bulk-create`` (``data`` names ``campaignId`` and,
+- Writes (P9.08, Platform API shape P11.23, field names P11.26): ``PUT /v1/campaigns/<id>`` (``status``,
+  ``dailyBudget: {value: {amount, currency}}``, ``targeting: {countryOrRegion: {include}}``), ``PUT
+  /v1/adgroups/<id>`` (``status``, ``bidStrategy: {bidStrategyType: MANUAL_CPT, bid}``; another strategy
+  type is HTTP 400), ``PUT /v1/keywords/<id>`` (``status``, ``bid``), the fields themselves merged into the
+  object (a ``campaign`` wrapper, the legacy ``dailyBudgetAmount``, ``countriesOrRegions``,
+  ``defaultBidAmount`` and ``bidAmount`` or any other field is HTTP 400); ``POST /v1/keywords|negative-keywords/bulk-create`` (``data`` names ``campaignId`` and,
   for a keyword or an ad group's negative keyword, ``adGroupId``) and ``.../bulk-update`` (``data`` ``{id,
   status}``), ``{"items": [{"correlationId", "data"}]}``; the v5 nested paths (``/adgroups/<id>/keywords``)
-  are HTTP 404 and a ``{"data": [...]}`` body HTTP 400. Until P11.26 an update's legacy field lands in its
-  probed place (``dailyBudgetAmount`` in ``dailyBudget.value``, ``countriesOrRegions`` in
-  ``targeting.countryOrRegion.include``, ``defaultBidAmount`` in ``bidStrategy.bid``, ``bidAmount`` in
-  ``bid``). A bulk create answers ``{"result": [{correlationId,
+  are HTTP 404 and a ``{"data": [...]}`` body HTTP 400; a created keyword's bid is ``bid``. A bulk create answers ``{"result": [{correlationId,
   data | error}]}``, an ``error`` per refused item (``refuse_texts`` or a keyword the parent has), so a bulk
   call can apply only in part; a bulk update applies all or nothing. A wrong status or currency is HTTP 400; ``write_failure`` forces an error without applying, ``answer_after_apply`` applies
   and then answers that HTTP status (a lost response). Every write is kept in ``writes``.
@@ -135,21 +134,13 @@ def _change(field: str, old: object, new: object) -> dict[str, Any]:
     return {"field": field, "oldValues": values(old), "newValues": values(new)}
 
 
-_STORED_AS: Final = {
-    "dailyBudgetAmount": ("dailyBudget", "value"),
-    "countriesOrRegions": ("targeting", "countryOrRegion", "include"),
-    "defaultBidAmount": ("bidStrategy", "bid"),
-    "bidAmount": ("bid",),
-}
-"""Where a write field the requests still send (until P11.26) lands in the probed shape the fake serves."""
-
-
-def _store(obj: dict[str, Any], name: str, value: object) -> None:
-    *parents, leaf = _STORED_AS.get(name, (name,))
-    node = obj
-    for key in parents:
-        node = node.setdefault(key, {})
-    node[leaf] = value
+def _merge(obj: dict[str, Any], changes: Mapping[str, Any]) -> None:
+    """An update's fields merged into the object: a nested object changes only the keys it names."""
+    for name, value in changes.items():
+        if isinstance(value, Mapping) and isinstance(obj.get(name), dict) and "amount" not in value:
+            _merge(obj[name], value)
+        else:
+            obj[name] = value
 
 
 def _usd(amount: str) -> dict[str, str]:
@@ -601,25 +592,54 @@ class FakeAppleAdsApi:
     def _update(self, account: FakeAccount, kind: str, obj: dict[str, Any], body: dict[str, Any]) -> Response:
         """``PUT /v1/<type>/<id>`` with the changed fields themselves (P11.23: no ``campaign`` wrapper)."""
         if kind == "campaigns":
-            allowed, statuses = {"status", "dailyBudgetAmount", "countriesOrRegions"}, ("ENABLED", "PAUSED")
+            allowed, statuses = {"status", "dailyBudget", "targeting"}, ("ENABLED", "PAUSED")
         elif kind == "adgroups":
-            allowed, statuses = {"status", "defaultBidAmount"}, ("ENABLED", "PAUSED")
+            allowed, statuses = {"status", "bidStrategy"}, ("ENABLED", "PAUSED")
         else:
-            allowed, statuses = {"status", "bidAmount"}, ("ACTIVE", "PAUSED")
+            allowed, statuses = {"status", "bid"}, ("ACTIVE", "PAUSED")
         if not body or set(body) - allowed:
             return _error(400, "INVALID_ATTRIBUTE", f"Unrecognized field {sorted(set(body) - allowed)}")
-        for name, value in body.items():
-            if name == "status" and value not in statuses:
-                return _error(400, "INVALID_STATUS", f"Invalid status {value}")
-            if name.endswith("Amount") and not self._money_ok(account, value):
-                return _error(
-                    400, "INVALID_AMOUNT", f"{name} must be a positive amount in {account.currency}"
-                )
-            if name == "countriesOrRegions" and (not isinstance(value, list) or not value):
-                return _error(400, "INVALID_COUNTRIES", "A campaign needs a country or region")
-        for name, value in body.items():
-            _store(obj, name, value)
+        if "status" in body and body["status"] not in statuses:
+            return _error(400, "INVALID_STATUS", f"Invalid status {body['status']}")
+        refused = self._update_refusal(account, obj, body)
+        if refused is not None:
+            return _error(400, *refused)
+        _merge(obj, body)
         return self._ok({"result": obj})
+
+    def _update_refusal(
+        self, account: FakeAccount, obj: Mapping[str, Any], body: Mapping[str, Any]
+    ) -> tuple[str, str] | None:
+        """(code, message) when an update's ``dailyBudget``, ``targeting``, ``bidStrategy`` or ``bid`` is not
+        the Platform API's shape; None when it is."""
+        money = f"must be a positive amount in {account.currency}"
+        budget = body.get("dailyBudget")
+        if "dailyBudget" in body and (
+            not isinstance(budget, Mapping) or set(budget) != {"value"}
+            or not self._money_ok(account, budget["value"])
+        ):  # fmt: skip
+            return "INVALID_AMOUNT", f"dailyBudget.value {money}"
+        if "targeting" in body:
+            targeting = body["targeting"]
+            found = targeting.get("countryOrRegion") if isinstance(targeting, Mapping) else None
+            shape = isinstance(found, Mapping) and set(found) == {"include"}
+            if not shape or set(targeting) != {"countryOrRegion"}:
+                return "INVALID_ATTRIBUTE", "targeting takes countryOrRegion.include"
+            include = found["include"]  # type: ignore[index]
+            if not isinstance(include, list) or not include:
+                return "INVALID_COUNTRIES", "A campaign needs a country or region"
+        if "bidStrategy" in body:
+            strategy = body["bidStrategy"]
+            current = obj.get("bidStrategy")
+            if not isinstance(strategy, Mapping) or set(strategy) - {"bidStrategyType", "bid"}:
+                return "INVALID_ATTRIBUTE", "bidStrategy takes bidStrategyType and bid"
+            if strategy.get("bidStrategyType") != (current or {}).get("bidStrategyType"):
+                return "INVALID_BID_STRATEGY", "The fake does not change the bid strategy type"
+            if not self._money_ok(account, strategy.get("bid")):
+                return "INVALID_AMOUNT", f"bidStrategy.bid {money}"
+        if "bid" in body and not self._money_ok(account, body["bid"]):
+            return "INVALID_AMOUNT", f"bid {money}"
+        return None
 
     def _parent_of(
         self, account: FakeAccount, child: str, data: Mapping[str, Any]
@@ -641,7 +661,7 @@ class FakeAppleAdsApi:
         """``POST /v1/keywords|negative-keywords/bulk-create``: each item created or refused on its own."""
         allowed = {"campaignId", "adGroupId", "text", "matchType", "status"}
         if child == KEYWORDS:
-            allowed.add("bidAmount")
+            allowed.add("bid")
         answered: list[dict[str, Any]] = []
         for correlation, data in items:
             if set(data) - allowed:
@@ -650,8 +670,8 @@ class FakeAppleAdsApi:
             if found is None:
                 return _error(400, "INVALID_PARENT", "campaignId (and for a keyword adGroupId) must name it")
             parent, rows = found
-            if "bidAmount" in data and not self._money_ok(account, data["bidAmount"]):
-                return _error(400, "INVALID_AMOUNT", "bidAmount must be a positive amount")
+            if "bid" in data and not self._money_ok(account, data["bid"]):
+                return _error(400, "INVALID_AMOUNT", "bid must be a positive amount")
             text, match = data.get("text"), data.get("matchType")
             exists = any(r["text"].lower() == str(text).lower() and r["matchType"] == match for r in rows)
             if text in self.refuse_texts or exists or match not in ("EXACT", "BROAD"):
@@ -664,8 +684,8 @@ class FakeAppleAdsApi:
                                    "status": data.get("status", "ACTIVE"), "deleted": False}  # fmt: skip
             if data.get("adGroupId") is not None:
                 row["adGroupId"] = parent["id"]
-            if "bidAmount" in data:
-                row["bid"] = data["bidAmount"]
+            if "bid" in data:
+                row["bid"] = data["bid"]
             self.next_id += 1
             (account.keywords if child == KEYWORDS else account.negatives).append(row)
             answered.append({"correlationId": correlation, "data": row})

@@ -14,11 +14,13 @@ changed in bulk on their own collection, ``POST /v1/keywords|negative-keywords/b
   With ``params.keywords`` (an ad group) or ``params.negative_keywords`` (a campaign or ad group) it changes
   the status of those keywords of the entity instead, in one ``bulk-update`` of ``{id, status}``; this is
   also the undo of an add (MIA's catalog has no keyword delete, so an added keyword is paused).
-- ``set_daily_budget`` (campaign): ``dailyBudgetAmount`` in the campaign currency, at most 2 decimals.
-- ``set_bid_target``: ``field`` ``bid``; on an ad group its ``defaultBidAmount``, only under ``MANUAL_CPT``
-  (the strategy is never changed); on a keyword its own ``bidAmount``. A keyword bid under an ad group on
-  ``MAX_CONVERSIONS`` is proposed with a warning: Apple ignores it while that strategy is on.
-- ``targeting_countries`` (campaign): ``add``/``remove`` in ``countriesOrRegions``; a change that leaves none
+- ``set_daily_budget`` (campaign): ``dailyBudget: {value: {amount, currency}}`` in the campaign currency, at
+  most 2 decimals.
+- ``set_bid_target``: ``field`` ``bid``; on an ad group ``bidStrategy: {bidStrategyType: MANUAL_CPT, bid}``,
+  only under ``MANUAL_CPT`` (the strategy is never changed); on a keyword its own ``bid``. A keyword bid under
+  an ad group on ``MAX_CONVERSIONS`` is proposed with a warning: Apple ignores it while that strategy is on.
+- ``targeting_countries`` (campaign): ``add``/``remove`` in ``targeting: {countryOrRegion: {include}}``; a
+  change that leaves none
   is refused. MIA sends no geo clearing flag (the Platform API refuses fields it does not know), so Apple
   refuses the change when an ad group's location targeting needs a removed country, and nothing is cleared.
 - ``keywords_add`` (ad group): ``keywords`` ``[{text, match_type, bid?}]`` created ``ACTIVE`` in one
@@ -38,7 +40,7 @@ from typing import Any, Final
 
 from mia.actions.dispatch import DispatchRejectedError, DispatchRequest
 from mia.actions.spec import ActionRejectedError, Change, Impact, WriteSpec
-from mia.connectors.apple_ads.entities import daily_budget, default_bid, keyword_bid
+from mia.connectors.apple_ads.entities import bid_strategy, daily_budget, default_bid, keyword_bid
 from mia.connectors.apple_ads.live import (
     ENTITY_PATHS,
     MAX_CONVERSIONS,
@@ -512,9 +514,11 @@ def request_of(
     ``DispatchRejectedError`` if it cannot be built (nothing is sent).
 
     The Platform API shape (P11.23): an update is ``PUT /<type>/<id>`` with the changed fields themselves (no
-    ``campaign`` wrapper); keywords and negative keywords are created and changed in bulk on their own
-    collection (``POST /keywords|negative-keywords/bulk-create|bulk-update``) with ``items`` of
-    ``{correlationId, data}``, the parent named in ``data``."""
+    ``campaign`` wrapper) under the names the reads use (P11.26: ``dailyBudget.value``,
+    ``targeting.countryOrRegion.include``, ``bidStrategy`` with ``bid``, a keyword's ``bid``); keywords and
+    negative keywords are created and changed in bulk on their own collection (``POST
+    /keywords|negative-keywords/bulk-create|bulk-update``) with ``items`` of ``{correlationId, data}``, the
+    parent named in ``data``."""
     after, params, action = request.after, request.params, request.action_type
     if action == "set_status":
         if "keywords" in params:
@@ -530,17 +534,22 @@ def request_of(
         _, own = daily_budget(live.result)
         if own is not None and str(own).upper() != budget["currency"]:
             raise DispatchRejectedError("the campaign currency changed")
-        return "PUT", f"campaigns/{entity_id}", {"dailyBudgetAmount": budget}
+        return "PUT", f"campaigns/{entity_id}", {"dailyBudget": {"value": budget}}
     if action == "set_bid_target":
-        field, name = ("defaultBidAmount", "default_bid") if kind == "adgroup" else ("bidAmount", "bid")
-        _, own = default_bid(live.result) if kind == "adgroup" else keyword_bid(live.result)
-        amount = _money(after.get(name), own)
-        return "PUT", f"{ENTITY_PATHS[kind]}/{entity_id}", {field: amount}
+        if kind == "adgroup":
+            if bid_strategy(live.result) != MANUAL_CPT:
+                raise DispatchRejectedError("the ad group no longer bids with MANUAL_CPT")
+            _, own = default_bid(live.result)
+            strategy = {"bidStrategyType": MANUAL_CPT, "bid": _money(after.get("default_bid"), own)}
+            return "PUT", f"{ENTITY_PATHS[kind]}/{entity_id}", {"bidStrategy": strategy}
+        _, own = keyword_bid(live.result)
+        return "PUT", f"{ENTITY_PATHS[kind]}/{entity_id}", {"bid": _money(after.get("bid"), own)}
     if action == "targeting_countries":
         countries = after.get("countries")
         if not isinstance(countries, list) or not countries:
             raise DispatchRejectedError("no countries to send")
-        return "PUT", f"campaigns/{entity_id}", {"countriesOrRegions": [str(c) for c in countries]}
+        include = [str(c) for c in countries]
+        return "PUT", f"campaigns/{entity_id}", {"targeting": {"countryOrRegion": {"include": include}}}
     if action == "keywords_add":
         _, own = default_bid(live.result)
         parent = _parent(kind, live)
@@ -548,7 +557,7 @@ def request_of(
         for match, text, bid in keywords_of(params, "keywords", bids=True):
             item: dict[str, Any] = {**parent, "text": text, "matchType": match, "status": "ACTIVE"}
             if bid is not None:
-                item["bidAmount"] = _money(bid, own)
+                item["bid"] = _money(bid, own)
             items.append(item)
         return "POST", f"{KEYWORDS}/{BULK_CREATE}", _bulk(items)
     if action == "negative_keywords_add":
