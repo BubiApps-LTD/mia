@@ -102,16 +102,13 @@
       {
        "adAccountId": 4000001,
        "adChannelType": "SEARCH",
-       "adamId": 1500000001,
        "billingEvent": "TAPS",
        "budgetAmount": null,
-       "countriesOrRegions": [
-        "US",
-        "TR"
-       ],
-       "dailyBudgetAmount": {
-        "amount": "50",
-        "currency": "USD"
+       "dailyBudget": {
+        "value": {
+         "amount": "50",
+         "currency": "USD"
+        }
        },
        "deleted": false,
        "displayStatus": "RUNNING",
@@ -119,24 +116,31 @@
        "modificationTime": "2026-01-05T18:15:00.000",
        "name": "MW US search",
        "paymentModel": "LOC",
+       "promotedObjectId": 1500000001,
        "servingStatus": "RUNNING",
        "startTime": "2025-12-01T00:00:00.000",
        "status": "ENABLED",
        "supplySources": [
         "APPSTORE_SEARCH_RESULTS"
-       ]
+       ],
+       "targeting": {
+        "countryOrRegion": {
+         "include": [
+          "US",
+          "TR"
+         ]
+        }
+       }
       },
       {
        "adAccountId": 4000001,
        "adChannelType": "SEARCH",
-       "adamId": 1500000003,
        "billingEvent": "TAPS",
-       "countriesOrRegions": [
-        "GB"
-       ],
-       "dailyBudgetAmount": {
-        "amount": "10",
-        "currency": "USD"
+       "dailyBudget": {
+        "value": {
+         "amount": "10",
+         "currency": "USD"
+        }
        },
        "deleted": false,
        "displayStatus": "PAUSED",
@@ -144,12 +148,20 @@
        "modificationTime": "2026-01-07T07:30:00.000",
        "name": "PocketSky GB",
        "paymentModel": "LOC",
+       "promotedObjectId": 1500000003,
        "servingStatus": "NOT_RUNNING",
        "startTime": "2025-11-20T00:00:00.000",
        "status": "PAUSED",
        "supplySources": [
         "APPSTORE_SEARCH_RESULTS"
-       ]
+       ],
+       "targeting": {
+        "countryOrRegion": {
+         "include": [
+          "GB"
+         ]
+        }
+       }
       }
      ]
     },
@@ -197,12 +209,14 @@
       {
        "adAccountId": 4000001,
        "automatedKeywordsOptIn": false,
-       "bidStrategy": "MANUAL_CPT",
-       "campaignId": 1100000001,
-       "defaultBidAmount": {
-        "amount": "1.50",
-        "currency": "USD"
+       "bidStrategy": {
+        "bid": {
+         "amount": "1.50",
+         "currency": "USD"
+        },
+        "bidStrategyType": "MANUAL_CPT"
        },
+       "campaignId": 1100000001,
        "deleted": false,
        "displayStatus": "RUNNING",
        "id": 1200000001,
@@ -222,14 +236,16 @@
       {
        "adAccountId": 4000001,
        "automatedKeywordsOptIn": true,
-       "bidStrategy": "MAX_CONVERSIONS",
+       "bidStrategy": {
+        "bid": {
+         "amount": "1.00",
+         "currency": "USD"
+        },
+        "bidStrategyType": "MAX_CONVERSIONS"
+       },
        "campaignId": 1100000003,
        "cpaGoal": {
         "amount": "4.00",
-        "currency": "USD"
-       },
-       "defaultBidAmount": {
-        "amount": "1.00",
         "currency": "USD"
        },
        "deleted": false,
@@ -287,12 +303,14 @@
       {
        "adAccountId": 4000001,
        "automatedKeywordsOptIn": false,
-       "bidStrategy": "MANUAL_CPT",
-       "campaignId": 1100000001,
-       "defaultBidAmount": {
-        "amount": "1.50",
-        "currency": "USD"
+       "bidStrategy": {
+        "bid": {
+         "amount": "1.50",
+         "currency": "USD"
+        },
+        "bidStrategyType": "MANUAL_CPT"
        },
+       "campaignId": 1100000001,
        "deleted": false,
        "displayStatus": "RUNNING",
        "id": 1200000001,
@@ -312,14 +330,16 @@
       {
        "adAccountId": 4000001,
        "automatedKeywordsOptIn": true,
-       "bidStrategy": "MAX_CONVERSIONS",
+       "bidStrategy": {
+        "bid": {
+         "amount": "1.00",
+         "currency": "USD"
+        },
+        "bidStrategyType": "MAX_CONVERSIONS"
+       },
        "campaignId": 1100000003,
        "cpaGoal": {
         "amount": "4.00",
-        "currency": "USD"
-       },
-       "defaultBidAmount": {
-        "amount": "1.00",
         "currency": "USD"
        },
        "deleted": false,
@@ -385,7 +405,7 @@
       {
        "adAccountId": 4000001,
        "adGroupId": 1200000001,
-       "bidAmount": {
+       "bid": {
         "amount": "2.10",
         "currency": "USD"
        },

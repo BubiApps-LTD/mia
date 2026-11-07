@@ -122,7 +122,7 @@ def apple_ads_site(tmp_path: Path) -> Iterator[Site]:
     sample.keywords.append(
         {"id": int(KEYWORD_SKY), "adGroupId": int(ADGROUP_SKY), "campaignId": int(CAMPAIGN_SKY),
          "adAccountId": int(DOCS_ACCOUNT), "text": "star map", "matchType": "EXACT", "status": "ACTIVE",
-         "bidAmount": {"amount": "1.00", "currency": "USD"}, "deleted": False}
+         "bid": {"amount": "1.00", "currency": "USD"}, "deleted": False}
     )  # fmt: skip
     api = FakeAppleAdsApi(accounts=[sample])
     clock = Clock()
@@ -262,7 +262,7 @@ async def test_the_daily_budget_of_a_campaign_is_applied_and_undone(site: Site) 
     }
     _, status, detail = await site.run(site.undo(planned))
     assert status == "applied", detail
-    assert site.obj("campaigns", CAMPAIGN_IOS)["dailyBudgetAmount"] == {"amount": "50", "currency": "USD"}
+    assert site.obj("campaigns", CAMPAIGN_IOS)["dailyBudget"]["value"] == {"amount": "50", "currency": "USD"}
     sent = len(site.api.writes)
     for action, expected in (
         (act(f"campaign/{CAMPAIGN_IOS}", "set_daily_budget", amount="55.005", currency="USD"), "2 decimals"),
@@ -288,7 +288,7 @@ async def test_ad_group_default_bid_only_under_manual_cpt_and_keyword_bids(site:
     )  # fmt: skip
     _, status, detail = await site.run(site.undo(planned))
     assert status == "applied", detail
-    assert site.obj("adgroups", ADGROUP_IOS)["defaultBidAmount"] == {"amount": "1.5", "currency": "USD"}
+    assert site.obj("adgroups", ADGROUP_IOS)["bidStrategy"]["bid"] == {"amount": "1.5", "currency": "USD"}
     with pytest.raises(ProposalError, match="MAX_CONVERSIONS; MIA changes the default bid"):
         await site.propose(act(f"adgroup/{ADGROUP_SKY}", "set_bid_target", field="bid", value="1.10"))
     planned, status, detail = await site.run(
@@ -483,7 +483,7 @@ async def test_a_budget_change_in_apple_ads_after_the_proposal_is_stale(site: Si
         act(f"campaign/{CAMPAIGN_IOS}", "set_daily_budget", amount="55", currency="USD")
     )
     approval = site.approvals.approve(planned["action_id"], session_id="sess", reauthenticated=True)
-    site.obj("campaigns", CAMPAIGN_IOS)["dailyBudgetAmount"] = {"amount": "45", "currency": "USD"}
+    site.obj("campaigns", CAMPAIGN_IOS)["dailyBudget"] = {"value": {"amount": "45", "currency": "USD"}}
     outcome = await site.approvals.execute(approval)
     assert outcome.status == "stale"
     assert site.api.writes == []
@@ -492,7 +492,7 @@ async def test_a_budget_change_in_apple_ads_after_the_proposal_is_stale(site: Si
 async def test_another_keywords_change_is_not_staleness_for_an_add(site: Site) -> None:
     planned = await site.propose(act(f"adgroup/{ADGROUP_IOS}", "keywords_add", keywords=NEW_KEYWORDS))
     approval = site.approvals.approve(planned["action_id"], session_id="sess", reauthenticated=True)
-    site.obj("keywords", KEYWORD_WEATHER)["bidAmount"] = {"amount": "2.30", "currency": "USD"}
+    site.obj("keywords", KEYWORD_WEATHER)["bid"] = {"amount": "2.30", "currency": "USD"}
     outcome = await site.approvals.execute(approval)
     assert outcome.status == "applied", outcome.detail
 

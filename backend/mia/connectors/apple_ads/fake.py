@@ -40,14 +40,20 @@ and reaches no network. It answers the way the documented API does:
   events newest first unless sorted ``ASC`` (``metas`` with ``detailId`` and the object's meta, no fields)
   with ``pagination.totalCount``; ``GET /v1/change-history/<detailId>`` answers the object's changed fields
   (``details[].changes[]`` with ``oldValues``/``newValues`` lists).
-- Campaign-level negative keywords have no ``adGroupId``.
+- Entities carry the fields the owner's real account answered (P11.25): a campaign ``promotedObjectId``,
+  ``dailyBudget: {value: {amount, currency}}`` and ``targeting.countryOrRegion.include``, an ad group a
+  ``bidStrategy`` object (``bidStrategyType``, ``bid``), a keyword ``bid``. Campaign-level negative keywords
+  have no ``adGroupId``.
 - Writes (P9.08, Platform API shape P11.23): ``PUT /v1/campaigns/<id>`` (``status``, ``dailyBudgetAmount``,
   ``countriesOrRegions``), ``PUT /v1/adgroups/<id>`` (``status``, ``defaultBidAmount``), ``PUT
   /v1/keywords/<id>`` (``status``, ``bidAmount``), the fields themselves (a ``campaign`` wrapper or any other
   field is HTTP 400); ``POST /v1/keywords|negative-keywords/bulk-create`` (``data`` names ``campaignId`` and,
   for a keyword or an ad group's negative keyword, ``adGroupId``) and ``.../bulk-update`` (``data`` ``{id,
   status}``), ``{"items": [{"correlationId", "data"}]}``; the v5 nested paths (``/adgroups/<id>/keywords``)
-  are HTTP 404 and a ``{"data": [...]}`` body HTTP 400. A bulk create answers ``{"result": [{correlationId,
+  are HTTP 404 and a ``{"data": [...]}`` body HTTP 400. Until P11.26 an update's legacy field lands in its
+  probed place (``dailyBudgetAmount`` in ``dailyBudget.value``, ``countriesOrRegions`` in
+  ``targeting.countryOrRegion.include``, ``defaultBidAmount`` in ``bidStrategy.bid``, ``bidAmount`` in
+  ``bid``). A bulk create answers ``{"result": [{correlationId,
   data | error}]}``, an ``error`` per refused item (``refuse_texts`` or a keyword the parent has), so a bulk
   call can apply only in part; a bulk update applies all or nothing. A wrong status or currency is HTTP 400; ``write_failure`` forces an error without applying, ``answer_after_apply`` applies
   and then answers that HTTP status (a lost response). Every write is kept in ``writes``.
@@ -129,6 +135,23 @@ def _change(field: str, old: object, new: object) -> dict[str, Any]:
     return {"field": field, "oldValues": values(old), "newValues": values(new)}
 
 
+_STORED_AS: Final = {
+    "dailyBudgetAmount": ("dailyBudget", "value"),
+    "countriesOrRegions": ("targeting", "countryOrRegion", "include"),
+    "defaultBidAmount": ("bidStrategy", "bid"),
+    "bidAmount": ("bid",),
+}
+"""Where a write field the requests still send (until P11.26) lands in the probed shape the fake serves."""
+
+
+def _store(obj: dict[str, Any], name: str, value: object) -> None:
+    *parents, leaf = _STORED_AS.get(name, (name,))
+    node = obj
+    for key in parents:
+        node = node.setdefault(key, {})
+    node[leaf] = value
+
+
 def _usd(amount: str) -> dict[str, str]:
     return {"amount": amount, "currency": "USD"}
 
@@ -158,13 +181,14 @@ def docs_sample() -> FakeAccount:
     return FakeAccount(
         campaigns=[
             {"id": int(CAMPAIGN_IOS), "adAccountId": int(DOCS_ACCOUNT), "name": "MW US search",
-             "adamId": int(ADAM_WEATHER), "dailyBudgetAmount": _usd("50"), "budgetAmount": None,
-             "countriesOrRegions": ["US", "TR"], "status": "ENABLED", "servingStatus": "RUNNING",
+             "promotedObjectId": int(ADAM_WEATHER), "dailyBudget": {"value": _usd("50")}, "budgetAmount": None,
+             "targeting": {"countryOrRegion": {"include": ["US", "TR"]}}, "status": "ENABLED", "servingStatus": "RUNNING",
              "displayStatus": "RUNNING", "adChannelType": "SEARCH", "supplySources": ["APPSTORE_SEARCH_RESULTS"],
              "billingEvent": "TAPS", "paymentModel": "LOC", "deleted": False,
              "startTime": "2025-12-01T00:00:00.000", "modificationTime": "2026-01-05T18:15:00.000"},
             {"id": int(CAMPAIGN_SKY), "adAccountId": int(DOCS_ACCOUNT), "name": "PocketSky GB",
-             "adamId": int(ADAM_SKY), "dailyBudgetAmount": _usd("10"), "countriesOrRegions": ["GB"],
+             "promotedObjectId": int(ADAM_SKY), "dailyBudget": {"value": _usd("10")},
+             "targeting": {"countryOrRegion": {"include": ["GB"]}},
              "status": "PAUSED", "servingStatus": "NOT_RUNNING", "displayStatus": "PAUSED",
              "adChannelType": "SEARCH", "supplySources": ["APPSTORE_SEARCH_RESULTS"], "billingEvent": "TAPS",
              "paymentModel": "LOC", "deleted": False, "startTime": "2025-11-20T00:00:00.000",
@@ -173,19 +197,19 @@ def docs_sample() -> FakeAccount:
         adgroups=[
             {"id": int(ADGROUP_IOS), "campaignId": int(CAMPAIGN_IOS), "adAccountId": int(DOCS_ACCOUNT),
              "name": "MW exact", "status": "ENABLED", "servingStatus": "RUNNING", "displayStatus": "RUNNING",
-             "bidStrategy": "MANUAL_CPT", "defaultBidAmount": _usd("1.50"), "automatedKeywordsOptIn": False,
+             "bidStrategy": {"bidStrategyType": "MANUAL_CPT", "bid": _usd("1.50")}, "automatedKeywordsOptIn": False,
              "pricingModel": "CPC", "targetingDimensions": {"deviceClass": {"included": ["IPHONE"]}},
              "deleted": False, "modificationTime": "2026-01-02T10:00:00.000"},
             {"id": int(ADGROUP_SKY), "campaignId": int(CAMPAIGN_SKY), "adAccountId": int(DOCS_ACCOUNT),
              "name": "PocketSky discovery", "status": "PAUSED", "servingStatus": "NOT_RUNNING",
-             "displayStatus": "PAUSED", "bidStrategy": "MAX_CONVERSIONS", "cpaGoal": _usd("4.00"),
-             "defaultBidAmount": _usd("1.00"), "automatedKeywordsOptIn": True, "pricingModel": "CPC",
+             "displayStatus": "PAUSED", "bidStrategy": {"bidStrategyType": "MAX_CONVERSIONS", "bid": _usd("1.00")},
+             "cpaGoal": _usd("4.00"), "automatedKeywordsOptIn": True, "pricingModel": "CPC",
              "deleted": False, "modificationTime": "2026-01-07T07:30:00.000"},
         ],
         keywords=[
             {"id": int(KEYWORD_WEATHER), "adGroupId": int(ADGROUP_IOS), "campaignId": int(CAMPAIGN_IOS),
              "adAccountId": int(DOCS_ACCOUNT), "text": "weather app", "matchType": "EXACT",
-             "status": "ACTIVE", "bidAmount": _usd("2.10"), "deleted": False,
+             "status": "ACTIVE", "bid": _usd("2.10"), "deleted": False,
              "modificationTime": "2026-01-06T16:00:00.000"},
             {"id": int(KEYWORD_RADAR), "adGroupId": int(ADGROUP_IOS), "campaignId": int(CAMPAIGN_IOS),
              "adAccountId": int(DOCS_ACCOUNT), "text": "rain radar", "matchType": "BROAD",
@@ -593,7 +617,8 @@ class FakeAppleAdsApi:
                 )
             if name == "countriesOrRegions" and (not isinstance(value, list) or not value):
                 return _error(400, "INVALID_COUNTRIES", "A campaign needs a country or region")
-        obj.update(body)
+        for name, value in body.items():
+            _store(obj, name, value)
         return self._ok({"result": obj})
 
     def _parent_of(
@@ -640,7 +665,7 @@ class FakeAppleAdsApi:
             if data.get("adGroupId") is not None:
                 row["adGroupId"] = parent["id"]
             if "bidAmount" in data:
-                row["bidAmount"] = data["bidAmount"]
+                row["bid"] = data["bidAmount"]
             self.next_id += 1
             (account.keywords if child == KEYWORDS else account.negatives).append(row)
             answered.append({"correlationId": correlation, "data": row})
@@ -911,7 +936,7 @@ class FakeAppleAdsApi:
                     "searchTermSource": key["searchTermSource"], "keyword": keyword,
                     "countryOrRegion": key["countryOrRegion"]}  # fmt: skip
         campaign = next((c for c in account.campaigns if c["id"] == key["campaignId"]), {})
-        adam = campaign.get("adamId", CONTRACT_ADAM if not self.accounts else None)
+        adam = campaign.get("promotedObjectId", CONTRACT_ADAM if not self.accounts else None)
         out = {"id": key["campaignId"], "adAccountId": int(account.account_id), "name": campaign.get("name"),
                "promotedObjectType": "APPSTORE_APP", "promotedObjectId": None if adam is None else str(adam),
                "status": campaign.get("status", "ENABLED")}  # fmt: skip

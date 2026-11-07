@@ -6,7 +6,10 @@ It returns the fields the v1 Apple Ads actions touch (docs/writes/action-catalog
 the daily budget and its countries or regions (``budget_level`` is always campaign); for an ad group the bid
 strategy, default bid, CPA goal and Search Match, and ``keyword_bids_ignored`` when the strategy is
 ``MAX_CONVERSIONS`` (Apple ignores keyword bids then; the action engine warns during validation); for a
-keyword its bid and match type. Amounts are ``DECIMAL(38,9)`` with their currency.
+keyword its bid and match type. Amounts are ``DECIMAL(38,9)`` with their currency. The fields are read on
+the probed shape the snapshots read (P11.25, ``entities``): ``dailyBudget.value``,
+``targeting.countryOrRegion``, ``promotedObjectId``, ``bidStrategy.bidStrategyType``/``bid`` and a keyword's
+``bid``.
 
 Keywords (P9.08): an ad group also carries one field per keyword and per negative keyword it holds, a
 campaign one per campaign-level negative keyword: ``keyword:<MATCH TYPE>:<text>`` → ``{"status", "bid"}``
@@ -21,8 +24,16 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Final
 
-from mia.connectors.apple_ads.entities import countries_of
-from mia.connectors.apple_ads.reports import money, required, text
+from mia.connectors.apple_ads.entities import (
+    bid_strategy,
+    countries_of,
+    cpa_goal,
+    daily_budget,
+    default_bid,
+    keyword_bid,
+    promoted_app,
+)
+from mia.connectors.apple_ads.reports import required, text
 from mia.connectors.base.live import EntityNotFoundError, LiveEntity
 
 __all__ = [
@@ -75,7 +86,7 @@ def _alive(rows: Sequence[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
 def keyword_fields(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     out: dict[str, Any] = {}
     for row in _alive(rows):
-        bid, _ = money(row, "bidAmount")
+        bid, _ = keyword_bid(row)
         out[keyword_key(str(row.get("matchType") or ""), str(row.get("text") or ""))] = {
             "status": text(row, "status"),
             "bid": bid,
@@ -104,7 +115,7 @@ def entity_fields(
     """The live fields of one Apple Ads object of ``kind``; ``live`` adds its keywords (P9.08)."""
     live = live or LiveObject(result)
     if kind == "campaign":
-        daily, daily_currency = money(result, "dailyBudgetAmount")
+        daily, daily_currency = daily_budget(result)
         return {
             "campaign_id": required(result, "id"),
             "name": text(result, "name"),
@@ -114,13 +125,13 @@ def entity_fields(
             "currency": daily_currency or currency,
             "budget_level": "campaign",
             "countries": countries_of(result),
-            "adam_id": text(result, "adamId"),
+            "adam_id": promoted_app(result),
             **negative_fields(live.negatives),
         }
     if kind == "adgroup":
-        bid, bid_currency = money(result, "defaultBidAmount")
-        goal, goal_currency = money(result, "cpaGoal")
-        strategy = text(result, "bidStrategy")
+        bid, bid_currency = default_bid(result)
+        goal, goal_currency = cpa_goal(result)
+        strategy = bid_strategy(result)
         return {
             "adgroup_id": required(result, "id"),
             "campaign_id": required(result, "campaignId"),
@@ -136,8 +147,8 @@ def entity_fields(
             **keyword_fields(live.keywords),
             **negative_fields(live.negatives),
         }
-    bid, bid_currency = money(result, "bidAmount")
-    adgroup_strategy = text(live.adgroup, "bidStrategy") if live.adgroup is not None else None
+    bid, bid_currency = keyword_bid(result)
+    adgroup_strategy = bid_strategy(live.adgroup)
     return {
         "keyword_id": required(result, "id"),
         "adgroup_id": required(result, "adGroupId"),

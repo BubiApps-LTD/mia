@@ -28,6 +28,7 @@ from mia.connectors.apple_ads.entities import (
     CAMPAIGNS,
     KEYWORDS,
     audit_body,
+    countries_of,
     detail_path,
     query_body,
     query_page,
@@ -48,10 +49,12 @@ from mia.connectors.apple_ads.fake import (
     docs_key,
     docs_sample,
 )
+from mia.connectors.apple_ads.live import LiveObject, entity_fields
 from mia.connectors.apple_ads.reports import (
     CAMPAIGN_COUNTRY_DAILY,
     IMPRESSION_SHARE,
     SEARCH_TERMS_DAILY,
+    Account,
     popularity_weeks,
     report_page,
 )
@@ -535,6 +538,83 @@ async def test_snapshots_carry_budgets_bids_and_countries_across_pages() -> None
         ("1300000002", None),
     ]
     assert json.loads(keywords[0]["config_json"])["text"] == "weather app"
+
+
+PROBED_CAMPAIGN: dict[str, Any] = {
+    "id": 1100000101, "name": "Probe", "status": "ENABLED", "promotedObjectId": 1500000101,
+    "dailyBudget": {"value": {"amount": "25.5", "currency": "EUR"}},
+    "targeting": {"countryOrRegion": {"include": ["de", "AT"]}},
+}  # fmt: skip
+PROBED_ADGROUP: dict[str, Any] = {
+    "id": 1200000101, "campaignId": 1100000101, "name": "Probe exact", "status": "ENABLED",
+    "bidStrategy": {"bidStrategyType": "MANUAL_CPT", "bidStrategyGoal": None,
+                    "bid": {"amount": "0.75", "currency": "EUR"}},
+}  # fmt: skip
+PROBED_KEYWORD: dict[str, Any] = {
+    "id": 1300000101, "adGroupId": 1200000101, "campaignId": 1100000101, "text": "budget planner",
+    "matchType": "EXACT", "status": "ACTIVE", "bid": {"amount": "1.10", "currency": "EUR"},
+}  # fmt: skip
+
+
+def test_entities_parse_the_probed_platform_api_shape() -> None:
+    # P11.25 (P11-R0-2): campaigns carry promotedObjectId, dailyBudget.value and targeting.countryOrRegion,
+    # ad groups their bid in bidStrategy.bid (an object, not a scalar), keywords their bid in bid
+    account = Account("4000001", "Probe", "USD", LA)
+    campaign = CAMPAIGNS.parse(PROBED_CAMPAIGN, account)
+    assert (campaign["promoted_app_ref"], str(campaign["daily_budget"]), campaign["currency"],
+            campaign["countries_json"]) == ("1500000101", "25.500000000", "EUR", '["AT","DE"]')  # fmt: skip
+    adgroup = ADGROUPS.parse(PROBED_ADGROUP, account)
+    assert (
+        adgroup["bid_strategy"],
+        str(adgroup["default_bid"]),
+        adgroup["currency"],
+        adgroup["cpa_goal"],
+    ) == (
+        "MANUAL_CPT",
+        "0.750000000",
+        "EUR",
+        None,
+    )
+    keyword = KEYWORDS.parse(PROBED_KEYWORD, account)
+    assert (str(keyword["bid"]), keyword["currency"]) == ("1.100000000", "EUR")
+    assert countries_of(PROBED_CAMPAIGN) == ["AT", "DE"]
+    # live_get reads the same fields (read-back and staleness of the write engine)
+    live = entity_fields("campaign", PROBED_CAMPAIGN, "USD")
+    assert (str(live["daily_budget"]), live["currency"], live["countries"], live["adam_id"]) == (
+        "25.500000000",
+        "EUR",
+        ["AT", "DE"],
+        "1500000101",
+    )
+    group = entity_fields(
+        "adgroup", PROBED_ADGROUP, "USD", LiveObject(PROBED_ADGROUP, keywords=[PROBED_KEYWORD])
+    )
+    assert (group["bid_strategy"], str(group["default_bid"]), group["keyword_bids_ignored"]) == (
+        "MANUAL_CPT",
+        "0.750000000",
+        False,
+    )
+    assert group["keyword:EXACT:budget planner"] == {"status": "ACTIVE", "bid": Decimal("1.100000000")}
+    word = entity_fields("keyword", PROBED_KEYWORD, "USD", LiveObject(PROBED_KEYWORD, adgroup=PROBED_ADGROUP))
+    assert (str(word["bid"]), word["currency"], word["adgroup_bid_strategy"]) == (
+        "1.100000000",
+        "EUR",
+        "MANUAL_CPT",
+    )
+    smart = {**PROBED_ADGROUP, "bidStrategy": {"bidStrategyType": "MAX_CONVERSIONS"}}
+    assert entity_fields("adgroup", smart, "USD")["keyword_bids_ignored"] is True
+    with pytest.raises(BadResponse, match=r"bidStrategy\.bid"):
+        ADGROUPS.parse({**PROBED_ADGROUP, "bidStrategy": {"bid": "0.75"}}, account)
+
+
+def test_the_fake_sample_is_in_the_probed_shape() -> None:
+    # P11.25: the fake and entities_query.json follow the real account, none of the legacy fields remain
+    sample = docs_sample()
+    legacy = {"adamId", "dailyBudgetAmount", "countriesOrRegions", "defaultBidAmount", "bidAmount"}
+    for row in [*sample.campaigns, *sample.adgroups, *sample.keywords]:
+        assert not legacy & set(row), row
+    assert all(isinstance(a["bidStrategy"], dict) for a in sample.adgroups)
+    assert all("promotedObjectId" in c and "targeting" in c for c in sample.campaigns)
 
 
 async def test_entities_are_read_through_post_query_in_the_result_envelope() -> None:

@@ -71,6 +71,7 @@ from mia.connectors.apple_ads.entities import (
     event_objects,
     event_time,
     id_value,
+    promoted_app,
     query_body,
     query_page,
     query_path,
@@ -772,7 +773,7 @@ class AppleAdsConnector:
                 DiscoveredPart(
                     selector_type="campaign",
                     selector_value=campaign_id,
-                    label=f"{campaign.get('name') or campaign_id} (app {campaign.get('adamId') or '?'})",
+                    label=f"{campaign.get('name') or campaign_id} (app {promoted_app(campaign) or '?'})",
                 )
             )
         return parts

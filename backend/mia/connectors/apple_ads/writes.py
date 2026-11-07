@@ -38,6 +38,7 @@ from typing import Any, Final
 
 from mia.actions.dispatch import DispatchRejectedError, DispatchRequest
 from mia.actions.spec import ActionRejectedError, Change, Impact, WriteSpec
+from mia.connectors.apple_ads.entities import daily_budget, default_bid, keyword_bid
 from mia.connectors.apple_ads.live import (
     ENTITY_PATHS,
     MAX_CONVERSIONS,
@@ -526,15 +527,13 @@ def request_of(
         return "PUT", f"{ENTITY_PATHS[kind]}/{entity_id}", {"status": status}
     if action == "set_daily_budget":
         budget = _money(after.get("daily_budget"), str(params.get("currency") or "").upper() or None)
-        held = live.result.get("dailyBudgetAmount")
-        own = held.get("currency") if isinstance(held, Mapping) else None
+        _, own = daily_budget(live.result)
         if own is not None and str(own).upper() != budget["currency"]:
             raise DispatchRejectedError("the campaign currency changed")
         return "PUT", f"campaigns/{entity_id}", {"dailyBudgetAmount": budget}
     if action == "set_bid_target":
         field, name = ("defaultBidAmount", "default_bid") if kind == "adgroup" else ("bidAmount", "bid")
-        held = live.result.get(field)
-        own = held.get("currency") if isinstance(held, Mapping) else None
+        _, own = default_bid(live.result) if kind == "adgroup" else keyword_bid(live.result)
         amount = _money(after.get(name), own)
         return "PUT", f"{ENTITY_PATHS[kind]}/{entity_id}", {field: amount}
     if action == "targeting_countries":
@@ -543,8 +542,7 @@ def request_of(
             raise DispatchRejectedError("no countries to send")
         return "PUT", f"campaigns/{entity_id}", {"countriesOrRegions": [str(c) for c in countries]}
     if action == "keywords_add":
-        held = live.result.get("defaultBidAmount")
-        own = held.get("currency") if isinstance(held, Mapping) else None
+        _, own = default_bid(live.result)
         parent = _parent(kind, live)
         items: list[dict[str, Any]] = []
         for match, text, bid in keywords_of(params, "keywords", bids=True):
