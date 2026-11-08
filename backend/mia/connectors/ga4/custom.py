@@ -42,6 +42,7 @@ from mia.connectors.ga4.reports import (
     _values,
     report_flags,
 )
+from mia.lake.accounts import part_account
 
 AGENT_STREAM: Final = "agent_reports"
 KINDS: Final = ("report", "funnel")
@@ -457,5 +458,7 @@ def to_agent_batch(rows: Sequence[Row]) -> pa.RecordBatch:
 
 
 def agent_account(property_id: str, report_def_id: str) -> str:
-    """The lake account of an agent report pull: the property and the definition."""
-    return f"{property_id}:{report_def_id}"
+    """The lake account of an agent report pull: the definition's part of its property (``mia.lake.accounts``)
+
+    Deleting the property's project leaves its agent reports out too, saved or not."""
+    return part_account(property_id, report_def_id)

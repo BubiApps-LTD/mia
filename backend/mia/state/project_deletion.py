@@ -20,7 +20,9 @@ are installation records. Raw lake files are never touched (U-04): the next ware
 (the accounts their pulls wrote, ``connection_lake_accounts``, the parts they bound and, for pulls made
 before revision 0023, the accounts their credentials name, KARAR review r2) that no remaining
 connection pulls or binds are recorded in ``deleted_lake_accounts`` with this moment (KARAR review r1):
-every warehouse build leaves their pulls made up to it out of ``raw`` and ``meta.pulls``, so the project's
+every warehouse build leaves their pulls made up to it out of ``raw`` and ``meta.pulls``, together with the
+pulls of their parts (``<account>:<part>``: GA4 agent reports, whose ids no credential or binding names;
+``mia.lake.accounts``, KARAR root cause), so the project's
 data, unassigned rows included, is gone from the next published generation and a rebuild from raw gives the
 same result. A pull made later (the account connected again) is published as usual.
 
@@ -44,6 +46,7 @@ from sqlalchemy import Connection as SAConnection
 from sqlalchemy import Engine, and_, case, delete, exists, func, insert, literal, or_, select, update
 
 from mia.actions.guardrails import APPLIED, WINDOW
+from mia.lake.accounts import account_family
 from mia.scheduler.model import JobStatus
 from mia.state.connections import write_credential_record_id
 from mia.state.projects import ProjectConflictError, ProjectNotFoundError
@@ -170,7 +173,9 @@ def _leave_out_lake_accounts(
 
     An account is the project's when one of its connections recorded it, binds it or its credential names it
     (``named``, the accounts pulled before revision 0023 recorded them); it stays when a remaining connection
-    does the same."""
+    does the same for it or for one of its parts. A recorded account leaves with its parts
+    (``<account>:<part>``, ``mia.lake.accounts``): the warehouse cuts them off by their account, since their
+    ids (GA4 agent reports: the agent's definitions, saved or not) are in no credential or binding."""
     la, b, c = lake_accounts.c, project_bindings.c, connections.c
     by_owned = (
         select(la.source, la.account_id).where(la.connection_id.in_(owned)),
@@ -188,6 +193,9 @@ def _leave_out_lake_accounts(
     theirs |= {a for cid, accounts in named.items() if cid in owned for a in accounts}
     kept = {tuple(r) for q in by_others for r in conn.execute(q).all()}
     kept |= {a for cid, accounts in named.items() if cid not in owned for a in accounts}
+    # an account and its parts are one family (mia.lake.accounts): a deleted account takes its parts out of
+    # the warehouse, whatever names them, so a part a remaining connection holds keeps its account
+    kept |= {(s, f) for s, a in kept for f in account_family(a)}
     gone = sorted(theirs - kept)
     if gone:
         conn.execute(
