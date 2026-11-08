@@ -716,6 +716,50 @@ async def test_paging_without_a_total_stops_at_a_short_page() -> None:
     assert len(await connector.query(client_for(connector, api), "campaigns")) == 1001
 
 
+async def test_an_empty_page_short_of_the_total_fails_the_report_entity_and_audit_reads() -> None:
+    # P11.27: one row a page, then an empty page while totalCount still counts every row
+    connector, api, _ = setup(page_size=1, serve_until=1)
+    client = client_for(connector, api)
+    with pytest.raises(TransientError, match="campaigns/query: an empty page after 1 of the 3 rows"):
+        await connector.read(client, CAMPAIGN_COUNTRY_DAILY, *WINDOW)
+    with pytest.raises(TransientError, match="campaigns/query: an empty page after 1 of the 2 rows"):
+        await connector.query(client, "campaigns")
+    with pytest.raises(TransientError, match="change-history/query: an empty page after 1 of the 4 rows"):
+        await connector.read_audit(client, *WINDOW)
+
+
+async def test_a_short_read_is_not_published_and_keeps_the_stored_window(tmp_path: Path) -> None:
+    # P11.27: a replace_scope window read short of Apple's total must not replace the stored rows (V-02)
+    connector, api, _ = setup(page_size=1)
+    writer = LakeWriter(tmp_path / "lake")
+    [first] = await connector.pull_window_to_lake(
+        client_for(connector, api), writer, CAMPAIGN_COUNTRY_DAILY, *WINDOW
+    )
+    assert (first.status, first.rows) == ("written", 5)
+    files = sorted((tmp_path / "lake").rglob("*.parquet"))
+    api.serve_until = 1
+    with pytest.raises(TransientError):
+        await connector.pull_window_to_lake(
+            client_for(connector, api), writer, CAMPAIGN_COUNTRY_DAILY, *WINDOW
+        )
+    assert sorted((tmp_path / "lake").rglob("*.parquet")) == files
+
+
+async def test_a_total_is_read_past_short_pages_until_it_is_reached() -> None:
+    # P11.27: with a total, a short page is not the end; only reaching totalCount is
+    connector, api, _ = setup()
+    answers = iter([
+        {"result": [{"id": 1}], "pagination": {"totalCount": 3}},
+        {"result": [{"id": 2}, {"id": 3}], "pagination": {"totalCount": 3}},
+    ])  # fmt: skip
+
+    async def answer(*_: object, **__: object) -> dict[str, Any]:
+        return next(answers)
+
+    connector.call = answer  # type: ignore[method-assign]
+    assert len(await connector.query(client_for(connector, api), "campaigns")) == 3
+
+
 async def test_entity_fixture_is_the_recorded_query_exchange_of_the_documented_sample() -> None:
     # P11.20: the fixture follows the query shape; it is recorded through the read-only guard, which
     # lets the entity queries pass and would refuse any write

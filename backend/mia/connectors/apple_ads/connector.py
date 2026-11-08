@@ -105,6 +105,7 @@ from mia.connectors.base import (
     HttpClient,
     PermissionMissing,
     RequestRejected,
+    TransientError,
     Transport,
     UnknownStream,
     backfill_windows,
@@ -196,6 +197,20 @@ def _role_key(role: str) -> str:
 def _header(headers: Mapping[str, str], name: str) -> str | None:
     lowered = name.lower()
     return next((v for k, v in headers.items() if k.lower() == lowered), None)
+
+
+def paged_out(found: Sequence[object], offset: int, total: int | None, page_size: int, what: str) -> bool:
+    """Whether a paged query has every row after a page of ``found`` objects that ends at ``offset``: at
+    Apple's ``totalCount`` when the answer names one, else at an empty or short page. An empty page before
+    the total is a ``TransientError`` (P11.27): the rows read are short of what Apple advertised, so the
+    pull fails and is retried instead of publishing an incomplete ``replace_scope`` window (V-02)."""
+    if total is None:
+        return not found or len(found) < page_size
+    if offset >= total:
+        return True
+    if not found:
+        raise TransientError(f"{what}: an empty page after {offset} of the {total} rows Apple advertised")
+    return False
 
 
 class AppleAdsConnector:
@@ -353,7 +368,7 @@ class AppleAdsConnector:
     ) -> list[Mapping[str, Any]]:
         """Every object of ``POST /v1/<entity>/query`` (P11.20): filters, an ``id`` sort (``order: ASC``) and
         ``pagination: {offset, pageSize, fetchTotalCount}`` in the body, the page in ``result``. Paging stops
-        at Apple's total, or at an empty or short page when the answer names none."""
+        at Apple's total, or at an empty or short page when the answer names none (``paged_out``)."""
         out: list[Mapping[str, Any]] = []
         path = query_path(entity)
         offset = 0
@@ -363,7 +378,7 @@ class AppleAdsConnector:
             found, total = query_page(answer, f"POST /{path}")
             out += found
             offset += len(found)
-            if not found or (offset >= total if total is not None else len(found) < QUERY_PAGE):
+            if paged_out(found, offset, total, QUERY_PAGE, f"POST /{path}"):
                 return out
 
     async def account(self, client: HttpClient, credential: Mapping[str, str] | None = None) -> Account:
@@ -412,7 +427,8 @@ class AppleAdsConnector:
     ) -> list[Mapping[str, Any]]:
         """Every row of a report or insight query (P11.21): ``pagination: {offset, pageSize}`` in the body,
         the rows in ``result.rows``. Paging stops at Apple's ``pagination.totalCount``, or at an empty or
-        short page when the answer names none (search term popularity)."""
+        short page when the answer names none (search term popularity); an empty page short of the total is
+        a ``TransientError`` (``paged_out``)."""
         out: list[Mapping[str, Any]] = []
         offset = 0
         while True:
@@ -420,7 +436,7 @@ class AppleAdsConnector:
             found, total = report_page(answer, f"POST /{path}")
             out += found
             offset += len(found)
-            if not found or (offset >= total if total is not None else len(found) < page_size):
+            if paged_out(found, offset, total, page_size, f"POST /{path}"):
                 return out
 
     async def report_campaigns(
@@ -611,7 +627,7 @@ class AppleAdsConnector:
             found, total = query_page(answer, f"POST /{AUDIT_PATH}")
             events += found
             offset += len(found)
-            if not found or (offset >= total if total is not None else len(found) < QUERY_PAGE):
+            if paged_out(found, offset, total, QUERY_PAGE, f"POST /{AUDIT_PATH}"):
                 break
         objects: list[AuditObject] = []
         for event in events:

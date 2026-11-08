@@ -400,6 +400,9 @@ class FakeAppleAdsApi:
     writes: list[tuple[str, str, dict[str, Any]]] = field(default_factory=list)
     """Every write request: (method, path, JSON body)."""
     next_id: int = 1700000001
+    serve_until: int | None = None
+    """A page at or past this offset answers no objects while ``totalCount`` still counts every row (a
+    short read the connector must not publish as complete, P11.27); None: every page is served."""
 
     def __post_init__(self) -> None:
         if not self.public_keys:
@@ -746,7 +749,7 @@ class FakeAppleAdsApi:
                 return _error(400, "INVALID_SORTING", "A sort is {field, order ASC|DESC}")
             key = str(order.get("field"))
             rows = sorted(rows, key=lambda r: _sort_key(r.get(key)), reverse=order.get("order") == "DESC")
-        served = rows[offset : offset + min(size, self.page_size)]
+        served = self._page(rows, offset, size)
         pagination: dict[str, Any] = {"offset": offset, "pageSize": len(served)}
         if page.get("fetchTotalCount") is True:
             pagination["totalCount"] = len(rows)
@@ -810,7 +813,7 @@ class FakeAppleAdsApi:
                 {e["entityType"]: m["id"], "detailId": self._detail_id(e, m), "meta": m["meta"]}
                 for m in e["metas"]
             ]}
-            for e in rows[offset : offset + min(size, self.page_size)]
+            for e in self._page(rows, offset, size)
         ]  # fmt: skip
         pagination = {"offset": offset, "pageSize": size, "totalCount": len(rows)}
         return self._ok({"pagination": pagination, "result": served, "error": None})
@@ -882,10 +885,16 @@ class FakeAppleAdsApi:
             rows = [r for r in rows if str(r.get(name)) in wanted]
         return rows
 
+    def _page(self, rows: Sequence[Any], offset: int, size: int) -> Sequence[Any]:
+        """The objects of one page (at most ``page_size``); none at or past ``serve_until``."""
+        if self.serve_until is not None and offset >= self.serve_until:
+            return []
+        return rows[offset : offset + min(size, self.page_size)]
+
     def _served(
         self, rows: Sequence[Mapping[str, Any]], offset: int, size: int, *, total: bool = True
     ) -> Response:
-        served = list(rows[offset : offset + min(size, self.page_size)])
+        served = list(self._page(rows, offset, size))
         pagination: dict[str, Any] = {"offset": offset, "pageSize": len(served)}
         if total:
             pagination["totalCount"] = len(rows)
