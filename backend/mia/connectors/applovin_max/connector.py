@@ -56,6 +56,7 @@ from mia.connectors.base import (
     split_window,
 )
 from mia.connectors.base.card import ConnectionCheck, DiscoveredPart
+from mia.connectors.base.scope import PullScope
 from mia.connectors.base.spec import RateLimitSpec
 from mia.lake.manifest import PullRecord
 from mia.lake.writer import LakeWriter, PullMeta
@@ -316,6 +317,10 @@ class AppLovinMaxConnector:
         if failed:
             raise failed[0]
         return records
+
+    def lake_accounts(self, scope: PullScope | None = None) -> tuple[str, ...]:
+        """The lake account this connection's pulls write: its credential's MAX account."""
+        return (self.account_id(),)
 
     async def pull_stream_to_lake(
         self, client: HttpClient, writer: LakeWriter, stream: str, start: date, end: date

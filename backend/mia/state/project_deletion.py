@@ -17,7 +17,8 @@ Account-level connections stay (other projects may use them), and so do reposito
 removes a clone no project binds any more), the MCP call audit and the guardrail setting events, which
 are installation records. Raw lake files are never touched (U-04): the next warehouse run derives every
 ``project_id`` from the remaining bindings (U-09), and the lake accounts of the project's own connections
-(the accounts their pulls wrote, ``connection_lake_accounts``, and the parts they bound) that no remaining
+(the accounts their pulls wrote, ``connection_lake_accounts``, the parts they bound and, for pulls made
+before revision 0023, the accounts their credentials name, KARAR review r2) that no remaining
 connection pulls or binds are recorded in ``deleted_lake_accounts`` with this moment (KARAR review r1):
 every warehouse build leaves their pulls made up to it out of ``raw`` and ``meta.pulls``, so the project's
 data, unassigned rows included, is gone from the next published generation and a rebuild from raw gives the
@@ -34,7 +35,7 @@ A project whose approved ad change is still running or whose outcome is unknown 
 (``ProjectConflictError``): the approval engine must settle it first (S-05).
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Final
@@ -75,7 +76,7 @@ from mia.state.schema import (
 from mia.state.schema import connection_lake_accounts as lake_accounts
 from mia.state.schema import deleted_lake_accounts as deleted_accounts
 
-__all__ = ["IN_FLIGHT", "DeletedProject", "delete_project"]
+__all__ = ["IN_FLIGHT", "DeletedProject", "NamedAccounts", "delete_project"]
 
 IN_FLIGHT: Final = ("approved", "dispatching", "unknown")
 """Action statuses whose ad change may be running now or has an unknown outcome (S-05)."""
@@ -141,10 +142,35 @@ def _keep_write_usage(conn: SAConnection, project_id: str, now: str, since: str)
     )
 
 
+NamedAccounts = Callable[[str], Iterable[tuple[str, str]]]
+"""The lake accounts (source, account id) a connection's saved credential and bound parts name, by connection
+id (``mia.connectors.pulls.named_lake_accounts``): what its pulls write, also for pulls made before revision
+0023 recorded them (KARAR review r2)."""
+
+
+def _named(engine: Engine, project_id: str, named: NamedAccounts | None) -> dict[str, set[tuple[str, str]]]:
+    """The named accounts of every connection of the sources the project's own connections pull."""
+    if named is None:
+        return {}
+    c = connections.c
+    with engine.connect() as conn:
+        rows = conn.execute(select(c.connection_id, c.source, c.owner_project_id)).all()
+    sources = {r.source for r in rows if r.owner_project_id == project_id}
+    return {r.connection_id: {(s, a) for s, a in named(r.connection_id)} for r in rows if r.source in sources}
+
+
 def _leave_out_lake_accounts(
-    conn: SAConnection, project_id: str, owned: tuple[str, ...], deleted_at: str
+    conn: SAConnection,
+    project_id: str,
+    owned: tuple[str, ...],
+    deleted_at: str,
+    named: Mapping[str, set[tuple[str, str]]],
 ) -> None:
-    """Record the lake accounts only the project's own connections hold as deleted up to ``deleted_at``."""
+    """Record the lake accounts only the project's own connections hold as deleted up to ``deleted_at``.
+
+    An account is the project's when one of its connections recorded it, binds it or its credential names it
+    (``named``, the accounts pulled before revision 0023 recorded them); it stays when a remaining connection
+    does the same."""
     la, b, c = lake_accounts.c, project_bindings.c, connections.c
     by_owned = (
         select(la.source, la.account_id).where(la.connection_id.in_(owned)),
@@ -159,7 +185,9 @@ def _leave_out_lake_accounts(
         .where(b.connection_id.not_in(owned), b.project_id != project_id),
     )
     theirs = {tuple(r) for q in by_owned for r in conn.execute(q).all()}
+    theirs |= {a for cid, accounts in named.items() if cid in owned for a in accounts}
     kept = {tuple(r) for q in by_others for r in conn.execute(q).all()}
+    kept |= {a for cid, accounts in named.items() if cid not in owned for a in accounts}
     gone = sorted(theirs - kept)
     if gone:
         conn.execute(
@@ -171,9 +199,17 @@ def _leave_out_lake_accounts(
 
 
 def delete_project(
-    engine: Engine, project_id: str, *, clock: Callable[[], datetime] | None = None
+    engine: Engine,
+    project_id: str,
+    *,
+    clock: Callable[[], datetime] | None = None,
+    named_accounts: NamedAccounts | None = None,
 ) -> DeletedProject:
-    """Remove ``project_id`` and every row that belongs to it in one transaction (see the module doc)."""
+    """Remove ``project_id`` and every row that belongs to it in one transaction (see the module doc).
+
+    ``named_accounts`` (the app's, read before the credentials go) adds the accounts each connection's
+    credential names to the recorded and bound ones."""
+    named = _named(engine, project_id, named_accounts)
     clock = clock or (lambda: datetime.now(UTC))
     moment = clock()
     now, since = _iso(moment), _iso(moment - WINDOW)
@@ -228,7 +264,7 @@ def delete_project(
         # cutoff is taken while this transaction holds the write lock, so a pull recorded before it is dated
         # before it and a pull recorded after it finds its connection gone (KARAR review r2)
         if owned:
-            _leave_out_lake_accounts(conn, project_id, owned, clock().astimezone(UTC).isoformat())
+            _leave_out_lake_accounts(conn, project_id, owned, clock().astimezone(UTC).isoformat(), named)
 
         # the project's own registrations
         conn.execute(delete(cv_schemas).where(cv_schemas.c.project_id == project_id))

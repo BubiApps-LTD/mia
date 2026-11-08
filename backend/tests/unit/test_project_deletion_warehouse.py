@@ -21,7 +21,7 @@ from sqlalchemy import Engine
 
 from mia.connectors.base import make_client
 from mia.connectors.base.http import Request, Response
-from mia.connectors.pulls import ConnectionPulls
+from mia.connectors.pulls import ConnectionPulls, named_lake_accounts
 from mia.connectors.superwall import SuperwallConnector
 from mia.connectors.superwall.connector import DOCS_APP
 from mia.connectors.superwall.fake import FakeSuperwallApi, docs_credential
@@ -189,6 +189,41 @@ def test_a_compaction_file_serves_only_the_rows_of_its_published_pulls(tmp_path:
         attach_lake(conn, lake, {}, deleted)
         assert conn.execute("SELECT key FROM raw.adapty__paywall_events").fetchall() == [("after",)]
         assert conn.execute("SELECT count(*) FROM raw.published_pulls").fetchone() == (1,)
+
+
+SECOND_APP = "4022"
+
+
+async def test_an_older_installations_unbound_account_leaves_with_the_project(
+    engine: Engine, data_dir: Path
+) -> None:
+    """Pulled before revision 0023: the credential names an application the connection never bound."""
+    api = FakeSuperwallApi()
+    for _, rows in api.tables.values():
+        rows += [{**r, "applicationId": SECOND_APP} for r in rows if str(r["applicationId"]) == DOCS_APP]
+    credential = docs_credential(application_ids=f"{DOCS_APP},{SECOND_APP}")
+    connector = SuperwallConnector(credential, transport=api, now=lambda: NOW)
+    await connector.pull_stream_to_lake(
+        make_client(connector.egress_domains, api), LakeWriter(data_dir / "lake"), "events", *WINDOW
+    )
+    with _build(engine, data_dir) as conn:
+        assert _rows(conn, PAYWALL + f" AND account_id = '{SECOND_APP}'") > 0
+    shipped = SuperwallConnector()
+    named = named_lake_accounts(engine, lambda _connection_id: credential, lambda: {shipped.spec.id: shipped})
+    delete_project(engine, "p-gone", named_accounts=named)
+    with _build(engine, data_dir) as conn:
+        assert _rows(conn, PAYWALL) == 0
+
+
+def test_the_panel_names_the_credentials_accounts_when_it_deletes(data_dir: Path) -> None:
+    """The app hands the deletion the accounts each saved credential names (U-08: in the writer)."""
+    from fastapi.testclient import TestClient
+
+    from mia.app import create_app
+
+    with TestClient(create_app()) as client:
+        named = client.app.state.named_lake_accounts  # type: ignore[attr-defined]
+        assert named("conn-unknown") == ()
 
 
 class _DeletingApi:

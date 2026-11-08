@@ -409,7 +409,9 @@ async def delete_project(project_id: str, request: Request, background: Backgrou
     """
     store = _store(request)
     try:
-        deleted = delete_project_rows(store.engine, project_id)
+        # the accounts the project's connections' credentials name, read before the credentials go
+        named = getattr(request.app.state, "named_lake_accounts", None)
+        deleted = delete_project_rows(store.engine, project_id, named_accounts=named)
     except ProjectModelError as exc:
         raise _refused(exc) from None
     folder = getattr(request.app.state, "data_dir", None)

@@ -44,7 +44,8 @@ The app is the writer process: its scheduler runs the saved connections' pulls n
 - **Lake accounts (KARAR review r1).** Every pull the handler writes records its lake account for the
   connection (``record_lake_account``) before the file is written, so deleting a project can leave its own
   connections' accounts out of the warehouse. A pull whose connection was deleted while it ran stops without
-  writing (KARAR review r2).
+  writing (KARAR review r2). ``named_lake_accounts`` gives the accounts a connection's credential and bound
+  parts name, so deleting a project also finds the accounts its connections pulled before revision 0023.
 
 A connector without ``pull_stream_to_lake`` cannot be pulled by this version: its job stops at once with a
 message the panel shows ("Sync failed"), instead of waiting in the queue for a pull that never starts.
@@ -89,7 +90,7 @@ from mia.state.projects import Connection, ProjectStore
 from mia.state.records import SqliteRecordStore
 from mia.state.settings import get_setting, set_setting
 
-__all__ = ["PULL_KINDS", "ConnectionPulls", "shipped_connectors"]
+__all__ = ["PULL_KINDS", "ConnectionPulls", "named_lake_accounts", "shipped_connectors"]
 
 log = logging.getLogger(__name__)
 
@@ -129,6 +130,38 @@ def shipped_connectors() -> dict[str, Any]:
         if isinstance(spec, ConnectorSpec):
             found[spec.id] = connector
     return found
+
+
+def named_lake_accounts(
+    engine: Engine, credential: Credential, connectors: Connectors
+) -> Callable[[str], tuple[tuple[str, str], ...]]:
+    """The lake accounts (source, account id) a connection's saved credential and bound parts name, by
+    connection id (KARAR review r2): what its pulls write, also for pulls made before revision 0023 recorded
+    them. Empty for a connection without a credential (the demo's), a connector of another version or without
+    ``lake_accounts``, or a credential that names no account or cannot be read. Runs in the writer (U-08)."""
+
+    def accounts(connection_id: str) -> tuple[tuple[str, str], ...]:
+        snapshot = ProjectStore(engine).snapshot()
+        connection = next((c for c in snapshot.connections if c.connection_id == connection_id), None)
+        shipped = connectors().get(connection.source) if connection is not None else None
+        if connection is None or shipped is None or getattr(shipped, "lake_accounts", None) is None:
+            return ()
+        bound: dict[str, set[str]] = {}
+        for b in snapshot.bindings:
+            if b.connection_id == connection_id:
+                bound.setdefault(b.selector_type, set()).add(b.selector_value)
+        try:
+            connector = type(shipped)(dict(credential(connection_id)))
+            named = connector.lake_accounts(PullScope({k: tuple(sorted(v)) for k, v in bound.items()}))
+        except (LookupError, ConnectorError):
+            return ()
+        except Exception:
+            # an unreadable credential never blocks a deletion; the recorded and bound accounts still count
+            log.warning("connection %s: its credential could not be read for its accounts", connection_id)
+            return ()
+        return tuple((shipped.spec.id, a) for a in named)
+
+    return accounts
 
 
 class _RecordingWriter(LakeWriter):
