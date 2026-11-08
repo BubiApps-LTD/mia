@@ -3822,6 +3822,36 @@
         "title": "ProjectCreate",
         "type": "object"
       },
+      "ProjectDeleted": {
+        "additionalProperties": false,
+        "properties": {
+          "deleted_connections": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Deleted Connections",
+            "type": "array"
+          },
+          "project_id": {
+            "title": "Project Id",
+            "type": "string"
+          },
+          "revoked_tokens": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Revoked Tokens",
+            "type": "array"
+          }
+        },
+        "required": [
+          "project_id",
+          "deleted_connections",
+          "revoked_tokens"
+        ],
+        "title": "ProjectDeleted",
+        "type": "object"
+      },
       "ProjectDetail": {
         "additionalProperties": false,
         "properties": {
@@ -8419,6 +8449,48 @@
       }
     },
     "/api/projects/{project_id}": {
+      "delete": {
+        "description": "Delete the project and every row that belongs to it (P12.17, KR9); raw lake files stay (U-04).\n\nIts bindings, apps, schemas, repositories, saved GA4 reports, write proposals with their audit, and its\nproject-level connections with their saved keys go; account-level connections stay. Refused (409) while\none of its approved ad changes is running or has an unknown outcome (S-05).",
+        "operationId": "deleteProject",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectDeleted"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Project",
+        "tags": [
+          "panel",
+          "projects"
+        ]
+      },
       "get": {
         "description": "The project with its apps, source bindings and the connections it may use.",
         "operationId": "getProject",

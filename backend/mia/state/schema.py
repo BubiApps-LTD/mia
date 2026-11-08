@@ -503,6 +503,17 @@ action_events = Table(
     Index("ix_action_events_action_id", "action_id", "event_id"),
 )
 
+# --- project deletion (revision 0021, P12.17) --------------------------------------------------------------
+# Names the project ``ProjectStore.delete_project`` is removing, inside that one transaction only: the
+# triggers that keep proposals, actions, events, approvals and dispatch intents immutable let a row go only
+# while its project is named here. Outside that transaction the table is empty.
+
+project_deletions = Table(
+    "project_deletions",
+    metadata,
+    Column("project_id", Text, primary_key=True),
+)
+
 # --- write guardrails (revision 0015, P9.02, S-05) --------------------------------------------------------
 # The master switch, enablement and numeric limits are ``settings`` keys ``writes.*``
 # (mia.actions.guardrails).

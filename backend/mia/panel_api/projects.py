@@ -7,6 +7,9 @@
 - ``GET /api/projects/{id}``: one project with its apps, its source bindings and the connections it may use
   (account-level connections and its own project-level ones; never a credential, U-08).
 - ``PATCH /api/projects/{id}``: edit the name, aliases, description or currency hint.
+- ``DELETE /api/projects/{id}``: delete the project and every row that belongs to it (P12.17, KR9,
+  ``mia.state.project_deletion``); raw lake files stay (U-04) and a warehouse run starts in the background,
+  so the next published generation no longer holds the project's data.
 - ``POST /api/projects/{id}/apps``: an iOS app by bundle ID or an Android app by package name; through an
   account connection the connection's ``store_app`` part is bound to the project as well.
 - ``PATCH /api/projects/{id}/apps/{app_id}``: edit an app's name, bundle ID/package name or App Store ID
@@ -25,16 +28,19 @@ Rows go to ``state.sqlite``; the next warehouse run copies them into ``core.proj
 project-level connection of another project cannot be bound, and a store key belongs to one project.
 """
 
+import logging
 from collections.abc import Mapping
 from datetime import UTC, date, datetime, time
+from pathlib import Path
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import Engine
 
 from mia.panel_api.auth import require_session
 from mia.state.part_names import PartName, PartNameStore
+from mia.state.project_deletion import delete_project as delete_project_rows
 from mia.state.projects import (
     App,
     Binding,
@@ -50,6 +56,8 @@ from mia.state.projects import (
 )
 
 __all__ = ["router"]
+
+log = logging.getLogger(__name__)
 
 SelectorType = Literal[
     "store_app",
@@ -119,6 +127,14 @@ class ProjectDetail(_Body):
     bindings: list[BindingInfo]
     connections: list[ConnectionInfo]
     """Connections this project may use: account-level ones and its own project-level ones."""
+
+
+class ProjectDeleted(_Body):
+    project_id: str
+    deleted_connections: list[str]
+    """The project's own (project-level) connections, deleted with it together with their saved keys."""
+    revoked_tokens: list[str]
+    """Restricted MCP tokens revoked because this project was the last one they could read."""
 
 
 class ProjectCreate(_Body):
@@ -367,6 +383,43 @@ async def update_project(project_id: str, body: ProjectUpdate, request: Request)
     except ProjectModelError as exc:
         raise _refused(exc) from None
     return _detail(store, project_id)
+
+
+def _refresh_after_delete(folder: Path, engine: Engine) -> None:
+    """Publish a generation without the deleted project (the writer process, T-01); a failure only logs,
+    the next warehouse run after a pull drops the project's rows as well."""
+    from mia.datadir import WAREHOUSE_FILE
+    from mia.mcp.ga4_tool import refresh_warehouse
+
+    if not (folder / WAREHOUSE_FILE).exists():
+        return  # nothing is published yet, so nothing serves the project's data
+    try:
+        refresh_warehouse(folder, engine)
+    except Exception:
+        log.exception("the warehouse run after a project deletion failed; the next run drops its data")
+
+
+@router.delete("/{project_id}", operation_id="deleteProject")
+async def delete_project(project_id: str, request: Request, background: BackgroundTasks) -> ProjectDeleted:
+    """Delete the project and every row that belongs to it (P12.17, KR9); raw lake files stay (U-04).
+
+    Its bindings, apps, schemas, repositories, saved GA4 reports, write proposals with their audit, and its
+    project-level connections with their saved keys go; account-level connections stay. Refused (409) while
+    one of its approved ad changes is running or has an unknown outcome (S-05).
+    """
+    store = _store(request)
+    try:
+        deleted = delete_project_rows(store.engine, project_id)
+    except ProjectModelError as exc:
+        raise _refused(exc) from None
+    folder = getattr(request.app.state, "data_dir", None)
+    if isinstance(folder, Path):
+        background.add_task(_refresh_after_delete, folder, store.engine)
+    return ProjectDeleted(
+        project_id=deleted.project_id,
+        deleted_connections=list(deleted.connections),
+        revoked_tokens=list(deleted.revoked_tokens),
+    )
 
 
 @router.post("/{project_id}/apps", operation_id="addProjectApp", status_code=status.HTTP_201_CREATED)

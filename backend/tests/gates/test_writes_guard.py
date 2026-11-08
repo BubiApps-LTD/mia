@@ -183,6 +183,7 @@ WRITE_RECORD_USERS = {
     "mia.panel_api.write_credentials": "the Enable/Disable writes step stores and deletes it",
     "mia.panel_api.user_oauth": "the OAuth write sign-in stores its token there",
     "mia.panel_api.connections": "shows whether writes are enabled, never the value",
+    "mia.state.project_deletion": "a project delete removes its own connections' records (P12.17)",
     "mia.app": "the dispatcher reads it to send an approved write",
     "mia.actions.recovery": "the writes:recovery harness enables writes for its fake connection",
     "mia.mcp.scope": "the isolation fixture site enables writes for its fake shared account",

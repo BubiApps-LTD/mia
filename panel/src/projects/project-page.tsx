@@ -1,13 +1,25 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { Link } from "@tanstack/react-router";
+import { useQueryClient } from "@tanstack/react-query";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { createContext, type ReactNode, type SyntheticEvent, useContext, useState } from "react";
 
 import { ErrorState, LoadingState, QueryFallback } from "@/components/states";
 import type { ProjectDetail } from "@/api/client";
 import { errorMessage, useApi } from "@/api/context";
-import { useActions, useConnections, useProject } from "@/api/queries";
+import { projectQueryKey, useActions, useConnections, useProject } from "@/api/queries";
 import { ErrorText, Field } from "@/components/form";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import {
   Empty,
@@ -252,10 +264,106 @@ export function ProjectSkanTab() {
   return <CvSchemasEditor detail={useProjectDetail()} />;
 }
 
-/** Settings tab: the project's name, aliases and description (ux-audit N-09). */
+/** Settings tab: the project's name, aliases and description (ux-audit N-09) and "Delete project". */
 export function ProjectSettingsTab() {
   const detail = useProjectDetail();
-  return <ProjectDetailsForm detail={detail} key={detail.project.project_id} />;
+  return (
+    <div className="space-y-8">
+      <ProjectDetailsForm detail={detail} key={detail.project.project_id} />
+      <DeleteProject detail={detail} key={`delete-${detail.project.project_id}`} />
+    </div>
+  );
+}
+
+/**
+ * "Delete project" (P12.17, R-28, KR9) in a danger-zone card: the confirm is enabled only once the
+ * project's name is typed. Everything MIA keeps about the project goes, including its ad change history
+ * and its own connections' saved keys; raw synced files stay (U-04).
+ */
+function DeleteProject({ detail }: { detail: ProjectDetail }) {
+  const client = useApi();
+  const queryClient = useQueryClient();
+  const navigate = useNavigate();
+  const { project } = detail;
+  const [typed, setTyped] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const own = detail.connections.filter((c) => c.level === "project").map((c) => c.display_name);
+  const matches = typed.trim() === project.name;
+
+  async function remove() {
+    setError(null);
+    const { data, error: failure } = await client.DELETE("/api/projects/{project_id}", {
+      params: { path: { project_id: project.project_id } },
+    });
+    if (data === undefined) {
+      setError(errorMessage(failure, "The project could not be deleted."));
+      return;
+    }
+    await navigate({ to: "/" });
+    queryClient.removeQueries({ queryKey: projectQueryKey(project.project_id) });
+    void queryClient.invalidateQueries();
+  }
+
+  return (
+    <section
+      className="max-w-xl space-y-3 rounded-md border border-destructive/60 p-4"
+      aria-labelledby="project-danger"
+    >
+      <h2 id="project-danger" className="text-lg font-semibold">
+        Danger zone
+      </h2>
+      <p className="text-sm">
+        Delete {project.name}: MIA removes the project, its apps, assignments and ad change history
+        {own.length === 0
+          ? ""
+          : `, and its own connections (${own.join(", ")}) with their saved keys`}
+        . Raw synced files stay on disk; your agent no longer sees this project&apos;s data.
+      </p>
+      <AlertDialog
+        onOpenChange={() => {
+          setTyped("");
+        }}
+      >
+        <AlertDialogTrigger asChild>
+          <Button variant="destructive">Delete project</Button>
+        </AlertDialogTrigger>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete {project.name}?</AlertDialogTitle>
+            <AlertDialogDescription>
+              This can&apos;t be undone. MIA deletes the project with its apps, assignments,
+              repositories, conversion value schemas and ad change history
+              {own.length === 0 ? "" : `, and deletes ${own.join(", ")} with its saved keys`}.
+              Connections other projects can use stay. Type its name below to confirm.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <Field label="Type the project's name">
+            {(id) => (
+              <Input
+                id={id}
+                autoComplete="off"
+                value={typed}
+                onChange={(event) => {
+                  setTyped(event.target.value);
+                }}
+              />
+            )}
+          </Field>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              disabled={!matches}
+              onClick={() => void remove()}
+            >
+              Delete project
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+      {error === null ? null : <ErrorText>{error}</ErrorText>}
+    </section>
+  );
 }
 
 function ProjectDetailsForm({ detail }: { detail: ProjectDetail }) {

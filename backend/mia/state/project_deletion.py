@@ -1,0 +1,177 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+
+"""Deleting a project (P12.17, KR9): the project and every row that belongs to it leave ``state.sqlite``.
+
+The owner's decision (KR9) is a full delete. One transaction removes:
+
+- the project's bindings, apps, conversion value schemas, repositories and saved GA4 reports;
+- its write proposals with their actions, audit events, approvals and dispatch intents (the immutability
+  triggers let these go only while the project is named in ``project_deletions``, revision 0021);
+- its project-level connections with their saved read and write credentials (vault records, never shown,
+  U-08), stream settings, part names, budget limits, schedule, gaps and job records (a running job finishes
+  and then finds its connection gone);
+- the project from every restricted MCP token; a restricted token left without any project is revoked, so
+  it never turns into a token of nothing that a later project could be added to by mistake.
+
+Account-level connections stay (other projects may use them), and so do repository clones (repo sync
+removes a clone no project binds any more), the MCP call audit and the guardrail setting events, which
+are installation records. Raw lake files are never touched (U-04): the next warehouse run derives every
+``project_id`` from the remaining bindings (U-09), so the project's warehouse rows are gone from the next
+published generation; a rebuild from raw gives the same result.
+
+A project whose approved ad change is still running or whose outcome is unknown is refused
+(``ProjectConflictError``): the approval engine must settle it first (S-05).
+"""
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import Final
+
+from sqlalchemy import Engine, delete, exists, func, insert, or_, select, update
+
+from mia.scheduler.model import JobStatus
+from mia.state.connections import write_credential_record_id
+from mia.state.projects import ProjectConflictError, ProjectNotFoundError
+from mia.state.records import credential_record_id
+from mia.state.schema import (
+    action_approvals,
+    action_dispatches,
+    action_events,
+    action_proposals,
+    apps,
+    connection_streams,
+    connections,
+    cv_schemas,
+    ga4_saved_reports,
+    gaps,
+    jobs,
+    mcp_token_projects,
+    mcp_tokens,
+    part_names,
+    project_bindings,
+    project_deletions,
+    project_repos,
+    projects,
+    proposal_actions,
+    stream_schedule,
+    vault_records,
+    write_budget_limits,
+)
+
+__all__ = ["IN_FLIGHT", "DeletedProject", "delete_project"]
+
+IN_FLIGHT: Final = ("approved", "dispatching", "unknown")
+"""Action statuses whose ad change may be running now or has an unknown outcome (S-05)."""
+
+
+@dataclass(frozen=True)
+class DeletedProject:
+    project_id: str
+    connections: tuple[str, ...]
+    """The project-level connections deleted with it."""
+    revoked_tokens: tuple[str, ...]
+    """Restricted MCP tokens revoked because the project was their last one."""
+
+
+def _iso(moment: datetime) -> str:
+    return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def delete_project(
+    engine: Engine, project_id: str, *, clock: Callable[[], datetime] | None = None
+) -> DeletedProject:
+    """Remove ``project_id`` and every row that belongs to it in one transaction (see the module doc)."""
+    now = _iso((clock or (lambda: datetime.now(UTC)))())
+    a = proposal_actions.c
+    with engine.begin() as conn:
+        if (
+            conn.execute(select(projects.c.project_id).where(projects.c.project_id == project_id)).first()
+            is None
+        ):
+            raise ProjectNotFoundError(f"project {project_id} does not exist")
+        action_ids = select(a.action_id).where(a.project_id == project_id)
+        busy = conn.execute(
+            select(func.count())
+            .select_from(proposal_actions)
+            .where(
+                a.project_id == project_id,
+                or_(
+                    a.status.in_(IN_FLIGHT),
+                    exists().where(
+                        action_dispatches.c.action_id == a.action_id,
+                        action_dispatches.c.released_at.is_(None),
+                    ),
+                ),
+            )
+        ).scalar_one()
+        if busy:
+            raise ProjectConflictError(
+                f"project {project_id} has an approved ad change that is still running or whose outcome is"
+                " unknown; delete it once that change is settled"
+            )
+        owned = tuple(
+            conn.execute(
+                select(connections.c.connection_id)
+                .where(connections.c.owner_project_id == project_id)
+                .order_by(connections.c.connection_id)
+            ).scalars()
+        )
+
+        # write proposals and their audit: allowed only while the project is named in project_deletions
+        conn.execute(insert(project_deletions).values(project_id=project_id))
+        conn.execute(delete(action_dispatches).where(action_dispatches.c.action_id.in_(action_ids)))
+        conn.execute(delete(action_approvals).where(action_approvals.c.action_id.in_(action_ids)))
+        conn.execute(delete(action_events).where(action_events.c.action_id.in_(action_ids)))
+        conn.execute(delete(proposal_actions).where(a.project_id == project_id))
+        conn.execute(delete(action_proposals).where(action_proposals.c.project_id == project_id))
+        conn.execute(delete(project_deletions).where(project_deletions.c.project_id == project_id))
+
+        # the project's own registrations
+        conn.execute(delete(cv_schemas).where(cv_schemas.c.project_id == project_id))
+        conn.execute(delete(apps).where(apps.c.project_id == project_id))
+        conn.execute(delete(project_repos).where(project_repos.c.project_id == project_id))
+        conn.execute(delete(ga4_saved_reports).where(ga4_saved_reports.c.project_id == project_id))
+        conn.execute(
+            delete(project_bindings).where(
+                or_(project_bindings.c.project_id == project_id, project_bindings.c.connection_id.in_(owned))
+            )
+        )
+
+        # restricted MCP tokens: drop the project; revoke a live token that has no project left
+        tp, t = mcp_token_projects.c, mcp_tokens.c
+        holders = tuple(conn.execute(select(tp.token_id).where(tp.project_id == project_id)).scalars())
+        conn.execute(delete(mcp_token_projects).where(tp.project_id == project_id))
+        orphaned = tuple(
+            conn.execute(
+                select(t.token_id)
+                .where(
+                    t.token_id.in_(holders),
+                    t.all_projects == 0,
+                    t.revoked_at.is_(None),
+                    ~exists().where(tp.token_id == t.token_id),
+                )
+                .order_by(t.token_id)
+            ).scalars()
+        )
+        if orphaned:
+            conn.execute(update(mcp_tokens).where(t.token_id.in_(orphaned)).values(revoked_at=now))
+
+        # project-level connections: their credentials, settings, schedule and job records go with them
+        if owned:
+            records = [credential_record_id(c) for c in owned] + [
+                write_credential_record_id(c) for c in owned
+            ]
+            conn.execute(delete(vault_records).where(vault_records.c.record_id.in_(records)))
+            conn.execute(delete(connection_streams).where(connection_streams.c.connection_id.in_(owned)))
+            conn.execute(delete(part_names).where(part_names.c.connection_id.in_(owned)))
+            conn.execute(delete(write_budget_limits).where(write_budget_limits.c.connection_id.in_(owned)))
+            conn.execute(delete(stream_schedule).where(stream_schedule.c.source_id.in_(owned)))
+            conn.execute(delete(gaps).where(gaps.c.source_id.in_(owned)))
+            conn.execute(
+                delete(jobs).where(jobs.c.source_id.in_(owned), jobs.c.status != JobStatus.RUNNING.value)
+            )
+            conn.execute(delete(connections).where(connections.c.connection_id.in_(owned)))
+
+        conn.execute(delete(projects).where(projects.c.project_id == project_id))
+    return DeletedProject(project_id, owned, orphaned)
