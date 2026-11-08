@@ -153,6 +153,11 @@ def _stand_in(view: str, schema: pa.Schema) -> str:
     return f"CREATE OR REPLACE VIEW raw.{quote_identifier(view)} AS {_empty_select(schema)}"
 
 
+def _read_parquet(paths: Sequence[Path]) -> str:
+    listed = ", ".join(_literal(str(p)) for p in paths)
+    return f"SELECT * FROM read_parquet([{listed}], union_by_name = true, hive_partitioning = false)"  # noqa: S608
+
+
 def attach_lake(
     conn: duckdb.DuckDBPyConnection,
     lake: Path,
@@ -164,13 +169,21 @@ def attach_lake(
     A ``declared`` stream (default: ``declared_raw_schemas()``; ``{}`` for none) without lake files gets an
     empty stand-in view (not in the returned names). The pulls of a ``deleted`` project's lake accounts made
     up to its deletion are left out (KARAR review r1, KR9); their files stay (U-04) and are read only when a
-    later pull's rows are theirs (``unchanged``, V-08).
+    later pull's rows are theirs (``unchanged``, V-08). A compaction file that merged such a pull with a
+    published one serves only the published pulls' rows (``pull_id``, KARAR review r2).
     """
     index = LakeIndex.read(lake)
     published = without_deleted(publishable(index.pulls), deleted)
     holders = {data_pull_id(r) for r in published}
     files: dict[str, set[Path]] = {
         f"{source}__{stream}": paths for (source, stream), paths in index.stream_files(holders).items()
+    }
+    # a compaction file that also holds pulls left out (a deleted account's earlier pull, KARAR review r2)
+    # serves only the rows of the pulls that are published
+    partial: dict[Path, tuple[str, ...]] = {
+        c.file.absolute(lake): tuple(sorted(holders & set(c.pull_ids)))
+        for c in index.live_compactions()
+        if holders & set(c.pull_ids) and not set(c.pull_ids) <= holders
     }
     conn.execute("CREATE SCHEMA IF NOT EXISTS raw")
     conn.execute(_PUBLISHED_PULLS_DDL)
@@ -198,13 +211,19 @@ def attach_lake(
         paths = sorted(files[view])
         if not paths:
             continue
-        listed = ", ".join(_literal(str(p)) for p in paths)
+        whole = [p for p in paths if p not in partial]
+        selects = [_read_parquet(whole)] if whole else []
+        selects += [
+            f"{_read_parquet([p])} WHERE pull_id IN ({', '.join(_literal(i) for i in partial[p])})"
+            for p in paths
+            if p in partial
+        ]
         # a declared stream always has its declared columns, NULL in files written before they existed
         # (e.g. the demo's narrower day files next to a connector's)
-        declared_columns = f" UNION ALL BY NAME {_empty_select(schemas[view])}" if view in schemas else ""
+        if view in schemas:
+            selects.append(_empty_select(schemas[view]))
         conn.execute(
-            f"CREATE OR REPLACE VIEW raw.{quote_identifier(view)} AS SELECT * FROM read_parquet([{listed}],"  # noqa: S608
-            f" union_by_name = true, hive_partitioning = false){declared_columns}"
+            f"CREATE OR REPLACE VIEW raw.{quote_identifier(view)} AS {' UNION ALL BY NAME '.join(selects)}"
         )
         names.append(f"raw.{view}")
     for view, schema in sorted(schemas.items()):

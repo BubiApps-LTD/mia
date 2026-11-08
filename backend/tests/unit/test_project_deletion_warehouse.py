@@ -15,6 +15,7 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 
 import duckdb
+import pyarrow as pa
 import pytest
 from sqlalchemy import Engine
 
@@ -23,16 +24,17 @@ from mia.connectors.pulls import ConnectionPulls
 from mia.connectors.superwall import SuperwallConnector
 from mia.connectors.superwall.connector import DOCS_APP
 from mia.connectors.superwall.fake import FakeSuperwallApi, docs_credential
+from mia.lake.compaction import Compactor
 from mia.lake.manifest import LakeIndex
-from mia.lake.writer import LakeWriter
+from mia.lake.writer import LakeWriter, PullMeta
 from mia.scheduler import Job, JobKind, JobStatus, Priority
 from mia.state import open_state, state_path
 from mia.state.connections import credential_record_id
 from mia.state.project_deletion import delete_project
-from mia.state.projects import ProjectStore
+from mia.state.projects import DeletedAccount, ProjectStore
 from mia.state.records import SqliteRecordStore
 from mia.vault import Secret, Vault, load_master_key
-from mia.warehouse import catalog_dir, load_catalog, load_models, rebuild_warehouse
+from mia.warehouse import attach_lake, catalog_dir, load_catalog, load_models, rebuild_warehouse
 from mia.warehouse.graph import models_dir
 
 NOW = datetime(2026, 1, 10, 18, 0, tzinfo=UTC)
@@ -159,3 +161,29 @@ async def test_a_pull_after_the_deletion_is_published_again(
     with _build(engine, data_dir) as conn:
         assert _rows(conn, PAYWALL + " AND project_id = 'p-stay'") > 0
         assert _rows(conn, PULLS) == one_run  # only the new run's pulls; the deleted project's stay out
+
+
+# --- KARAR review r2 ----------------------------------------------------------------------------------------
+
+
+def test_a_compaction_file_serves_only_the_rows_of_its_published_pulls(tmp_path: Path) -> None:
+    """A compaction file holding a deleted account's earlier pull serves only the later pull's rows."""
+    lake = tmp_path / "lake"
+    fields: list[pa.Field[pa.DataType]] = [
+        pa.field("source_date", pa.date32()),
+        pa.field("key", pa.string()),
+    ]
+    schema = pa.schema(fields)
+    moments = iter(datetime(2026, 10, d, 12, tzinfo=UTC) for d in (2, 20))
+    writer = LakeWriter(lake, clock=lambda: next(moments))
+    meta = PullMeta(source="adapty", stream="paywall_events", account_id="app-1", api_version="v1")
+    for key in ("before", "after"):
+        batch = pa.RecordBatch.from_pylist([{"source_date": date(2026, 10, 1), "key": key}], schema=schema)
+        writer.write_pull(meta, schema, [batch])
+    report = Compactor(lake, clock=lambda: datetime(2026, 12, 20, tzinfo=UTC)).compact()
+    assert len(report.compacted) == 1  # both pulls now live in one compaction file
+    deleted = [DeletedAccount("adapty", "app-1", datetime(2026, 10, 10, tzinfo=UTC))]
+    with duckdb.connect() as conn:
+        attach_lake(conn, lake, {}, deleted)
+        assert conn.execute("SELECT key FROM raw.adapty__paywall_events").fetchall() == [("after",)]
+        assert conn.execute("SELECT count(*) FROM raw.published_pulls").fetchone() == (1,)
