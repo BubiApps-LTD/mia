@@ -25,7 +25,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Final, cast
 
-from mia.connectors.base.spec import AuthType, ConnectorSpec
+from mia.connectors.base.spec import AuthType, ConnectorSpec, Verification
 from mia.connectors.registry import CONNECTORS, ConnectorFactory
 from mia.mcp.server import build_server
 from mia.mcp.tokens import LOCAL_ENDPOINT, client_snippets
@@ -310,14 +310,29 @@ def _slug(connector_id: str) -> str:
     return connector_id.replace("_", "-")
 
 
+VERIFIED: Final[Mapping[Verification, str]] = {
+    Verification.ACCOUNT: "real account",
+    Verification.DOCS: "docs-verified",
+}
+"""The ``verification`` label (ADR-0033): the catalog's "Verified" column and the site use the same words."""
+
+DOCS_VERIFIED_NOTE: Final = (
+    "This connector was verified against the official API documentation, not yet on a real account. If "
+    "your account answers differently, open a connector report issue with the `mia dev live-check` output "
+    "and the redacted response shape (never a credential)."
+)
+
+
 def _source(spec: ConnectorSpec) -> list[str]:
     auth = spec.auth
     out = [
         f"**Category:** {CATEGORIES.get(spec.category.value, spec.category.value)} · "
         f"**Connected per:** {spec.connection_level.value} · **API version:** {_code(spec.api_version)} · "
-        f"**Credential type:** {_code(auth.type.value)}",
+        f"**Credential type:** {_code(auth.type.value)} · **Verified:** {VERIFIED[spec.verification]}",
         "",
     ]
+    if spec.verification is Verification.DOCS:
+        out += [":::note[Docs-verified]", DOCS_VERIFIED_NOTE, ":::", ""]
     if auth.notice:
         out += [":::caution", _text(auth.notice), ":::", ""]
     if auth.type is AuthType.NONE:
@@ -389,14 +404,18 @@ def source_guides(connectors: Sequence[ConnectorFactory] = CONNECTORS) -> dict[s
         "and the official guides, the streams MIA pulls and the hosts it calls. MIA only reads from them; "
         "the four ad platforms also accept changes you approve one by one (see Write actions).",
         "",
-        "| Source | Category | Credential |",
-        "|---|---|---|",
+        "Docs-verified sources were checked against the official API documentation, not yet on a real "
+        "account; a connector report issue from your account closes the gap.",
+        "",
+        "| Source | Category | Credential | Verified |",
+        "|---|---|---|---|",
     ]
     for n, spec in enumerate(specs, start=1):
         slug = _slug(spec.id)
         index.append(
             f"| [{_cell(spec.display_name)}](/sources/{slug}/) | "
-            f"{CATEGORIES.get(spec.category.value, spec.category.value)} | {_code(spec.auth.type.value)} |"
+            f"{CATEGORIES.get(spec.category.value, spec.category.value)} | {_code(spec.auth.type.value)} | "
+            f"{VERIFIED[spec.verification]} |"
         )
         pages[f"sources/{slug}.md"] = _page(
             _frontmatter(spec.display_name, f"How to connect {spec.display_name} to MIA.", n),

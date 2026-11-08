@@ -6,6 +6,7 @@ id: adapty
 display_name: Adapty
 category: revenue
 connection_level: project
+verification: docs
 api_version: v1
 auth:
   type: api_key

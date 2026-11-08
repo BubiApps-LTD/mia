@@ -6,6 +6,7 @@ id: bigquery_bridge
 display_name: Firebase raw events (BigQuery)
 category: analytics
 connection_level: account
+verification: docs
 api_version: v1
 auth:
   type: service_account

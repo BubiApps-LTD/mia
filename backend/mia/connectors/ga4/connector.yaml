@@ -6,6 +6,7 @@ id: ga4
 display_name: GA4 (Firebase Analytics)
 category: analytics
 connection_level: account
+verification: account
 api_version: v1beta
 auth:
   type: service_account

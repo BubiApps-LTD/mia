@@ -34,6 +34,24 @@ async function openTile(name: RegExp) {
 }
 
 describe("provider dialog", () => {
+  it("labels a docs-verified source and leaves an account-verified one unlabelled", async () => {
+    // P12.15, ADR-0033: a connector no real account has checked says so on its card
+    const fake = new FakeSources();
+    fake.cards = [{ ...adsCard(), verification: "docs" }];
+    renderCatalog(fake);
+    const dialog = await openTile(/^Connect Example Ads/);
+    expect(within(dialog).getByText("Docs-verified:").parentElement).toHaveTextContent(
+      /checked against the official API documentation, not yet on a real account/,
+    );
+    await expectAccessible(dialog);
+  });
+
+  it("shows no verification label for a source checked on a real account", async () => {
+    renderCatalog(new FakeSources());
+    const dialog = await openTile(/^Connect Example Ads/);
+    expect(within(dialog).queryByText("Docs-verified:")).toBeNull();
+  });
+
   it("shows the notice, only the required fields, and folds the guide and the optional fields", async () => {
     renderCatalog(new FakeSources());
     const dialog = await openTile(/^Connect Example Ads/);

@@ -66,6 +66,7 @@ def revenue_spec() -> ConnectorSpec:
     raw = _raw()
     raw.update(id="example_revenue", display_name="Example Revenue", category="revenue")
     raw["connection_level"] = "project"
+    raw["verification"] = "docs"
     raw["auth"]["credential_schema"] = {
         "type": "object",
         "required": ["key", "region"],
@@ -202,6 +203,8 @@ def test_cards_follow_the_category_order_with_guide_and_generated_form(client: T
     ]  # revenue before ads; the reference source needs no card
     revenue, ads = cards
     assert ads["connection_level"] == "account"
+    # the card says which sources were checked only against the API docs (ADR-0033, P12.15)
+    assert (ads["verification"], revenue["verification"]) == ("account", "docs")
     assert ads["auth_type"] == "api_key"
     assert ads["notice"] == "Example Ads accepts company accounts only."
     assert (ads["setup_minutes"], revenue["setup_minutes"]) == (2, None)  # the catalog tile's "~2 min"

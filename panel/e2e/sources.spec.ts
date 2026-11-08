@@ -64,6 +64,7 @@ const CARDS = SOURCES.map(([source, display_name, category, level, auth_type, mi
   display_name,
   category,
   connection_level: level,
+  verification: "account",
   auth_type,
   notice: null,
   setup_minutes: minutes,

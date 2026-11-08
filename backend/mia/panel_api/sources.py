@@ -114,6 +114,8 @@ class SourceCard(_Body):
     display_name: str
     category: Literal["revenue", "store", "ads", "analytics", "ad_revenue", "mmp"]
     connection_level: Literal["account", "project"]
+    verification: Literal["account", "docs"]
+    """``docs``: checked only against the official API documentation, not yet on a real account (ADR-0033)."""
     auth_type: Literal["oauth2_user", "service_account", "api_key", "jwt_es256"]
     notice: str | None
     """A constraint stated before anything is entered (e.g. TikTok accepts companies only, R-03)."""
@@ -331,6 +333,7 @@ async def list_source_cards(
                 display_name=spec.display_name,
                 category=spec.category.value,  # type: ignore[arg-type]  # filtered by _is_card
                 connection_level=spec.connection_level.value,
+                verification=spec.verification.value,
                 auth_type=spec.auth.type.value,  # type: ignore[arg-type]  # NONE is filtered out
                 notice=spec.auth.notice,
                 setup_minutes=spec.auth.setup_minutes,

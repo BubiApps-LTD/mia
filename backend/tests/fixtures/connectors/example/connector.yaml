@@ -4,6 +4,7 @@ id: example_ads
 display_name: Example Ads
 category: ads
 connection_level: account
+verification: account
 api_version: v3.1
 auth:
   type: api_key

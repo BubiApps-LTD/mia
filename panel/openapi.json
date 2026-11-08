@@ -4738,6 +4738,14 @@
           "source": {
             "title": "Source",
             "type": "string"
+          },
+          "verification": {
+            "enum": [
+              "account",
+              "docs"
+            ],
+            "title": "Verification",
+            "type": "string"
           }
         },
         "required": [
@@ -4745,6 +4753,7 @@
           "display_name",
           "category",
           "connection_level",
+          "verification",
           "auth_type",
           "notice",
           "setup_minutes",

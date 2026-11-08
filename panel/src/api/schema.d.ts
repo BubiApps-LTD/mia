@@ -3172,6 +3172,11 @@ export interface components {
             setup_minutes: number | null;
             /** Source */
             source: string;
+            /**
+             * Verification
+             * @enum {string}
+             */
+            verification: "account" | "docs";
         };
         /** SourceConnect */
         SourceConnect: {

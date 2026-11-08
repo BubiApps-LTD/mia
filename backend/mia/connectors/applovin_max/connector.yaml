@@ -5,6 +5,7 @@ id: applovin_max
 display_name: AppLovin MAX
 category: ad_revenue
 connection_level: account
+verification: account
 api_version: max
 auth:
   type: api_key

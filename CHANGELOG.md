@@ -14,6 +14,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Ad changes proposed by an agent and applied only after a per-action approval in the panel, within guardrails, with a staleness check and read-back; the master switch is off by default.
 - The panel: setup wizard with demo mode, projects and apps, source cards, repositories, proposals, MCP tokens and settings.
 - Public repository files: README with a three-step install, CONTRIBUTING with the connector guide, Code of Conduct, security policy, issue and pull request templates and this changelog.
+- A docs-verified label for the connectors not yet checked on a real account (AdMob, Meta Ads, TikTok Ads, Adapty, Superwall, AppsFlyer, Adjust, Tenjin, BigQuery bridge) in the source catalog, README, site and panel, and a connector report issue form.
 
 ### Security
 

@@ -165,6 +165,14 @@ export function ProviderDialog({
             </DialogDescription>
           </div>
         </DialogHeader>
+        {card.verification === "docs" ? (
+          // ADR-0033: no real account has checked this connector yet; the card says so up front
+          <p className="rounded-md border border-border p-3 text-sm" data-verification="docs">
+            <strong>Docs-verified:</strong> checked against the official API documentation, not yet
+            on a real account. If your account answers differently, a connector report on GitHub
+            fixes it.
+          </p>
+        ) : null}
         {mode === "manage" ? (
           <ManageView
             card={card}

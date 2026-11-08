@@ -5,6 +5,7 @@ id: meta_ads
 display_name: Meta Ads
 category: ads
 connection_level: account
+verification: docs
 api_version: v26.0
 auth:
   type: api_key
