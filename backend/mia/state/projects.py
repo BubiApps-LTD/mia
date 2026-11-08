@@ -47,7 +47,15 @@ from sqlalchemy import Connection as SAConnection
 from sqlalchemy.exc import IntegrityError
 
 from mia.state.records import credential_record_id, save_in
-from mia.state.schema import apps, connections, cv_schemas, project_bindings, project_repos, projects
+from mia.state.schema import (
+    apps,
+    connections,
+    cv_schemas,
+    deleted_lake_accounts,
+    project_bindings,
+    project_repos,
+    projects,
+)
 from mia.vault import SealedRecord
 
 LEVELS: Final = ("account", "project")
@@ -184,6 +192,16 @@ class CvSchema:
 
 
 @dataclass(frozen=True)
+class DeletedAccount:
+    """A lake account of a deleted project's own connection (KARAR review r1, KR9): the warehouse leaves its
+    pulls made up to ``deleted_at`` out of ``raw``; the raw files stay (U-04)."""
+
+    source: str
+    account_id: str
+    deleted_at: datetime
+
+
+@dataclass(frozen=True)
 class ProjectSnapshot:
     projects: tuple[Project, ...] = ()
     connections: tuple[Connection, ...] = ()
@@ -191,6 +209,7 @@ class ProjectSnapshot:
     apps: tuple[App, ...] = ()
     repos: tuple[ProjectRepo, ...] = ()
     cv_schemas: tuple[CvSchema, ...] = ()
+    deleted_accounts: tuple[DeletedAccount, ...] = ()
 
     def project(self, project_id: str) -> Project | None:
         return next((p for p in self.projects if p.project_id == project_id), None)
@@ -816,6 +835,10 @@ class ProjectStore:
             schema_rows = conn.execute(
                 select(cv_schemas).order_by(cv_schemas.c.app_id, cv_schemas.c.valid_from)
             ).all()
+            d = deleted_lake_accounts.c
+            deleted_rows = conn.execute(
+                select(deleted_lake_accounts).order_by(d.source, d.account_id, d.deleted_at)
+            ).all()
         return ProjectSnapshot(
             projects=tuple(
                 Project(
@@ -888,6 +911,10 @@ class ProjectStore:
                     created_at=_when(r.created_at),
                 )
                 for r in schema_rows
+            ),
+            deleted_accounts=tuple(
+                DeletedAccount(r.source, r.account_id, datetime.fromisoformat(r.deleted_at))
+                for r in deleted_rows
             ),
         )
 

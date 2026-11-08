@@ -16,8 +16,12 @@ The owner's decision (KR9) is a full delete. One transaction removes:
 Account-level connections stay (other projects may use them), and so do repository clones (repo sync
 removes a clone no project binds any more), the MCP call audit and the guardrail setting events, which
 are installation records. Raw lake files are never touched (U-04): the next warehouse run derives every
-``project_id`` from the remaining bindings (U-09), so the project's warehouse rows are gone from the next
-published generation; a rebuild from raw gives the same result.
+``project_id`` from the remaining bindings (U-09), and the lake accounts of the project's own connections
+(the accounts their pulls wrote, ``connection_lake_accounts``, and the parts they bound) that no remaining
+connection pulls or binds are recorded in ``deleted_lake_accounts`` with this moment (KARAR review r1):
+every warehouse build leaves their pulls made up to it out of ``raw`` and ``meta.pulls``, so the project's
+data, unassigned rows included, is gone from the next published generation and a rebuild from raw gives the
+same result. A pull made later (the account connected again) is published as usual.
 
 The write guardrails are installation-wide safety limits counted from the action history (S-05), so before
 the history goes, what its actions still hold is copied into ``write_usage`` (KARAR review r1): every
@@ -68,6 +72,8 @@ from mia.state.schema import (
     write_budget_limits,
     write_usage,
 )
+from mia.state.schema import connection_lake_accounts as lake_accounts
+from mia.state.schema import deleted_lake_accounts as deleted_accounts
 
 __all__ = ["IN_FLIGHT", "DeletedProject", "delete_project"]
 
@@ -135,6 +141,35 @@ def _keep_write_usage(conn: SAConnection, project_id: str, now: str, since: str)
     )
 
 
+def _leave_out_lake_accounts(
+    conn: SAConnection, project_id: str, owned: tuple[str, ...], deleted_at: str
+) -> None:
+    """Record the lake accounts only the project's own connections hold as deleted up to ``deleted_at``."""
+    la, b, c = lake_accounts.c, project_bindings.c, connections.c
+    by_owned = (
+        select(la.source, la.account_id).where(la.connection_id.in_(owned)),
+        select(c.source, b.selector_value)
+        .join(connections, c.connection_id == b.connection_id)
+        .where(b.connection_id.in_(owned)),
+    )
+    by_others = (
+        select(la.source, la.account_id).where(la.connection_id.not_in(owned)),
+        select(c.source, b.selector_value)
+        .join(connections, c.connection_id == b.connection_id)
+        .where(b.connection_id.not_in(owned), b.project_id != project_id),
+    )
+    theirs = {tuple(r) for q in by_owned for r in conn.execute(q).all()}
+    kept = {tuple(r) for q in by_others for r in conn.execute(q).all()}
+    gone = sorted(theirs - kept)
+    if gone:
+        conn.execute(
+            insert(deleted_accounts)
+            .prefix_with("OR IGNORE")
+            .values([{"source": s, "account_id": a, "deleted_at": deleted_at} for s, a in gone])
+        )
+    conn.execute(delete(lake_accounts).where(la.connection_id.in_(owned)))
+
+
 def delete_project(
     engine: Engine, project_id: str, *, clock: Callable[[], datetime] | None = None
 ) -> DeletedProject:
@@ -187,6 +222,10 @@ def delete_project(
         conn.execute(delete(proposal_actions).where(a.project_id == project_id))
         conn.execute(delete(action_proposals).where(action_proposals.c.project_id == project_id))
         conn.execute(delete(project_deletions).where(project_deletions.c.project_id == project_id))
+
+        # the lake accounts only its own connections hold leave the warehouse (raw files stay, U-04)
+        if owned:
+            _leave_out_lake_accounts(conn, project_id, owned, moment.astimezone(UTC).isoformat())
 
         # the project's own registrations
         conn.execute(delete(cv_schemas).where(cv_schemas.c.project_id == project_id))

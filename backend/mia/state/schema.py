@@ -514,6 +514,27 @@ project_deletions = Table(
     Column("project_id", Text, primary_key=True),
 )
 
+# --- lake accounts of connections and of deleted projects (revision 0023, KARAR review r1, KR9) ----------
+# ``connection_lake_accounts``: the lake accounts each connection's pulls wrote (the app's pull handler).
+# ``deleted_lake_accounts``: accounts of a deleted project's own connections that no remaining connection
+# pulls or binds; the warehouse leaves their pulls up to ``deleted_at`` out of ``raw`` (raw files stay, U-04).
+
+connection_lake_accounts = Table(
+    "connection_lake_accounts",
+    metadata,
+    Column("connection_id", Text, primary_key=True),
+    Column("source", Text, primary_key=True),
+    Column("account_id", Text, primary_key=True),
+)
+
+deleted_lake_accounts = Table(
+    "deleted_lake_accounts",
+    metadata,
+    Column("source", Text, primary_key=True),
+    Column("account_id", Text, primary_key=True),
+    Column("deleted_at", Text, primary_key=True),  # ISO 8601 UTC with microseconds
+)
+
 # --- write usage of deleted projects (revision 0022, KARAR review r1, S-05) -------------------------------
 # What a deleted project's actions still hold against the installation-wide write guardrails: applied
 # actions of the last 24 hours (counted from their application) and open manual steps (counted from the

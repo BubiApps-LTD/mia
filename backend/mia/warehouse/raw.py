@@ -49,14 +49,14 @@ from mia.lake.replacement import data_pull_id, publishable
 from mia.lake.writer import LakeWriter
 from mia.state.action_log import AppliedChange
 from mia.state.generations import PUBLISHED_DIR
-from mia.state.projects import ProjectSnapshot
+from mia.state.projects import DeletedAccount, ProjectSnapshot
 from mia.warehouse.actions import publish_actions
 from mia.warehouse.asof import publish_as_of_macros
 from mia.warehouse.builder import RunReport, WarehouseBuilder, quote_identifier
 from mia.warehouse.capabilities import publish_capabilities
 from mia.warehouse.catalog import Catalog, publish_catalog
 from mia.warehouse.graph import ModelGraph
-from mia.warehouse.lakemeta import publish_lake_meta
+from mia.warehouse.lakemeta import publish_lake_meta, without_deleted
 from mia.warehouse.projects import publish_projects
 from mia.warehouse.reportdefs import publish_report_defs
 
@@ -154,15 +154,20 @@ def _stand_in(view: str, schema: pa.Schema) -> str:
 
 
 def attach_lake(
-    conn: duckdb.DuckDBPyConnection, lake: Path, declared: Mapping[str, pa.Schema] | None = None
+    conn: duckdb.DuckDBPyConnection,
+    lake: Path,
+    declared: Mapping[str, pa.Schema] | None = None,
+    deleted: Sequence[DeletedAccount] = (),
 ) -> tuple[str, ...]:
     """(Re)create the ``raw`` views over the lake and ``raw.published_pulls``; returns the view names.
 
     A ``declared`` stream (default: ``declared_raw_schemas()``; ``{}`` for none) without lake files gets an
-    empty stand-in view (not in the returned names).
+    empty stand-in view (not in the returned names). The pulls of a ``deleted`` project's lake accounts made
+    up to its deletion are left out (KARAR review r1, KR9); their files stay (U-04) and are read only when a
+    later pull's rows are theirs (``unchanged``, V-08).
     """
     index = LakeIndex.read(lake)
-    published = publishable(index.pulls)
+    published = without_deleted(publishable(index.pulls), deleted)
     holders = {data_pull_id(r) for r in published}
     files: dict[str, set[Path]] = {
         f"{source}__{stream}": paths for (source, stream), paths in index.stream_files(holders).items()
@@ -257,7 +262,8 @@ def rebuild_warehouse(
     """Build ``target`` from the lake from scratch; the old file is replaced only on success.
 
     ``projects`` (the project model of ``state.sqlite``) is published before the models run, so every
-    ``project_id`` is derived from the current bindings (U-09); ``meta.capabilities`` is written from it
+    ``project_id`` is derived from the current bindings (U-09), and the pulls of its deleted projects' lake
+    accounts are left out of ``raw`` and ``meta.pulls`` (KR9); ``meta.capabilities`` is written from it
     (an empty table without projects). ``declared`` streams without a pull get
     empty stand-in views (default: ``declared_raw_schemas()``). ``actions`` (the applied changes of the
     action log, ``mia.state.action_log.applied_changes``) become ``core.mia_actions``, an empty table without
@@ -277,8 +283,9 @@ def rebuild_warehouse(
         leftover.unlink(missing_ok=True)
     try:
         with duckdb.connect(str(tmp)) as conn:
-            views = attach_lake(conn, lake, declared)
-            publish_lake_meta(conn, lake)
+            deleted = projects.deleted_accounts if projects is not None else ()
+            views = attach_lake(conn, lake, declared, deleted)
+            publish_lake_meta(conn, lake, deleted)
             publish_report_defs(conn)
             if projects is not None:
                 publish_projects(conn, projects)

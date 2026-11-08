@@ -1,6 +1,6 @@
 # ADR-0021: The project is the main unit; account/project-level connections and bindings
 
-> Last updated: 2026-11-08 — P12.17 · Status: Accepted · Blueprint decision D-21 ([frozen copy](../../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-11-08 — KARAR review r1 · Status: Accepted · Blueprint decision D-21 ([frozen copy](../../blueprint/mia-blueprint-v1.md))
 
 ## Context
 Users think in terms of their products; entering account-level keys again wears out both the quota and the user. See [project isolation](../../product/project-isolation.md).
@@ -14,7 +14,7 @@ Rejected: Install-level shared sources (no isolation); separate credentials for 
 ## Consequences
 `project_id` is derived in models from bindings, never written to raw; MCP data tools and writes are project-scoped; portfolio scope is explicit.
 
-Deleting a project (P12.17, owner decision KR9, 2026-11-08) is a full delete: the project and every project row in `state.sqlite`, its proposal history and audit and its project-level connections included, leave, and its warehouse rows drop out at the next warehouse run; only raw lake files stay (U-04).
+Deleting a project (P12.17, owner decision KR9, 2026-11-08) is a full delete: the project and every project row in `state.sqlite`, its proposal history and audit and its project-level connections included, leave, and its warehouse rows drop out at the next warehouse run, the data of its own connections' lake accounts included (KARAR review r1: their pulls up to the deletion are left out of every build); only raw lake files stay (U-04).
 
 ## Enforcement
 `isolation:test`, `scn_project_isolation` (query side P3, write side P9).
