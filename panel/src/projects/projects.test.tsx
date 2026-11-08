@@ -190,6 +190,12 @@ class FakeProjects {
     const project = this.projects.find((p) => p.project_id === id);
     if (project === undefined) return json({ detail: `project ${id} does not exist` }, 404);
     if (parts.length === 3 && request.method === "GET") return json(this.detail(id));
+    if (parts.length === 3 && request.method === "DELETE") {
+      this.projects = this.projects.filter((p) => p.project_id !== id);
+      const own = this.connections.filter((c) => c.owner === id).map((c) => c.connection_id);
+      this.connections = this.connections.filter((c) => c.owner !== id);
+      return json({ project_id: id, deleted_connections: own, revoked_tokens: [] });
+    }
     if (parts.length === 3 && request.method === "PATCH") {
       Object.assign(project, body);
       return json(this.detail(id));
@@ -601,6 +607,37 @@ describe("projects", () => {
     await screen.findByRole("heading", { level: 1, name: "Snap Notes" });
     expect(await screen.findByRole("status")).toHaveTextContent("Saved.");
     expect(server.projects[0]?.aliases).toEqual(["notes", "snap"]);
+  });
+
+  it("deletes a project only after its name is typed (P12.17)", async () => {
+    const server = new FakeProjects();
+    server.add("Snap Notes");
+    server.add("Run Club");
+    renderPanel(server, "/projects/p-1");
+    await screen.findByRole("heading", { level: 1, name: "Snap Notes" });
+    await openTab("Settings");
+    const zone = screen.getByRole("region", { name: "Danger zone" });
+    expect(zone).toHaveTextContent("its own connections (RevenueCat) with their saved keys");
+    fireEvent.click(within(zone).getByRole("button", { name: "Delete project" }));
+    const dialog = await screen.findByRole("alertdialog", { name: "Delete Snap Notes?" });
+    const confirm = within(dialog).getByRole("button", { name: "Delete project" });
+    expect(confirm).toBeDisabled();
+    fireEvent.change(within(dialog).getByLabelText("Type the project's name"), {
+      target: { value: "Snap" },
+    });
+    expect(confirm).toBeDisabled();
+    expect(server.requests).not.toContain("DELETE /api/projects/p-1");
+    fireEvent.change(within(dialog).getByLabelText("Type the project's name"), {
+      target: { value: "Snap Notes" },
+    });
+    expect(confirm).toBeEnabled();
+    fireEvent.click(confirm);
+    await screen.findByRole("list", { name: "Projects" });
+    expect(server.requests).toContain("DELETE /api/projects/p-1");
+    await waitFor(() => {
+      expect(screen.queryByText("Snap Notes")).not.toBeInTheDocument();
+    });
+    expect(screen.getByText("Run Club")).toBeInTheDocument();
   });
 
   it("shows a missing project as an error", async () => {

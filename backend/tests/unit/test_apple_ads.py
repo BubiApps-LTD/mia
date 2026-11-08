@@ -28,6 +28,7 @@ from mia.connectors.apple_ads.entities import (
     CAMPAIGNS,
     KEYWORDS,
     audit_body,
+    countries_of,
     detail_path,
     query_body,
     query_page,
@@ -48,10 +49,12 @@ from mia.connectors.apple_ads.fake import (
     docs_key,
     docs_sample,
 )
+from mia.connectors.apple_ads.live import LiveObject, entity_fields
 from mia.connectors.apple_ads.reports import (
     CAMPAIGN_COUNTRY_DAILY,
     IMPRESSION_SHARE,
     SEARCH_TERMS_DAILY,
+    Account,
     popularity_weeks,
     report_page,
 )
@@ -537,6 +540,83 @@ async def test_snapshots_carry_budgets_bids_and_countries_across_pages() -> None
     assert json.loads(keywords[0]["config_json"])["text"] == "weather app"
 
 
+PROBED_CAMPAIGN: dict[str, Any] = {
+    "id": 1100000101, "name": "Probe", "status": "ENABLED", "promotedObjectId": 1500000101,
+    "dailyBudget": {"value": {"amount": "25.5", "currency": "EUR"}},
+    "targeting": {"countryOrRegion": {"include": ["de", "AT"]}},
+}  # fmt: skip
+PROBED_ADGROUP: dict[str, Any] = {
+    "id": 1200000101, "campaignId": 1100000101, "name": "Probe exact", "status": "ENABLED",
+    "bidStrategy": {"bidStrategyType": "MANUAL_CPT", "bidStrategyGoal": None,
+                    "bid": {"amount": "0.75", "currency": "EUR"}},
+}  # fmt: skip
+PROBED_KEYWORD: dict[str, Any] = {
+    "id": 1300000101, "adGroupId": 1200000101, "campaignId": 1100000101, "text": "budget planner",
+    "matchType": "EXACT", "status": "ACTIVE", "bid": {"amount": "1.10", "currency": "EUR"},
+}  # fmt: skip
+
+
+def test_entities_parse_the_probed_platform_api_shape() -> None:
+    # P11.25 (P11-R0-2): campaigns carry promotedObjectId, dailyBudget.value and targeting.countryOrRegion,
+    # ad groups their bid in bidStrategy.bid (an object, not a scalar), keywords their bid in bid
+    account = Account("4000001", "Probe", "USD", LA)
+    campaign = CAMPAIGNS.parse(PROBED_CAMPAIGN, account)
+    assert (campaign["promoted_app_ref"], str(campaign["daily_budget"]), campaign["currency"],
+            campaign["countries_json"]) == ("1500000101", "25.500000000", "EUR", '["AT","DE"]')  # fmt: skip
+    adgroup = ADGROUPS.parse(PROBED_ADGROUP, account)
+    assert (
+        adgroup["bid_strategy"],
+        str(adgroup["default_bid"]),
+        adgroup["currency"],
+        adgroup["cpa_goal"],
+    ) == (
+        "MANUAL_CPT",
+        "0.750000000",
+        "EUR",
+        None,
+    )
+    keyword = KEYWORDS.parse(PROBED_KEYWORD, account)
+    assert (str(keyword["bid"]), keyword["currency"]) == ("1.100000000", "EUR")
+    assert countries_of(PROBED_CAMPAIGN) == ["AT", "DE"]
+    # live_get reads the same fields (read-back and staleness of the write engine)
+    live = entity_fields("campaign", PROBED_CAMPAIGN, "USD")
+    assert (str(live["daily_budget"]), live["currency"], live["countries"], live["adam_id"]) == (
+        "25.500000000",
+        "EUR",
+        ["AT", "DE"],
+        "1500000101",
+    )
+    group = entity_fields(
+        "adgroup", PROBED_ADGROUP, "USD", LiveObject(PROBED_ADGROUP, keywords=[PROBED_KEYWORD])
+    )
+    assert (group["bid_strategy"], str(group["default_bid"]), group["keyword_bids_ignored"]) == (
+        "MANUAL_CPT",
+        "0.750000000",
+        False,
+    )
+    assert group["keyword:EXACT:budget planner"] == {"status": "ACTIVE", "bid": Decimal("1.100000000")}
+    word = entity_fields("keyword", PROBED_KEYWORD, "USD", LiveObject(PROBED_KEYWORD, adgroup=PROBED_ADGROUP))
+    assert (str(word["bid"]), word["currency"], word["adgroup_bid_strategy"]) == (
+        "1.100000000",
+        "EUR",
+        "MANUAL_CPT",
+    )
+    smart = {**PROBED_ADGROUP, "bidStrategy": {"bidStrategyType": "MAX_CONVERSIONS"}}
+    assert entity_fields("adgroup", smart, "USD")["keyword_bids_ignored"] is True
+    with pytest.raises(BadResponse, match=r"bidStrategy\.bid"):
+        ADGROUPS.parse({**PROBED_ADGROUP, "bidStrategy": {"bid": "0.75"}}, account)
+
+
+def test_the_fake_sample_is_in_the_probed_shape() -> None:
+    # P11.25: the fake and entities_query.json follow the real account, none of the legacy fields remain
+    sample = docs_sample()
+    legacy = {"adamId", "dailyBudgetAmount", "countriesOrRegions", "defaultBidAmount", "bidAmount"}
+    for row in [*sample.campaigns, *sample.adgroups, *sample.keywords]:
+        assert not legacy & set(row), row
+    assert all(isinstance(a["bidStrategy"], dict) for a in sample.adgroups)
+    assert all("promotedObjectId" in c and "targeting" in c for c in sample.campaigns)
+
+
 async def test_entities_are_read_through_post_query_in_the_result_envelope() -> None:
     # P11.20: the real Platform API answers GET /v1/campaigns with 404; lists are POST /v1/<entity>/query
     connector, api, _ = setup(page_size=1)
@@ -634,6 +714,50 @@ async def test_paging_without_a_total_stops_at_a_short_page() -> None:
 
     connector.call = answer  # type: ignore[method-assign]
     assert len(await connector.query(client_for(connector, api), "campaigns")) == 1001
+
+
+async def test_an_empty_page_short_of_the_total_fails_the_report_entity_and_audit_reads() -> None:
+    # P11.27: one row a page, then an empty page while totalCount still counts every row
+    connector, api, _ = setup(page_size=1, serve_until=1)
+    client = client_for(connector, api)
+    with pytest.raises(TransientError, match="campaigns/query: an empty page after 1 of the 3 rows"):
+        await connector.read(client, CAMPAIGN_COUNTRY_DAILY, *WINDOW)
+    with pytest.raises(TransientError, match="campaigns/query: an empty page after 1 of the 2 rows"):
+        await connector.query(client, "campaigns")
+    with pytest.raises(TransientError, match="change-history/query: an empty page after 1 of the 4 rows"):
+        await connector.read_audit(client, *WINDOW)
+
+
+async def test_a_short_read_is_not_published_and_keeps_the_stored_window(tmp_path: Path) -> None:
+    # P11.27: a replace_scope window read short of Apple's total must not replace the stored rows (V-02)
+    connector, api, _ = setup(page_size=1)
+    writer = LakeWriter(tmp_path / "lake")
+    [first] = await connector.pull_window_to_lake(
+        client_for(connector, api), writer, CAMPAIGN_COUNTRY_DAILY, *WINDOW
+    )
+    assert (first.status, first.rows) == ("written", 5)
+    files = sorted((tmp_path / "lake").rglob("*.parquet"))
+    api.serve_until = 1
+    with pytest.raises(TransientError):
+        await connector.pull_window_to_lake(
+            client_for(connector, api), writer, CAMPAIGN_COUNTRY_DAILY, *WINDOW
+        )
+    assert sorted((tmp_path / "lake").rglob("*.parquet")) == files
+
+
+async def test_a_total_is_read_past_short_pages_until_it_is_reached() -> None:
+    # P11.27: with a total, a short page is not the end; only reaching totalCount is
+    connector, api, _ = setup()
+    answers = iter([
+        {"result": [{"id": 1}], "pagination": {"totalCount": 3}},
+        {"result": [{"id": 2}, {"id": 3}], "pagination": {"totalCount": 3}},
+    ])  # fmt: skip
+
+    async def answer(*_: object, **__: object) -> dict[str, Any]:
+        return next(answers)
+
+    connector.call = answer  # type: ignore[method-assign]
+    assert len(await connector.query(client_for(connector, api), "campaigns")) == 3
 
 
 async def test_entity_fixture_is_the_recorded_query_exchange_of_the_documented_sample() -> None:

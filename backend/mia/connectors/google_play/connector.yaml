@@ -6,6 +6,7 @@ id: google_play
 display_name: Google Play
 category: store
 connection_level: account
+verification: account
 api_version: v3
 auth:
   type: service_account

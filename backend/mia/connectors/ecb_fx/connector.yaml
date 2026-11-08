@@ -4,6 +4,7 @@ id: ecb_fx
 display_name: ECB exchange rates
 category: reference
 connection_level: account
+verification: account
 api_version: "1.0"
 auth:
   type: none

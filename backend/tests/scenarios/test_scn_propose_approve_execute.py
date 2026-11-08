@@ -433,7 +433,7 @@ async def test_an_apple_plan_with_a_refused_action_ends_partly_applied(apple_sit
         results[action_id] = (await site.approvals.execute(approval)).status
     assert results == {first: "applied", second: "failed"}
     assert site.obj("keywords", KEYWORD_WEATHER)["status"] == "PAUSED"
-    assert site.obj("adgroups", ADGROUP_IOS)["defaultBidAmount"]["amount"] == "1.50"
+    assert site.obj("adgroups", ADGROUP_IOS)["bidStrategy"]["bid"]["amount"] == "1.50"
 
 
 async def test_an_apple_lost_response_is_unknown_never_resent_and_reconciled(apple_site: apple.Site) -> None:

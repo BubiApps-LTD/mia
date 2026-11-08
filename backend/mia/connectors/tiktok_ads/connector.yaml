@@ -5,6 +5,7 @@ id: tiktok_ads
 display_name: TikTok Ads
 category: ads
 connection_level: account
+verification: docs
 api_version: v1.3
 auth:
   type: oauth2_user

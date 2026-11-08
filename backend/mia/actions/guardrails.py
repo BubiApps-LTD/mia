@@ -18,7 +18,9 @@ Every change is one row of the append-only ``write_setting_events``.
 action count already held by pending (not expired), approved, dispatching, unknown and manual-required
 actions plus the actions applied in the last 24 hours. A plan whose actions together exceed the account's
 daily increase limit or the daily action limit is refused, so pending and unknown-outcome actions count as
-used. The approval engine (P9.03) runs the same checks again before dispatch. What each action measures
+used. A deleted project's actions keep counting for the same windows through ``write_usage`` (KARAR
+review r1): deleting a project's history never frees room under these installation-wide limits. The
+approval engine (P9.03) runs the same checks again before dispatch. What each action measures
 (budget before/after, bid before/after, added countries/keywords, starting a paused entity) comes from its
 platform write spec as :class:`mia.actions.spec.Impact`.
 
@@ -33,7 +35,7 @@ from decimal import Decimal, InvalidOperation
 from typing import Any, Final
 
 from sqlalchemy import Connection as SAConnection
-from sqlalchemy import Engine, and_, delete, func, insert, or_, select
+from sqlalchemy import Engine, and_, delete, func, insert, literal, or_, select
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from mia.actions import catalog
@@ -46,6 +48,7 @@ from mia.state.schema import (
     settings,
     write_budget_limits,
     write_setting_events,
+    write_usage,
 )
 
 MASTER_KEY: Final = "writes.master_switch"
@@ -362,7 +365,8 @@ class GuardrailStore:
 
 
 def reservation(conn: SAConnection, now: datetime, exclude: Collection[str] = ()) -> Reservation:
-    """What reserving actions hold now: pending (not expired), in-flight and applied in the last 24 h."""
+    """What reserving actions hold now: pending (not expired), in-flight and applied in the last 24 h, plus
+    the usage deleted projects left behind (``write_usage``)."""
     at, since, hour = _iso(now), _iso(now - WINDOW), _iso(now - HOUR)
     applied_at = (
         select(action_events.c.action_id, func.max(action_events.c.at).label("applied_at"))
@@ -392,10 +396,23 @@ def reservation(conn: SAConnection, now: datetime, exclude: Collection[str] = ()
             )
         )
     )
+    u = write_usage.c
+    left_behind = select(
+        u.action_id,
+        u.connection_id,
+        u.budget_increase,
+        u.budget_currency,
+        u.source,
+        u.entity,
+        u.action_type,
+        literal("applied").label("status"),
+        u.counted_from,
+    ).where(u.counted_from >= since)
     increase: dict[tuple[str, str], Decimal] = {}
     count = 0
     changes: dict[tuple[str, str, str], int] = {}
-    for row in conn.execute(query).all():
+    # the deleted projects' usage (write_usage) counts like applied actions from ``counted_from``
+    for row in [*conn.execute(query).all(), *conn.execute(left_behind).all()]:
         action_id, connection_id, amount, currency, source, entity, action_type, status, applied = row
         if action_id in exclude:
             continue

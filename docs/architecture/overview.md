@@ -37,7 +37,7 @@
 | **Repo sync** | Updates shallow clones of GitHub repos; search and read | [§13](../integrations/github.md) |
 | **Panel** | React SPA; static files served by FastAPI | [§14](../panel/panel.md) |
 | **Vault** | Stores credentials with envelope encryption | [§15.3](../security/secrets.md) |
-| **CLI (`mia`)** | `init`, `backup`, `restore`, `rotate-key`, `reset-password`, `rebuild-warehouse`, `doctor`, `demo` | Run inside the container: `docker exec mia mia …`. Built: `init`, `doctor` ([diagnostics](../operations/upgrade-diagnostics.md#diagnostics)), `rotate-key`, `rebuild-warehouse` ([storage](../data/storage.md#warehouse-builder)), `demo` ([testing](../connectors/testing.md)), `mcp-token` ([MCP server](../mcp/server.md#authentication)), `mcp-calls` ([MCP audit](../mcp/server.md#audit-and-observability)), `mcp-stdio` and `mcp-bundle` ([local bridge](../mcp/server.md#protocol-and-connection)) |
+| **CLI (`mia`)** | `init`, `backup`, `restore`, `rotate-key`, `reset-password`, `rebuild-warehouse`, `doctor`, `demo` | Run inside the container: `docker exec mia mia …`. Built: `init`, `doctor` ([diagnostics](../operations/upgrade-diagnostics.md#diagnostics)), `rotate-key`, `reset-password` ([panel](../panel/panel.md#password-reset)), `rebuild-warehouse` ([storage](../data/storage.md#warehouse-builder)), `demo` ([testing](../connectors/testing.md)), `mcp-token` ([MCP server](../mcp/server.md#authentication)), `mcp-calls` ([MCP audit](../mcp/server.md#audit-and-observability)), `mcp-stdio` and `mcp-bundle` ([local bridge](../mcp/server.md#protocol-and-connection)) |
 
 ## Process model
 

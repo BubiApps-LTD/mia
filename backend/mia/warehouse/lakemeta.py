@@ -8,17 +8,25 @@ rebuild from the lake yields the same rows (U-04, T-04):
 - ``meta.pulls``: one row per pull record, every status included: ``written``, ``empty`` and ``unchanged``
   (no file; ``content_hash`` equals that of ``same_as``), and truncated pulls (``complete = false``, never
   published). Duration, errors and warnings arrive with the connector runs.
+- The pulls of a deleted project's own lake accounts (``DeletedAccount``, KARAR review r1) made up to the
+  deletion are left out of ``meta.pulls`` as they are out of the ``raw`` views (``without_deleted``), and so
+  are the pulls of their parts (``<account>:<part>``, ``mia.lake.accounts``; KARAR root cause).
 - ``meta.retention_log``: one row per retention deletion (the V-01 exception): setting, months, counts;
   never the deleted content. A personal data erasure (P7.09, ``mia purge``) is one row too, reason
   ``erasure``: no months kept, source, stream or account (it spans every source), and never the erased ids.
 """
 
+from collections.abc import Iterable, Sequence
+from datetime import datetime
 from pathlib import Path
 from typing import Final
 
 import duckdb
 
 from mia.lake import LakeIndex
+from mia.lake.accounts import account_family
+from mia.lake.manifest import PullRecord
+from mia.state.projects import DeletedAccount
 from mia.warehouse.builder import ALL, Partitions
 
 PULLS: Final = "meta.pulls"
@@ -39,7 +47,24 @@ _DDL: Final = {
 }
 
 
-def _rows(index: LakeIndex) -> dict[str, list[tuple[object, ...]]]:
+def without_deleted(records: Iterable[PullRecord], deleted: Sequence[DeletedAccount]) -> list[PullRecord]:
+    """``records`` minus the pulls of a deleted project's lake accounts made up to its deletion (KR9).
+
+    A deleted account takes its parts with it (``mia.lake.accounts``): a GA4 ``agent_reports`` pull of
+    ``<property>:<report_def_id>`` leaves with its deleted property, whether or not any record names it."""
+    cutoff: dict[tuple[str, str], datetime] = {}
+    for d in deleted:
+        key = (d.source, d.account_id)
+        cutoff[key] = max(d.deleted_at, cutoff.get(key, d.deleted_at))
+
+    def until(r: PullRecord) -> datetime | None:
+        found = [t for a in account_family(r.account_id) if (t := cutoff.get((r.source, a))) is not None]
+        return max(found) if found else None
+
+    return [r for r in records if (last := until(r)) is None or r.pulled_at > last]
+
+
+def _rows(index: LakeIndex, deleted: Sequence[DeletedAccount] = ()) -> dict[str, list[tuple[object, ...]]]:
     return {
         PULLS: [
             (
@@ -59,7 +84,7 @@ def _rows(index: LakeIndex) -> dict[str, list[tuple[object, ...]]]:
                 r.same_as,
                 len(r.files),
             )
-            for r in index.pulls
+            for r in without_deleted(index.pulls, deleted)
         ],
         RETENTION_LOG: [
             (
@@ -98,9 +123,11 @@ def _rows(index: LakeIndex) -> dict[str, list[tuple[object, ...]]]:
     }
 
 
-def publish_lake_meta(conn: duckdb.DuckDBPyConnection, lake: Path) -> dict[str, Partitions]:
+def publish_lake_meta(
+    conn: duckdb.DuckDBPyConnection, lake: Path, deleted: Sequence[DeletedAccount] = ()
+) -> dict[str, Partitions]:
     """(Re)write both tables in one transaction; returns them as changed (``ALL``)."""
-    rows = _rows(LakeIndex.read(lake))
+    rows = _rows(LakeIndex.read(lake), deleted)
     conn.execute("BEGIN TRANSACTION")
     try:
         conn.execute("CREATE SCHEMA IF NOT EXISTS meta")

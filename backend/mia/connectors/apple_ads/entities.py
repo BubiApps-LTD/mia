@@ -8,7 +8,12 @@
   (``keyed_upsert``) with the fields the write actions touch: status, budgets, countries or regions, bid
   strategy, default bid, CPA goal, Search Match, keyword bids. Amounts are Apple's ``{amount, currency}``
   objects as ``DECIMAL(38,9)`` with their currency (V-04). ``config_json`` keeps every field as Apple
-  returned it. ``promoted_app_ref`` is the campaign's ``adamId`` (V-07).
+  returned it. ``promoted_app_ref`` is the campaign's ``promotedObjectId`` (V-07). The fields are read on
+  the shape the owner's real account answered (P11.25): a campaign's ``promotedObjectId``, ``dailyBudget``
+  (``{value: {amount, currency}}``) and ``targeting.countryOrRegion`` (its ``include`` list), an ad group's
+  ``bidStrategy`` object (``bidStrategyType``, ``bidStrategyGoal``, ``bid``), a keyword's ``bid``; the
+  legacy ``adamId``, ``dailyBudgetAmount``, ``countriesOrRegions``, ``defaultBidAmount`` and ``bidAmount``
+  are read only when the new field is absent.
 - **Audit history** (``audit_history``, P11.22 the shape the owner's real account answered): Apple's change
   history of the ad account, read by day windows in the ad account's time zone. ``POST
   /v1/change-history/query`` takes an ``eventTime`` ``BETWEEN`` filter (UTC instants, both ends inclusive, at
@@ -35,6 +40,7 @@ import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 from typing import Any, Final
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -104,11 +110,94 @@ def _flag(row: Mapping[str, Any], key: str) -> bool | None:
     return value
 
 
-def countries_of(row: Mapping[str, Any], key: str = "countriesOrRegions") -> list[str]:
-    values = row.get(key) or []
+def _codes(values: object, what: str) -> list[str]:
+    values = values or []
     if not isinstance(values, list) or not all(isinstance(c, str) for c in values):
-        raise BadResponse(f"{key} is not a list of country codes")
+        raise BadResponse(f"{what} is not a list of country codes")
     return sorted({c for c in (country(v) for v in values) if c is not None})
+
+
+def countries_of(row: Mapping[str, Any]) -> list[str]:
+    """A campaign's countries or regions: ``targeting.countryOrRegion`` (the P11.24 probe; its ``include``
+    list, or the list itself), else the legacy ``countriesOrRegions``."""
+    targeting = row.get("targeting")
+    if targeting is not None:
+        if not isinstance(targeting, Mapping):
+            raise BadResponse("targeting is not an object")
+        found = targeting.get("countryOrRegion")
+        if isinstance(found, Mapping):
+            key = next((k for k in ("include", "included") if k in found), "include")
+            return _codes(found.get(key), f"targeting.countryOrRegion.{key}")
+        if found is not None:
+            return _codes(found, "targeting.countryOrRegion")
+    return _codes(row.get("countriesOrRegions"), "countriesOrRegions")
+
+
+def amount_of(row: Mapping[str, Any], key: str) -> tuple[Decimal | None, str | None]:
+    """An amount Apple nests as ``{amount, currency}`` or ``{value: {amount, currency}}`` (a campaign's
+    ``dailyBudget``); (None, None) when absent."""
+    node = row.get(key)
+    if isinstance(node, Mapping) and "amount" not in node and "value" in node:
+        value = node.get("value")
+        if value is not None and not isinstance(value, Mapping):
+            raise BadResponse(f"{key}.value is not an amount object")
+        return money({key: value}, key)
+    return money(row, key)
+
+
+def _first_amount(row: Mapping[str, Any], *keys: str) -> tuple[Decimal | None, str | None]:
+    for key in keys:
+        if row.get(key) is not None:
+            return amount_of(row, key)
+    return None, None
+
+
+def promoted_app(result: Mapping[str, Any]) -> str | None:
+    """The app a campaign promotes: ``promotedObjectId`` (the probed shape), else the legacy ``adamId``."""
+    return text(result, "promotedObjectId") or text(result, "adamId")
+
+
+def daily_budget(result: Mapping[str, Any]) -> tuple[Decimal | None, str | None]:
+    """A campaign's daily budget: ``dailyBudget`` (``.value``), else the legacy ``dailyBudgetAmount``."""
+    return _first_amount(result, "dailyBudget", "dailyBudgetAmount")
+
+
+def _strategy(result: Mapping[str, Any]) -> Mapping[str, Any]:
+    node = result.get("bidStrategy")
+    return node if isinstance(node, Mapping) else {}
+
+
+def bid_strategy(result: Mapping[str, Any] | None) -> str | None:
+    """An ad group's bid strategy: ``bidStrategy.bidStrategyType``, or ``bidStrategy`` when it is a name."""
+    if result is None:
+        return None
+    if isinstance(result.get("bidStrategy"), Mapping):
+        return text(_strategy(result), "bidStrategyType")
+    return text(result, "bidStrategy")
+
+
+def default_bid(result: Mapping[str, Any]) -> tuple[Decimal | None, str | None]:
+    """An ad group's default bid: ``bidStrategy.bid``, else the legacy ``defaultBidAmount``."""
+    strategy = _strategy(result)
+    if strategy.get("bid") is not None:
+        try:
+            return amount_of(strategy, "bid")
+        except BadResponse:
+            raise BadResponse("bidStrategy.bid is not an amount object") from None
+    return amount_of(result, "defaultBidAmount")
+
+
+def cpa_goal(result: Mapping[str, Any]) -> tuple[Decimal | None, str | None]:
+    """An ad group's CPA goal: ``bidStrategy.bidStrategyGoal`` when it is an amount, else ``cpaGoal``."""
+    goal = _strategy(result).get("bidStrategyGoal")
+    if isinstance(goal, Mapping) and ("amount" in goal or isinstance(goal.get("value"), Mapping)):
+        return amount_of(_strategy(result), "bidStrategyGoal")
+    return amount_of(result, "cpaGoal")
+
+
+def keyword_bid(result: Mapping[str, Any]) -> tuple[Decimal | None, str | None]:
+    """A keyword's own bid: ``bid`` (the probed shape), else the legacy ``bidAmount``."""
+    return _first_amount(result, "bid", "bidAmount")
 
 
 # --- entity queries ------------------------------------------------------------------------------------
@@ -239,7 +328,7 @@ CAMPAIGNS_SCHEMA: Final = schema_of(
 
 
 def _campaign(result: Mapping[str, Any], account: Account) -> Row:
-    daily, daily_currency = money(result, "dailyBudgetAmount")
+    daily, daily_currency = daily_budget(result)
     total, total_currency = money(result, "budgetAmount")
     sources = result.get("supplySources")
     return {
@@ -247,7 +336,7 @@ def _campaign(result: Mapping[str, Any], account: Account) -> Row:
         "campaign_name": text(result, "name"),
         "serving_status": text(result, "servingStatus"),
         "display_status": text(result, "displayStatus"),
-        "promoted_app_ref": text(result, "adamId"),
+        "promoted_app_ref": promoted_app(result),
         "daily_budget": daily,
         "lifetime_budget": total,
         "currency": daily_currency or total_currency or account.currency,
@@ -287,8 +376,8 @@ ADGROUPS_SCHEMA: Final = schema_of(
 
 
 def _adgroup(result: Mapping[str, Any], account: Account) -> Row:
-    bid, bid_currency = money(result, "defaultBidAmount")
-    goal, goal_currency = money(result, "cpaGoal")
+    bid, bid_currency = default_bid(result)
+    goal, goal_currency = cpa_goal(result)
     targeting = result.get("targetingDimensions")
     return {
         "adgroup_id": required(result, "id"),
@@ -296,7 +385,7 @@ def _adgroup(result: Mapping[str, Any], account: Account) -> Row:
         "adgroup_name": text(result, "name"),
         "serving_status": text(result, "servingStatus"),
         "display_status": text(result, "displayStatus"),
-        "bid_strategy": text(result, "bidStrategy"),
+        "bid_strategy": bid_strategy(result),
         "default_bid": bid,
         "cpa_goal": goal,
         "currency": bid_currency or goal_currency or account.currency,
@@ -327,7 +416,7 @@ KEYWORDS_SCHEMA: Final = schema_of(
 
 
 def _keyword(result: Mapping[str, Any], account: Account) -> Row:
-    bid, currency = money(result, "bidAmount")
+    bid, currency = keyword_bid(result)
     return {
         "keyword_id": required(result, "id"),
         "adgroup_id": required(result, "adGroupId"),

@@ -1147,7 +1147,15 @@ export interface paths {
         get: operations["getProject"];
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Delete Project
+         * @description Delete the project and every row that belongs to it (P12.17, KR9); raw lake files stay (U-04).
+         *
+         *     Its bindings, apps, schemas, repositories, saved GA4 reports, write proposals with their audit, and its
+         *     project-level connections with their saved keys go; account-level connections stay. Refused (409) while
+         *     one of its approved ad changes is running or has an unknown outcome (S-05).
+         */
+        delete: operations["deleteProject"];
         options?: never;
         head?: never;
         /**
@@ -2889,6 +2897,15 @@ export interface components {
             /** Reporting Currency Hint */
             reporting_currency_hint?: string | null;
         };
+        /** ProjectDeleted */
+        ProjectDeleted: {
+            /** Deleted Connections */
+            deleted_connections: string[];
+            /** Project Id */
+            project_id: string;
+            /** Revoked Tokens */
+            revoked_tokens: string[];
+        };
         /** ProjectDetail */
         ProjectDetail: {
             /** Bindings */
@@ -3172,6 +3189,11 @@ export interface components {
             setup_minutes: number | null;
             /** Source */
             source: string;
+            /**
+             * Verification
+             * @enum {string}
+             */
+            verification: "account" | "docs";
         };
         /** SourceConnect */
         SourceConnect: {
@@ -5321,6 +5343,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProjectDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    deleteProject: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectDeleted"];
                 };
             };
             /** @description Validation Error */

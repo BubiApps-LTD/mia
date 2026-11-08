@@ -84,6 +84,7 @@ export const CONFIRMATIONS: Readonly<Record<string, string | null>> = {
   // projects
   "POST /api/projects": "Project created",
   "PATCH /api/projects/{project_id}": "Project saved",
+  "DELETE /api/projects/{project_id}": "Project deleted",
   "POST /api/projects/{project_id}/apps": "App added",
   "PATCH /api/projects/{project_id}/apps/{app_id}": "App saved",
   "DELETE /api/projects/{project_id}/apps/{app_id}": "App removed",

@@ -79,6 +79,7 @@ from mia.connectors.base import (
     split_window,
 )
 from mia.connectors.base.card import ConnectionCheck, DiscoveredPart
+from mia.connectors.base.scope import PullScope
 from mia.connectors.base.spec import RateLimitSpec
 from mia.connectors.revenuecat.export import BucketLocation, ExportBucket, ExportObject
 from mia.lake.manifest import PullRecord
@@ -419,6 +420,10 @@ class AdjustConnector:
             batch = to_batch([row], HISTORY_SCHEMA)
             records.append(writer.write_pull(self._meta(HISTORY_START, app), HISTORY_SCHEMA, [batch]))
         return records
+
+    def lake_accounts(self, scope: PullScope | None = None) -> tuple[str, ...]:
+        """The lake accounts this connection's pulls write: its credential's Adjust app tokens."""
+        return self.app_tokens()
 
     async def pull_stream_to_lake(
         self,

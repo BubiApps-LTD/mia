@@ -30,7 +30,7 @@ from mia.actions.proposals import ProposalService
 from mia.actions.recovery import recover
 from mia.backup import daily_backup
 from mia.connectors.base.live import LiveEntity
-from mia.connectors.pulls import ConnectionPulls, shipped_connectors
+from mia.connectors.pulls import ConnectionPulls, named_lake_accounts, shipped_connectors
 from mia.connectors.registry import connector_by_id
 from mia.datadir import service_lock
 from mia.mcp.action_tools import ActionToolService
@@ -370,6 +370,10 @@ def create_app(
         app.state.demo_loader = demo_loader
         app.state.approvals = approvals  # the panel's Actions page (P9.04) approves and executes through it
         app.state.proposals = proposals  # ... and reviews, undoes (a new proposal) and sets the guardrails
+        # KARAR review r2: deleting a project reads the accounts its connections' credentials name (U-08)
+        app.state.named_lake_accounts = named_lake_accounts(
+            app.state.state_engine, credential, pull_connectors
+        )
         # P2.09: the Settings page shows the newest records of this process (already redacted, S-01).
         log_buffer.install()
         stop = asyncio.Event()

@@ -6,6 +6,7 @@ id: superwall
 display_name: Superwall
 category: revenue
 connection_level: project
+verification: docs
 api_version: v2
 auth:
   type: api_key

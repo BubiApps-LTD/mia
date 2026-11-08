@@ -5,6 +5,7 @@ id: google_ads
 display_name: Google Ads
 category: ads
 connection_level: account
+verification: account
 api_version: v26
 auth:
   type: oauth2_user

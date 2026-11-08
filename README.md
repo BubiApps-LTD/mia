@@ -20,6 +20,8 @@ MIA is a self-hosted, open-source data layer for mobile app developers. It pulls
 - **Ad revenue:** AdMob, AppLovin MAX
 - **Attribution (MMPs):** AppsFlyer, Adjust, Tenjin
 
+Docs-verified (checked against the official API documentation, not yet on a real account; [report a difference](.github/ISSUE_TEMPLATE/connector-report.yml)): AdMob, Meta Ads, TikTok Ads, Adapty, Superwall, AppsFlyer, Adjust, Tenjin, Firebase raw events (BigQuery). The others are checked on a real account in the internal pilot.
+
 Each project is linked to its GitHub repositories. Any AI agent (Claude, ChatGPT, Cursor, Codex…) reaches all of this through a single MCP server.
 
 - **MIA does not compute metrics.** Your agent does the analysis. MIA delivers complete, historical, provenance-tagged data.

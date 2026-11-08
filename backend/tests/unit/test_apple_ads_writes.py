@@ -122,7 +122,7 @@ def apple_ads_site(tmp_path: Path) -> Iterator[Site]:
     sample.keywords.append(
         {"id": int(KEYWORD_SKY), "adGroupId": int(ADGROUP_SKY), "campaignId": int(CAMPAIGN_SKY),
          "adAccountId": int(DOCS_ACCOUNT), "text": "star map", "matchType": "EXACT", "status": "ACTIVE",
-         "bidAmount": {"amount": "1.00", "currency": "USD"}, "deleted": False}
+         "bid": {"amount": "1.00", "currency": "USD"}, "deleted": False}
     )  # fmt: skip
     api = FakeAppleAdsApi(accounts=[sample])
     clock = Clock()
@@ -254,7 +254,7 @@ async def test_the_daily_budget_of_a_campaign_is_applied_and_undone(site: Site) 
     assert status == "applied", detail
     assert site.api.writes[-1] == (
         "PUT", f"campaigns/{CAMPAIGN_IOS}",
-        {"dailyBudgetAmount": {"amount": "60", "currency": "USD"}},
+        {"dailyBudget": {"value": {"amount": "60", "currency": "USD"}}},
     )  # fmt: skip
     assert planned["inverse"] == {
         "action_type": "set_daily_budget",
@@ -262,7 +262,7 @@ async def test_the_daily_budget_of_a_campaign_is_applied_and_undone(site: Site) 
     }
     _, status, detail = await site.run(site.undo(planned))
     assert status == "applied", detail
-    assert site.obj("campaigns", CAMPAIGN_IOS)["dailyBudgetAmount"] == {"amount": "50", "currency": "USD"}
+    assert site.obj("campaigns", CAMPAIGN_IOS)["dailyBudget"]["value"] == {"amount": "50", "currency": "USD"}
     sent = len(site.api.writes)
     for action, expected in (
         (act(f"campaign/{CAMPAIGN_IOS}", "set_daily_budget", amount="55.005", currency="USD"), "2 decimals"),
@@ -284,11 +284,12 @@ async def test_ad_group_default_bid_only_under_manual_cpt_and_keyword_bids(site:
     )
     assert status == "applied", detail
     assert site.api.writes[-1] == (
-        "PUT", f"adgroups/{ADGROUP_IOS}", {"defaultBidAmount": {"amount": "1.8", "currency": "USD"}},
+        "PUT", f"adgroups/{ADGROUP_IOS}",
+        {"bidStrategy": {"bidStrategyType": "MANUAL_CPT", "bid": {"amount": "1.8", "currency": "USD"}}},
     )  # fmt: skip
     _, status, detail = await site.run(site.undo(planned))
     assert status == "applied", detail
-    assert site.obj("adgroups", ADGROUP_IOS)["defaultBidAmount"] == {"amount": "1.5", "currency": "USD"}
+    assert site.obj("adgroups", ADGROUP_IOS)["bidStrategy"]["bid"] == {"amount": "1.5", "currency": "USD"}
     with pytest.raises(ProposalError, match="MAX_CONVERSIONS; MIA changes the default bid"):
         await site.propose(act(f"adgroup/{ADGROUP_SKY}", "set_bid_target", field="bid", value="1.10"))
     planned, status, detail = await site.run(
@@ -297,7 +298,7 @@ async def test_ad_group_default_bid_only_under_manual_cpt_and_keyword_bids(site:
     assert status == "applied", detail
     assert planned["warnings"] == []
     assert site.api.writes[-1] == (
-        "PUT", f"keywords/{KEYWORD_WEATHER}", {"bidAmount": {"amount": "2.5", "currency": "USD"}},
+        "PUT", f"keywords/{KEYWORD_WEATHER}", {"bid": {"amount": "2.5", "currency": "USD"}},
     )  # fmt: skip
     with pytest.raises(ProposalError, match="no bid of its own"):
         await site.propose(act(f"keyword/{KEYWORD_RADAR}", "set_bid_target", field="bid", value="1.00"))
@@ -321,7 +322,7 @@ async def test_countries_or_regions_of_a_campaign(site: Site) -> None:
     assert COUNTRIES_WARNING in planned["warnings"]
     assert site.api.writes[-1] == (
         "PUT", f"campaigns/{CAMPAIGN_IOS}",
-        {"countriesOrRegions": ["GB", "US"]},
+        {"targeting": {"countryOrRegion": {"include": ["GB", "US"]}}},
     )  # fmt: skip
     _, status, detail = await site.run(site.undo(planned))
     assert status == "applied", detail
@@ -352,7 +353,7 @@ async def test_keywords_added_to_an_ad_group_in_one_request_and_paused_by_undo(s
     usd = {"currency": "USD"}
     assert site.api.writes[0][2] == {"items": [
         {"correlationId": "1", "data": {**parent, "text": "rain alert", "matchType": "EXACT",
-                                        "status": "ACTIVE", "bidAmount": {"amount": "1.2", **usd}}},
+                                        "status": "ACTIVE", "bid": {"amount": "1.2", **usd}}},
         {"correlationId": "2", "data": {**parent, "text": "storm tracker", "matchType": "BROAD",
                                         "status": "ACTIVE"}},
     ]}  # fmt: skip
@@ -483,7 +484,7 @@ async def test_a_budget_change_in_apple_ads_after_the_proposal_is_stale(site: Si
         act(f"campaign/{CAMPAIGN_IOS}", "set_daily_budget", amount="55", currency="USD")
     )
     approval = site.approvals.approve(planned["action_id"], session_id="sess", reauthenticated=True)
-    site.obj("campaigns", CAMPAIGN_IOS)["dailyBudgetAmount"] = {"amount": "45", "currency": "USD"}
+    site.obj("campaigns", CAMPAIGN_IOS)["dailyBudget"] = {"value": {"amount": "45", "currency": "USD"}}
     outcome = await site.approvals.execute(approval)
     assert outcome.status == "stale"
     assert site.api.writes == []
@@ -492,7 +493,7 @@ async def test_a_budget_change_in_apple_ads_after_the_proposal_is_stale(site: Si
 async def test_another_keywords_change_is_not_staleness_for_an_add(site: Site) -> None:
     planned = await site.propose(act(f"adgroup/{ADGROUP_IOS}", "keywords_add", keywords=NEW_KEYWORDS))
     approval = site.approvals.approve(planned["action_id"], session_id="sess", reauthenticated=True)
-    site.obj("keywords", KEYWORD_WEATHER)["bidAmount"] = {"amount": "2.30", "currency": "USD"}
+    site.obj("keywords", KEYWORD_WEATHER)["bid"] = {"amount": "2.30", "currency": "USD"}
     outcome = await site.approvals.execute(approval)
     assert outcome.status == "applied", outcome.detail
 
@@ -577,6 +578,62 @@ async def test_the_campaign_management_v5_write_shapes_are_refused_by_the_platfo
         assert response.status == status, (method, path, body)
     assert site.obj("campaigns", CAMPAIGN_IOS)["status"] == "ENABLED"
     assert "keyword:EXACT:rain alert" not in await site.fields(f"adgroup/{ADGROUP_IOS}")
+
+
+async def test_the_legacy_update_field_names_are_refused_by_the_platform_api(site: Site) -> None:
+    """P11.26: the real API holds a campaign's budget in ``dailyBudget.value``, its countries in
+    ``targeting.countryOrRegion.include``, an ad group's bid in ``bidStrategy.bid`` and a keyword's in
+    ``bid``; the legacy update names are refused (nothing changes) and the probed ones are applied, with the
+    ``bidStrategy`` keys MIA does not send (``bidStrategyGoal``) kept."""
+    connector = site.connector()
+    client = connector.client()
+    headers = {
+        "Authorization": await connector.tokens().bearer(client),
+        "X-AP-Context": f"adAccountId={DOCS_ACCOUNT}",
+        "Content-Type": "application/json",
+    }
+    base = "https://api.ads.apple.com/v1"
+    usd = {"amount": "3", "currency": "USD"}
+    campaign, group = f"campaigns/{CAMPAIGN_IOS}", f"adgroups/{ADGROUP_IOS}"
+    keyword = f"keywords/{KEYWORD_WEATHER}"
+    parent = {"campaignId": int(CAMPAIGN_IOS), "adGroupId": int(ADGROUP_IOS)}
+    before = json.dumps([site.obj("campaigns", CAMPAIGN_IOS), site.obj("adgroups", ADGROUP_IOS),
+                         site.obj("keywords", KEYWORD_WEATHER)], sort_keys=True)  # fmt: skip
+    bodies: list[tuple[str, str, dict[str, Any], int]] = [
+        ("PUT", campaign, {"dailyBudgetAmount": usd}, 400),
+        ("PUT", campaign, {"countriesOrRegions": ["GB"]}, 400),
+        ("PUT", campaign, {"dailyBudget": usd}, 400),
+        ("PUT", campaign, {"targeting": {"countryOrRegion": ["GB"]}}, 400),
+        ("PUT", campaign, {"targeting": {"countryOrRegion": {"include": []}}}, 400),
+        ("PUT", group, {"defaultBidAmount": usd}, 400),
+        ("PUT", group, {"bidStrategy": {"bidStrategyType": "MAX_CONVERSIONS", "bid": usd}}, 400),
+        ("PUT", keyword, {"bidAmount": usd}, 400),
+        ("POST", "keywords/bulk-create",
+         {"items": [{"correlationId": "1", "data": {**parent, "text": "rain alert", "matchType": "EXACT",
+                                                    "status": "ACTIVE", "bidAmount": usd}}]}, 400),
+    ]  # fmt: skip
+    for method, path, body, status in bodies:
+        content = json.dumps(body).encode()
+        response = await client.send_once(method, f"{base}/{path}", headers=headers, content=content)
+        assert response.status == status, (method, path, body)
+    after = json.dumps([site.obj("campaigns", CAMPAIGN_IOS), site.obj("adgroups", ADGROUP_IOS),
+                        site.obj("keywords", KEYWORD_WEATHER)], sort_keys=True)  # fmt: skip
+    assert after == before
+    site.obj("adgroups", ADGROUP_IOS)["bidStrategy"]["bidStrategyGoal"] = None
+    applied: list[tuple[str, dict[str, Any]]] = [
+        (campaign, {"dailyBudget": {"value": usd}, "targeting": {"countryOrRegion": {"include": ["GB"]}}}),
+        (group, {"bidStrategy": {"bidStrategyType": "MANUAL_CPT", "bid": usd}}),
+        (keyword, {"bid": usd}),
+    ]
+    for path, body in applied:
+        content = json.dumps(body).encode()
+        response = await client.send_once("PUT", f"{base}/{path}", headers=headers, content=content)
+        assert response.status == 200, (path, body)
+    fields = await site.fields(f"campaign/{CAMPAIGN_IOS}")
+    assert (fields["daily_budget"], fields["countries"]) == (Decimal("3.000000000"), ["GB"])
+    strategy = site.obj("adgroups", ADGROUP_IOS)["bidStrategy"]
+    assert strategy == {"bidStrategyType": "MANUAL_CPT", "bid": usd, "bidStrategyGoal": None}
+    assert site.obj("keywords", KEYWORD_WEATHER)["bid"] == usd
 
 
 def test_a_write_answer_is_the_platform_api_result_envelope() -> None:

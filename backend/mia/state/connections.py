@@ -21,6 +21,9 @@
   separate vault record, created only by the panel's "Enable writes" step and removed by "Disable writes".
   Its existence is what "writes are enabled for the connection" means; proposals and the approval engine
   check it, and only the dispatcher reads its value.
+- **Lake accounts** (``connection_lake_accounts``, KARAR review r1): the lake accounts a connection's pulls
+  wrote (``record_lake_account``, from the app's pull handler). Deleting a project leaves its own
+  connections' accounts out of the warehouse (``mia.state.project_deletion``).
 """
 
 from collections.abc import Callable, Iterable, Mapping
@@ -28,13 +31,19 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from typing import Final, Literal
 
-from sqlalchemy import Engine, case, func, or_, select
+from sqlalchemy import Engine, case, exists, func, literal, or_, select
 from sqlalchemy.dialects.sqlite import insert
 
 from mia.scheduler.model import JobKind, JobStatus, StreamPlan, from_text
 from mia.state.projects import ProjectModelError, ProjectNotFoundError
 from mia.state.records import SqliteRecordStore, credential_record_id
-from mia.state.schema import connection_streams, connections, jobs, stream_schedule
+from mia.state.schema import (
+    connection_lake_accounts,
+    connection_streams,
+    connections,
+    jobs,
+    stream_schedule,
+)
 
 __all__ = [
     "RECENT_ERRORS",
@@ -45,6 +54,7 @@ __all__ = [
     "StreamSetting",
     "SyncActivity",
     "credential_record_id",
+    "record_lake_account",
     "write_credential_record_id",
     "writes_enabled",
 ]
@@ -57,6 +67,25 @@ _DATA_PULLS: Final = (JobKind.PULL, JobKind.BACKFILL, JobKind.GAP_FILL)
 def write_credential_record_id(connection_id: str) -> str:
     """The vault record of the connection's write-scoped credential (D-13); absent until "Enable writes"."""
     return f"connection_write.{connection_id}"
+
+
+def record_lake_account(engine: Engine, connection_id: str, source: str, account_id: str) -> bool:
+    """Note that ``connection_id``'s pulls write the lake account (``source``, ``account_id``); False when the
+    connection is gone (a job still running when its project was deleted): nothing is recorded, and the
+    pull must not be written (KARAR review r2)."""
+    c, la = connections.c, connection_lake_accounts.c
+    present = select(literal(connection_id), literal(source), literal(account_id)).where(
+        exists().where(c.connection_id == connection_id)
+    )
+    with engine.begin() as conn:
+        conn.execute(
+            insert(connection_lake_accounts)
+            .from_select([la.connection_id, la.source, la.account_id], present)
+            .on_conflict_do_nothing()
+        )
+        return (
+            conn.execute(select(c.connection_id).where(c.connection_id == connection_id)).first() is not None
+        )
 
 
 def writes_enabled(engine: Engine, connection_id: str) -> bool:

@@ -32,7 +32,7 @@ from urllib.parse import quote, urlencode
 
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
-from sqlalchemy import Engine, delete, insert, select, update
+from sqlalchemy import Connection, Engine, delete, exists, insert, literal, select, update
 
 from mia.state.records import SqliteRecordStore
 from mia.state.schema import panel_admin, panel_sessions
@@ -48,6 +48,7 @@ __all__ = [
     "PanelAuth",
     "PanelSession",
     "csrf_token",
+    "reset_admin_password",
     "totp_code",
 ]
 
@@ -96,6 +97,39 @@ def csrf_token(session_token: str) -> str:
 def check_password_policy(password: str) -> None:
     if not PASSWORD_MIN <= len(password) <= PASSWORD_MAX:
         raise AuthError(f"the password must be {PASSWORD_MIN} to {PASSWORD_MAX} characters long")
+
+
+def _revoke_sessions(conn: Connection, moment: datetime) -> None:
+    conn.execute(
+        update(panel_sessions).where(panel_sessions.c.revoked_at.is_(None)).values(revoked_at=_iso(moment))
+    )
+
+
+def _revoke_all_sessions(engine: Engine, moment: datetime) -> None:
+    with engine.begin() as conn:
+        _revoke_sessions(conn, moment)
+
+
+def reset_admin_password(engine: Engine, new_password: str, *, now: datetime | None = None) -> None:
+    """``mia reset-password`` (P12.16, R-22): set a new admin password without the old one or a TOTP code.
+
+    Shell access to the container is the authority, so no master key is needed. Every panel session is
+    revoked; TOTP stays as it was (enabled with the same secret). Refused before the setup wizard set the
+    first password.
+    """
+    check_password_policy(new_password)
+    moment = now if now is not None else datetime.now(UTC)
+    with engine.begin() as conn:
+        result = conn.execute(
+            update(panel_admin)
+            .where(panel_admin.c.admin_id == 1)
+            .values(password_hash=_HASHER.hash(new_password), updated_at=_iso(moment))
+        )
+        if result.rowcount != 1:
+            raise AuthError("no admin password is set yet: open the panel and finish the setup wizard")
+        # Same transaction as the hash swap: an in-flight login that checked the old password is refused by
+        # ``create_session`` (credential version), and no session survives in between.
+        _revoke_sessions(conn, moment)
 
 
 # --- TOTP (RFC 6238) ------------------------------------------------------------------------------------
@@ -256,31 +290,50 @@ class PanelAuth:
                 )
             )
 
+    def check_password(self, password: str) -> str | None:
+        """argon2id check; returns the credential version verified (the stored hash), ``None`` on a miss.
+
+        Pass the version to ``create_session`` so a password change or reset that lands after this check
+        refuses the session. The stored hash is upgraded when the parameters changed."""
+        for _ in range(2):  # a second pass only when another request upgraded the hash meanwhile
+            admin = self._admin()
+            if admin is None or len(password) > PASSWORD_MAX:
+                _HASHER.hash("x" * PASSWORD_MIN)  # spend the same time either way
+                return None
+            stored = str(admin["password_hash"])
+            try:
+                _HASHER.verify(stored, password)
+            except (VerifyMismatchError, VerificationError, InvalidHashError):
+                return None
+            if not _HASHER.check_needs_rehash(stored):
+                return stored
+            upgraded = _HASHER.hash(password)
+            with self.engine.begin() as conn:
+                result = conn.execute(
+                    update(panel_admin)
+                    .where(panel_admin.c.admin_id == 1)
+                    .where(panel_admin.c.password_hash == stored)
+                    .values(password_hash=upgraded)
+                )
+            if result.rowcount == 1:
+                return upgraded
+        return None
+
     def verify_password(self, password: str) -> bool:
         """argon2id check; the stored hash is upgraded when the parameters changed."""
-        admin = self._admin()
-        if admin is None or len(password) > PASSWORD_MAX:
-            _HASHER.hash("x" * PASSWORD_MIN)  # spend the same time either way
-            return False
-        stored = str(admin["password_hash"])
-        try:
-            _HASHER.verify(stored, password)
-        except (VerifyMismatchError, VerificationError, InvalidHashError):
-            return False
-        if _HASHER.check_needs_rehash(stored):
-            with self.engine.begin() as conn:
-                conn.execute(update(panel_admin).values(password_hash=_HASHER.hash(password)))
-        return True
+        return self.check_password(password) is not None
 
-    def change_password(self, new_password: str) -> None:
-        """Set a new password and revoke every session (the caller logs the admin in again)."""
+    def change_password(self, new_password: str) -> str:
+        """Set a new password and revoke every session (the caller logs the admin in again).
+
+        Returns the new credential version for the caller's fresh ``create_session``."""
         check_password_policy(new_password)
         stamp = _iso(self.now())
+        hashed = _HASHER.hash(new_password)
         with self.engine.begin() as conn:
-            conn.execute(
-                update(panel_admin).values(password_hash=_HASHER.hash(new_password), updated_at=stamp)
-            )
-        self.revoke_all()
+            conn.execute(update(panel_admin).values(password_hash=hashed, updated_at=stamp))
+            _revoke_sessions(conn, self.now())
+        return hashed
 
     # TOTP -------------------------------------------------------------------------------------------------
 
@@ -337,8 +390,15 @@ class PanelAuth:
 
     # sessions ---------------------------------------------------------------------------------------------
 
-    def create_session(self, user_agent: str | None) -> tuple[str, PanelSession]:
-        """A new session; returns the cookie value (shown to the browser only) and the stored row."""
+    def create_session(
+        self, user_agent: str | None, credential: str | None = None
+    ) -> tuple[str, PanelSession]:
+        """A new session; returns the cookie value (shown to the browser only) and the stored row.
+
+        ``credential`` is the version ``check_password`` (or ``change_password``) returned: the insert is a
+        single guarded statement that writes nothing unless the stored hash is still that version, so a
+        password change or ``mia reset-password`` that committed after the check refuses the session
+        (``AuthError``) instead of leaving a live session made with the old password."""
         self.purge_expired()
         token = secrets.token_urlsafe(32)
         now = self.now()
@@ -349,18 +409,28 @@ class PanelAuth:
             expires_at=_iso(now + SESSION_LIFETIME),
             user_agent=user_agent[:_USER_AGENT_MAX] if user_agent else None,
         )
+        values = {
+            "session_id": session.session_id,
+            "token_hash": _token_hash(token),
+            "created_at": session.created_at,
+            "last_seen_at": session.last_seen_at,
+            "expires_at": session.expires_at,
+            "revoked_at": None,
+            "user_agent": session.user_agent,
+        }
         with self.engine.begin() as conn:
-            conn.execute(
-                insert(panel_sessions).values(
-                    session_id=session.session_id,
-                    token_hash=_token_hash(token),
-                    created_at=session.created_at,
-                    last_seen_at=session.last_seen_at,
-                    expires_at=session.expires_at,
-                    revoked_at=None,
-                    user_agent=session.user_agent,
+            if credential is None:
+                conn.execute(insert(panel_sessions).values(**values))
+            else:
+                row = select(*(literal(value, panel_sessions.c[name].type) for name, value in values.items()))
+                guarded = row.where(
+                    exists()
+                    .where(panel_admin.c.admin_id == 1)
+                    .where(panel_admin.c.password_hash == credential)
                 )
-            )
+                result = conn.execute(insert(panel_sessions).from_select(list(values), guarded))
+                if result.rowcount != 1:
+                    raise AuthError("the password changed during sign-in; sign in again")
         return token, session
 
     def authenticate(self, token: str | None) -> PanelSession | None:
@@ -432,12 +502,7 @@ class PanelAuth:
         return result.rowcount == 1
 
     def revoke_all(self) -> None:
-        with self.engine.begin() as conn:
-            conn.execute(
-                update(panel_sessions)
-                .where(panel_sessions.c.revoked_at.is_(None))
-                .values(revoked_at=_iso(self.now()))
-            )
+        _revoke_all_sessions(self.engine, self.now())
 
     def purge_expired(self) -> int:
         """Delete sessions that can no longer authenticate (expired or revoked more than a day ago)."""

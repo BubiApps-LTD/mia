@@ -52,6 +52,7 @@ from mia.connectors.base import (
     split_window,
 )
 from mia.connectors.base.card import ConnectionCheck, DiscoveredPart
+from mia.connectors.base.scope import PullScope
 from mia.connectors.base.spec import RateLimitSpec
 from mia.connectors.superwall.paywalls import (
     PAGE_LIMIT,
@@ -387,6 +388,10 @@ class SuperwallConnector:
             window_end=last,
             api_version=API_VERSION,
         )
+
+    def lake_accounts(self, scope: PullScope | None = None) -> tuple[str, ...]:
+        """The lake accounts this connection's pulls write: its credential's Superwall applications."""
+        return self.application_ids()
 
     async def pull_stream_to_lake(
         self,

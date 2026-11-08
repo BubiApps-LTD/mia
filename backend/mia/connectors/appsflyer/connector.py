@@ -87,6 +87,7 @@ from mia.connectors.base import (
     split_window,
 )
 from mia.connectors.base.card import ConnectionCheck, DiscoveredPart
+from mia.connectors.base.scope import PullScope
 from mia.connectors.base.spec import RateLimitSpec
 from mia.lake.manifest import PullRecord
 from mia.lake.writer import LakeWriter, PullMeta
@@ -442,6 +443,10 @@ class AppsFlyerConnector:
         """One ``plan_access`` pull per app: the answer of every stream's test call."""
         found = await self.detect_access(client)
         return [self._write_access(writer, app, rows) for app, rows in found.items()]
+
+    def lake_accounts(self, scope: PullScope | None = None) -> tuple[str, ...]:
+        """The lake accounts this connection's pulls write: its credential's AppsFlyer apps."""
+        return self.app_ids()
 
     async def pull_stream_to_lake(
         self, client: HttpClient, writer: LakeWriter, stream: str, start: date, end: date

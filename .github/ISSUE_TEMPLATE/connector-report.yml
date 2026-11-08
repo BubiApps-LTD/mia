@@ -1,0 +1,63 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+name: Connector report
+description: A source answered differently on your real account than MIA expects (a docs-verified connector, or a changed API).
+labels: [connector, connector-report]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Docs-verified connectors were built and tested against the official API documentation, not yet on a real account (docs/connectors/README.md, "Real-account verification"). Your report from a real account closes that gap and becomes a fix task.
+        **Never paste a credential** (API key, token, client secret, key file, master key) or customer data. Account ids, app names and amounts can be replaced with placeholders; MIA only needs the shape.
+  - type: dropdown
+    id: connector
+    attributes:
+      label: Connector
+      options:
+        - AdMob
+        - Meta Ads
+        - TikTok Ads
+        - Adapty
+        - Superwall
+        - AppsFlyer
+        - Adjust
+        - Tenjin
+        - Firebase raw events (BigQuery bridge)
+        - Another connector
+    validations:
+      required: true
+  - type: input
+    id: api-version
+    attributes:
+      label: API version
+      description: The connector's API version (the source page on the site, or `api_version` in its connector.yaml), and the MIA version or commit.
+      placeholder: "v1 · ghcr.io/bubiapps-ltd/mia:0.1.0"
+    validations:
+      required: true
+  - type: textarea
+    id: live-check
+    attributes:
+      label: mia dev live-check output
+      description: Output of `mia dev live-check <connector> --markdown report.md` run with your own credential. Its messages are redacted, but read it before pasting.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: response-shape
+    attributes:
+      label: Redacted response shape
+      description: The part of the API response that differs, with every value replaced by a placeholder (keep the field names, nesting and types). Never a credential, token or customer data.
+      render: json
+  - type: textarea
+    id: difference
+    attributes:
+      label: What differs
+      description: What MIA expected (fixture, docs page or error) and what your account answered.
+    validations:
+      required: true
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checks
+      options:
+        - label: I removed every credential, token and piece of customer data from this report.
+          required: true

@@ -6,6 +6,7 @@ id: appsflyer
 display_name: AppsFlyer
 category: mmp
 connection_level: project
+verification: docs
 api_version: v5
 auth:
   type: api_key

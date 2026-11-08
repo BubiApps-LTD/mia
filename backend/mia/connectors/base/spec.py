@@ -53,6 +53,13 @@ class ConnectionLevel(StrEnum):
     PROJECT = "project"
 
 
+class Verification(StrEnum):
+    """How far a connector has been checked (ADR-0033): on a real account, or only against the API docs."""
+
+    ACCOUNT = "account"
+    DOCS = "docs"
+
+
 class Cursor(StrEnum):
     DATE_WINDOW = "date_window"
     UPDATED_SINCE = "updated_since"
@@ -159,6 +166,7 @@ class ConnectorSpec:
     display_name: str
     category: Category
     connection_level: ConnectionLevel
+    verification: Verification  # ``docs``: fixtures from the API documentation only, no real account yet
     api_version: str
     auth: AuthSpec
     egress_domains: frozenset[str]
@@ -515,6 +523,7 @@ _TOP_REQUIRED = {
     "display_name",
     "category",
     "connection_level",
+    "verification",
     "api_version",
     "auth",
     "egress_domains",
@@ -551,6 +560,7 @@ def parse_spec(raw: object, source: str = "connector.yaml", api_version: str | N
         display_name=c.text(m.get("display_name"), "display_name"),
         category=c.choice(m.get("category"), "category", Category),
         connection_level=c.choice(m.get("connection_level"), "connection_level", ConnectionLevel),
+        verification=c.choice(m.get("verification"), "verification", Verification),
         api_version=version,
         auth=auth,
         egress_domains=frozenset(domains),

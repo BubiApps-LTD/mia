@@ -503,6 +503,57 @@ action_events = Table(
     Index("ix_action_events_action_id", "action_id", "event_id"),
 )
 
+# --- project deletion (revision 0021, P12.17) --------------------------------------------------------------
+# Names the project ``ProjectStore.delete_project`` is removing, inside that one transaction only: the
+# triggers that keep proposals, actions, events, approvals and dispatch intents immutable let a row go only
+# while its project is named here. Outside that transaction the table is empty.
+
+project_deletions = Table(
+    "project_deletions",
+    metadata,
+    Column("project_id", Text, primary_key=True),
+)
+
+# --- lake accounts of connections and of deleted projects (revision 0023, KARAR review r1, KR9) ----------
+# ``connection_lake_accounts``: the lake accounts each connection's pulls wrote (the app's pull handler).
+# ``deleted_lake_accounts``: accounts of a deleted project's own connections that no remaining connection
+# pulls or binds; the warehouse leaves their pulls up to ``deleted_at`` out of ``raw`` (raw files stay, U-04).
+
+connection_lake_accounts = Table(
+    "connection_lake_accounts",
+    metadata,
+    Column("connection_id", Text, primary_key=True),
+    Column("source", Text, primary_key=True),
+    Column("account_id", Text, primary_key=True),
+)
+
+deleted_lake_accounts = Table(
+    "deleted_lake_accounts",
+    metadata,
+    Column("source", Text, primary_key=True),
+    Column("account_id", Text, primary_key=True),
+    Column("deleted_at", Text, primary_key=True),  # ISO 8601 UTC with microseconds
+)
+
+# --- write usage of deleted projects (revision 0022, KARAR review r1, S-05) -------------------------------
+# What a deleted project's actions still hold against the installation-wide write guardrails: applied
+# actions of the last 24 hours (counted from their application) and open manual steps (counted from the
+# deletion). ``mia.actions.guardrails.reservation`` counts them; no project id is kept.
+
+write_usage = Table(
+    "write_usage",
+    metadata,
+    Column("action_id", Text, primary_key=True),
+    Column("connection_id", Text, nullable=False),
+    Column("source", Text, nullable=False),
+    Column("entity", Text, nullable=False),
+    Column("action_type", Text, nullable=False),
+    Column("budget_increase", Text),  # decimal text, like proposal_actions.budget_increase
+    Column("budget_currency", Text),
+    Column("counted_from", Text, nullable=False),  # ISO 8601 UTC
+    Index("ix_write_usage_counted_from", "counted_from"),
+)
+
 # --- write guardrails (revision 0015, P9.02, S-05) --------------------------------------------------------
 # The master switch, enablement and numeric limits are ``settings`` keys ``writes.*``
 # (mia.actions.guardrails).

@@ -220,6 +220,7 @@ class FakePanel {
             display_name: "Example Revenue",
             category: "revenue",
             connection_level: "project",
+            verification: "account",
             auth_type: "api_key",
             notice: null,
             setup_minutes: 2,

@@ -9,22 +9,24 @@ sidebar:
 
 MIA ships 17 sources. Each page lists the fields the panel asks for, the console steps and the official guides, the streams MIA pulls and the hosts it calls. MIA only reads from them; the four ad platforms also accept changes you approve one by one (see Write actions).
 
-| Source | Category | Credential |
-|---|---|---|
-| [ECB exchange rates](/sources/ecb-fx/) | Reference data | `none` |
-| [RevenueCat](/sources/revenuecat/) | Revenue | `api_key` |
-| [App Store Connect](/sources/app-store-connect/) | Stores | `jwt_es256` |
-| [Google Play](/sources/google-play/) | Stores | `service_account` |
-| [Google Ads](/sources/google-ads/) | Ads | `oauth2_user` |
-| [Meta Ads](/sources/meta-ads/) | Ads | `api_key` |
-| [Apple Ads](/sources/apple-ads/) | Ads | `jwt_es256` |
-| [GA4 (Firebase Analytics)](/sources/ga4/) | Analytics | `service_account` |
-| [Firebase raw events (BigQuery)](/sources/bigquery-bridge/) | Analytics | `service_account` |
-| [AdMob](/sources/admob/) | Ad revenue | `oauth2_user` |
-| [AppLovin MAX](/sources/applovin-max/) | Ad revenue | `api_key` |
-| [Adapty](/sources/adapty/) | Revenue | `api_key` |
-| [Superwall](/sources/superwall/) | Revenue | `api_key` |
-| [TikTok Ads](/sources/tiktok-ads/) | Ads | `oauth2_user` |
-| [AppsFlyer](/sources/appsflyer/) | Attribution (MMP) | `api_key` |
-| [Adjust](/sources/adjust/) | Attribution (MMP) | `api_key` |
-| [Tenjin](/sources/tenjin/) | Attribution (MMP) | `api_key` |
+Docs-verified sources were checked against the official API documentation, not yet on a real account; a connector report issue from your account closes the gap.
+
+| Source | Category | Credential | Verified |
+|---|---|---|---|
+| [ECB exchange rates](/sources/ecb-fx/) | Reference data | `none` | real account |
+| [RevenueCat](/sources/revenuecat/) | Revenue | `api_key` | real account |
+| [App Store Connect](/sources/app-store-connect/) | Stores | `jwt_es256` | real account |
+| [Google Play](/sources/google-play/) | Stores | `service_account` | real account |
+| [Google Ads](/sources/google-ads/) | Ads | `oauth2_user` | real account |
+| [Meta Ads](/sources/meta-ads/) | Ads | `api_key` | docs-verified |
+| [Apple Ads](/sources/apple-ads/) | Ads | `jwt_es256` | real account |
+| [GA4 (Firebase Analytics)](/sources/ga4/) | Analytics | `service_account` | real account |
+| [Firebase raw events (BigQuery)](/sources/bigquery-bridge/) | Analytics | `service_account` | docs-verified |
+| [AdMob](/sources/admob/) | Ad revenue | `oauth2_user` | docs-verified |
+| [AppLovin MAX](/sources/applovin-max/) | Ad revenue | `api_key` | real account |
+| [Adapty](/sources/adapty/) | Revenue | `api_key` | docs-verified |
+| [Superwall](/sources/superwall/) | Revenue | `api_key` | docs-verified |
+| [TikTok Ads](/sources/tiktok-ads/) | Ads | `oauth2_user` | docs-verified |
+| [AppsFlyer](/sources/appsflyer/) | Attribution (MMP) | `api_key` | docs-verified |
+| [Adjust](/sources/adjust/) | Attribution (MMP) | `api_key` | docs-verified |
+| [Tenjin](/sources/tenjin/) | Attribution (MMP) | `api_key` | docs-verified |

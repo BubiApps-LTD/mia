@@ -41,6 +41,11 @@ The app is the writer process: its scheduler runs the saved connections' pulls n
   ``gap_streams`` is covered on the days the lake holds for this connection's own accounts
   (``lake_accounts(scope)``, every one of them, ``LakeCoverage``); other streams (snapshots, file listings,
   report instances) are not gap-scanned. A connection without an account in the lake has no coverage.
+- **Lake accounts (KARAR review r1).** Every pull the handler writes records its lake account for the
+  connection (``record_lake_account``) before the file is written, so deleting a project can leave its own
+  connections' accounts out of the warehouse. A pull whose connection was deleted while it ran stops without
+  writing (KARAR review r2). ``named_lake_accounts`` gives the accounts a connection's credential and bound
+  parts name, so deleting a project also finds the accounts its connections pulled before revision 0023.
 
 A connector without ``pull_stream_to_lake`` cannot be pulled by this version: its job stops at once with a
 message the panel shows ("Sync failed"), instead of waiting in the queue for a pull that never starts.
@@ -48,13 +53,14 @@ message the panel shows ("Sync failed"), instead of waiting in the queue for a p
 
 import inspect
 import logging
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import replace
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Final
 
 import anyio.to_thread
+import pyarrow as pa
 from sqlalchemy import Engine
 
 from mia.connectors.base.errors import ConnectorError
@@ -64,7 +70,8 @@ from mia.connectors.base.scope import NothingBound, PullScope
 from mia.connectors.base.spec import ConnectorSpec, Cursor, StreamSpec
 from mia.connectors.base.windows import pull_window
 from mia.lake.coverage import ConnectionLake, LakeCoverage
-from mia.lake.writer import LakeWriter
+from mia.lake.manifest import PullRecord
+from mia.lake.writer import LakeWriter, PullMeta
 from mia.scheduler.model import (
     Clock,
     Job,
@@ -77,13 +84,13 @@ from mia.scheduler.model import (
 )
 from mia.scheduler.queue import JobQueue, day_range
 from mia.scheduler.runner import Handler, StopJob
-from mia.state.connections import ConnectionStreamStore, credential_record_id
+from mia.state.connections import ConnectionStreamStore, credential_record_id, record_lake_account
 from mia.state.ga4 import SavedReportStore
 from mia.state.projects import Connection, ProjectStore
 from mia.state.records import SqliteRecordStore
 from mia.state.settings import get_setting, set_setting
 
-__all__ = ["PULL_KINDS", "ConnectionPulls", "shipped_connectors"]
+__all__ = ["PULL_KINDS", "ConnectionPulls", "named_lake_accounts", "shipped_connectors"]
 
 log = logging.getLogger(__name__)
 
@@ -123,6 +130,66 @@ def shipped_connectors() -> dict[str, Any]:
         if isinstance(spec, ConnectorSpec):
             found[spec.id] = connector
     return found
+
+
+def named_lake_accounts(
+    engine: Engine, credential: Credential, connectors: Connectors
+) -> Callable[[str], tuple[tuple[str, str], ...]]:
+    """The lake accounts (source, account id) a connection's saved credential and bound parts name, by
+    connection id (KARAR review r2): what its pulls write, also for pulls made before revision 0023 recorded
+    them. Empty for a connection without a credential (the demo's), a connector of another version or without
+    ``lake_accounts``, or a credential that names no account or cannot be read. Runs in the writer (U-08)."""
+
+    def accounts(connection_id: str) -> tuple[tuple[str, str], ...]:
+        snapshot = ProjectStore(engine).snapshot()
+        connection = next((c for c in snapshot.connections if c.connection_id == connection_id), None)
+        shipped = connectors().get(connection.source) if connection is not None else None
+        if connection is None or shipped is None or getattr(shipped, "lake_accounts", None) is None:
+            return ()
+        bound: dict[str, set[str]] = {}
+        for b in snapshot.bindings:
+            if b.connection_id == connection_id:
+                bound.setdefault(b.selector_type, set()).add(b.selector_value)
+        try:
+            connector = type(shipped)(dict(credential(connection_id)))
+            named = connector.lake_accounts(PullScope({k: tuple(sorted(v)) for k, v in bound.items()}))
+        except (LookupError, ConnectorError):
+            return ()
+        except Exception:
+            # an unreadable credential never blocks a deletion; the recorded and bound accounts still count
+            log.warning("connection %s: its credential could not be read for its accounts", connection_id)
+            return ()
+        return tuple((shipped.spec.id, a) for a in named)
+
+    return accounts
+
+
+class _RecordingWriter(LakeWriter):
+    """The lake writer of one connection's job: records each pull's lake account first (KARAR review r1).
+
+    A connection deleted while its pull ran (its project was deleted) writes nothing more: the pull stops
+    (``StopJob``) instead of committing data the deletion has already left out (KARAR review r2). The pull's
+    ``pulled_at`` is taken before the record, so a pull recorded just before a deletion is dated before its
+    cutoff (the deletion takes it while holding the state write lock) and stays out of the warehouse too.
+    """
+
+    def __init__(self, lake: Path, engine: Engine, connection_id: str, clock: Clock = utc_now) -> None:
+        super().__init__(lake, clock=self._stamp)
+        self._engine = engine
+        self._connection_id = connection_id
+        self._now = clock
+        self._pulled_at = clock()
+
+    def _stamp(self) -> datetime:
+        return self._pulled_at
+
+    def write_pull(self, meta: PullMeta, schema: pa.Schema, batches: Iterable[pa.RecordBatch]) -> PullRecord:
+        self._pulled_at = self._now()
+        if not record_lake_account(self._engine, self._connection_id, meta.source, meta.account_id):
+            raise StopJob(
+                f"connection {self._connection_id} was deleted while its pull ran; nothing is written"
+            )
+        return super().write_pull(meta, schema, batches)
 
 
 class ConnectionPulls:
@@ -367,7 +434,8 @@ class ConnectionPulls:
                 scope = replace(scope, bindings={**scope.bindings, selector: missing})
             extra = {"scope": scope}
         try:
-            await pull(client, LakeWriter(self._lake), job.stream, start, end, **extra)
+            writer = _RecordingWriter(self._lake, self._engine, job.source_id)
+            await pull(client, writer, job.stream, start, end, **extra)
         except NothingBound as exc:
             raise StopJob(str(exc)) from None
         try:
