@@ -43,7 +43,8 @@ The app is the writer process: its scheduler runs the saved connections' pulls n
   report instances) are not gap-scanned. A connection without an account in the lake has no coverage.
 - **Lake accounts (KARAR review r1).** Every pull the handler writes records its lake account for the
   connection (``record_lake_account``) before the file is written, so deleting a project can leave its own
-  connections' accounts out of the warehouse.
+  connections' accounts out of the warehouse. A pull whose connection was deleted while it ran stops without
+  writing (KARAR review r2).
 
 A connector without ``pull_stream_to_lake`` cannot be pulled by this version: its job stops at once with a
 message the panel shows ("Sync failed"), instead of waiting in the queue for a pull that never starts.
@@ -53,7 +54,7 @@ import inspect
 import logging
 from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import replace
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Final
 
@@ -131,15 +132,30 @@ def shipped_connectors() -> dict[str, Any]:
 
 
 class _RecordingWriter(LakeWriter):
-    """The lake writer of one connection's job: records each pull's lake account first (KARAR review r1)."""
+    """The lake writer of one connection's job: records each pull's lake account first (KARAR review r1).
 
-    def __init__(self, lake: Path, engine: Engine, connection_id: str) -> None:
-        super().__init__(lake)
+    A connection deleted while its pull ran (its project was deleted) writes nothing more: the pull stops
+    (``StopJob``) instead of committing data the deletion has already left out (KARAR review r2). The pull's
+    ``pulled_at`` is taken before the record, so a pull recorded just before a deletion is dated before its
+    cutoff (the deletion takes it while holding the state write lock) and stays out of the warehouse too.
+    """
+
+    def __init__(self, lake: Path, engine: Engine, connection_id: str, clock: Clock = utc_now) -> None:
+        super().__init__(lake, clock=self._stamp)
         self._engine = engine
         self._connection_id = connection_id
+        self._now = clock
+        self._pulled_at = clock()
+
+    def _stamp(self) -> datetime:
+        return self._pulled_at
 
     def write_pull(self, meta: PullMeta, schema: pa.Schema, batches: Iterable[pa.RecordBatch]) -> PullRecord:
-        record_lake_account(self._engine, self._connection_id, meta.source, meta.account_id)
+        self._pulled_at = self._now()
+        if not record_lake_account(self._engine, self._connection_id, meta.source, meta.account_id):
+            raise StopJob(
+                f"connection {self._connection_id} was deleted while its pull ran; nothing is written"
+            )
         return super().write_pull(meta, schema, batches)
 
 

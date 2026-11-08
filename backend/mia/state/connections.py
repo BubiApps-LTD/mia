@@ -69,9 +69,10 @@ def write_credential_record_id(connection_id: str) -> str:
     return f"connection_write.{connection_id}"
 
 
-def record_lake_account(engine: Engine, connection_id: str, source: str, account_id: str) -> None:
-    """Note that ``connection_id``'s pulls write the lake account (``source``, ``account_id``); a connection
-    deleted meanwhile (a job still running when its project was deleted) records nothing."""
+def record_lake_account(engine: Engine, connection_id: str, source: str, account_id: str) -> bool:
+    """Note that ``connection_id``'s pulls write the lake account (``source``, ``account_id``); False when the
+    connection is gone (a job still running when its project was deleted): nothing is recorded, and the
+    pull must not be written (KARAR review r2)."""
     c, la = connections.c, connection_lake_accounts.c
     present = select(literal(connection_id), literal(source), literal(account_id)).where(
         exists().where(c.connection_id == connection_id)
@@ -81,6 +82,9 @@ def record_lake_account(engine: Engine, connection_id: str, source: str, account
             insert(connection_lake_accounts)
             .from_select([la.connection_id, la.source, la.account_id], present)
             .on_conflict_do_nothing()
+        )
+        return (
+            conn.execute(select(c.connection_id).where(c.connection_id == connection_id)).first() is not None
         )
 
 

@@ -20,6 +20,7 @@ import pytest
 from sqlalchemy import Engine
 
 from mia.connectors.base import make_client
+from mia.connectors.base.http import Request, Response
 from mia.connectors.pulls import ConnectionPulls
 from mia.connectors.superwall import SuperwallConnector
 from mia.connectors.superwall.connector import DOCS_APP
@@ -28,6 +29,7 @@ from mia.lake.compaction import Compactor
 from mia.lake.manifest import LakeIndex
 from mia.lake.writer import LakeWriter, PullMeta
 from mia.scheduler import Job, JobKind, JobStatus, Priority
+from mia.scheduler.runner import StopJob
 from mia.state import open_state, state_path
 from mia.state.connections import credential_record_id
 from mia.state.project_deletion import delete_project
@@ -187,3 +189,40 @@ def test_a_compaction_file_serves_only_the_rows_of_its_published_pulls(tmp_path:
         attach_lake(conn, lake, {}, deleted)
         assert conn.execute("SELECT key FROM raw.adapty__paywall_events").fetchall() == [("after",)]
         assert conn.execute("SELECT count(*) FROM raw.published_pulls").fetchone() == (1,)
+
+
+class _DeletingApi:
+    """The Query API that deletes the connection's project while the pull waits for its answer."""
+
+    def __init__(self, engine: Engine) -> None:
+        self._engine = engine
+        self._api = FakeSuperwallApi()
+        self._deleted = False
+
+    async def __call__(self, request: Request) -> Response:
+        if not self._deleted:
+            self._deleted = True
+            delete_project(self._engine, "p-gone")
+        return await self._api(request)
+
+
+async def test_a_pull_running_when_its_project_is_deleted_writes_nothing(
+    engine: Engine, data_dir: Path
+) -> None:
+    lake = data_dir / "lake"
+    shipped = SuperwallConnector()
+    pulls = ConnectionPulls(
+        engine,
+        lake,
+        lambda _connection_id: docs_credential(),
+        lambda: {shipped.spec.id: shipped},
+        lambda _engine: None,
+        transport=_DeletingApi(engine),
+        clock=lambda: NOW,
+    )
+    job = Job(1, JobKind.PULL, OWN, "events", *WINDOW, Priority.PULL, 1, JobStatus.RUNNING)
+    with pytest.raises(StopJob):
+        await pulls.handle(job)
+    assert LakeIndex.read(lake).pulls == ()
+    with _build(engine, data_dir) as conn:
+        assert _rows(conn, PAYWALL) == 0

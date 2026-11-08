@@ -174,7 +174,8 @@ def delete_project(
     engine: Engine, project_id: str, *, clock: Callable[[], datetime] | None = None
 ) -> DeletedProject:
     """Remove ``project_id`` and every row that belongs to it in one transaction (see the module doc)."""
-    moment = (clock or (lambda: datetime.now(UTC)))()
+    clock = clock or (lambda: datetime.now(UTC))
+    moment = clock()
     now, since = _iso(moment), _iso(moment - WINDOW)
     a = proposal_actions.c
     with engine.begin() as conn:
@@ -223,9 +224,11 @@ def delete_project(
         conn.execute(delete(action_proposals).where(action_proposals.c.project_id == project_id))
         conn.execute(delete(project_deletions).where(project_deletions.c.project_id == project_id))
 
-        # the lake accounts only its own connections hold leave the warehouse (raw files stay, U-04)
+        # the lake accounts only its own connections hold leave the warehouse (raw files stay, U-04); the
+        # cutoff is taken while this transaction holds the write lock, so a pull recorded before it is dated
+        # before it and a pull recorded after it finds its connection gone (KARAR review r2)
         if owned:
-            _leave_out_lake_accounts(conn, project_id, owned, moment.astimezone(UTC).isoformat())
+            _leave_out_lake_accounts(conn, project_id, owned, clock().astimezone(UTC).isoformat())
 
         # the project's own registrations
         conn.execute(delete(cv_schemas).where(cv_schemas.c.project_id == project_id))
