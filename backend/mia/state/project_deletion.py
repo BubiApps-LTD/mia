@@ -19,6 +19,13 @@ are installation records. Raw lake files are never touched (U-04): the next ware
 ``project_id`` from the remaining bindings (U-09), so the project's warehouse rows are gone from the next
 published generation; a rebuild from raw gives the same result.
 
+The write guardrails are installation-wide safety limits counted from the action history (S-05), so before
+the history goes, what its actions still hold is copied into ``write_usage`` (KARAR review r1): every
+applied action of the last 24 hours (counted from its application) and every manual step not closed yet
+(counted from now), with no project id. ``mia.actions.guardrails.reservation`` keeps counting them for the
+same windows, so a deletion never frees room for another project's writes; rows older than 24 hours are
+pruned here.
+
 A project whose approved ad change is still running or whose outcome is unknown is refused
 (``ProjectConflictError``): the approval engine must settle it first (S-05).
 """
@@ -28,8 +35,10 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Final
 
-from sqlalchemy import Engine, delete, exists, func, insert, or_, select, update
+from sqlalchemy import Connection as SAConnection
+from sqlalchemy import Engine, and_, case, delete, exists, func, insert, literal, or_, select, update
 
+from mia.actions.guardrails import APPLIED, WINDOW
 from mia.scheduler.model import JobStatus
 from mia.state.connections import write_credential_record_id
 from mia.state.projects import ProjectConflictError, ProjectNotFoundError
@@ -57,12 +66,15 @@ from mia.state.schema import (
     stream_schedule,
     vault_records,
     write_budget_limits,
+    write_usage,
 )
 
 __all__ = ["IN_FLIGHT", "DeletedProject", "delete_project"]
 
 IN_FLIGHT: Final = ("approved", "dispatching", "unknown")
 """Action statuses whose ad change may be running now or has an unknown outcome (S-05)."""
+MANUAL: Final = "manual_required"
+"""A manual step reserves the guardrails until it is closed; deleted, it keeps counting from the deletion."""
 
 
 @dataclass(frozen=True)
@@ -78,11 +90,57 @@ def _iso(moment: datetime) -> str:
     return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def _keep_write_usage(conn: SAConnection, project_id: str, now: str, since: str) -> None:
+    a, e = proposal_actions.c, action_events.c
+    applied_at = (
+        select(e.action_id, func.max(e.at).label("at"))
+        .where(e.to_status.in_(sorted(APPLIED)))
+        .group_by(e.action_id)
+        .subquery()
+    )
+    counted_from = case((a.status == MANUAL, literal(now)), else_=applied_at.c.at)
+    held = (
+        select(
+            a.action_id,
+            a.connection_id,
+            a.source,
+            a.entity,
+            a.action_type,
+            a.budget_increase,
+            a.budget_currency,
+            counted_from,
+        )
+        .outerjoin(applied_at, applied_at.c.action_id == a.action_id)
+        .where(
+            a.project_id == project_id,
+            or_(a.status == MANUAL, and_(a.status.in_(sorted(APPLIED)), applied_at.c.at >= since)),
+        )
+    )
+    u = write_usage.c
+    conn.execute(delete(write_usage).where(u.counted_from < since))
+    conn.execute(
+        insert(write_usage).from_select(
+            [
+                u.action_id,
+                u.connection_id,
+                u.source,
+                u.entity,
+                u.action_type,
+                u.budget_increase,
+                u.budget_currency,
+                u.counted_from,
+            ],
+            held,
+        )
+    )
+
+
 def delete_project(
     engine: Engine, project_id: str, *, clock: Callable[[], datetime] | None = None
 ) -> DeletedProject:
     """Remove ``project_id`` and every row that belongs to it in one transaction (see the module doc)."""
-    now = _iso((clock or (lambda: datetime.now(UTC)))())
+    moment = (clock or (lambda: datetime.now(UTC)))()
+    now, since = _iso(moment), _iso(moment - WINDOW)
     a = proposal_actions.c
     with engine.begin() as conn:
         if (
@@ -117,6 +175,9 @@ def delete_project(
                 .order_by(connections.c.connection_id)
             ).scalars()
         )
+
+        # the guardrail usage the history still holds outlives it (S-05); expired usage is pruned
+        _keep_write_usage(conn, project_id, now, since)
 
         # write proposals and their audit: allowed only while the project is named in project_deletions
         conn.execute(insert(project_deletions).values(project_id=project_id))

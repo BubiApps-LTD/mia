@@ -13,6 +13,7 @@ session and CSRF and then serves 404 for the deleted project.
 import sqlite3
 from collections.abc import Iterator
 from datetime import UTC, datetime
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +21,16 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import Engine, text
 
+from mia.actions.guardrails import (
+    LIMIT_DEFAULTS,
+    GuardrailSettings,
+    GuardrailViolation,
+    Planned,
+    Reservation,
+    evaluate,
+    reservation,
+)
+from mia.actions.spec import Impact
 from mia.app import create_app
 from mia.mcp.tokens import TokenStore
 from mia.panel_api.security import CSRF_HEADER, SESSION_COOKIE, csrf_token
@@ -56,7 +67,18 @@ def _count(engine: Engine, table: str, where: str = "1 = 1", **params: object) -
         return int(conn.execute(text(f"SELECT count(*) FROM {table} WHERE {where}"), params).scalar_one())  # noqa: S608 - test tables
 
 
-def _proposal(engine: Engine, project: str, connection: str, n: int, status: str = "applied") -> str:
+def _proposal(
+    engine: Engine,
+    project: str,
+    connection: str,
+    n: int,
+    status: str = "applied",
+    *,
+    action_type: str = "set_status",
+    entity: str = "campaign/1",
+    increase: str | None = None,
+    at: str = NOW,
+) -> str:
     """One proposal with one action, two audit events, an approval and a released dispatch intent."""
     proposal, action, approval = f"prop-{project}-{n}", f"act-{project}-{n}", f"appr-{project}-{n}"
     _exec(
@@ -72,15 +94,19 @@ def _proposal(engine: Engine, project: str, connection: str, n: int, status: str
         "INSERT INTO proposal_actions (action_id, proposal_id, seq, project_id, connection_id, source,"
         " entity, entity_kind, campaign_id, action_type, params, before_state, after_state, inverse,"
         " warnings,"
-        " live_read_at, payload_digest, status, updated_at) VALUES (:a, :p, 1, :proj, :conn,"
-        " 'meta_ads', 'campaign/1', 'campaign', '1', 'set_status', '{}', '{}', '{}', '{}', '[]', :now, 'd',"
-        " :status, :now)",
+        " live_read_at, payload_digest, status, updated_at, budget_increase, budget_currency) VALUES (:a,"
+        " :p, 1, :proj, :conn, 'meta_ads', :entity, 'campaign', '1', :type, '{}', '{}', '{}', '{}', '[]',"
+        " :now, 'd', :status, :now, :inc, :cur)",
         a=action,
         p=proposal,
         proj=project,
         conn=connection,
         status=status,
         now=NOW,
+        entity=entity,
+        type=action_type,
+        inc=increase,
+        cur=None if increase is None else "USD",
     )
     for to_status in ("pending_approval", status):
         _exec(
@@ -88,7 +114,7 @@ def _proposal(engine: Engine, project: str, connection: str, n: int, status: str
             "INSERT INTO action_events (action_id, at, to_status, actor) VALUES (:a, :now, :s, 'system')",
             a=action,
             s=to_status,
-            now=NOW,
+            now=at,
         )
     _exec(
         engine,
@@ -275,6 +301,44 @@ def test_the_history_triggers_still_refuse_any_other_delete(engine: Engine) -> N
             _exec(engine, sql)
     delete_project(engine, "p-gone")
     assert _count(engine, "action_events", "action_id = 'act-p-stay-1'") == 2
+
+
+def test_the_deleted_history_keeps_counting_against_the_write_guardrails(engine: Engine) -> None:
+    """KARAR review r1: the daily action limit, the account increase limit and Meta's hourly budget change
+    limit are installation-wide safety limits (S-05). The deleted project's applied actions keep counting
+    until their window ends, so deleting a project never frees room for another project's writes."""
+    _proposal(
+        engine, "p-gone", "conn-meta", 3, action_type="set_daily_budget", entity="adset/9", increase="10.5"
+    )
+    _proposal(engine, "p-gone", "conn-meta", 4, at="2026-11-06T10:00:00Z")  # out of the 24 h window
+    _proposal(engine, "p-gone", "conn-meta", 5, status="manual_required")
+    soon = datetime(2026, 11, 8, 10, 30, tzinfo=UTC)
+
+    def held(moment: datetime) -> Reservation:
+        with engine.connect() as conn:
+            return reservation(conn, moment)
+
+    before = held(soon)
+    assert before.actions == 4  # gone-1, gone-3, gone-5 (manual step) and stay-1
+    delete_project(engine, "p-gone", clock=lambda: soon)
+    after = held(soon)
+    assert after.actions == before.actions
+    assert after.increase == before.increase == {("conn-meta", "USD"): Decimal("10.5")}
+    assert after.budget_changes == before.budget_changes == {("meta_ads", "conn-meta", "adset/9"): 1}
+    # the stay project's next action is still refused at a daily limit of 4
+    plan = [Planned("conn-meta", "meta_ads", "set_status", "campaign/2", "campaign", Impact())]
+    settings = GuardrailSettings(
+        master_switch=True,
+        enabled=frozenset({("meta_ads", "set_status")}),
+        limits={**LIMIT_DEFAULTS, "actions_applied_per_day": 4},
+    )
+    (verdict,) = evaluate(settings, plan, after)
+    assert isinstance(verdict, GuardrailViolation)
+    # the hourly rule ends after an hour, every usage after 24 hours from its application
+    assert held(datetime(2026, 11, 8, 11, 1, tzinfo=UTC)).budget_changes == {}
+    later = held(datetime(2026, 11, 9, 10, 31, tzinfo=UTC))
+    assert later.increase == {}
+    assert later.actions == 0
 
 
 @pytest.mark.parametrize("status", ["approved", "dispatching", "unknown"])

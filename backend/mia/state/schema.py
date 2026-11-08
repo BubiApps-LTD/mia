@@ -514,6 +514,25 @@ project_deletions = Table(
     Column("project_id", Text, primary_key=True),
 )
 
+# --- write usage of deleted projects (revision 0022, KARAR review r1, S-05) -------------------------------
+# What a deleted project's actions still hold against the installation-wide write guardrails: applied
+# actions of the last 24 hours (counted from their application) and open manual steps (counted from the
+# deletion). ``mia.actions.guardrails.reservation`` counts them; no project id is kept.
+
+write_usage = Table(
+    "write_usage",
+    metadata,
+    Column("action_id", Text, primary_key=True),
+    Column("connection_id", Text, nullable=False),
+    Column("source", Text, nullable=False),
+    Column("entity", Text, nullable=False),
+    Column("action_type", Text, nullable=False),
+    Column("budget_increase", Text),  # decimal text, like proposal_actions.budget_increase
+    Column("budget_currency", Text),
+    Column("counted_from", Text, nullable=False),  # ISO 8601 UTC
+    Index("ix_write_usage_counted_from", "counted_from"),
+)
+
 # --- write guardrails (revision 0015, P9.02, S-05) --------------------------------------------------------
 # The master switch, enablement and numeric limits are ``settings`` keys ``writes.*``
 # (mia.actions.guardrails).
