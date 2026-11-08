@@ -266,14 +266,20 @@ async def login(body: LoginRequest, request: Request, response: Response) -> Aut
     _check_rate_limit(auth, client)
     if auth.setup_required():
         raise HTTPException(status.HTTP_409_CONFLICT, "set the admin password first")
-    accepted = auth.verify_password(body.password)
+    credential = auth.check_password(body.password)
+    accepted = credential is not None
     if accepted and auth.totp_enabled():
         accepted = body.totp_code is not None and auth.verify_totp(body.totp_code)
     if not accepted:
         auth.limiter.failure(client)
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, _BAD_LOGIN)
+    try:
+        # Bound to the password version checked above: a reset or change in between refuses the session.
+        token, _ = auth.create_session(request.headers.get("user-agent"), credential)
+    except AuthError:
+        auth.limiter.failure(client)
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, _BAD_LOGIN) from None
     auth.limiter.success(client)
-    token, _ = auth.create_session(request.headers.get("user-agent"))
     _set_session_cookie(request, response, auth, token)
     return _status(auth, token)
 
@@ -327,10 +333,10 @@ async def change_password(
     auth = _auth(request)
     _confirm_password(request, auth, body.current_password)
     try:
-        auth.change_password(body.new_password)
+        credential = auth.change_password(body.new_password)
+        token, _ = auth.create_session(request.headers.get("user-agent"), credential)
     except AuthError as exc:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from None
-    token, _ = auth.create_session(request.headers.get("user-agent"))
     _set_session_cookie(request, response, auth, token)
     return _status(auth, token)
 

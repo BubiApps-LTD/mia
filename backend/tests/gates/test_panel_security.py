@@ -12,6 +12,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
+from argon2 import PasswordHasher
 from fastapi.openapi.utils import get_openapi
 from fastapi.testclient import TestClient
 
@@ -27,6 +28,7 @@ from mia.panel_api.security import (
     LoginRateLimiter,
     PanelAuth,
     csrf_token,
+    reset_admin_password,
     totp_code,
 )
 from mia.state.settings import set_public_url
@@ -262,6 +264,33 @@ def test_password_change_revokes_every_other_session(admin: TestClient) -> None:
     assert admin.get("/api/auth/sessions").status_code == 200  # the changer got a fresh session
     other.cookies.clear()
     assert _login(other) == 401
+    assert _login(other, new) == 200
+
+
+def test_a_reset_during_an_old_password_login_leaves_no_live_session(
+    admin: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """P12 review r1: ``mia reset-password`` finishing between a login's password check and its session
+    insert must not leave a session made with the old password."""
+    auth = admin.app.state.panel_auth  # type: ignore[attr-defined]
+    new = "a reset password from the shell"
+    original = PasswordHasher.verify
+    raced: list[bool] = []
+
+    def verify_then_reset(self: PasswordHasher, stored: str | bytes, password: str | bytes) -> bool:
+        result = original(self, stored, password)
+        if not raced:  # the reset completes (hash swapped, sessions revoked) right after the old check
+            raced.append(True)
+            reset_admin_password(auth.engine, new, now=auth.now())
+        return result
+
+    monkeypatch.setattr(PasswordHasher, "verify", verify_then_reset)
+    other = TestClient(admin.app)
+    assert _login(other) == 401
+    assert raced == [True]
+    assert other.get("/api/auth/status").json()["authenticated"] is False
+    assert auth.sessions() == []
+    monkeypatch.setattr(PasswordHasher, "verify", original)
     assert _login(other, new) == 200
 
 
