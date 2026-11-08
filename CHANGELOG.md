@@ -15,6 +15,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - The panel: setup wizard with demo mode, projects and apps, source cards, repositories, proposals, MCP tokens and settings.
 - Public repository files: README with a three-step install, CONTRIBUTING with the connector guide, Code of Conduct, security policy, issue and pull request templates and this changelog.
 - A docs-verified label for the connectors not yet checked on a real account (AdMob, Meta Ads, TikTok Ads, Adapty, Superwall, AppsFlyer, Adjust, Tenjin, BigQuery bridge) in the source catalog, README, site and panel, and a connector report issue form.
+- `mia reset-password` for a forgotten panel admin password (`docker exec -it mia mia reset-password`): prompts twice without echo, signs out every panel session and keeps two-factor sign-in; the sign-in page names the command.
 
 ### Security
 

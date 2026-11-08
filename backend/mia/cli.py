@@ -11,7 +11,9 @@ connector from the real API with the maintainer's credential, stores nothing and
 (``mia.connectors.livecheck``). ``dev site-reference`` (P12.05) writes the generated pages of the getmia.dev
 site (data dictionary, MCP tool reference, source guides, client snippets; ``mia.sitegen``); ``--check``
 only compares and exits 1 on drift. ``demo`` (P1.13) writes the synthetic demo world into the lake
-and the project model, plus the seeded known-truths file; ``reset-password`` arrives with its task.
+and the project model, plus the seeded known-truths file. ``reset-password`` (P12.16, R-22) sets a new panel
+admin password from inside the container (``docker exec -it mia mia reset-password``): it prompts twice
+without echo, applies the panel's password policy, revokes every panel session and leaves TOTP as it was.
 ``backup`` (P10.05) takes a generation-boundary backup: without ``--out`` a local one in ``<data
 dir>/backups`` (the newest ``backup.keep`` are kept), ``--out FILE`` a full archive with the lake, ``--out
 DIR`` an incremental lake copy plus an archive in that folder; ``restore`` checks a backup and restores it,
@@ -30,12 +32,15 @@ and paths only, never key material or a credential value.
 
 import argparse
 import asyncio
+import getpass
 import json
 import os
 import sys
 from collections.abc import Sequence
 from datetime import UTC, date, datetime
 from pathlib import Path
+
+from sqlalchemy import Engine, select
 
 from mia import sitegen
 from mia.backup import BackupError, create_backup, prune_local, restore_backup
@@ -65,10 +70,12 @@ from mia.mcp import bridge
 from mia.mcp.audit import RECENT_DEFAULT, RECENT_MAX, AuditLog
 from mia.mcp.mcpb import build_mcpb
 from mia.mcp.tokens import TokenError, TokenStore, client_snippets, endpoint_url
+from mia.panel_api.security import AuthError, reset_admin_password
 from mia.state import MigrationError, SqliteRecordStore, data_dir, open_state, state_path
 from mia.state.action_log import applied_changes
 from mia.state.generations import GenerationStore
 from mia.state.projects import ProjectModelError, ProjectStore
+from mia.state.schema import panel_admin
 from mia.state.settings import backup_keep, public_url
 from mia.vault import MasterKeyError, RecordStore, VaultError, master_key_path
 from mia.vault.rotate import rotate_key
@@ -303,6 +310,40 @@ def _rotate_key(args: argparse.Namespace, store: RecordStore) -> int:
     return 0
 
 
+def _reset_password(args: argparse.Namespace) -> int:
+    """Prompt twice without echo, then set the admin password and sign out every panel session."""
+    engine = open_state(state_path(_folder(args)))
+    try:
+        if not _admin_exists(engine):
+            raise AuthError("no admin password is set yet: open the panel and finish the setup wizard")
+        try:
+            password = getpass.getpass("New admin password: ")
+            repeated = getpass.getpass("Repeat the new password: ")
+        except (KeyboardInterrupt, EOFError):
+            print("\nmia reset-password: cancelled, password unchanged", file=sys.stderr)
+            return 1
+        if password != repeated:
+            raise AuthError("the passwords do not match; password unchanged")
+        reset_admin_password(engine, password)
+        totp = _totp_on(engine)
+    finally:
+        engine.dispose()
+    print("admin password reset: every panel session was signed out, sign in again with the new password")
+    if totp:
+        print("two-factor sign-in stays on: the authenticator code is still needed")
+    return 0
+
+
+def _admin_exists(engine: Engine) -> bool:
+    with engine.connect() as conn:
+        return conn.execute(select(panel_admin.c.admin_id)).first() is not None
+
+
+def _totp_on(engine: Engine) -> bool:
+    with engine.connect() as conn:
+        return bool(conn.execute(select(panel_admin.c.totp_enabled)).scalar())
+
+
 def _mcp_token(args: argparse.Namespace) -> int:
     engine = open_state(state_path(_folder(args)))
     try:
@@ -518,6 +559,11 @@ def _parser() -> argparse.ArgumentParser:
         help="write the new key to this file instead of replacing the key file (needed when the key is a "
         "read-only Docker secret); install it as the secret afterwards",
     )
+    reset = commands.add_parser(
+        "reset-password",
+        help="set a new panel admin password (prompts twice, no echo) and sign out every panel session",
+    )
+    reset.add_argument("--data-dir", help=data_help)
     token = commands.add_parser("mcp-token", help="create, list or revoke MCP bearer tokens (S-03)")
     token_commands = token.add_subparsers(dest="subcommand", required=True)
     create = token_commands.add_parser(
@@ -667,6 +713,8 @@ def main(
             return _backup(args)
         if args.command == "restore":
             return _restore(args)
+        if args.command == "reset-password":
+            return _reset_password(args)
         if args.command == "mcp-token":
             return _mcp_token(args)
         if args.command == "mcp-calls":
@@ -687,6 +735,7 @@ def main(
         ProjectModelError,
         LakeWriteError,
         TokenError,
+        AuthError,
         OSError,
     ) as exc:
         detail = exc.strerror if isinstance(exc, OSError) and exc.strerror else str(exc)

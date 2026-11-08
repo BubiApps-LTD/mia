@@ -48,6 +48,7 @@ __all__ = [
     "PanelAuth",
     "PanelSession",
     "csrf_token",
+    "reset_admin_password",
     "totp_code",
 ]
 
@@ -96,6 +97,35 @@ def csrf_token(session_token: str) -> str:
 def check_password_policy(password: str) -> None:
     if not PASSWORD_MIN <= len(password) <= PASSWORD_MAX:
         raise AuthError(f"the password must be {PASSWORD_MIN} to {PASSWORD_MAX} characters long")
+
+
+def _revoke_all_sessions(engine: Engine, moment: datetime) -> None:
+    with engine.begin() as conn:
+        conn.execute(
+            update(panel_sessions)
+            .where(panel_sessions.c.revoked_at.is_(None))
+            .values(revoked_at=_iso(moment))
+        )
+
+
+def reset_admin_password(engine: Engine, new_password: str, *, now: datetime | None = None) -> None:
+    """``mia reset-password`` (P12.16, R-22): set a new admin password without the old one or a TOTP code.
+
+    Shell access to the container is the authority, so no master key is needed. Every panel session is
+    revoked; TOTP stays as it was (enabled with the same secret). Refused before the setup wizard set the
+    first password.
+    """
+    check_password_policy(new_password)
+    moment = now if now is not None else datetime.now(UTC)
+    with engine.begin() as conn:
+        result = conn.execute(
+            update(panel_admin)
+            .where(panel_admin.c.admin_id == 1)
+            .values(password_hash=_HASHER.hash(new_password), updated_at=_iso(moment))
+        )
+        if result.rowcount != 1:
+            raise AuthError("no admin password is set yet: open the panel and finish the setup wizard")
+    _revoke_all_sessions(engine, moment)
 
 
 # --- TOTP (RFC 6238) ------------------------------------------------------------------------------------
@@ -432,12 +462,7 @@ class PanelAuth:
         return result.rowcount == 1
 
     def revoke_all(self) -> None:
-        with self.engine.begin() as conn:
-            conn.execute(
-                update(panel_sessions)
-                .where(panel_sessions.c.revoked_at.is_(None))
-                .values(revoked_at=_iso(self.now()))
-            )
+        _revoke_all_sessions(self.engine, self.now())
 
     def purge_expired(self) -> int:
         """Delete sessions that can no longer authenticate (expired or revoked more than a day ago)."""

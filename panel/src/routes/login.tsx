@@ -9,8 +9,10 @@ import { BrandLogo } from "@/components/brand-logo";
 import { LoginForm } from "@/components/login-form";
 import { useResolvedTheme } from "@/theme/theme";
 
-/** What to do about a forgotten password (R-22), shown under the sign-in button. */
-const PASSWORD_HELP = "Forgot your password? Ask the server owner to reset it with the MIA CLI.";
+/** What to do about a forgotten password (R-22, P12.16), shown under the sign-in button. */
+const PASSWORD_HELP = "Forgot your password? Reset it on the server:";
+/** The real command (`backend/mia/cli.py`, P12.16); the shell test checks the CLI still has it. */
+const RESET_PASSWORD_COMMAND = "docker exec -it mia mia reset-password";
 
 /** The sign-in page (P13.22, V-14): a centered card with the MIA logo, every return visit starts here. */
 export function LoginPage() {
@@ -42,10 +44,10 @@ export function LoginPage() {
             .then(() => navigate({ to: "/" }));
         }}
       />
-      {/* P13.28 (R-22): recovery guidance. MIA has no reset-password command yet (TODO P12.16);
-          when it lands, this line names the real command. */}
+      {/* P13.28 (R-22), P12.16: recovery guidance names the real CLI command. */}
       <p className="text-center text-sm text-muted-foreground" data-password-help="">
-        {PASSWORD_HELP}
+        {PASSWORD_HELP}{" "}
+        <code className="font-mono text-xs break-all">{RESET_PASSWORD_COMMAND}</code>
       </p>
     </section>
   );

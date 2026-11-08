@@ -439,14 +439,14 @@ describe("redirects and the frame outside the shell (P13.04)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Hide password" }));
     expect(password).toHaveAttribute("type", "password");
     expect(screen.getByRole("button", { name: "Sign in" })).toHaveClass("w-full");
-    // P13.28 (R-22): recovery guidance under the button; no made-up command (none exists yet)
+    // P13.28 (R-22), P12.16: recovery guidance under the button names the real CLI command
     expect(card).toHaveTextContent(
-      "Forgot your password? Ask the server owner to reset it with the MIA CLI.",
+      "Forgot your password? Reset it on the server: docker exec -it mia mia reset-password",
     );
-    // the day `mia reset-password` exists, this fails and the line must name the real command
+    expect(within(card).getByText("docker exec -it mia mia reset-password").tagName).toBe("CODE");
+    // the command must exist in the CLI; renaming or dropping it fails here
     const cli = readFileSync(resolve(process.cwd(), "../backend/mia/cli.py"), "utf8");
-    expect(cli).not.toMatch(/add_parser\(\s*"reset-password"/);
-    expect(card).not.toHaveTextContent(/reset-password/);
+    expect(cli).toMatch(/add_parser\(\s*"reset-password"/);
     await expectAccessible();
   });
 
