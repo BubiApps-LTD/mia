@@ -340,6 +340,8 @@ def test_tsv_parsing_rules() -> None:
         ({"Developer Proceeds": "abc"}, "not a number"),
         ({"Customer Price": "0.0000000001"}, "exact amount"),
         ({"Customer Currency": "usd"}, "ISO 4217"),
+        ({"Currency of Proceeds": "", "Developer Proceeds": "1.99"}, "ISO 4217"),
+        ({"Customer Currency": "", "Customer Price": "2.99"}, "ISO 4217"),
         ({"Country Code": "USA"}, "ISO 3166"),
         ({"Begin Date": "2026-01-05"}, "MM/DD/YYYY"),
         ({"Begin Date": "01/08/2026"}, "after End Date"),
@@ -356,6 +358,9 @@ def test_a_sales_line_the_model_cannot_cast_is_a_bad_response(change: dict[str, 
     }  # fmt: skip
     line = sales_line(date(2026, 1, 5), SKU="S", **cells)
     assert len(report_rows(SALES_SUMMARY, tsv(SALES_COLUMNS, [line]), date(2026, 1, 5), "f")) == 1
+    # Apple leaves Currency of Proceeds blank (a single space in the TSV) on 0.00 free-download lines (P4.25).
+    free_blank = {**line, "Developer Proceeds": "0.00", "Currency of Proceeds": " "}
+    assert len(report_rows(SALES_SUMMARY, tsv(SALES_COLUMNS, [free_blank]), date(2026, 1, 5), "f")) == 1
     with pytest.raises(BadResponse, match=problem):
         report_rows(SALES_SUMMARY, tsv(SALES_COLUMNS, [{**line, **change}]), date(2026, 1, 5), "f")
     with pytest.raises(BadResponse, match="lacks the columns"):

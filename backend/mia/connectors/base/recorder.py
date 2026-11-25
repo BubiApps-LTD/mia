@@ -33,6 +33,7 @@ connector pulls from a fixture exactly as it pulls from the source.
 
 import codecs
 import csv
+import gzip
 import hashlib
 import hmac
 import io
@@ -335,6 +336,14 @@ class FixtureRedactor:
             raise RecordingRefused(f"unsupported body type {type(body).__name__}")
         ctype = next((v for k, v in headers.items() if k.lower() == "content-type"), "").lower()
         raw = bytes(body)
+        # Gzipped text reports (Apple's application/a-gzip Sales & Trends TSV files) are decompressed so
+        # every cell can be redacted and kept as plain text; corrupt gzip or binary content is still refused.
+        gzipped = "gzip" in ctype and raw[:2] == b"\x1f\x8b"
+        if gzipped:
+            try:
+                raw = gzip.decompress(raw)
+            except (OSError, EOFError):
+                raise RecordingRefused(f"a {ctype} body cannot be redacted") from None
         # UTF-16 text (Play's report bucket files, ``charset=utf-16le``) is kept as text; a replay serves it
         # back as UTF-8, which every reader that accepts UTF-16 also reads
         utf16 = "utf-16" in ctype or raw[:2] in (codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)
@@ -344,12 +353,12 @@ class FixtureRedactor:
             elif utf16:
                 text = raw.decode("utf-16-be" if "utf-16be" in ctype else "utf-16-le")
             else:
-                text = raw.decode("utf-8")
+                text = raw.decode("utf-8-sig" if gzipped else "utf-8")
         except UnicodeDecodeError:
             raise RecordingRefused(
                 f"a non-text body ({ctype or 'no content type'}) cannot be redacted"
             ) from None
-        if ctype and not any(t in ctype for t in _TEXT_TYPES):
+        if not gzipped and ctype and not any(t in ctype for t in _TEXT_TYPES):
             raise RecordingRefused(f"a {ctype} body cannot be redacted")
         try:
             decoded = json.loads(text)
@@ -359,6 +368,8 @@ class FixtureRedactor:
             return {"json": self.json(decoded)}
         if "csv" in ctype or "tab-separated" in ctype:
             return {"text": self.delimited(text, "\t" if "tab" in ctype else ",")}
+        if gzipped and "\t" in text.split("\n", 1)[0]:
+            return {"text": self.delimited(text, "\t")}
         if FORM_TYPE in ctype:
             return {"text": self.query(self.text(text))}
         return {"text": self.text(text)}

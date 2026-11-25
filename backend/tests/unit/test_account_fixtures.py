@@ -18,6 +18,7 @@
   ``freeform_<package>.csv`` with no month in the name (one cumulative file per app).
 """
 
+import gzip
 import json
 import re
 from datetime import UTC, date, datetime
@@ -27,6 +28,7 @@ from urllib.parse import unquote, urlsplit
 
 import pytest
 
+from mia.connectors.app_store_connect.connector import AppStoreConnectConnector
 from mia.connectors.base import AuthError, BadResponse, Request, Response, make_client
 from mia.connectors.base.readonly import ReadOnlyTransport
 from mia.connectors.base.recorder import (
@@ -65,8 +67,10 @@ from mia.connectors.revenuecat.fake import DOCS_SAMPLE, FakeRevenueCatApi
 from mia.lake.writer import LakeWriter
 
 WINDOW = (date(2026, 10, 31), date(2026, 11, 2))
+ASC_WINDOW = (date(2026, 11, 21), date(2026, 11, 23))
 RC_FIXTURE = account_fixture("revenuecat", "2026-10-31_2026-11-02.json")
 PLAY_FIXTURE = account_fixture("google_play", "2026-10-31_2026-11-02.json")
+ASC_FIXTURE = account_fixture("app_store_connect", "2026-11-21_2026-11-23.json")
 CANCELLATION_COLUMNS = ("Cancellation Date", "Sku Id", "Country", "Response")
 
 
@@ -89,7 +93,11 @@ def strings(value: Any) -> list[str]:
 
 
 def test_account_fixtures_are_marked_and_pass_the_leak_scan_with_the_connector_rules() -> None:
-    for path, connector in ((RC_FIXTURE, RevenueCatConnector()), (PLAY_FIXTURE, GooglePlayConnector())):
+    for path, connector in (
+        (RC_FIXTURE, RevenueCatConnector()),
+        (PLAY_FIXTURE, GooglePlayConnector()),
+        (ASC_FIXTURE, AppStoreConnectConnector()),
+    ):
         document = _account(path)
         assert document["fixture_origin"] == ACCOUNT_ORIGIN, path
         assert document["connector"] == connector.id
@@ -155,6 +163,37 @@ async def test_google_play_account_fixture_replays_through_the_live_probe(
     downloaded = [(day, key) for day, key in rows if day and key.endswith("_overview.csv")]
     assert {key.split(":", 1)[0] for _d, key in downloaded} == {"stats_installs", "stats_crashes"}
     assert all(date.fromisoformat(day) for day, _key in downloaded)
+
+
+async def test_asc_account_fixture_replays_through_pull(monkeypatch: pytest.MonkeyPatch) -> None:
+    document = _account(ASC_FIXTURE)
+    urls = [urlsplit(e["request"]["url"]) for e in document["exchanges"]]
+    vendor = next(
+        part.split("=", 1)[1]
+        for u in urls
+        for part in u.query.split("&")
+        if part.startswith("filter%5BvendorNumber%5D=") or part.startswith("filter[vendorNumber]=")
+    )
+    monkeypatch.setenv("MIA_ASC_VENDOR_NUMBER", vendor)
+    monkeypatch.delenv("MIA_ASC_ISSUER_ID", raising=False)
+    monkeypatch.delenv("MIA_ASC_KEY_ID", raising=False)
+    monkeypatch.delenv("MIA_ASC_PRIVATE_KEY_FILE", raising=False)
+    connector = AppStoreConnectConnector()
+    replay = ReplayTransport(document)
+    rows = await connector.pull(make_client(connector.egress_domains, replay), *ASC_WINDOW)
+    assert rows
+    assert all(key.startswith(f"SALES:{day}:") for day, key in rows)
+
+
+def test_gzipped_tsv_report_body_is_decompressed_redacted_and_kept_as_text() -> None:
+    tsv_body = "SKU\tEmail\tUnits\nAPP1\tuser@example.com\t3\n"
+    compressed = gzip.compress(tsv_body.encode("utf-8"), mtime=0)
+    redactor = FixtureRedactor(salt=b"p425")
+    recorded = redactor.body(compressed, {"Content-Type": "application/a-gzip"})
+    assert "text" in recorded
+    assert "user@example.com" not in recorded["text"]
+    assert "pii:" in recorded["text"]
+    assert "APP1\t" in recorded["text"]
 
 
 # --- recorder rules ----------------------------------------------------------------------------------------
