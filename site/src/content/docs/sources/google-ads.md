@@ -19,9 +19,10 @@ Connect it on the Google Ads card of the project's **Sources** tab (or the setup
 
 | Field | Required | What to enter |
 |---|---|---|
-| OAuth client ID (`client_id`) | yes | The client ID of the OAuth client you created in your own Google Cloud project (type Desktop app for a local MIA, Web application with the redirect URI &lt;public URL&gt;/oauth/callback for a remote one). |
-| OAuth client secret (`client_secret`) | yes | The client secret of the same OAuth client. |
 | Google Ads customer ID (`customer_id`) | yes | The advertising account to read, e.g. 123-456-7890 (top right in Google Ads). |
+| Service account JSON key (`service_account_json`) | no | Optional alternative to OAuth sign-in: the whole content of a Google Cloud service account JSON key (type service_account) whose e-mail has access to this Google Ads account. |
+| OAuth client ID (`client_id`) | no | The client ID of the OAuth client you created in your own Google Cloud project (type Desktop app for a local MIA, Web application with the redirect URI &lt;public URL&gt;/oauth/callback for a remote one). |
+| OAuth client secret (`client_secret`) | no | The client secret of the same OAuth client. |
 | Manager account ID (`login_customer_id`) | no | Only when you reach the account through a manager account (MCC); its ID, e.g. 111-222-3333. |
 | Refresh token (`refresh_token`) | no | Filled by "Sign in with Google" after you save the connection. Paste one only when the browser cannot reach MIA's address. |
 

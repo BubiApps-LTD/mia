@@ -172,13 +172,14 @@ def parse_tsv(text: str, where: str) -> tuple[tuple[str, ...], list[tuple[str, .
     return header, rows
 
 
-def _decimal(text: str, column: str, where: str) -> None:
+def _decimal(text: str, column: str, where: str) -> Decimal:
     try:
         value = Decimal(text)
     except InvalidOperation:
         raise BadResponse(f"{where}: {column} {text[:20]!r} is not a number") from None
     if not value.is_finite() or value.quantize(_SCALE) != value:
         raise BadResponse(f"{where}: {column} {text[:20]!r} is not an exact amount")
+    return value
 
 
 def _us_day(text: str, column: str, where: str) -> date:
@@ -196,11 +197,15 @@ def check_sales_line(row: Mapping[str, str], where: str) -> None:
         int(row["Units"])
     except ValueError:
         raise BadResponse(f"{where}: Units {row['Units'][:20]!r} is not an integer") from None
-    for column in ("Developer Proceeds", "Customer Price"):
-        _decimal(row[column], column, where)
-    for column in ("Customer Currency", "Currency of Proceeds"):
-        if not _CURRENCY.match(row[column]):
-            raise BadResponse(f"{where}: {column} {row[column][:10]!r} is not an ISO 4217 code")
+    proceeds = _decimal(row["Developer Proceeds"], "Developer Proceeds", where)
+    price = _decimal(row["Customer Price"], "Customer Price", where)
+    for column, amount in (("Customer Currency", price), ("Currency of Proceeds", proceeds)):
+        code = row[column]
+        # Apple leaves Currency of Proceeds blank (" ") on 0.00 free-download lines (P4.25).
+        if code == "" and amount == 0:
+            continue
+        if not _CURRENCY.match(code):
+            raise BadResponse(f"{where}: {column} {code[:10]!r} is not an ISO 4217 code")
     if not _COUNTRY.match(row["Country Code"]):
         raise BadResponse(f"{where}: Country Code {row['Country Code'][:10]!r} is not an ISO 3166 code")
     if _us_day(row["Begin Date"], "Begin Date", where) > _us_day(row["End Date"], "End Date", where):

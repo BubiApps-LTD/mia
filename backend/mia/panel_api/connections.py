@@ -324,6 +324,18 @@ def is_demo(status: str, credential_set: bool) -> bool:
     return status == "active" and not credential_set
 
 
+def _uses_service_account(vault: Vault, connection_id: str) -> bool:
+    """Whether a saved credential carries a ``service_account_json`` key (instead of OAuth user sign-in)."""
+    record = credential_record_id(connection_id)
+    if not vault.exists(record):
+        return False
+    try:
+        values = json.loads(vault.get(record).reveal())
+    except (ValueError, RuntimeError):
+        return False
+    return isinstance(values, dict) and bool(str(values.get("service_account_json") or "").strip())
+
+
 def needs_sign_in(vault: Vault, spec: ConnectorSpec | None, connection_id: str) -> bool:
     """A saved OAuth-user credential (client ID and secret) without the token the browser sign-in adds.
 
@@ -339,6 +351,8 @@ def needs_sign_in(vault: Vault, spec: ConnectorSpec | None, connection_id: str) 
         values = json.loads(vault.get(record).reveal())
     except (ValueError, RuntimeError):
         return False  # unreadable: the connection test says what is wrong
+    if isinstance(values, dict) and str(values.get("service_account_json") or "").strip():
+        return False
     return not (isinstance(values, dict) and str(values.get(field) or "").strip())
 
 
@@ -511,7 +525,11 @@ def connection_detail(request: Request, connection_id: str) -> ConnectionDetail:
             covered_through(request).get(c.source),
         ),
         connector_available=spec is not None,
-        user_oauth=spec is not None and spec.auth.type is AuthType.OAUTH2_USER,
+        user_oauth=(
+            spec is not None
+            and spec.auth.type is AuthType.OAUTH2_USER
+            and not _uses_service_account(vault_of(request), connection_id)
+        ),
         credential_fields=credential_fields(spec),
         bindings=[
             ConnectionBindingInfo(

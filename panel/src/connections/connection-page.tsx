@@ -39,6 +39,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Switch } from "@/components/ui/switch";
+import { Textarea } from "@/components/ui/textarea";
 import {
   Table,
   TableBody,
@@ -749,27 +750,47 @@ function WritesSection({ detail }: { detail: ConnectionDetail }) {
             Enter a token or key with the write role (for example Meta ads_management or the Apple
             Ads API Read &amp; Write role). MIA tests it before saving it.
           </p>
-          {detail.credential_fields.map((f) => (
-            <Field
-              key={f.name}
-              label={`Write: ${credentialLabel(f)}`}
-              {...(f.description === null ? {} : { hint: f.description })}
-            >
-              {(id, hintId) => (
-                <Input
-                  id={id}
-                  type="password"
-                  aria-describedby={hintId}
-                  autoComplete="off"
-                  spellCheck={false}
-                  value={values[f.name] ?? ""}
-                  onChange={(event) => {
-                    setValues({ ...values, [f.name]: event.target.value });
-                  }}
-                />
-              )}
-            </Field>
-          ))}
+          {detail.credential_fields
+            .filter(
+              (f) =>
+                detail.user_oauth ||
+                !["client_id", "client_secret", "refresh_token"].includes(f.name),
+            )
+            .map((f) => (
+              <Field
+                key={f.name}
+                label={`Write: ${credentialLabel(f)}`}
+                {...(f.description === null ? {} : { hint: f.description })}
+              >
+                {(id, hintId) =>
+                  f.multiline ? (
+                    <Textarea
+                      id={id}
+                      rows={4}
+                      aria-describedby={hintId}
+                      autoComplete="off"
+                      spellCheck={false}
+                      value={values[f.name] ?? ""}
+                      onChange={(event) => {
+                        setValues({ ...values, [f.name]: event.target.value });
+                      }}
+                    />
+                  ) : (
+                    <Input
+                      id={id}
+                      type="password"
+                      aria-describedby={hintId}
+                      autoComplete="off"
+                      spellCheck={false}
+                      value={values[f.name] ?? ""}
+                      onChange={(event) => {
+                        setValues({ ...values, [f.name]: event.target.value });
+                      }}
+                    />
+                  )
+                }
+              </Field>
+            ))}
           <div className="flex gap-2">
             <Button type="submit">Test and enable writes</Button>
             <Button

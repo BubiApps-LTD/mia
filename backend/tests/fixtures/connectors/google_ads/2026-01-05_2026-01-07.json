@@ -5,7 +5,7 @@
    "request": {
     "body": {
      "json": {
-      "query": "SELECT customer.currency_code, customer.time_zone, campaign.id, segments.date, segments.geo_target_country, metrics.cost_micros, metrics.impressions, metrics.clicks FROM campaign WHERE campaign.advertising_channel_type = 'MULTI_CHANNEL' AND campaign.advertising_channel_sub_type IN ('APP_CAMPAIGN', 'APP_CAMPAIGN_FOR_ENGAGEMENT', 'APP_CAMPAIGN_FOR_PRE_REGISTRATION') AND segments.date BETWEEN '2026-01-05' AND '2026-01-07'"
+      "query": "SELECT customer.currency_code, customer.time_zone, campaign.id, campaign.advertising_channel_type, campaign.advertising_channel_sub_type, segments.date, user_location_view.country_criterion_id, metrics.cost_micros, metrics.impressions, metrics.clicks FROM user_location_view WHERE campaign.advertising_channel_type = 'MULTI_CHANNEL' AND campaign.advertising_channel_sub_type IN ('APP_CAMPAIGN', 'APP_CAMPAIGN_FOR_ENGAGEMENT', 'APP_CAMPAIGN_FOR_PRE_REGISTRATION') AND segments.date BETWEEN '2026-01-05' AND '2026-01-07'"
      }
     },
     "headers": {
@@ -38,8 +38,10 @@
          "impressions": "1500"
         },
         "segments": {
-         "date": "2026-01-05",
-         "geoTargetCountry": "geoTargetConstants/2840"
+         "date": "2026-01-05"
+        },
+        "userLocationView": {
+         "countryCriterionId": "2840"
         }
        },
        {
@@ -55,8 +57,10 @@
          "impressions": "300"
         },
         "segments": {
-         "date": "2026-01-05",
-         "geoTargetCountry": "geoTargetConstants/2792"
+         "date": "2026-01-05"
+        },
+        "userLocationView": {
+         "countryCriterionId": "2792"
         }
        }
       ]
@@ -78,8 +82,10 @@
          "impressions": "2100"
         },
         "segments": {
-         "date": "2026-01-06",
-         "geoTargetCountry": "geoTargetConstants/2840"
+         "date": "2026-01-06"
+        },
+        "userLocationView": {
+         "countryCriterionId": "2840"
         }
        },
        {

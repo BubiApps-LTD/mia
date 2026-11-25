@@ -78,7 +78,7 @@ ENGAGEMENT_COLUMNS: Final = (
 )  # fmt: skip
 DOWNLOAD_COLUMNS: Final = (
     "Date", "App Name", "App Apple Identifier", "Download Type", "App Version", "Device", "Platform Version",
-    "Source Type", "Source Info", "Campaign", "Page Type", "Page Title", "Pre-Order", "Territory", "Counts",
+    "Source Type", "Page Type", "Pre-Order", "Territory", "Counts",
 )  # fmt: skip
 
 SUBSCRIPTION_COLUMNS: Final = (

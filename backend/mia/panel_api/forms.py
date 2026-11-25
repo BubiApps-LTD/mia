@@ -76,7 +76,16 @@ def validate_credential(spec: ConnectorSpec, values: Mapping[str, str]) -> dict[
         raise _refuse(f"unknown credential fields: {', '.join(unknown)}")
     kept = {k: v for k, v in values.items() if v.strip()}
     required = [str(r) for r in spec.auth.credential_schema.get("required") or ()]
-    missing = sorted(name for name in required if name not in kept)
+    # An oauth2_user connector that also accepts service_account_json (Google Ads) needs either that key
+    # or the OAuth client pair, never neither.
+    if (
+        "service_account_json" in properties
+        and "client_id" in properties
+        and "client_secret" in properties
+        and "service_account_json" not in kept
+    ):
+        required = [*required, "client_id", "client_secret"]
+    missing = sorted({name for name in required if name not in kept})
     if missing or not kept:
         raise _refuse(f"required credential fields are empty: {', '.join(missing) or 'all'}")
     invalid = []

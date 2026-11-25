@@ -18,7 +18,7 @@ import json
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Final
+from typing import Final, Protocol
 from urllib.parse import urlencode
 
 from mia.connectors.base import AuthError, BadResponse, HttpClient, RequestRejected
@@ -40,11 +40,20 @@ INVALID_CLIENT: Final = "Google rejected the OAuth client: check the client ID a
 __all__ = [
     "INVALID_GRANT_HINT",
     "RefreshTokens",
+    "TokenProvider",
     "authorization_url",
     "exchange_code",
     "pkce_challenge",
     "pkce_pair",
 ]
+
+
+class TokenProvider(Protocol):
+    """Any Google Ads bearer token source (OAuth refresh token or service account JSON key)."""
+
+    static: str | None
+
+    async def bearer(self, client: HttpClient) -> str: ...
 
 
 def authorization_url(client_id: str, redirect_uri: str, state: str, code_challenge: str) -> str:
@@ -157,7 +166,9 @@ class RefreshTokens:
 
     async def _trade(self, client: HttpClient, moment: datetime) -> tuple[str, datetime]:
         if not self.client_id or not self.client_secret:
-            raise AuthError("the credential needs the OAuth client ID and client secret")
+            raise AuthError(
+                "the credential needs a service account JSON key or the OAuth client ID and client secret"
+            )
         if not self.refresh_token:
             raise AuthError("not signed in yet: use 'Sign in with Google' on the connection first")
         answer = await _post_token(

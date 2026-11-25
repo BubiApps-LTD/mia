@@ -112,7 +112,8 @@ def test_declaration_is_an_account_level_user_oauth_ads_source() -> None:
         API_VERSION,
     )
     assert spec.egress_domains == frozenset({"googleads.googleapis.com", "oauth2.googleapis.com"})
-    assert spec.auth.credential_schema["required"] == ["client_id", "client_secret", "customer_id"]
+    assert spec.auth.credential_schema["required"] == ["customer_id"]
+    assert "service_account_json" in spec.auth.credential_schema["properties"]
     assert "Testing" in (spec.auth.notice or "")
     assert "7 days" in (spec.auth.notice or "")
     assert [s.name for s in spec.streams] == [s.name for s in SNAPSHOT_STREAMS + DATED_STREAMS] + [
@@ -481,3 +482,33 @@ async def test_fixture_replays_the_golden_rows_twice() -> None:
         ADS_GOLDEN.parent.mkdir(parents=True, exist_ok=True)
         ADS_GOLDEN.write_text(json.dumps(shown, indent=1, sort_keys=True) + "\n", encoding="utf-8")
     assert shown == json.loads(ADS_GOLDEN.read_text(encoding="utf-8"))
+
+
+async def test_service_account_json_trades_jwt_assertion_and_reads_account(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Google Ads accepts a Google Cloud service account JSON key alongside OAuth user sign-in (P4.17)."""
+    from mia.connectors.google_ads.connector import ENV_CUSTOMER, ENV_SERVICE_ACCOUNT
+    from mia.connectors.google_play.fake import docs_credential as play_credential
+    from mia.connectors.google_play.fake import docs_key
+
+    sa_json = play_credential(docs_key())["service_account_json"]
+    api = FakeGoogleAdsApi(accounts=[docs_sample()])
+    cred = {"service_account_json": sa_json, "customer_id": "123-456-7890"}
+    connector = GoogleAdsConnector(cred, transport=api, now=lambda: NOW)
+    check = await connector.test_connection(cred)
+    assert "MagicWeather Ads (1234567890) is readable" in check.message
+    assert any(g.get("grant_type") == "urn:ietf:params:oauth:grant-type:jwt-bearer" for g in api.grants)
+    parts = await connector.discover(cred)
+    assert any(p.selector_type == "ad_account" and p.selector_value == DOCS_CUSTOMER for p in parts)
+    rows = await connector.pull(make_client(connector.egress_domains, api), *WINDOW)
+    assert len(rows) == 4
+
+    # Environment-file path used by mia dev live-check / record
+    sa_file = tmp_path / "gads-sa.json"
+    sa_file.write_text(sa_json, encoding="utf-8")
+    monkeypatch.setenv(ENV_SERVICE_ACCOUNT, str(sa_file))
+    monkeypatch.setenv(ENV_CUSTOMER, DOCS_CUSTOMER)
+    env_conn = GoogleAdsConnector(transport=api, now=lambda: NOW)
+    assert env_conn.customer_id() == DOCS_CUSTOMER
+    assert len(await env_conn.pull(make_client(env_conn.egress_domains, api), *WINDOW)) == 4

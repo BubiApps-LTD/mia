@@ -52,6 +52,7 @@ from mia.connectors.google_ads.connector import ENV_CLIENT_ID as GADS_CLIENT_ID
 from mia.connectors.google_ads.connector import ENV_CLIENT_SECRET as GADS_CLIENT_SECRET
 from mia.connectors.google_ads.connector import ENV_CUSTOMER as GADS_CUSTOMER
 from mia.connectors.google_ads.connector import ENV_REFRESH_TOKEN as GADS_REFRESH
+from mia.connectors.google_ads.connector import ENV_SERVICE_ACCOUNT as GADS_SERVICE_ACCOUNT
 from mia.connectors.google_play.connector import ENV_BUCKET as PLAY_BUCKET
 from mia.connectors.google_play.connector import ENV_KEY_FILE as PLAY_KEY_FILE
 from mia.connectors.google_play.connector import ENV_PACKAGE as PLAY_PACKAGE
@@ -143,6 +144,8 @@ def missing_env(connector_id: str, env: Mapping[str, str]) -> tuple[str, ...] | 
     required = LIVE_ENV.get(connector_id)
     if required is None:
         return None
+    if connector_id == "google_ads" and env.get(GADS_SERVICE_ACCOUNT, "").strip():
+        required = (GADS_SERVICE_ACCOUNT, GADS_CUSTOMER)
     return tuple(name for name in required if not env.get(name, "").strip())
 
 

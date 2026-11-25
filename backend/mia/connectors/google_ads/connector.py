@@ -95,7 +95,14 @@ from mia.connectors.google_ads.live import (
     locations_query,
     parse_entity,
 )
-from mia.connectors.google_ads.oauth import RefreshTokens, authorization_url, exchange_code
+from mia.connectors.google_ads.oauth import (
+    SCOPE,
+    RefreshTokens,
+    TokenProvider,
+    authorization_url,
+    exchange_code,
+)
+from mia.connectors.google_play.token import AccessTokens, load_service_account
 from mia.lake.manifest import PullRecord
 from mia.lake.writer import LakeWriter, PullMeta
 
@@ -108,9 +115,10 @@ API_URL: Final = f"https://{API_HOST}/{API_VERSION}"
 ENV_CLIENT_ID: Final = "MIA_GOOGLE_ADS_CLIENT_ID"
 ENV_CLIENT_SECRET: Final = "MIA_GOOGLE_ADS_CLIENT_SECRET"  # noqa: S105 - a variable name
 ENV_REFRESH_TOKEN: Final = "MIA_GOOGLE_ADS_REFRESH_TOKEN"  # noqa: S105 - a variable name
+ENV_SERVICE_ACCOUNT: Final = "MIA_GOOGLE_ADS_SERVICE_ACCOUNT_FILE"
 ENV_CUSTOMER: Final = "MIA_GOOGLE_ADS_CUSTOMER_ID"
 ENV_LOGIN_CUSTOMER: Final = "MIA_GOOGLE_ADS_LOGIN_CUSTOMER_ID"
-"""Where ``mia dev record google_ads`` (no connection) reads the OAuth client, token and account."""
+"""Where ``mia dev record google_ads`` (no connection) reads the credential and account."""
 DOCS_TOKEN: Final = "mia-docs-token"  # noqa: S105 - a placeholder only a fake API accepts
 NO_CUSTOMER: Final = "1234567890"
 _CUSTOMER: Final = re.compile(r"\A(\d{3})-?(\d{3})-?(\d{4})\Z")
@@ -143,7 +151,9 @@ class GoogleAdsConnector:
     id: str = SOURCE
     API_VERSION: str = API_VERSION
     RAW_SCHEMAS: Mapping[str, pa.Schema] = RAW_SCHEMAS
-    secret_fields: frozenset[str] = frozenset({"refresh_token", "client_secret", "code", "code_verifier"})
+    secret_fields: frozenset[str] = frozenset(
+        {"refresh_token", "client_secret", "code", "code_verifier", "service_account_json", "assertion"}
+    )
 
     def __init__(
         self,
@@ -162,7 +172,7 @@ class GoogleAdsConnector:
         self._credential = dict(credential) if credential is not None else None
         self._transport = transport
         self._now = now or (lambda: datetime.now(UTC))
-        self._tokens: RefreshTokens | None = None
+        self._tokens: TokenProvider | None = None
         self._countries: dict[str, str] | None = None
         self._time_zone: str | None = None
         self._app_campaigns: frozenset[str] | None = None
@@ -178,12 +188,22 @@ class GoogleAdsConnector:
     # --- credential --------------------------------------------------------------------------------------
 
     def _environment(self) -> dict[str, str] | None:
+        customer = os.environ.get(ENV_CUSTOMER, "").strip()
+        login = os.environ.get(ENV_LOGIN_CUSTOMER, "").strip()
+        sa_path = os.environ.get(ENV_SERVICE_ACCOUNT, "").strip()
+        if sa_path:
+            try:
+                sa_json = Path(sa_path).read_text(encoding="utf-8")
+            except OSError as exc:
+                raise AuthError(f"cannot read {ENV_SERVICE_ACCOUNT}: {exc.strerror or exc}") from None
+            values = {"service_account_json": sa_json, "customer_id": customer, "login_customer_id": login}
+            return {k: v for k, v in values.items() if v}
         values = {
             "client_id": os.environ.get(ENV_CLIENT_ID, "").strip(),
             "client_secret": os.environ.get(ENV_CLIENT_SECRET, "").strip(),
             "refresh_token": os.environ.get(ENV_REFRESH_TOKEN, "").strip(),
-            "customer_id": os.environ.get(ENV_CUSTOMER, "").strip(),
-            "login_customer_id": os.environ.get(ENV_LOGIN_CUSTOMER, "").strip(),
+            "customer_id": customer,
+            "login_customer_id": login,
         }
         return {k: v for k, v in values.items() if v} if values["refresh_token"] else None
 
@@ -192,7 +212,7 @@ class GoogleAdsConnector:
             return credential
         return self._credential if self._credential is not None else self._environment()
 
-    def _tokens_for(self, credential: Mapping[str, str] | None) -> RefreshTokens:
+    def _tokens_for(self, credential: Mapping[str, str] | None) -> TokenProvider:
         if credential is not None:
             return self._from_credential(credential)
         if self._tokens is None:
@@ -204,7 +224,10 @@ class GoogleAdsConnector:
             )
         return self._tokens
 
-    def _from_credential(self, credential: Mapping[str, str]) -> RefreshTokens:
+    def _from_credential(self, credential: Mapping[str, str]) -> TokenProvider:
+        sa_json = str(credential.get("service_account_json") or "").strip()
+        if sa_json:
+            return AccessTokens(load_service_account(sa_json), self._now, scopes=(SCOPE,))
         return RefreshTokens(
             str(credential.get("client_id") or "").strip() or None,
             str(credential.get("client_secret") or "").strip() or None,
@@ -268,7 +291,7 @@ class GoogleAdsConnector:
                 raise
             raise PermissionMissing(f"{exc} (needs {permission})", permission=permission) from None
 
-    async def _headers(self, client: HttpClient, tokens: RefreshTokens, login: str | None) -> dict[str, str]:
+    async def _headers(self, client: HttpClient, tokens: TokenProvider, login: str | None) -> dict[str, str]:
         headers = {"Authorization": await tokens.bearer(client), "Accept": "application/json"}
         if login is not None:
             headers["login-customer-id"] = login
@@ -277,7 +300,7 @@ class GoogleAdsConnector:
     async def search(
         self,
         client: HttpClient,
-        tokens: RefreshTokens,
+        tokens: TokenProvider,
         customer: str,
         query: str,
         login: str | None = None,
@@ -292,7 +315,7 @@ class GoogleAdsConnector:
         return stream_results(response.body, f"searchStream of customer {customer}")
 
     async def countries(
-        self, client: HttpClient, tokens: RefreshTokens, customer: str, login: str | None
+        self, client: HttpClient, tokens: TokenProvider, customer: str, login: str | None
     ) -> dict[str, str]:
         """Google's country constants (resource → ISO code), read once per connector instance."""
         if self._countries is None:
@@ -374,7 +397,7 @@ class GoogleAdsConnector:
 
     # --- history (P4.09) -----------------------------------------------------------------------------
 
-    def _session(self) -> tuple[RefreshTokens, str, str | None]:
+    def _session(self) -> tuple[TokenProvider, str, str | None]:
         return self._tokens_for(None), self.customer_id(), self.login_customer_id()
 
     async def time_zone(self, client: HttpClient) -> str:
@@ -573,7 +596,7 @@ class GoogleAdsConnector:
 
     # --- source card --------------------------------------------------------------------------------
 
-    async def accessible_customers(self, client: HttpClient, tokens: RefreshTokens) -> list[str]:
+    async def accessible_customers(self, client: HttpClient, tokens: TokenProvider) -> list[str]:
         """The accounts the signed-in user reaches directly (``customers:listAccessibleCustomers``)."""
         body = await client.get(
             f"{API_URL}/customers:listAccessibleCustomers", headers=await self._headers(client, tokens, None)
@@ -584,7 +607,7 @@ class GoogleAdsConnector:
         return sorted(str(n).rsplit("/", 1)[-1] for n in names)
 
     async def account(
-        self, client: HttpClient, tokens: RefreshTokens, customer: str, login: str | None
+        self, client: HttpClient, tokens: TokenProvider, customer: str, login: str | None
     ) -> Row:
         query = (
             "SELECT customer.id, customer.descriptive_name, customer.currency_code, customer.time_zone, "

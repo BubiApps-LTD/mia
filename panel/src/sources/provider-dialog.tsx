@@ -135,12 +135,19 @@ export function ProviderDialog({
   // P11.17 review: "Replace key" replaces the connection Manage shows, not the project's first one
   const [replacing, setReplacing] = useState<string | null>(null);
   const [assigned, setAssigned] = useState(false);
+  const [testedKey, setTestedKey] = useState(false);
   const shared = card.connection_level === "account";
   const level = LEVEL_TEXT[card.connection_level];
   const oauth = card.auth_type === "oauth2_user";
+  const hasServiceAccount =
+    oauth && card.credential_fields.some((f) => f.name === "service_account_json");
+  const [authMode, setAuthMode] = useState<"service_account" | "oauth">(
+    hasServiceAccount ? "service_account" : "oauth",
+  );
+  const needsBrowserSignIn = oauth && !(hasServiceAccount && authMode === "service_account");
   // An OAuth source can't discover anything before its browser sign-in, which leaves the panel and comes
-  // back on the connection page; it assigns there (or in Manage) after signing in (P13 review r1).
-  const withAssign = projectId !== null && shared && !oauth;
+  // back on the connection page; a service account key tests right away and can assign immediately.
+  const withAssign = projectId !== null && shared && (!needsBrowserSignIn || testedKey);
 
   const title = mode === "manage" ? `Manage ${card.display_name}` : `Connect ${card.display_name}`;
   return (
@@ -208,9 +215,13 @@ export function ProviderDialog({
                 card={card}
                 projectId={projectId}
                 replacing={replacing}
+                authMode={authMode}
+                onAuthModeChange={hasServiceAccount ? setAuthMode : null}
                 onSaved={setConnectionId}
-                onPassed={() => {
-                  setStep(withAssign ? "assign" : oauth ? "done" : "connected");
+                onPassed={(tested) => {
+                  setTestedKey(tested);
+                  const assign = projectId !== null && shared && (!oauth || tested);
+                  setStep(assign ? "assign" : oauth && !tested ? "done" : "connected");
                 }}
               />
             ) : step === "connected" ? (
@@ -253,6 +264,7 @@ export function ProviderDialog({
               <DoneView
                 card={card}
                 connectionId={connectionId}
+                needsSignIn={oauth && !testedKey}
                 assignLater={projectId !== null && shared}
                 onClose={onClose}
               />
@@ -485,6 +497,8 @@ function ConnectStep({
   card,
   projectId,
   replacing,
+  authMode,
+  onAuthModeChange,
   onSaved,
   onPassed,
 }: {
@@ -492,8 +506,10 @@ function ConnectStep({
   projectId: string | null;
   /** The connection whose key is replaced ("Replace key" in Manage); `null` for a new one. */
   replacing: string | null;
+  authMode: "service_account" | "oauth";
+  onAuthModeChange: ((mode: "service_account" | "oauth") => void) | null;
   onSaved: (connectionId: string) => void;
-  onPassed: () => void;
+  onPassed: (tested: boolean) => void;
 }) {
   const client = useApi();
   const refresh = useSourcesRefresh();
@@ -508,11 +524,31 @@ function ConnectStep({
   // P11.17: state updates land after the click, so a ref is what stops a second submit in between
   const running = useRef(false);
   const busy = phase !== "idle";
-  const required = card.credential_fields.filter((f) => f.required);
-  const optional = card.credential_fields.filter((f) => !f.required && !isExportField(f));
+  const dualAuth = onAuthModeChange !== null;
+  const usingServiceAccount = dualAuth && authMode === "service_account";
+  const oauth = card.auth_type === "oauth2_user" && !usingServiceAccount;
+  const visibleFields = dualAuth
+    ? card.credential_fields.filter((f) =>
+        usingServiceAccount
+          ? !["client_id", "client_secret", "refresh_token"].includes(f.name)
+          : f.name !== "service_account_json",
+      )
+    : card.credential_fields;
+  const modeRequired = (f: CredentialField) =>
+    f.required ||
+    (usingServiceAccount && f.name === "service_account_json") ||
+    (dualAuth && !usingServiceAccount && ["client_id", "client_secret"].includes(f.name));
+  const required = visibleFields
+    .filter(modeRequired)
+    .map((f) => (f.required ? f : { ...f, required: true }));
+  const optional = visibleFields.filter((f) => !modeRequired(f) && !isExportField(f));
   // V-18: an export bucket (S3, GCS HMAC, Azure SAS) is its own advanced group, not part of the key guide
-  const exportFields = card.credential_fields.filter((f) => !f.required && isExportField(f));
-  const oauth = card.auth_type === "oauth2_user";
+  const exportFields = visibleFields.filter((f) => !modeRequired(f) && isExportField(f));
+  const submittedValues = dualAuth
+    ? Object.fromEntries(
+        Object.entries(values).filter(([k]) => visibleFields.some((f) => f.name === k)),
+      )
+    : values;
   const askOwner = card.connection_level === "project" && projectId === null;
   const ownerId = projectId ?? owner;
   // P11.17: the connection whose key is replaced: the one Manage showed, else the chosen project's own
@@ -546,7 +582,7 @@ function ConnectStep({
         response,
       } = await client.PUT("/api/connections/{connection_id}/credential", {
         params: { path: { connection_id: target } },
-        body: { values },
+        body: { values: submittedValues },
       });
       if (data === undefined) {
         return notSaved(response, refused, "The credential could not be saved.");
@@ -561,7 +597,7 @@ function ConnectStep({
       params: { path: { source: card.source } },
       body: {
         display_name: name.trim(),
-        values,
+        values: submittedValues,
         ...(card.connection_level === "project" ? { project_id: ownerId } : {}),
       },
     });
@@ -580,7 +616,7 @@ function ConnectStep({
     } = await client.POST("/api/sources/{source}/connect", {
       params: { path: { source: card.source } },
       body: {
-        values,
+        values: submittedValues,
         ...(target === null ? { display_name: name.trim() } : { connection_id: target }),
         ...(card.connection_level === "project" ? { project_id: ownerId } : {}),
       },
@@ -619,7 +655,7 @@ function ConnectStep({
       setPhase("saving");
       onSaved(outcome.connectionId);
       await refresh();
-      onPassed();
+      onPassed(!oauth);
     } finally {
       running.current = false;
       setPhase("idle");
@@ -687,6 +723,34 @@ function ConnectStep({
             )}
           </Field>
         ) : null}
+        {onAuthModeChange === null ? null : (
+          <div className="flex gap-2" role="group" aria-label="Authentication method">
+            <Button
+              type="button"
+              size="sm"
+              variant={usingServiceAccount ? "default" : "outline"}
+              onClick={() => {
+                setError(null);
+                setFailure(null);
+                onAuthModeChange("service_account");
+              }}
+            >
+              Service account JSON
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant={!usingServiceAccount ? "default" : "outline"}
+              onClick={() => {
+                setError(null);
+                setFailure(null);
+                onAuthModeChange("oauth");
+              }}
+            >
+              OAuth client
+            </Button>
+          </div>
+        )}
         <CredentialFields fields={required} values={values} onChange={setValues} />
         <Guide card={card} />
         <Collapsible>
@@ -806,16 +870,19 @@ function ConnectedView({ card, onClose }: { card: SourceCard; onClose: () => voi
 function DoneView({
   card,
   connectionId,
+  needsSignIn,
   assignLater,
   onClose,
 }: {
   card: SourceCard;
   connectionId: string | null;
+  /** True when the saved credential still needs browser OAuth sign-in. */
+  needsSignIn: boolean;
   /** A shared OAuth source of a project: what belongs to it is assigned after the sign-in. */
   assignLater: boolean;
   onClose: () => void;
 }) {
-  const oauth = card.auth_type === "oauth2_user";
+  const oauth = needsSignIn;
   const detail = useConnection(connectionId ?? "", connectionId !== null && !oauth);
   const connection = detail.data?.connection;
   return (

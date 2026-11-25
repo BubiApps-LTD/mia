@@ -282,13 +282,13 @@ def docs_sample() -> FakeAccount:
              "conversion_action.app_id": WEATHER_IOS},
         ],
         CAMPAIGN_COUNTRY_DAILY.name: [
-            {"campaign.id": "111", "segments.date": "2026-01-05", "segments.geo_target_country":
-             "geoTargetConstants/2840", "metrics.cost_micros": "12340000", "metrics.impressions": "1500",
+            {"campaign.id": "111", "segments.date": "2026-01-05", "user_location_view.country_criterion_id":
+             "2840", "metrics.cost_micros": "12340000", "metrics.impressions": "1500",
              "metrics.clicks": "40"},
-            {"campaign.id": "111", "segments.date": "2026-01-05", "segments.geo_target_country":
-             "geoTargetConstants/2792", "metrics.cost_micros": "1500000", "metrics.impressions": "300"},
-            {"campaign.id": "222", "segments.date": "2026-01-06", "segments.geo_target_country":
-             "geoTargetConstants/2840", "metrics.cost_micros": "20000000", "metrics.impressions": "2100",
+            {"campaign.id": "111", "segments.date": "2026-01-05", "user_location_view.country_criterion_id":
+             "2792", "metrics.cost_micros": "1500000", "metrics.impressions": "300"},
+            {"campaign.id": "222", "segments.date": "2026-01-06", "user_location_view.country_criterion_id":
+             "2840", "metrics.cost_micros": "20000000", "metrics.impressions": "2100",
              "metrics.clicks": "55"},
             {"campaign.id": "222", "segments.date": "2026-01-07", "metrics.cost_micros": "10000",
              "metrics.impressions": "3"},
@@ -562,7 +562,7 @@ class FakeGoogleAdsApi:
             for i in range(2):
                 out.append(nest({"customer.currency_code": "USD", "customer.time_zone": "UTC",
                                  "campaign.id": str(1000 + i), "segments.date": day.isoformat(),
-                                 "segments.geo_target_country": "geoTargetConstants/2840",
+                                 "user_location_view.country_criterion_id": "2840",
                                  "metrics.cost_micros": "1000000", "metrics.impressions": "10"}))  # fmt: skip
             day += timedelta(days=1)
         return out
@@ -572,12 +572,27 @@ class FakeGoogleAdsApi:
     def _token(self, request: Request) -> Response:
         form = {k: v[0] for k, v in parse_qs((request.content or b"").decode("ascii")).items()}
         self.grants.append({k: v for k, v in form.items() if k in ("grant_type", "redirect_uri")})
+        bad = Response(400, {"error": "invalid_grant", "error_description": "Bad Request"}, JSON)
+        grant = form.get("grant_type")
+        if grant == "urn:ietf:params:oauth:grant-type:jwt-bearer":
+            if self.revoked:
+                return bad
+            assertion = form.get("assertion", "")
+            parts = assertion.split(".")
+            if len(parts) != 3:
+                return bad
+            try:
+                padded = parts[1] + "=" * (-len(parts[1]) % 4)
+                claims = json.loads(base64.urlsafe_b64decode(padded))
+            except (ValueError, KeyError):
+                return bad
+            if SCOPE not in str(claims.get("scope", "")).split():
+                return bad
+            return Response(200, self._access(), JSON)
         if form.get("client_id") != self.client_id or form.get("client_secret") != self.client_secret:
             return Response(401, {"error": "invalid_client", "error_description": "Unauthorized"}, JSON)
-        bad = Response(400, {"error": "invalid_grant", "error_description": "Bad Request"}, JSON)
         if self.revoked:
             return bad
-        grant = form.get("grant_type")
         if grant == "authorization_code":
             consent = self.codes.pop(form.get("code", ""), None)
             if consent is None or consent[1] != form.get("redirect_uri"):
