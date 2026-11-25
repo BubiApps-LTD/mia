@@ -100,10 +100,15 @@ def test_reset_password_applies_the_password_policy(
 ) -> None:
     folder, key = folders
     _auth(folder, key).set_initial_password(OLD)
-    _answers(monkeypatch, "short", "short")
+    _answers(monkeypatch, "1234567", "1234567")
     assert _reset(folder) == 1
-    assert "12 to 1024 characters" in capsys.readouterr().err
+    assert "8 to 1024 characters" in capsys.readouterr().err
     assert _auth(folder, key).verify_password(OLD)
+
+    eight_char = "abcd" + "1234"
+    _answers(monkeypatch, eight_char, eight_char)
+    assert _reset(folder) == 0
+    assert _auth(folder, key).verify_password(eight_char)
 
 
 def test_reset_password_before_setup_points_to_the_wizard(

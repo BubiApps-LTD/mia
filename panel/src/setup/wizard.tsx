@@ -59,7 +59,7 @@ import {
 import { SourceCatalog } from "@/sources/source-catalog";
 import { connectedOf } from "@/sources/shared";
 
-const PASSWORD_MIN = 12;
+const PASSWORD_MIN = 8;
 const CALLS_POLL_MS = 5_000;
 
 // --- the grouped vertical stepper --------------------------------------------------------------------------
