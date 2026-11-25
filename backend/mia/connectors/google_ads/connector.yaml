@@ -13,8 +13,21 @@ auth:
   setup_minutes: 15
   credential_schema:
     type: object
-    required: [client_id, client_secret, customer_id]
+    required: [customer_id]
     properties:
+      customer_id:
+        type: string
+        title: Google Ads customer ID
+        description: The advertising account to read, e.g. 123-456-7890 (top right in Google Ads).
+        pattern: "^[0-9]{3}-?[0-9]{3}-?[0-9]{4}$"
+      service_account_json:
+        type: string
+        title: Service account JSON key
+        description: >-
+          Optional alternative to OAuth sign-in: the whole content of a Google Cloud service account JSON
+          key (type service_account) whose e-mail has access to this Google Ads account.
+        format: textarea
+        writeOnly: true
       client_id:
         type: string
         title: OAuth client ID
@@ -27,11 +40,6 @@ auth:
         title: OAuth client secret
         description: The client secret of the same OAuth client.
         writeOnly: true
-      customer_id:
-        type: string
-        title: Google Ads customer ID
-        description: The advertising account to read, e.g. 123-456-7890 (top right in Google Ads).
-        pattern: "^[0-9]{3}-?[0-9]{3}-?[0-9]{4}$"
       login_customer_id:
         type: string
         title: Manager account ID

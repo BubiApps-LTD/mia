@@ -83,7 +83,10 @@ async def enable_writes(
         raise HTTPException(
             status.HTTP_409_CONFLICT, f"the connector for {connection.source} has not shipped yet"
         )
-    if spec.auth.type is AuthType.OAUTH2_USER:
+    if (
+        spec.auth.type is AuthType.OAUTH2_USER
+        and not str(body.values.get("service_account_json") or "").strip()
+    ):
         raise HTTPException(
             status.HTTP_409_CONFLICT,
             f"{spec.display_name} enables writes with a separate sign-in (oauth/start, purpose write)",

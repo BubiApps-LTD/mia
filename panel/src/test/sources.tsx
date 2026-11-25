@@ -232,6 +232,7 @@ export class FakeSources {
         );
         return json({ connection: { connection_id: "conn-rc" } }, 201);
       case "POST /api/sources/example_ads/connect":
+      case "POST /api/sources/google_ads/connect":
       case "POST /api/sources/revenuecat/connect":
         return json(this.testAndSave(url.pathname.split("/")[3] ?? "", body));
       case "PUT /api/connections/conn-new/credential":

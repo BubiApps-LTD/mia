@@ -193,3 +193,50 @@ def test_tiktok_sign_in_trades_the_auth_code_for_the_permanent_token(data_dir: P
         tested = _post(c, f"/api/connections/{connection_id}/test").json()
         assert tested["ok"] is True, tested
         assert tested["message"].startswith("Advertiser MagicWeather TikTok")
+
+
+def test_google_ads_service_account_connects_without_sign_in_and_enables_writes(
+    client: TestClient, api: FakeGoogleAdsApi
+) -> None:
+    """Google Ads accepts a service account JSON key directly (no browser OAuth sign-in, P4.17)."""
+    from mia.connectors.google_play.fake import docs_credential as play_credential
+    from mia.connectors.google_play.fake import docs_key
+
+    sa_json = play_credential(docs_key())["service_account_json"]
+    # Customer ID alone without OAuth client or service account JSON is refused.
+    empty = _post(
+        client,
+        "/api/sources/google_ads/connections",
+        {"display_name": "Ads", "values": {"customer_id": "123-456-7890"}},
+    )
+    assert empty.status_code == 422
+
+    # Service account JSON tests and saves immediately via /connect.
+    values = {"customer_id": "123-456-7890", "service_account_json": sa_json}
+    connected = _post(client, "/api/sources/google_ads/connect", {"display_name": "Ads SA", "values": values})
+    assert connected.status_code == 200, connected.text
+    body = connected.json()
+    assert body["ok"] is True, body
+    cid = str(body["connection_id"])
+    detail = client.get(f"/api/connections/{cid}").json()
+    assert detail["user_oauth"] is False
+    assert detail["connection"]["needs_sign_in"] is False
+    assert detail["connection"]["status"] == "active"
+    assert "PRIVATE KEY" not in client.get(f"/api/connections/{cid}").text  # U-08
+
+    # Enabling writes with a service account JSON key works through PUT /writes; without it, 409 stays.
+    token = client.cookies.get(SESSION_COOKIE)
+    assert token is not None
+    refused = client.put(
+        f"/api/connections/{cid}/writes",
+        json={"values": {"customer_id": "123-456-7890"}},
+        headers={CSRF_HEADER: csrf_token(token)},
+    )
+    assert refused.status_code == 409
+    enabled = client.put(
+        f"/api/connections/{cid}/writes",
+        json={"values": values},
+        headers={CSRF_HEADER: csrf_token(token)},
+    )
+    assert enabled.status_code == 200, enabled.text
+    assert enabled.json()["connection"]["writes_enabled"] is True

@@ -523,6 +523,77 @@ describe("provider dialog", () => {
     expect(fake.requests.some((r) => r.route.endsWith("/discover"))).toBe(false);
   });
 
+  it("tests and assigns a Google Ads service account key directly, or switches to OAuth client", async () => {
+    const fake = new FakeSources();
+    fake.cards = [
+      {
+        ...adsCard(),
+        source: "google_ads",
+        display_name: "Google Ads",
+        auth_type: "oauth2_user",
+        credential_fields: [
+          {
+            name: "customer_id",
+            title: "Google Ads customer ID",
+            description: null,
+            required: true,
+            multiline: false,
+            secret: false,
+            options: null,
+          },
+          {
+            name: "service_account_json",
+            title: "Service account JSON key",
+            description: null,
+            required: false,
+            multiline: true,
+            secret: true,
+            options: null,
+          },
+          {
+            name: "client_id",
+            title: "OAuth client ID",
+            description: null,
+            required: false,
+            multiline: false,
+            secret: false,
+            options: null,
+          },
+          {
+            name: "client_secret",
+            title: "OAuth client secret",
+            description: null,
+            required: false,
+            multiline: false,
+            secret: true,
+            options: null,
+          },
+        ],
+      },
+    ];
+    fake.tests = [
+      { ok: true, message: "Account Ads (1234567890) is readable.", error: null, status: "active" },
+    ];
+    renderCatalog(fake);
+    await openTile(/^Connect Google Ads/);
+    expect(screen.getByRole("list", { name: "Steps" })).toHaveTextContent("1Connect→2Assign→3Done");
+    fireEvent.change(screen.getByLabelText("Google Ads customer ID"), {
+      target: { value: "123-456-7890" },
+    });
+    fireEvent.change(screen.getByLabelText("Service account JSON key"), {
+      target: { value: '{"type":"service_account"}' },
+    });
+    click("Test and save");
+    expect(await screen.findByText(/Assign what belongs to this project/)).toBeInTheDocument();
+    expect(fake.posts()[0]).toEqual({
+      route: "POST /api/sources/google_ads/connect",
+      body: {
+        display_name: "Google Ads",
+        values: { customer_id: "123-456-7890", service_account_json: '{"type":"service_account"}' },
+      },
+    });
+  });
+
   it("opens a connected source in Manage mode, never a second Connect", async () => {
     const fake = new FakeSources();
     fake.cards = [adsCard([connection()])];

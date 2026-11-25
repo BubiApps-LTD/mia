@@ -237,6 +237,13 @@ def test_tenjin_live_check_needs_the_app_ids() -> None:
     assert missing_env("tenjin", {ENV_TOKEN: TOKEN}) == (ENV_APPS,)
 
 
+def test_google_ads_live_check_accepts_service_account_or_oauth() -> None:
+    from mia.connectors.google_ads.connector import ENV_CUSTOMER, ENV_SERVICE_ACCOUNT
+
+    assert missing_env("google_ads", {ENV_SERVICE_ACCOUNT: "/srv/sa.json"}) == (ENV_CUSTOMER,)
+    assert missing_env("google_ads", {ENV_SERVICE_ACCOUNT: "/srv/sa.json", ENV_CUSTOMER: "1234567890"}) == ()
+
+
 async def test_revenuecat_live_check_does_not_scan_every_customer(monkeypatch: pytest.MonkeyPatch) -> None:
     # The full scan reads every customer and three lists per customer; the live check reads one page of
     # each list and the sub-lists of the first customer only, whatever the size of the customer base.

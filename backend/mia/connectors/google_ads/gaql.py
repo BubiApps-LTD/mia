@@ -188,8 +188,8 @@ _CAMPAIGN_FIELDS: Final = (
     "campaign.maximize_conversions.target_cpa_micros",
     "campaign.maximize_conversion_value.target_roas",
     "campaign.selective_optimization.conversion_actions",
-    "campaign.start_date",
-    "campaign.end_date",
+    "campaign.start_date_time",
+    "campaign.end_date_time",
     "campaign_budget.amount_micros",
     "campaign_budget.explicitly_shared",
 )
@@ -385,7 +385,8 @@ PERF_SCHEMA: Final = schema_of(
 
 
 def _perf(result: Mapping[str, Any], countries: Mapping[str, str]) -> list[Row]:
-    geo = text(result, "segments.geo_target_country")
+    cid = text(result, "user_location_view.country_criterion_id")
+    geo = f"geoTargetConstants/{cid}" if cid else text(result, "segments.geo_target_country")
     return [
         {
             "source_date": day(result),
@@ -403,13 +404,15 @@ def _perf(result: Mapping[str, Any], countries: Mapping[str, str]) -> list[Row]:
 
 CAMPAIGN_COUNTRY_DAILY: Final = GaqlStream(
     "campaign_country_daily",
-    "campaign",
+    "user_location_view",
     (
         "customer.currency_code",
         "customer.time_zone",
         "campaign.id",
+        "campaign.advertising_channel_type",
+        "campaign.advertising_channel_sub_type",
         "segments.date",
-        "segments.geo_target_country",
+        "user_location_view.country_criterion_id",
         "metrics.cost_micros",
         "metrics.impressions",
         "metrics.clicks",

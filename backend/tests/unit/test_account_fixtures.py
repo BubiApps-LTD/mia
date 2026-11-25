@@ -48,6 +48,7 @@ from mia.connectors.base.recorder import (
     save_fixture,
 )
 from mia.connectors.ecb_fx.connector import EcbFxConnector
+from mia.connectors.google_ads.connector import GoogleAdsConnector
 from mia.connectors.google_play import BUCKET_FAMILIES, GooglePlayConnector
 from mia.connectors.google_play.bucket import SUBSCRIPTION_CANCELLATIONS, classify, object_rows
 from mia.connectors.google_play.connector import ENV_BUCKET
@@ -71,6 +72,7 @@ ASC_WINDOW = (date(2026, 11, 21), date(2026, 11, 23))
 RC_FIXTURE = account_fixture("revenuecat", "2026-10-31_2026-11-02.json")
 PLAY_FIXTURE = account_fixture("google_play", "2026-10-31_2026-11-02.json")
 ASC_FIXTURE = account_fixture("app_store_connect", "2026-11-21_2026-11-23.json")
+GADS_FIXTURE = account_fixture("google_ads", "2026-11-21_2026-11-23.json")
 CANCELLATION_COLUMNS = ("Cancellation Date", "Sku Id", "Country", "Response")
 
 
@@ -97,6 +99,7 @@ def test_account_fixtures_are_marked_and_pass_the_leak_scan_with_the_connector_r
         (RC_FIXTURE, RevenueCatConnector()),
         (PLAY_FIXTURE, GooglePlayConnector()),
         (ASC_FIXTURE, AppStoreConnectConnector()),
+        (GADS_FIXTURE, GoogleAdsConnector()),
     ):
         document = _account(path)
         assert document["fixture_origin"] == ACCOUNT_ORIGIN, path
@@ -109,10 +112,12 @@ def test_account_fixtures_are_marked_and_pass_the_leak_scan_with_the_connector_r
             personal_json=getattr(connector, "personal_json", None),
         )
         assert leaks == [], (path, leaks)
-        # every request was a read the P4.19 guard lets through (the token exchange is its one POST)
+        # every request was a read the P4.19 guard lets through
         for exchange in document["exchanges"]:
             method, url = exchange["request"]["method"], exchange["request"]["url"]
-            assert method == "GET" or url == "https://oauth2.googleapis.com/token", (method, url)
+            assert (
+                method == "GET" or url == "https://oauth2.googleapis.com/token" or ":searchStream" in url
+            ), (method, url)
 
 
 def test_revenuecat_account_fixture_keeps_customer_ids_only_as_pseudonyms() -> None:
@@ -183,6 +188,21 @@ async def test_asc_account_fixture_replays_through_pull(monkeypatch: pytest.Monk
     rows = await connector.pull(make_client(connector.egress_domains, replay), *ASC_WINDOW)
     assert rows
     assert all(key.startswith(f"SALES:{day}:") for day, key in rows)
+
+
+async def test_google_ads_account_fixture_replays_through_pull() -> None:
+    from mia.connectors.google_ads.connector import DOCS_TOKEN
+    from mia.connectors.google_ads.oauth import RefreshTokens
+
+    document = _account(GADS_FIXTURE)
+    urls = [urlsplit(e["request"]["url"]) for e in document["exchanges"]]
+    customer = next(u.path.split("/")[3] for u in urls if ":searchStream" in u.path)
+    connector = GoogleAdsConnector({"customer_id": customer})
+    connector._tokens = RefreshTokens(None, None, None, lambda: datetime.now(UTC), static=DOCS_TOKEN)
+    replay = ReplayTransport(document)
+    rows = await connector.pull(make_client(connector.egress_domains, replay), *ASC_WINDOW)
+    assert rows
+    assert all(date.fromisoformat(day) and "/" in key for day, key in rows)
 
 
 def test_gzipped_tsv_report_body_is_decompressed_redacted_and_kept_as_text() -> None:

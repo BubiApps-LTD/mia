@@ -176,7 +176,8 @@ describe("source catalog", () => {
 
   it("puts connected sources first with their state", async () => {
     const fake = catalogFake();
-    fake.cards = [revenueCard(), adsCard([connection({ expires_at: "2026-11-08T12:00:00Z" })])];
+    const soon = new Date(Date.now() + 3 * 86_400_000).toISOString();
+    fake.cards = [revenueCard(), adsCard([connection({ expires_at: soon })])];
     renderCatalog(fake);
     await screen.findByRole("list", { name: "Sources" });
     expect(tileNames()[0]).toBe("example_ads");
