@@ -3,7 +3,7 @@
 """Panel auth services (P2.02, S-06, docs/panel/panel.md#authentication).
 
 - **Password:** the single admin's password is stored as an argon2id hash (``argon2-cffi``, RFC 9106
-  low-memory parameters) in ``state.sqlite`` -> ``panel_admin``. 12 to 1,024 characters.
+  low-memory parameters) in ``state.sqlite`` -> ``panel_admin``. 8 to 1,024 characters.
 - **Sessions:** server-side rows in ``panel_sessions``. The cookie carries 256 random bits; only their
   SHA-256 is stored. A session ends after ``SESSION_IDLE`` without a request or ``SESSION_LIFETIME`` after
   login, whichever comes first, and is revocable one by one, all at once, and on every password change.
@@ -56,7 +56,7 @@ SESSION_COOKIE: Final = "mia_session"
 CSRF_HEADER: Final = "X-CSRF-Token"
 SESSION_LIFETIME: Final = timedelta(days=7)
 SESSION_IDLE: Final = timedelta(hours=12)
-PASSWORD_MIN: Final = 12
+PASSWORD_MIN: Final = 8
 PASSWORD_MAX: Final = 1024
 CLIENT_FAILURES: Final = 5
 GLOBAL_FAILURES: Final = 50

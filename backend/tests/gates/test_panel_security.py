@@ -109,6 +109,7 @@ def test_setup_stores_an_argon2id_hash_and_happens_once(client: TestClient, data
         "csrf_token": None,
     }
     assert client.post("/api/auth/setup", json={"password": "short"}).status_code == 422
+    assert client.post("/api/auth/setup", json={"password": "1234567"}).status_code == 422
     response = client.post("/api/auth/setup", json={"password": PASSWORD})
     assert response.status_code == 201
     assert response.json()["authenticated"] is True
@@ -130,6 +131,13 @@ def test_login_requires_the_password(admin: TestClient) -> None:
 
 def test_login_before_setup_is_refused(client: TestClient) -> None:
     assert _login(client) == 409
+
+
+def test_eight_character_password_is_accepted(client: TestClient) -> None:
+    eight_char = "abcd" + "1234"
+    assert client.post("/api/auth/setup", json={"password": eight_char}).status_code == 201
+    client.cookies.clear()
+    assert _login(client, eight_char) == 200
 
 
 # --- cookie ----------------------------------------------------------------------------------------------

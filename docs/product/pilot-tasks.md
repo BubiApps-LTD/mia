@@ -1,6 +1,6 @@
-# P11 pilot task specs (P11.13–P11.27)
+# P11 pilot task specs (P11.13–P11.28)
 
-> Last updated: 2026-11-06 — pilot setup friction and connector pulls
+> Last updated: 2026-11-27 — pilot setup friction and connector pulls
 > Source: P11 tasks in [TODO](../../TODO.md); kept here so TODO stays within its budget.
 
 ## P11.13 — Connector pulls run in the app's scheduler.
@@ -62,3 +62,12 @@ Pilot friction (owner, 2026-11-05): in the setup Sources step the owner pasted a
 ## P11.18 — "Save and exit" leaves the wizard, not the session.
 
 Pilot friction (owner, 2026-11-05): "Save and exit" in the setup wizard signs out (`POST /api/auth/logout`), so signing in again lands on the same step. Rename it "Finish later" and send the owner to the panel (Projects) with the session kept and a "Continue setup" item at the top of the setup checklist that returns to the saved step; Sign out stays only in the account menu and the wizard header; tests that the session survives and the checklist links back to the step.
+
+## P11.28 — Search and pagination in "Find apps and campaigns" discovery lists.
+
+Pilot friction (owner, 2026-11-27): long discovery lists returned by "Find apps and campaigns" (Google Play, Google Ads, GA4) are hard to scan without filtering or paging. Add always-visible client-side search and pagination to every discovery list surface in the panel: `ConnectionChecks` in `panel/src/sources/provider-dialog.tsx` (Connect → Assign and Manage → Find apps and campaigns), the discovered parts table in `panel/src/connections/connection-page.tsx`, and the part picker in `panel/src/connections/assign.tsx` (searchable filter for free discovered parts). Requirements:
+- Always render a search input (e.g. `Search apps, campaigns, or IDs`) whenever discovered parts are shown (even on short lists), filtering case-insensitively across display name, label, selector value/ID and detail text.
+- Paginate the filtered list client-side (fixed page size, e.g. 10 rows per page) with Previous/Next controls and a `"Showing X–Y of Z"` count, a `"No matches for …"` empty state when nothing matches, and automatic reset to page 1 when the search query changes or discovery reruns.
+- Updating an item's assignment state keeps the active search filter and current page (clamping only if the current page exceeds the last page).
+- Accessible labels and keyboard navigation (WCAG 2.2 AA, axe clean), English UI copy (U-07), no business metrics (U-01).
+- Tests: unit tests in `panel/src/sources/provider-dialog.test.tsx` and `panel/src/connections/connections.test.tsx` covering always-present search, case-insensitive name/ID filtering, multi-page navigation, page reset on search change, empty search results, and preserving filter/page on assignment; update `docs/panel/panel.md`.

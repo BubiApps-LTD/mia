@@ -518,7 +518,7 @@ function PasswordForm() {
           />
         )}
       </Field>
-      <Field label="New password" hint="12 to 1,024 characters.">
+      <Field label="New password" hint="8 to 1,024 characters.">
         {(id, hintId) => (
           <PasswordInput
             id={id}

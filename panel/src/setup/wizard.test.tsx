@@ -528,10 +528,10 @@ describe("setup wizard", () => {
     // 2. admin password, then the optional two-factor sign-in
     await step("Admin password");
     expect(router.state.location.search).toEqual({ step: 2 });
-    type("Password", "short");
-    type("Repeat the password", "short");
+    type("Password", "1234567");
+    type("Repeat the password", "1234567");
     click("Save password");
-    expect(await screen.findByRole("alert")).toHaveTextContent("at least 12 characters");
+    expect(await screen.findByRole("alert")).toHaveTextContent("at least 8 characters");
     type("Password", PASSWORD);
     type("Repeat the password", PASSWORD);
     click("Save password");

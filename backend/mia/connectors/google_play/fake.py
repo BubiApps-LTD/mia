@@ -584,6 +584,8 @@ class FakeGooglePlayApi:
                 return _error(403, "The current user has insufficient permissions.", "permissionDenied")
             key, source = listings[tuple(rest)]
             items = source.get(package, [])
+            if not items:
+                return Response(204, b"", JSON)
             size, offset = int(q.get("pageSize", "50")), int(q.get("pageToken", "0") or "0")
             body: dict[str, Any] = {key: items[offset : offset + size]}
             if offset + size < len(items):

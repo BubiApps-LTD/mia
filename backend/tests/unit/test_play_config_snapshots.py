@@ -24,6 +24,7 @@ import duckdb
 import pytest
 
 from mia.connectors.base import BadResponse, PermissionMissing, make_client
+from mia.connectors.base.http import Request, Response
 from mia.connectors.base.spec import Cursor, ReplacementMode
 from mia.connectors.google_play import RAW_SCHEMAS, GooglePlayConnector
 from mia.connectors.google_play.config import (
@@ -254,6 +255,30 @@ async def test_connection_test_reports_whether_prices_are_readable() -> None:
     assert message.endswith(
         f"Subscription and product prices are not readable (optional; needs the {PERMISSION_MONETIZATION})."
     )
+
+
+async def test_empty_monetization_listing_204_is_empty_while_200_empty_fails() -> None:
+    developer = docs_sample()
+    developer.subscriptions[MAGIC_WEATHER] = []
+    connector, api, _ = setup(developer)
+    assert connector._credential is not None
+    message = (await connector.test_connection(dict(connector._credential))).message
+    assert message.endswith("Subscription and product prices are readable.")
+
+    async def empty_200(request: Request) -> Response:
+        if request.url.startswith("https://androidpublisher.googleapis.com/"):
+            return Response(200, b"", {"Content-Type": "application/json"})
+        return await api(request)
+
+    bad_client = make_client(connector.egress_domains, empty_200)
+    with pytest.raises(BadResponse, match="the answer is not a JSON object"):
+        await connector._get(
+            bad_client,
+            connector._tokens_for(None),
+            "https://androidpublisher.googleapis.com/androidpublisher/v3/applications/com.example.app/subscriptions",
+            None,
+            PERMISSION_MONETIZATION,
+        )
 
 
 # --- empty to filled ---------------------------------------------------------------------------------------

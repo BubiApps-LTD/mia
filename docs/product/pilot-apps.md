@@ -1,6 +1,6 @@
 # Pilot app proposal (P11)
 
-> Last updated: 2026-11-05 — P11.24 (M06, M10, [ADR-0033](../architecture/adr/0033-internal-pilot-first-and-docs-verified-connectors.md)) · Source: blueprint §25 M-06, §28 open question 1 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-11-27 — P11.24 (M06, M10, [ADR-0033](../architecture/adr/0033-internal-pilot-first-and-docs-verified-connectors.md)) · Source: blueprint §25 M-06, §28 open question 1 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 The P11 pilot proves v1 on BubiApps' own apps ([core questions](core-questions.md)) before the repo goes public. The product owner confirmed the list in **M06** on 2026-11-04: PX v4, Simple Kashbok and VPN Atlantica (added by the owner). Sources BubiApps has no account for are not part of the pilot ([ADR-0033](../architecture/adr/0033-internal-pilot-first-and-docs-verified-connectors.md)).
 
@@ -13,6 +13,10 @@ The P11 pilot proves v1 on BubiApps' own apps ([core questions](core-questions.m
 | VPN Atlantica | iOS `example.atlantica.vpn`, Android `example.atlantica.vpn` | iOS, Android | `revenuecat`, `app_store_connect`, `google_play`, `ga4`, `google_ads` if it has campaigns, `ecb_fx`, `github` (`example-org/vpn-atlantica`) | `admob` (the app uses `google_mobile_ads`; no account access) |
 
 The owner connects these sources in the panel (M22); the agent then checks the syncs and runs the Q sessions over MCP (P11.03–P11.05). Q-05 (Apple Ads keywords) is answered from Simple Kashbok's Apple Ads data; every Meta, TikTok, MMP and paywall-vendor part is stated as unsupported.
+
+## Owner pilot narrowing (2026-11-26)
+
+To validate the end-to-end flow faster, the owner narrowed the live pilot install (M22) on 2026-11-26 to a single project, **VPN Atlantica** (iOS `example.atlantica.vpn`, App Store ID `1234567890`; Android `example.atlantica.vpn`), on `https://mia-pilot.example.ts.net:8790` with RevenueCat, App Store Connect, Google Play, GA4 and Google Ads connected (Google Ads part assignment follows `P11.28`; Apple Ads stays optional; AppLovin MAX is not used by VPN Atlantica). M22 (panel setup) is closed and the real-account ad write approval is tracked separately in M26 (`P9.12`, `P11.06`). Setup friction found and logged during M22: minimum password length lowered to 8 characters (`ba8ca99`), Google Play HTTP 204 empty monetization listings fixed (`9b5e293`), and always-visible search + pagination for "Find apps and campaigns" discovery lists queued as `P11.28`.
 
 <a id="pilot-server"></a>
 ## Pilot server
