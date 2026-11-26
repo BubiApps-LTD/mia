@@ -465,6 +465,8 @@ class GooglePlayConnector:
         headers = {"Authorization": await tokens.bearer(client), "Accept": "application/json"}
         async with self._needs(permission):
             response = await client.request("GET", url, params=params, headers=headers)
+        if response.status == 204 and not response.body:
+            return {}
         return _json_object(response.body, url.split("?", 1)[0])
 
     # --- report bucket ---------------------------------------------------------------------------------
