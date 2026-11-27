@@ -7593,7 +7593,7 @@
         ]
       },
       "patch": {
-        "description": "Change the connection's \"Sync every\" (1 to 24 hours; ``null`` restores the 3-hour default) and its\nhistory import: pause or resume it, or set how many days back it reaches (P11.55).",
+        "description": "Change the connection's \"Sync every\" (1 to 24 hours; ``null`` restores the 3-hour default) and its\nhistory import: pause or resume it, or set how many days back it reaches (P11.55).\n\nEvery field sent is validated before any is saved, and all are saved in one transaction (P11.63): a\n422 leaves the connection, and its queued history chunks, as they were. A changed depth then drops or\nqueues backfill chunks.",
         "operationId": "updateConnection",
         "parameters": [
           {
