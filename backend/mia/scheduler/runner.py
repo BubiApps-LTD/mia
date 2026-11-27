@@ -51,12 +51,17 @@ log = logging.getLogger(__name__)
 
 Handler = Callable[[Job], Awaitable[None]]
 Held = Callable[[str], bool]
+Policy = Callable[[str, JobKind], BucketPolicy]
+"""The dispatch policy of a source's jobs of one kind (P11.36: a connection's connector policy; repo syncs
+keep ``REPO_BUCKET``). Asked once per source and kind; jobs whose policies differ get separate buckets."""
 Planner = Callable[[JobQueue, datetime], int]
 """Queues its own due jobs on every tick and returns how many it queued (e.g. hourly repo syncs, P8.02)."""
 Plans = Sequence[StreamPlan] | Callable[[], Sequence[StreamPlan]]
 """Fixed stream plans, or a callable asked on every tick (the app's saved connections change at runtime,
 P11.13)."""
 
+MAX_CONCURRENCY = 6  # running jobs in all (P11.36; the app reads the ``scheduler.*`` settings)
+MAX_BACKGROUND = 4  # running jobs above priority PULL; the rest stay free for "Sync now" and scheduled pulls
 MAX_ATTEMPTS = 5  # transient errors: exponential backoff + jitter, at most 5 attempts (blueprint §9.3)
 BACKOFF_BASE = timedelta(seconds=30)
 GAP_SCAN_EVERY = timedelta(days=1)
@@ -91,7 +96,9 @@ class Scheduler:
         coverage: Coverage | None = None,
         buckets: Mapping[str, BucketPolicy] | None = None,
         default_bucket: BucketPolicy | None = None,
-        max_concurrency: int = 4,
+        policy: Policy | None = None,
+        max_concurrency: int = MAX_CONCURRENCY,
+        max_background: int = MAX_BACKGROUND,
         max_attempts: int = MAX_ATTEMPTS,
         backoff_base: timedelta = BACKOFF_BASE,
         clock: Clock = utc_now,
@@ -103,7 +110,13 @@ class Scheduler:
         runs the repo syncs, P8.02), plus the built-in gap scan when a ``coverage`` is given (P11.14): other
         queued jobs wait for the process that handles them instead of failing with "no handler". ``plans``
         may be a callable: it is asked once per tick, so a connection saved, switched off or disconnected
-        since the last tick is planned accordingly (P11.13)."""
+        since the last tick is planned accordingly (P11.13).
+
+        Dispatch (P11.36): ``policy`` gives each source's bucket policy per job kind (otherwise ``buckets``
+        by source, then ``default_bucket``). At most ``max_background`` jobs above priority ``PULL`` run at
+        once, and never all ``max_concurrency`` slots: at least one stays free for the incremental lane."""
+        if max_concurrency < 1 or max_background < 1:
+            raise ValueError("max_concurrency and max_background must be at least 1")
         if JobKind.GAP_SCAN in handlers:
             raise ValueError("the gap scan is built in")
         self.queue = queue
@@ -113,8 +126,15 @@ class Scheduler:
         self._coverage = coverage
         self._policies = dict(buckets or {})
         self._default = default_bucket or BucketPolicy()
-        self._buckets: dict[str, SourceBucket] = {}
+        self._policy = policy
+        self._policy_of: dict[tuple[str, JobKind], BucketPolicy] = {}
+        self._buckets: dict[tuple[str, BucketPolicy], SourceBucket] = {}
         self._max_concurrency = max_concurrency
+        # one slot always stays free for priority <= PULL, unless there is only one slot
+        self._max_background = 1 if max_concurrency == 1 else min(max_background, max_concurrency - 1)
+        self._background: set[asyncio.Task[None]] = set()
+        self._served: dict[str, int] = {}  # source -> order of its newest start (round-robin, P11.36)
+        self._starts = 0
         self._max_attempts = max_attempts
         self._backoff = backoff_base
         self._clock = clock
@@ -199,27 +219,62 @@ class Scheduler:
 
     # --- dispatch --------------------------------------------------------------------------------------
 
-    def _bucket(self, source_id: str, now: datetime) -> SourceBucket:
-        bucket = self._buckets.get(source_id)
+    def _policy_for(self, source_id: str, kind: JobKind) -> BucketPolicy:
+        key = (source_id, kind)
+        policy = self._policy_of.get(key)
+        if policy is None:
+            if self._policy is not None:
+                policy = self._policy(source_id, kind)
+            else:
+                policy = self._policies.get(source_id, self._default)
+            self._policy_of[key] = policy
+        return policy
+
+    def _bucket(self, source_id: str, kind: JobKind, now: datetime) -> SourceBucket:
+        policy = self._policy_for(source_id, kind)
+        bucket = self._buckets.get((source_id, policy))
         if bucket is None:
-            bucket = SourceBucket(self._policies.get(source_id, self._default), now)
-            self._buckets[source_id] = bucket
+            bucket = SourceBucket(policy, now)
+            self._buckets[(source_id, policy)] = bucket
         return bucket
 
     def dispatch(self) -> int:
-        """Start every ready job the concurrency limit and the source buckets allow."""
+        """Start every ready job the concurrency limits and the source buckets allow.
+
+        Two lanes (P11.36): first the incremental lane (priority ≤ ``PULL``), then the background lane, which
+        may hold at most ``max_background`` running jobs. Within one priority the sources take turns: each
+        page holds every source's next jobs ranked within the source (newest window first), and within one
+        rank the source that started a job longest ago goes first, so no source starves and a newly
+        connected source's newer windows do not take every slot.
+        """
         if not self._recovered:
             self.queue.recover(self._kinds)
             self._recovered = True
         now = self._clock()
-        started = 0
-        closed: set[str] = set()  # sources whose bucket cannot start a job now
         held: dict[str, bool] = {}  # asked once per dispatch
-        while len(self._tasks) < self._max_concurrency:
+        paused: set[str] = set()  # held or rate-limited sources: neither lane starts a job
+        started = self._dispatch_lane(now, True, held, paused)
+        started += self._dispatch_lane(now, False, held, paused)
+        return started
+
+    def _room(self, incremental: bool) -> bool:
+        if len(self._tasks) >= self._max_concurrency:
+            return False
+        return incremental or len(self._background) < self._max_background
+
+    def _dispatch_lane(
+        self, now: datetime, incremental: bool, held: dict[str, bool], paused: set[str]
+    ) -> int:
+        started = 0
+        closed = set(paused)  # sources whose bucket cannot start a job of this lane now
+        while self._room(incremental):
             progressed = False
-            batch = self.queue.ready(now, exclude_sources=closed, kinds=self._kinds)
-            for job in batch:
-                if len(self._tasks) >= self._max_concurrency:
+            batch = self.queue.ready_by_source(
+                now, incremental=incremental, exclude_sources=closed, kinds=self._kinds
+            )
+            batch.sort(key=lambda item: (item[0].priority, item[1], self._served.get(item[0].source_id, -1)))
+            for job, _rank in batch:
+                if not self._room(incremental):
                     break
                 if job.source_id in closed:
                     continue
@@ -227,20 +282,26 @@ class Scheduler:
                     held[job.source_id] = self._is_held(job.source_id)
                 if held[job.source_id]:
                     closed.add(job.source_id)
+                    paused.add(job.source_id)
                     progressed = True  # its jobs wait until the hold ends
                     continue
-                bucket = self._bucket(job.source_id, now)
-                if not bucket.can_start(now):
+                bucket = self._bucket(job.source_id, job.kind, now)
+                if not bucket.can_start(now, incremental=incremental):
                     closed.add(job.source_id)
                     progressed = True  # the next page leaves this source out
                     continue
                 if not self.queue.claim(job.job_id, now):
                     continue
-                bucket.start(now)
+                bucket.start(now, incremental=incremental)
+                self._starts += 1
+                self._served[job.source_id] = self._starts
                 job = dataclasses.replace(job, attempts=job.attempts + 1, status=JobStatus.RUNNING)
                 task = asyncio.get_running_loop().create_task(self._run(job, bucket))
                 self._tasks.add(task)
                 task.add_done_callback(self._tasks.discard)
+                if not incremental:
+                    self._background.add(task)
+                    task.add_done_callback(self._background.discard)
                 started += 1
                 progressed = True
             if not batch or not progressed:
@@ -270,7 +331,7 @@ class Scheduler:
         else:
             self.queue.complete(job.job_id, self._clock())
         finally:
-            bucket.finish()
+            bucket.finish(incremental=is_incremental(job))
 
     def _gap_scan(self, plans: Sequence[StreamPlan], coverage: Coverage) -> None:
         """The daily gap scan of every plan whose source is not held (blocking: runs in a worker thread)."""
@@ -309,6 +370,11 @@ class Scheduler:
             stopper.cancel()
         if self._tasks:
             await asyncio.gather(*list(self._tasks))
+
+
+def is_incremental(job: Job) -> bool:
+    """The incremental lane: "Sync now" and scheduled pulls (priority ≤ ``PULL``, P11.36)."""
+    return job.priority <= Priority.PULL
 
 
 def backoff(attempt: int, base: timedelta) -> timedelta:

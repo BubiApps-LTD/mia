@@ -57,12 +57,12 @@ from mia.panel_api.spa import panel_dir as configured_panel_dir
 from mia.repos import REPO_BUCKET, RepoSync
 from mia.repos.read import RepoReader
 from mia.runtime import raise_nofile
-from mia.scheduler import Handler, Job, JobKind, JobQueue, Scheduler, StreamPlan
+from mia.scheduler import BucketPolicy, Handler, Job, JobKind, JobQueue, Scheduler, StreamPlan
 from mia.state import data_dir as configured_data_dir
 from mia.state import open_state, state_path
 from mia.state.connections import credential_record_id, write_credential_record_id
 from mia.state.records import SqliteRecordStore
-from mia.state.settings import public_url, read_deny
+from mia.state.settings import dispatch_limits, public_url, read_deny
 from mia.state.setup import mark_master_key_generated
 from mia.supervisor import QueryWorkerSupervisor
 from mia.upgrade import check_for_update, models_changed, prepare_startup
@@ -103,6 +103,16 @@ def _resets_publish_backoff(handle: Handler) -> Handler:
             PUBLISH_BACKOFF.reset()
 
     return run
+
+
+def dispatch_policy(pulls: ConnectionPulls) -> Callable[[str, JobKind], BucketPolicy]:
+    """The scheduler's job-dispatch policy (P11.36): ``REPO_BUCKET`` for repo syncs only; every other job of
+    a connection follows its connector's ``dispatch`` policy (``CONNECTOR_DISPATCH`` by default)."""
+
+    def policy(source_id: str, kind: JobKind) -> BucketPolicy:
+        return REPO_BUCKET if kind is JobKind.REPO_SYNC else pulls.dispatch_policy(source_id)
+
+    return policy
 
 
 def create_app(
@@ -432,6 +442,7 @@ def create_app(
                 ),
             }
             app.state.pulls_connectors = JobKind.PULL in handlers
+            max_concurrency, max_background = dispatch_limits(app.state.state_engine)
             repo_scheduler = Scheduler(
                 JobQueue(app.state.state_engine),
                 handlers,
@@ -439,7 +450,10 @@ def create_app(
                 coverage=pulls,  # P11.14: the daily gap scan of each connection's own days
                 held=pulls.held(),
                 planners=[plan_repo_syncs],
-                default_bucket=REPO_BUCKET,
+                # P11.36: a connection's jobs follow its connector's dispatch policy; repo syncs keep theirs
+                policy=dispatch_policy(pulls),
+                max_concurrency=max_concurrency,
+                max_background=max_background,
                 only_handled=True,
             )
             loop_task = asyncio.create_task(run_scheduler_loop(repo_scheduler, stop))

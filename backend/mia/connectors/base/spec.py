@@ -19,6 +19,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import yaml
 
+from mia.scheduler.buckets import BucketPolicy
 from mia.scheduler.model import INTERNAL_SOURCE, StreamPlan, newest_published_day, published_at
 
 
@@ -112,6 +113,13 @@ class RateLimitSpec:
     max_inline_wait: timedelta  # longer waits end the job with RetryLater instead of sleeping
 
 
+CONNECTOR_DISPATCH = BucketPolicy(capacity=6.0, refill_per_second=6.0 / 60.0, max_concurrent=2)
+"""The documented default job-dispatch policy of a connection (P11.36): a burst of 6 job starts, then 6 a
+minute, and at most 2 running jobs per lane (incremental, background). It limits job **starts** only; the
+request rate inside a job is ``rate_limit`` (``make_client``) and is never derived into this policy. A
+``connector.yaml`` may override it with ``dispatch``."""
+
+
 @dataclass(frozen=True, slots=True)
 class ReplacementSpec:
     mode: ReplacementMode
@@ -199,6 +207,7 @@ class ConnectorSpec:
     egress_domains: frozenset[str]
     rate_limit: RateLimitSpec
     streams: tuple[StreamSpec, ...]
+    dispatch: BucketPolicy = CONNECTOR_DISPATCH  # job starts and running jobs per connection (P11.36)
 
     def stream(self, name: str) -> StreamSpec:
         for stream in self.streams:
@@ -450,6 +459,24 @@ def _rate_limit(c: _Checker, raw: object) -> RateLimitSpec:
     )
 
 
+def _dispatch(c: _Checker, raw: object) -> BucketPolicy:
+    """``dispatch`` (optional): the connection's job-start policy, defaulting to ``CONNECTOR_DISPATCH``."""
+    if raw is None:
+        return CONNECTOR_DISPATCH
+    m = c.mapping(raw, "dispatch", set(), {"burst", "starts_per_minute", "max_concurrent"}) or {}
+    default = CONNECTOR_DISPATCH
+    burst = c.integer(m.get("burst", int(default.capacity)), "dispatch.burst", 1, 100)
+    per_minute = c.number(
+        m.get("starts_per_minute", default.refill_per_second * 60), "dispatch.starts_per_minute"
+    )
+    if per_minute > 600:
+        c.fail("dispatch.starts_per_minute", "must be at most 600")
+    concurrent = c.integer(m.get("max_concurrent", default.max_concurrent), "dispatch.max_concurrent", 1, 16)
+    if c.problems:
+        return default
+    return BucketPolicy(capacity=float(burst), refill_per_second=per_minute / 60.0, max_concurrent=concurrent)
+
+
 def _schedule(c: _Checker, raw: object, path: str) -> ScheduleSpec:
     m = (
         c.mapping(
@@ -583,7 +610,7 @@ _TOP_REQUIRED = {
 def parse_spec(raw: object, source: str = "connector.yaml", api_version: str | None = None) -> ConnectorSpec:
     """Validate a parsed declaration; ``api_version`` is the connector's T-08 constant to cross-check."""
     c = _Checker()
-    m = c.mapping(raw, "connector", _TOP_REQUIRED) or {}
+    m = c.mapping(raw, "connector", _TOP_REQUIRED, {"dispatch"}) or {}
     connector_id = c.text(m.get("id"), "id", _ID)
     if connector_id in {INTERNAL_SOURCE, "base", "registry"}:
         c.fail("id", f"{connector_id!r} is reserved")
@@ -614,6 +641,7 @@ def parse_spec(raw: object, source: str = "connector.yaml", api_version: str | N
         egress_domains=frozenset(domains),
         rate_limit=_rate_limit(c, m.get("rate_limit")),
         streams=tuple(streams),
+        dispatch=_dispatch(c, m.get("dispatch")),
     )
     if c.problems:
         raise SpecError(source, list(dict.fromkeys(c.problems)))

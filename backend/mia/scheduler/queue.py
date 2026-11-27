@@ -150,6 +150,53 @@ class JobQueue:
         with self._engine.connect() as conn:
             return [_job(r) for r in conn.execute(query)]
 
+    def ready_by_source(
+        self,
+        now: datetime,
+        *,
+        incremental: bool,
+        per_source: int = 8,
+        limit: int = 500,
+        exclude_sources: Collection[str] = (),
+        kinds: Collection[JobKind] | None = None,
+    ) -> list[tuple[Job, int]]:
+        """The ready jobs of one lane, at most ``per_source`` per source and priority, with their rank.
+
+        The rank is the job's place in its source's dispatch order within its priority (1 = next: the newest
+        window first, then the order of arrival), so the dispatcher can take one job of each source in turn
+        (P11.36: round-robin by source within a priority). ``incremental`` keeps priority ≤ ``PULL`` ("Sync
+        now" and scheduled pulls), otherwise the rest (gap fills, maintenance, backfill). The page is ordered
+        by priority, then rank; the dispatcher orders the sources within one rank.
+        """
+        lane = jobs.c.priority <= int(Priority.PULL) if incremental else jobs.c.priority > int(Priority.PULL)
+        rank = (
+            func.row_number()
+            .over(
+                partition_by=[jobs.c.source_id, jobs.c.priority],
+                order_by=[jobs.c.window_end.is_(None), jobs.c.window_end.desc(), jobs.c.job_id],
+            )
+            .label("rank")
+        )
+        ranked = (
+            select(jobs, rank)
+            .where(
+                jobs.c.status == JobStatus.QUEUED.value,
+                jobs.c.not_before <= to_text(now),
+                jobs.c.source_id.not_in(list(exclude_sources)),
+                lane,
+                *([jobs.c.kind.in_([k.value for k in kinds])] if kinds is not None else []),
+            )
+            .subquery()
+        )
+        query = (
+            select(ranked)
+            .where(ranked.c.rank <= per_source)
+            .order_by(ranked.c.priority, ranked.c.rank, ranked.c.job_id)
+            .limit(limit)
+        )
+        with self._engine.connect() as conn:
+            return [(_job(r), int(r._mapping["rank"])) for r in conn.execute(query)]
+
     def claim(self, job_id: int, now: datetime) -> bool:
         with self._engine.begin() as conn:
             result = conn.execute(

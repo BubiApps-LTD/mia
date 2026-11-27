@@ -76,11 +76,12 @@ from mia.connectors.base.http import Transport, make_client
 from mia.connectors.base.jobs import credential_guard, credential_hold
 from mia.connectors.base.plannable import ConnectionFacts, not_plannable
 from mia.connectors.base.scope import NothingBound, PullScope
-from mia.connectors.base.spec import ConnectorSpec, Cursor, StreamSpec
+from mia.connectors.base.spec import CONNECTOR_DISPATCH, ConnectorSpec, Cursor, StreamSpec
 from mia.connectors.base.windows import pull_window
 from mia.lake.coverage import ConnectionLake, LakeCoverage
 from mia.lake.manifest import LakeIndex, PullRecord
 from mia.lake.writer import LakeWriter, PullMeta
+from mia.scheduler.buckets import BucketPolicy
 from mia.scheduler.model import (
     Clock,
     Job,
@@ -422,6 +423,14 @@ class ConnectionPulls:
             now=now,
         )
         return chunks_newest_first(oldest, newest, declared.max_window_days)
+
+    def dispatch_policy(self, connection_id: str) -> BucketPolicy:
+        """The job-dispatch policy of a connection (P11.36): its connector's ``dispatch`` declaration, or
+        ``CONNECTOR_DISPATCH`` for an unknown connection or connector. Never derived from ``rate_limit``."""
+        connection = self._connection(connection_id)
+        shipped = self._connectors().get(connection.source) if connection is not None else None
+        spec = getattr(shipped, "spec", None)
+        return spec.dispatch if isinstance(spec, ConnectorSpec) else CONNECTOR_DISPATCH
 
     def held(self) -> Callable[[str], bool]:
         """The scheduler's ``held`` predicate: rejected or disconnected connections wait (J-09)."""
