@@ -45,7 +45,8 @@ from mia.scheduler.model import (
     from_text,
     utc_now,
 )
-from mia.scheduler.queue import JobQueue
+from mia.scheduler.queue import MAX_ERROR_CHARS, JobQueue
+from mia.vault import REDACTOR
 
 log = logging.getLogger(__name__)
 
@@ -344,9 +345,24 @@ class Scheduler:
         if attempt >= self._max_attempts:
             self.queue.fail(job.job_id, now, error)
             log.warning(
-                "job %s (%s/%s) failed after %s attempts", job.job_id, job.source_id, job.stream, attempt
+                "job %s (%s/%s) failed after %s attempts: %s",
+                job.job_id,
+                job.source_id,
+                job.stream,
+                attempt,
+                REDACTOR.redact(error)[:MAX_ERROR_CHARS],
             )
             return
+        # every retry leaves a trace (P11.38): the record is scrubbed by the log redaction (S-01)
+        log.warning(
+            "job %s (%s/%s) attempt %s of %s failed, will retry: %s",
+            job.job_id,
+            job.source_id,
+            job.stream,
+            attempt,
+            self._max_attempts,
+            REDACTOR.redact(error)[:MAX_ERROR_CHARS],
+        )
         self.queue.retry(job.job_id, now + backoff(attempt, self._backoff), error)
 
     async def run_once(self) -> int:

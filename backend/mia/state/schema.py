@@ -61,6 +61,8 @@ jobs = Table(
     Column("started_at", Text),
     Column("finished_at", Text),
     Column("error", Text),  # redacted (S-01)
+    # the reason of the last retry, kept when the job later ends done (revision 0024, P11.38); redacted
+    Column("last_retry_error", Text),
     Index("ix_jobs_ready", "status", "priority", "not_before"),
     Index(
         "ux_jobs_active_dedupe",

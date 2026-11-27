@@ -221,11 +221,16 @@ class JobQueue:
             )
 
     def retry(self, job_id: int, not_before: datetime, error: str, *, count_attempt: bool = True) -> None:
-        """Put a running job back in the queue; a rate-limit wait does not use up an attempt."""
+        """Put a running job back in the queue; a rate-limit wait does not use up an attempt.
+
+        The reason is also kept as ``last_retry_error``, which a later ``done`` does not clear (P11.38).
+        """
+        clean = _clean(error)
         values: dict[str, object] = {
             "status": JobStatus.QUEUED.value,
             "not_before": to_text(not_before),
-            "error": _clean(error),
+            "error": clean,
+            "last_retry_error": clean,
             "started_at": None,
         }
         if not count_attempt:
@@ -293,6 +298,14 @@ class JobQueue:
     def error_of(self, job_id: int) -> str | None:
         with self._engine.connect() as conn:
             value = conn.execute(select(jobs.c.error).where(jobs.c.job_id == job_id)).scalar_one_or_none()
+        return None if value is None else str(value)
+
+    def last_retry_error_of(self, job_id: int) -> str | None:
+        """The reason of the job's last retry (``None`` when it never went back to the queue)."""
+        with self._engine.connect() as conn:
+            value = conn.execute(
+                select(jobs.c.last_retry_error).where(jobs.c.job_id == job_id)
+            ).scalar_one_or_none()
         return None if value is None else str(value)
 
     def stop_source(self, source_id: str) -> int:

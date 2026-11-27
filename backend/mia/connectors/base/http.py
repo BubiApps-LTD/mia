@@ -12,6 +12,8 @@ original host name. Tests pass a fake transport instead.
 
 import asyncio
 import json
+import logging
+import re
 import socket
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -35,6 +37,9 @@ from mia.connectors.base.ratelimit import RequestBucket, Sleep
 from mia.connectors.base.retry import RETRY_TABLE, Outcome, backoff_delay, classify, requested_wait
 from mia.connectors.base.spec import RateLimitSpec
 from mia.net.ssrf import Resolver, SsrfRejectedError, check_url
+from mia.vault.redact import REDACTOR
+
+log = logging.getLogger(__name__)
 
 DEFAULT_RATE_LIMIT = RateLimitSpec(
     requests_per_second=5.0,
@@ -106,6 +111,110 @@ def host_allowed(host: str, egress_domains: frozenset[str]) -> bool:
         elif host == domain:
             return True
     return False
+
+
+MAX_REASON_CHARS = 300
+"""A vendor reason kept on an error is cut to this many characters (P11.38)."""
+_EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+_BEARER = re.compile(r"(?i)\b(bearer|basic)\s+[\w.~+/=-]+")
+_QUERY_SECRET = re.compile(
+    r"(?i)\b(access_token|refresh_token|id_token|token|key|api_key|apikey|client_secret|secret|password|"
+    r"signature|sig|code)=[^&\s\"']+"
+)
+_TOP_LEVEL_MESSAGE_KEYS = ("message", "error_description", "error_message", "detail", "title")
+
+
+def _text(value: object) -> str | None:
+    return value.strip() or None if isinstance(value, str) else None
+
+
+def _first_error_code(details: object) -> str | None:
+    """Google Ads' ``details[].errors[].errorCode``: its first key and value (``queryError: BAD_VALUE``)."""
+    if not isinstance(details, list):
+        return None
+    for detail in details:
+        errors = detail.get("errors") if isinstance(detail, Mapping) else None
+        for item in errors if isinstance(errors, list) else ():
+            code = item.get("errorCode") if isinstance(item, Mapping) else None
+            if isinstance(code, Mapping) and code:
+                key, value = next(iter(code.items()))
+                return f"{key}: {value}" if isinstance(value, str | int) else str(key)
+        reason = detail.get("reason") if isinstance(detail, Mapping) else None
+        if isinstance(reason, str) and reason:
+            return reason  # google.rpc.ErrorInfo (Play Developer Reporting, Android Publisher)
+    return None
+
+
+def _reason_of(decoded: object) -> str | None:
+    if isinstance(decoded, list) and decoded:
+        decoded = decoded[0]  # Google Ads searchStream answers an error as a one-element list
+    if isinstance(decoded, str):
+        return _text(decoded.splitlines()[0] if decoded else "")
+    if not isinstance(decoded, Mapping):
+        return None
+    error = decoded.get("error")
+    if isinstance(error, Mapping):  # Google APIs: {"error": {"code", "message", "status", "details"}}
+        parts = [
+            _text(error.get("status")),
+            _text(error.get("message")),
+            _first_error_code(error.get("details")),
+        ]
+        found = [p for p in parts if p]
+        if found:
+            return " ".join(found[:1]) + (": " + " | ".join(found[1:]) if found[1:] else "")
+        decoded = error
+    for key in _TOP_LEVEL_MESSAGE_KEYS:
+        if text := _text(decoded.get(key)):
+            return text
+    if text := _text(decoded.get("error")):
+        return text
+    errors = decoded.get("errors")
+    if isinstance(errors, list) and errors and isinstance(errors[0], Mapping):
+        return _text(errors[0].get("message")) or _text(errors[0].get("detail"))
+    return None
+
+
+def scrub_reason(text: str) -> str:
+    """A vendor text made safe to store: registered secrets (S-01), bearer and basic credentials, query
+    secrets and e-mail addresses removed, whitespace folded, cut to ``MAX_REASON_CHARS``."""
+    text = REDACTOR.redact(text)
+    text = _BEARER.sub(r"\1 [REDACTED]", text)
+    text = _QUERY_SECRET.sub(r"\1=[REDACTED]", text)
+    text = _EMAIL.sub("[email]", text)
+    text = " ".join(text.split())
+    return text if len(text) <= MAX_REASON_CHARS else text[: MAX_REASON_CHARS - 1] + "…"
+
+
+def vendor_reason(body: object) -> str | None:
+    """The short reason a source gives in an error answer, scrubbed (P11.38), or ``None``.
+
+    Google APIs (Google Ads, Play Developer Reporting, Android Publisher, GA4): ``error.status``,
+    ``error.message`` and the first ``details[].errors[].errorCode`` (or ``ErrorInfo.reason``); other
+    sources: a top-level message. The rest of the body (Google Ads echoes the GAQL query and customer IDs
+    in its per-error details) is never kept.
+    """
+    decoded: object = body
+    if isinstance(body, bytes | bytearray):
+        try:
+            decoded = json.loads(body)
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            try:
+                decoded = bytes(body).decode("utf-8")
+            except UnicodeDecodeError:
+                return None
+            if decoded.lstrip().startswith("<"):
+                return None  # an HTML error page says nothing a short reason could keep
+    try:
+        reason = _reason_of(decoded)
+    except Exception:  # a body of an unexpected shape never hides the error itself
+        return None
+    return scrub_reason(reason) if reason else None
+
+
+def with_reason(text: str, body: object) -> str:
+    """``text`` with the source's scrubbed reason appended when the answer carries one."""
+    reason = vendor_reason(body)
+    return f"{text}: {reason}" if reason else text
 
 
 def _origin(url: str) -> tuple[str, str, int]:
@@ -249,7 +358,8 @@ class HttpClient:
                 raise EgressRefused(str(exc)) from exc
             except TransportFailure as exc:
                 tries[Outcome.TRANSIENT] += 1
-                await self._back_off(tries[Outcome.TRANSIENT], f"transport failure ({exc})", None)
+                failure = f"transport failure ({scrub_reason(str(exc))})"
+                await self._back_off(tries[Outcome.TRANSIENT], failure, None)
                 continue
             response = Response(
                 status=raw.status, body=raw.body, headers=dict(getattr(raw, "headers", None) or {})
@@ -260,10 +370,10 @@ class HttpClient:
             text = f"HTTP {response.status} from {host}"
             outcome = classify(response.status)
             if outcome is None:
-                raise self._permanent(response, text)
+                raise self._permanent(response, with_reason(text, response.body))
             tries[outcome] += 1
             if outcome is Outcome.TRANSIENT:
-                await self._back_off(tries[outcome], text, response)
+                await self._back_off(tries[outcome], with_reason(text, response.body), response)
                 continue
             wait = requested_wait(response.headers, self._policy.retry_after_headers)
             self.bucket.pause(wait if wait is not None else self._policy.max_inline_wait)
@@ -281,6 +391,8 @@ class HttpClient:
             if last is None:
                 raise TransientError(text)
             raise TransientError(text, body=last.body, headers=last.headers)
+        # every in-request retry leaves a trace with its reason (P11.38); the text is already scrubbed
+        log.warning("transient failure, retry %s of %s: %s", tries, rule.attempts - 1, text)
         await self._sleep(backoff_delay(rule, tries).total_seconds())
 
     def _record_quota(self, headers: Mapping[str, str]) -> None:
