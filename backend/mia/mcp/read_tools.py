@@ -236,9 +236,22 @@ class CatalogDescribe(_Out):
     sample_note: str | None
 
 
+class WarehouseState(BaseModel):
+    generation: int | None = Field(description="The published generation agents read; null before the first.")
+    published_at: str | None
+    last_publish_ok: bool = Field(description="false while warehouse publishing fails (P11.32).")
+    last_attempt_at: str | None
+    publish_failing_since: str | None = Field(
+        description="First failed publish since the last success; data pulled since then is not visible yet."
+    )
+    reason: str | None = Field(description="open_file_limit, disk_full, model_error or other; null when ok.")
+
+
 class SyncStatus(_Out):
     scope: str | None
     streams: list[SyncStream]
+    warehouse: WarehouseState
+    warnings: list[str]
 
 
 class ResultPage(BaseModel):

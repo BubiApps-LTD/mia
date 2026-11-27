@@ -54,6 +54,7 @@ from mia.state.projects import ProjectSnapshot, ProjectStore
 from mia.state.schema import gaps, jobs, stream_schedule
 from mia.state.settings import mcp_hash_key
 from mia.supervisor import QueryError
+from mia.warehouse.publish_state import read_publish_state
 
 READ_SCOPE: Final = "read"
 PORTFOLIO: Final = "portfolio"
@@ -490,7 +491,7 @@ class ReadService:
             else [self._stream(p) for p in meta.pulls if sources is None or p.source in sources]
         )
         state = self._state_rows(sources, connection_ids if caller.projects is not None else None)
-        warnings = self._warnings(connections, state)
+        warnings = self._warnings(connections, state) + self._publish_warnings(generation)
         return {
             "provenance": self._state_provenance(generation),
             "mia_version": self._version,
@@ -619,7 +620,7 @@ class ReadService:
             "campaigns": _count(b.source for b in bindings if b.selector_type == "campaign"),
             "repos": [b.selector_value for b in bindings if b.selector_type == "repo"],
             "pending_proposals": pending_counts(self._engine(), [pid], now).get(pid, 0),
-            "warnings": self._warnings(connections, state),
+            "warnings": self._warnings(connections, state) + self._publish_warnings(generation),
         }
 
     # --- tools: catalog ----------------------------------------------------------------------------------
@@ -988,6 +989,8 @@ class ReadService:
             "untrusted": field_mark(["streams[].last_error"]),
             "scope": PORTFOLIO if scope.portfolio else scope.project,
             "streams": [streams[k] for k in sorted(streams)],
+            "warehouse": self._warehouse(generation),
+            "warnings": self._publish_warnings(generation),
         }
 
     # --- helpers -----------------------------------------------------------------------------------------
@@ -1094,6 +1097,32 @@ class ReadService:
             if e["gaps"].get("open"):
                 out.append(f"stream {sid}/{stream}: {e['gaps']['open']} open gap day(s)")
         return out
+
+    def _warehouse(self, generation: Generation | None) -> dict[str, Any]:
+        """The published generation and the publish state (P11.32); only the classified reason, never the
+        raw error text, which can name another project's lake path (U-09)."""
+        state = read_publish_state(self._engine())
+        return {
+            "generation": None if generation is None else generation.n,
+            "published_at": None if generation is None else _iso(generation.published_at),
+            "last_publish_ok": not state.failing,
+            "last_attempt_at": _iso(state.last_attempt_at),
+            "publish_failing_since": _iso(state.failing_since),
+            "reason": state.reason,
+        }
+
+    def _publish_warnings(self, generation: Generation | None) -> list[str]:
+        state = read_publish_state(self._engine())
+        if not state.failing:
+            return []
+        if generation is None:
+            visible = "no generation is published yet, so pulled data is not visible yet"
+        else:
+            visible = (
+                f"data pulled after generation {generation.n} ({_iso(generation.published_at)}) is not "
+                "visible yet"
+            )
+        return [f"warehouse publish failing since {_iso(state.failing_since)} ({state.reason}); {visible}"]
 
     @staticmethod
     def _apps(snapshot: ProjectSnapshot, project_id: str) -> list[dict[str, str]]:

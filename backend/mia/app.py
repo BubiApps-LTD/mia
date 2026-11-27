@@ -57,7 +57,7 @@ from mia.panel_api.spa import panel_dir as configured_panel_dir
 from mia.repos import REPO_BUCKET, RepoSync
 from mia.repos.read import RepoReader
 from mia.runtime import raise_nofile
-from mia.scheduler import Handler, JobKind, JobQueue, Scheduler, StreamPlan
+from mia.scheduler import Handler, Job, JobKind, JobQueue, Scheduler, StreamPlan
 from mia.state import data_dir as configured_data_dir
 from mia.state import open_state, state_path
 from mia.state.connections import credential_record_id, write_credential_record_id
@@ -68,6 +68,7 @@ from mia.supervisor import QueryWorkerSupervisor
 from mia.upgrade import check_for_update, models_changed, prepare_startup
 from mia.vault import MASTER_KEY_PATH_ENV, REDACTOR, Vault, install_log_redaction, load_master_key
 from mia.vault import master_key_path as configured_master_key_path
+from mia.warehouse.publish_state import PUBLISH_BACKOFF, PublishDeferredError
 
 __all__ = ["MASTER_KEY_PATH_ENV", "RUN_SCHEDULER", "create_app"]
 
@@ -86,6 +87,19 @@ service looks every ``BACKUP_CHECK_EVERY`` whether the last answer is that old."
 """How often actions of unknown outcome are reconciled with a live read (P9.03); also once on startup."""
 APPROVAL_KEY_RECORD: Final = "writes.approval_key"
 SCHEDULER_STOP_WAIT: Final = 30.0  # seconds a stopping app waits for running jobs (T-02: the rest re-run)
+
+
+def _resets_publish_backoff(handle: Handler) -> Handler:
+    """A lake maintenance run can remove the cause of a failing publish (for example too many files), so the
+    next rebuild is tried at once (P11.32)."""
+
+    async def run(job: Job) -> None:
+        try:
+            await handle(job)
+        finally:
+            PUBLISH_BACKOFF.reset()
+
+    return run
 
 
 def create_app(
@@ -318,7 +332,10 @@ def create_app(
         try:
             n = await anyio.to_thread.run_sync(refresh_warehouse, folder, engine)
             log.info("the warehouse was rebuilt with this version's models: generation %s", n)
+        except PublishDeferredError as exc:
+            log.warning("the background rebuild after the upgrade was skipped: %s", exc)
         except Exception:
+            # P11.32: refresh_warehouse recorded the failure (sync_status and the panel say publishing fails)
             log.exception("the background rebuild after the upgrade failed; the old generation keeps serving")
 
     async def reconcile_loop(stop: asyncio.Event) -> None:
@@ -405,11 +422,13 @@ def create_app(
                 **pulls.handlers(),
                 # P11.30 (V-08): daily compaction, retention and release of replaced files, under the
                 # warehouse refresh lock; queued on the first tick and then once a day
-                JobKind.LAKE_MAINTENANCE: maintenance_handler(
-                    folder / "lake",
-                    app.state.state_engine,
-                    close_after_days=lambda: close_windows(pull_connectors().values()),
-                    lock=REFRESH_LOCK,
+                JobKind.LAKE_MAINTENANCE: _resets_publish_backoff(
+                    maintenance_handler(
+                        folder / "lake",
+                        app.state.state_engine,
+                        close_after_days=lambda: close_windows(pull_connectors().values()),
+                        lock=REFRESH_LOCK,
+                    )
                 ),
             }
             app.state.pulls_connectors = JobKind.PULL in handlers

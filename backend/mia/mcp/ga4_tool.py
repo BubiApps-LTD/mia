@@ -19,10 +19,12 @@ source (``readOnlyHint``, ``openWorldHint``): it changes nothing at Google.
    also puts it on the daily ``agent_reports`` pull; ``saved_report_id`` runs a saved one again. Without a
    definition or a saved id the tool lists the project's saved definitions and sends nothing to GA4.
 
-Refusals reach the agent as tool errors with a safe message.
+Refusals reach the agent as tool errors with a safe message. When the publish after the pull fails (P11.32),
+the result is a structured "pulled, not yet published" error with the classified reason only.
 """
 
 import asyncio
+import json
 import logging
 import threading
 from collections.abc import Awaitable, Callable, Mapping
@@ -56,9 +58,12 @@ from mia.lake.writer import LakeWriter
 from mia.mcp.budget import Page
 from mia.mcp.read_tools import Budget, Project, ResultPage
 from mia.mcp.reader import Caller, ReadError, ReadService
+from mia.mcp.untrusted import field_mark
 from mia.state.action_log import applied_changes
 from mia.state.ga4 import Ga4ToolLedger, SavedReportStore
 from mia.state.projects import ProjectStore
+from mia.warehouse import publish_state
+from mia.warehouse.publish_state import PublishBackoff, PublishDeferredError
 
 log = logging.getLogger(__name__)
 
@@ -103,6 +108,41 @@ class Ga4Run:
     tokens_budget_today: int
     tokens_spent_this_hour: int
     tokens_budget_this_hour: int
+
+
+class PulledNotPublishedError(ReadError):
+    """The answer is in the lake, but the warehouse publish after it failed or is on backoff (P11.32): the
+    agent gets a structured error naming the pull, never the raw error text (it can name another project's
+    lake path, U-09)."""
+
+    def __init__(self, report: AgentReport, pull_id: str, reason: str, retry_at: datetime | None) -> None:
+        super().__init__(
+            f"pulled, not yet published: the GA4 answer is pull {pull_id}, but the warehouse publish after "
+            f"it failed ({reason}); it becomes readable with the next successful publish (see sync_status)"
+        )
+        self.report_def_id = report.report_def_id
+        self.pull_id = pull_id
+        self.reason = reason
+        self.retry_at = retry_at
+
+    def structured(self) -> dict[str, object]:
+        return {
+            "provenance": "provenance: MIA warehouse publish state (state.sqlite); the GA4 answer is in the "
+            f"lake as pull {self.pull_id}",
+            "untrusted": field_mark([]),
+            "error": {
+                "code": "pulled_not_published",
+                "message": str(self),
+                "report_def_id": self.report_def_id,
+                "pull_id": self.pull_id,
+                "reason": self.reason,
+                "retry_after": None if self.retry_at is None else _iso(self.retry_at),
+            },
+        }
+
+
+def _iso(moment: datetime) -> str:
+    return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 class Ga4QueryService:
@@ -292,7 +332,18 @@ class Ga4QueryService:
                     scheduled=scheduled,
                     created_by=caller.token_id,
                 )
-            await anyio.to_thread.run_sync(self._publish, self._engine())
+            try:
+                await anyio.to_thread.run_sync(self._publish, self._engine())
+            except PublishDeferredError as exc:
+                raise PulledNotPublishedError(
+                    report, record.pull_id, exc.reason or publish_state.OTHER, exc.retry_at
+                ) from None
+            except Exception as exc:
+                # the answer is in the lake (write-once, V-01) and its quota spending is recorded; the next
+                # successful publish makes it readable (P11.32)
+                log.warning("warehouse publish failed after source_query_ga4 (the pull itself succeeded)")
+                reason = publish_state.classify(exc)
+                raise PulledNotPublishedError(report, record.pull_id, reason, None) from None
         page = await anyio.to_thread.run_sync(
             partial(
                 self._reader.sql_query,
@@ -330,9 +381,15 @@ REFRESH_LOCK = threading.Lock()
 replaced files, P11.30) holds it too, so it never runs while a rebuild names lake files."""
 
 
-def refresh_warehouse(folder: Path, engine: Engine) -> int:
+def refresh_warehouse(folder: Path, engine: Engine, *, backoff: PublishBackoff | None = None) -> int:
     """Rebuild ``mia.duckdb`` from the lake with the current bindings and publish it (the writer process,
-    T-01); one refresh at a time. Returns the published generation."""
+    T-01); one refresh at a time. Returns the published generation.
+
+    P11.32: the outcome is recorded in ``state.sqlite`` (``mia.warehouse.publish_state``): a failure sets
+    ``warehouse.publish_failing_since``, the classified reason and the redacted error and is raised again; a
+    success clears them. While ``backoff`` (default: the writer's ``PUBLISH_BACKOFF``) holds publishing after
+    repeated identical failures, nothing is built and ``PublishDeferredError`` is raised. The last good
+    generation keeps serving either way."""
     from mia.datadir import WAREHOUSE_FILE
     from mia.lake.compaction import release_replaced
     from mia.state.generations import GenerationStore
@@ -341,16 +398,30 @@ def refresh_warehouse(folder: Path, engine: Engine) -> int:
     from mia.warehouse.graph import load_models, models_dir
     from mia.warehouse.raw import lake_files_in_use, rebuild_warehouse
 
+    gate = backoff if backoff is not None else publish_state.PUBLISH_BACKOFF
     with REFRESH_LOCK:
-        result = rebuild_warehouse(
-            folder / "lake",
-            folder / WAREHOUSE_FILE,
-            load_models(models_dir()),
-            load_catalog(catalog_dir()),
-            ProjectStore(engine).snapshot(),
-            actions=applied_changes(engine),
-        )
-        generation = publish_warehouse(result.path, folder, GenerationStore(engine))
+        retry_at = gate.retry_at()
+        if retry_at is not None:
+            raise PublishDeferredError(retry_at, gate.reason)
+        started = gate.now()
+        publish_state.record_attempt(engine, started)
+        try:
+            result = rebuild_warehouse(
+                folder / "lake",
+                folder / WAREHOUSE_FILE,
+                load_models(models_dir()),
+                load_catalog(catalog_dir()),
+                ProjectStore(engine).snapshot(),
+                actions=applied_changes(engine),
+            )
+            generation = publish_warehouse(result.path, folder, GenerationStore(engine))
+        except Exception as exc:
+            reason = publish_state.classify(exc)
+            gate.failed(reason)
+            publish_state.record_failure(engine, started, exc, reason)
+            raise
+        gate.succeeded()
+        publish_state.record_success(engine, gate.now())
         in_use = lake_files_in_use(folder)
         if in_use is not None:
             release_replaced(folder / "lake", in_use)
@@ -425,6 +496,13 @@ def register_ga4_tool(server: MCPServer, service: Ga4QueryService) -> None:
             if token is None:
                 raise ReadError("not authenticated")
             page, run = await fn(Caller.of(token), *args, **kwargs)
+        except PulledNotPublishedError as exc:
+            structured_error = exc.structured()
+            return CallToolResult(
+                content=[TextContent(type="text", text=json.dumps(structured_error, ensure_ascii=True))],
+                structured_content=structured_error,
+                is_error=True,
+            )
         except ReadError as exc:
             raise ToolError(str(exc)) from exc
         structured: dict[str, object] = {**page.structured, "report": None}

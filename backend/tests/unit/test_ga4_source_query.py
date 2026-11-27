@@ -30,6 +30,7 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+import duckdb
 import pytest
 from jsonschema import Draft202012Validator  # type: ignore[import-untyped]
 from mcp.server.auth.middleware.auth_context import auth_context_var
@@ -501,3 +502,41 @@ async def test_the_tool_is_listed_and_its_result_matches_the_output_schema(site:
         assert answer.content[0].text.startswith("provenance: ")  # type: ignore[union-attr]
     assert result.structured_content["report"]["saved"] is True  # type: ignore[union-attr]
     assert listing.structured_content["report"] is None  # type: ignore[union-attr]
+
+
+async def test_a_failing_publish_returns_pulled_not_yet_published_and_records_usage(site: Site) -> None:
+    """P11.32: the answer is in the lake and its quota spending is recorded; the agent gets a structured,
+    untrusted-marked error with the classified reason only, never the raw error text or an exception."""
+
+    def failing_publish(engine: Engine) -> int:
+        raise duckdb.IOException('IO Error: Cannot open file "/data/lake/x.parquet": Too many open files')
+
+    service = Ga4QueryService(
+        lambda: site.engine,
+        site.reader,
+        site.folder / "lake",
+        lambda connection_id: docs_credential(KEY),
+        failing_publish,
+        connector=lambda credential: Ga4Connector(credential, transport=site.api, now=site.clock),
+        clock=site.clock,
+    )
+    server = build_server(None, site.reader, None, service)
+    marker = auth_context_var.set(AuthenticatedUser(PUZZLE_ONLY.access_token()))
+    try:
+        result = await server.call_tool(TOOL, {"project": PUZZLE, "definition": TOTALS})
+    finally:
+        auth_context_var.reset(marker)
+    assert result.is_error  # type: ignore[union-attr]
+    data = result.structured_content  # type: ignore[union-attr]
+    assert data is not None
+    assert list(data)[:2] == ["provenance", "untrusted"]
+    error = data["error"]
+    assert error["code"] == "pulled_not_published"
+    assert error["reason"] == "open_file_limit"
+    assert "pulled, not yet published" in error["message"]
+    text = result.content[0].text  # type: ignore[union-attr]
+    assert "x.parquet" not in text
+    assert "Too many open files" not in text
+    [pull] = LakeWriter(site.folder / "lake").pulls("ga4", AGENT_STREAM)
+    assert error["pull_id"] == pull.pull_id
+    assert Ga4ToolLedger(site.engine).spent(DOCS_PROPERTY, site.clock()).today > 0

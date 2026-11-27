@@ -89,6 +89,7 @@ from mia.state.ga4 import SavedReportStore
 from mia.state.projects import Connection, ProjectStore
 from mia.state.records import SqliteRecordStore
 from mia.state.settings import get_setting, set_setting
+from mia.warehouse.publish_state import PublishDeferredError
 
 __all__ = ["PULL_KINDS", "ConnectionPulls", "named_lake_accounts", "shipped_connectors"]
 
@@ -440,9 +441,17 @@ class ConnectionPulls:
             raise StopJob(str(exc)) from None
         try:
             await anyio.to_thread.run_sync(self._refresh, self._engine)
+        except PublishDeferredError as exc:
+            # P11.32: repeated identical publish failures put the rebuild on backoff; the job stays done
+            log.warning(
+                "warehouse publish after the %s pull skipped (the pull itself succeeded): %s", job.stream, exc
+            )
         except Exception:
-            # the pull is in the lake (write-once, V-01); the next pull's warehouse run publishes it
-            log.exception("publishing the warehouse after the %s pull failed", job.stream)
+            # the pull is in the lake (write-once, V-01); the next warehouse run publishes it. The refresh
+            # recorded the failure (P11.32), so the job ends done and sync_status says publishing fails.
+            log.exception(
+                "warehouse publish failed after the %s pull (the pull itself succeeded)", job.stream
+            )
 
     def _missing_parts(
         self, connector: Any, job: Job, selector: str, scope: PullScope, start: date, end: date

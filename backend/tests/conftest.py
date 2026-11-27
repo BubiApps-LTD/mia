@@ -48,6 +48,17 @@ def no_app_scheduler(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("mia.app.RUN_SCHEDULER", False)
 
 
+@pytest.fixture(autouse=True)
+def fresh_publish_backoff() -> Iterator[None]:
+    """The writer's warehouse publish backoff (P11.32) lives in the process: a test whose refresh fails
+    must not hold back the next test's rebuilds."""
+    from mia.warehouse.publish_state import PUBLISH_BACKOFF
+
+    PUBLISH_BACKOFF.reset()
+    yield
+    PUBLISH_BACKOFF.reset()
+
+
 _UVICORN_LOGGERS = ("uvicorn", "uvicorn.error", "uvicorn.access", "uvicorn.asgi")
 
 
