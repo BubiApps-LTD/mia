@@ -3295,6 +3295,8 @@ export interface components {
             last_success_at: string | null;
             /** Name */
             name: string;
+            /** Not Scheduled */
+            not_scheduled?: string | null;
             /** Overridden */
             overridden: boolean;
             /** Restatement Days */
@@ -3344,6 +3346,10 @@ export interface components {
             has_data: boolean;
             /** Next Run At */
             next_run_at: string | null;
+            /** Not Scheduled */
+            not_scheduled?: {
+                [key: string]: string;
+            };
             /** Waiting For */
             waiting_for?: "binding" | null;
             /** Waiting Part */

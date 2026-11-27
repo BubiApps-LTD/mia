@@ -51,6 +51,7 @@ from sqlalchemy import Engine
 from mia.actions.catalog import PLATFORMS
 from mia.connectors.base.card import CardConnector
 from mia.connectors.base.jobs import AUTH_ERROR, DISCONNECTED
+from mia.connectors.base.plannable import ConnectionFacts, not_plannable
 from mia.connectors.base.spec import AuthType, ConnectorSpec, StreamSpec
 from mia.connectors.registry import CONNECTORS
 from mia.panel_api.auth import require_session
@@ -63,6 +64,8 @@ from mia.state.connections import (
     StreamSetting,
     SyncActivity,
     credential_record_id,
+    record_credential_fields,
+    saved_credential_fields,
     write_credential_record_id,
 )
 from mia.state.part_names import PartNameStore
@@ -133,6 +136,9 @@ class SyncInfo(_Body):
     scheduled until one is (P11.51): "Waits for a property to be bound" with the Assign action."""
     waiting_part: str | None = None
     """What has to be bound while ``waiting_for`` is ``binding`` ("property", "project")."""
+    not_scheduled: dict[str, str] = Field(default_factory=dict)
+    """Streams that are on but cannot have data, with the reason (P11.52): "Not scheduled: <reason>".
+    They are left out of ``feeds_total``, ``feeds_done``, ``feeds_failed`` and ``next_run_at``."""
 
 
 class ConnectionSummary(_Body):
@@ -196,6 +202,9 @@ class StreamInfo(_Body):
     backfill: BackfillInfo
     activity: Literal["idle", "queued", "running"]
     """A pull of this feed runs now, waits in the queue, or neither (P13.25: rows agree with the header)."""
+    not_scheduled: str | None = None
+    """Why this feed is never scheduled: it cannot have data for this connection (P11.52), shown as
+    "Not scheduled: <reason>"; ``None`` when it is scheduled."""
 
 
 class ErrorInfo(_Body):
@@ -355,10 +364,13 @@ _PART_WORDS: Final[Mapping[str, str]] = {"ga4_property": "property", "rc_project
 """The word for a bound part by ``selector_type`` (P11.51); any other reads "part"."""
 
 
-def bound_selectors(request: Request) -> dict[str, str]:
+def bound_selectors(
+    request: Request, connectors: Mapping[str, CardConnector] | None = None
+) -> dict[str, str]:
     """The ``selector_type`` a connector's pulls read, by connector id (``bound_selector``, P11.14)."""
     found: dict[str, str] = {}
-    for connector_id, connector in source_connectors(request).items():
+    shipped = connectors if connectors is not None else source_connectors(request)
+    for connector_id, connector in shipped.items():
         selector = getattr(connector, "bound_selector", None)
         if isinstance(selector, str):
             found[connector_id] = selector
@@ -379,6 +391,22 @@ def binding_refusal(part: str) -> str:
     return f"MIA waits for a {part} to be bound; assign one to a project first"
 
 
+def unscheduled_streams(
+    engine: Engine, connector: object | None, spec: ConnectorSpec | None, connection_id: str
+) -> dict[str, str]:
+    """The streams of the connection its connector's ``plannable`` hook does not schedule, with the reason
+    (P11.52). Only the saved credential's filled field names are read, never a value (U-08)."""
+    if connector is None or spec is None:
+        return {}
+    facts = ConnectionFacts(connection_id, saved_credential_fields(engine, connection_id))
+    found: dict[str, str] = {}
+    for s in spec.streams:
+        reason = not_plannable(connector, s.name, facts)
+        if reason is not None:
+            found[s.name] = reason
+    return found
+
+
 def _sync(
     c: Connection,
     *,
@@ -390,7 +418,10 @@ def _sync(
     published: bool,
     now: datetime,
     unbound: str | None = None,
+    unscheduled: Mapping[str, str] | None = None,
 ) -> SyncInfo:
+    skipped = {s: r for s, r in (unscheduled or {}).items() if s in enabled}
+    enabled = [s for s in enabled if s not in skipped]  # P11.52: a stream that cannot have data is no feed
     due = [t for stream, t in (activity.next_due or {}).items() if stream in enabled]
     if unbound is not None:
         due = []  # nothing is scheduled until a part is bound (P11.51); a stale schedule row is not a plan
@@ -414,23 +445,28 @@ def _sync(
         feeds_failed=sum(1 for s in enabled if s in activity.failed_streams),
         waiting_for="binding" if unbound is not None and credential_set else None,
         waiting_part=unbound if credential_set else None,
+        not_scheduled=skipped,
     )
 
 
-def plan_first_sync(engine: Engine, connection_id: str, spec: ConnectorSpec, now: datetime) -> int:
+def plan_first_sync(
+    engine: Engine, connection_id: str, spec: ConnectorSpec, now: datetime, connector: object | None = None
+) -> int:
     """Plan the first sync of a newly verified connection (P13.31, R-06, V-01): every stream that is on and
     has no scheduled run yet gets ``next_due`` = now, so every screen can say when the first sync starts
     ("Starts in a moment") instead of "No first sync is planned yet". A stream that already has a run
     planned keeps it (a repeated test never moves the schedule). Queue state only (U-01); the in-process
     scheduler queues the pulls on its next tick. The test route calls this only when the app's scheduler
     pulls connectors (``app.state.pulls_connectors``, P11.13), so no screen promises a sync that never
-    starts. Returns how many streams were planned.
+    starts. A stream ``connector`` does not schedule (``plannable``, P11.52) is not planned. Returns how many
+    streams were planned.
     """
     settings = ConnectionStreamStore(engine).settings(connection_id)
+    skipped = unscheduled_streams(engine, connector, spec, connection_id)
     queue = JobQueue(engine)
     planned = 0
     for s in spec.streams:
-        if not settings.get(s.name, StreamSetting()).enabled:
+        if not settings.get(s.name, StreamSetting()).enabled or s.name in skipped:
             continue
         if queue.next_due(connection_id, s.name) is None:
             queue.set_next_due(connection_id, s.name, now)
@@ -457,6 +493,7 @@ def _summary(
     accounts: frozenset[tuple[str, str]],
     warehouse: WarehousePublish,
     selector: str | None = None,
+    unscheduled: Mapping[str, str] | None = None,
 ) -> ConnectionSummary:
     parts: dict[str, int] = {}
     for b in snapshot.bindings:
@@ -497,6 +534,7 @@ def _summary(
             published=not accounts.isdisjoint(published.accounts),
             now=datetime.now(UTC),
             unbound=waiting_part(snapshot, c, selector),
+            unscheduled=unscheduled,
         ),
         warehouse=warehouse,
     )
@@ -508,6 +546,7 @@ def _stream(
     last: datetime | None,
     backfill: BackfillInfo,
     activity: Literal["idle", "queued", "running"] = "idle",
+    not_scheduled: str | None = None,
 ) -> StreamInfo:
     effective = setting.every if setting.every is not None else s.schedule.every
     return StreamInfo(
@@ -522,6 +561,7 @@ def _stream(
         last_success_at=_iso(last),
         backfill=backfill,
         activity=activity,
+        not_scheduled=not_scheduled,
     )
 
 
@@ -537,6 +577,8 @@ def connection_detail(request: Request, connection_id: str) -> ConnectionDetail:
     names = {p.project_id: p.name for p in snapshot.projects}
     part_names = PartNameStore(engine).all()
     published = published_view(request)
+    shipped = source_connectors(request)
+    unscheduled = unscheduled_streams(engine, shipped.get(c.source), spec, connection_id)
     streams = []
     for s in spec.streams if spec is not None else ():
         progress = activity.backfill.get(s.name)
@@ -553,6 +595,7 @@ def connection_detail(request: Request, connection_id: str) -> ConnectionDetail:
                 activity.last_success.get(s.name),
                 backfill,
                 sync_activity.streams.get(s.name, "idle"),
+                unscheduled.get(s.name),
             )
         )
     return ConnectionDetail(
@@ -567,7 +610,8 @@ def connection_detail(request: Request, connection_id: str) -> ConnectionDetail:
             published,
             streams_store.lake_accounts().get(connection_id, frozenset()),
             warehouse_publish(engine, published),
-            bound_selectors(request).get(c.source),
+            bound_selectors(request, shipped).get(c.source),
+            unscheduled,
         ),
         connector_available=spec is not None,
         user_oauth=(
@@ -627,7 +671,8 @@ async def list_connections(request: Request) -> list[ConnectionSummary]:
     accounts = streams.lake_accounts()
     published = published_view(request)
     warehouse = warehouse_publish(engine, published)
-    selectors = bound_selectors(request)
+    shipped = source_connectors(request)
+    selectors = bound_selectors(request, shipped)
     ordered = sorted(
         snapshot.connections, key=lambda c: (c.level != "account", c.display_name.lower(), c.connection_id)
     )
@@ -644,6 +689,7 @@ async def list_connections(request: Request) -> list[ConnectionSummary]:
             accounts.get(c.connection_id, frozenset()),
             warehouse,
             selectors.get(c.source),
+            unscheduled_streams(engine, shipped.get(c.source), specs.get(c.source), c.connection_id),
         )
         for c in ordered
     ]
@@ -679,6 +725,7 @@ async def replace_credential(
         store.set_connection_status(connection_id, "untested", credential=credential)
     except ProjectNotFoundError as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from None
+    record_credential_fields(state_engine(request), connection_id, values)  # names only (P11.52, U-08)
     return connection_detail(request, connection_id)
 
 
@@ -748,10 +795,18 @@ async def sync_now(connection_id: ConnectionId, request: Request) -> ConnectionD
     enabled = [s.name for s in spec.streams if settings.get(s.name, StreamSetting()).enabled]
     if not enabled:
         raise HTTPException(status.HTTP_409_CONFLICT, "every data feed is off; switch one on first")
-    part = waiting_part(snapshot, c, bound_selectors(request).get(c.source))
+    shipped = source_connectors(request)
+    part = waiting_part(snapshot, c, bound_selectors(request, shipped).get(c.source))
     if part is not None:
         # P11.51: every pull would stop with NothingBound; nothing is queued until a part is bound
         raise HTTPException(status.HTTP_409_CONFLICT, binding_refusal(part))
+    # P11.52: a stream that cannot have data is not queued; nothing to sync when no other stream is on
+    unscheduled = unscheduled_streams(engine, shipped.get(c.source), spec, connection_id)
+    enabled = [s for s in enabled if s not in unscheduled]
+    if not enabled:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "no data feed that is on can have data; MIA schedules none of them"
+        )
     queue = JobQueue(engine)
     for stream in enabled:
         queue.enqueue(JobKind.PULL, connection_id, stream, priority=Priority.MANUAL, now=now)

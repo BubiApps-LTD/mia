@@ -257,6 +257,26 @@ class JobQueue:
             conn.execute(delete(stream_schedule).where(stream_schedule.c.source_id == source_id))
         return int(result.rowcount)
 
+    def stop_stream(self, source_id: str, stream: str) -> int:
+        """Drop one stream's queued jobs and schedule row: a stream that cannot have data (P11.52).
+
+        A running job finishes; finished and failed jobs stay. Returns how many queued jobs were dropped.
+        """
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                delete(jobs).where(
+                    jobs.c.source_id == source_id,
+                    jobs.c.stream == stream,
+                    jobs.c.status == JobStatus.QUEUED.value,
+                )
+            )
+            conn.execute(
+                delete(stream_schedule).where(
+                    stream_schedule.c.source_id == source_id, stream_schedule.c.stream == stream
+                )
+            )
+        return int(result.rowcount)
+
     # --- stream schedule -------------------------------------------------------------------------------
 
     def next_due(self, source_id: str, stream: str) -> str | None:

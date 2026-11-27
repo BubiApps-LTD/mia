@@ -1677,6 +1677,14 @@ describe("one source state everywhere (P13.25)", () => {
     );
   });
 
+  it("reads Not scheduled with the reason for a feed that cannot have data (P11.52)", () => {
+    const base = stream("transactions", "6h", NO_BACKFILL);
+    const reason = "no export bucket is configured; the nightly customers scan reads the purchases";
+    expect(feedStatus({ ...base, not_scheduled: reason }, [])).toBe(`Not scheduled: ${reason}`);
+    expect(feedStatus({ ...base, not_scheduled: reason, enabled: false }, [])).toBe("Off");
+    expect(feedStatus({ ...base, not_scheduled: null }, [])).toBe("Waiting for first sync");
+  });
+
   it("says why there is no next sync instead of 'Not scheduled' (R-02)", () => {
     const c = {
       source: "google_ads",

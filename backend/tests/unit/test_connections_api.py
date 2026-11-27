@@ -364,6 +364,7 @@ def test_readiness_moves_from_key_verified_to_data_available(client: TestClient)
         "awaiting_publish": False,
         "waiting_for": None,
         "waiting_part": None,
+        "not_scheduled": {},
     }
     _put(client, "/api/connections/conn-new/credential", {"values": {"token": "t"}})
     ProjectStore(engine).set_connection_status("conn-new", "active")

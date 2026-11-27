@@ -5127,6 +5127,17 @@
             "title": "Name",
             "type": "string"
           },
+          "not_scheduled": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Not Scheduled"
+          },
           "overridden": {
             "title": "Overridden",
             "type": "boolean"
@@ -5254,6 +5265,13 @@
               }
             ],
             "title": "Next Run At"
+          },
+          "not_scheduled": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Not Scheduled",
+            "type": "object"
           },
           "waiting_for": {
             "anyOf": [

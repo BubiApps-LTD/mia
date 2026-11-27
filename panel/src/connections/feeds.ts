@@ -121,7 +121,8 @@ export function refreshText(stream: StreamInfo): string | null {
 /**
  * A feed's state in the table (P13.25, R-05): the same words as the header, per feed. Off, waits for
  * the sign-in, failed, syncing now or queued (the job queue's per-feed state), importing its history,
- * waiting for its first sync, or synced.
+ * waiting for its first sync, or synced. A feed that cannot have data reads "Not scheduled: <reason>"
+ * (P11.52).
  */
 export function feedStatus(
   stream: StreamInfo,
@@ -132,6 +133,8 @@ export function feedStatus(
   if (connection?.needs_sign_in === true)
     return `Waits for ${signInProvider(connection.source)} sign-in`;
   if (stream.activity === "running") return "Syncing…";
+  // P11.52: a feed that cannot have data for this connection is never scheduled; say why
+  if (stream.not_scheduled != null) return `Not scheduled: ${stream.not_scheduled}`;
   const failed = errors.find(
     (e) =>
       e.stream === stream.name &&

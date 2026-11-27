@@ -21,6 +21,11 @@
   separate vault record, created only by the panel's "Enable writes" step and removed by "Disable writes".
   Its existence is what "writes are enabled for the connection" means; proposals and the approval engine
   check it, and only the dispatcher reads its value.
+- **Credential fields** (P11.52, ``settings`` key ``connections.credential_fields.<connection id>``): the
+  names of the saved read credential's fields that hold a value, never a value (U-08). Written when the
+  credential is saved and when a pull reads it; the scheduler hands them to a connector's ``plannable``
+  hook, so a stream that cannot have data (RevenueCat ``transactions`` without an export bucket) is not
+  scheduled without decrypting the credential.
 - **Lake accounts** (``connection_lake_accounts``, KARAR review r1): the lake accounts a connection's pulls
   wrote (``record_lake_account``, from the app's pull handler). Deleting a project leaves its own
   connections' accounts out of the warehouse (``mia.state.project_deletion``).
@@ -45,6 +50,7 @@ from mia.state.schema import (
     jobs,
     stream_schedule,
 )
+from mia.state.settings import get_setting, set_setting
 
 __all__ = [
     "RECENT_ERRORS",
@@ -55,7 +61,9 @@ __all__ = [
     "StreamSetting",
     "SyncActivity",
     "credential_record_id",
+    "record_credential_fields",
     "record_lake_account",
+    "saved_credential_fields",
     "write_credential_record_id",
     "writes_enabled",
 ]
@@ -68,6 +76,24 @@ _DATA_PULLS: Final = (JobKind.PULL, JobKind.BACKFILL, JobKind.GAP_FILL)
 def write_credential_record_id(connection_id: str) -> str:
     """The vault record of the connection's write-scoped credential (D-13); absent until "Enable writes"."""
     return f"connection_write.{connection_id}"
+
+
+CREDENTIAL_FIELDS_KEY: Final = "connections.credential_fields."
+"""``settings`` key prefix (``+ connection id``): a connection's filled credential field names (P11.52)."""
+
+
+def record_credential_fields(engine: Engine, connection_id: str, values: Mapping[str, object]) -> None:
+    """Note which fields of the connection's saved read credential hold a value (names only, U-08)."""
+    names = sorted(str(k) for k, v in values.items() if v is not None and str(v).strip())
+    key = CREDENTIAL_FIELDS_KEY + connection_id
+    if get_setting(engine, key) != names:
+        set_setting(engine, key, names)
+
+
+def saved_credential_fields(engine: Engine, connection_id: str) -> frozenset[str] | None:
+    """The filled field names of the connection's saved credential; ``None`` when not recorded yet."""
+    stored = get_setting(engine, CREDENTIAL_FIELDS_KEY + connection_id)
+    return frozenset(str(n) for n in stored) if isinstance(stored, list) else None
 
 
 def record_lake_account(engine: Engine, connection_id: str, source: str, account_id: str) -> bool:

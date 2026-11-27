@@ -19,6 +19,9 @@
   whose history backfill the app's pulls queued (P11 review r1); written by MIA itself, never by the panel.
 - ``pulls.backfill_owed.<connection id>`` (stream → ``[start, end, job id]``): backfill chunks that ran while
   a part was bound and are queued again once that run ends (P11 review r2); written by MIA itself.
+- ``connections.credential_fields.<connection id>`` (sorted list of names): the fields of the connection's
+  saved read credential that hold a value, never a value (P11.52, U-08); the scheduler's ``plannable``
+  hook reads them. Written by MIA itself, never by the panel's settings.
 - ``oauth.dcr`` (bool, default ``false``): OAuth Dynamic Client Registration (RFC 7591, P10.02) at
   ``/oauth/register``; off by default (CIMD and pre-registration are the registration paths, ADR-0018).
 - ``repos.read_deny`` (list of glob patterns, default empty): the owner's additions to the repo read deny list

@@ -52,7 +52,7 @@ from mia.panel_api.connections import (
     vault_of,
 )
 from mia.panel_api.forms import CredentialField, credential_fields, validate_credential
-from mia.state.connections import credential_record_id
+from mia.state.connections import credential_record_id, record_credential_fields
 from mia.state.part_names import PartNameStore
 from mia.state.projects import (
     SELECTOR_TYPES,
@@ -376,6 +376,7 @@ async def create_source_connection(
         )
     except ProjectModelError as exc:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from None
+    record_credential_fields(store.engine, connection_id, values)  # names only (P11.52, U-08)
     return connection_detail(request, connection_id)
 
 
@@ -430,9 +431,10 @@ async def test_and_save(
             raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from None
         except ProjectModelError as exc:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from None
+        record_credential_fields(state_engine(request), connection_id, values)  # names only (P11.52, U-08)
         # like a passed connection test (P13.31): the first sync is planned where the scheduler pulls
         if getattr(request.app.state, "pulls_connectors", False) is True:
-            plan_first_sync(state_engine(request), connection_id, spec, datetime.now(UTC))
+            plan_first_sync(state_engine(request), connection_id, spec, datetime.now(UTC), connector)
         return TestAndSaveResult(
             ok=True, message=REDACTOR.redact(check.message), error=None, connection_id=connection_id
         )
@@ -455,11 +457,14 @@ async def test_connection(connection_id: ConnectionId, request: Request) -> Conn
         failure = exc
     else:
         new_status = _status_after(store, connection, None)
+        record_credential_fields(store.engine, connection_id, credential)  # names only (P11.52, U-08)
         # P13.31 (R-06, V-01): a verified key gets its first sync planned right away, but only where this
         # process's scheduler pulls connectors: a plan nothing consumes would promise a sync that never
         # starts (P11.13, P13 review r1)
         if getattr(request.app.state, "pulls_connectors", False) is True:
-            plan_first_sync(state_engine(request), connection_id, connector.spec, datetime.now(UTC))
+            plan_first_sync(
+                state_engine(request), connection_id, connector.spec, datetime.now(UTC), connector
+            )
         return ConnectionTestResult(
             ok=True,
             message=REDACTOR.redact(check.message),

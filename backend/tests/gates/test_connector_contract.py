@@ -23,6 +23,12 @@ reads its source without a date filter, so it has no windows to split: its pull 
 ``total`` rows its fake API serves over several pages, once each; the version, idempotency, error-kind and
 egress checks are the same. The probe: a full-snapshot connector that reads only the first page.
 
+A connector may declare ``plannable(stream, connection)`` (P11.52): the reason a stream cannot have data
+for a connection, or ``None``. The contract checks its signature (exactly ``stream`` and ``connection``)
+and that it answers ``None`` or a non-empty reason for every declared stream, given only non-secret
+connection facts (unknown, no field, and every credential field filled). The probe: a hook that takes the
+credential instead.
+
 The contract runs against a reference connector and client, and must catch a connector that reads only
 the first page, one that does not split windows, one that leaks raw errors and a client without an
 allowlist. P1.11/P1.12 create ``mia.connectors.base.make_client`` and ``mia.connectors.registry.CONNECTORS``
@@ -35,6 +41,7 @@ the live fake API (pagination and idempotency through the replay transport).
 """
 
 import copy
+import inspect
 import itertools
 import json
 import os
@@ -185,6 +192,39 @@ async def violations(connector: Connector, make_client: MakeClient) -> list[str]
             found.append(f"egress refusal raised {type(exc).__name__}")
     if any("attacker" in url for url in evil.seen):
         found.append("transport reached a host outside egress_domains")
+    found += plannable_violations(connector)
+    return found
+
+
+@dataclass(frozen=True)
+class Facts:
+    """The reference ``ConnectionFacts`` until ``mia.connectors.base.ConnectionFacts`` exists (P11.52)."""
+
+    connection_id: str
+    credential_fields: frozenset[str] | None = None
+
+    def has(self, name: str) -> bool | None:
+        return None if self.credential_fields is None else name in self.credential_fields
+
+
+def plannable_violations(connector: object) -> list[str]:
+    """The ``plannable(stream, connection)`` hook's signature and answers (P11.52); none without a hook."""
+    hook = getattr(connector, "plannable", None)
+    if hook is None:
+        return []
+    if list(inspect.signature(hook).parameters) != ["stream", "connection"]:
+        return ["plannable is not plannable(stream, connection)"]
+    facts: Any = real_impl("mia.connectors.base", "ConnectionFacts", "connector:contract") or Facts
+    spec = getattr(connector, "spec", None)
+    streams = [s.name for s in getattr(spec, "streams", ())] or ["any"]
+    auth = getattr(getattr(spec, "auth", None), "credential_schema", None) or {}
+    every = frozenset(auth.get("properties", {})) if hasattr(auth, "get") else frozenset()
+    found: list[str] = []
+    for known in (None, frozenset(), every):
+        for stream in streams:
+            reason = hook(stream, facts("contract", known))
+            if reason is not None and not (isinstance(reason, str) and reason.strip()):
+                found.append(f"plannable({stream!r}) answered {reason!r}, not None or a reason")
     return found
 
 
@@ -266,6 +306,11 @@ class FakeConnector:
 
 class FirstPageOnly(FakeConnector):
     follow_pages = False
+
+
+class CredentialPlannable(FakeConnector):
+    def plannable(self, stream: str, credential: dict[str, str]) -> str | None:
+        return None if credential.get("export_bucket") else "no bucket"
 
 
 class NoWindowSplit(FakeConnector):
@@ -366,6 +411,7 @@ async def test_real_connectors_meet_the_contract() -> None:
         (NoWindowSplit(), reference_client, "window longer than max_window_days"),
         (RawErrors(), reference_client, "HTTP 401 raised RuntimeError, expected AuthError"),
         (FakeConnector(), open_client, "transport reached a host outside egress_domains"),
+        (CredentialPlannable(), reference_client, "plannable is not plannable(stream, connection)"),
     ],
 )
 async def test_contract_fails_on_a_broken_connector(

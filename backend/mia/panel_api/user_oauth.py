@@ -44,7 +44,7 @@ from mia.connectors.base.spec import AuthType
 from mia.panel_api.auth import require_session
 from mia.panel_api.connections import source_connectors, state_engine, vault_of
 from mia.panel_api.sources import CALL_TIMEOUT_SECONDS, CardError
-from mia.state.connections import credential_record_id, write_credential_record_id
+from mia.state.connections import credential_record_id, record_credential_fields, write_credential_record_id
 from mia.state.projects import ProjectStore
 from mia.state.settings import public_url
 from mia.vault import REDACTOR, Secret
@@ -228,6 +228,7 @@ async def complete_sign_in(body: OAuthComplete, request: Request) -> OAuthComple
         vault_of(request).put(
             credential_record_id(connection.connection_id), Secret(json.dumps(merged, sort_keys=True))
         )
+        record_credential_fields(store.engine, connection.connection_id, merged)  # names only (P11.52)
         if connection.status != "untested":
             store.set_connection_status(connection.connection_id, "untested")
         return OAuthCompleteResult(ok=True, connection_id=connection.connection_id, error=None)

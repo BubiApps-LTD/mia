@@ -40,6 +40,10 @@ The app is the writer process: its scheduler runs the saved connections' pulls n
   running when a part is bound read its scope before the binding and deduplicates the new part's chunk of that
   window, so the window is owed (``settings`` key ``pulls.backfill_owed.<connection id>``) and queued again
   once that run ends (P11 review r2).
+- **Unplannable streams (P11.52).** A stream the connector's ``plannable(stream, connection)`` hook names a
+  reason for cannot have data for the connection (RevenueCat ``transactions`` without an export bucket): it
+  is not planned and its queued jobs and schedule row are dropped once. The hook reads ``ConnectionFacts``:
+  the saved credential's filled field names, which every pull records (``record_credential_fields``).
 - **Gap scan (P11.14).** ``ConnectionPulls`` is the scheduler's ``Coverage``: a stream the connector lists in
   ``gap_streams`` is covered on the days the lake holds for this connection's own accounts
   (``lake_accounts(scope)``, every one of them, ``LakeCoverage``); other streams (snapshots, file listings,
@@ -69,6 +73,7 @@ from sqlalchemy import Engine
 from mia.connectors.base.errors import ConnectorError
 from mia.connectors.base.http import Transport, make_client
 from mia.connectors.base.jobs import credential_guard, credential_hold
+from mia.connectors.base.plannable import ConnectionFacts, not_plannable
 from mia.connectors.base.scope import NothingBound, PullScope
 from mia.connectors.base.spec import ConnectorSpec, Cursor, StreamSpec
 from mia.connectors.base.windows import pull_window
@@ -87,7 +92,13 @@ from mia.scheduler.model import (
 )
 from mia.scheduler.queue import JobQueue, day_range
 from mia.scheduler.runner import Handler, StopJob
-from mia.state.connections import ConnectionStreamStore, credential_record_id, record_lake_account
+from mia.state.connections import (
+    ConnectionStreamStore,
+    credential_record_id,
+    record_credential_fields,
+    record_lake_account,
+    saved_credential_fields,
+)
 from mia.state.ga4 import SavedReportStore
 from mia.state.projects import Connection, ProjectStore
 from mia.state.records import SqliteRecordStore
@@ -232,6 +243,7 @@ class ConnectionPulls:
         self._queue = JobQueue(engine)
         self._backfilled: set[tuple[str, str]] = set()  # streams whose backfill is known to be queued
         self._waiting: set[str] = set()  # connections with nothing bound whose queue was dropped (P11.51)
+        self._unplannable: set[tuple[str, str]] = set()  # streams that cannot have data, dropped (P11.52)
 
     # --- planning ---------------------------------------------------------------------------------------
 
@@ -243,6 +255,11 @@ class ConnectionPulls:
         scheduled pull, no ``next_due`` and no gap scan; its queued jobs and schedule are dropped once
         (``_wait_for_binding``). After the first binding the next tick plans its streams again (no
         ``next_due``: due at once) and the part backfill queues the history once.
+
+        A stream its connector's ``plannable`` hook names a reason for (P11.52: it cannot have data, such
+        as RevenueCat ``transactions`` without an export bucket) is not planned either; its queued jobs and
+        schedule row are dropped once (``_drop_unplannable``). The hook reads non-secret connection facts
+        only (the filled credential field names, never a value: U-08).
         """
         shipped = self._connectors()
         records = SqliteRecordStore(self._engine)
@@ -261,13 +278,26 @@ class ConnectionPulls:
                 continue
             self._waiting.discard(c.connection_id)
             spec: ConnectorSpec = connector.spec
-            planned = self._streams.plans(c.connection_id, [s.plan(c.connection_id) for s in spec.streams])
+            facts = ConnectionFacts(c.connection_id, saved_credential_fields(self._engine, c.connection_id))
+            plannable = [s for s in spec.streams if self._plannable(connector, s.name, facts)]
+            planned = self._streams.plans(c.connection_id, [s.plan(c.connection_id) for s in plannable])
             if getattr(connector, "pull_stream_to_lake", None) is not None and selector is not None:
                 self._queue_part_backfill(c.connection_id, spec, planned, selector)
             elif getattr(connector, "pull_stream_to_lake", None) is not None:
                 self._queue_backfill(c.connection_id, spec, planned)
             out += planned
         return out
+
+    def _plannable(self, connector: Any, stream: str, facts: ConnectionFacts) -> bool:
+        """Whether ``stream`` can have data for the connection; else its queue and schedule go once."""
+        key = (facts.connection_id, stream)
+        if not_plannable(connector, stream, facts) is None:
+            self._unplannable.discard(key)
+            return True
+        if key not in self._unplannable:
+            self._queue.stop_stream(facts.connection_id, stream)
+            self._unplannable.add(key)
+        return False
 
     def _wait_for_binding(self, connection_id: str) -> None:
         """Drop the queued jobs and the stream schedule of a connection with nothing bound, once per run.
@@ -458,6 +488,8 @@ class ConnectionPulls:
             values = await anyio.to_thread.run_sync(self._credential, job.source_id)
         except LookupError:
             raise StopJob("no credential is saved for this connection") from None
+        # P11.52: the filled field names (never a value), so the planner needs no credential read
+        await anyio.to_thread.run_sync(record_credential_fields, self._engine, job.source_id, values)
         start, end = self._window(job, declared)
         connector = self._build(shipped, values)
         client = make_client(spec.egress_domains, self._transport, rate_limit=spec.rate_limit)

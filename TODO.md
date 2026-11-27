@@ -22,7 +22,7 @@ NOT_STARTED · IN_PROGRESS (at least one task done) · BLOCKED (only manual task
 | P8 | DONE | GitHub integration | — (P8.01–P8.11 done, phase recorded) |
 | P9 | BLOCKED | Approved write engine | P9.12 (⏸M26; P9.01–P9.11, P9.13–P9.17 done, phase recorded) |
 | P10 | BLOCKED | Remote access, OAuth, backup | P10.07 (⏸M24 public HTTPS name; P10.01–P10.06, P10.08 done, phase recorded) |
-| P11 | IN_PROGRESS | Pilot | P11.35–P11.58 (pilot sync fixes in TODO order), P11.03 (redeploy, backfill check; then P11.59, P11.31, P11.04, P11.05, P11.07, P11.08; P11.06 ⏸M26, P11.09 ⏸M11; P11.01–P11.02, P11.10–P11.30, P11.32, P11.33, P11.34, P11.50 and P11.51 done; K2 PASS through P11.27) |
+| P11 | IN_PROGRESS | Pilot | P11.35–P11.58 (pilot sync fixes in TODO order), P11.03 (redeploy, backfill check; then P11.59, P11.31, P11.04, P11.05, P11.07, P11.08; P11.06 ⏸M26, P11.09 ⏸M11; P11.01–P11.02, P11.10–P11.30, P11.32, P11.33, P11.34, P11.50, P11.51 and P11.52 done; K2 PASS through P11.27) |
 | P12 | BLOCKED | Open source launch preparation | P12.12 (⏸M21 waits on the first scheduled routine run; P12.09 ⏸M20 needs a person; P12.07 ⏸M12, P12.08 ⏸M02,M08, P12.10 ⏸M07,M08,M13,M14; P12.01–P12.06, P12.11, P12.13–P12.17 done, phase recorded after P12.14, after P12.15–P12.16 and after P12.17 (decision task), K2 PASS) |
 | P13 | DONE | Panel UX round | — (P13.01–P13.35 done; G-JUDGE waived by the owner, M25 done; phase recorded) |
 
@@ -221,7 +221,7 @@ infra/scripts/gate verify:smoke
 - [x] ⛓P11.32 **P11.33 — Coalesced warehouse publishing.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1133--coalesced-warehouse-publishing). Kritik yol.
 - [x] **P11.34 — A not-yet-published report freezes only its own job.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1134--a-not-yet-published-report-freezes-only-its-own-job).
 - [x] **P11.51 — Connections with nothing bound are not scheduled.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1151--connections-with-nothing-bound-are-not-scheduled).
-- [ ] **P11.52 — Streams that cannot have data are not scheduled.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1152--streams-that-cannot-have-data-are-not-scheduled).
+- [x] **P11.52 — Streams that cannot have data are not scheduled.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1152--streams-that-cannot-have-data-are-not-scheduled).
 - [ ] ⛓P11.34 **P11.35 — Scheduler work runs off the event loop.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1135--scheduler-work-runs-off-the-event-loop). Kritik yol.
 - [ ] **P11.53 — Lake writes stay linear as the lake grows.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1153--lake-writes-stay-linear-as-the-lake-grows). Kritik yol.
 - [ ] ⛓P11.33,P11.34 **P11.36 — Fair job dispatch across sources.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1136--fair-job-dispatch-across-sources).
