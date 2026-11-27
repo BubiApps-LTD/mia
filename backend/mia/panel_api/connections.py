@@ -42,7 +42,7 @@ import json
 import re
 from collections.abc import Mapping
 from datetime import UTC, date, datetime, timedelta
-from typing import Annotated, Literal
+from typing import Annotated, Final, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Request, status
 from pydantic import BaseModel, ConfigDict, Field
@@ -128,6 +128,11 @@ class SyncInfo(_Body):
     awaiting_publish: bool = False
     """A pull finished, but none of its lake accounts is in the published warehouse yet (P11.50):
     "Synced, not yet published"."""
+    waiting_for: Literal["binding"] | None = None
+    """``binding``: the source pulls only bound parts and none of this connection is bound, so nothing is
+    scheduled until one is (P11.51): "Waits for a property to be bound" with the Assign action."""
+    waiting_part: str | None = None
+    """What has to be bound while ``waiting_for`` is ``binding`` ("property", "project")."""
 
 
 class ConnectionSummary(_Body):
@@ -346,6 +351,34 @@ def needs_sign_in(vault: Vault, spec: ConnectorSpec | None, connection_id: str) 
     return not (isinstance(values, dict) and str(values.get(field) or "").strip())
 
 
+_PART_WORDS: Final[Mapping[str, str]] = {"ga4_property": "property", "rc_project": "project"}
+"""The word for a bound part by ``selector_type`` (P11.51); any other reads "part"."""
+
+
+def bound_selectors(request: Request) -> dict[str, str]:
+    """The ``selector_type`` a connector's pulls read, by connector id (``bound_selector``, P11.14)."""
+    found: dict[str, str] = {}
+    for connector_id, connector in source_connectors(request).items():
+        selector = getattr(connector, "bound_selector", None)
+        if isinstance(selector, str):
+            found[connector_id] = selector
+    return found
+
+
+def waiting_part(snapshot: ProjectSnapshot, c: Connection, selector: str | None) -> str | None:
+    """What must be bound before the connection is scheduled (P11.51), or ``None`` when nothing must."""
+    if selector is None:
+        return None
+    if any(b.connection_id == c.connection_id and b.selector_type == selector for b in snapshot.bindings):
+        return None
+    return _PART_WORDS.get(selector, "part")
+
+
+def binding_refusal(part: str) -> str:
+    """Sync now's 409 reason while nothing of the connection is bound (P11.51)."""
+    return f"MIA waits for a {part} to be bound; assign one to a project first"
+
+
 def _sync(
     c: Connection,
     *,
@@ -356,8 +389,11 @@ def _sync(
     covered: str | None,
     published: bool,
     now: datetime,
+    unbound: str | None = None,
 ) -> SyncInfo:
     due = [t for stream, t in (activity.next_due or {}).items() if stream in enabled]
+    if unbound is not None:
+        due = []  # nothing is scheduled until a part is bound (P11.51); a stale schedule row is not a plan
     expired = c.expires_at is not None and c.expires_at <= now
     return SyncInfo(
         activity="running" if activity.running else "queued" if activity.queued else "idle",
@@ -368,9 +404,16 @@ def _sync(
         next_run_at=_iso(min(due)) if due else None,
         covered_through=_own_covered(activity.pulled_through, covered),
         can_sync_now=(
-            credential_set and not signed_out and c.status != AUTH_ERROR and not expired and bool(enabled)
+            credential_set
+            and not signed_out
+            and c.status != AUTH_ERROR
+            and not expired
+            and bool(enabled)
+            and unbound is None
         ),
         feeds_failed=sum(1 for s in enabled if s in activity.failed_streams),
+        waiting_for="binding" if unbound is not None and credential_set else None,
+        waiting_part=unbound if credential_set else None,
     )
 
 
@@ -413,6 +456,7 @@ def _summary(
     published: Published,
     accounts: frozenset[tuple[str, str]],
     warehouse: WarehousePublish,
+    selector: str | None = None,
 ) -> ConnectionSummary:
     parts: dict[str, int] = {}
     for b in snapshot.bindings:
@@ -452,6 +496,7 @@ def _summary(
             covered=published.covered.get(c.source),
             published=not accounts.isdisjoint(published.accounts),
             now=datetime.now(UTC),
+            unbound=waiting_part(snapshot, c, selector),
         ),
         warehouse=warehouse,
     )
@@ -522,6 +567,7 @@ def connection_detail(request: Request, connection_id: str) -> ConnectionDetail:
             published,
             streams_store.lake_accounts().get(connection_id, frozenset()),
             warehouse_publish(engine, published),
+            bound_selectors(request).get(c.source),
         ),
         connector_available=spec is not None,
         user_oauth=(
@@ -581,6 +627,7 @@ async def list_connections(request: Request) -> list[ConnectionSummary]:
     accounts = streams.lake_accounts()
     published = published_view(request)
     warehouse = warehouse_publish(engine, published)
+    selectors = bound_selectors(request)
     ordered = sorted(
         snapshot.connections, key=lambda c: (c.level != "account", c.display_name.lower(), c.connection_id)
     )
@@ -596,6 +643,7 @@ async def list_connections(request: Request) -> list[ConnectionSummary]:
             published,
             accounts.get(c.connection_id, frozenset()),
             warehouse,
+            selectors.get(c.source),
         )
         for c in ordered
     ]
@@ -676,10 +724,12 @@ async def sync_now(connection_id: ConnectionId, request: Request) -> ConnectionD
     The pulls go into the scheduler's queue in ``state.sqlite``; the in-process scheduler of this writer
     process runs them before scheduled work (T-01, U-06), and the warehouse publisher publishes them as soon
     as they end (P11.33). Nothing is written to the source. A pull of a stream that is already queued or
-    running is not queued again.
+    running is not queued again. A connection whose source pulls only bound parts (a GA4 property, a
+    RevenueCat project) and has none bound is refused with 409: every pull would stop (P11.51).
     """
     engine = state_engine(request)
-    c = _connection(ProjectStore(engine).snapshot(), connection_id)
+    snapshot = ProjectStore(engine).snapshot()
+    c = _connection(snapshot, connection_id)
     spec = connector_specs(request).get(c.source)
     if spec is None:
         raise HTTPException(status.HTTP_409_CONFLICT, f"MIA can't sync {c.source} yet")
@@ -698,6 +748,10 @@ async def sync_now(connection_id: ConnectionId, request: Request) -> ConnectionD
     enabled = [s.name for s in spec.streams if settings.get(s.name, StreamSetting()).enabled]
     if not enabled:
         raise HTTPException(status.HTTP_409_CONFLICT, "every data feed is off; switch one on first")
+    part = waiting_part(snapshot, c, bound_selectors(request).get(c.source))
+    if part is not None:
+        # P11.51: every pull would stop with NothingBound; nothing is queued until a part is bound
+        raise HTTPException(status.HTTP_409_CONFLICT, binding_refusal(part))
     queue = JobQueue(engine)
     for stream in enabled:
         queue.enqueue(JobKind.PULL, connection_id, stream, priority=Priority.MANUAL, now=now)

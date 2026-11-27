@@ -8,6 +8,7 @@ import {
   ClockIcon,
   CloudUploadIcon,
   FlaskConicalIcon,
+  FolderInputIcon,
   HourglassIcon,
   KeyRoundIcon,
   Lock,
@@ -47,6 +48,7 @@ const STATUS_STYLE: Readonly<
 > = {
   demo: { icon: FlaskConicalIcon, variant: "info" },
   failed: { icon: CircleXIcon, variant: "destructive" },
+  binding: { icon: FolderInputIcon, variant: "warning" },
   data: { icon: CircleCheckIcon, variant: "success" },
   unpublished: { icon: CloudUploadIcon, variant: "warning" },
   syncing: { icon: RefreshCwIcon, variant: "info" },

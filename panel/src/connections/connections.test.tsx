@@ -1802,3 +1802,56 @@ describe("one source state everywhere (P13.25)", () => {
     expect(within(table).getByRole("row", { name: /Spare Ads/ })).toHaveTextContent("Not assigned");
   });
 });
+
+// P11.51: a GA4 or RevenueCat connection with nothing bound is not scheduled; it waits for a binding
+describe("waiting for a binding (P11.51)", () => {
+  const now = new Date("2026-11-27T12:00:00Z");
+  const WAITING: SyncInfo = {
+    ...IDLE,
+    can_sync_now: false,
+    waiting_for: "binding",
+    waiting_part: "property",
+  };
+
+  it("reads Waits for a property to be assigned, never Sync failed", () => {
+    const waiting = { kind: "binding", text: "Waits for a property to be assigned" };
+    expect(dataState(WAITING)).toEqual(waiting);
+    expect(dataState({ ...WAITING, waiting_part: "project" }).text).toBe(
+      "Waits for a project to be assigned",
+    );
+    const c = {
+      source: "ga4",
+      display_name: "Google Analytics",
+      status: "active",
+      expires_at: null,
+      credential_set: true,
+      needs_sign_in: false,
+      demo: false,
+      last_sync_at: null,
+      sync: WAITING,
+    };
+    expect(connectionHealth(c, now)).toEqual(waiting);
+    expect(noSyncReason(c, now)).toBe("Waits for a property to be assigned");
+    expect(syncLine(c, now)).toBeNull(); // the badge says it; no "Waiting for first sync"
+    // a real failure still comes first; the binding wait comes before another connection's data
+    expect(dataState({ ...WAITING, feeds_failed: 1 }).kind).toBe("failed");
+    const fine = { ...c, sync: { ...IDLE, has_data: true, feeds_done: 2 } };
+    expect(combinedHealth([fine, c], now)).toEqual(waiting);
+  });
+
+  it("shows the wait with the Assign action on the connection page", async () => {
+    const server = new FakeConnections();
+    server.credential = { token: "x" };
+    server.expiresAt = null;
+    server.sync = WAITING;
+    renderPanel(server, "/connections/conn-ex");
+    const actions = await screen.findByRole("group", { name: "Connection actions" });
+    expect(within(actions).getByRole("button", { name: "Assign" })).toBeInTheDocument();
+    const header = actions.closest("header");
+    expect(header).not.toBeNull();
+    expect(header).toHaveTextContent("Waits for a property to be assigned");
+    expect(header).not.toHaveTextContent("Sync failed");
+    expect(within(actions).getByRole("button", { name: "Sync now" })).toBeDisabled();
+    await expectAccessible();
+  });
+});

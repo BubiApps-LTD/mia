@@ -649,7 +649,8 @@ export interface paths {
          *     The pulls go into the scheduler's queue in ``state.sqlite``; the in-process scheduler of this writer
          *     process runs them before scheduled work (T-01, U-06), and the warehouse publisher publishes them as soon
          *     as they end (P11.33). Nothing is written to the source. A pull of a stream that is already queued or
-         *     running is not queued again.
+         *     running is not queued again. A connection whose source pulls only bound parts (a GA4 property, a
+         *     RevenueCat project) and has none bound is refused with 409: every pull would stop (P11.51).
          */
         post: operations["syncConnectionNow"];
         delete?: never;
@@ -3343,6 +3344,10 @@ export interface components {
             has_data: boolean;
             /** Next Run At */
             next_run_at: string | null;
+            /** Waiting For */
+            waiting_for?: "binding" | null;
+            /** Waiting Part */
+            waiting_part?: string | null;
         };
         /**
          * SystemInfo

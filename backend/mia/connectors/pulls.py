@@ -29,16 +29,17 @@ The app is the writer process: its scheduler runs the saved connections' pulls n
 - **Backfill (P11.14).** The first time a connection is planned (it passed its connection test), every
   ``date_window`` stream that is on and declares a history gets its backfill queued once
   (``JobQueue.enqueue_backfill``: ``[today - backfill_depth_days, today - publication lag]`` in
-  ``max_window_days`` chunks, newest first, at the lowest priority), so the newest days arrive first.
-  A connector whose pulls read bound parts (``bound_selector``: RevenueCat projects, GA4 properties) is
+  ``max_window_days`` chunks, newest first, at the lowest priority), so the newest days arrive first. A
+  connector whose pulls read bound parts (``bound_selector``: RevenueCat projects, GA4 properties) is
   backfilled per part (P11 review r1): nothing is queued while no part is bound (the chunks would only stop
-  with ``NothingBound``), and every part bound later gets the history queued again. The parts whose backfill
-  was queued are kept in the ``settings`` key ``pulls.backfilled.<connection id>`` (stream → parts), so an
-  app restart queues nothing twice. A backfill chunk of a gap-scanned stream reads only the bound parts
-  whose lake days miss its window; when none does, it pulls nothing. A chunk already running when a part is
-  bound read its scope before the binding and deduplicates the new part's chunk of that window, so the window
-  is owed (``settings`` key ``pulls.backfill_owed.<connection id>``) and queued again once that run ends
-  (P11 review r2).
+  with ``NothingBound``), and every part bound later gets the history queued again. While nothing of such a
+  connection is bound it is not planned at all (P11.51): no scheduled pull, no ``next_due``, no gap scan. The
+  parts whose backfill was queued are kept in the ``settings`` key ``pulls.backfilled.<connection id>``
+  (stream → parts), so an app restart queues nothing twice. A backfill chunk of a gap-scanned stream reads
+  only the bound parts whose lake days miss its window; when none does, it pulls nothing. A chunk already
+  running when a part is bound read its scope before the binding and deduplicates the new part's chunk of that
+  window, so the window is owed (``settings`` key ``pulls.backfill_owed.<connection id>``) and queued again
+  once that run ends (P11 review r2).
 - **Gap scan (P11.14).** ``ConnectionPulls`` is the scheduler's ``Coverage``: a stream the connector lists in
   ``gap_streams`` is covered on the days the lake holds for this connection's own accounts
   (``lake_accounts(scope)``, every one of them, ``LakeCoverage``); other streams (snapshots, file listings,
@@ -230,29 +231,57 @@ class ConnectionPulls:
         self._streams = ConnectionStreamStore(engine)
         self._queue = JobQueue(engine)
         self._backfilled: set[tuple[str, str]] = set()  # streams whose backfill is known to be queued
+        self._waiting: set[str] = set()  # connections with nothing bound whose queue was dropped (P11.51)
 
     # --- planning ---------------------------------------------------------------------------------------
 
     def plans(self) -> list[StreamPlan]:
-        """The scheduler's stream plans of every pullable connection, asked once per tick."""
+        """The scheduler's stream plans of every pullable connection, asked once per tick.
+
+        A connector whose pulls read bound parts (``bound_selector``) is not planned while nothing of the
+        connection is bound (P11.51): every pull would only stop with ``NothingBound``. It gets no
+        scheduled pull, no ``next_due`` and no gap scan; its queued jobs and schedule are dropped once
+        (``_wait_for_binding``). After the first binding the next tick plans its streams again (no
+        ``next_due``: due at once) and the part backfill queues the history once.
+        """
         shipped = self._connectors()
         records = SqliteRecordStore(self._engine)
+        snapshot = self._projects.snapshot()
+        bound = {(b.connection_id, b.selector_type) for b in snapshot.bindings}
         out: list[StreamPlan] = []
-        for c in self._projects.snapshot().connections:
+        for c in snapshot.connections:
             connector = shipped.get(c.source)
             if connector is None or c.status != PLANNED_STATUS:
                 continue
             if records.load(credential_record_id(c.connection_id)) is None:
                 continue  # the demo's connections: their data is in the lake, nothing to pull
+            selector = getattr(connector, "bound_selector", None)
+            if selector is not None and (c.connection_id, selector) not in bound:
+                self._wait_for_binding(c.connection_id)
+                continue
+            self._waiting.discard(c.connection_id)
             spec: ConnectorSpec = connector.spec
             planned = self._streams.plans(c.connection_id, [s.plan(c.connection_id) for s in spec.streams])
-            selector = getattr(connector, "bound_selector", None)
             if getattr(connector, "pull_stream_to_lake", None) is not None and selector is not None:
                 self._queue_part_backfill(c.connection_id, spec, planned, selector)
             elif getattr(connector, "pull_stream_to_lake", None) is not None:
                 self._queue_backfill(c.connection_id, spec, planned)
             out += planned
         return out
+
+    def _wait_for_binding(self, connection_id: str) -> None:
+        """Drop the queued jobs and the stream schedule of a connection with nothing bound, once per run.
+
+        A running job finishes. The parts whose history was queued are forgotten too: nothing is bound,
+        so a part bound again later gets its history queued again (its chunks read only the days it
+        misses)."""
+        if connection_id in self._waiting:
+            return
+        self._queue.stop_source(connection_id)
+        key = BACKFILLED_KEY + connection_id
+        if get_setting(self._engine, key):
+            set_setting(self._engine, key, {})
+        self._waiting.add(connection_id)
 
     def _queue_backfill(self, connection_id: str, spec: ConnectorSpec, planned: list[StreamPlan]) -> None:
         """Queue the history backfill of each planned ``date_window`` stream once (newest chunk first)."""

@@ -34,6 +34,7 @@ from typing import Final, Literal
 from sqlalchemy import Engine, case, exists, func, literal, or_, select
 from sqlalchemy.dialects.sqlite import insert
 
+from mia.connectors.base.scope import NOTHING_BOUND_TEXT
 from mia.scheduler.model import JobKind, JobStatus, StreamPlan, from_text
 from mia.state.projects import ProjectModelError, ProjectNotFoundError
 from mia.state.records import SqliteRecordStore, credential_record_id
@@ -311,6 +312,11 @@ class ConnectionStreamStore:
                     j.status.in_([JobStatus.DONE.value, JobStatus.FAILED.value]),
                     j.kind.in_([k.value for k in _DATA_PULLS]),
                     j.finished_at.is_not(None),
+                    # P11.51: a pull that stopped only because nothing was bound is not a failed feed
+                    ~(
+                        (j.status == JobStatus.FAILED.value)
+                        & func.coalesce(j.error, "").contains(NOTHING_BOUND_TEXT)
+                    ),
                 )
                 .group_by(j.source_id, j.stream, j.status)
             ).all()

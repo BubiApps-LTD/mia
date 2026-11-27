@@ -15,11 +15,13 @@ import { connectionsState, LEVEL_TEXT } from "@/sources/shared";
  * status model for every screen). The credential state (no credential, needs sign-in, key not tested,
  * rejected, expiring) comes first; an accepted key then reads its data state (P13.18): Key verified →
  * First sync queued → Syncing → Data available, or Sync failed while a data feed's newest pull failed
- * (P13.25). There is no bare "Connected".
+ * (P13.25), or "Waits for a property to be assigned" while nothing of a bound-part source is assigned
+ * (P11.51). There is no bare "Connected".
  */
 export type HealthKind =
   | "demo"
   | "failed"
+  | "binding"
   | "data"
   | "unpublished"
   | "syncing"
@@ -142,6 +144,8 @@ export function keyState(
  */
 export function dataState(sync: SyncInfo): Health {
   if (syncFailed(sync)) return { kind: "failed", text: STATUS_WORDS.failed };
+  // P11.51: nothing of the connection is bound, so nothing is scheduled until a part is assigned
+  if (sync.waiting_for === "binding") return { kind: "binding", text: bindingText(sync) };
   if (sync.has_data) return { kind: "data", text: STATUS_WORDS.data };
   // P11.50: pulled, but the warehouse has not published it, so agents do not see it yet
   if (sync.awaiting_publish) return { kind: "unpublished", text: STATUS_WORDS.unpublished };
@@ -150,6 +154,15 @@ export function dataState(sync: SyncInfo): Health {
     return { kind: "queued", text: STATUS_WORDS.queued };
   }
   return { kind: "verified", text: STATUS_WORDS.verified };
+}
+
+/**
+ * "Waits for a property to be assigned" (P11.51, the panel glossary's word for a binding): the source
+ * pulls only the parts assigned to a project (a GA4 property, a RevenueCat project) and none of this
+ * connection is; the page's Assign action fixes it.
+ */
+export function bindingText(sync: Pick<SyncInfo, "waiting_part">): string {
+  return `Waits for a ${sync.waiting_part ?? "part"} to be assigned`;
 }
 
 /** A data feed's newest pull failed and no pull of the connection runs now (a retry reads "Syncing"). */
@@ -178,6 +191,8 @@ export function noSyncReason(
       return "Waits for a key test";
     case "attention":
       return "Waits for a working key";
+    case "binding":
+      return health.text;
     default:
       break;
   }
@@ -192,13 +207,14 @@ const HEALTH_RANK: Readonly<Record<HealthKind, number>> = {
   needs_sign_in: 2,
   untested: 3,
   failed: 4,
-  data: 5,
-  unpublished: 6,
-  demo: 7,
-  syncing: 8,
-  queued: 9,
-  verified: 10,
-  no_credential: 11,
+  binding: 5,
+  data: 6,
+  unpublished: 7,
+  demo: 8,
+  syncing: 9,
+  queued: 10,
+  verified: 11,
+  no_credential: 12,
 };
 
 /**
