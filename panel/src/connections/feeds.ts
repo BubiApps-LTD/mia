@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import type { ConnectionSummary, ErrorInfo, StreamInfo } from "@/api/client";
+import type { ConnectionSummary, HistoryCounts, StreamInfo } from "@/api/client";
 import { signInProvider } from "@/connections/state";
 
 /**
@@ -119,29 +119,48 @@ export function refreshText(stream: StreamInfo): string | null {
 }
 
 /**
- * A feed's state in the table (P13.25, R-05): the same words as the header, per feed. Off, waits for
- * the sign-in, failed, syncing now or queued (the job queue's per-feed state), importing its history,
- * waiting for its first sync, or synced. A feed that cannot have data reads "Not scheduled: <reason>"
- * (P11.52).
+ * A data feed row: P11.39 fills a held feed's `reason` and `hint` (a permanent error, "Grant 'View
+ * financial data' in Play Console"); until the API carries them they are absent.
+ */
+export type FeedRow = StreamInfo & { reason?: string | null; hint?: string | null };
+
+/**
+ * A feed's state in the table (P13.25, R-05; P11.54): the same words and the same rule as the header,
+ * per feed. Off, waits for the sign-in, needs attention (with the reason), failed or retrying (from the
+ * feed's `health`: its newest scheduled or manual pull, never a backfill part and never a window of
+ * recent errors), syncing now, not scheduled (P11.52), importing its history, queued, waiting for its
+ * first sync, or synced; plus "History import: N parts failed" when history parts failed.
  */
 export function feedStatus(
-  stream: StreamInfo,
-  errors: readonly ErrorInfo[],
+  stream: FeedRow,
   connection?: Pick<ConnectionSummary, "needs_sign_in" | "source">,
+  history?: HistoryCounts,
 ): string {
   if (!stream.enabled) return "Off";
   if (connection?.needs_sign_in === true)
     return `Waits for ${signInProvider(connection.source)} sign-in`;
+  const state = feedState(stream);
+  const failed = history?.failed ?? 0;
+  if (failed <= 0) return state;
+  return `${state} · History import: ${String(failed)} ${failed === 1 ? "part" : "parts"} failed`;
+}
+
+function feedState(stream: FeedRow): string {
+  switch (stream.health) {
+    case "needs_attention":
+      return stream.reason == null || stream.reason === ""
+        ? "Needs attention"
+        : `Needs attention: ${stream.reason}`;
+    case "failed":
+      return "Sync failed";
+    case "retrying":
+      return "Retrying";
+    default:
+      break;
+  }
   if (stream.activity === "running") return "Syncing…";
   // P11.52: a feed that cannot have data for this connection is never scheduled; say why
   if (stream.not_scheduled != null) return `Not scheduled: ${stream.not_scheduled}`;
-  const failed = errors.find(
-    (e) =>
-      e.stream === stream.name &&
-      e.failed_at !== null &&
-      (stream.last_success_at === null || e.failed_at > stream.last_success_at),
-  );
-  if (failed !== undefined) return "Sync failed";
   const b = stream.backfill;
   if (b.pending > 0) {
     return `Importing history (${String(b.done)} of ${String(b.total)} parts)`;
@@ -151,6 +170,12 @@ export function feedStatus(
   }
   if (stream.last_success_at === null) return "Waiting for first sync";
   return "Synced";
+}
+
+/** How to fix a feed a permanent error holds (P11.39), shown under its state; `null` otherwise. */
+export function feedHint(stream: FeedRow): string | null {
+  if (!stream.enabled || stream.health !== "needs_attention") return null;
+  return stream.hint == null || stream.hint === "" ? null : stream.hint;
 }
 
 /** What kind of pull failed, in words (the job kinds of the scheduler). */

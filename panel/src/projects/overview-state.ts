@@ -115,16 +115,17 @@ export function projectStatus(
   if (signIn !== undefined) return { kind: "sign_in", text: `${signIn.name} needs sign-in` };
   const untested = sources.find((s) => s.state.kind === "untested");
   if (untested !== undefined) return { kind: "expiring", text: `${untested.name}: key not tested` };
-  // P13.25: a failed sync is never "connected" or "waiting"
-  const failing = sources.filter((s) => s.state.kind === "failed");
+  // P13.25: a failed sync is never "connected" or "waiting"; P11.54: one being retried is still failed
+  const failing = sources.filter((s) => s.state.kind === "failed" || s.state.kind === "retrying");
   const [firstFailing] = failing;
   if (firstFailing !== undefined) {
+    const retrying = failing.every((s) => s.state.kind === "retrying");
     return {
       kind: "attention",
       text:
         failing.length === 1
-          ? `${firstFailing.name}: sync failed`
-          : `${String(failing.length)} sources: sync failed`,
+          ? `${firstFailing.name}: ${retrying ? "retrying" : "sync failed"}`
+          : `${String(failing.length)} sources: ${retrying ? "retrying" : "sync failed"}`,
     };
   }
   const pending = sources.filter((s) => WAITING.includes(s.state.kind));

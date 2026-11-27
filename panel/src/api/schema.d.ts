@@ -3415,6 +3415,11 @@ export interface components {
             can_sync_now: boolean;
             /** Covered Through */
             covered_through: string | null;
+            /**
+             * Feeds Attention
+             * @default 0
+             */
+            feeds_attention: number;
             /** Feeds Done */
             feeds_done: number;
             /**
@@ -3422,6 +3427,11 @@ export interface components {
              * @default 0
              */
             feeds_failed: number;
+            /**
+             * Feeds Retrying
+             * @default 0
+             */
+            feeds_retrying: number;
             /** Feeds Total */
             feeds_total: number;
             /** Has Data */

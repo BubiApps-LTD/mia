@@ -32,6 +32,8 @@ function detail() {
         feeds_total: 3,
         feeds_done: 0,
         feeds_failed: 0,
+        feeds_retrying: 0,
+        feeds_attention: 0,
         awaiting_publish: false,
         next_run_at: null,
         covered_through: null,

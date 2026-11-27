@@ -5375,6 +5375,11 @@
             ],
             "title": "Covered Through"
           },
+          "feeds_attention": {
+            "default": 0,
+            "title": "Feeds Attention",
+            "type": "integer"
+          },
           "feeds_done": {
             "title": "Feeds Done",
             "type": "integer"
@@ -5382,6 +5387,11 @@
           "feeds_failed": {
             "default": 0,
             "title": "Feeds Failed",
+            "type": "integer"
+          },
+          "feeds_retrying": {
+            "default": 0,
+            "title": "Feeds Retrying",
             "type": "integer"
           },
           "feeds_total": {

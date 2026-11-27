@@ -361,6 +361,8 @@ def test_readiness_moves_from_key_verified_to_data_available(client: TestClient)
         "covered_through": None,
         "can_sync_now": False,
         "feeds_failed": 0,
+        "feeds_retrying": 0,
+        "feeds_attention": 0,
         "awaiting_publish": False,
         "waiting_for": None,
         "waiting_part": None,
@@ -963,3 +965,27 @@ def test_health_reads_retrying_never_synced_and_the_lanes(client: TestClient) ->
     queue.complete(retry, NOW + timedelta(minutes=2))
     assert _health(client)[A] == "ok"
     assert _sync(client)["feeds_failed"] == 0
+
+
+# --- P11.54: the panel tells a retry of the failed feed itself from a failure ------------------------------
+
+
+def test_feeds_retrying_counts_only_a_failed_feed_whose_own_pull_is_queued_again(client: TestClient) -> None:
+    engine = client.app.state.state_engine  # type: ignore[attr-defined]
+    _fresh(client)
+    queue = JobQueue(engine)
+    _finish(client, JobKind.PULL, A, NOW, "500 upstream")
+    _finish(client, JobKind.PULL, B, NOW)
+    chunk = queue.enqueue(
+        JobKind.BACKFILL, "conn-new", B, priority=Priority.BACKFILL, now=NOW,
+        window=(date(2026, 1, 1), date(2026, 1, 31)),
+    )  # fmt: skip
+    assert chunk is not None
+    assert queue.claim(chunk, NOW)
+    sync = _sync(client)
+    # another feed's backfill running is not a retry of the failed feed
+    assert (sync["feeds_failed"], sync["feeds_retrying"], sync["feeds_attention"]) == (1, 0, 0)
+    retry = queue.enqueue(JobKind.PULL, "conn-new", A, priority=Priority.MANUAL, now=NOW)
+    assert retry is not None
+    sync = _sync(client)
+    assert (sync["feeds_failed"], sync["feeds_retrying"]) == (1, 1)

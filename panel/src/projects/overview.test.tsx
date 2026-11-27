@@ -83,6 +83,8 @@ const WITH_DATA: ConnectionSummary["sync"] = {
   feeds_total: 1,
   feeds_done: 1,
   feeds_failed: 0,
+  feeds_retrying: 0,
+  feeds_attention: 0,
   awaiting_publish: false,
   next_run_at: null,
   covered_through: "2026-10-30",
@@ -114,6 +116,8 @@ function connection(
       feeds_total: 1,
       feeds_done: 0,
       feeds_failed: 0,
+      feeds_retrying: 0,
+      feeds_attention: 0,
       awaiting_publish: false,
       next_run_at: null,
       covered_through: null,
@@ -435,6 +439,38 @@ describe("overview state", () => {
       ["RevenueCat: the last sync failed", "See the error"],
     ]);
     expect(waitingSyncs([rc], "p-1", NOW)).toEqual([]);
+  });
+
+  it("a failed feed needs the owner while other feeds run; its own retry reads Retrying (P11.54)", () => {
+    const withApp = project("p-1", "Kashbok", [app("a1", "Kashbok", "ios")]);
+    const failing = { ...WITH_DATA, feeds_failed: 1 };
+    for (const activity of ["running", "queued"] as const) {
+      const rc = connection({
+        connection_id: "rc",
+        owner_project_id: "p-1",
+        sync: { ...failing, activity },
+      });
+      const sources = projectSources("p-1", [rc], NOW);
+      expect(sources.map((x) => x.state)).toEqual([{ kind: "failed", text: "Sync failed" }]);
+      expect(projectStatus(withApp, sources, NOW)).toEqual({
+        kind: "attention",
+        text: "RevenueCat: sync failed",
+      });
+      expect(
+        attentionItems({ connections: [rc], projectId: "p-1", now: NOW }).map((i) => i.text),
+      ).toEqual(["RevenueCat: the last sync failed"]);
+    }
+    const retry = connection({
+      connection_id: "rc",
+      owner_project_id: "p-1",
+      sync: { ...failing, feeds_retrying: 1, activity: "running" },
+    });
+    const sources = projectSources("p-1", [retry], NOW);
+    expect(sources.map((x) => x.state)).toEqual([{ kind: "retrying", text: "Retrying" }]);
+    expect(projectStatus(withApp, sources, NOW)).toEqual({
+      kind: "attention",
+      text: "RevenueCat: retrying",
+    });
   });
 
   it("a saved OAuth client without its sign-in needs the owner everywhere (P13.25, R-02)", () => {
@@ -800,6 +836,8 @@ describe("Projects page", () => {
           has_data: false,
           feeds_done: 0,
           feeds_failed: 0,
+          feeds_retrying: 0,
+          feeds_attention: 0,
           awaiting_publish: false,
           covered_through: null,
           next_run_at: new Date(Date.now() + 20 * 60_000).toISOString(),

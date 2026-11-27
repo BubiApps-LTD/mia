@@ -16,6 +16,8 @@ const SYNCED: SyncInfo = {
   feeds_total: 2,
   feeds_done: 2,
   feeds_failed: 0,
+  feeds_retrying: 0,
+  feeds_attention: 0,
   next_run_at: null,
   covered_through: null,
   can_sync_now: true,

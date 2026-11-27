@@ -41,6 +41,8 @@ const SYNCED = {
   feeds_total: 1,
   feeds_done: 1,
   feeds_failed: 0,
+  feeds_retrying: 0,
+  feeds_attention: 0,
   awaiting_publish: false,
   next_run_at: null,
   covered_through: null,

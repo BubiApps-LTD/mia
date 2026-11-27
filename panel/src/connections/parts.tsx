@@ -48,6 +48,7 @@ const STATUS_STYLE: Readonly<
 > = {
   demo: { icon: FlaskConicalIcon, variant: "info" },
   failed: { icon: CircleXIcon, variant: "destructive" },
+  retrying: { icon: RefreshCwIcon, variant: "warning" },
   binding: { icon: FolderInputIcon, variant: "warning" },
   data: { icon: CircleCheckIcon, variant: "success" },
   unpublished: { icon: CloudUploadIcon, variant: "warning" },

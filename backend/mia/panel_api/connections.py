@@ -161,6 +161,12 @@ class SyncInfo(_Body):
     feeds_failed: int = 0
     """Streams that are on whose health is ``failed`` or ``retrying`` (P11.37): their newest finished
     scheduled or manual pull failed. Backfill and gap-fill parts never count."""
+    feeds_retrying: int = 0
+    """Of ``feeds_failed``, the streams whose own pull is queued or running again (health ``retrying``,
+    P11.54): the panel reads "Retrying" when every failed feed is."""
+    feeds_attention: int = 0
+    """Streams that are on whose health is ``needs_attention`` (a permanent error holds them, P11.39);
+    the panel adds "N feeds need attention" to the badge (P11.54)."""
     incremental: IncrementalLane = Field(default_factory=IncrementalLane)
     """The incremental lane (P11.37)."""
     history: HistoryLane = Field(default_factory=HistoryLane)
@@ -486,6 +492,8 @@ def _sync(
             and unbound is None
         ),
         feeds_failed=sum(1 for s in enabled if activity.health.get(s) in FAILING),
+        feeds_retrying=sum(1 for s in enabled if activity.health.get(s) == "retrying"),
+        feeds_attention=sum(1 for s in enabled if activity.health.get(s) == "needs_attention"),
         incremental=IncrementalLane(
             activity="running" if "running" in lane else "queued" if lane else "idle",
             last_success_at=_iso(max(successes)) if successes else None,

@@ -42,6 +42,7 @@ import {
   dayText,
   firstSyncLine,
   firstSyncText,
+  historyLine,
   lastSyncText,
   nextRunText,
   noSyncReason,
@@ -81,6 +82,8 @@ class FakeConnections {
     feeds_total: 2,
     feeds_done: 2,
     feeds_failed: 0,
+    feeds_retrying: 0,
+    feeds_attention: 0,
     awaiting_publish: false,
     next_run_at: "2026-10-31T18:00:00Z",
     covered_through: "2026-10-30",
@@ -106,7 +109,11 @@ class FakeConnections {
     },
   ];
   streams: StreamInfo[] = [
-    stream("insights_daily", "6h", { total: 4, done: 2, failed: 1, pending: 1 }),
+    // its newest scheduled pull failed (the fake's error below); P11.54 reads the feed's health
+    {
+      ...stream("insights_daily", "6h", { total: 4, done: 2, failed: 1, pending: 1 }),
+      health: "failed",
+    },
     stream("campaigns", "1d", { total: 0, done: 0, failed: 0, pending: 0 }),
   ];
 
@@ -824,6 +831,8 @@ describe("sign in with the user's own OAuth client (P4.08)", () => {
       feeds_total: 2,
       feeds_done: 0,
       feeds_failed: 0,
+      feeds_retrying: 0,
+      feeds_attention: 0,
       awaiting_publish: false,
       next_run_at: null,
       covered_through: null,
@@ -1224,6 +1233,8 @@ const IDLE: SyncInfo = {
   feeds_total: 2,
   feeds_done: 0,
   feeds_failed: 0,
+  feeds_retrying: 0,
+  feeds_attention: 0,
   awaiting_publish: false,
   next_run_at: null,
   covered_through: null,
@@ -1554,6 +1565,8 @@ describe("data readiness (P13.18)", () => {
         has_data: true,
         feeds_done: 2,
         feeds_failed: 0,
+        feeds_retrying: 0,
+        feeds_attention: 0,
         awaiting_publish: false,
         covered_through: "2026-10-30",
         next_run_at: "2026-10-31T15:00:00Z",
@@ -1665,15 +1678,15 @@ describe("one source state everywhere (P13.25)", () => {
 
   it("names each feed's own state, so the rows agree with the header (R-05)", () => {
     const base = stream("customers", "6h", NO_BACKFILL);
-    expect(feedStatus({ ...base, activity: "running" }, [])).toBe("Syncing…");
-    expect(feedStatus({ ...base, activity: "queued" }, [])).toBe("First sync queued");
+    expect(feedStatus({ ...base, activity: "running" })).toBe("Syncing…");
+    expect(feedStatus({ ...base, activity: "queued" })).toBe("First sync queued");
     expect(
-      feedStatus({ ...base, activity: "queued", last_success_at: "2026-10-31T11:00:00Z" }, []),
+      feedStatus({ ...base, activity: "queued", last_success_at: "2026-10-31T11:00:00Z" }),
     ).toBe("Sync queued");
-    expect(feedStatus(base, [])).toBe("Waiting for first sync");
-    expect(feedStatus({ ...base, last_success_at: "2026-10-31T11:00:00Z" }, [])).toBe("Synced");
-    expect(feedStatus({ ...base, enabled: false, activity: "running" }, [])).toBe("Off");
-    expect(feedStatus(base, [], { needs_sign_in: true, source: "tiktok_ads" })).toBe(
+    expect(feedStatus(base)).toBe("Waiting for first sync");
+    expect(feedStatus({ ...base, last_success_at: "2026-10-31T11:00:00Z" })).toBe("Synced");
+    expect(feedStatus({ ...base, enabled: false, activity: "running" })).toBe("Off");
+    expect(feedStatus(base, { needs_sign_in: true, source: "tiktok_ads" })).toBe(
       "Waits for TikTok sign-in",
     );
   });
@@ -1681,9 +1694,9 @@ describe("one source state everywhere (P13.25)", () => {
   it("reads Not scheduled with the reason for a feed that cannot have data (P11.52)", () => {
     const base = stream("transactions", "6h", NO_BACKFILL);
     const reason = "no export bucket is configured; the nightly customers scan reads the purchases";
-    expect(feedStatus({ ...base, not_scheduled: reason }, [])).toBe(`Not scheduled: ${reason}`);
-    expect(feedStatus({ ...base, not_scheduled: reason, enabled: false }, [])).toBe("Off");
-    expect(feedStatus({ ...base, not_scheduled: null }, [])).toBe("Waiting for first sync");
+    expect(feedStatus({ ...base, not_scheduled: reason })).toBe(`Not scheduled: ${reason}`);
+    expect(feedStatus({ ...base, not_scheduled: reason, enabled: false })).toBe("Off");
+    expect(feedStatus({ ...base, not_scheduled: null })).toBe("Waiting for first sync");
   });
 
   it("says why there is no next sync instead of 'Not scheduled' (R-02)", () => {
@@ -1729,10 +1742,14 @@ describe("one source state everywhere (P13.25)", () => {
     // with data too: a failed feed is never "Data available"
     const stale = { ...c, sync: { ...IDLE, has_data: true, feeds_done: 1, feeds_failed: 1 } };
     expect(connectionHealth(stale, now)).toEqual(failed);
-    // a retry that runs reads Syncing; a credential problem still comes first
-    expect(connectionHealth({ ...c, sync: { ...c.sync, activity: "running" } }, now).kind).toBe(
-      "syncing",
-    );
+    // P11.54: another feed's job running or queued never hides the failure; only a retry of the
+    // failed feed itself reads Retrying. A credential problem still comes first.
+    for (const activity of ["running", "queued"] as const) {
+      expect(connectionHealth({ ...c, sync: { ...c.sync, activity } }, now)).toEqual(failed);
+    }
+    expect(
+      connectionHealth({ ...c, sync: { ...c.sync, activity: "running", feeds_retrying: 1 } }, now),
+    ).toEqual({ kind: "retrying", text: "Retrying" });
     expect(connectionHealth({ ...c, status: "auth_error" }, now).kind).toBe("attention");
     expect(connectionHealth({ ...c, status: "untested" }, now).kind).toBe("untested");
     // a source's combined state names the failure before another connection's data
@@ -1862,5 +1879,215 @@ describe("waiting for a binding (P11.51)", () => {
     expect(header).not.toHaveTextContent("Sync failed");
     expect(within(actions).getByRole("button", { name: "Sync now" })).toBeDisabled();
     await expectAccessible();
+  });
+});
+
+// P11.54: the panel reads P11.37's per-stream health and lanes, so the badge no longer flips as
+// backfill chunks start and stop while the same feeds keep failing.
+describe("stable per-stream sync health (P11.54)", () => {
+  const now = new Date("2026-11-27T12:00:00Z");
+  const HISTORY = {
+    done: 120,
+    failed: 0,
+    pending: 280,
+    oldest_day: "2024-01-01",
+    finished_last_hour: 12,
+    streams: {},
+  };
+  const base = {
+    source: "google_ads",
+    display_name: "Google Ads",
+    status: "active",
+    expires_at: null,
+    credential_set: true,
+    needs_sign_in: false,
+    demo: false,
+    last_sync_at: "2026-11-27T11:00:00Z",
+    sync: { ...IDLE, has_data: true, feeds_done: 2, covered_through: "2026-11-26" },
+  };
+
+  it("a failed feed reads Sync failed while another feed's job runs or queues; its own retry reads Retrying", () => {
+    const failed = { kind: "failed", text: "Sync failed" };
+    const lane = { activity: "idle" as const, last_success_at: null, next_run_at: null };
+    for (const activity of ["idle", "running", "queued"] as const) {
+      const sync = { ...base.sync, feeds_failed: 1, activity, history: HISTORY, incremental: lane };
+      const c = { ...base, sync };
+      expect(connectionHealth(c, now)).toEqual(failed);
+      // the summary keeps "1 data feed failed" while other feeds run; no "syncing now" from backfill
+      expect(syncLine(c, now)?.text).toMatch(/1 data feed failed/);
+      expect(syncLine(c, now)?.text).not.toMatch(/syncing now/);
+    }
+    // the pilot sequence: idle → B's backfill running → idle, with A failed throughout
+    const seen = (["idle", "running", "idle"] as const).map(
+      (activity) =>
+        connectionHealth({ ...base, sync: { ...base.sync, feeds_failed: 1, activity } }, now).text,
+    );
+    expect(seen).toEqual(["Sync failed", "Sync failed", "Sync failed"]);
+    const retry = {
+      ...base,
+      sync: {
+        ...base.sync,
+        feeds_failed: 1,
+        feeds_retrying: 1,
+        activity: "running" as const,
+        incremental: { activity: "running" as const, last_success_at: null, next_run_at: null },
+      },
+    };
+    expect(connectionHealth(retry, now)).toEqual({ kind: "retrying", text: "Retrying" });
+    expect(syncLine(retry, now)?.text).toMatch(/1 data feed failed · syncing now$/);
+    // one feed retried and another failed: the connection still reads Sync failed
+    expect(connectionHealth({ ...retry, sync: { ...retry.sync, feeds_failed: 2 } }, now).kind).toBe(
+      "failed",
+    );
+    expect(feedStatus({ ...stream("campaigns", "6h", NO_BACKFILL), health: "retrying" })).toBe(
+      "Retrying",
+    );
+    // a feed whose newest pull failed reads failed even while its backfill chunk runs
+    expect(
+      feedStatus({
+        ...stream("campaigns", "6h", NO_BACKFILL),
+        health: "failed",
+        activity: "running",
+      }),
+    ).toBe("Sync failed");
+  });
+
+  it("the Importing history line counts parts from the history lane", () => {
+    expect(historyLine({ ...IDLE, history: HISTORY })).toBe(
+      "Importing history: 120 of 400 parts (30%)",
+    );
+    expect(historyLine({ ...IDLE, history: { ...HISTORY, failed: 3, pending: 277 } })).toBe(
+      "Importing history: 120 of 400 parts (30%) · 3 parts failed",
+    );
+    expect(historyLine({ ...IDLE, history: { ...HISTORY, pending: 0 } })).toBeNull();
+    expect(historyLine(IDLE)).toBeNull();
+  });
+
+  it("the feed table and the badge agree with more than 10 failed backfill parts", async () => {
+    const server = new FakeConnections();
+    server.credential = { token: "x" };
+    server.expiresAt = null;
+    server.streams = [
+      {
+        ...stream("insights_daily", "6h", NO_BACKFILL),
+        health: "ok",
+        last_success_at: "2026-10-31T11:00:00Z",
+      },
+      {
+        ...stream("campaigns", "1d", NO_BACKFILL),
+        health: "ok",
+        last_success_at: "2026-10-31T11:00:00Z",
+      },
+    ];
+    server.errors = Array.from({ length: 12 }, (_, i) => ({
+      stream: "insights_daily",
+      kind: "backfill",
+      window_start: `2026-01-${String(i + 1).padStart(2, "0")}`,
+      window_end: `2026-01-${String(i + 1).padStart(2, "0")}`,
+      failed_at: "2026-10-31T12:05:00Z",
+      error: "400 too old",
+    }));
+    server.sync = {
+      ...server.sync,
+      history: {
+        done: 30,
+        failed: 12,
+        pending: 8,
+        oldest_day: "2026-02-01",
+        finished_last_hour: 4,
+        streams: {
+          insights_daily: {
+            done: 30,
+            failed: 12,
+            pending: 8,
+            oldest_day: "2026-02-01",
+            finished_last_hour: 4,
+          },
+        },
+      },
+    };
+    renderPanel(server, "/connections/conn-ex");
+    const table = await screen.findByRole("table", { name: "Data feeds" });
+    const insights = within(table).getByRole("row", { name: /Insights \(daily\)/ });
+    expect(insights).toHaveTextContent("Synced · History import: 12 parts failed");
+    expect(table).not.toHaveTextContent("Sync failed");
+    const header = (await screen.findByRole("group", { name: "Connection actions" })).closest(
+      "header",
+    );
+    expect(header).toHaveTextContent("Data available");
+    expect(header).not.toHaveTextContent("Sync failed");
+    expect(
+      screen.getByText("Importing history: 30 of 50 parts (60%) · 12 parts failed"),
+    ).toBeInTheDocument();
+  });
+
+  it("a held feed shows its reason and hint while the badge reads Data available · 1 feed needs attention", async () => {
+    expect(dataState({ ...base.sync, feeds_attention: 1 })).toEqual({
+      kind: "data",
+      text: "Data available · 1 feed needs attention",
+    });
+    expect(dataState({ ...base.sync, feeds_attention: 2 }).text).toBe(
+      "Data available · 2 feeds need attention",
+    );
+    const server = new FakeConnections();
+    server.credential = { token: "x" };
+    server.expiresAt = null;
+    server.streams = [
+      {
+        ...stream("insights_daily", "6h", NO_BACKFILL),
+        health: "needs_attention",
+        last_success_at: "2026-10-31T11:00:00Z",
+        // P11.39 fills these; the panel renders them as text only (S-08)
+        ...{
+          reason: "Play Console denied <b>financial</b> data",
+          hint: "Grant 'View financial data' in Play Console",
+        },
+      },
+      {
+        ...stream("campaigns", "1d", NO_BACKFILL),
+        health: "ok",
+        last_success_at: "2026-10-31T11:00:00Z",
+      },
+    ];
+    server.errors = [];
+    server.sync = { ...server.sync, feeds_attention: 1 };
+    renderPanel(server, "/connections/conn-ex");
+    const table = await screen.findByRole("table", { name: "Data feeds" });
+    const insights = within(table).getByRole("row", { name: /Insights \(daily\)/ });
+    expect(insights).toHaveTextContent(
+      "Needs attention: Play Console denied <b>financial</b> data",
+    );
+    expect(insights).toHaveTextContent("Grant 'View financial data' in Play Console");
+    expect(insights.querySelector("b")).toBeNull();
+    const header = (await screen.findByRole("group", { name: "Connection actions" })).closest(
+      "header",
+    );
+    expect(header).toHaveTextContent("Data available · 1 feed needs attention");
+    await expectAccessible();
+  });
+
+  it("Next sync is the next scheduled time and Last sync the newest incremental success", async () => {
+    vi.useFakeTimers({ now: new Date("2026-10-31T12:00:00Z"), toFake: ["Date"] });
+    try {
+      const server = new FakeConnections();
+      server.credential = { token: "x" };
+      server.expiresAt = null;
+      server.sync = {
+        ...server.sync,
+        activity: "running", // a backfill chunk
+        incremental: {
+          activity: "idle",
+          last_success_at: "2026-10-31T11:30:00Z",
+          next_run_at: "2026-10-31T18:00:00Z",
+        },
+      };
+      renderPanel(server, "/connections/conn-ex");
+      const summary = await screen.findByLabelText("Status summary");
+      expect(summary).not.toHaveTextContent("Syncing now");
+      expect(summary).toHaveTextContent(/Next sync.*\(in about 6 h\)/);
+      expect(summary).toHaveTextContent("Last sync30 min ago");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

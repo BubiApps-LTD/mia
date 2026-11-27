@@ -52,6 +52,8 @@ class FakeProjects {
   ];
   requests: string[] = [];
   patches: AppUpdate[] = [];
+  /** Changes to every connection's sync state (P11.54). */
+  syncChange: Partial<ConnectionSummary["sync"]> = {};
   github: GitHubConnectionInfo[] = [
     {
       connection_id: "github-1",
@@ -131,10 +133,13 @@ class FakeProjects {
         feeds_total: 1,
         feeds_done: 0,
         feeds_failed: 0,
+        feeds_retrying: 0,
+        feeds_attention: 0,
         awaiting_publish: false,
         next_run_at: null,
         covered_through: null,
         can_sync_now: true,
+        ...this.syncChange,
       },
       warehouse: PUBLISHING_OK,
     }));
@@ -649,6 +654,35 @@ describe("projects", () => {
   it("shows a missing project as an error", async () => {
     renderPanel(new FakeProjects(), "/projects/p-9");
     expect(await screen.findByRole("alert")).toHaveTextContent("project p-9 does not exist");
+  });
+});
+
+describe("stable sync health on Projects (P11.54)", () => {
+  it("a failed feed stays Sync failed on the project card while another feed's backfill runs", async () => {
+    const server = new FakeProjects();
+    server.add("Snap Notes").apps.push({
+      app_id: "a-1",
+      name: "Snap Notes",
+      platform: "ios",
+      bundle_id: "com.example.snap",
+      package_name: null,
+      apple_adam_id: null,
+      connection_id: null,
+    });
+    server.syncChange = { has_data: true, feeds_done: 1, feeds_failed: 1, activity: "running" };
+    renderPanel(server, "/");
+    const cards = await screen.findByRole("list", { name: "Projects" });
+    await waitFor(() => {
+      expect(cards).toHaveTextContent("RevenueCat: sync failed");
+    });
+    // the failed feed's own pull runs again: Retrying, still a problem to look at
+    cleanup();
+    server.syncChange = { ...server.syncChange, feeds_retrying: 1 };
+    renderPanel(server, "/");
+    const again = await screen.findByRole("list", { name: "Projects" });
+    await waitFor(() => {
+      expect(again).toHaveTextContent("RevenueCat: retrying");
+    });
   });
 });
 
