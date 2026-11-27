@@ -224,6 +224,21 @@ class JobQueue:
             row = conn.execute(query).first()
         return None if row is None else _job(row)
 
+    def active_windows(self, source_id: str, stream: str) -> list[tuple[JobKind, date | None, date | None]]:
+        """Kind and window of each queued or running job of the stream (``None``: chosen when it runs)."""
+        query = select(jobs.c.kind, jobs.c.window_start, jobs.c.window_end).where(
+            jobs.c.source_id == source_id, jobs.c.stream == stream, jobs.c.status.in_(_ACTIVE)
+        )
+        with self._engine.connect() as conn:
+            return [
+                (
+                    JobKind(kind),
+                    date.fromisoformat(start) if start else None,
+                    date.fromisoformat(end) if end else None,
+                )
+                for kind, start, end in conn.execute(query)
+            ]
+
     def error_of(self, job_id: int) -> str | None:
         with self._engine.connect() as conn:
             value = conn.execute(select(jobs.c.error).where(jobs.c.job_id == job_id)).scalar_one_or_none()

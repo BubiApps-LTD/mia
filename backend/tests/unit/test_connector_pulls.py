@@ -245,9 +245,11 @@ async def test_the_scheduled_pull_rereads_from_its_own_last_day(
     _vault(engine, master_key_file).put(credential_record_id("conn-a"), Secret('{"token": "t"}'))
     pulls = _pulls(engine, data_dir, {SPEC.id: FakeConnector()})
     stream = SPEC.stream("insights_daily_country")
-    newest = TODAY - timedelta(days=stream.schedule.publication_lag_days)
     queue = JobQueue(engine)
     now = datetime(2026, 11, 5, 12, 0, tzinfo=UTC)
+    # 04:00 PT on 11-05: the 11-04 file is due at 08:00 PT, so the newest published day is 11-03 (P11.34)
+    newest = stream.schedule.newest_published_day(now)
+    assert newest == TODAY - timedelta(days=2)
 
     # a backfill chunk pulls its own window
     window = (date(2026, 10, 1), date(2026, 10, 20))

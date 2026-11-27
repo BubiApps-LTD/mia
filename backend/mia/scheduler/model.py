@@ -4,9 +4,10 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from enum import IntEnum, StrEnum
 from typing import Final
+from zoneinfo import ZoneInfo
 
 Clock = Callable[[], datetime]
 
@@ -17,6 +18,47 @@ LAKE_MAINTENANCE_STREAM: Final = "lake_maintenance"
 
 def utc_now() -> datetime:
     return datetime.now(UTC)
+
+
+def published_at(
+    day: date,
+    *,
+    lag_days: int,
+    publication_time: time | None = None,
+    publication_tz: str | None = None,
+    grace: timedelta = timedelta(0),
+) -> datetime:
+    """When the source's data of ``day`` counts as published: the start of ``day + lag_days`` in the
+    stream's publication time zone (UTC when it declares none), or its declared publication time that day,
+    plus the declared grace (ASC: 08:00 PT + 4 h = 12:00 PT the next day, P11.34)."""
+    zone = ZoneInfo(publication_tz) if publication_tz else UTC
+    moment = datetime.combine(day + timedelta(days=lag_days), publication_time or time(0), tzinfo=zone)
+    return moment + grace
+
+
+def newest_published_day(
+    now: datetime,
+    *,
+    lag_days: int,
+    publication_time: time | None = None,
+    publication_tz: str | None = None,
+    grace: timedelta = timedelta(0),
+) -> date:
+    """The newest source day published at ``now``: "today - lag" counted in the stream's publication time
+    zone, one day earlier while today's publication moment (time + grace) has not passed yet (P11.34).
+
+    A lag-0 stream without a publication time still gets today (intraday freshness).
+    """
+    if now.tzinfo is None:
+        raise ValueError("scheduler times must be timezone-aware")
+    zone = ZoneInfo(publication_tz) if publication_tz else UTC
+    local = now.astimezone(zone)
+    today = local.date()
+    if publication_time is not None:
+        moment = datetime.combine(today, publication_time, tzinfo=zone) + grace
+        if local < moment:
+            today -= timedelta(days=1)
+    return today - timedelta(days=lag_days)
 
 
 def to_text(moment: datetime) -> str:
@@ -79,8 +121,10 @@ class StreamPlan:
     """What the scheduler needs from a stream declaration (connector framework, T-03).
 
     ``expected_from`` is the first day MIA must hold (the connection date or the backfill frontier);
-    ``retention_days`` is how long the source keeps a day (V-06); the newest expected day is
-    ``today - publication_lag_days``.
+    ``retention_days`` is how long the source keeps a day (V-06); the newest expected day is the newest
+    published day (``today - publication_lag_days`` in the publication time zone, after the publication
+    time plus grace), and never today itself (P11.34). ``restatement_days`` is how far back a scheduled
+    pull re-reads, so the gap scan leaves those days to the next scheduled pull.
     """
 
     source_id: str
@@ -90,6 +134,26 @@ class StreamPlan:
     expected_from: date | None = None
     retention_days: int | None = None
     publication_lag_days: int = 1
+    publication_time: time | None = None
+    publication_tz: str | None = None
+    publication_grace: timedelta = timedelta(0)
+    restatement_days: int = 0
+
+    def newest_published_day(self, now: datetime) -> date:
+        return newest_published_day(
+            now,
+            lag_days=self.publication_lag_days,
+            publication_time=self.publication_time,
+            publication_tz=self.publication_tz,
+            grace=self.publication_grace,
+        )
+
+    def newest_expected_day(self, now: datetime) -> date:
+        """The newest day the gap scan expects: the newest published day, but never the local today (a
+        lag-0 stream's today is still open)."""
+        zone = ZoneInfo(self.publication_tz) if self.publication_tz else UTC
+        yesterday = now.astimezone(zone).date() - timedelta(days=1)
+        return min(self.newest_published_day(now), yesterday)
 
     def __post_init__(self) -> None:
         if self.max_window_days < 1:
@@ -98,6 +162,8 @@ class StreamPlan:
             raise ValueError("a stream schedule needs a positive interval")
         if self.source_id == INTERNAL_SOURCE:
             raise ValueError(f"source id {INTERNAL_SOURCE!r} is reserved for the scheduler")
+        if self.restatement_days < 0 or self.publication_grace < timedelta(0):
+            raise ValueError("restatement days and publication grace must not be negative")
 
 
 def chunks_newest_first(oldest: date, newest: date, max_days: int) -> list[tuple[date, date]]:

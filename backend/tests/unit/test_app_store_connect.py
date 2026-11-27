@@ -267,7 +267,8 @@ async def test_a_missing_file_is_empty_after_publication_and_not_published_befor
             make_client(connector.egress_domains, api), SALES_SUMMARY, date(2026, 1, 6),
             connector._tokens_for(None), DOCS_VENDOR,
         )  # fmt: skip
-    assert caught.value.retry_after == timedelta(hours=5)  # until 12:00 PT
+    # published at 12:00 PT (5 h away), but asked again within the hour so a late file is seen soon (P11.34)
+    assert caught.value.retry_after == timedelta(hours=1)
     connector, api = setup(now=datetime(2026, 1, 20, tzinfo=UTC))
     with pytest.raises(NotPublished):  # the January fiscal month is not out before March
         await connector.fetch_report(

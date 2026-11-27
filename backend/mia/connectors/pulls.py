@@ -477,18 +477,20 @@ class ConnectionPulls:
     def _window(self, job: Job, declared: StreamSpec) -> tuple[date, date]:
         if job.window_start is not None and job.window_end is not None:
             return job.window_start, job.window_end
-        today = self._clock().date()
+        now = self._clock()
         if declared.cursor is Cursor.FULL_SNAPSHOT:
-            return today, today  # a snapshot is taken now; its day is today's
+            return now.date(), now.date()  # a snapshot is taken now; its day is today's
         lag = declared.schedule.publication_lag_days
+        # "today - lag" in the stream's publication time zone, after its publication time plus grace (P11.34):
+        # an ASC pull at 00:26Z (16:26 PT) ends at the last Pacific day Apple has published
+        newest = declared.schedule.newest_published_day(now)
         last = self._streams.last_pulled_day(job.source_id, job.stream, publication_lag_days=lag)
         window = pull_window(
             last,
             restatement_days=declared.restatement_days,
             backfill_depth_days=declared.backfill_depth_days,
-            today=today,
+            today=newest + timedelta(days=lag),
             publication_lag_days=lag,
         )
         # a history shorter than the publication lag leaves no day to re-read: pull the newest published one
-        newest = today - timedelta(days=lag)
         return window if window is not None else (newest, newest)

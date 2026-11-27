@@ -11,7 +11,7 @@ with its path, so a bad declaration never reaches the scheduler.
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date, time, timedelta
+from datetime import date, datetime, time, timedelta
 from enum import StrEnum
 from pathlib import Path
 from typing import Any
@@ -19,7 +19,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import yaml
 
-from mia.scheduler.model import INTERNAL_SOURCE, StreamPlan
+from mia.scheduler.model import INTERNAL_SOURCE, StreamPlan, newest_published_day, published_at
 
 
 class SpecError(ValueError):
@@ -131,6 +131,29 @@ class ScheduleSpec:
     publication_lag_days: int
     publication_time: time | None  # local publication time at the source (e.g. ASC ~08:00 PT)
     publication_tz: str | None
+    publication_grace: timedelta = timedelta(
+        0
+    )  # how late after publication_time a file still counts as on time
+
+    def published_at(self, day: date) -> datetime:
+        """When ``day`` counts as published (``day + lag`` at publication time + grace, in its zone)."""
+        return published_at(
+            day,
+            lag_days=self.publication_lag_days,
+            publication_time=self.publication_time,
+            publication_tz=self.publication_tz,
+            grace=self.publication_grace,
+        )
+
+    def newest_published_day(self, now: datetime) -> date:
+        """The newest day published at ``now`` (P11.34: counted in the publication time zone)."""
+        return newest_published_day(
+            now,
+            lag_days=self.publication_lag_days,
+            publication_time=self.publication_time,
+            publication_tz=self.publication_tz,
+            grace=self.publication_grace,
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -157,6 +180,10 @@ class StreamSpec:
             expected_from=expected_from,
             retention_days=self.retention_window_days,
             publication_lag_days=self.schedule.publication_lag_days,
+            publication_time=self.schedule.publication_time,
+            publication_tz=self.schedule.publication_tz,
+            publication_grace=self.schedule.publication_grace,
+            restatement_days=self.restatement_days,
         )
 
 
@@ -424,7 +451,15 @@ def _rate_limit(c: _Checker, raw: object) -> RateLimitSpec:
 
 
 def _schedule(c: _Checker, raw: object, path: str) -> ScheduleSpec:
-    m = c.mapping(raw, path, {"every"}, {"publication_lag_days", "publication_time", "publication_tz"}) or {}
+    m = (
+        c.mapping(
+            raw,
+            path,
+            {"every"},
+            {"publication_lag_days", "publication_time", "publication_tz", "publication_grace"},
+        )
+        or {}
+    )
     every_text = c.text(m.get("every"), f"{path}.every")
     match = _EVERY.match(every_text)
     every = timedelta(hours=6)
@@ -443,6 +478,18 @@ def _schedule(c: _Checker, raw: object, path: str) -> ScheduleSpec:
             ZoneInfo(tz)
         except (ZoneInfoNotFoundError, ValueError):
             c.fail(f"{path}.publication_tz", f"{tz!r} is not an IANA time zone")
+    grace = timedelta(0)
+    if "publication_grace" in m:
+        grace_text = c.text(m.get("publication_grace"), f"{path}.publication_grace")
+        grace_match = _EVERY.match(grace_text)
+        if "publication_time" not in m:
+            c.fail(f"{path}.publication_grace", "a publication grace needs a publication_time")
+        if grace_match is None or grace_match.group(2) == "d":
+            c.fail(f"{path}.publication_grace", f"{grace_text!r} must look like 30m or 4h")
+        else:
+            grace = timedelta(**{_UNITS[grace_match.group(2)]: int(grace_match.group(1))})
+            if grace >= timedelta(days=1):
+                c.fail(f"{path}.publication_grace", "a publication grace must be shorter than a day")
     return ScheduleSpec(
         every=every,
         publication_lag_days=c.integer(
@@ -450,6 +497,7 @@ def _schedule(c: _Checker, raw: object, path: str) -> ScheduleSpec:
         ),
         publication_time=published,
         publication_tz=tz,
+        publication_grace=grace,
     )
 
 

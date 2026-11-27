@@ -294,24 +294,30 @@ async def test_the_gap_scan_reads_only_the_connections_own_days(
     pulls_2 = _pulls(engine, lake, shipped, ads_fake.docs_credential("9998887776"), api)
     assert pulls_2.covered_days("conn-ads-2", stream) == set()
 
-    # the app's scheduler runs the daily gap scan for its connections and queues the missing days
+    # the app's scheduler runs the daily gap scan for its connections and queues the missing days; ten
+    # days on, so the missing days are older than the restatement window the scheduled pull re-reads
+    later = NOW + timedelta(days=10)
     scheduler = Scheduler(
         JobQueue(engine),
         pulls.handlers(),
         plans=pulls.plans,
         coverage=pulls,
         only_handled=True,
-        clock=lambda: NOW,
+        clock=lambda: later,
     )
     scheduler.enqueue_due()
     assert [j.kind for j in JobQueue(engine).jobs(kind=JobKind.GAP_SCAN)] == [JobKind.GAP_SCAN]
     assert scheduler.dispatch() >= 1  # the gap scan is dispatched by the only-handled app scheduler
     await _drain(scheduler)
     fills = JobQueue(engine).jobs(kind=JobKind.GAP_FILL)
-    newest = NOW.date() - timedelta(days=shipped.spec.stream(stream).schedule.publication_lag_days)
-    assert any(
-        j.stream == stream and j.window_start == date(2026, 1, 8) and j.window_end == newest for j in fills
-    )
+    declared = shipped.spec.stream(stream)
+    # P11.34: never today, and the next scheduled pull re-reads the restatement window itself
+    published = later.date() - timedelta(days=declared.schedule.publication_lag_days)
+    newest = min(later.date() - timedelta(days=1), published - timedelta(days=declared.restatement_days + 1))
+    windows = [(j.window_start, j.window_end) for j in fills if j.stream == stream]
+    assert windows  # the connection's own missing days were queued
+    assert min(s for s, _ in windows if s is not None) >= date(2026, 1, 8)  # its own 01-05..07 are held
+    assert max(e for _, e in windows if e is not None) == newest
 
 
 async def _drain(scheduler: Scheduler) -> None:

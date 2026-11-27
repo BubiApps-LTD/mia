@@ -33,9 +33,14 @@ class ScanResult:
     jobs: int
 
 
+_DATA_PULLS = (JobKind.PULL, JobKind.BACKFILL, JobKind.GAP_FILL)
+
+
 def scan_stream(plan: StreamPlan, coverage: Coverage, queue: JobQueue, now: datetime) -> ScanResult:
     today = now.date()
-    newest = today - timedelta(days=plan.publication_lag_days)
+    # the publication rule of the stream, and never today itself (P11.34): a Pacific day Apple has not
+    # published yet, or a lag-0 stream's open today, is not missing
+    newest = plan.newest_expected_day(now)
     covered = coverage.covered_days(plan.source_id, plan.stream)
     starts = [d for d in (plan.expected_from, min(covered, default=None)) if d is not None]
     if not starts or min(starts) > newest:
@@ -45,7 +50,9 @@ def scan_stream(plan: StreamPlan, coverage: Coverage, queue: JobQueue, now: date
     # The oldest day the source still serves; anything older is gone at the source.
     oldest_held = today - timedelta(days=plan.retention_days) if plan.retention_days is not None else None
     lost = [d for d in missing if oldest_held is not None and d < oldest_held]
-    open_days = [d for d in missing if d not in set(lost)]
+    # a day an active or the next scheduled pull will read is neither a gap nor re-queued (P11.34)
+    pending = _pending_days(plan, queue, now, pulled_before=bool(covered))
+    open_days = [d for d in missing if d not in set(lost) and d not in pending]
 
     queue.record_gaps(
         [GapRecord(plan.source_id, plan.stream, d, GapStatus.PERMANENT, REASON_CLOSED) for d in lost]
@@ -72,6 +79,28 @@ def scan_all(
     plans: Sequence[StreamPlan], coverage: Coverage, queue: JobQueue, now: datetime
 ) -> dict[tuple[str, str], ScanResult]:
     return {(p.source_id, p.stream): scan_stream(p, coverage, queue, now) for p in plans}
+
+
+def _pending_days(plan: StreamPlan, queue: JobQueue, now: datetime, *, pulled_before: bool) -> set[date]:
+    """Days an active pull, backfill or gap fill of the stream, or its next scheduled pull, will read.
+
+    A windowless pull (and the next scheduled pull of a scheduled stream) reads the newest published day
+    and, once the stream holds data, at least its restatement window before it (``pulls._window``).
+    """
+    newest = plan.newest_published_day(now)
+    reread = plan.restatement_days if pulled_before else 0
+    pull_days = set(day_range(newest - timedelta(days=reread), newest))
+    days: set[date] = set()
+    for kind, start, end in queue.active_windows(plan.source_id, plan.stream):
+        if kind not in _DATA_PULLS:
+            continue
+        if start is not None and end is not None:
+            days.update(day_range(start, end))
+        elif kind is JobKind.PULL:
+            days |= pull_days
+    if queue.next_due(plan.source_id, plan.stream) is not None:
+        days |= pull_days
+    return days
 
 
 def _runs(days: Sequence[date]) -> list[tuple[date, date]]:

@@ -414,8 +414,10 @@ async def test_missed_day_recovery(tmp_path: Path, engine: Engine) -> None:
         api.today = moment.date()
         await scheduler.run_once()
 
-    # day 1: the scheduled pulls and the gap fills of the connection date hold every published day
+    # day 1: the scheduled pulls and the gap fills of the connection date hold every published day; the
+    # restatement window is left to the next scheduled pull, which re-reads it (P11.34)
     await day(T0)
+    await day(T0 + timedelta(hours=6))
     for stream in (REVENUE_STREAM, USER_STREAM):
         assert _missing(coverage, stream, CONNECTED, date(2026, 1, 31)) == []
 

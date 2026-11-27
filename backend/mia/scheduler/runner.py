@@ -54,11 +54,18 @@ GAP_SCAN_EVERY = timedelta(days=1)
 
 
 class RetryLater(Exception):  # noqa: N818 - a control signal, not an error
-    """The source asked to wait (rate limit, report not published yet); no attempt is used up."""
+    """The source asked to wait (rate limit, report not published yet); no attempt is used up.
 
-    def __init__(self, delay: timedelta, reason: str = "retry later") -> None:
+    ``penalize_source``: the wait holds back every job of the source (a rate limit); a report that is not
+    published yet holds back only its own job (P11.34).
+    """
+
+    def __init__(
+        self, delay: timedelta, reason: str = "retry later", *, penalize_source: bool = True
+    ) -> None:
         super().__init__(reason)
         self.delay = delay
+        self.penalize_source = penalize_source
 
 
 class StopJob(Exception):  # noqa: N818 - a control signal, not an error
@@ -240,7 +247,8 @@ class Scheduler:
                 await handler(job)
         except RetryLater as exc:
             now = self._clock()
-            bucket.penalize(now, exc.delay.total_seconds())
+            if exc.penalize_source:  # a rate limit: the whole source waits; NotPublished: only this job
+                bucket.penalize(now, exc.delay.total_seconds())
             self.queue.retry(job.job_id, now + exc.delay, f"retry later: {exc}", count_attempt=False)
         except StopJob as exc:
             self.queue.fail(job.job_id, self._clock(), f"stopped: {exc}")

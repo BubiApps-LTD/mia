@@ -83,6 +83,8 @@ streams:
       every: 6h
       publication_lag_days: 1
       publication_time: "08:00"
+      # Apple targets ~08:00 PT; a file missing before 12:00 PT the next day is "not published yet"
+      publication_grace: 4h
       publication_tz: America/Los_Angeles
     retention_window_days: 365
     caveats: >-
@@ -101,6 +103,8 @@ streams:
       every: 6h
       publication_lag_days: 1
       publication_time: "08:00"
+      # Apple targets ~08:00 PT; a file missing before 12:00 PT the next day is "not published yet"
+      publication_grace: 4h
       publication_tz: America/Los_Angeles
     retention_window_days: 365
     caveats: >-
@@ -118,6 +122,8 @@ streams:
       every: 6h
       publication_lag_days: 1
       publication_time: "08:00"
+      # Apple targets ~08:00 PT; a file missing before 12:00 PT the next day is "not published yet"
+      publication_grace: 4h
       publication_tz: America/Los_Angeles
     retention_window_days: 365
     caveats: >-
@@ -135,6 +141,8 @@ streams:
       every: 6h
       publication_lag_days: 1
       publication_time: "08:00"
+      # Apple targets ~08:00 PT; a file missing before 12:00 PT the next day is "not published yet"
+      publication_grace: 4h
       publication_tz: America/Los_Angeles
     retention_window_days: 365
     caveats: >-

@@ -93,14 +93,20 @@ class RequestRejected(ConnectorError):  # noqa: N818 - shared error kind name
 def job_signal(error: ConnectorError) -> Exception:
     """What the scheduler does with a job that ended in ``error``.
 
-    Rate limits and unpublished reports wait without using an attempt (``RetryLater``); credential,
+    Rate limits and unpublished reports wait without using an attempt (``RetryLater``; a rate limit holds
+    back the whole source, an unpublished report only its own job); credential,
     permission, egress, request and unknown-stream errors fail at once (``StopJob``); transient errors are
     re-raised as they are, so the scheduler's backoff applies.
     """
     if isinstance(error, RateLimited):
         return RetryLater(error.retry_after or DEFAULT_RATE_LIMIT_WAIT, f"rate limited: {error}")
     if isinstance(error, NotPublished):
-        return RetryLater(error.retry_after or DEFAULT_NOT_PUBLISHED_WAIT, f"not published yet: {error}")
+        # only this job waits: the source's other streams and days stay dispatchable (P11.34)
+        return RetryLater(
+            error.retry_after or DEFAULT_NOT_PUBLISHED_WAIT,
+            f"not published yet: {error}",
+            penalize_source=False,
+        )
     if isinstance(error, AuthError | EgressRefused | RequestRejected | UnknownStream):
         return StopJob(f"{type(error).__name__}: {error}")
     return error
