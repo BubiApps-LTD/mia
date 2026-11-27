@@ -13,9 +13,10 @@ them once no reader names them any more (``mia.warehouse.raw.lake_files_in_use``
 job (``mia.lake.maintenance``), ``mia compact`` and ``mia rebuild-warehouse`` call it. ``sweep`` never does.
 Raw rows are never rewritten in place (V-01). Truncated pulls are never merged: they are never published.
 
-A month is closed when its last day plus the stream's restatement window (``close_after_days``, default
-``DEFAULT_CLOSE_DAYS``) lies before today. A pull that arrives later for a closed month (a deep reconcile)
-writes its own file; the next compaction merges it with the month's compaction file.
+A month is closed when its last day plus the stream's close window lies before today: its restatement
+window (``close_after_days``) but never less than ``DEFAULT_CLOSE_DAYS`` (P11.30). A pull that arrives
+later for a closed month (a deep reconcile) writes its own file; the next compaction merges it with the
+month's compaction file.
 
 **Versions** (``mia compact --versions``, optional): additionally drops, in closed months, the rows of
 versions that are never visible at any ``as_of`` instant: versions that never won their unit (scope for
@@ -206,7 +207,9 @@ class Compactor:
         open_months = 0
         unruled: set[StreamId] = set()
         for (source, stream, account, month), members in sorted(groups.items()):
-            close_after = self._close_after.get((source, stream), DEFAULT_CLOSE_DAYS)
+            # never shorter than DEFAULT_CLOSE_DAYS: a source may rewrite the current and previous month even
+            # when it declares no restatement window (Google Play ``stats_*``, P11.30)
+            close_after = max(self._close_after.get((source, stream), DEFAULT_CLOSE_DAYS), DEFAULT_CLOSE_DAYS)
             if not month_closed(month, today, close_after):
                 open_months += 1
                 continue

@@ -63,7 +63,7 @@ from mia.demo.generator import VERSION_RULES, write_demo
 from mia.demo.identity import DEFAULT_SEED
 from mia.doctor import run_doctor
 from mia.lake import LakeWriteError
-from mia.lake.barrier import BarrierTimeoutError, ServiceRunningError
+from mia.lake.barrier import BarrierTimeoutError, ServiceRunningError, offline
 from mia.lake.compaction import Compactor, StreamId, VersionRule, release_replaced, rule_from_spec
 from mia.lake.erasure import purge_user
 from mia.mcp import bridge
@@ -199,6 +199,21 @@ def version_rules(connectors: Sequence[ConnectorFactory] = CONNECTORS) -> dict[S
 
 
 def _compact(args: argparse.Namespace, connectors: Sequence[ConnectorFactory]) -> int:
+    # P11.30: the running service compacts in its daily lake_maintenance job under its refresh lock; a
+    # second process would race its rebuilds, so mia compact runs only while the service is stopped.
+    try:
+        with offline(_folder(args)):
+            return _compact_offline(args, connectors)
+    except ServiceRunningError:
+        print(
+            "mia compact: the MIA service is running; it compacts the lake itself in its daily "
+            "lake_maintenance background job. Stop the service to run mia compact by hand.",
+            file=sys.stderr,
+        )
+        return 1
+
+
+def _compact_offline(args: argparse.Namespace, connectors: Sequence[ConnectorFactory]) -> int:
     report = Compactor(_folder(args) / "lake").compact(
         versions=args.versions, rules=version_rules(connectors) if args.versions else None
     )

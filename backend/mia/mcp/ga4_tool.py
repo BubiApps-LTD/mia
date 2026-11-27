@@ -325,7 +325,9 @@ class Ga4QueryService:
 
 # --- the warehouse refresh of the app ---------------------------------------------------------------------
 
-_REFRESH = threading.Lock()
+REFRESH_LOCK = threading.Lock()
+"""One warehouse refresh at a time in the writer; lake maintenance (compaction, retention and the release of
+replaced files, P11.30) holds it too, so it never runs while a rebuild names lake files."""
 
 
 def refresh_warehouse(folder: Path, engine: Engine) -> int:
@@ -339,7 +341,7 @@ def refresh_warehouse(folder: Path, engine: Engine) -> int:
     from mia.warehouse.graph import load_models, models_dir
     from mia.warehouse.raw import lake_files_in_use, rebuild_warehouse
 
-    with _REFRESH:
+    with REFRESH_LOCK:
         result = rebuild_warehouse(
             folder / "lake",
             folder / WAREHOUSE_FILE,

@@ -33,9 +33,10 @@ from mia.connectors.base.live import LiveEntity
 from mia.connectors.pulls import ConnectionPulls, named_lake_accounts, shipped_connectors
 from mia.connectors.registry import connector_by_id
 from mia.datadir import service_lock
+from mia.lake.maintenance import close_windows, maintenance_handler
 from mia.mcp.action_tools import ActionToolService
 from mia.mcp.audit import AuditLog
-from mia.mcp.ga4_tool import Ga4QueryService, refresh_warehouse
+from mia.mcp.ga4_tool import REFRESH_LOCK, Ga4QueryService, refresh_warehouse
 from mia.mcp.reader import ReadService, generation_path
 from mia.mcp.repo_tools import RepoToolService
 from mia.mcp.server import MCP_PATH, apply_public_url, build_server, mount_app
@@ -104,7 +105,7 @@ def create_app(
     ``trusted_proxies`` (default ``$MIA_TRUSTED_PROXIES``, empty) lists the reverse proxies whose forwarded
     client address and scheme are honoured (P2.15); a malformed entry stops startup. ``scheduler`` (default
     ``RUN_SCHEDULER``) runs the in-process scheduler (ADR-0004) with the hourly repo syncs (P8.02) and the
-    saved connections' pulls (P11.13).
+    saved connections' pulls (P11.13) and the daily lake maintenance (P11.30).
     """
     install_log_redaction()  # S-01: every log record of the process is scrubbed of known secrets
     raise_nofile()  # P11.29: before the query worker is spawned, so it inherits the raised limit
@@ -399,7 +400,18 @@ def create_app(
                 pull_connectors,
                 lambda engine: refresh_warehouse(folder, engine),
             )
-            handlers: dict[JobKind, Handler] = {JobKind.REPO_SYNC: repo_sync.handle, **pulls.handlers()}
+            handlers: dict[JobKind, Handler] = {
+                JobKind.REPO_SYNC: repo_sync.handle,
+                **pulls.handlers(),
+                # P11.30 (V-08): daily compaction, retention and release of replaced files, under the
+                # warehouse refresh lock; queued on the first tick and then once a day
+                JobKind.LAKE_MAINTENANCE: maintenance_handler(
+                    folder / "lake",
+                    app.state.state_engine,
+                    close_after_days=lambda: close_windows(pull_connectors().values()),
+                    lock=REFRESH_LOCK,
+                ),
+            }
             app.state.pulls_connectors = JobKind.PULL in handlers
             repo_scheduler = Scheduler(
                 JobQueue(app.state.state_engine),

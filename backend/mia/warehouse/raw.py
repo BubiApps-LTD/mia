@@ -242,13 +242,17 @@ def referenced_lake_files(conn: duckdb.DuckDBPyConnection) -> frozenset[Path]:
 
 
 def lake_files_in_use(data_dir: Path) -> frozenset[Path] | None:
-    """Every lake file the warehouse of ``data_dir`` and its published generations read.
+    """Every lake file the warehouse of ``data_dir``, a rebuild in progress (its ``.rebuild.tmp``) and the
+    published generations read.
 
     None when one of them cannot be opened (the writer holds it, or a generation is being written): then
     no reader can be ruled out and nothing may be deleted.
     """
     published = data_dir / PUBLISHED_DIR
-    databases = [data_dir / WAREHOUSE_FILE]
+    building = rebuild_tmp(data_dir / WAREHOUSE_FILE)
+    if building.with_name(building.name + ".wal").exists():
+        return None  # a rebuild is writing its database: the files it names are not known yet (P11.30)
+    databases = [data_dir / WAREHOUSE_FILE, building]
     if published.is_dir():
         databases += sorted(p for p in published.iterdir() if p.name.endswith((".duckdb", ".partial")))
     files: set[Path] = set()
@@ -261,6 +265,11 @@ def lake_files_in_use(data_dir: Path) -> frozenset[Path] | None:
         except duckdb.Error:
             return None
     return frozenset(files)
+
+
+def rebuild_tmp(target: Path) -> Path:
+    """The database ``rebuild_warehouse`` writes before it replaces ``target``; a reader of lake files too."""
+    return target.with_name(f".{target.name}.rebuild.tmp")
 
 
 @dataclass(frozen=True)
@@ -300,7 +309,7 @@ def rebuild_warehouse(
                     f"{target} is open in another process; stop the writer first"
                 ) from exc
             # an unreadable or corrupt file is exactly what a rebuild replaces
-    tmp = target.with_name(f".{target.name}.rebuild.tmp")
+    tmp = rebuild_tmp(target)
     for leftover in (tmp, tmp.with_name(tmp.name + ".wal")):
         leftover.unlink(missing_ok=True)
     try:
