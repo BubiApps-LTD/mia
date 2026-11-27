@@ -58,9 +58,11 @@ auth:
       url: https://appstoreconnect.apple.com/itc/payments_and_financial_reports
 egress_domains:
   - api.appstoreconnect.apple.com
-  # Analytics Reports segments are pre-signed download URLs on Apple hosts; the exact host name is
-  # confirmed by the live check (SP-06). The API token is never sent to them.
+  # Analytics Reports segments are pre-signed download URLs; the API token is never sent to them.
   - "*.apple.com"
+  # Apple's pre-signed Analytics Reports segment host observed on the pilot (SP-06 outcome, P11.43).
+  # Listed exactly, never *.amazonaws.com (U-05); another region is added only when it is seen.
+  - asp-us-west-2.s3.us-west-2.amazonaws.com
 rate_limit:
   # 3,500 requests per rolling hour per API key; the X-Rate-Limit header reports the remaining budget.
   requests_per_second: 2

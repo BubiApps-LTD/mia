@@ -60,3 +60,4 @@ MIA calls only these hosts for this source (the connector's egress allowlist):
 
 - `*.apple.com`
 - `api.appstoreconnect.apple.com`
+- `asp-us-west-2.s3.us-west-2.amazonaws.com`

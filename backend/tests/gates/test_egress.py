@@ -35,6 +35,7 @@ from fastapi.testclient import TestClient
 import mia
 from mia.app import create_app
 from mia.connectors.base import EgressRefused, HttpxTransport, Request, Response, host_allowed, make_client
+from mia.connectors.registry import connector_by_id
 from mia.repos.git import GitError, GitRemoteRejectedError, GitRunner, github_remote
 from tests.gates._imports import banned_imports, plant
 
@@ -269,6 +270,34 @@ def test_host_matcher_corpus(matcher: Callable[[str, frozenset[str]], bool]) -> 
     else:
         assert leaks == []
         assert allowed
+
+
+ASC_SEGMENT_HOST = "asp-us-west-2.s3.us-west-2.amazonaws.com"
+
+
+def test_app_store_connect_allows_only_the_observed_s3_segment_host() -> None:
+    # P11.43: Apple's pre-signed Analytics Reports segment host, listed exactly (never *.amazonaws.com)
+    allow = connector_by_id("app_store_connect").egress_domains
+    assert host_allowed(ASC_SEGMENT_HOST, allow)
+    assert not any(d.endswith("amazonaws.com") and d.startswith("*") for d in allow)
+    for host in (
+        "evil.s3.us-west-2.amazonaws.com",
+        "example.amazonaws.com",
+        "s3.us-west-2.amazonaws.com",
+        "asp-eu-west-1.s3.eu-west-1.amazonaws.com",
+        "x.asp-us-west-2.s3.us-west-2.amazonaws.com",
+    ):
+        assert not host_allowed(host, allow), host
+
+
+@pytest.mark.parametrize(
+    "url", ["https://evil.s3.us-west-2.amazonaws.com/seg.gz", "https://example.amazonaws.com/seg.gz"]
+)
+async def test_app_store_connect_client_refuses_other_s3_hosts(guard: SocketGuard, url: str) -> None:
+    client = make_client(connector_by_id("app_store_connect").egress_domains, HttpxTransport())
+    with pytest.raises(EgressRefused):
+        await client.get(url)
+    assert guard.attempts == []
 
 
 # --- 4. git (P8.02) ---------------------------------------------------------------------------------------
