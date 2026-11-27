@@ -247,12 +247,13 @@ def _bearer(port: int, token: str) -> httpx2.AsyncClient:
 
 
 def _counts(data_dir: Path) -> dict[str, int]:
-    """The rows a write tool would leave: proposals, actions and repository sync jobs."""
+    """The rows a write tool would leave: proposals, actions, repository syncs and queued jobs."""
     db = sqlite3.connect(data_dir / "state.sqlite")
     try:
         tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
-        watched = sorted(t for t in tables if t.startswith(("action", "repo_sync")))
+        watched = sorted(t for t in tables if t.startswith(("action", "repo_sync")) or t == "jobs")
         assert any(t.startswith("action") for t in watched), tables
+        assert "jobs" in watched, tables
         return {t: int(db.execute(f'SELECT count(*) FROM "{t}"').fetchone()[0]) for t in watched}  # noqa: S608
     finally:
         db.close()
@@ -280,6 +281,10 @@ async def _read_only_session(port: int, token: str, data_dir: Path) -> set[str]:
             refused = await client.call_tool(name, arguments)
             assert refused.is_error, f"{name} ran with a read-only token"
             assert NO_SCOPE[name] in _text(refused), (name, _text(refused))
+        # P11.46: data-source mode of sync_request is also refused to a read-only token and creates no job
+        source_refused = await client.call_tool("sync_request", {"project": PUZZLE, "source": "google_ads"})
+        assert source_refused.is_error, "sync_request(source=...) ran with a read-only token"
+        assert NO_SCOPE["sync_request"] in _text(source_refused), _text(source_refused)
         assert _counts(data_dir) == before  # nothing reached the proposal store or the sync queue
     return writes
 

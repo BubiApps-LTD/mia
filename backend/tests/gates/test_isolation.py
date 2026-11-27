@@ -17,6 +17,7 @@ handles and an error message that names a foreign entity. P3.11 creates ``mia.mc
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from functools import partial
+from pathlib import Path
 from typing import Protocol
 
 import pytest
@@ -226,3 +227,74 @@ def test_real_service_isolates_projects() -> None:
 )
 def test_checks_fail_on_a_leaky_service(probe: Callable[[Fixture], Service], caught: str) -> None:
     assert caught in violations(probe)
+
+
+def test_shared_play_connection_errors_never_leak_foreign_package(tmp_path: Path) -> None:
+    """P11.46 (U-09): a Play connection bound to A (pkg.a) and B (pkg.b) with a failing pull naming pkg.b
+    must never return pkg.b to project A in sync_request or sync_status."""
+    import json
+    from datetime import UTC, datetime
+
+    from mia import __version__
+    from mia.connectors.base.spec import load_spec
+    from mia.mcp.reader import Caller, ReadService
+    from mia.mcp.sync_tool import SyncRequestService
+    from mia.repos import RepoSync
+    from mia.scheduler import JobKind, JobQueue, Priority
+    from mia.state import SqliteRecordStore, open_state
+    from mia.state.connections import credential_record_id
+    from mia.state.holds import StreamHoldStore, current_basis
+    from mia.state.projects import ProjectStore
+    from mia.vault import MasterKey, Secret, Vault
+
+    now = datetime(2026, 11, 27, 10, 0, tzinfo=UTC)
+    engine = open_state(Path(tmp_path) / "state.sqlite")
+    try:
+        vault = Vault(MasterKey.generate(), SqliteRecordStore(engine))
+        projects = ProjectStore(engine)
+        projects.create_project("Project A", project_id="prj-a")
+        projects.create_project("Project B", project_id="prj-b")
+        projects.add_connection(
+            "conn-play", source="google_play", level="account", display_name="Shared Play"
+        )
+        projects.bind("prj-a", "conn-play", "store_app", "pkg.a")
+        projects.bind("prj-b", "conn-play", "store_app", "pkg.b")
+        vault.put(credential_record_id("conn-play"), Secret('{"service_account_json": "{}"}'))
+
+        queue = JobQueue(engine)
+        job_id = queue.enqueue(JobKind.PULL, "conn-play", "releases", priority=Priority.PULL, now=now)
+        assert job_id is not None
+        assert queue.claim(job_id, now)
+        error = "stopped: PermissionMissing: HTTP 403 on applications/pkg.b/edits"
+        queue.fail(job_id, now, error, error_kind="permission")
+        StreamHoldStore(engine).hold(
+            "conn-play",
+            "releases",
+            kind="permission",
+            reason="HTTP 403 on applications/pkg.b/edits",
+            basis=current_basis(engine, "conn-play", __version__),
+            now=now,
+        )
+
+        play_spec = load_spec(
+            Path(__file__).resolve().parents[2] / "mia" / "connectors" / "google_play" / "connector.yaml"
+        )
+        repos = RepoSync(lambda: engine, Path(tmp_path) / "repos", lambda _cid: {}, clock=lambda: now)
+        sync_service = SyncRequestService(
+            repos,
+            vault=lambda: vault,
+            specs=lambda: {play_spec.id: play_spec},
+            clock=lambda: now,
+        )
+        caller_a = Caller("tok_a", ("read", "sync"), ("prj-a",))
+        sync_result = sync_service.run(
+            caller_a, "prj-a", repo=None, log_depth=None, source="conn-play", streams=["releases"]
+        )
+        assert "pkg.b" not in json.dumps(sync_result)
+        assert sync_result["requests"][0]["state"] == "refused"
+
+        reader = ReadService(lambda: engine, lambda: None)
+        status = reader.sync_status(caller_a, "prj-a")
+        assert "pkg.b" not in json.dumps(status)
+    finally:
+        engine.dispose()

@@ -30,6 +30,7 @@ from mia.actions.proposals import ProposalService
 from mia.actions.recovery import recover
 from mia.backup import daily_backup
 from mia.connectors.base.live import LiveEntity
+from mia.connectors.base.spec import ConnectorSpec
 from mia.connectors.pulls import ConnectionPulls, named_lake_accounts, shipped_connectors
 from mia.connectors.registry import connector_by_id
 from mia.datadir import service_lock
@@ -361,12 +362,35 @@ def create_app(
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(stop.wait(), RECONCILE_EVERY.total_seconds())
 
+    def sync_vault() -> Vault | None:
+        engine = app_state.get("engine")
+        key = getattr(getattr(app_ref.get("app"), "state", None), "master_key", None)
+        if engine is None or key is None:
+            return None
+        return Vault(key.key, SqliteRecordStore(engine))
+
+    def sync_specs() -> dict[str, ConnectorSpec]:
+        configured = getattr(getattr(app_ref.get("app"), "state", None), "connector_specs", None)
+        if configured is not None:
+            return dict(configured)
+        return {
+            cid: spec
+            for cid, c in pull_connectors().items()
+            if isinstance(spec := getattr(c, "spec", None), ConnectorSpec)
+        }
+
     mcp_server = build_server(
         verifier,
         reader,
         audit,
         ga4,
-        SyncRequestService(repo_sync),
+        SyncRequestService(
+            repo_sync,
+            vault=sync_vault,
+            specs=sync_specs,
+            connectors=pull_connectors,
+            publisher=publisher,
+        ),
         RepoToolService(repo_reader),
         ActionToolService(proposals, reader),
     )

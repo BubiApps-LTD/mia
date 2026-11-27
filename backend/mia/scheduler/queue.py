@@ -86,6 +86,7 @@ class JobQueue:
         now: datetime,
         window: tuple[date, date] | None = None,
         not_before: datetime | None = None,
+        requested_by: str | None = None,
     ) -> int | None:
         """Queue a job; an identical queued or running job makes this a no-op (returns ``None``)."""
         start, end = window if window is not None else (None, None)
@@ -105,6 +106,7 @@ class JobQueue:
                 not_before=to_text(not_before or now),
                 dedupe_key=dedupe_key(kind, source_id, stream, start, end),
                 created_at=to_text(now),
+                requested_by=requested_by,
             )
             .on_conflict_do_nothing(
                 index_elements=[jobs.c.dedupe_key],
@@ -118,13 +120,16 @@ class JobQueue:
         key = result.inserted_primary_key
         return int(key[0]) if key is not None else None
 
-    def enqueue_manual(self, source_id: str, stream: str, now: datetime) -> ManualEnqueue:
-        """Queue a manual pull of the stream, or promote the one already waiting (P11.44).
+    def enqueue_manual(
+        self, source_id: str, stream: str, now: datetime, *, requested_by: str | None = None
+    ) -> ManualEnqueue:
+        """Queue a manual pull of the stream, or promote the one already waiting (P11.44, P11.46).
 
         A queued pull of the stream (a scheduled one held to a later ``not_before``, say) gets ``MANUAL``
         priority and ``not_before = min(not_before, now)``, so "Sync now" never silently does nothing. A
         rate-limit wait (``error_kind`` ``rate_limited``) keeps its ``not_before`` and is reported in
-        ``waiting_until``. A running pull is left alone (``already_running``).
+        ``waiting_until``. A running pull is left alone (``already_running``). ``requested_by`` records the
+        initiator (``panel``, ``mcp:<token_id>``, ``oauth:<client>``) when inserting or promoting.
         """
         key = dedupe_key(JobKind.PULL, source_id, stream, None, None)
         active = select(
@@ -145,6 +150,7 @@ class JobQueue:
                         not_before=to_text(now),
                         dedupe_key=key,
                         created_at=to_text(now),
+                        requested_by=requested_by,
                     )
                     .on_conflict_do_nothing(
                         index_elements=[jobs.c.dedupe_key], index_where=jobs.c.status.in_(_ACTIVE)
@@ -164,10 +170,13 @@ class JobQueue:
             if int(row.priority) <= Priority.MANUAL and not_before == row.not_before:
                 state: ManualState = "already_queued"
             else:
+                values: dict[str, object] = {"priority": int(Priority.MANUAL), "not_before": not_before}
+                if requested_by is not None:
+                    values["requested_by"] = requested_by
                 conn.execute(
                     update(jobs)
                     .where(jobs.c.job_id == job_id, jobs.c.status == JobStatus.QUEUED.value)
-                    .values(priority=int(Priority.MANUAL), not_before=not_before)
+                    .values(**values)
                 )
                 state = "promoted"
             return ManualEnqueue(job_id, state, from_text(row.not_before) if waiting else None)
@@ -457,6 +466,19 @@ class JobQueue:
                 select(jobs.c.last_retry_error).where(jobs.c.job_id == job_id)
             ).scalar_one_or_none()
         return None if value is None else str(value)
+
+    def requested_by_of(self, job_id: int) -> str | None:
+        """Who requested the job (``panel``, ``mcp:<token_id>``, ``oauth:<client>`` or ``None``)."""
+        with self._engine.connect() as conn:
+            value = conn.execute(
+                select(jobs.c.requested_by).where(jobs.c.job_id == job_id)
+            ).scalar_one_or_none()
+        return None if value is None else str(value)
+
+    def set_requested_by(self, job_id: int, requested_by: str) -> None:
+        """Record who took over an already-queued job (e.g. a manual repo sync)."""
+        with self._engine.begin() as conn:
+            conn.execute(update(jobs).where(jobs.c.job_id == job_id).values(requested_by=requested_by))
 
     def stop_source(self, source_id: str) -> int:
         """Drop a source's queued jobs and its stream schedule (a disconnected connection, P13.19).

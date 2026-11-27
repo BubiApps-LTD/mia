@@ -407,7 +407,7 @@ async def test_the_sync_request_tool_needs_sync_or_propose_and_one_project(site:
     tool = tools[TOOL].model_dump(mode="json", by_alias=True)
     for schema in (tool["inputSchema"], tool["outputSchema"]):
         Draft202012Validator.check_schema(schema)
-    assert tool["inputSchema"]["required"] == ["project", "repo"]
+    assert tool["inputSchema"]["required"] == ["project"]
     assert tool["outputSchema"]["required"][0] == "provenance"
     hints = SYNC_HINTS.model_dump(by_alias=True, exclude_none=True)
     assert hints == {

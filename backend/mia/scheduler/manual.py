@@ -20,6 +20,7 @@ from typing import Final, Literal
 
 from sqlalchemy import Engine
 
+from mia import __version__
 from mia.connectors.base.jobs import AUTH_ERROR
 from mia.connectors.base.plannable import ConnectionFacts, not_plannable
 from mia.connectors.base.spec import AuthType, ConnectorSpec
@@ -30,15 +31,17 @@ from mia.state.connections import (
     credential_record_id,
     saved_credential_fields,
 )
-from mia.state.holds import StreamHoldStore
+from mia.state.holds import StreamHoldStore, current_basis
 from mia.state.projects import Connection, ProjectNotFoundError, ProjectSnapshot, ProjectStore
 from mia.vault import Vault
 
 __all__ = [
+    "ConnectionPlan",
     "StreamRequest",
     "SyncRefused",
     "binding_refusal",
     "needs_sign_in",
+    "prepare_connection",
     "request_pulls",
     "unscheduled_streams",
     "uses_service_account",
@@ -130,21 +133,31 @@ def unscheduled_streams(
     return found
 
 
-def request_pulls(
+@dataclass(frozen=True, slots=True)
+class ConnectionPlan:
+    """Validated connection ready for manual pulls: its spec, enabled feeds and runnable feeds."""
+
+    connection: Connection
+    spec: ConnectorSpec
+    declared: frozenset[str]
+    enabled: tuple[str, ...]
+    unscheduled: Mapping[str, str]
+    runnable: tuple[str, ...]
+
+
+def prepare_connection(
     engine: Engine,
     vault: Vault,
     specs: Mapping[str, ConnectorSpec],
     connection_id: str,
-    streams: Sequence[str] | None,
     now: datetime | None = None,
     *,
     connectors: Mapping[str, object] | None = None,
-) -> list[StreamRequest]:
-    """Queue (or promote) a manual pull of each requested feed of the connection; ``None``: every feed on.
+) -> ConnectionPlan:
+    """Validate that ``connection_id`` can be synced now (the panel's Sync now guards).
 
-    Raises ``ProjectNotFoundError`` for an unknown connection and ``SyncRefused`` when the connection cannot
-    be synced at all. A named feed that does not exist, is off or cannot have data is refused on its own
-    (``state="refused"`` with the reason); the other named feeds are still queued.
+    Raises ``ProjectNotFoundError`` for an unknown connection and ``SyncRefused`` with the panel's reason
+    when the connection cannot be synced at all.
     """
     moment = now or datetime.now(UTC)
     snapshot = ProjectStore(engine).snapshot()
@@ -163,7 +176,7 @@ def request_pulls(
     if c.expires_at is not None and c.expires_at <= moment:
         raise SyncRefused("the credential has expired; renew it first")
     settings = ConnectionStreamStore(engine).settings(connection_id)
-    enabled = [s.name for s in spec.streams if settings.get(s.name, StreamSetting()).enabled]
+    enabled = tuple(s.name for s in spec.streams if settings.get(s.name, StreamSetting()).enabled)
     if not enabled:
         raise SyncRefused("every data feed is off; switch one on first")
     connector = (connectors or {}).get(c.source)
@@ -172,33 +185,80 @@ def request_pulls(
     if part is not None:
         raise SyncRefused(binding_refusal(part))  # P11.51: every pull would stop with NothingBound
     unscheduled = unscheduled_streams(engine, connector, spec, connection_id)
-    runnable = [s for s in enabled if s not in unscheduled]
+    runnable = tuple(s for s in enabled if s not in unscheduled)
     if not runnable:
         raise SyncRefused("no data feed that is on can have data; MIA schedules none of them")
+    return ConnectionPlan(
+        connection=c,
+        spec=spec,
+        declared=frozenset(s.name for s in spec.streams),
+        enabled=enabled,
+        unscheduled=unscheduled,
+        runnable=runnable,
+    )
 
-    declared = {s.name for s in spec.streams}
+
+def request_pulls(
+    engine: Engine,
+    vault: Vault,
+    specs: Mapping[str, ConnectorSpec],
+    connection_id: str,
+    streams: Sequence[str] | None,
+    now: datetime | None = None,
+    *,
+    connectors: Mapping[str, object] | None = None,
+    requested_by: str | None = None,
+    release_holds: bool = True,
+) -> list[StreamRequest]:
+    """Queue (or promote) a manual pull of each requested feed of the connection; ``None``: every feed on.
+
+    Raises ``ProjectNotFoundError`` for an unknown connection and ``SyncRefused`` when the connection cannot
+    be synced at all. A named feed that does not exist, is off or cannot have data is refused on its own
+    (``state="refused"`` with the reason); the other named feeds are still queued. When ``release_holds`` is
+    ``True`` (panel Sync now), active holds end; when ``False`` (MCP), only lapsed holds end and an active
+    hold refuses its stream with its reason (P11.46).
+    """
+    moment = now or datetime.now(UTC)
+    plan = prepare_connection(engine, vault, specs, connection_id, moment, connectors=connectors)
+    c = plan.connection
+    holds = StreamHoldStore(engine)
+    active_holds = holds.holds(connection_id) if not release_holds else {}
+    basis = current_basis(engine, connection_id, __version__) if active_holds else None
+
     results: list[StreamRequest] = []
     wanted: list[str] = []
-    for stream in dict.fromkeys(streams) if streams is not None else runnable:
-        if stream not in declared:
+    for stream in dict.fromkeys(streams) if streams is not None else plan.runnable:
+        if stream not in plan.declared:
             results.append(StreamRequest(stream, None, "refused", f"{c.source} has no data feed {stream}"))
-        elif stream not in enabled:
+        elif stream not in plan.enabled:
             results.append(StreamRequest(stream, None, "refused", "the data feed is off; switch it on first"))
-        elif stream in unscheduled:
-            results.append(StreamRequest(stream, None, "refused", unscheduled[stream]))
+        elif stream in plan.unscheduled:
+            results.append(StreamRequest(stream, None, "refused", plan.unscheduled[stream]))
+        elif not release_holds and (connection_id, stream) in active_holds:
+            hold = active_holds[(connection_id, stream)]
+            if basis is not None and holds.lapsed(hold, basis):
+                holds.release(connection_id, stream)
+                wanted.append(stream)
+                results.append(StreamRequest(stream, None, "queued"))
+            else:
+                reason = (
+                    f"stream is held ({hold.kind}): {hold.reason}"
+                    if hold.reason
+                    else f"stream is held ({hold.kind})"
+                )
+                results.append(StreamRequest(stream, None, "refused", reason))
         else:
             wanted.append(stream)
             results.append(StreamRequest(stream, None, "queued"))  # filled in below
 
-    holds = StreamHoldStore(engine)
     queue = JobQueue(engine)
-    if streams is None:
+    if release_holds and streams is None:
         holds.release(connection_id)  # P11.39: Sync now ends the holds of the connection's feeds
     done: dict[str, StreamRequest] = {}
     for stream in wanted:
-        if streams is not None:
+        if release_holds and streams is not None:
             holds.release(connection_id, stream)  # a named feed: only its own hold ends
-        queued = queue.enqueue_manual(connection_id, stream, moment)
+        queued = queue.enqueue_manual(connection_id, stream, moment, requested_by=requested_by)
         waiting = (
             None
             if queued.waiting_until is None

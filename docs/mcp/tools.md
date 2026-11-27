@@ -1,6 +1,6 @@
 # MCP tools
 
-> Last updated: 2026-11-03 — P8.11 · Source: blueprint §11.5 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-11-27 — P11.46 · Source: blueprint §11.5 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 All data tools (except `catalog_*`) take a mandatory `project` field; its value is a project ID or (if permitted) `"portfolio"`. All tools have an `inputSchema` and an `outputSchema`. Structured content (`structuredContent`) and the text form of the same JSON are returned together. Annotations reflect actual behavior. ChatGPT treats a tool without `readOnlyHint` as a write; this hint is mandatory on read tools. Every result carries `provenance` first and `untrusted` second: the columns or fields that hold source or repo text (S-08, [untrusted data](server.md#untrusted-data)).
 
@@ -25,7 +25,7 @@ All data tools (except `catalog_*`) take a mandatory `project` field; its value 
 | `repo_log` | read | readOnly | Commit history (path-filtered). Example: "when did the paywall change" |
 | `actions_capabilities` | read | readOnly | Platform × action type: whether it is enabled, guardrails, platform constraints (Meta 4 budget changes per hour, App campaign strategy lock…) |
 | `actions_list` / `actions_get` | read | readOnly | Proposals and their statuses, execution results, audit log |
-| `sync_request` | propose | idempotent | Priority re-pull for a stream or window (internal to MIA; does not write to the ad account). Built for repositories in P8.02 ([below](#sync_request-as-built-p802)) |
+| `sync_request` | sync (or propose) | idempotent, openWorld | Priority re-sync for a repository or data source (internal to MIA; never writes to an ad account). Built for repositories in P8.02 and data sources in P11.46 ([below](#sync_request-as-built-p802-p1146)) |
 | `actions_propose` | propose | destructive: false (no effect without approval), openWorld | Records one or more write actions as a proposal. Returns: `proposal_id`, validation result, before/after diff, guardrail checks, panel link |
 | `actions_cancel` | propose | idempotent | Cancels a pending proposal |
 
@@ -71,12 +71,22 @@ All data tools (except `catalog_*`) take a mandatory `project` field; its value 
 - **Publish failure (P11.32):** when the warehouse publish after the pull fails or is on backoff, the result is an error (`isError`) with structured content `provenance`, `untrusted`, `error` (`code: pulled_not_published`, `message`, `report_def_id`, `pull_id`, the classified `reason`, `retry_after`); the answer stays in the lake, its quota spending is recorded, and the next successful publish makes it readable.
 - Acceptance: `backend/tests/unit/test_ga4_source_query.py`; `mcp:conformance` checks the annotations and the refusal without a bound property.
 
-## sync_request as built (P8.02)
+## sync_request as built (P8.02, P11.46)
 
-- **Contract:** `backend/mia/mcp/sync_tool.py`; annotations `readOnlyHint: false` (it changes MIA's own copy), `destructiveHint: false`, `idempotentHint: true`, `openWorldHint: true` (it reaches GitHub). Needs the `sync` scope (or `propose`, which implies it; [ADR-0039](../architecture/adr/0039-mcp-sync-scope.md)) and one `project` the token may use; `portfolio` is refused (U-09).
-- **Input:** `project`, `repo` (a repository bound to the project, `owner/name`, case-insensitive) and optional `log_depth` (commits kept for `repo_log`, 1..10,000; default 500). A repository bound only to another project is refused as not bound.
-- **Effect:** the repository is fetched from GitHub now as a manual-priority `repo_sync` job (an hourly job already queued for it is taken over); the job is recorded like the scheduler's, so `sync_status` shows it, and the hourly clock restarts. See [GitHub](../integrations/github.md#implementation).
-- **Result:** `provenance` first, `untrusted` (`repo.error`), `repo`: `status`, `branch`, `head_commit`, `commits`, `log_depth`, `synced_at`, `attempted_at`, `error` (git output, redacted and escaped onto one line). Stream and window re-pulls are not built yet.
+- **Contract:** `backend/mia/mcp/sync_tool.py`; annotations `readOnlyHint: false` (it changes MIA's own copy), `destructiveHint: false`, `idempotentHint: true`, `openWorldHint: true` (it reaches GitHub or external sources). Needs the `sync` scope (or `propose`, which implies it; [ADR-0039](../architecture/adr/0039-mcp-sync-scope.md)) and one `project` the token may use; `portfolio` is refused (U-09). Never writes to an ad account (U-02).
+- **Input:** `project` plus **exactly one** target:
+  - **Repository mode (`repo`):** a repository bound to the project (`owner/name`, case-insensitive) and optional `log_depth` (commits kept for `repo_log`, 1..10,000; default 500). A repository bound only to another project is refused as not bound.
+  - **Data-source mode (`source`):** a `connection_id` or connector ID resolving to the project's single connection of that source, plus optional `streams` (default: every enabled, runnable stream). Only connections bound to or owned by `project` are allowed (U-09); an ambiguous connector ID lists only the project's own connection IDs.
+- **Effect (repo mode):** the repository is fetched from GitHub now as a manual-priority `repo_sync` job (an hourly job already queued for it is taken over); the job is recorded with `requested_by` (`mcp:<token_id>` or `oauth:<client>`) like the scheduler's, so `sync_status` shows it, and the hourly clock restarts. See [GitHub](../integrations/github.md#implementation).
+- **Effect (source mode):** enqueue-only via P11.44's shared helper (`mia.scheduler.manual.request_pulls`); pulls run in the in-process scheduler (ADR-0004) and the warehouse publisher publishes as soon as the manual pulls end (`publisher.request()`, P11.33). Connection-level refusals match the panel's Sync now (no credential, needs sign-in, `auth_error`, expired, every feed off, nothing bound per P11.51, no runnable feed per P11.52). Unknown, disabled and unplannable named streams are refused individually. Each queued or promoted job records `jobs.requested_by` (`panel` for panel Sync now, `mcp:<token_id>` for bearer tokens, `oauth:<client>` for OAuth tokens; revision 0028), and every call is audited in `mcp_calls`.
+- **Shared account-level connections (U-09):** calling `sync_request` on an account-level connection shared by multiple projects refreshes the connection for every project bound to it, and the per-stream cooldown counts across all of them. Error text and hold reasons returned to project A never name another project's parts (scrubbed in both `sync_request` and `sync_status`).
+- **MCP-only limits:**
+  - `STREAM_COOLDOWN = 15 minutes`: a stream with a `MANUAL` pull created or a successful (`done`) pull finished within the last 15 minutes returns `state: cooldown` with `retry_after` (a currently running pull returns `already_running`, and an already-queued `MANUAL` pull returns `already_queued` with the same `job_id`).
+  - `MAX_JOBS_PER_HOUR = 30`: at most 30 newly queued or promoted stream jobs per rolling hour per token; further streams return `state: refused` with `retry_after`, while other tokens are unaffected.
+  - `MAX_CALLS_PER_MINUTE = 3`: at most 3 data-source calls per rolling minute per token (tool error with `retry_after`).
+  - **Stream holds (P11.39):** unlike panel Sync now, MCP never clears an active permanent-error hold; a held stream returns `state: refused` with its scrubbed, escaped reason until the hold lapses (e.g. credential replaced or bindings changed).
+- **Result:** `provenance` first, `untrusted` second (`repo.error` in repo mode; `requests[].reason` in source mode). Repo mode sets `repo` (`status`, `branch`, `head_commit`, `commits`, `log_depth`, `synced_at`, `attempted_at`, `error`). Source mode sets `requests` (`[{connection_id, source, stream, job_id, state, reason, retry_after, waiting_for}]`), `published_at` (current published generation time, UTC) and `poll_with` (`sync_status(project="...", job_ids=[...])`).
+- Acceptance: `backend/tests/unit/test_repo_sync.py`, `backend/tests/unit/test_mcp_sync_request.py`, `isolation:test`, `scn_oauth_remote_client`.
 
 ## Repo tools as built (P8.03)
 

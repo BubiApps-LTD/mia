@@ -48,9 +48,10 @@ from mia.mcp.sandbox.exposure import HIDE, Exposure, Policy
 from mia.mcp.sandbox.precheck import AS_OF_SCHEMA, DIALECT, SCHEMAS, SandboxRejected, precheck
 from mia.mcp.sandbox.runner import QuerySandbox, Worker
 from mia.mcp.tokens import MiaAccessToken
-from mia.mcp.untrusted import escape, field_mark
+from mia.mcp.untrusted import escape, field_mark, scrub_foreign_parts
 from mia.state.generations import Generation, GenerationStore
 from mia.state.holds import StreamHoldStore
+from mia.state.part_names import PartNameStore
 from mia.state.projects import ProjectSnapshot, ProjectStore
 from mia.state.schema import gaps, jobs, stream_schedule
 from mia.state.settings import mcp_hash_key
@@ -126,6 +127,8 @@ class Caller:
     projects: tuple[str, ...] | None
     tables: tuple[str, ...] | None = None  # None = every table (S-10 allowlist)
     user_level_tables: bool = True
+    oauth_client: str | None = None
+    """OAuth client ID when authenticated with an OAuth access token; ``None`` for a panel bearer token."""
 
     @classmethod
     def of(cls, token: AccessToken | None) -> "Caller":
@@ -134,7 +137,15 @@ class Caller:
         if isinstance(token, MiaAccessToken):
             projects = None if token.projects is None else tuple(token.projects)
             tables = None if token.tables is None else tuple(token.tables)
-            return cls(token.token_id, tuple(token.scopes), projects, tables, token.user_level_tables)
+            oauth_client = token.client_id if token.resource is not None else None
+            return cls(
+                token.token_id,
+                tuple(token.scopes),
+                projects,
+                tables,
+                token.user_level_tables,
+                oauth_client,
+            )
         # Any other token type (a custom ``token_verifier`` returning a plain SDK token) carries no
         # restriction we can trust: fail closed with no project, no portfolio and no table (U-09).
         return cls(token.client_id or "", tuple(token.scopes), (), (), False)
@@ -149,7 +160,7 @@ class Caller:
     def access_token(self) -> MiaAccessToken:
         return MiaAccessToken(
             token=self.token_id,
-            client_id=self.token_id,
+            client_id=self.oauth_client if self.oauth_client is not None else self.token_id,
             token_id=self.token_id,
             scopes=list(self.scopes),
             projects=None if self.projects is None else list(self.projects),
@@ -975,7 +986,13 @@ class ReadService:
         pulls = [] if meta is None else [p for p in meta.pulls if sources is None or p.source in sources]
         if source is not None:
             pulls = [p for p in pulls if p.source == source]
-        state = self._state_rows(sources, connection_ids, detail=True)
+        state = self._state_rows(
+            sources,
+            connection_ids,
+            detail=True,
+            snapshot=snapshot,
+            project_id=None if scope.portfolio else scope.project,
+        )
         streams: dict[tuple[str, str], dict[str, Any]] = {}
         for p in pulls:
             streams[(p.source, p.stream)] = {
@@ -1012,9 +1029,26 @@ class ReadService:
     # --- helpers -----------------------------------------------------------------------------------------
 
     def _state_rows(
-        self, sources: set[str] | None, connection_ids: set[str] | None, *, detail: bool = False
+        self,
+        sources: set[str] | None,
+        connection_ids: set[str] | None,
+        *,
+        detail: bool = False,
+        snapshot: ProjectSnapshot | None = None,
+        project_id: str | None = None,
     ) -> dict[str, Any]:
         """Jobs, schedule and gaps of the visible sources (``source_id`` is a source or a connection ID)."""
+        part_names = (
+            PartNameStore(self._engine()).all() if detail and snapshot is not None and project_id else None
+        )
+
+        def clean_error(raw: str) -> str:
+            text = (
+                scrub_foreign_parts(raw, snapshot, project_id, part_names)
+                if snapshot is not None and project_id is not None
+                else raw
+            )
+            return escape(text)
 
         def visible(source_id: str) -> bool:
             if sources is None and connection_ids is None:
@@ -1066,7 +1100,7 @@ class ReadService:
                 if r.status in ("queued", "running"):
                     retrying.add((r.source_id, r.stream))
                 elif r.status == "failed":
-                    e["last_error"] = None if r.error is None else escape(str(r.error))
+                    e["last_error"] = None if r.error is None else clean_error(str(r.error))
                     e["error_kind"] = r.error_kind
                     e["health"] = "failed"
                     failing[(r.source_id, r.stream)] = failing.get((r.source_id, r.stream), 0) + 1
@@ -1083,7 +1117,11 @@ class ReadService:
                     continue
                 e = entry(sid, stream)
                 e["health"] = "needs_attention"
-                e["hold"] = {"kind": hold.kind, "reason": escape(hold.reason), "held_at": hold.held_at}
+                e["hold"] = {
+                    "kind": hold.kind,
+                    "reason": clean_error(hold.reason),
+                    "held_at": hold.held_at,
+                }
                 failing.pop((sid, stream), None)
             for r in conn.execute(select(gaps).order_by(gaps.c.source_date)).all():
                 if not visible(r.source_id):

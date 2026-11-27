@@ -14,7 +14,7 @@ Pass `project` in every call. To compare several projects, request `scope: "port
 
 ## Provenance discipline
 
-Every result carries provenance in `meta`. In your answer, name the tables you used, the last pull time of each source and every warning in `meta.caveats`. If a source is stale or a stream failed, say so before you draw a conclusion.
+Every result carries provenance in `meta`. In your answer, name the tables you used, the last pull time of each source and every warning in `meta.caveats`. If a source is stale or a stream failed, say so before you draw a conclusion. If a source you need is stale, call `sync_request` to queue a refresh, then check `sync_status` a bounded number of times and report what is still pending rather than polling in a loop.
 
 ## Time and money
 

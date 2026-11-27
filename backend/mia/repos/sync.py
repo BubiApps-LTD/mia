@@ -273,7 +273,14 @@ class RepoSync:
 
     # --- sync_request -------------------------------------------------------------------------------------
 
-    def request(self, project_id: str, repo: str, *, log_depth: int | None = None) -> RepoSyncRecord:
+    def request(
+        self,
+        project_id: str,
+        repo: str,
+        *,
+        log_depth: int | None = None,
+        requested_by: str | None = None,
+    ) -> RepoSyncRecord:
         """``sync_request`` for a repository of ``project_id``: run its sync now as a manual job."""
         if log_depth is not None:
             try:
@@ -285,13 +292,20 @@ class RepoSync:
         stream = stream_of(target.repo)
         now = self._clock()
         job_id = queue.enqueue(
-            JobKind.REPO_SYNC, target.connection_id, stream, priority=Priority.MANUAL, now=now
+            JobKind.REPO_SYNC,
+            target.connection_id,
+            stream,
+            priority=Priority.MANUAL,
+            now=now,
+            requested_by=requested_by,
         )
         if job_id is None:
             active = queue.active(JobKind.REPO_SYNC, target.connection_id, stream)
             if active is None or active.status is JobStatus.RUNNING:
                 raise RepoSyncError("a sync of this repository is running now; check repo status shortly")
             job_id = active.job_id
+            if requested_by is not None:
+                queue.set_requested_by(job_id, requested_by)
         if not queue.claim(job_id, now):
             raise RepoSyncError("a sync of this repository is running now; check repo status shortly")
         try:

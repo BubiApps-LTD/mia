@@ -935,6 +935,7 @@ async def sync_now(connection_id: ConnectionId, request: Request) -> ConnectionD
             None,
             datetime.now(UTC),
             connectors=source_connectors(request),
+            requested_by="panel",
         )
     except SyncRefused as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from None

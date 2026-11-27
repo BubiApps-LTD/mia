@@ -66,6 +66,8 @@ jobs = Table(
     # the kind of a permanent error (revision 0025, P11.39): permission / config_unbound / egress /
     # request_rejected / auth / transient_exhausted / unknown_stream; NULL for a job without one
     Column("error_kind", Text),
+    # who requested a manual job (revision 0028, P11.46): panel / mcp:<token_id> / oauth:<client>; else NULL
+    Column("requested_by", Text),
     Index("ix_jobs_ready", "status", "priority", "not_before"),
     Index(
         "ux_jobs_active_dedupe",
