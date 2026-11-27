@@ -15,6 +15,13 @@
   pull and each stream's ``next_due`` from the scheduler's ``stream_schedule``. The panel turns this into
   the data-readiness line (key verified, first sync queued or running, data available); nothing here is a
   business metric (U-01).
+- **Stream health** (P11.37): two lanes per stream. The incremental lane is the stream's scheduled or
+  manual ``pull`` jobs only; its newest finished pull gives the stream's one health (``ok``, ``failed``,
+  ``retrying`` while a pull of the same stream is queued or running after a failure, ``never_synced``;
+  ``needs_attention`` is filled by P11.39). Backfill and gap-fill parts form the history lane (done,
+  failed, pending, oldest day reached, parts finished in the last hour): a history success never clears a
+  pull failure and a history failure never fails the stream, so the health does not flip while backfill
+  chunks start and stop.
 - **Credential record**: the vault record ID of a connection's credential. The value is only ever
   replaced, never read back for display (U-08).
 - **Write credential record** (D-13, P9.05): an ad network connection's write-scoped credential is a
@@ -40,7 +47,7 @@ from sqlalchemy import Engine, case, exists, func, literal, or_, select
 from sqlalchemy.dialects.sqlite import insert
 
 from mia.connectors.base.scope import NOTHING_BOUND_TEXT
-from mia.scheduler.model import JobKind, JobStatus, StreamPlan, from_text
+from mia.scheduler.model import JobKind, JobStatus, StreamPlan, from_text, to_text
 from mia.state.projects import ProjectModelError, ProjectNotFoundError
 from mia.state.records import SqliteRecordStore, credential_record_id
 from mia.state.schema import (
@@ -53,11 +60,14 @@ from mia.state.schema import (
 from mia.state.settings import get_setting, set_setting
 
 __all__ = [
+    "FAILING",
     "RECENT_ERRORS",
     "BackfillProgress",
     "ConnectionActivity",
     "ConnectionStreamStore",
+    "HistoryProgress",
     "JobFailure",
+    "StreamHealth",
     "StreamSetting",
     "SyncActivity",
     "credential_record_id",
@@ -71,6 +81,13 @@ __all__ = [
 RECENT_ERRORS: Final = 10
 _DATA_PULLS: Final = (JobKind.PULL, JobKind.BACKFILL, JobKind.GAP_FILL)
 """Job kinds that write a source's data to the lake (not gap scans, maintenance or repo syncs)."""
+_HISTORY: Final = (JobKind.BACKFILL, JobKind.GAP_FILL)
+"""The history lane (P11.37): parts of the past, never the stream's health."""
+
+StreamHealth = Literal["ok", "failed", "needs_attention", "retrying", "never_synced"]
+"""A stream's one health from its incremental lane (scheduled or manual pulls only, P11.37)."""
+FAILING: Final[frozenset[str]] = frozenset({"failed", "retrying"})
+"""Healths whose newest finished pull failed: they count as a failed feed."""
 
 
 def write_credential_record_id(connection_id: str) -> str:
@@ -138,6 +155,19 @@ class BackfillProgress:
 
 
 @dataclass(frozen=True)
+class HistoryProgress:
+    """A stream's history lane (backfill and gap-fill parts, P11.37): queue counts only, never a metric."""
+
+    done: int = 0
+    failed: int = 0
+    pending: int = 0  # queued or running
+    oldest_day: date | None = None
+    """The oldest ``window_start`` of a finished successful part."""
+    finished_last_hour: int = 0
+    """Parts that finished (done or failed) in the hour before the read."""
+
+
+@dataclass(frozen=True)
 class JobFailure:
     stream: str
     kind: str
@@ -166,7 +196,15 @@ class SyncActivity:
     ``meta.pulls`` is keyed by source and vendor account, not by connection, so the warehouse alone
     cannot say which connection a day came from (U-09)."""
     failed_streams: frozenset[str] = frozenset()
-    """Streams whose newest finished data pull failed: no successful pull after it (P13.25, "Sync failed")."""
+    """Streams whose newest finished incremental pull failed (health ``failed`` or ``retrying``, P11.37)."""
+    health: Mapping[str, StreamHealth] = field(default_factory=dict)
+    """Per stream, its health from the incremental lane; a stream missing here is ``never_synced``."""
+    incremental: Mapping[str, Literal["queued", "running"]] = field(default_factory=dict)
+    """Per stream with a scheduled or manual pull queued: ``running`` while one runs, else ``queued``."""
+    last_pull_success: Mapping[str, datetime] = field(default_factory=dict)
+    """Per stream, the newest finished successful scheduled or manual pull."""
+    history: Mapping[str, HistoryProgress] = field(default_factory=dict)
+    """Per stream, its backfill and gap-fill parts."""
 
 
 @dataclass(frozen=True)
@@ -332,11 +370,22 @@ class ConnectionStreamStore:
                 )
                 .group_by(j.source_id)
             ).all()
-            finished_rows = conn.execute(
-                select(j.source_id, j.stream, j.status, func.max(j.finished_at))
+            ranked = (
+                select(
+                    j.source_id,
+                    j.stream,
+                    j.status,
+                    j.finished_at,
+                    func.row_number()
+                    .over(
+                        partition_by=[j.source_id, j.stream],
+                        order_by=[j.finished_at.desc(), j.job_id.desc()],
+                    )
+                    .label("rank"),
+                )
                 .where(
                     j.status.in_([JobStatus.DONE.value, JobStatus.FAILED.value]),
-                    j.kind.in_([k.value for k in _DATA_PULLS]),
+                    j.kind == JobKind.PULL.value,
                     j.finished_at.is_not(None),
                     # P11.51: a pull that stopped only because nothing was bound is not a failed feed
                     ~(
@@ -344,19 +393,70 @@ class ConnectionStreamStore:
                         & func.coalesce(j.error, "").contains(NOTHING_BOUND_TEXT)
                     ),
                 )
-                .group_by(j.source_id, j.stream, j.status)
+                .subquery()
+            )
+            newest_rows = conn.execute(
+                select(ranked.c.source_id, ranked.c.stream, ranked.c.status).where(ranked.c.rank == 1)
+            ).all()
+            pull_success_rows = conn.execute(
+                select(j.source_id, j.stream, func.max(j.finished_at))
+                .where(
+                    j.status == JobStatus.DONE.value,
+                    j.kind == JobKind.PULL.value,
+                    j.finished_at.is_not(None),
+                )
+                .group_by(j.source_id, j.stream)
+            ).all()
+            active_pull_rows = conn.execute(
+                select(j.source_id, j.stream, j.status)
+                .where(
+                    j.kind == JobKind.PULL.value,
+                    j.status.in_([JobStatus.QUEUED.value, JobStatus.RUNNING.value]),
+                )
+                .distinct()
+            ).all()
+            hour_ago = to_text(self._clock() - timedelta(hours=1))
+            finished = j.status.in_([JobStatus.DONE.value, JobStatus.FAILED.value])
+            history_rows = conn.execute(
+                select(
+                    j.source_id,
+                    j.stream,
+                    func.sum(case((j.status == JobStatus.DONE.value, 1), else_=0)),
+                    func.sum(case((j.status == JobStatus.FAILED.value, 1), else_=0)),
+                    func.sum(case((finished, 0), else_=1)),
+                    func.min(case((j.status == JobStatus.DONE.value, j.window_start), else_=None)),
+                    func.sum(case((finished & (j.finished_at >= hour_ago), 1), else_=0)),
+                )
+                .where(j.kind.in_([k.value for k in _HISTORY]))
+                .group_by(j.source_id, j.stream)
             ).all()
         pulled = {sid: date.fromisoformat(end) for sid, end in window_rows}
-        # per stream, the newest finished success and failure; a failure newer than any success is "failed"
-        newest: dict[tuple[str, str], dict[str, str]] = {}
-        for source_id, stream, status, finished in finished_rows:
-            newest.setdefault((source_id, stream), {})[status] = finished
+        incremental: dict[str, dict[str, Literal["queued", "running"]]] = {}
+        for source_id, stream, status in active_pull_rows:
+            lane = incremental.setdefault(source_id, {})
+            if status == JobStatus.RUNNING.value or stream not in lane:
+                lane[stream] = "running" if status == JobStatus.RUNNING.value else "queued"
+        # the stream's health is its newest finished scheduled or manual pull only (P11.37)
+        health: dict[str, dict[str, StreamHealth]] = {}
         failed: dict[str, set[str]] = {}
-        for (source_id, stream), by_status in newest.items():
-            lost = by_status.get(JobStatus.FAILED.value)
-            won = by_status.get(JobStatus.DONE.value)
-            if lost is not None and (won is None or from_text(lost) > from_text(won)):
+        for source_id, stream, status in newest_rows:
+            state: StreamHealth = "ok"
+            if status == JobStatus.FAILED.value:
+                state = "retrying" if stream in incremental.get(source_id, {}) else "failed"
                 failed.setdefault(source_id, set()).add(stream)
+            health.setdefault(source_id, {})[stream] = state
+        pull_success: dict[str, dict[str, datetime]] = {}
+        for source_id, stream, at in pull_success_rows:
+            pull_success.setdefault(source_id, {})[stream] = from_text(at)
+        history: dict[str, dict[str, HistoryProgress]] = {}
+        for source_id, stream, h_done, h_failed, h_pending, oldest, recent in history_rows:
+            history.setdefault(source_id, {})[stream] = HistoryProgress(
+                done=int(h_done or 0),
+                failed=int(h_failed or 0),
+                pending=int(h_pending or 0),
+                oldest_day=date.fromisoformat(oldest) if oldest is not None else None,
+                finished_last_hour=int(recent or 0),
+            )
         counts: dict[str, dict[str, int]] = {}
         done: dict[str, set[str]] = {}
         per_stream: dict[str, dict[str, Literal["queued", "running"]]] = {}
@@ -381,8 +481,12 @@ class ConnectionStreamStore:
                 next_due=due.get(sid, {}),
                 pulled_through=pulled.get(sid),
                 failed_streams=frozenset(failed.get(sid, ())),
+                health=health.get(sid, {}),
+                incremental=incremental.get(sid, {}),
+                last_pull_success=pull_success.get(sid, {}),
+                history=history.get(sid, {}),
             )
-            for sid in {*counts, *done, *due, *pulled, *failed}
+            for sid in {*counts, *done, *due, *pulled, *health, *history}
         }
 
     def activity(self, connection_id: str, *, recent_errors: int = RECENT_ERRORS) -> ConnectionActivity:

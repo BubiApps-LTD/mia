@@ -369,6 +369,7 @@ function stream(name: string, every: string, backfill: StreamInfo["backfill"]): 
     last_success_at: null,
     backfill,
     activity: "idle",
+    health: "never_synced",
   };
 }
 

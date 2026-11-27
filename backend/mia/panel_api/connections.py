@@ -60,7 +60,10 @@ from mia.panel_api.publish import Published, WarehousePublish, published_view, w
 from mia.scheduler import JobKind, JobQueue, Priority
 from mia.state import SqliteRecordStore
 from mia.state.connections import (
+    FAILING,
     ConnectionStreamStore,
+    HistoryProgress,
+    StreamHealth,
     StreamSetting,
     SyncActivity,
     credential_record_id,
@@ -109,6 +112,35 @@ class ConnectionProject(_Body):
     parts: int
 
 
+class HistoryCounts(_Body):
+    """History-lane parts (backfill and gap fill, P11.37): queue counts only, never a metric (U-01)."""
+
+    done: int = 0
+    failed: int = 0
+    pending: int = 0
+    """Queued or running."""
+    oldest_day: str | None = None
+    """The oldest day a finished successful part reached (ISO date)."""
+    finished_last_hour: int = 0
+    """Parts that finished, done or failed, in the last hour."""
+
+
+class HistoryLane(HistoryCounts):
+    """The connection's history import: totals over the feeds, and each feed's own parts."""
+
+    streams: dict[str, HistoryCounts] = Field(default_factory=dict)
+
+
+class IncrementalLane(_Body):
+    """The connection's scheduled and manual pulls only (P11.37): backfill never shows here."""
+
+    activity: Literal["idle", "queued", "running"] = "idle"
+    last_success_at: str | None = None
+    """The newest successful scheduled or manual pull of a feed (ISO 8601 UTC)."""
+    next_run_at: str | None = None
+    """The earliest next scheduled pull of a feed (ISO 8601 UTC)."""
+
+
 class SyncInfo(_Body):
     """The connection's data state (P13.18): separate from the credential state, never a metric (U-01)."""
 
@@ -127,7 +159,12 @@ class SyncInfo(_Body):
     can_sync_now: bool
     """"Sync now" is offered: a credential is saved and accepted, not expired, and a stream is on."""
     feeds_failed: int = 0
-    """Streams that are on whose newest finished pull failed, with no successful pull since (P13.25)."""
+    """Streams that are on whose health is ``failed`` or ``retrying`` (P11.37): their newest finished
+    scheduled or manual pull failed. Backfill and gap-fill parts never count."""
+    incremental: IncrementalLane = Field(default_factory=IncrementalLane)
+    """The incremental lane (P11.37)."""
+    history: HistoryLane = Field(default_factory=HistoryLane)
+    """The history lane (P11.37), over the feeds that are on."""
     awaiting_publish: bool = False
     """A pull finished, but none of its lake accounts is in the published warehouse yet (P11.50):
     "Synced, not yet published"."""
@@ -202,6 +239,8 @@ class StreamInfo(_Body):
     backfill: BackfillInfo
     activity: Literal["idle", "queued", "running"]
     """A pull of this feed runs now, waits in the queue, or neither (P13.25: rows agree with the header)."""
+    health: StreamHealth = "never_synced"
+    """The feed's health from its newest scheduled or manual pull only (P11.37)."""
     not_scheduled: str | None = None
     """Why this feed is never scheduled: it cannot have data for this connection (P11.52), shown as
     "Not scheduled: <reason>"; ``None`` when it is scheduled."""
@@ -426,6 +465,10 @@ def _sync(
     if unbound is not None:
         due = []  # nothing is scheduled until a part is bound (P11.51); a stale schedule row is not a plan
     expired = c.expires_at is not None and c.expires_at <= now
+    lane = [activity.incremental[s] for s in enabled if s in activity.incremental]
+    successes = [t for s, t in activity.last_pull_success.items() if s in enabled]
+    parts = {s: _history(p) for s, p in activity.history.items() if s in enabled}
+    oldest = [p.oldest_day for p in parts.values() if p.oldest_day is not None]
     return SyncInfo(
         activity="running" if activity.running else "queued" if activity.queued else "idle",
         has_data=published,
@@ -442,10 +485,33 @@ def _sync(
             and bool(enabled)
             and unbound is None
         ),
-        feeds_failed=sum(1 for s in enabled if s in activity.failed_streams),
+        feeds_failed=sum(1 for s in enabled if activity.health.get(s) in FAILING),
+        incremental=IncrementalLane(
+            activity="running" if "running" in lane else "queued" if lane else "idle",
+            last_success_at=_iso(max(successes)) if successes else None,
+            next_run_at=_iso(min(due)) if due else None,
+        ),
+        history=HistoryLane(
+            done=sum(p.done for p in parts.values()),
+            failed=sum(p.failed for p in parts.values()),
+            pending=sum(p.pending for p in parts.values()),
+            oldest_day=min(oldest) if oldest else None,
+            finished_last_hour=sum(p.finished_last_hour for p in parts.values()),
+            streams=parts,
+        ),
         waiting_for="binding" if unbound is not None and credential_set else None,
         waiting_part=unbound if credential_set else None,
         not_scheduled=skipped,
+    )
+
+
+def _history(p: HistoryProgress) -> HistoryCounts:
+    return HistoryCounts(
+        done=p.done,
+        failed=p.failed,
+        pending=p.pending,
+        oldest_day=p.oldest_day.isoformat() if p.oldest_day is not None else None,
+        finished_last_hour=p.finished_last_hour,
     )
 
 
@@ -547,6 +613,7 @@ def _stream(
     backfill: BackfillInfo,
     activity: Literal["idle", "queued", "running"] = "idle",
     not_scheduled: str | None = None,
+    health: StreamHealth = "never_synced",
 ) -> StreamInfo:
     effective = setting.every if setting.every is not None else s.schedule.every
     return StreamInfo(
@@ -561,6 +628,7 @@ def _stream(
         last_success_at=_iso(last),
         backfill=backfill,
         activity=activity,
+        health=health,
         not_scheduled=not_scheduled,
     )
 
@@ -596,6 +664,7 @@ def connection_detail(request: Request, connection_id: str) -> ConnectionDetail:
                 backfill,
                 sync_activity.streams.get(s.name, "idle"),
                 unscheduled.get(s.name),
+                sync_activity.health.get(s.name, "never_synced"),
             )
         )
     return ConnectionDetail(

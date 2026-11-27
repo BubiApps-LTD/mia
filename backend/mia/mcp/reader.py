@@ -63,6 +63,8 @@ DEFAULT_MAX_ROWS: Final = 10_000
 MAX_ROWS: Final = 100_000
 SAMPLE_ROWS: Final = 3
 HISTORY_ROWS: Final = 1_000
+_HISTORY_KINDS: Final = frozenset({"backfill", "gap_fill"})
+"""Job kinds of a stream's history lane (P11.37): they never set or clear its health."""
 CANDIDATES: Final = 5
 RESOLVE_AT: Final = 0.75
 """Lowest match score that resolves a project on its own; below it only candidates are returned."""
@@ -981,6 +983,8 @@ class ReadService:
                 "jobs": {},
                 "last_error": None,
                 "gaps": {},
+                "health": "never_synced",
+                "history": {"done": 0, "failed": 0, "pending": 0},
             }
         for (sid, stream), info in state["streams"].items():
             if source is not None and sid != source:
@@ -989,7 +993,8 @@ class ReadService:
                 (sid, stream),
                 {"source": sid, "stream": stream, "pulls": 0, "last_pull": None, "last_complete_pull": None,
                  "last_status": None, "covered_through": None, "truncated_pulls": 0,
-                 "next_due": None, "jobs": {}, "last_error": None, "gaps": {}},
+                 "next_due": None, "jobs": {}, "last_error": None, "gaps": {}, "health": "never_synced",
+                 "history": {"done": 0, "failed": 0, "pending": 0}},
             )  # fmt: skip
             entry.update(info)
         return {
@@ -1017,14 +1022,24 @@ class ReadService:
 
         def entry(sid: str, stream: str) -> dict[str, Any]:
             return streams.setdefault(
-                (sid, stream), {"next_due": None, "jobs": {}, "last_error": None, "gaps": {}}
+                (sid, stream),
+                {
+                    "next_due": None,
+                    "jobs": {},
+                    "last_error": None,
+                    "gaps": {},
+                    "health": "never_synced",
+                    "history": {"done": 0, "failed": 0, "pending": 0},
+                },
             )
 
         open_gaps = 0
-        # streams whose most recent finished job failed, with their failed jobs since the last done job:
-        # a later successful job clears the stream's failure state and last_error (J-09). "Later" is
-        # completion order (finished_at, then job_id), not enqueue order: the scheduler runs by priority
+        # P11.37: a stream's health is its newest finished scheduled or manual pull only (the incremental
+        # lane); backfill and gap-fill parts are its history and never fail or clear it. "Newest" is
+        # completion order (finished_at, then job_id), not enqueue order: the scheduler runs by priority.
+        # ``failing`` keeps the failed pulls since the stream's last successful pull (J-09).
         failing: dict[tuple[str, str], int] = {}
+        retrying: set[tuple[str, str]] = set()
         with self._engine().connect() as conn:
             for r in conn.execute(select(stream_schedule)).all():
                 if visible(r.source_id):
@@ -1036,12 +1051,25 @@ class ReadService:
                 e = entry(r.source_id, r.stream)
                 key = f"{r.kind}_{r.status}"
                 e["jobs"][key] = e["jobs"].get(key, 0) + 1
-                if r.status == "failed":
+                if r.kind in _HISTORY_KINDS:
+                    part = "pending" if r.status in ("queued", "running") else r.status
+                    if part in e["history"]:
+                        e["history"][part] += 1
+                    continue
+                if r.kind != "pull":
+                    continue
+                if r.status in ("queued", "running"):
+                    retrying.add((r.source_id, r.stream))
+                elif r.status == "failed":
                     e["last_error"] = None if r.error is None else escape(str(r.error))
+                    e["health"] = "failed"
                     failing[(r.source_id, r.stream)] = failing.get((r.source_id, r.stream), 0) + 1
                 elif r.status == "done":
                     e["last_error"] = None
+                    e["health"] = "ok"
                     failing.pop((r.source_id, r.stream), None)
+            for again in retrying & set(failing):
+                streams[again]["health"] = "retrying"
             for r in conn.execute(select(gaps).order_by(gaps.c.source_date)).all():
                 if not visible(r.source_id):
                     continue
@@ -1101,7 +1129,7 @@ class ReadService:
                 out.append(f"{name}: status {c['status']}")
         for (sid, stream), e in sorted(state["all"].items()):
             if (sid, stream) in state["failing"]:
-                out.append(f"stream {sid}/{stream}: last job failed")
+                out.append(f"stream {sid}/{stream}: last pull failed")
             if e["gaps"].get("open"):
                 out.append(f"stream {sid}/{stream}: {e['gaps']['open']} open gap day(s)")
         return out

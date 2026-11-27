@@ -229,7 +229,7 @@ async def test_scn_expired_credential_recovery(panel: TestClient, api: FakeMetaA
         and "data ends at the last successful pull" in w
         for w in overview["warnings"]
     )
-    assert f"stream {connection_id}/{STREAM}: last job failed" in overview["warnings"]
+    assert f"stream {connection_id}/{STREAM}: last pull failed" in overview["warnings"]
     assert overview["failed_jobs"] == 1
     status = service.sync_status(READER, "prj-weather")
     [stream] = [s for s in status["streams"] if s["stream"] == STREAM]

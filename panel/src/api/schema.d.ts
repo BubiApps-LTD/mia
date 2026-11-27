@@ -2545,6 +2545,82 @@ export interface components {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
         };
+        /**
+         * HistoryCounts
+         * @description History-lane parts (backfill and gap fill, P11.37): queue counts only, never a metric (U-01).
+         */
+        HistoryCounts: {
+            /**
+             * Done
+             * @default 0
+             */
+            done: number;
+            /**
+             * Failed
+             * @default 0
+             */
+            failed: number;
+            /**
+             * Finished Last Hour
+             * @default 0
+             */
+            finished_last_hour: number;
+            /** Oldest Day */
+            oldest_day?: string | null;
+            /**
+             * Pending
+             * @default 0
+             */
+            pending: number;
+        };
+        /**
+         * HistoryLane
+         * @description The connection's history import: totals over the feeds, and each feed's own parts.
+         */
+        HistoryLane: {
+            /**
+             * Done
+             * @default 0
+             */
+            done: number;
+            /**
+             * Failed
+             * @default 0
+             */
+            failed: number;
+            /**
+             * Finished Last Hour
+             * @default 0
+             */
+            finished_last_hour: number;
+            /** Oldest Day */
+            oldest_day?: string | null;
+            /**
+             * Pending
+             * @default 0
+             */
+            pending: number;
+            /** Streams */
+            streams?: {
+                [key: string]: components["schemas"]["HistoryCounts"];
+            };
+        };
+        /**
+         * IncrementalLane
+         * @description The connection's scheduled and manual pulls only (P11.37): backfill never shows here.
+         */
+        IncrementalLane: {
+            /**
+             * Activity
+             * @default idle
+             * @enum {string}
+             */
+            activity: "idle" | "queued" | "running";
+            /** Last Success At */
+            last_success_at?: string | null;
+            /** Next Run At */
+            next_run_at?: string | null;
+        };
         /** LimitInfo */
         LimitInfo: {
             /** Default */
@@ -3291,6 +3367,12 @@ export interface components {
             enabled: boolean;
             /** Every */
             every: string;
+            /**
+             * Health
+             * @default never_synced
+             * @enum {string}
+             */
+            health: "ok" | "failed" | "needs_attention" | "retrying" | "never_synced";
             /** Last Success At */
             last_success_at: string | null;
             /** Name */
@@ -3344,6 +3426,8 @@ export interface components {
             feeds_total: number;
             /** Has Data */
             has_data: boolean;
+            history?: components["schemas"]["HistoryLane"];
+            incremental?: components["schemas"]["IncrementalLane"];
             /** Next Run At */
             next_run_at: string | null;
             /** Not Scheduled */

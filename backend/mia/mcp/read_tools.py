@@ -15,7 +15,7 @@ The logic is in ``mia.mcp.reader.ReadService``; refusals reach the agent as tool
 
 from collections.abc import Awaitable, Callable
 from functools import partial
-from typing import Annotated, Any, Final, TypeVar
+from typing import Annotated, Any, Final, Literal, TypeVar
 
 import anyio
 from mcp.server.auth.middleware.auth_context import get_access_token
@@ -114,6 +114,13 @@ class SyncStream(Stream):
     jobs: dict[str, int]
     last_error: str | None
     gaps: dict[str, int]
+    health: Literal["ok", "failed", "needs_attention", "retrying", "never_synced"] = Field(
+        description="From the newest finished scheduled or manual pull only; backfill and gap fill never "
+        "set or clear it."
+    )
+    history: dict[str, int] = Field(
+        description="Backfill and gap-fill parts: done, failed and pending (queued or running)."
+    )
 
 
 class App(BaseModel):

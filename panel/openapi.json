@@ -2707,6 +2707,131 @@
         "title": "HTTPValidationError",
         "type": "object"
       },
+      "HistoryCounts": {
+        "additionalProperties": false,
+        "description": "History-lane parts (backfill and gap fill, P11.37): queue counts only, never a metric (U-01).",
+        "properties": {
+          "done": {
+            "default": 0,
+            "title": "Done",
+            "type": "integer"
+          },
+          "failed": {
+            "default": 0,
+            "title": "Failed",
+            "type": "integer"
+          },
+          "finished_last_hour": {
+            "default": 0,
+            "title": "Finished Last Hour",
+            "type": "integer"
+          },
+          "oldest_day": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oldest Day"
+          },
+          "pending": {
+            "default": 0,
+            "title": "Pending",
+            "type": "integer"
+          }
+        },
+        "title": "HistoryCounts",
+        "type": "object"
+      },
+      "HistoryLane": {
+        "additionalProperties": false,
+        "description": "The connection's history import: totals over the feeds, and each feed's own parts.",
+        "properties": {
+          "done": {
+            "default": 0,
+            "title": "Done",
+            "type": "integer"
+          },
+          "failed": {
+            "default": 0,
+            "title": "Failed",
+            "type": "integer"
+          },
+          "finished_last_hour": {
+            "default": 0,
+            "title": "Finished Last Hour",
+            "type": "integer"
+          },
+          "oldest_day": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oldest Day"
+          },
+          "pending": {
+            "default": 0,
+            "title": "Pending",
+            "type": "integer"
+          },
+          "streams": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/HistoryCounts"
+            },
+            "title": "Streams",
+            "type": "object"
+          }
+        },
+        "title": "HistoryLane",
+        "type": "object"
+      },
+      "IncrementalLane": {
+        "additionalProperties": false,
+        "description": "The connection's scheduled and manual pulls only (P11.37): backfill never shows here.",
+        "properties": {
+          "activity": {
+            "default": "idle",
+            "enum": [
+              "idle",
+              "queued",
+              "running"
+            ],
+            "title": "Activity",
+            "type": "string"
+          },
+          "last_success_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Success At"
+          },
+          "next_run_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Run At"
+          }
+        },
+        "title": "IncrementalLane",
+        "type": "object"
+      },
       "LimitInfo": {
         "additionalProperties": false,
         "properties": {
@@ -5112,6 +5237,18 @@
             "title": "Every",
             "type": "string"
           },
+          "health": {
+            "default": "never_synced",
+            "enum": [
+              "ok",
+              "failed",
+              "needs_attention",
+              "retrying",
+              "never_synced"
+            ],
+            "title": "Health",
+            "type": "string"
+          },
           "last_success_at": {
             "anyOf": [
               {
@@ -5254,6 +5391,12 @@
           "has_data": {
             "title": "Has Data",
             "type": "boolean"
+          },
+          "history": {
+            "$ref": "#/components/schemas/HistoryLane"
+          },
+          "incremental": {
+            "$ref": "#/components/schemas/IncrementalLane"
           },
           "next_run_at": {
             "anyOf": [

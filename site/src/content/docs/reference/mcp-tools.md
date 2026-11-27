@@ -5964,6 +5964,26 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
             },
             "title": "Gaps",
             "type": "object"
+          },
+          "health": {
+            "description": "From the newest finished scheduled or manual pull only; backfill and gap fill never set or clear it.",
+            "enum": [
+              "ok",
+              "failed",
+              "needs_attention",
+              "retrying",
+              "never_synced"
+            ],
+            "title": "Health",
+            "type": "string"
+          },
+          "history": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "Backfill and gap-fill parts: done, failed and pending (queued or running).",
+            "title": "History",
+            "type": "object"
           }
         },
         "required": [
@@ -5978,7 +5998,9 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
           "next_due",
           "jobs",
           "last_error",
-          "gaps"
+          "gaps",
+          "health",
+          "history"
         ],
         "title": "SyncStream",
         "type": "object"

@@ -365,6 +365,15 @@ def test_readiness_moves_from_key_verified_to_data_available(client: TestClient)
         "waiting_for": None,
         "waiting_part": None,
         "not_scheduled": {},
+        "incremental": {"activity": "idle", "last_success_at": None, "next_run_at": None},
+        "history": {
+            "done": 0,
+            "failed": 0,
+            "pending": 0,
+            "oldest_day": None,
+            "finished_last_hour": 0,
+            "streams": {},
+        },
     }
     _put(client, "/api/connections/conn-new/credential", {"values": {"token": "t"}})
     ProjectStore(engine).set_connection_status("conn-new", "active")
@@ -800,3 +809,157 @@ def test_done_pulls_without_a_published_account_read_synced_not_yet_published(cl
     client.app.state.read_service = _PublishedReader({("example_ads", "act_new")})  # type: ignore[attr-defined]
     sync = _sync(client)
     assert (sync["has_data"], sync["awaiting_publish"]) == (True, False)
+
+
+# --- P11.37: stable per-stream sync health -----------------------------------------------------------------
+
+
+def _finish(
+    client: TestClient,
+    kind: JobKind,
+    stream: str,
+    at: datetime,
+    error: str | None = None,
+    window: tuple[date, date] | None = None,
+) -> None:
+    queue = JobQueue(client.app.state.state_engine)  # type: ignore[attr-defined]
+    priority = Priority.PULL if kind is JobKind.PULL else Priority.BACKFILL
+    job = queue.enqueue(kind, "conn-new", stream, priority=priority, now=at, window=window)
+    assert job is not None
+    assert queue.claim(job, at)
+    if error is None:
+        queue.complete(job, at)
+    else:
+        queue.fail(job, at, error)
+
+
+def _health(client: TestClient) -> dict[str, str]:
+    detail = client.get("/api/connections/conn-new").json()
+    return {s["name"]: s["health"] for s in detail["streams"]}
+
+
+A, B = "campaigns", "insights_daily_country"
+
+
+def test_a_failed_pull_stays_failed_while_another_feeds_backfill_queues_runs_and_finishes(
+    client: TestClient,
+) -> None:
+    engine = client.app.state.state_engine  # type: ignore[attr-defined]
+    _fresh(client)
+    queue = JobQueue(engine)
+    _finish(client, JobKind.PULL, A, NOW, "400 rejected")
+    _finish(client, JobKind.PULL, B, NOW)
+    seen: list[tuple[int, str]] = []
+
+    def observe() -> None:
+        seen.append((_sync(client)["feeds_failed"], _health(client)[A]))
+
+    observe()
+    chunk = queue.enqueue(
+        JobKind.BACKFILL, "conn-new", B, priority=Priority.BACKFILL, now=NOW,
+        window=(date(2026, 9, 1), date(2026, 9, 30)),
+    )  # fmt: skip
+    assert chunk is not None
+    observe()  # queued
+    assert queue.claim(chunk, NOW)
+    observe()  # running
+    queue.complete(chunk, NOW + timedelta(minutes=5))
+    observe()  # finished
+    assert seen == [(1, "failed")] * 4
+    assert _health(client)[B] == "ok"
+
+
+def test_a_backfill_success_after_a_failed_pull_leaves_the_feed_failed(client: TestClient) -> None:
+    """The Play vitals case: the daily pull failed, later backfill parts succeeded."""
+    _fresh(client)
+    _finish(client, JobKind.PULL, A, NOW, "400 rejected")
+    _finish(
+        client, JobKind.BACKFILL, A, NOW + timedelta(hours=1), window=(date(2026, 9, 1), date(2026, 9, 30))
+    )
+    assert _health(client)[A] == "failed"
+    assert _sync(client)["feeds_failed"] == 1
+
+
+def test_a_backfill_failure_after_a_good_pull_is_history_only(client: TestClient) -> None:
+    """The Google Ads change_events case: pull OK, a backfill chunk failed later."""
+    _fresh(client)
+    _finish(client, JobKind.PULL, A, NOW)
+    _finish(client, JobKind.BACKFILL, A, NOW + timedelta(minutes=7), "400 too old",
+            window=(date(2026, 1, 1), date(2026, 1, 30)))  # fmt: skip
+    sync = _sync(client)
+    assert _health(client)[A] == "ok"
+    assert sync["feeds_failed"] == 0
+    assert sync["history"]["failed"] == 1
+    assert sync["history"]["streams"][A]["failed"] == 1
+
+
+def test_a_gap_fill_for_today_after_a_good_pull_changes_nothing(client: TestClient) -> None:
+    _fresh(client)
+    _finish(client, JobKind.PULL, A, NOW)
+    before = (_health(client), _sync(client)["feeds_failed"], _sync(client)["incremental"])
+    _finish(
+        client,
+        JobKind.GAP_FILL,
+        A,
+        NOW + timedelta(hours=12),
+        window=(date(2026, 10, 31), date(2026, 10, 31)),
+    )
+    assert (_health(client), _sync(client)["feeds_failed"], _sync(client)["incremental"]) == before
+
+
+def test_more_than_ten_failed_backfill_parts_leave_feeds_failed_unchanged(client: TestClient) -> None:
+    _fresh(client)
+    _finish(client, JobKind.PULL, A, NOW, "400 rejected")
+    _finish(client, JobKind.PULL, B, NOW)
+    for i in range(12):
+        day = date(2026, 1, 1) + timedelta(days=i)
+        _finish(client, JobKind.BACKFILL, B, NOW + timedelta(minutes=i + 1), "400", window=(day, day))
+    sync = _sync(client)
+    assert sync["feeds_failed"] == 1
+    assert _health(client) == {A: "failed", B: "ok"}
+    assert sync["history"]["failed"] == 12
+
+
+def test_health_reads_retrying_never_synced_and_the_lanes(client: TestClient) -> None:
+    engine = client.app.state.state_engine  # type: ignore[attr-defined]
+    _fresh(client)
+    queue = JobQueue(engine)
+    assert _health(client) == {A: "never_synced", B: "never_synced"}
+    _finish(client, JobKind.PULL, A, NOW, "500 upstream")
+    _finish(client, JobKind.PULL, B, NOW + timedelta(minutes=1))
+    recent = datetime.now(UTC) - timedelta(minutes=10)  # the panel reads the last hour by the real clock
+    _finish(client, JobKind.BACKFILL, B, recent, window=(date(2026, 3, 1), date(2026, 3, 31)))
+    _finish(
+        client, JobKind.BACKFILL, B, NOW - timedelta(hours=3), window=(date(2026, 2, 1), date(2026, 2, 28))
+    )
+    chunk = queue.enqueue(
+        JobKind.BACKFILL, "conn-new", B, priority=Priority.BACKFILL, now=NOW,
+        window=(date(2026, 1, 1), date(2026, 1, 31)),
+    )  # fmt: skip
+    assert chunk is not None
+    assert queue.claim(chunk, NOW)
+    queue.set_next_due("conn-new", A, NOW + timedelta(minutes=20))
+    sync = _sync(client)
+    # a running backfill chunk is the history lane, not the incremental one
+    assert sync["incremental"] == {
+        "activity": "idle",
+        "last_success_at": "2026-10-31T12:01:00Z",
+        "next_run_at": "2026-10-31T12:20:00Z",
+    }
+    history = {k: v for k, v in sync["history"].items() if k != "streams"}
+    assert history == {
+        "done": 2,
+        "failed": 0,
+        "pending": 1,
+        "oldest_day": "2026-02-01",
+        "finished_last_hour": 1,
+    }
+    retry = queue.enqueue(JobKind.PULL, "conn-new", A, priority=Priority.MANUAL, now=NOW)
+    assert retry is not None
+    assert _health(client)[A] == "retrying"
+    sync = _sync(client)
+    assert (sync["feeds_failed"], sync["incremental"]["activity"]) == (1, "queued")
+    assert queue.claim(retry, NOW)
+    queue.complete(retry, NOW + timedelta(minutes=2))
+    assert _health(client)[A] == "ok"
+    assert _sync(client)["feeds_failed"] == 0
