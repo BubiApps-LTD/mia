@@ -87,18 +87,84 @@ export function scheduleText(every: string): string {
   return n === 7 ? "Weekly" : `Every ${String(n)} days`;
 }
 
-/** The schedules a feed can take: its own interval and the common longer ones (never more often). */
-const COMMON = ["1h", "6h", "12h", "1d", "7d"] as const;
+/**
+ * The schedules a feed can take of its own (P11.57, ADR-0038): the common ones at or above its freshness
+ * floor `min_every`, plus a saved override. Following "Sync every" is a separate choice.
+ */
+const COMMON = ["1h", "3h", "6h", "12h", "1d", "7d"] as const;
 
-export function scheduleOptions(stream: Pick<StreamInfo, "every" | "declared_every">): string[] {
-  const floor = everySeconds(stream.declared_every) ?? 0;
+export function scheduleOptions(stream: Pick<StreamInfo, "every" | "min_every">): string[] {
+  const floor = everySeconds(stream.min_every) ?? 0;
   const seen = new Map<number, string>();
-  for (const every of [stream.declared_every, ...COMMON, stream.every]) {
+  for (const every of [stream.min_every, ...COMMON, stream.every]) {
     const seconds = everySeconds(every);
     if (seconds === null || seconds < floor || seen.has(seconds)) continue;
     seen.set(seconds, every);
   }
   return [...seen.entries()].sort((a, b) => a[0] - b[0]).map(([, every]) => every);
+}
+
+/** "Sync every" bounds (ADR-0038): whole hours from 1 to 24. */
+export const SYNC_EVERY_MIN_HOURS = 1;
+export const SYNC_EVERY_MAX_HOURS = 24;
+
+/** "3h" → 3, "1d" → 24; `null` for a value that is not whole hours. */
+export function syncEveryHours(every: string): number | null {
+  const seconds = everySeconds(every);
+  return seconds === null || seconds % 3600 !== 0 ? null : seconds / 3600;
+}
+
+/** "3h" → "3 hours", "1h" → "1 hour", "1d" → "24 hours": "Sync every" in a sentence. */
+export function hoursText(every: string): string {
+  const hours = syncEveryHours(every);
+  if (hours === null) return scheduleText(every).toLowerCase();
+  return hours === 1 ? "1 hour" : `${String(hours)} hours`;
+}
+
+/** "America/Los_Angeles" → "PST" (or "PDT"), the short name the browser knows; the zone id otherwise. */
+export function zoneText(zone: string, now: Date = new Date()): string {
+  try {
+    const part = new Intl.DateTimeFormat("en-US", { timeZone: zone, timeZoneName: "short" })
+      .formatToParts(now)
+      .find((p) => p.type === "timeZoneName");
+    return part?.value ?? zone;
+  } catch {
+    return zone;
+  }
+}
+
+/**
+ * A feed's effective schedule and why (P11.57, ADR-0038): "Every 3 hours" following "Sync every", longer
+ * because of the feed's freshness floor, its own setting, or once a day after the source publishes it.
+ */
+export function intervalText(
+  stream: Pick<
+    StreamInfo,
+    "effective_every" | "interval_reason" | "min_every" | "publication_time" | "publication_tz"
+  >,
+  syncEvery: string,
+  now: Date = new Date(),
+): { schedule: string; reason: string } {
+  const time = stream.publication_time ?? null;
+  const after =
+    time === null ? "" : ` after ${time} ${zoneText(stream.publication_tz ?? "UTC", now)}`;
+  const schedule = `${scheduleText(stream.effective_every)}${after}`;
+  switch (stream.interval_reason) {
+    case "override":
+      return { schedule, reason: "Set for this feed" };
+    case "publication":
+      return {
+        schedule,
+        reason: `Sync every is ${hoursText(syncEvery)}, but the source publishes this feed once a day`,
+      };
+    case "freshness_floor":
+      return {
+        schedule,
+        reason: `Sync every is ${hoursText(syncEvery)}, but MIA pulls this feed at most ${scheduleText(stream.min_every).toLowerCase()}`,
+      };
+    case "sync_every":
+      return { schedule, reason: "Follows Sync every" };
+  }
 }
 
 /** The history a feed imports on its first sync; `null` when it imports none (the line is hidden). */

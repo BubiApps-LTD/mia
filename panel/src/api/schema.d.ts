@@ -3406,6 +3406,8 @@ export interface components {
             backfill_depth_days: number;
             /** Declared Every */
             declared_every: string;
+            /** Effective Every */
+            effective_every: string;
             /** Enabled */
             enabled: boolean;
             /** Error Kind */
@@ -3420,14 +3422,25 @@ export interface components {
             health: "ok" | "failed" | "needs_attention" | "retrying" | "never_synced";
             /** Hint */
             hint?: string | null;
+            /**
+             * Interval Reason
+             * @enum {string}
+             */
+            interval_reason: "sync_every" | "freshness_floor" | "override" | "publication";
             /** Last Success At */
             last_success_at: string | null;
+            /** Min Every */
+            min_every: string;
             /** Name */
             name: string;
             /** Not Scheduled */
             not_scheduled?: string | null;
             /** Overridden */
             overridden: boolean;
+            /** Publication Time */
+            publication_time?: string | null;
+            /** Publication Tz */
+            publication_tz?: string | null;
             /** Reason */
             reason?: string | null;
             /** Restatement Days */

@@ -5254,6 +5254,10 @@
             "title": "Declared Every",
             "type": "string"
           },
+          "effective_every": {
+            "title": "Effective Every",
+            "type": "string"
+          },
           "enabled": {
             "title": "Enabled",
             "type": "boolean"
@@ -5296,6 +5300,16 @@
             ],
             "title": "Hint"
           },
+          "interval_reason": {
+            "enum": [
+              "sync_every",
+              "freshness_floor",
+              "override",
+              "publication"
+            ],
+            "title": "Interval Reason",
+            "type": "string"
+          },
           "last_success_at": {
             "anyOf": [
               {
@@ -5306,6 +5320,10 @@
               }
             ],
             "title": "Last Success At"
+          },
+          "min_every": {
+            "title": "Min Every",
+            "type": "string"
           },
           "name": {
             "title": "Name",
@@ -5325,6 +5343,28 @@
           "overridden": {
             "title": "Overridden",
             "type": "boolean"
+          },
+          "publication_time": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Publication Time"
+          },
+          "publication_tz": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Publication Tz"
           },
           "reason": {
             "anyOf": [
@@ -5357,6 +5397,9 @@
           "name",
           "enabled",
           "every",
+          "effective_every",
+          "interval_reason",
+          "min_every",
           "declared_every",
           "overridden",
           "restatement_days",

@@ -154,6 +154,12 @@ export class FakeSources {
     },
   ];
 
+  /**
+   * P11.57: the connection's "Sync every" that Manage reads from `GET /api/connections/conn-new` and
+   * saves with `PATCH`; `null` leaves that route unanswered (500), as before.
+   */
+  syncEvery: string | null = null;
+
   /** A route held until its promise settles (P11.17: the busy states of "Test and save"). */
   holds = new Map<string, Promise<void>>();
 
@@ -195,6 +201,20 @@ export class FakeSources {
             headers: { "Content-Type": "text/plain" },
           })
         : json({ detail: failure.detail ?? "refused" }, failure.status);
+    }
+    if (this.syncEvery !== null && url.pathname === "/api/connections/conn-new") {
+      if (request.method === "PATCH") {
+        const sent = (body as { sync_every: string }).sync_every;
+        this.syncEvery = sent === "24h" ? "1d" : sent;
+      }
+      // only the part Manage reads; the rest of the detail is not used there
+      return json({
+        connection: {
+          connection_id: "conn-new",
+          sync_every: this.syncEvery,
+          sync: { activity: "idle" },
+        },
+      });
     }
     switch (route) {
       case "GET /api/sources":

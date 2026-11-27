@@ -6,8 +6,8 @@
   saved, whether writes are enabled (a separate write credential, D-13; ``write_credentials``), its token
   expiry, how many of its streams are on and its last successful pull (``last_sync_at``).
 - ``GET /api/connections/{id}``: one connection with its bindings, the credential form's fields, its
-  streams (on/off, declared and effective schedule, restatement window, history depth, backfill progress,
-  last success) and its most recent errors.
+  streams (on/off, declared and effective schedule and why it is that, P11.57; restatement window,
+  history depth, backfill progress, last success) and its most recent errors.
 - ``PUT /api/connections/{id}/credential``: replace the saved credential. The value goes into the vault
   and is never returned, listed or logged afterwards (U-08, S-01): the page only says that one is saved.
   The status becomes ``untested``, which also ends the hold of a rejected credential (J-09); the credential
@@ -74,11 +74,14 @@ from mia.state.connections import (
     FAILING,
     ConnectionStreamStore,
     HistoryProgress,
+    IntervalReason,
     StreamHealth,
     StreamSetting,
     SyncActivity,
     credential_record_id,
     effective_plan,
+    interval_reason,
+    publication_moment,
     record_credential_fields,
     write_credential_record_id,
 )
@@ -251,6 +254,18 @@ class StreamInfo(_Body):
     every: str
     """The effective schedule (``30m``, ``6h``, ``1d``…): the override or "Sync every", never shorter than
     the feed's freshness floor (ADR-0038)."""
+    effective_every: str
+    """The interval the scheduler plans for this feed (P11.57); the same value as ``every``."""
+    interval_reason: IntervalReason
+    """Why (P11.57): ``sync_every`` (the connection's "Sync every"), ``freshness_floor`` (the feed is
+    never pulled more often than ``min_every``), ``override`` (set for this feed) or ``publication`` (the
+    source publishes it once a day: pulled once a day after ``publication_time``)."""
+    min_every: str
+    """The feed's freshness floor: the shortest schedule it takes (ADR-0038)."""
+    publication_time: str | None = None
+    """A daily-published feed's local pull moment (``HH:MM``, publication time + grace); ``None`` intraday."""
+    publication_tz: str | None = None
+    """The IANA time zone of ``publication_time``."""
     declared_every: str
     overridden: bool
     restatement_days: int
@@ -591,11 +606,18 @@ def _stream(
     connection_id: str = "",
     sync_every: timedelta = DEFAULT_SYNC_EVERY,
 ) -> StreamInfo:
-    effective = effective_plan(s.plan(connection_id), sync_every, setting.every).every
+    plan = s.plan(connection_id)
+    effective = _every_text(effective_plan(plan, sync_every, setting.every).every)
+    moment = publication_moment(plan)
     return StreamInfo(
         name=s.name,
         enabled=setting.enabled,
-        every=_every_text(effective),
+        every=effective,
+        effective_every=effective,
+        interval_reason=interval_reason(plan, sync_every, setting.every),
+        min_every=_every_text(plan.freshness_floor()),
+        publication_time=moment[0] if moment is not None else None,
+        publication_tz=moment[1] if moment is not None else None,
         declared_every=_every_text(s.schedule.every),
         overridden=setting.every is not None,
         restatement_days=s.restatement_days,

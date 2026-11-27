@@ -1,12 +1,12 @@
 # ADR-0038: Per-connection "Sync every" over a per-stream freshness floor
 
-> Last updated: 2026-11-27 — P11.56 · Status: Accepted · Amends the stream schedule of blueprint §9.2 within [ADR-0004](0004-in-process-scheduler.md) (U-06) and T-02/T-03
+> Last updated: 2026-11-27 — P11.57 · Status: Accepted · Amends the stream schedule of blueprint §9.2 within [ADR-0004](0004-in-process-scheduler.md) (U-06) and T-02/T-03
 
 ## Context
 The owner expects MIA to sync about every 3 hours, and no setting could say that. Each stream's interval came only from its `connector.yaml` `schedule.every` (1d ×56, 6h ×38, 12h ×6, 24h ×3, 1h ×5, 7d ×2, 3h ×2), and the panel's per-stream override could only make it longer. `next_due = now + every` drifted with every late tick, ignored when a daily report is published, and moved on even when the pull was deduplicated against one still waiting in the queue (pilot sync investigation, 2026-11-27).
 
 ## Decision
-- **The declared `every` is a default, not a floor.** Each connection has a **"Sync every"** (`connections.sync_every_seconds`; NULL = the default of **3 hours**, the owner's instruction; allowed range **1 to 24 hours**). `PATCH /api/connections/{id}` (`updateConnection`) sets it; the panel control is P11.57.
+- **The declared `every` is a default, not a floor.** Each connection has a **"Sync every"** (`connections.sync_every_seconds`; NULL = the default of **3 hours**, the owner's instruction; allowed range **1 to 24 hours**). `PATCH /api/connections/{id}` (`updateConnection`) sets it; the panel control (P11.57) is a whole number of hours from 1 to 24 on the connection page and in the source dialog's Manage view.
 - **Each stream has a freshness floor `min_every`**, the shortest interval it is ever pulled at. Until P11.56 declares it per stream, it defaults from the schedule: **1 day** for a stream with `publication_lag_days` ≥ 1 (the source publishes it once a day), otherwise **the smaller of the declared `every` and 1 hour**.
 - **Effective interval = `max(Sync every, min_every)`.** A per-stream override (`PATCH …/streams/{stream}`, `every`) wins over "Sync every" but is never shorter than `min_every` (422); this replaces the old "never shorter than declared" rule.
 - **A daily-published stream is pulled once a day after publication:** its `next_due` lands on the next publication moment (`publication_time` + grace in `publication_tz`, midnight of that zone when none is declared; ASC: 08:00 PT + 4 h = 12:00 PT, P11.34), however short "Sync every" is.
@@ -27,11 +27,11 @@ The owner expects MIA to sync about every 3 hours, and no setting could say that
 - **Cron-like fixed times:** precise, but harder to explain in the panel than "every N hours" plus the publication moment.
 
 ## Consequences
-- An upgrade moves every existing connection to "Sync every" 3 h with the default floors; the panel shows each feed's effective interval (`StreamInfo.every`), and P11.57 adds why it differs.
+- An upgrade moves every existing connection to "Sync every" 3 h with the default floors; the panel shows each feed's effective interval (`StreamInfo.every`/`effective_every`) and why (`interval_reason`: Sync every, freshness floor, override or publication; P11.57).
 - Tests that relied on `now + every` for a daily-published plan now see its publication moment.
 
 ## Revisit when
 - A source's quota cannot sustain a 3-hour default, or the owner wants intervals below 1 hour.
 
 ## Enforcement
-`backend/tests/unit/test_sync_every.py` (effective intervals 3h/1d/12h, override floor, 100-tick no-drift, ASC publication moment, dedupe against a queued pull, pull-back after shortening, migration column), `backend/tests/unit/test_connections_api.py::test_sync_every_is_validated_and_sets_the_intervals` (range 1–24 h), `migrations:test`; floors (P11.56): `backend/tests/unit/test_freshness_floor.py` (parse, validation, every shipped stream, daily streams pulled once a day with "Sync every" 1 h) and `connector:contract` (`test_every_stream_of_every_connector_declares_its_freshness_floor`).
+`backend/tests/unit/test_sync_every.py` (effective intervals 3h/1d/12h, override floor, 100-tick no-drift, ASC publication moment, dedupe against a queued pull, pull-back after shortening, migration column), `backend/tests/unit/test_connections_api.py::test_sync_every_is_validated_and_sets_the_intervals` (range 1–24 h), `migrations:test`; floors (P11.56): `backend/tests/unit/test_freshness_floor.py` (parse, validation, every shipped stream, daily streams pulled once a day with "Sync every" 1 h) and `connector:contract` (`test_every_stream_of_every_connector_declares_its_freshness_floor`); panel (P11.57): `backend/tests/unit/test_sync_every_panel.py` (`effective_every`/`interval_reason` match the scheduler's plans), `panel/src/connections/connections.test.tsx` and `panel/src/sources/provider-dialog.test.tsx` (Sync every range, per-feed interval and reason, axe).

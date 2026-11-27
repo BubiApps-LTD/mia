@@ -27,10 +27,13 @@ import {
 import {
   feedName,
   feedStatus,
+  intervalText,
   keyWorksText,
   scheduleOptions,
   scheduleText,
+  zoneText,
 } from "@/connections/feeds";
+import { SYNC_EVERY_HINT, SYNC_EVERY_RANGE_ERROR } from "@/connections/sync-every";
 import { SEARCH_LABEL } from "@/components/list-search";
 import { CREDENTIAL_SAVED_LINE, expiryText } from "@/connections/shared";
 import {
@@ -90,6 +93,9 @@ class FakeConnections {
     can_sync_now: true,
   };
   syncRequests = 0;
+  /** P11.57: the connection's "Sync every" and the bodies its PATCH received. */
+  syncEvery = "3h";
+  syncEveryBodies: (string | null)[] = [];
   /** P11.44: the feeds whose failed history parts were queued again. */
   retryRequests: string[] = [];
   boundExtra: { project_id: string; project_name: string; selector_value: string }[] = [];
@@ -139,7 +145,7 @@ class FakeConnections {
       ],
       streams_on: this.streams.filter((s) => s.enabled).length,
       streams_total: this.streams.length,
-      sync_every: "3h",
+      sync_every: this.syncEvery,
       last_sync_at: this.lastSyncAt,
       sync: this.sync,
       warehouse: this.warehouse,
@@ -293,6 +299,17 @@ class FakeConnections {
       this.sync = { ...this.sync, activity: "idle", next_run_at: null, can_sync_now: false };
       return json(this.detail());
     }
+    if (url.pathname === "/api/connections/conn-ex" && request.method === "PATCH") {
+      // P11.57: "Sync every" is 1 to 24 hours, like the API (ADR-0038)
+      const sent = (body as { sync_every?: string | null }).sync_every;
+      this.syncEveryBodies.push(sent ?? null);
+      const hours = sent === undefined || sent === null ? 3 : Number(/^(\d+)h$/.exec(sent)?.[1]);
+      if (!(hours >= 1 && hours <= 24)) {
+        return json({ detail: "Sync every must be between 1 and 24 hours" }, 422);
+      }
+      this.syncEvery = hours === 24 ? "1d" : `${String(hours)}h`;
+      return json(this.detail());
+    }
     if (url.pathname === "/api/connections/conn-ex") return json(this.detail());
     if (url.pathname === "/api/connections/conn-ex/credential" && request.method === "PUT") {
       this.credential = (body as { values: Record<string, string> }).values;
@@ -347,8 +364,11 @@ class FakeConnections {
       }
       if (change.enabled !== undefined) target.enabled = change.enabled;
       if (change.every !== undefined) {
-        target.every = change.every ?? target.declared_every;
-        target.overridden = change.every !== null && change.every !== target.declared_every;
+        // P11.57: null follows "Sync every" again (here the feed's floor, longer than 3h)
+        target.every = change.every ?? target.min_every;
+        target.effective_every = target.every;
+        target.overridden = change.every !== null;
+        target.interval_reason = change.every === null ? "freshness_floor" : "override";
       }
       return json(this.detail());
     }
@@ -394,6 +414,12 @@ function stream(name: string, every: string, backfill: StreamInfo["backfill"]): 
     name,
     enabled: true,
     every,
+    effective_every: every,
+    // a 3h "Sync every" under a longer floor: the feed's own floor sets its interval (ADR-0038)
+    interval_reason: "freshness_floor",
+    min_every: every,
+    publication_time: null,
+    publication_tz: null,
     declared_every: every,
     overridden: false,
     restatement_days: 28,
@@ -622,7 +648,13 @@ describe("connections", () => {
       within(schedule)
         .getAllByRole("option")
         .map((o) => o.textContent),
-    ).toEqual(["Every 6 hours (default)", "Every 12 hours", "Daily", "Weekly"]);
+    ).toEqual([
+      "Follow Sync every (default)",
+      "Every 6 hours",
+      "Every 12 hours",
+      "Daily",
+      "Weekly",
+    ]);
     fireEvent.change(schedule, { target: { value: "12h" } });
     fireEvent.change(within(form).getByLabelText("Schedule of Campaigns"), {
       target: { value: "7d" },
@@ -643,11 +675,103 @@ describe("connections", () => {
     // back to the default: the API gets null, not the interval
     fireEvent.click(screen.getByRole("button", { name: "Edit schedules" }));
     fireEvent.change(screen.getByLabelText("Schedule of Insights (daily)"), {
-      target: { value: "6h" },
+      target: { value: "" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => {
       expect(insights).toHaveTextContent("Every 6 hours");
+    });
+  });
+
+  // P11.57: "Sync every" on the connection page, and each feed's effective interval with why
+  it("saves Sync every within 1 to 24 hours and refuses outside it", async () => {
+    const server = new FakeConnections();
+    renderPanel(server, "/connections/conn-ex");
+    const form = await screen.findByRole("form", { name: "Sync every" });
+    const field = within(form).getByLabelText("Sync every (hours)");
+    expect(field).toHaveValue(3);
+    expect(field).toHaveAccessibleDescription(SYNC_EVERY_HINT);
+    const save = within(form).getByRole("button", { name: "Save interval" });
+    for (const bad of ["0", "25", "2.5", ""]) {
+      fireEvent.change(field, { target: { value: bad } });
+      fireEvent.click(save);
+      expect(await within(form).findByRole("alert")).toHaveTextContent(SYNC_EVERY_RANGE_ERROR);
+    }
+    expect(server.syncEveryBodies).toEqual([]); // refused here, never sent
+    for (const [hours, saved] of [
+      ["1", "1h"],
+      ["24", "1d"],
+      ["6", "6h"],
+    ] as const) {
+      fireEvent.change(field, { target: { value: hours } });
+      fireEvent.click(save);
+      await waitFor(() => {
+        expect(server.syncEvery).toBe(saved);
+      });
+      expect(within(form).queryByRole("alert")).toBeNull();
+    }
+    expect(server.syncEveryBodies).toEqual(["1h", "24h", "6h"]);
+    await expectAccessible();
+  });
+
+  it("shows each feed's effective interval and why", async () => {
+    const server = new FakeConnections();
+    server.streams = [
+      {
+        ...stream("sales_daily", "1d", NO_BACKFILL),
+        interval_reason: "publication",
+        publication_time: "12:00",
+        publication_tz: "UTC",
+      },
+      { ...stream("audiences", "12h", NO_BACKFILL), interval_reason: "freshness_floor" },
+      {
+        ...stream("events", "3h", NO_BACKFILL),
+        min_every: "1h",
+        interval_reason: "sync_every",
+      },
+      {
+        ...stream("campaigns", "2d", NO_BACKFILL),
+        min_every: "1d",
+        overridden: true,
+        interval_reason: "override",
+      },
+    ];
+    renderPanel(server, "/connections/conn-ex");
+    const table = await screen.findByRole("table", { name: "Data feeds" });
+    const cell = (feed: RegExp) =>
+      within(table).getByRole("row", { name: feed }).querySelector("[data-feed-interval]")
+        ?.textContent;
+    expect(cell(/Sales \(daily\)/)).toBe(
+      "Daily after 12:00 UTCSync every is 3 hours, but the source publishes this feed once a day",
+    );
+    expect(cell(/Audiences/)).toBe(
+      "Every 12 hoursSync every is 3 hours, but MIA pulls this feed at most every 12 hours",
+    );
+    expect(cell(/Events/)).toBe("Every 3 hoursFollows Sync every");
+    expect(cell(/Campaigns/)).toBe("Every 2 daysSet for this feed");
+    await expectAccessible();
+  });
+
+  it("names the publication time zone the way the browser shows it", () => {
+    const winter = new Date("2026-01-15T12:00:00Z");
+    expect(zoneText("America/Los_Angeles", winter)).toBe("PST");
+    expect(zoneText("UTC", winter)).toBe("UTC");
+    expect(zoneText("Not/AZone", winter)).toBe("Not/AZone");
+    expect(
+      intervalText(
+        {
+          effective_every: "1d",
+          interval_reason: "publication",
+          min_every: "1d",
+          publication_time: "12:00",
+          publication_tz: "America/Los_Angeles",
+        },
+        "1d",
+        winter,
+      ),
+    ).toEqual({
+      schedule: "Daily after 12:00 PST",
+      reason: "Sync every is 24 hours, but the source publishes this feed once a day",
     });
   });
 
@@ -794,12 +918,7 @@ describe("connections", () => {
     expect(scheduleText("30m")).toBe("Every 30 minutes");
     expect(scheduleText("3d")).toBe("Every 3 days");
     // never more often than the connector declares; a saved override stays selectable
-    expect(scheduleOptions({ every: "2d", declared_every: "12h" })).toEqual([
-      "12h",
-      "1d",
-      "2d",
-      "7d",
-    ]);
+    expect(scheduleOptions({ every: "2d", min_every: "12h" })).toEqual(["12h", "1d", "2d", "7d"]);
   });
 
   // P13.22 (V-33): a passed "Test and save" says what the key reads, inline, not only in a toast

@@ -9,6 +9,7 @@
   the scheduler's ``StreamPlan`` list with these settings applied: a switched-off stream gets no plan, and
   each plan's interval is ``max(Sync every, freshness floor)`` or the stream's override, which wins but is
   never shorter than the floor (``StreamPlan.freshness_floor``: 1 day for a daily-published stream).
+  ``interval_reason`` and ``publication_moment`` say why, for the panel (P11.57).
 - **Activity** (from the scheduler's ``jobs`` table, whose ``source_id`` is the connection ID: an
   account-level connection is pulled once, blueprint §3.4): backfill progress per stream, the last
   successful pull (per stream, and per connection for the list's "Last sync") and the most recent
@@ -50,6 +51,7 @@ from sqlalchemy.dialects.sqlite import insert
 
 from mia.connectors.base.scope import NOTHING_BOUND_TEXT
 from mia.scheduler.model import (
+    DAILY_FLOOR,
     DEFAULT_SYNC_EVERY,
     SYNC_EVERY_MAX,
     SYNC_EVERY_MIN,
@@ -78,12 +80,15 @@ __all__ = [
     "ConnectionActivity",
     "ConnectionStreamStore",
     "HistoryProgress",
+    "IntervalReason",
     "JobFailure",
     "StreamHealth",
     "StreamSetting",
     "SyncActivity",
     "credential_record_id",
     "effective_plan",
+    "interval_reason",
+    "publication_moment",
     "record_credential_fields",
     "record_lake_account",
     "saved_credential_fields",
@@ -163,6 +168,38 @@ def effective_plan(plan: StreamPlan, sync_every: timedelta, override: timedelta 
     floor = plan.freshness_floor()
     every = max(override if override is not None else sync_every, floor)
     return replace(plan, every=every, min_every=floor)
+
+
+IntervalReason = Literal["sync_every", "freshness_floor", "override", "publication"]
+"""Why a stream's effective interval is what it is (P11.57): the connection's "Sync every", the stream's
+freshness floor, its own override, or its once-a-day publication time."""
+
+
+def interval_reason(
+    plan: StreamPlan, sync_every: timedelta, override: timedelta | None = None
+) -> IntervalReason:
+    """Why ``effective_plan(plan, sync_every, override).every`` is that interval (P11.57, ADR-0038).
+
+    An override at or above the floor wins (``override``); otherwise a daily-published stream pulled once a
+    day lands after its publication moment (``publication``); an intraday stream follows "Sync every"
+    unless its floor is longer (``freshness_floor``), as does a daily stream whose floor exceeds a day."""
+    floor = plan.freshness_floor()
+    if override is not None and override >= floor:
+        return "override"
+    effective = max(sync_every, floor)
+    if plan.publishes_daily:
+        return "publication" if effective <= DAILY_FLOOR else "freshness_floor"
+    return "sync_every" if sync_every >= floor else "freshness_floor"
+
+
+def publication_moment(plan: StreamPlan) -> tuple[str, str] | None:
+    """A daily-published stream's local pull moment (publication time + grace, ``HH:MM``) and its IANA
+    time zone; ``None`` for an intraday stream. Midnight UTC when the source declares no time (ADR-0038)."""
+    if not plan.publishes_daily:
+        return None
+    start = plan.publication_time.hour * 60 + plan.publication_time.minute if plan.publication_time else 0
+    minutes = (start + int(plan.publication_grace.total_seconds()) // 60) % (24 * 60)
+    return f"{minutes // 60:02d}:{minutes % 60:02d}", plan.publication_tz or "UTC"
 
 
 @dataclass(frozen=True)

@@ -4,6 +4,7 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
 import { SEARCH_LABEL } from "@/components/list-search";
+import { SYNC_EVERY_RANGE_ERROR } from "@/connections/sync-every";
 import { credentialLabel } from "@/sources/field-label";
 import { CONNECTED_CLOSE_MS, UNCONFIRMED_SAVE } from "@/sources/provider-dialog";
 import { SourceCatalog } from "@/sources/source-catalog";
@@ -621,6 +622,32 @@ describe("provider dialog", () => {
     // a shared source can add another account on purpose; that is the only way to a new Connect
     click("Connect another");
     expect(screen.getByRole("form", { name: "Connect Example Ads" })).toBeInTheDocument();
+  });
+
+  // P11.57: Manage shows the connection's "Sync every" and saves it within 1 to 24 hours
+  it("sets Sync every from Manage and refuses a value outside 1 to 24 hours", async () => {
+    const fake = new FakeSources();
+    fake.cards = [adsCard([connection()])];
+    fake.syncEvery = "3h";
+    renderCatalog(fake);
+    const dialog = await openTile(/^Manage Example Ads/);
+    const form = await within(dialog).findByRole("form", { name: "Sync every" });
+    const field = within(form).getByLabelText("Sync every (hours)");
+    expect(field).toHaveValue(3);
+    fireEvent.change(field, { target: { value: "48" } });
+    fireEvent.click(within(form).getByRole("button", { name: "Save interval" }));
+    expect(await within(form).findByRole("alert")).toHaveTextContent(SYNC_EVERY_RANGE_ERROR);
+    expect(fake.posts()).toEqual([]);
+    fireEvent.change(field, { target: { value: "12" } });
+    fireEvent.click(within(form).getByRole("button", { name: "Save interval" }));
+    await waitFor(() => {
+      expect(fake.syncEvery).toBe("12h");
+    });
+    expect(fake.posts()).toEqual([
+      { route: "PATCH /api/connections/conn-new", body: { sync_every: "12h" } },
+    ]);
+    expect(within(form).queryByRole("alert")).toBeNull();
+    await expectAccessible(dialog);
   });
 
   it("names Google Ads accounts with a muted ID line and closes Manage with Done (P13.26, R-10)", async () => {

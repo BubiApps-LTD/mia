@@ -47,7 +47,8 @@ import { Input } from "@/components/ui/input";
 import { SignInSection } from "@/connections/connection-page";
 import { keyWorksText } from "@/connections/feeds";
 import { FailureText, StatusBadge, SyncNowButton, TestOutcome } from "@/connections/parts";
-import { expiryText } from "@/connections/shared";
+import { expiryText, useConnectionUpdate } from "@/connections/shared";
+import { SyncEveryControl } from "@/connections/sync-every";
 import { firstSyncText, keyState, testBlockedText } from "@/connections/state";
 import { useSearchPages } from "@/hooks/use-search-pages";
 import { formatAccountId } from "@/lib/ad-account";
@@ -1001,6 +1002,12 @@ function ManageView({
           )}
         </dl>
       )}
+      {current === undefined || !current.credential_set ? null : (
+        <ManageSyncEvery
+          key={`sync-every-${current.connection_id}`}
+          connectionId={current.connection_id}
+        />
+      )}
       {current === undefined ? null : projectId === null ? (
         <ConnectionTest
           connectionId={current.connection_id}
@@ -1049,6 +1056,23 @@ function ManageView({
         <Button onClick={onDone}>Done</Button>
       </DialogFooter>
     </div>
+  );
+}
+
+/**
+ * "Sync every" in Manage (P11.57): read from the connection itself (the card lists no schedule); hidden
+ * until it loads or when it cannot be read, so Manage never waits on it.
+ */
+function ManageSyncEvery({ connectionId }: { connectionId: string }) {
+  const { data } = useConnection(connectionId);
+  const update = useConnectionUpdate();
+  if (data === undefined) return null;
+  return (
+    <SyncEveryControl
+      connectionId={connectionId}
+      value={data.connection.sync_every}
+      onSaved={update}
+    />
   );
 }
 

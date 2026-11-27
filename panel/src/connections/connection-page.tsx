@@ -51,6 +51,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { AssignDialog } from "@/connections/assign";
+import { SyncEveryControl } from "@/connections/sync-every";
 import {
   type Discovery,
   discoveredSearchTexts,
@@ -72,6 +73,7 @@ import {
   feedName,
   feedStatus,
   historyText,
+  intervalText,
   pullKindText,
   refreshText,
   scheduleOptions,
@@ -941,6 +943,9 @@ function StreamsSection({ detail }: { detail: ConnectionDetail }) {
       <p className="text-sm text-muted-foreground">
         What MIA pulls from {c.display_name} and how often.
       </p>
+      {detail.connector_available ? (
+        <SyncEveryControl connectionId={c.connection_id} value={c.sync_every} onSaved={update} />
+      ) : null}
       {detail.streams.length === 0 ? (
         <p className="text-muted-foreground">
           {detail.connector_available
@@ -995,7 +1000,9 @@ function StreamsSection({ detail }: { detail: ConnectionDetail }) {
                     >
                       {lastSyncText(s.last_success_at)}
                     </TableCell>
-                    <TableCell className="px-3">{scheduleText(s.every)}</TableCell>
+                    <TableCell className="px-3" data-feed-interval="">
+                      <FeedInterval stream={s} syncEvery={c.sync_every} />
+                    </TableCell>
                   </TableRow>
                 ))}
               </TableBody>
@@ -1037,9 +1044,23 @@ function StreamsSection({ detail }: { detail: ConnectionDetail }) {
   );
 }
 
+/** A feed's effective schedule and, under it, why (P11.57): Sync every, its floor, its own, publication. */
+function FeedInterval({ stream, syncEvery }: { stream: StreamInfo; syncEvery: string }) {
+  const { schedule, reason } = intervalText(stream, syncEvery);
+  return (
+    <>
+      <span className="block">{schedule}</span>
+      <span className="block text-sm text-muted-foreground">{reason}</span>
+    </>
+  );
+}
+
+const FOLLOW = "";
+
 /**
  * Every feed's schedule as one select and its history settings in words (zero-day lines hidden), saved
- * together with one Save. The default schedule is the connector's own interval; never more often.
+ * together with one Save. The default follows the connection's "Sync every"; a feed's own schedule is
+ * never shorter than its freshness floor (ADR-0038).
  */
 function ScheduleForm({
   streams,
@@ -1050,8 +1071,10 @@ function ScheduleForm({
   onSave: (changes: [string, string | null][]) => Promise<void>;
   onCancel: () => void;
 }) {
+  // "" follows "Sync every" (no override); any other value is the feed's own schedule (ADR-0038)
+  const initial = (s: StreamInfo) => (s.overridden ? s.every : FOLLOW);
   const [chosen, setChosen] = useState<Record<string, string>>(() =>
-    Object.fromEntries(streams.map((s) => [s.name, s.every])),
+    Object.fromEntries(streams.map((s) => [s.name, initial(s)])),
   );
   const [busy, setBusy] = useState(false);
   return (
@@ -1062,10 +1085,10 @@ function ScheduleForm({
       onSubmit={(event) => {
         event.preventDefault();
         const changes: [string, string | null][] = streams
-          .filter((s) => chosen[s.name] !== undefined && chosen[s.name] !== s.every)
+          .filter((s) => chosen[s.name] !== undefined && chosen[s.name] !== initial(s))
           .map((s) => {
-            const every = chosen[s.name] ?? s.every;
-            return [s.name, every === s.declared_every ? null : every];
+            const every = chosen[s.name] ?? FOLLOW;
+            return [s.name, every === FOLLOW ? null : every];
           });
         setBusy(true);
         void onSave(changes).finally(() => {
@@ -1083,15 +1106,17 @@ function ScheduleForm({
                 {(id) => (
                   <NativeSelect
                     id={id}
-                    value={chosen[s.name] ?? s.every}
+                    value={chosen[s.name] ?? initial(s)}
                     onChange={(event) => {
                       setChosen({ ...chosen, [s.name]: event.target.value });
                     }}
                   >
+                    <NativeSelectOption value={FOLLOW}>
+                      Follow Sync every (default)
+                    </NativeSelectOption>
                     {scheduleOptions(s).map((every) => (
                       <NativeSelectOption key={every} value={every}>
                         {scheduleText(every)}
-                        {every === s.declared_every ? " (default)" : ""}
                       </NativeSelectOption>
                     ))}
                   </NativeSelect>

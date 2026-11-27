@@ -237,7 +237,7 @@ infra/scripts/gate verify:smoke
 - [x] ⛓P11.36,P11.37,P11.39,P11.51 **P11.44 — Sync now really syncs.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1144--sync-now-really-syncs).
 - [x] ⛓P11.34 **P11.45 — Per-connection sync interval.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1145--per-connection-sync-interval). Kritik yol.
 - [x] ⛓P11.45 **P11.56 — Every stream declares its freshness floor.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1156--every-stream-declares-its-freshness-floor).
-- [ ] ⛓P11.45,P11.54 **P11.57 — "Sync every" in the panel.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1157--sync-every-in-the-panel).
+- [x] ⛓P11.45,P11.54 **P11.57 — "Sync every" in the panel.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1157--sync-every-in-the-panel).
 - [ ] ⛓P11.45,P11.54 **P11.55 — History import can be paused and its depth limited.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1155--history-import-can-be-paused-and-its-depth-limited). Kritik yol.
 - [ ] **P11.58 — An MCP token scope for sync.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1158--an-mcp-token-scope-for-sync). Kritik yol.
 - [ ] ⛓P11.32,P11.33,P11.44,P11.58 **P11.46 — MCP sync_request pulls data sources.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1146--mcp-sync_request-pulls-data-sources). Kritik yol.
