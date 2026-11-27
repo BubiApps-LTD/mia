@@ -2857,7 +2857,7 @@ export interface components {
             /** Revoked At */
             revoked_at: string | null;
             /** Scopes */
-            scopes: ("read" | "propose")[];
+            scopes: ("read" | "sync" | "propose")[];
             /** Tables */
             tables: string[] | null;
             /** Token Id */
@@ -2872,7 +2872,7 @@ export interface components {
             /** Projects */
             projects?: string[] | null;
             /** Scopes */
-            scopes?: ("read" | "propose")[];
+            scopes?: ("read" | "sync" | "propose")[];
             /** Tables */
             tables?: string[] | null;
             /**
@@ -2955,7 +2955,7 @@ export interface components {
             /** Grant Id */
             grant_id: string;
             /** Scopes */
-            scopes: ("read" | "propose")[];
+            scopes: ("read" | "sync" | "propose")[];
         };
         /**
          * OAuthIssuedClient

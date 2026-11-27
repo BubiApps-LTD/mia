@@ -3449,6 +3449,7 @@
             "items": {
               "enum": [
                 "read",
+                "sync",
                 "propose"
               ],
               "type": "string"
@@ -3521,11 +3522,12 @@
             "items": {
               "enum": [
                 "read",
+                "sync",
                 "propose"
               ],
               "type": "string"
             },
-            "maxItems": 2,
+            "maxItems": 3,
             "minItems": 1,
             "title": "Scopes",
             "type": "array"
@@ -3756,6 +3758,7 @@
             "items": {
               "enum": [
                 "read",
+                "sync",
                 "propose"
               ],
               "type": "string"

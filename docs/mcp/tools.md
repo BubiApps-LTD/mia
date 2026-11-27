@@ -73,7 +73,7 @@ All data tools (except `catalog_*`) take a mandatory `project` field; its value 
 
 ## sync_request as built (P8.02)
 
-- **Contract:** `backend/mia/mcp/sync_tool.py`; annotations `readOnlyHint: false` (it changes MIA's own copy), `destructiveHint: false`, `idempotentHint: true`, `openWorldHint: true` (it reaches GitHub). Needs the `propose` scope and one `project` the token may use; `portfolio` is refused (U-09).
+- **Contract:** `backend/mia/mcp/sync_tool.py`; annotations `readOnlyHint: false` (it changes MIA's own copy), `destructiveHint: false`, `idempotentHint: true`, `openWorldHint: true` (it reaches GitHub). Needs the `sync` scope (or `propose`, which implies it; [ADR-0039](../architecture/adr/0039-mcp-sync-scope.md)) and one `project` the token may use; `portfolio` is refused (U-09).
 - **Input:** `project`, `repo` (a repository bound to the project, `owner/name`, case-insensitive) and optional `log_depth` (commits kept for `repo_log`, 1..10,000; default 500). A repository bound only to another project is refused as not bound.
 - **Effect:** the repository is fetched from GitHub now as a manual-priority `repo_sync` job (an hourly job already queued for it is taken over); the job is recorded like the scheduler's, so `sync_status` shows it, and the hourly clock restarts. See [GitHub](../integrations/github.md#implementation).
 - **Result:** `provenance` first, `untrusted` (`repo.error`), `repo`: `status`, `branch`, `head_commit`, `commits`, `log_depth`, `synced_at`, `attempted_at`, `error` (git output, redacted and escaped onto one line). Stream and window re-pulls are not built yet.

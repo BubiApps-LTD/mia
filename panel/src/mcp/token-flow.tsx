@@ -13,11 +13,12 @@ type Project = McpTab["projects"][number];
 
 const PERMISSION_LABELS: Record<Permission, string> = {
   read: "Read data: browse tables and run queries",
+  sync: "Request syncs: pull fresh data into MIA. Never changes anything at a source.",
   propose:
     "Suggest ad changes and request syncs. Each ad change waits for your approval in the panel.",
 };
 
-const PERMISSION_ORDER: Permission[] = ["read", "propose"];
+const PERMISSION_ORDER: Permission[] = ["read", "sync", "propose"];
 const NAME_MAX = 80;
 
 /** A configuration block with a copy button; the region scrolls sideways and is reachable by keyboard. */

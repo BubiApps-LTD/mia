@@ -210,7 +210,7 @@ def test_protected_resource_metadata_rfc9728(client: TestClient) -> None:
     body = response.json()
     assert body["resource"] == RESOURCE
     assert body["authorization_servers"] == [ISSUER]
-    assert body["scopes_supported"] == ["read", "propose"]
+    assert body["scopes_supported"] == ["read", "sync", "propose"]  # sync: ADR-0039 (P11.58)
     assert body["bearer_methods_supported"] == ["header"]
     assert (
         client.get("/.well-known/oauth-protected-resource").status_code == 404
@@ -227,6 +227,7 @@ def test_authorization_server_metadata_rfc8414(client: TestClient) -> None:
     assert body["authorization_response_iss_parameter_supported"] is True
     assert set(body["grant_types_supported"]) == {"authorization_code", "refresh_token"}
     assert "none" in body["token_endpoint_auth_methods_supported"]
+    assert body["scopes_supported"] == ["read", "sync", "propose"]
 
 
 def test_mcp_401_names_the_resource_metadata(client: TestClient) -> None:
@@ -390,6 +391,9 @@ def test_full_flow_reaches_mcp_with_the_granted_scope(client: TestClient) -> Non
     assert both["scope"] == "read propose"
     default_scope = _tokens(client, scope="")
     assert default_scope["scope"] == "read"
+    # ADR-0039: a client can ask for sync alone, and the scopes come back in canonical order
+    assert _tokens(client, scope="sync")["scope"] == "sync"
+    assert _tokens(client, scope="propose sync read")["scope"] == "read sync propose"
 
 
 def test_pkce_is_enforced(client: TestClient) -> None:

@@ -2,10 +2,11 @@
 
 """``sync_request`` (P8.02, docs/mcp/tools.md): a priority re-sync inside MIA, never a write to a source.
 
-The token needs the ``propose`` scope and the project must be one project it may use (never
-``portfolio``, U-09). Built for repositories: ``repo`` names a repository bound to the project; MIA fetches
-it from GitHub now (``mia.repos.RepoSync.request``) as a manual-priority job and returns the clone's state.
-``log_depth`` changes how many commits the clone keeps for ``repo_log`` (default 500).
+The token needs the ``sync`` scope, or ``propose``, which implies it (ADR-0039), and the project must be one
+project it may use (never ``portfolio``, U-09). Built for repositories: ``repo`` names a repository bound to
+the project; MIA fetches it from GitHub now (``mia.repos.RepoSync.request``) as a manual-priority job and
+returns the clone's state. ``log_depth`` changes how many commits the clone keeps for ``repo_log`` (default
+500).
 
 The result starts with its provenance (U-03); the last error is git output, marked untrusted (S-08) and
 escaped onto one line. Refusals reach the agent as tool errors.
@@ -29,7 +30,10 @@ from mia.state.projects import ProjectStore
 from mia.state.repos import MAX_LOG_DEPTH, RepoSyncRecord
 
 TOOL: Final = "sync_request"
+SYNC_SCOPE: Final = "sync"
 PROPOSE_SCOPE: Final = "propose"
+SYNC_SCOPES: Final = frozenset({SYNC_SCOPE, PROPOSE_SCOPE})
+"""Scopes that allow ``sync_request``: ``sync`` alone, or ``propose``, which implies it (ADR-0039)."""
 SYNC_HINTS: Final = ToolAnnotations(
     read_only_hint=False, destructive_hint=False, idempotent_hint=True, open_world_hint=True
 )
@@ -65,8 +69,8 @@ class SyncRequestService:
         self._repos = repos
 
     def _project(self, caller: Caller, project: str) -> str:
-        if PROPOSE_SCOPE not in caller.scopes:
-            raise ReadError("this token has no propose scope; sync_request needs it")
+        if not SYNC_SCOPES & set(caller.scopes):
+            raise ReadError("this token has no sync scope; sync_request needs sync (or propose)")
         if not isinstance(project, str) or not project.strip():
             raise ReadError("project is required: a project ID (see project_resolve)")
         if project == PORTFOLIO:

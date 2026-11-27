@@ -69,6 +69,7 @@ from mia.lake.erasure import purge_user
 from mia.mcp import bridge
 from mia.mcp.audit import RECENT_DEFAULT, RECENT_MAX, AuditLog
 from mia.mcp.mcpb import build_mcpb
+from mia.mcp.tokens import SCOPES as TOKEN_SCOPES
 from mia.mcp.tokens import TokenError, TokenStore, client_snippets, endpoint_url
 from mia.panel_api.security import AuthError, reset_admin_password
 from mia.state import MigrationError, SqliteRecordStore, data_dir, open_state, state_path
@@ -586,7 +587,7 @@ def _parser() -> argparse.ArgumentParser:
     )
     create.add_argument("--name", required=True, help="label shown in the token list")
     create.add_argument(
-        "--scope", action="append", choices=["read", "propose"], help="scope (repeatable, default: read)"
+        "--scope", action="append", choices=list(TOKEN_SCOPES), help="scope (repeatable, default: read)"
     )
     create.add_argument(
         "--project",

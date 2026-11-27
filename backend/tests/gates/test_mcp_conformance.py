@@ -191,6 +191,7 @@ def site(tmp_path_factory: pytest.TempPathFactory) -> Iterator[dict[str, str]]:
             "all": tokens.create("all").token,
             "puzzle": tokens.create("puzzle", projects=[PUZZLE]).token,
             "proposer": tokens.create("proposer", scopes=["read", "propose"], projects=[PUZZLE]).token,
+            "syncer": tokens.create("syncer", scopes=["sync"], projects=[PUZZLE]).token,
             "revoked": revoked.token,
         }
     finally:
@@ -450,6 +451,32 @@ async def test_proposal_tools_answer_with_provenance_and_refuse_what_they_cannot
     # every catalog platform has write specs since P9.09: a fresh installation refuses on the master switch
     assert "master switch is off" in _text(proposer[0])
     assert _ok((await _calls(site, "all", [("actions_list", {"project": PUZZLE})]))[0])["proposals"] == []
+
+
+async def test_the_sync_scope_allows_sync_request_only(site: dict[str, str]) -> None:
+    """ADR-0039 (P11.58): ``sync`` reaches ``sync_request`` and nothing else; ``read`` reaches neither."""
+    action = {"source": "tiktok_ads", "entity": "campaign/1", "action_type": "set_status", "params": {}}
+    sync = ("sync_request", {"project": PUZZLE, "repo": "acme/not-bound"})
+    syncer = await _calls(
+        site,
+        "syncer",
+        [
+            sync,
+            ("actions_propose", {"project": PUZZLE, "actions": [action], "rationale": "test"}),
+            ("actions_cancel", {"project": PUZZLE, "proposal_id": "prop_missing"}),
+            ("project_overview", {"project": PUZZLE}),
+        ],
+    )
+    assert all(r.is_error for r in syncer)
+    assert "scope" not in _text(syncer[0])  # past the scope check: the repository is simply not bound
+    assert "no propose scope" in _text(syncer[1])
+    assert "no propose scope" in _text(syncer[2])
+    assert "no read scope" in _text(syncer[3])
+    reader = await _calls(site, "all", [sync])
+    assert reader[0].is_error
+    assert "no sync scope" in _text(reader[0])
+    proposer = await _calls(site, "proposer", [sync])
+    assert "scope" not in _text(proposer[0])  # propose implies sync
 
 
 # --- injection set (S-08) ----------------------------------------------------------------------------------

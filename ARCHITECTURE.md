@@ -57,7 +57,7 @@
 | [0015](docs/architecture/adr/0015-private-first-public-after-pilot.md) | Private repo first; public after pilot acceptance | D-15 |
 | [0016](docs/architecture/adr/0016-self-hosted-ci-dispatch-only.md) | CI: self-hosted runners only, `workflow_dispatch` only | D-16 |
 | [0017](docs/architecture/adr/0017-agpl-plus-cla.md) | License AGPL-3.0-only + CLA | D-17 |
-| [0018](docs/architecture/adr/0018-mcp-auth-bearer-then-oauth.md) | MCP auth: bearer first, OAuth 2.1 + CIMD later | D-18 |
+| [0018](docs/architecture/adr/0018-mcp-auth-bearer-then-oauth.md) | MCP auth: bearer first, OAuth 2.1 + CIMD later (scopes: [0039](docs/architecture/adr/0039-mcp-sync-scope.md)) | D-18 |
 | [0019](docs/architecture/adr/0019-local-clone-and-ripgrep.md) | Repo reading through local shallow clones and ripgrep | D-19 |
 | [0020](docs/architecture/adr/0020-no-notifications.md) | No notifications | D-20 |
 | [0021](docs/architecture/adr/0021-project-as-main-unit.md) | The project is the main unit; account/project-level connections and bindings | D-21 |
@@ -78,6 +78,7 @@
 | [0036](docs/architecture/adr/0036-logo-precise-monogram.md) | Logo C "Precise monogram" | — |
 | [0037](docs/architecture/adr/0037-coalesced-warehouse-publishing.md) | Coalesced warehouse publishing: jobs mark the lake dirty, one publisher publishes when the queue is idle or after a 10-minute cap | D-22 |
 | [0038](docs/architecture/adr/0038-per-connection-sync-interval.md) | Per-connection "Sync every" (default 3 h, 1–24 h) over a per-stream freshness floor; no-drift `next_due` | — |
+| [0039](docs/architecture/adr/0039-mcp-sync-scope.md) | A `sync` MCP scope that allows `sync_request` only; `propose` implies it | D-18 |
 
 ## Deferred decisions and their triggers
 Source: blueprint §23.2. A deferred decision becomes an ADR when its trigger fires.

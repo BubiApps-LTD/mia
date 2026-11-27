@@ -610,6 +610,25 @@ describe("Agents page tokens and calls", () => {
     ]);
   });
 
+  it("offers a sync-only permission (ADR-0039, P11.58)", async () => {
+    const server = new FakeMcp();
+    renderPanel(server);
+    fireEvent.change(await screen.findByLabelText("Token name"), { target: { value: "agent" } });
+    const permissions = screen.getByRole("group", { name: "Permissions" });
+    expect(within(permissions).getAllByRole("checkbox")).toHaveLength(3);
+    fireEvent.click(within(permissions).getByLabelText(/^Read data/));
+    fireEvent.click(within(permissions).getByLabelText(/^Request syncs/));
+    fireEvent.click(screen.getByRole("button", { name: "Create token" }));
+    await screen.findByText("Copy this token now. You can't view it again.");
+    expect(server.requests).toEqual([
+      {
+        method: "POST",
+        path: "/api/mcp/tokens",
+        body: { name: "agent", scopes: ["sync"], projects: null, user_level_tables: true },
+      },
+    ]);
+  });
+
   it("shows why a token was refused", async () => {
     renderPanel(new FakeMcp());
     fireEvent.change(await screen.findByLabelText("Token name"), { target: { value: "taken" } });
