@@ -213,7 +213,15 @@ export function waitingSyncs(
   return (
     scoped
       // a failed first sync is an attention row ("the last sync failed"), not a wait
-      .filter((c) => !c.demo && !c.sync.has_data && !c.needs_sign_in && !syncFailed(c.sync))
+      .filter(
+        (c) =>
+          !c.demo &&
+          !c.sync.has_data &&
+          // P11.50: synced but not published is no longer a first sync ahead
+          !c.sync.awaiting_publish &&
+          !c.needs_sign_in &&
+          !syncFailed(c.sync),
+      )
       .map((c) => {
         const line = firstSyncLine(c, now);
         // "Waiting for RevenueCat's first sync" names it already; a time reads "RevenueCat · First sync at…"

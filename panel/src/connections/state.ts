@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import type { ConnectionSummary, SourceCard, SyncInfo, UnassignedList } from "@/api/client";
+import type {
+  ConnectionSummary,
+  SourceCard,
+  SyncInfo,
+  UnassignedList,
+  WarehousePublish,
+} from "@/api/client";
 import { formatUtc } from "@/connections/shared";
 import { connectionsState, LEVEL_TEXT } from "@/sources/shared";
 
@@ -15,6 +21,7 @@ export type HealthKind =
   | "demo"
   | "failed"
   | "data"
+  | "unpublished"
   | "syncing"
   | "queued"
   | "verified"
@@ -32,9 +39,20 @@ export const STATUS_WORDS = {
   queued: "First sync queued",
   syncing: "Syncing",
   data: "Data available",
+  unpublished: "Synced, not yet published",
   failed: "Sync failed",
   demo: "Demo data",
 } as const;
+
+/** The classified reason of a failed publish (P11.32) in words. */
+export const PUBLISH_REASON_TEXT: Readonly<
+  Record<NonNullable<WarehousePublish["reason"]>, string>
+> = {
+  open_file_limit: "too many open files",
+  disk_full: "the disk is full",
+  model_error: "a warehouse model failed",
+  other: "the warehouse rebuild failed",
+};
 
 /** Why Test is off before an OAuth sign-in (P13.31): the page and the provider dialog say the same. */
 export function testBlockedText(source: string): string {
@@ -125,6 +143,8 @@ export function keyState(
 export function dataState(sync: SyncInfo): Health {
   if (syncFailed(sync)) return { kind: "failed", text: STATUS_WORDS.failed };
   if (sync.has_data) return { kind: "data", text: STATUS_WORDS.data };
+  // P11.50: pulled, but the warehouse has not published it, so agents do not see it yet
+  if (sync.awaiting_publish) return { kind: "unpublished", text: STATUS_WORDS.unpublished };
   if (sync.activity === "running") return { kind: "syncing", text: STATUS_WORDS.syncing };
   if (sync.activity === "queued" || sync.next_run_at !== null) {
     return { kind: "queued", text: STATUS_WORDS.queued };
@@ -173,11 +193,12 @@ const HEALTH_RANK: Readonly<Record<HealthKind, number>> = {
   untested: 3,
   failed: 4,
   data: 5,
-  demo: 6,
-  syncing: 7,
-  queued: 8,
-  verified: 9,
-  no_credential: 10,
+  unpublished: 6,
+  demo: 7,
+  syncing: 8,
+  queued: 9,
+  verified: 10,
+  no_credential: 11,
 };
 
 /**
@@ -282,12 +303,18 @@ export function syncLine(
   if (health.kind === "needs_sign_in") {
     return { text: `Syncs after ${signInProvider(c.source)} sign-in` };
   }
-  if (!["failed", "data", "syncing", "queued", "verified", "expiring"].includes(health.kind)) {
+  if (
+    !["failed", "data", "unpublished", "syncing", "queued", "verified", "expiring"].includes(
+      health.kind,
+    )
+  ) {
     return null;
   }
   const { sync } = c;
   const next = sync.next_run_at === null ? null : nextRunText(sync.next_run_at, now);
-  if (!sync.has_data && syncFailed(sync)) {
+  // P11.50: a pull that finished but is not published yet is past the first sync too
+  const pulled = sync.has_data || sync.awaiting_publish;
+  if (!pulled && syncFailed(sync)) {
     // P13.25: the badge says "Sync failed"; the line says how much failed and when MIA tries again
     const failed = `First sync failed for ${String(sync.feeds_failed)} of ${String(sync.feeds_total)} data ${sync.feeds_total === 1 ? "feed" : "feeds"}`;
     if (sync.activity === "queued") return { text: `${failed} · retry queued` };
@@ -296,7 +323,7 @@ export function syncLine(
     }
     return { text: failed };
   }
-  if (!sync.has_data) {
+  if (!pulled) {
     if (sync.activity === "running") {
       return {
         text: `Syncing… ${String(sync.feeds_done)} of ${String(sync.feeds_total)} data ${sync.feeds_total === 1 ? "feed" : "feeds"}`,
@@ -337,10 +364,11 @@ export function syncLine(
  */
 export function firstSyncText(sync: SyncInfo | undefined, now: Date = new Date()): string {
   if (sync === undefined) return "Checking when the first sync starts…";
-  if (!sync.has_data && syncFailed(sync)) {
+  if (!sync.has_data && !sync.awaiting_publish && syncFailed(sync)) {
     return "The first sync failed: open the connection to see why, or use Sync now to try again.";
   }
   if (sync.has_data) return "Its data is available.";
+  if (sync.awaiting_publish) return "Its data has synced and is not published to agents yet.";
   if (sync.activity === "running") return "The first sync is running.";
   if (sync.activity === "queued") return "The first sync is queued and starts in a moment.";
   if (sync.next_run_at === null) {
@@ -362,7 +390,9 @@ export function firstSyncLine(
 ): string | null {
   const health = connectionHealth(c, now);
   if (health.kind === "needs_sign_in") return `Syncs after ${signInProvider(c.source)} sign-in`;
-  if (health.kind === "failed") return c.sync.has_data ? null : "First sync failed";
+  if (health.kind === "failed") {
+    return c.sync.has_data || c.sync.awaiting_publish ? null : "First sync failed";
+  }
   if (!["queued", "syncing", "verified"].includes(health.kind)) return null;
   if (c.sync.activity === "running") return "First sync running";
   if (c.sync.activity === "queued") return "First sync starts in a moment";

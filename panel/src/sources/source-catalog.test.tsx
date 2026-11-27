@@ -9,6 +9,7 @@ import { cardHealth } from "@/connections/state";
 import { SourceCatalog, SourceCatalogDialog } from "@/sources/source-catalog";
 import { expectAccessible } from "@/test/axe";
 import { adsCard, connection, FakeSources, renderWithApi, revenueCard } from "@/test/sources";
+import { PUBLISHING_OK } from "@/test/warehouse";
 
 // P13.07: one catalog for the wizard's Sources step, the project's Sources tab and Connections.
 
@@ -295,9 +296,11 @@ function connectionSummary(id: string): ConnectionSummary {
       feeds_total: 1,
       feeds_done: 0,
       feeds_failed: 0,
+      awaiting_publish: false,
       next_run_at: null,
       covered_through: null,
       can_sync_now: true,
     },
+    warehouse: PUBLISHING_OK,
   };
 }

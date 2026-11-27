@@ -231,6 +231,18 @@ class ConnectionStreamStore:
 
     # --- activity -----------------------------------------------------------------------------------------
 
+    def lake_accounts(self) -> dict[str, frozenset[tuple[str, str]]]:
+        """Per connection, the (source, lake account) pairs its pulls wrote (``connection_lake_accounts``).
+
+        The panel's "Data available" needs one of them in the published ``meta.pulls`` (P11.50): an
+        account of another connection, even of the same source, never counts (U-09)."""
+        la = connection_lake_accounts.c
+        out: dict[str, set[tuple[str, str]]] = {}
+        with self._engine.connect() as conn:
+            for r in conn.execute(select(la.connection_id, la.source, la.account_id)):
+                out.setdefault(r.connection_id, set()).add((r.source, r.account_id))
+        return {k: frozenset(v) for k, v in out.items()}
+
     def last_syncs(self) -> dict[str, datetime]:
         """The newest finished successful pull of every connection that has one (the list's "Last sync")."""
         j = jobs.c

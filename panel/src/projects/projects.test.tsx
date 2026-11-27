@@ -16,6 +16,7 @@ import {
   getCsrfToken,
   type GitHubConnectionInfo,
   type ProjectDetail,
+  type WarehousePublish,
   type ProjectInfo,
   type ProjectRepoCreate,
   type ProjectRepoInfo,
@@ -24,10 +25,12 @@ import {
 import { createAppRouter } from "@/router";
 import { expectAccessible } from "@/test/axe";
 import { adsCard, connection as cardConnection, revenueCard } from "@/test/sources";
+import { PUBLISH_FAILING, PUBLISHING_OK } from "@/test/warehouse";
 
 /** An in-memory stand-in for the P2.04 projects API (one shared account connection, one project-level). */
 class FakeProjects {
   projects: ProjectInfo[] = [];
+  warehouse: WarehousePublish = PUBLISHING_OK;
   bindings = new Map<string, BindingInfo[]>();
   connections: (ConnectionInfo & { owner: string | null })[] = [
     {
@@ -91,6 +94,7 @@ class FakeProjects {
           display_name: c.display_name,
           status: c.status,
         })),
+      warehouse: this.warehouse,
     };
   }
 
@@ -127,10 +131,12 @@ class FakeProjects {
         feeds_total: 1,
         feeds_done: 0,
         feeds_failed: 0,
+        awaiting_publish: false,
         next_run_at: null,
         covered_through: null,
         can_sync_now: true,
       },
+      warehouse: PUBLISHING_OK,
     }));
   }
 
@@ -643,6 +649,26 @@ describe("projects", () => {
   it("shows a missing project as an error", async () => {
     renderPanel(new FakeProjects(), "/projects/p-9");
     expect(await screen.findByRole("alert")).toHaveTextContent("project p-9 does not exist");
+  });
+});
+
+describe("warehouse publish banner on Overview (P11.50)", () => {
+  it("shows the time and the reason while publishing fails, and nothing after a publish", async () => {
+    const server = new FakeProjects();
+    server.add("Snap Notes", ["notes"]);
+    server.warehouse = PUBLISH_FAILING;
+    renderPanel(server, "/projects/p-1");
+    const banner = await screen.findByTestId("publish-banner");
+    expect(banner).toHaveTextContent("New data has not been published since");
+    expect(banner).toHaveTextContent("too many open files");
+    expect(banner.querySelector("time")?.getAttribute("datetime")).toBe("2026-11-26T00:40:31Z");
+    await expectAccessible();
+    cleanup();
+
+    server.warehouse = PUBLISHING_OK;
+    renderPanel(server, "/projects/p-1");
+    await screen.findByRole("heading", { level: 1, name: "Snap Notes" });
+    expect(screen.queryByTestId("publish-banner")).toBeNull();
   });
 });
 

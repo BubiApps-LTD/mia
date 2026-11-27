@@ -27,9 +27,12 @@
   project (U-09). Saving a new credential reconnects it (status ``untested``).
 
 Every summary carries ``sync`` (P13.18): the data state next to the credential state. Whether a sync is
-queued or running, whether data arrived (a successful pull, or the newest day the published warehouse
-covers for the source), how many of the streams that are on have finished a pull, and the next scheduled
-run (``next_due``). It is queue state, not a metric (U-01).
+queued or running, whether data reached agents (``has_data``: the published warehouse's ``meta.pulls``
+holds one of the connection's own lake accounts, P11.50) or was pulled but is not published yet
+(``awaiting_publish``, "Synced, not yet published"), how many of the streams that are on have finished a
+pull, and the next scheduled run (``next_due``). It is queue state, not a metric (U-01). Every summary also
+carries ``warehouse``, the warehouse publish state (P11.32, P11.50; ``mia.panel_api.publish``), so the
+Connections and Data pages can say that new data has not been published.
 
 The streams come from the connector's ``connector.yaml`` (``app.state.connector_specs`` when set, else
 the shipped connectors that carry a ``spec``); a source whose connector has not shipped lists none.
@@ -52,6 +55,7 @@ from mia.connectors.base.spec import AuthType, ConnectorSpec, StreamSpec
 from mia.connectors.registry import CONNECTORS
 from mia.panel_api.auth import require_session
 from mia.panel_api.forms import CredentialField, credential_fields, validate_credential
+from mia.panel_api.publish import Published, WarehousePublish, published_view, warehouse_publish
 from mia.scheduler import JobKind, JobQueue, Priority
 from mia.state import SqliteRecordStore
 from mia.state.connections import (
@@ -108,7 +112,7 @@ class SyncInfo(_Body):
     activity: Literal["idle", "queued", "running"]
     """A pull of the connection is running now, waits in the queue, or neither."""
     has_data: bool
-    """A pull finished successfully, or the published warehouse holds days of the source."""
+    """The published warehouse holds a pull of one of the connection's own lake accounts (P11.50)."""
     feeds_total: int
     """Streams that are on."""
     feeds_done: int
@@ -121,6 +125,9 @@ class SyncInfo(_Body):
     """"Sync now" is offered: a credential is saved and accepted, not expired, and a stream is on."""
     feeds_failed: int = 0
     """Streams that are on whose newest finished pull failed, with no successful pull since (P13.25)."""
+    awaiting_publish: bool = False
+    """A pull finished, but none of its lake accounts is in the published warehouse yet (P11.50):
+    "Synced, not yet published"."""
 
 
 class ConnectionSummary(_Body):
@@ -149,6 +156,8 @@ class ConnectionSummary(_Body):
     last_sync_at: str | None
     """The newest successful pull of any of its streams (ISO 8601 UTC); ``None`` before the first one."""
     sync: SyncInfo
+    warehouse: WarehousePublish
+    """The warehouse publish state (P11.32): the same for every connection of the data folder."""
 
 
 class ConnectionBindingInfo(_Body):
@@ -281,25 +290,6 @@ def _parse_every(text: str) -> timedelta:
     return every
 
 
-def covered_through(request: Request) -> dict[str, str]:
-    """Per source, the newest day the published warehouse covers (``meta.pulls``); empty before one.
-
-    Keyed by source only: a connection reads it through ``_own_covered``, never directly (U-09).
-    """
-    reader = getattr(request.app.state, "read_service", None)
-    if reader is None:
-        return {}
-    try:
-        meta = reader.generation_meta()
-    except (RuntimeError, OSError, ValueError):
-        return {}  # the warehouse is unreadable now: the queue state still answers
-    newest: dict[str, str] = {}
-    for p in meta.pulls if meta is not None else ():
-        if p.covered_through is not None and p.covered_through > newest.get(p.source, ""):
-            newest[p.source] = str(p.covered_through)
-    return newest
-
-
 def _own_covered(pulled_through: date | None, published: str | None) -> str | None:
     """The newest day this connection itself pulled that the published warehouse also covers.
 
@@ -364,13 +354,15 @@ def _sync(
     enabled: list[str],
     activity: SyncActivity,
     covered: str | None,
+    published: bool,
     now: datetime,
 ) -> SyncInfo:
     due = [t for stream, t in (activity.next_due or {}).items() if stream in enabled]
     expired = c.expires_at is not None and c.expires_at <= now
     return SyncInfo(
         activity="running" if activity.running else "queued" if activity.queued else "idle",
-        has_data=bool(activity.done_streams),
+        has_data=published,
+        awaiting_publish=bool(activity.done_streams) and not published,
         feeds_total=len(enabled),
         feeds_done=sum(1 for s in enabled if s in activity.done_streams),
         next_run_at=_iso(min(due)) if due else None,
@@ -418,7 +410,9 @@ def _summary(
     settings: Mapping[str, StreamSetting],
     last_sync: datetime | None,
     activity: SyncActivity,
-    covered: str | None,
+    published: Published,
+    accounts: frozenset[tuple[str, str]],
+    warehouse: WarehousePublish,
 ) -> ConnectionSummary:
     parts: dict[str, int] = {}
     for b in snapshot.bindings:
@@ -455,9 +449,11 @@ def _summary(
             signed_out=signed_out,
             enabled=enabled,
             activity=activity,
-            covered=covered,
+            covered=published.covered.get(c.source),
+            published=not accounts.isdisjoint(published.accounts),
             now=datetime.now(UTC),
         ),
+        warehouse=warehouse,
     )
 
 
@@ -495,6 +491,7 @@ def connection_detail(request: Request, connection_id: str) -> ConnectionDetail:
     sync_activity = streams_store.sync_activity().get(connection_id, SyncActivity())
     names = {p.project_id: p.name for p in snapshot.projects}
     part_names = PartNameStore(engine).all()
+    published = published_view(request)
     streams = []
     for s in spec.streams if spec is not None else ():
         progress = activity.backfill.get(s.name)
@@ -522,7 +519,9 @@ def connection_detail(request: Request, connection_id: str) -> ConnectionDetail:
             settings,
             max(activity.last_success.values(), default=None),
             sync_activity,
-            covered_through(request).get(c.source),
+            published,
+            streams_store.lake_accounts().get(connection_id, frozenset()),
+            warehouse_publish(engine, published),
         ),
         connector_available=spec is not None,
         user_oauth=(
@@ -579,7 +578,9 @@ async def list_connections(request: Request) -> list[ConnectionSummary]:
     streams = ConnectionStreamStore(engine)
     last = streams.last_syncs()
     activity = streams.sync_activity()
-    covered = covered_through(request)
+    accounts = streams.lake_accounts()
+    published = published_view(request)
+    warehouse = warehouse_publish(engine, published)
     ordered = sorted(
         snapshot.connections, key=lambda c: (c.level != "account", c.display_name.lower(), c.connection_id)
     )
@@ -592,7 +593,9 @@ async def list_connections(request: Request) -> list[ConnectionSummary]:
             streams.settings(c.connection_id),
             last.get(c.connection_id),
             activity.get(c.connection_id, SyncActivity()),
-            covered.get(c.source),
+            published,
+            accounts.get(c.connection_id, frozenset()),
+            warehouse,
         )
         for c in ordered
     ]

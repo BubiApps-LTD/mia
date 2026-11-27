@@ -1759,6 +1759,9 @@
           "sync": {
             "$ref": "#/components/schemas/SyncInfo"
           },
+          "warehouse": {
+            "$ref": "#/components/schemas/WarehousePublish"
+          },
           "writes_available": {
             "title": "Writes Available",
             "type": "boolean"
@@ -1785,7 +1788,8 @@
           "streams_on",
           "streams_total",
           "last_sync_at",
-          "sync"
+          "sync",
+          "warehouse"
         ],
         "title": "ConnectionSummary",
         "type": "object"
@@ -3893,12 +3897,16 @@
           },
           "project": {
             "$ref": "#/components/schemas/ProjectInfo"
+          },
+          "warehouse": {
+            "$ref": "#/components/schemas/WarehousePublish"
           }
         },
         "required": [
           "project",
           "bindings",
-          "connections"
+          "connections",
+          "warehouse"
         ],
         "title": "ProjectDetail",
         "type": "object"
@@ -5199,6 +5207,11 @@
             "title": "Activity",
             "type": "string"
           },
+          "awaiting_publish": {
+            "default": false,
+            "title": "Awaiting Publish",
+            "type": "boolean"
+          },
           "can_sync_now": {
             "title": "Can Sync Now",
             "type": "boolean"
@@ -5829,6 +5842,111 @@
           "type"
         ],
         "title": "ValidationError",
+        "type": "object"
+      },
+      "WarehousePublish": {
+        "additionalProperties": false,
+        "description": "The warehouse's publish state (P11.32): no number here is computed from data (U-01).",
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "failing": {
+            "title": "Failing",
+            "type": "boolean"
+          },
+          "generation": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Generation"
+          },
+          "last_attempt_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Attempt At"
+          },
+          "last_success_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Success At"
+          },
+          "publish_failing_since": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Publish Failing Since"
+          },
+          "published_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published At"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "open_file_limit",
+                  "disk_full",
+                  "model_error",
+                  "other"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "failing",
+          "last_attempt_at",
+          "last_success_at",
+          "publish_failing_since",
+          "reason",
+          "error",
+          "generation",
+          "published_at"
+        ],
+        "title": "WarehousePublish",
         "type": "object"
       },
       "WriteSettings": {

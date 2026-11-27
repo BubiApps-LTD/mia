@@ -4,6 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { createContext, type ReactNode, type SyntheticEvent, useContext, useState } from "react";
 
+import { PublishBanner } from "@/components/publish-banner";
 import { ErrorState, LoadingState, QueryFallback } from "@/components/states";
 import type { ProjectDetail } from "@/api/client";
 import { errorMessage, useApi } from "@/api/context";
@@ -118,7 +119,7 @@ export function ProjectLayout({ projectId, children }: { projectId: string; chil
  * their state, the approvals waiting and what needs attention here. Setup and sync state only (U-01).
  */
 export function ProjectOverviewTab() {
-  const { project } = useProjectDetail();
+  const { project, warehouse } = useProjectDetail();
   const connections = useConnections();
   const actions = useActions("open");
   const projectId = project.project_id;
@@ -136,6 +137,7 @@ export function ProjectOverviewTab() {
   return (
     <div className="space-y-8">
       {project.description === null ? null : <p>{project.description}</p>}
+      <PublishBanner warehouse={warehouse} />
       <QueryFallback query={connections} label="sources" />
       {status === undefined ? null : (
         <div className="flex flex-wrap items-center gap-3">

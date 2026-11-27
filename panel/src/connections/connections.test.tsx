@@ -22,6 +22,7 @@ import {
   setCsrfToken,
   type StreamInfo,
   type SyncInfo,
+  type WarehousePublish,
 } from "@/api/client";
 import {
   feedName,
@@ -49,6 +50,7 @@ import {
 import { useSearchPages } from "@/hooks/use-search-pages";
 import { createAppRouter } from "@/router";
 import { expectAccessible } from "@/test/axe";
+import { PUBLISH_FAILING, PUBLISHING_OK } from "@/test/warehouse";
 
 const SECRET = "panel-test-credential-value";
 
@@ -71,6 +73,7 @@ class FakeConnections {
   status = "active";
   expiresAt: string | null = "2026-12-01T00:00:00Z";
   lastSyncAt: string | null = "2026-10-31T11:00:00Z";
+  warehouse: WarehousePublish = PUBLISHING_OK;
   /** P13.18: the connection's data state; "Sync now" moves it to `queued`. */
   sync: SyncInfo = {
     activity: "idle",
@@ -78,6 +81,7 @@ class FakeConnections {
     feeds_total: 2,
     feeds_done: 2,
     feeds_failed: 0,
+    awaiting_publish: false,
     next_run_at: "2026-10-31T18:00:00Z",
     covered_through: "2026-10-30",
     can_sync_now: true,
@@ -128,6 +132,7 @@ class FakeConnections {
       streams_total: this.streams.length,
       last_sync_at: this.lastSyncAt,
       sync: this.sync,
+      warehouse: this.warehouse,
     };
   }
 
@@ -818,6 +823,7 @@ describe("sign in with the user's own OAuth client (P4.08)", () => {
       feeds_total: 2,
       feeds_done: 0,
       feeds_failed: 0,
+      awaiting_publish: false,
       next_run_at: null,
       covered_through: null,
       can_sync_now: false,
@@ -1009,6 +1015,35 @@ describe("enable writes (P9.05, D-13)", () => {
   });
 });
 
+describe("warehouse publish state (P11.50)", () => {
+  it("shows the publish banner with its time and reason on Connections, axe clean", async () => {
+    const server = new FakeConnections();
+    server.credential = { token: "x" };
+    server.expiresAt = null;
+    server.warehouse = PUBLISH_FAILING;
+    server.sync = { ...server.sync, has_data: false, awaiting_publish: true };
+    renderPanel(server, "/connections");
+    const banner = await screen.findByTestId("publish-banner");
+    expect(banner).toHaveTextContent("New data has not been published since");
+    expect(banner).toHaveTextContent("too many open files");
+    expect(banner).toHaveTextContent("Agents see data as of");
+    expect(
+      within(banner)
+        .getAllByText((_, el) => el?.tagName === "TIME")
+        .map((t) => t.getAttribute("datetime")),
+    ).toEqual(["2026-11-26T00:40:31Z", "2026-11-26T00:22:45Z"]);
+    expect(await screen.findByText("Synced, not yet published")).toBeInTheDocument();
+    expect(screen.queryByText("Data available")).toBeNull();
+    await expectAccessible();
+  });
+
+  it("shows no banner while publishing works", async () => {
+    renderPanel(new FakeConnections(), "/connections");
+    await screen.findByRole("table", { name: "Saved connections" });
+    expect(screen.queryByTestId("publish-banner")).toBeNull();
+  });
+});
+
 describe("connections accessibility (P2.10)", () => {
   it("has no critical or serious axe findings on the list and a connection page", async () => {
     const view = renderPanel(new FakeConnections(), "/connections");
@@ -1188,6 +1223,7 @@ const IDLE: SyncInfo = {
   feeds_total: 2,
   feeds_done: 0,
   feeds_failed: 0,
+  awaiting_publish: false,
   next_run_at: null,
   covered_through: null,
   can_sync_now: true,
@@ -1517,6 +1553,7 @@ describe("data readiness (P13.18)", () => {
         has_data: true,
         feeds_done: 2,
         feeds_failed: 0,
+        awaiting_publish: false,
         covered_through: "2026-10-30",
         next_run_at: "2026-10-31T15:00:00Z",
       },

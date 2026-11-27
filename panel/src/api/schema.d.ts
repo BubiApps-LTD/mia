@@ -2263,6 +2263,7 @@ export interface components {
             /** Streams Total */
             streams_total: number;
             sync: components["schemas"]["SyncInfo"];
+            warehouse: components["schemas"]["WarehousePublish"];
             /** Writes Available */
             writes_available: boolean;
             /** Writes Enabled */
@@ -2917,6 +2918,7 @@ export interface components {
             /** Connections */
             connections: components["schemas"]["ConnectionInfo"][];
             project: components["schemas"]["ProjectInfo"];
+            warehouse: components["schemas"]["WarehousePublish"];
         };
         /** ProjectInfo */
         ProjectInfo: {
@@ -3318,6 +3320,11 @@ export interface components {
              * @enum {string}
              */
             activity: "idle" | "queued" | "running";
+            /**
+             * Awaiting Publish
+             * @default false
+             */
+            awaiting_publish: boolean;
             /** Can Sync Now */
             can_sync_now: boolean;
             /** Covered Through */
@@ -3492,6 +3499,28 @@ export interface components {
             msg: string;
             /** Error Type */
             type: string;
+        };
+        /**
+         * WarehousePublish
+         * @description The warehouse's publish state (P11.32): no number here is computed from data (U-01).
+         */
+        WarehousePublish: {
+            /** Error */
+            error: string | null;
+            /** Failing */
+            failing: boolean;
+            /** Generation */
+            generation: number | null;
+            /** Last Attempt At */
+            last_attempt_at: string | null;
+            /** Last Success At */
+            last_success_at: string | null;
+            /** Publish Failing Since */
+            publish_failing_since: string | null;
+            /** Published At */
+            published_at: string | null;
+            /** Reason */
+            reason: ("open_file_limit" | "disk_full" | "model_error" | "other") | null;
         };
         /** WriteSettings */
         WriteSettings: {

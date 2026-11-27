@@ -28,6 +28,7 @@ import {
 } from "@/projects/overview-state";
 import { createAppRouter } from "@/router";
 import { expectAccessible } from "@/test/axe";
+import { PUBLISHING_OK } from "@/test/warehouse";
 
 // P13.08: the Projects page (cards, "Finish setting up", "Needs your attention") and a project's Overview
 // tab, computed from real state with no contradictions and no business numbers (U-01).
@@ -82,6 +83,7 @@ const WITH_DATA: ConnectionSummary["sync"] = {
   feeds_total: 1,
   feeds_done: 1,
   feeds_failed: 0,
+  awaiting_publish: false,
   next_run_at: null,
   covered_through: "2026-10-30",
   can_sync_now: true,
@@ -112,10 +114,12 @@ function connection(
       feeds_total: 1,
       feeds_done: 0,
       feeds_failed: 0,
+      awaiting_publish: false,
       next_run_at: null,
       covered_through: null,
       can_sync_now: true,
     },
+    warehouse: PUBLISHING_OK,
     ...over,
   };
 }
@@ -416,6 +420,7 @@ describe("overview state", () => {
         has_data: false,
         feeds_done: 0,
         feeds_failed: 1,
+        awaiting_publish: false,
         covered_through: null,
       },
     });
@@ -795,6 +800,7 @@ describe("Projects page", () => {
           has_data: false,
           feeds_done: 0,
           feeds_failed: 0,
+          awaiting_publish: false,
           covered_through: null,
           next_run_at: new Date(Date.now() + 20 * 60_000).toISOString(),
         },

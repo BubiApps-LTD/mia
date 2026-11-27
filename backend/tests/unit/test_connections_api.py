@@ -25,13 +25,39 @@ from mia.demo.generator import build_world, register_projects
 from mia.panel_api.security import CSRF_HEADER, SESSION_COOKIE, csrf_token
 from mia.scheduler import JobKind, JobQueue, Priority
 from mia.state import SqliteRecordStore
-from mia.state.connections import ConnectionStreamStore, credential_record_id, write_credential_record_id
+from mia.state.connections import (
+    ConnectionStreamStore,
+    credential_record_id,
+    record_lake_account,
+    write_credential_record_id,
+)
 from mia.state.projects import ProjectStore
-from mia.vault import Secret, Vault
+from mia.vault import REDACTOR, Secret, Vault
+from mia.warehouse.publish_state import record_attempt, record_failure, record_success
 
 PASSWORD = "correct horse battery staple"  # noqa: S105 - a test password
 EXAMPLE = Path(__file__).resolve().parents[1] / "fixtures" / "connectors" / "example" / "connector.yaml"
 NOW = datetime(2026, 10, 31, 12, 0, tzinfo=UTC)
+
+
+@dataclass(frozen=True)
+class _PublishedMeta:
+    """The part of ``GenerationMeta`` the connection states read (P11.50)."""
+
+    accounts: frozenset[tuple[str, str]]
+    n: int = 754
+    published_at: datetime = datetime(2026, 11, 26, 0, 22, 45, tzinfo=UTC)
+    pulls: tuple[Any, ...] = ()
+
+
+class _PublishedReader:
+    """A read service whose published generation holds pulls of ``accounts``."""
+
+    def __init__(self, accounts: set[tuple[str, str]]) -> None:
+        self.meta = _PublishedMeta(frozenset(accounts))
+
+    def generation_meta(self) -> _PublishedMeta:
+        return self.meta
 
 
 def _headers(client: TestClient) -> dict[str, str]:
@@ -335,6 +361,7 @@ def test_readiness_moves_from_key_verified_to_data_available(client: TestClient)
         "covered_through": None,
         "can_sync_now": False,
         "feeds_failed": 0,
+        "awaiting_publish": False,
     }
     _put(client, "/api/connections/conn-new/credential", {"values": {"token": "t"}})
     ProjectStore(engine).set_connection_status("conn-new", "active")
@@ -356,7 +383,12 @@ def test_readiness_moves_from_key_verified_to_data_available(client: TestClient)
     queue.complete(first, NOW)
     running = _sync(client)
     assert (running["activity"], running["feeds_done"], running["feeds_total"]) == ("queued", 1, 2)
-    assert running["has_data"] is True  # a pull finished: data is there while the rest still queues
+    # P11.50: a pull finished, but nothing of it is published yet: "Synced, not yet published"
+    assert (running["has_data"], running["awaiting_publish"]) == (False, True)
+    record_lake_account(engine, "conn-new", "example_ads", "acct-1")
+    client.app.state.read_service = _PublishedReader({("example_ads", "acct-1")})  # type: ignore[attr-defined]
+    published = _sync(client)
+    assert (published["has_data"], published["awaiting_publish"]) == (True, False)
     assert queue.claim(second, NOW)
     queue.complete(second, NOW)
     done = _sync(client)
@@ -410,6 +442,9 @@ def test_covered_through_is_per_connection_and_capped_by_the_published_warehouse
     @dataclass(frozen=True)
     class Meta:
         pulls: tuple[Pulls, ...]
+        accounts: frozenset[tuple[str, str]] = frozenset(
+            {("example_ads", "acct-new"), ("example_ads", "acct-other"), ("example_ads", "acct-ex")}
+        )
 
     class Reader:
         def generation_meta(self) -> Meta:
@@ -438,6 +473,8 @@ def test_covered_through_is_per_connection_and_capped_by_the_published_warehouse
         assert queue.claim(job, NOW)
         queue.complete(job, NOW)
 
+    for connection in ("conn-other", "conn-ex"):
+        record_lake_account(engine, connection, "example_ads", f"acct-{connection.removeprefix('conn-')}")
     done("conn-other", "campaigns", (date(2026, 10, 25), date(2026, 10, 31)))
     # never pulled: the other connection's data and day are not this connection's (U-09)
     fresh = _sync(client)
@@ -446,6 +483,7 @@ def test_covered_through_is_per_connection_and_capped_by_the_published_warehouse
     other = _sync(client, "conn-other")
     assert (other["covered_through"], other["has_data"]) == ("2026-10-30", True)
     # its own pull, older than the warehouse's newest day of the source: its own day
+    record_lake_account(engine, "conn-new", "example_ads", "acct-new")
     done("conn-new", "campaigns", (date(2026, 10, 20), date(2026, 10, 28)))
     own = _sync(client)
     assert (own["covered_through"], own["has_data"]) == ("2026-10-28", True)
@@ -529,6 +567,8 @@ def test_disconnect_stops_syncing_deletes_the_credentials_and_keeps_the_data(cli
     assert done is not None
     queue.claim(done, NOW)
     queue.complete(done, NOW)
+    record_lake_account(engine, "conn-new", "example_ads", "act_9")
+    client.app.state.read_service = _PublishedReader({("example_ads", "act_9")})  # type: ignore[attr-defined]
     queue.enqueue(JobKind.PULL, "conn-new", "insights_daily_country", priority=Priority.PULL, now=NOW)
     queue.set_next_due("conn-new", "campaigns", NOW + timedelta(hours=6))
     queue.enqueue(JobKind.PULL, "conn-ex", "campaigns", priority=Priority.PULL, now=NOW)
@@ -676,3 +716,84 @@ def test_demo_connections_are_marked_and_a_saved_credential_ends_the_mark(data_d
             False,
             False,
         )
+
+
+# --- P11.50: the warehouse publish state and "Synced, not yet published" ------------------------------------
+
+
+def _done_pull(client: TestClient, connection: str, stream: str = "campaigns") -> None:
+    queue = JobQueue(client.app.state.state_engine)  # type: ignore[attr-defined]
+    job = queue.enqueue(JobKind.PULL, connection, stream, priority=Priority.PULL, now=NOW)
+    assert job is not None
+    assert queue.claim(job, NOW)
+    queue.complete(job, NOW)
+
+
+def test_connections_and_overview_return_the_publish_failure_until_a_publish(client: TestClient) -> None:
+    engine = client.app.state.state_engine  # type: ignore[attr-defined]
+    client.app.state.read_service = _PublishedReader(set())  # type: ignore[attr-defined]
+    started = datetime(2026, 11, 26, 0, 40, 31, tzinfo=UTC)
+    record_attempt(engine, started)
+    error = OSError(24, "IO Error: Too many open files: /data/lake/raw/google_play/part-1.parquet")
+    record_failure(engine, started, error)
+
+    def states() -> list[dict[str, Any]]:
+        listed = client.get("/api/connections").json()
+        overview = client.get("/api/projects/p-snap").json()
+        return [c["warehouse"] for c in listed] + [overview["warehouse"]]
+
+    for w in states():
+        assert w["failing"] is True
+        assert w["publish_failing_since"] == "2026-11-26T00:40:31Z"
+        assert w["reason"] == "open_file_limit"
+        assert "Too many open files" in w["error"]
+        assert (w["generation"], w["published_at"]) == (754, "2026-11-26T00:22:45Z")
+        assert w["last_attempt_at"] == "2026-11-26T00:40:31Z"
+
+    record_success(engine, datetime(2026, 11, 27, 6, 0, tzinfo=UTC))
+    for w in states():
+        assert w["failing"] is False
+        assert (w["publish_failing_since"], w["reason"], w["error"]) == (None, None, None)
+        assert w["last_success_at"] == "2026-11-27T06:00:00Z"
+
+
+def test_publish_error_shown_in_the_panel_is_redacted(client: TestClient) -> None:
+    engine = client.app.state.state_engine  # type: ignore[attr-defined]
+    secret = "sk-panel-publish-" + "4d8b2e6f0a"
+    REDACTOR.register(secret)
+    record_failure(engine, NOW, RuntimeError(f"rebuild failed with token={secret}"))
+    body = client.get("/api/connections").text + client.get("/api/projects/p-snap").text
+    assert "rebuild failed" in body
+    assert secret not in body
+
+
+def test_done_pulls_without_a_published_account_read_synced_not_yet_published(client: TestClient) -> None:
+    engine = client.app.state.state_engine  # type: ignore[attr-defined]
+    _fresh(client)
+    store = ProjectStore(engine)
+    store.add_connection(
+        "conn-other", source="example_ads", level="project", display_name="Other", owner_project_id="p-run"
+    )
+    record_lake_account(engine, "conn-new", "example_ads", "act_new")
+    record_lake_account(engine, "conn-other", "example_ads", "act_other")
+    _done_pull(client, "conn-new")
+    _done_pull(client, "conn-other")
+
+    # nothing published at all: both synced, neither available
+    for connection in ("conn-new", "conn-other"):
+        sync = _sync(client, connection)
+        assert (sync["has_data"], sync["awaiting_publish"]) == (False, True)
+
+    # only the other project's account is published: it never counts for conn-new (U-09)
+    client.app.state.read_service = _PublishedReader({("example_ads", "act_other")})  # type: ignore[attr-defined]
+    assert (_sync(client)["has_data"], _sync(client)["awaiting_publish"]) == (False, True)
+    other = _sync(client, "conn-other")
+    assert (other["has_data"], other["awaiting_publish"]) == (True, False)
+    # the same account id under another source is another account
+    client.app.state.read_service = _PublishedReader({("revenuecat", "act_new")})  # type: ignore[attr-defined]
+    assert _sync(client)["has_data"] is False
+
+    # after a publish that holds its own account: "Data available"
+    client.app.state.read_service = _PublishedReader({("example_ads", "act_new")})  # type: ignore[attr-defined]
+    sync = _sync(client)
+    assert (sync["has_data"], sync["awaiting_publish"]) == (True, False)

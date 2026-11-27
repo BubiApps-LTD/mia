@@ -5,6 +5,7 @@ import { InboxIcon, PlugIcon } from "lucide-react";
 
 import type { ConnectionSummary } from "@/api/client";
 import { useConnections, useProjects, useUnassigned } from "@/api/queries";
+import { PublishBanner } from "@/components/publish-banner";
 import { EmptyState, QueryState } from "@/components/states";
 import { Badge } from "@/components/ui/badge";
 import { HealthBadge, KindBadge, SyncLine } from "@/connections/parts";
@@ -73,6 +74,7 @@ export function ConnectionsList() {
         Every account you&apos;ve connected. Shared accounts (like a Google Ads manager account) are
         connected once and assigned to any project.
       </p>
+      <PublishBanner warehouse={connections.data?.[0]?.warehouse} />
       {waiting === 0 ? null : (
         <div
           className="flex flex-wrap items-center gap-3 rounded-md border border-warning/40 bg-warning-soft p-3 text-sm"

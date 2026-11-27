@@ -104,6 +104,7 @@ _PULLS_SQL: Final = (
     "count(*) FILTER (WHERE NOT complete) AS truncated "
     "FROM meta.pulls GROUP BY source, stream ORDER BY source, stream"
 )
+_PULLED_ACCOUNTS_SQL: Final = "SELECT DISTINCT source, account_id FROM meta.pulls ORDER BY source, account_id"
 
 
 class ReadError(Exception):
@@ -208,6 +209,9 @@ class GenerationMeta:
     datasets: Mapping[str, Dataset]
     catalog_columns: Mapping[str, tuple[dict[str, Any], ...]]
     pulls: tuple[StreamPulls, ...]
+    accounts: frozenset[tuple[str, str]] = frozenset()
+    """Every (source, lake account) with a pull in ``meta.pulls`` of this generation (the panel's "Data
+    available" reads it per connection, P11.50); never served to an agent."""
 
 
 def _ms(value: object) -> datetime | None:
@@ -399,7 +403,10 @@ class ReadService:
             {k: [c for c, _ in v] for k, v in columns.items()}, exposure, as_of
         )
         pulls: list[StreamPulls] = []
+        accounts: set[tuple[str, str]] = set()
         if "meta.pulls" in columns:
+            for r in self._run(_PULLED_ACCOUNTS_SQL, max_rows=MAX_ROWS)[1]:
+                accounts.add((str(r[0]), str(r[1])))
             for r in self._run(_PULLS_SQL, max_rows=MAX_ROWS)[1]:
                 pulls.append(
                     StreamPulls(
@@ -415,6 +422,7 @@ class ReadService:
             datasets,
             {k: tuple(v) for k, v in catalog_columns.items()},
             tuple(pulls),
+            frozenset(accounts),
         )
 
     # --- scope -------------------------------------------------------------------------------------------
