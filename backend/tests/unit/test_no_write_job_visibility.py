@@ -253,3 +253,57 @@ def test_a_publish_already_building_does_not_clear_the_flag_a_deferred_job_waits
     assert after is not None
     assert after.marks > before.marks
     assert _published_generation(engine, job.job_id) is None
+
+
+def test_a_publish_that_starts_after_the_deferral_marks_the_job_that_finishes_during_it(
+    engine: Engine, data_dir: Path
+) -> None:
+    """P11 review r2: the deferred job's bump lands before the publisher reads the dirty counter, and the
+    scheduler records the job ``done`` only while the rebuild runs. The counter is unchanged at the end, so
+    the flag clears, and the job finished after the build started, so ``finished_at`` alone cannot mark it:
+    the publish marks the deferred job itself, since the lake held its data before the build started."""
+    clock = Clock()
+    Publisher(Refreshes(clock), data_dir / "lake", clock=clock).publish(engine)
+    clock.now += timedelta(minutes=1)
+    mark_dirty(engine, clock(), clock())  # the earlier run's lake write, not published yet
+    queue = JobQueue(engine)
+    queue.enqueue(JobKind.BACKFILL, CONNECTION, STREAM, priority=Priority.BACKFILL, now=clock())
+    [job] = queue.ready(clock())
+    assert queue.claim(job.job_id, clock())
+    assert mark_job_published_now(engine, job.job_id) is None  # deferred: the lake is dirty
+
+    inner = Refreshes(clock)
+
+    def refresh_while_the_job_completes(engine: Engine) -> int:
+        clock.now += timedelta(seconds=1)
+        queue.complete(job.job_id, clock())  # the scheduler records the job after the build started
+        return inner(engine)
+
+    publisher = Publisher(refresh_while_the_job_completes, data_dir / "lake", clock=clock)
+    clock.now += timedelta(seconds=5)
+    published = publisher.publish(engine)
+
+    status, stream = _sync_status(engine, clock, job.job_id)
+    assert (status["published_generation"], status["visible"]) == (published, True)
+    assert stream["pending_publish"] is False
+
+
+def test_a_deferral_of_an_earlier_run_does_not_mark_the_job_run_again(engine: Engine, data_dir: Path) -> None:
+    """A deferred run that crashed before ``done`` is claimed again; the publish marks only the run that
+    deferred, so the new run's own lake writes decide its visibility."""
+    clock = Clock()
+    publisher = Publisher(Refreshes(clock), data_dir / "lake", clock=clock)
+    publisher.publish(engine)
+    clock.now += timedelta(minutes=1)
+    mark_dirty(engine, clock(), clock())
+    queue = JobQueue(engine)
+    queue.enqueue(JobKind.BACKFILL, CONNECTION, STREAM, priority=Priority.BACKFILL, now=clock())
+    [job] = queue.ready(clock())
+    assert queue.claim(job.job_id, clock())
+    assert mark_job_published_now(engine, job.job_id) is None
+    assert queue.recover() == 1
+    clock.now += timedelta(seconds=1)
+    assert queue.claim(job.job_id, clock())  # the second run, still running
+    clock.now += timedelta(seconds=1)
+    publisher.publish(engine)
+    assert _published_generation(engine, job.job_id) is None

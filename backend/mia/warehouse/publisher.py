@@ -33,9 +33,11 @@ of hundreds of chunks ran hundreds of rebuilds. Now:
   source keeps, a connector that finds nothing new) marks nothing dirty, so no publish would ever hold it.
   The pull handler marks such a job at once with the current generation (``mark_job_published_now``): the
   published warehouse already holds everything the job has to show. While the lake is dirty it does not:
-  the job may stand on unpublished writes of an earlier run of it, so the next publish marks it. Without a
-  published generation the job waits for the first publish like any other. ``JobQueue.claim`` clears the
-  mark, so a job run again (a crash between the mark and ``done``) is marked by what that run does.
+  the job may stand on unpublished writes of an earlier run of it, so the next publish marks it: the job is
+  recorded with the dirty counter after its deferral, and a publish whose rebuild read that counter marks it
+  even when the scheduler records it ``done`` only after the rebuild started (``mark_deferred_jobs``).
+  Without a published generation the job waits for the first publish like any other. ``JobQueue.claim``
+  clears the mark, so a job run again (a crash between the mark and ``done``) is marked by what that run does.
 - **Recovery.** On start the publisher compares the lake's newest ``pulled_at`` (manifest file names) with
   ``warehouse.published_pulled_at`` (before P11.33: the current generation's ``published_at``); a newer
   pull marks the lake dirty, so a flag lost in a crash is published once.
@@ -55,7 +57,7 @@ from pathlib import Path
 from typing import Final
 
 import anyio.to_thread
-from sqlalchemy import Engine, update
+from sqlalchemy import Engine, select, update
 
 from mia.lake.manifest import MANIFEST_DIR
 from mia.scheduler.model import JobKind, JobStatus, Priority, to_text, utc_now
@@ -73,6 +75,7 @@ __all__ = [
     "PUBLISHED_PULLED_AT_KEY",
     "Dirty",
     "Publisher",
+    "mark_deferred_jobs",
     "mark_dirty",
     "mark_job_published_now",
     "mark_published_jobs",
@@ -87,6 +90,10 @@ DIRTY_SINCE_KEY: Final = "warehouse.dirty_since"
 DIRTY_PULLED_AT_KEY: Final = "warehouse.dirty_pulled_at"
 DIRTY_MARKS_KEY: Final = "warehouse.dirty_marks"
 PUBLISHED_PULLED_AT_KEY: Final = "warehouse.published_pulled_at"
+DEFERRED_JOBS_KEY: Final = "warehouse.deferred_jobs"
+"""Jobs that wrote nothing while the lake was dirty (P11 review r2): ``[job_id, started_at, marks]`` each,
+where ``marks`` is the dirty counter after the job's deferral; a rebuild that read a counter at least that
+high started after the lake held the job's data."""
 BUILD_STARTED_KEY: Final = "warehouse.build_started_at"
 """When the newest rebuild started (P11.47): jobs that finished before it are in its generation."""
 CAP_KEY: Final = "warehouse.publish_cap_seconds"
@@ -194,11 +201,21 @@ def mark_job_published_now(engine: Engine, job_id: int) -> int | None:
     have found days an earlier run of it wrote before the process stopped (a backfill whose parts are
     already in the lake), and the current generation does not hold them. The next publish marks it
     (``mark_published_jobs``); the dirty counter is bumped so a rebuild that started before the job finished
-    does not clear the flag the job waits on (P11 review r1)."""
+    does not clear the flag the job waits on (P11 review r1). The job is also recorded with that counter
+    (``DEFERRED_JOBS_KEY``): a rebuild that read the counter after the deferral holds the job's data even
+    when the scheduler records the job ``done`` only after the rebuild started, so that publish marks it
+    (``mark_deferred_jobs``, P11 review r2)."""
     with _LOCK:
         if _parse(get_setting(engine, DIRTY_SINCE_KEY)) is not None:
             marks = get_setting(engine, DIRTY_MARKS_KEY)
-            set_setting(engine, DIRTY_MARKS_KEY, (marks if isinstance(marks, int) else 0) + 1)
+            bumped = (marks if isinstance(marks, int) else 0) + 1
+            set_setting(engine, DIRTY_MARKS_KEY, bumped)
+            with engine.connect() as conn:
+                started = conn.execute(select(jobs.c.started_at).where(jobs.c.job_id == int(job_id))).scalar()
+            if isinstance(started, str):
+                deferred = _deferred(engine)
+                deferred.append([int(job_id), started, bumped])
+                set_setting(engine, DEFERRED_JOBS_KEY, deferred)
             return None
     current = GenerationStore(engine).current()
     if current is None:
@@ -212,6 +229,56 @@ def mark_job_published_now(engine: Engine, job_id: int) -> int | None:
     with engine.begin() as conn:
         conn.execute(stmt)
     return int(current.n)
+
+
+def _as_int(value: object) -> int:
+    return value if isinstance(value, int) else 0
+
+
+def _deferred(engine: Engine) -> list[list[object]]:
+    value = get_setting(engine, DEFERRED_JOBS_KEY)
+    if not isinstance(value, list):
+        return []
+    return [
+        list(entry)
+        for entry in value
+        if isinstance(entry, list)
+        and len(entry) == 3
+        and isinstance(entry[0], int)
+        and isinstance(entry[1], str)
+        and isinstance(entry[2], int)
+    ]
+
+
+def mark_deferred_jobs(engine: Engine, generation: int, marks: int) -> int:
+    """After a successful publish whose rebuild read the dirty counter ``marks``: every deferred job
+    (``mark_job_published_now``) whose deferral that counter includes is in ``generation`` (P11 review r2).
+
+    Only the run that deferred is marked (its ``started_at`` is unchanged; a run claimed again decides by
+    its own writes), and only while it is running or ``done``. The entries the counter includes are dropped;
+    later ones wait for the next publish."""
+    j = jobs.c
+    count = 0
+    with _LOCK:
+        deferred = _deferred(engine)
+        held = [entry for entry in deferred if _as_int(entry[2]) <= marks]
+        if not held:
+            return 0
+        with engine.begin() as conn:
+            for job_id, started, _ in held:
+                stmt = (
+                    update(jobs)
+                    .where(
+                        j.job_id == job_id,
+                        j.started_at == started,
+                        j.status.in_((JobStatus.RUNNING.value, JobStatus.DONE.value)),
+                        j.published_generation.is_(None),
+                    )
+                    .values(published_generation=int(generation))
+                )
+                count += int(conn.execute(stmt).rowcount or 0)
+        set_setting(engine, DEFERRED_JOBS_KEY, [entry for entry in deferred if _as_int(entry[2]) > marks])
+    return count
 
 
 def publish_cap(engine: Engine) -> timedelta:
@@ -289,6 +356,7 @@ class Publisher:
         generation = self._refresh(engine)
         _published(engine, marks, newest)
         mark_published_jobs(engine, generation, started)
+        mark_deferred_jobs(engine, generation, marks)
         return generation
 
     # --- the loop -------------------------------------------------------------------------------------
