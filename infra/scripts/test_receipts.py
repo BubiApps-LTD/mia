@@ -162,9 +162,11 @@ def test_dependency_check_catches_a_checked_task_with_an_open_dependency():
 
 # Rows committed up to b414bf1 (2026-11-27T21:45:50Z) keep their wrong stamps (append-only, corrected by later rows)
 RUNLOG_STAMP_RATCHET = 1795815950
+# Later wrong rows stay too, but only by name and only while a correction row for them exists (see the test below)
+CORRECTED_RUNLOG_ROWS = {('P11.64', '2026-11-28T22:24Z')}
 
 
-def runlog_rows_stamped_after_commit(blame_porcelain, since=RUNLOG_STAMP_RATCHET):
+def runlog_rows_stamped_after_commit(blame_porcelain, since=RUNLOG_STAMP_RATCHET, corrected=CORRECTED_RUNLOG_ROWS):
     """RUNLOG rows whose UTC stamp is later than the commit that added them (local time written as UTC)."""
     import datetime
     problems, committed = [], None
@@ -176,8 +178,8 @@ def runlog_rows_stamped_after_commit(blame_porcelain, since=RUNLOG_STAMP_RATCHET
             if m and committed > since:
                 stamp = datetime.datetime.strptime(m.group(1), '%Y-%m-%dT%H:%M').replace(
                     tzinfo=datetime.timezone.utc).timestamp()
-                if stamp > committed + 60:
-                    cells = [c.strip() for c in line[1:].strip().strip('|').split('|')]
+                cells = [c.strip() for c in line[1:].strip().strip('|').split('|')]
+                if stamp > committed + 60 and (cells[2], m.group(1) + 'Z') not in corrected:
                     when = datetime.datetime.fromtimestamp(committed, datetime.timezone.utc).strftime('%Y-%m-%dT%H:%MZ')
                     problems.append(f'{cells[2]} row stamped {m.group(1)}Z after its commit at {when}')
     return problems
@@ -202,6 +204,23 @@ def test_runlog_stamp_check_catches_local_time_written_as_utc():
         'P11.07 row stamped 2026-11-28T01:10Z after its commit at 2026-11-27T21:45Z'], \
         runlog_rows_stamped_after_commit(blame, since=0)
     assert runlog_rows_stamped_after_commit(blame) == []
+
+
+def test_runlog_stamp_check_exempts_only_a_named_corrected_row():
+    blame = ('abc 1 1 1\ncommitter-time 1795818458\n\t| 2026-11-28T22:24Z | s | P11.64 | DONE |\n'
+             'abd 2 2 1\ncommitter-time 1795818458\n\t| 2026-11-28T22:25Z | s | P11.64 | DONE |\n')
+    assert runlog_rows_stamped_after_commit(blame) == [
+        'P11.64 row stamped 2026-11-28T22:25Z after its commit at 2026-11-27T22:27Z'], \
+        runlog_rows_stamped_after_commit(blame)
+
+
+def test_every_exempted_runlog_row_has_a_correction_row():
+    # P11.64 review regression: the DONE row said 2026-11-28T22:24Z, its commit 7db6475 is 2026-11-27T22:27:38Z
+    runlog = _read('RUNLOG.md')
+    for task, stamp in sorted(CORRECTED_RUNLOG_ROWS):
+        assert f'| {stamp} |' in runlog and f'| {task} |' in runlog, f'exempted row {task} {stamp} is not in RUNLOG.md'
+        assert re.search(rf'\| {re.escape(task)} \| \w+ \| Correction of the {re.escape(task)} \w+ row '
+                         rf'\(stamped {re.escape(stamp)}', runlog), f'no correction row for {task} {stamp}'
 
 
 def test_recording_runlog_row_is_not_stamped_before_the_session():
