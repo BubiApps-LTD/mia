@@ -39,7 +39,7 @@
 import json
 import os
 import re
-from collections.abc import AsyncIterator, Callable, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Collection, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
@@ -110,6 +110,8 @@ STORAGE_API_VERSION: Final = "v1"
 """Cloud Storage JSON API version (the report bucket)."""
 
 SOURCE: Final = "google_play"
+APP_SELECTOR: Final = "store_app"
+"""The binding selector of one Play app (its package name)."""
 PUBLISHER_HOST: Final = "androidpublisher.googleapis.com"
 REPORTING_HOST: Final = "playdeveloperreporting.googleapis.com"
 STORAGE_HOST: Final = "storage.googleapis.com"
@@ -418,6 +420,11 @@ class GooglePlayConnector:
     CAPABILITIES: Sequence[Mapping[str, str]] = CAPABILITIES
     personal_fields: frozenset[str] = frozenset({"authorName", "purchaseToken"})
     """Recorded fixtures pseudonymise reviewer names and purchase tokens."""
+    listing_selector: str = APP_SELECTOR
+    """P11.41: the scheduler's bucket pulls download only the per-app report files of packages bound to a
+    project through this connection (``store_app``); a newly bound package gets one history pull of every
+    ``file_listing`` stream (``ConnectionPulls._queue_listing_backfill``). Account-wide files (sales,
+    earnings, subscription statistics) carry no package and are always read."""
 
     def __init__(
         self,
@@ -577,9 +584,13 @@ class GooglePlayConnector:
         writer: LakeWriter,
         families: Sequence[BucketFamily] = BUCKET_FAMILIES,
         seen: Cursor | None = None,
+        packages: Collection[str] | None = None,
     ) -> BucketResult:
         """One pull per object whose generation changed since ``seen`` and whose content is new (V-08).
 
+        With ``packages`` (P11.41), an object whose name carries a package outside it is neither downloaded
+        nor moved in the cursor, so binding the package later downloads its files; an object that names no
+        package (an account-wide report) is always read. ``None`` reads every package.
         An object with a new generation but the MD5 already read is not downloaded; its cursor moves on.
         The pull's window is the file's month and its ``source_revision`` ``<object>@<generation>``, so it
         replaces the older generation of the same object, even when it has no data line (V-02). Only the
@@ -596,6 +607,8 @@ class GooglePlayConnector:
                 obj = classify(name, generation, md5, family)
                 if obj is None:
                     continue
+                if packages is not None and obj.package is not None and obj.package not in packages:
+                    continue  # P11.41: an app no project binds; its lake files stay as they are (U-04)
                 before = cursor.get(name)
                 if before is not None and (before[0] == generation or (md5 is not None and before[1] == md5)):
                     cursor[name] = (generation, md5)
@@ -1001,15 +1014,17 @@ class GooglePlayConnector:
         """The scheduler's pull of one declared stream of the developer account.
 
         A bucket family downloads the objects whose generation the lake does not hold yet (the window is not
-        used: the listing names every file); vitals read ``[start, end]``, voided purchases their last 30
-        days and reviews their last 7 days, for every app the service account sees; prices and releases are
-        full snapshots. Only the writer process calls this (T-01).
+        used: the listing names every file), of the packages ``scope`` binds (P11.41; account-wide files
+        and a call without ``scope`` read every package); vitals read ``[start, end]``, voided purchases
+        their last 30 days and reviews their last 7 days, for every app the service account sees; prices and
+        releases are full snapshots. Only the writer process calls this (T-01).
         """
         families = {f.stream: f for f in BUCKET_FAMILIES}
         if stream in families:
             family = families[stream]
             seen = self.bucket_cursor(writer, family)
-            return (await self.pull_bucket_to_lake(client, writer, (family,), seen)).records
+            packages = scope.bound(APP_SELECTOR) if scope is not None else None
+            return (await self.pull_bucket_to_lake(client, writer, (family,), seen, packages)).records
         if stream == BASE_PLAN_PRICES_STREAM:
             return [await self.pull_base_plan_prices_to_lake(client, writer)]
         if stream == RELEASES_STREAM:
@@ -1066,7 +1081,7 @@ class GooglePlayConnector:
         self.bucket(credential)
         return [
             DiscoveredPart(
-                selector_type="store_app",
+                selector_type=APP_SELECTOR,
                 selector_value=str(app["package_name"]),
                 label=f"{app['display_name'] or app['package_name']} ({app['package_name']})",
             )

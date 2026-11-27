@@ -40,6 +40,10 @@ The app is the writer process: its scheduler runs the saved connections' pulls n
   running when a part is bound read its scope before the binding and deduplicates the new part's chunk of that
   window, so the window is owed (``settings`` key ``pulls.backfill_owed.<connection id>``) and queued again
   once that run ends (P11 review r2).
+- **Bound file listings (P11.41).** A connector with a ``listing_selector`` (Google Play ``store_app``)
+  downloads only the bound parts' report files; account-wide files are always read and the connection is
+  planned with nothing bound. Every part bound later gets one history pull of each ``file_listing`` stream
+  (``_queue_listing_backfill``), recorded in ``pulls.backfilled.<connection id>`` like the part backfill.
 - **Unplannable streams (P11.52).** A stream the connector's ``plannable(stream, connection)`` hook names a
   reason for cannot have data for the connection (RevenueCat ``transactions`` without an export bucket): it
   is not planned and its queued jobs and schedule row are dropped once. The hook reads ``ConnectionFacts``:
@@ -302,6 +306,14 @@ class ConnectionPulls:
                 self._queue_part_backfill(c.connection_id, spec, planned, selector)
             elif getattr(connector, "pull_stream_to_lake", None) is not None:
                 self._queue_backfill(c.connection_id, spec, planned)
+                listing = getattr(connector, "listing_selector", None)
+                if listing is not None:
+                    parts = {
+                        b.selector_value
+                        for b in snapshot.bindings
+                        if (b.connection_id, b.selector_type) == (c.connection_id, listing)
+                    }
+                    self._queue_listing_backfill(c.connection_id, spec, planned, parts)
             out += planned
         return out
 
@@ -440,6 +452,43 @@ class ConnectionPulls:
         if changed:
             set_setting(self._engine, owed_key, {k: v for k, v in owed.items() if v})
             set_setting(self._engine, key, done)
+
+    def _queue_listing_backfill(
+        self, connection_id: str, spec: ConnectorSpec, planned: list[StreamPlan], bound: set[str]
+    ) -> None:
+        """Queue one history pull of each planned ``file_listing`` stream when a part is newly bound (P11.41).
+
+        A connector with a ``listing_selector`` (Google Play: ``store_app``) lists every file but downloads
+        only the bound parts' files whose generation the lake does not hold, so one pull now fetches a new
+        part's whole history; the parts already covered are kept in ``pulls.backfilled.<connection id>``
+        (stream -> parts), so a restart queues nothing twice. A history pull of the same day already active
+        deduplicates it; the next scheduled pull then downloads the new part's files the same way."""
+        if not bound:
+            return
+        key = BACKFILLED_KEY + connection_id
+        stored = get_setting(self._engine, key)
+        done: dict[str, list[str]] = dict(stored) if isinstance(stored, dict) else {}
+        todo = [
+            declared
+            for declared in (spec.stream(p.stream) for p in planned)
+            if declared.cursor is Cursor.FILE_LISTING
+            and declared.backfill_depth_days > 0
+            and not bound <= set(done.get(declared.name, ()))
+        ]
+        if not todo:
+            return  # the steady state of every tick: one settings read
+        now = self._clock()
+        for declared in todo:
+            self._queue.enqueue(
+                JobKind.BACKFILL,
+                connection_id,
+                declared.name,
+                priority=Priority.BACKFILL,
+                now=now,
+                window=(now.date(), now.date()),
+            )
+            done[declared.name] = sorted(set(done.get(declared.name, ())) | bound)
+        set_setting(self._engine, key, done)
 
     def _requeue_owed(
         self, connection_id: str, owed: dict[str, list[list[Any]]], by_id: Mapping[int, Job]

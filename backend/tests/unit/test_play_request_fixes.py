@@ -123,6 +123,7 @@ def _connect(engine: Engine, master_key_file: Path) -> None:
     store = ProjectStore(engine)
     store.add_connection(CONNECTION, source="google_play", level="account", display_name="Google Play")
     store.set_connection_status(CONNECTION, "active")
+    store.bind(PROJECT, CONNECTION, "store_app", MAGIC_WEATHER)  # P11.41: the bucket reads bound apps only
     Vault(load_master_key(master_key_file).key, SqliteRecordStore(engine)).put(
         credential_record_id(CONNECTION), Secret("{}")
     )

@@ -179,7 +179,8 @@ async def test_app_store_connect_pulls_every_stream_of_the_team(
 async def test_google_play_pulls_every_stream_of_the_developer_account(
     engine: Engine, data_dir: Path, master_key_file: Path
 ) -> None:
-    _connect(engine, master_key_file, "conn-play", "google_play")
+    # P11.41: the bucket pulls read only bound apps' files (and account-wide files)
+    _connect(engine, master_key_file, "conn-play", "google_play", (("store_app", play_fake.MAGIC_WEATHER),))
     lake = data_dir / "lake"
     key = play_fake.docs_key()
     api = play_fake.FakeGooglePlayApi(developer=play_fake.docs_sample(), public_key=key.public_key())

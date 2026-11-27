@@ -1,6 +1,6 @@
 # C-05 Google Play
 
-> Last updated: 2026-11-27 — P11.40 · Source: blueprint §10.7 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-11-27 — P11.41 · Source: blueprint §10.7 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 - **Credential:** Service account. It is invited as a user in Play Console.
   - "View app information" (Global) for aggregate reports, prices and track releases (P7.12), "View financial data" (Global) for financial reports.
@@ -12,7 +12,7 @@
   - `reviews/`, `sales/`, `earnings/` (around the 5th of each month), `financial-stats/subscriptions/`, `subscriptions/cancellations/`
   - **Strategy:** Daily object listing. A file whose GCS `generation` has changed is downloaded again. The current and previous month's files change completely every time; each download is a new version.
   - UTF-16 → UTF-8. The column count is not trusted; mapping is done by header name.
-  - History: everything in the bucket.
+  - History: everything in the bucket, for the apps bound to a project (P11.41).
 - **Play Developer Reporting API:** Vitals only (crash, ANR, slow startup…). Daily (America/Los_Angeles) or hourly (UTC). 10 QPS. There is no install or acquisition data; the bucket is the only source.
 - **Android Publisher API:**
   - Voided purchases: last 30 days, daily pull with a 30-day overlap.
@@ -44,6 +44,16 @@ The connection test treats four permissions as optional, and so do the pulls: a 
 | Opening an edit (track releases) | `releases` |
 
 Per-app streams (`vitals_daily`, `voided_purchases`, `reviews`, `base_plan_prices`, `releases`) read the apps one by one. When one app fails with an optional 403 or a `RequestRejected`, that app is skipped and the other apps are read and written; the job then stops naming the skipped apps (at most 10 by name) and the first reason, so the stream's hold or one-time retry (P11.39) carries it. An optional permission wins over a rejected request in that reason. `vitals_daily`, `voided_purchases` and `reviews` write one pull per app, so the other apps' pulls are published as usual. A snapshot stream (`base_plan_prices`, `releases`) that skipped an app is written `complete = false`: it stays in the lake but is never published, because the missing app would read as "its rows ended" in `hist.product_prices` / `hist.app_builds`. When every app fails, nothing is written. A non-optional 403 (vitals) still stops the job at once and sets `auth_error`.
+
+## Bound apps only in the report bucket (P11.41)
+
+**Decision (default applied, 2026-11-27):** U-09, ADR-0021, [project isolation](../product/project-isolation.md) and this page do not make account-level raw data a design choice; for an account-level connection the user marks the part that belongs to the project. So the scheduler's report-bucket pulls download only the files of packages bound to a project through the connection (`store_app` bindings; the package is in each per-app file name). The pilot had one bound app and the bucket pulls read 8 other packages, the main source of its ~13,000 Play files and of a 2 h `stats_installs` pull.
+
+- **What narrows:** the per-app bucket families (`stats_installs`, `stats_ratings`, `stats_crashes`, `stats_store_performance`, `bucket_reviews`, `subscription_cancellations`). A file of an unbound package is not downloaded and its cursor does not move. Files that name no package (`sales_reports`, `earnings_reports`, `subscriptions_financial`) are account-wide and are always read, so the connection stays planned with nothing bound. `pull_bucket_to_lake` called without `packages` (dev record, the live check) still reads every package.
+- **What does not narrow:** discovery ("Find apps and campaigns") lists every app the service account sees. The per-app API streams (`vitals_daily`, `voided_purchases`, `reviews`, `base_plan_prices`, `releases`) still read every visible app; P11.41 covers the bucket only.
+- **Binding a package:** the connector declares `listing_selector = "store_app"`; each newly bound package queues one history pull (`backfill`, window today) of every bucket stream once ([framework](framework.md)). It downloads every listed file of the bound packages whose generation the lake does not hold, so the new package's whole history arrives in that pull; the other packages' files are skipped by the cursor. If a history pull of the same day is still running, the next daily scheduled pull downloads the new package's files the same way.
+- **Unbinding a package (U-04):** its lake files are kept, never deleted, and stay in the published `raw` views (`raw` carries no `project_id`). Its rows belong to no project in `core` (`project_id` from the bindings), so no project-scoped answer shows them; they stop updating until the package is bound again, and binding it again downloads only the generations the lake does not hold.
+- Acceptance test: `backend/tests/unit/test_play_bound_apps.py`.
 
 ## Base plan prices and releases (P7.12)
 
