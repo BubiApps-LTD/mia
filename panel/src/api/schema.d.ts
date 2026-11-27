@@ -1727,6 +1727,10 @@ export interface components {
             license: string;
             /** Name */
             name: string;
+            /** Open File Limit */
+            open_file_limit?: number | null;
+            /** Open File Warning */
+            open_file_warning?: string | null;
             /** Published At */
             published_at: string | null;
             /** State Revision */

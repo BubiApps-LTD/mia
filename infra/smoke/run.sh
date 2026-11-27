@@ -68,7 +68,7 @@ PY
 ok "GET /healthz on $addr"
 
 out=$(dc exec -T mia python - <infra/smoke/runtime_check.py 2>&1) || fail "${out:-runtime check failed}"
-ok "$out (uid 10001, read-only /, writable /data and /tmp, secret mounted, no-new-privileges, no capabilities)"
+ok "$out (uid 10001, read-only /, writable /data and /tmp, secret mounted, no-new-privileges, no capabilities, writer soft nofile >= 65536)"
 
 # P2.11: Playwright drives the setup wizard end to end in demo mode against the container (panel/e2e/wizard.spec.ts),
 # with an axe audit on every step. The browser runs on the host; the container stays as shipped.
@@ -110,6 +110,9 @@ token=$(printf '%s\n' "$out" | awk 'found { print; exit } /^token \(shown once/ 
 ok "docker exec mia mia mcp-token create"
 out=$(dc exec -T -e MIA_SMOKE_TOKEN="$token" mia python - <infra/smoke/mcp_read_tools.py 2>&1) \
   || fail "${out:-MCP read tool check failed}"
+ok "$out"
+# P11.29: the query worker the read tools started inherits the writer's raised open-file limit.
+out=$(dc exec -T mia python - worker <infra/smoke/runtime_check.py 2>&1) || fail "${out:-open-file limit check failed}"
 ok "$out"
 
 echo "verify:smoke PASS"

@@ -21,6 +21,7 @@ import logging
 import os
 from datetime import UTC, datetime
 from pathlib import Path
+from resource import RLIM_INFINITY
 from typing import Annotated, Final, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
@@ -33,6 +34,7 @@ from mia.mcp.tokens import endpoint_url
 from mia.panel_api.auth import require_session
 from mia.panel_api.logs import CAPACITY, LogBuffer
 from mia.panel_api.security import PanelAuth
+from mia.runtime import open_file_limit
 from mia.state import SqliteRecordStore
 from mia.state.generations import GenerationStore
 from mia.state.migrations import current_revision
@@ -152,6 +154,10 @@ class AboutInfo(_Body):
     lake_format_version: int
     last_upgrade: str | None = None
     """The last version change at startup (P10.06): ``<from> -> <to>`` and the pre-upgrade backup's name."""
+    open_file_limit: int | None = None
+    """The service's soft ``nofile`` limit (P11.29); ``None`` when unlimited."""
+    open_file_warning: str | None = None
+    """Set when the hard ``nofile`` limit is below 65,536: a lake of many pull files may not open."""
 
 
 class SettingsState(_Body):
@@ -303,6 +309,7 @@ def _state(request: Request) -> SettingsState:
     if not isinstance(auth, PanelAuth) or not isinstance(loaded, LoadedMasterKey):
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "the panel is starting")
     generation = GenerationStore(engine).current()
+    nofile = open_file_limit()
     return SettingsState(
         public_url=_public_url_settings(engine),
         backups=BackupSettings(
@@ -330,6 +337,8 @@ def _state(request: Request) -> SettingsState:
             published_at=None if generation is None else _iso(generation.published_at),
             lake_format_version=lake_format(folder / "lake") or LAKE_FORMAT_VERSION,
             last_upgrade=_last_upgrade(engine),
+            open_file_limit=None if nofile.soft == RLIM_INFINITY else nofile.soft,
+            open_file_warning=nofile.warning,
         ),
     )
 

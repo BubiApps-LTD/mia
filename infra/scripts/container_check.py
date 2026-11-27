@@ -5,7 +5,7 @@
 deploy/compose.yaml, service `mia`:
   user 10001 · read_only root · tmpfs /tmp · no-new-privileges · not privileged · every published port
   bound to 127.0.0.1 (remote access only through the HTTPS profile, S-09) · secret `mia_master_key`
-  declared and mounted · the only writable mount is /data.
+  declared and mounted · the only writable mount is /data · ulimits nofile soft and hard ≥ 65536 (P11.29).
 Dockerfile: multi-stage, the last stage runs as USER 10001, EXPOSE 8790.
 Remote access (P10.04, S-09, U-06): `mia` belongs to no profile and every other service declares one, so a
 plain `docker compose up` starts one container. Service `caddy` runs only under the `public` profile, with a
@@ -31,6 +31,7 @@ UID = '10001'
 PORT = '8790'
 SECRET = 'mia_master_key'
 WRITABLE = {'/data'}
+NOFILE_MIN = 65536
 
 
 def _mount_target(entry):
@@ -78,6 +79,7 @@ def check_compose(root):
         target, ro = _mount_target(entry)
         if target not in WRITABLE and not ro:
             p.append(f'{COMPOSE}: writable mount {target!r} not allowed (only /data and /tmp are writable)')
+    p += check_nofile(svc)
     if svc.get('profiles'):
         p.append(f'{COMPOSE}: `{SERVICE}` must not declare profiles: the default `up` starts it alone (U-06)')
     services = data.get('services') or {}
@@ -85,6 +87,20 @@ def check_compose(root):
         if name not in (SERVICE, PROXY) and not (isinstance(other, dict) and other.get('profiles')):
             p.append(f'{COMPOSE}: {name}: needs a profile; the default `up` starts only `{SERVICE}` (U-06)')
     return p + check_proxy(services.get(PROXY))
+
+
+def check_nofile(svc):
+    """P11.29: a lake of many pull files needs a high open-file limit; the compose file must set it."""
+    nofile = (svc.get('ulimits') or {}).get('nofile') if isinstance(svc.get('ulimits'), dict) else None
+    if isinstance(nofile, dict):
+        values = [nofile.get('soft'), nofile.get('hard')]
+    else:
+        values = [nofile, nofile]
+    try:
+        ok = all(int(v) >= NOFILE_MIN for v in values)
+    except (TypeError, ValueError):
+        ok = False
+    return [] if ok else [f'{COMPOSE}: ulimits nofile soft and hard must be at least {NOFILE_MIN} (got {nofile!r})']
 
 
 def _source(entry):

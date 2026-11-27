@@ -1,11 +1,12 @@
 # Deployment
 
-> Last updated: 2026-11-02 — P12.04 · Source: blueprint §16.1 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-11-27 — P11.29 · Source: blueprint §16.1 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 - **Image:** `ghcr.io/bubiapps-ltd/mia:<semver>` (multi-arch: amd64, arm64). Target size < 600 MB ([ADR-0028](../architecture/adr/0028-pyarrow-and-600-mb-image-limit.md)). Cosign signature and SBOM, built by the maintainer-dispatched [release workflow](../product/open-source.md#release-workflow) (P12.04).
 - **Compose file** (`deploy/compose.yaml` in the repo):
   - `mia` service; volume `mia-data:/data`; secret `mia_master_key`; port `127.0.0.1:8790:8790`; `read_only: true`, `tmpfs: /tmp`, `user: 10001`, `security_opt: no-new-privileges`.
   - `cap_drop: [ALL]`; the secret file is `${MIA_MASTER_KEY_FILE:-./mia_master_key}` next to the compose file (`deploy/.gitignore` keeps it out of git); `MIA_IMAGE` overrides the image (local builds use `mia:dev`).
+  - `ulimits: nofile: {soft: 65536, hard: 65536}` (P11.29): DuckDB scans every Parquet file of a raw stream at once, and the usual soft limit of 1,024 failed every rebuild on the pilot's lake of about 13,000 Play pull files ("Too many open files"). At startup `mia.runtime.raise_nofile()` lifts the soft limit to the hard one (at most 1,048,576; no privilege needed, so the non-root user and `cap_drop: [ALL]` stay), in `create_app` before the query worker starts (it inherits the limit) and again in the worker's `main()`. When the hard limit is below 65,536 the writer logs a warning and Settings → About shows it. `container:check` requires the key; `verify:smoke` checks the writer's and the query worker's soft limit in the container.
   - S-07 is enforced by `container:check`; the live check (P0.05) showed uid 10001, read-only `/` and `/app`, writable `/data` and `/tmp`, `NoNewPrivs: 1`, no effective capabilities, healthy `/healthz`.
   - Plain Compose bind-mounts file secrets with the host owner and mode, so a `0400` key file must be owned by uid 10001 on the host to be readable inside the container; `install.sh` does this through Docker, the manual README steps with `sudo chown`.
   - `public` profile (P10.04): a `caddy` service with automatic HTTPS for `MIA_DOMAIN`, configured by `deploy/Caddyfile`; `docker compose --profile public up -d` starts it, a plain `up` starts `mia` alone. Guides for Caddy, Cloudflare Tunnel and Tailscale Funnel: [remote access](remote-access.md).

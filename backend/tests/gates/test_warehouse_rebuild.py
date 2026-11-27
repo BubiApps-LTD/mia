@@ -16,10 +16,12 @@ import itertools
 import time
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Protocol
 
 import pytest
 
+from tests._many_pulls import run_limited, write_many_pulls
 from tests.gates._real import real_impl
 
 RawRow = tuple[str, str, int, str]  # (partition, key, source_revision, value)
@@ -171,3 +173,26 @@ def test_real_builder_rebuilds_identically() -> None:
 )
 def test_checks_fail_on_a_broken_builder(probe: Builder, caught: set[str]) -> None:
     assert caught <= set(violations(probe))
+
+
+# --- P11.29: a lake of many pull files and the open-file limit --------------------------------------------
+
+MANY_FILES = 3_000
+"""The pilot lake held about 13,000 Play bucket pull files; 3,000 already exhaust a soft nofile of 512."""
+
+
+def test_rebuild_of_many_pull_files_needs_the_raised_open_file_limit(tmp_path: Path) -> None:
+    # The pilot's failure, reproduced: the build connection's parallel scan of one raw stream opens more
+    # Parquet files than a soft nofile of 512 allows; after raise_nofile() the same process builds the
+    # store install models. The build threads are pinned, so the result does not depend on the CPU count.
+    lake = tmp_path / "lake"
+    write_many_pulls(lake, MANY_FILES)
+    target = str(tmp_path / "mia.duckdb")
+    low = run_limited(512, "build", str(lake), target, "2")
+    assert "Too many open files" in str(low.get("error")), low
+    raised = run_limited(512, "build", str(lake), target, "2", "raise")
+    assert "error" not in raised, raised
+    tables = raised["tables"]
+    assert isinstance(tables, list)
+    assert {"core.store_installs_daily", "hist.store_installs_daily_versions"} <= set(tables)
+    assert raised["raw_rows"] == MANY_FILES

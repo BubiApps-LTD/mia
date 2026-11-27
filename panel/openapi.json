@@ -42,6 +42,28 @@
             "title": "Name",
             "type": "string"
           },
+          "open_file_limit": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Open File Limit"
+          },
+          "open_file_warning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Open File Warning"
+          },
           "published_at": {
             "anyOf": [
               {

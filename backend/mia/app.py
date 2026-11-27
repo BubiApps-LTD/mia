@@ -55,6 +55,7 @@ from mia.panel_api.spa import mount_spa
 from mia.panel_api.spa import panel_dir as configured_panel_dir
 from mia.repos import REPO_BUCKET, RepoSync
 from mia.repos.read import RepoReader
+from mia.runtime import raise_nofile
 from mia.scheduler import Handler, JobKind, JobQueue, Scheduler, StreamPlan
 from mia.state import data_dir as configured_data_dir
 from mia.state import open_state, state_path
@@ -106,6 +107,7 @@ def create_app(
     saved connections' pulls (P11.13).
     """
     install_log_redaction()  # S-01: every log record of the process is scrubbed of known secrets
+    raise_nofile()  # P11.29: before the query worker is spawned, so it inherits the raised limit
     proxies = (
         parse_trusted_proxies(trusted_proxies)
         if trusted_proxies is not None

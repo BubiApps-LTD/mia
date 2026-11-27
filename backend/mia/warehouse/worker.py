@@ -39,6 +39,8 @@ from typing import Any, Final
 
 import duckdb
 
+from mia.runtime import raise_nofile
+
 MAX_EXECUTION_TIME_MS: Final = 120_000
 """Instance-wide ceiling of a query (docs/mcp/sandbox.md); shorter timeouts are the caller's."""
 
@@ -72,6 +74,24 @@ def default_limits() -> WorkerLimits:
     """The worker's share (docs/operations/performance.md): 40% of RAM and half of the cores."""
     mib = max(256, int(_memory_bytes() * 0.4) // (1024 * 1024))
     return WorkerLimits(memory_limit=f"{mib}MB", threads=max(1, (os.cpu_count() or 2) // 2))
+
+
+@dataclass(frozen=True)
+class BuildLimits:
+    """The writer's warehouse rebuild connection (P11.29): bounded like the worker, not DuckDB's defaults
+    (every core and 80% of RAM). Fewer threads also keep fewer Parquet files open at once."""
+
+    memory_limit: str = "1GB"
+    threads: int = 2
+
+    def config(self) -> dict[str, str | int | bool | float | list[str]]:
+        return {"memory_limit": self.memory_limit, "threads": self.threads}
+
+
+def default_build_limits() -> BuildLimits:
+    """The rebuild's share (docs/operations/performance.md): 40% of RAM and half of the cores."""
+    worker = default_limits()
+    return BuildLimits(memory_limit=worker.memory_limit, threads=worker.threads)
 
 
 def _sql_str(value: str | Path) -> str:
@@ -118,7 +138,13 @@ def _emit(out: dict[str, Any]) -> None:
     sys.stdout.flush()
 
 
+OPEN_FILE_LIMIT_MESSAGE: Final = "the lake has more files than this server's open-file limit allows"
+
+
 def _error(exc: BaseException, **extra: Any) -> dict[str, Any]:
+    if "too many open files" in str(exc).lower():  # P11.29: EMFILE while scanning many pull files
+        message = f"{OPEN_FILE_LIMIT_MESSAGE} (docs/operations/deployment.md, ulimits)"
+        return {"event": "error", "error": "OpenFileLimit", "message": message, **extra}
     return {"event": "error", "error": type(exc).__name__, "message": str(exc)[:500], **extra}
 
 
@@ -215,6 +241,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--max-execution-time-ms", type=int, default=MAX_EXECUTION_TIME_MS)
     ap.add_argument("--max-temp-directory-size", default=WorkerLimits.max_temp_directory_size)
     args = ap.parse_args(argv)
+    raise_nofile()  # P11.29: the writer raised it already; this keeps a worker started on its own safe
     limits = WorkerLimits(
         args.memory_limit, args.threads, args.max_execution_time_ms, args.max_temp_directory_size
     )

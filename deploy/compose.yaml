@@ -23,6 +23,12 @@ services:
       - no-new-privileges:true
     cap_drop:
       - ALL
+    ulimits:
+      # P11.29: DuckDB scans every Parquet file of a raw stream at once; a lake of thousands of pull files
+      # needs more than the usual 1,024 open files (docs/operations/deployment.md).
+      nofile:
+        soft: 65536
+        hard: 65536
     ports:
       - "127.0.0.1:8790:8790"
     environment:

@@ -55,6 +55,8 @@ class FakeSettings {
       published_at: "2026-10-31T09:00:00Z",
       lake_format_version: 1,
       last_upgrade: null,
+      open_file_limit: 65536,
+      open_file_warning: null,
     },
   };
   sessions: SessionInfo[] = [
@@ -580,7 +582,21 @@ describe("settings page", () => {
     expect(details).not.toBeNull();
     expect(details).toHaveTextContent("State schema");
     expect(details).toHaveTextContent("Published snapshot4");
+    expect(details).toHaveTextContent("Open-file limit65536");
     expect(details).not.toHaveAttribute("open");
+    expect(within(about).queryByRole("note")).toBeNull();
+  });
+
+  it("warns on About when the server's open-file limit is low (P11.29)", async () => {
+    const server = new FakeSettings();
+    server.state.about.open_file_limit = 4096;
+    server.state.about.open_file_warning =
+      "The open-file limit of this server is 4096; MIA needs at least 65536.";
+    renderPanel(server, "/settings/about");
+    const about = await section("About");
+    const note = within(about).getByRole("note");
+    expect(note).toHaveTextContent("The open-file limit of this server is low.");
+    expect(note).toHaveTextContent("MIA needs at least 65536.");
   });
 
   it("is linked from the sidebar (P13.04)", async () => {

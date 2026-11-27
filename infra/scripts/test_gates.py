@@ -163,6 +163,8 @@ services:
     security_opt:
       - no-new-privileges:true
     cap_drop: [ALL]
+    ulimits:
+      nofile: {soft: 65536, hard: 65536}
     ports:
       - "127.0.0.1:8790:8790"
     volumes:
@@ -222,6 +224,9 @@ def test_container(root):
         'writable mount': _mia('      - mia-data:/data\n',
                                                '      - mia-data:/data\n      - ./x:/app\n'),
         'privileged': _mia('read_only: true', 'read_only: true\n    privileged: true'),
+        # P11.29: the open-file limit is required, and a low one is refused
+        'ulimits nofile': _mia('    ulimits:\n      nofile: {soft: 65536, hard: 65536}\n', ''),
+        'nofile soft and hard': _mia('soft: 65536, hard: 65536', 'soft: 1024, hard: 65536'),
     }
     for needle, text in bad.items():
         write(root, 'deploy/compose.yaml', text)
