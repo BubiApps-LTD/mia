@@ -1,6 +1,6 @@
 # Storage, layers and retention
 
-> Last updated: 2026-11-27 — P11.33 · Source: blueprint §8.1, §8.2, §8.9 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-11-27 — P11.53 · Source: blueprint §8.1, §8.2, §8.9 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Why DuckDB + Parquet + SQLite (D-03)
 
@@ -39,7 +39,7 @@ Implementation: `backend/mia/lake/writer.py` (P1.04, PyArrow per [ADR-0028](../a
 - Every row gets `source`, `stream`, `account_id`, `pulled_at` (UTC), `pull_id` and `source_revision` (the source's own column if present, else the pull's); these names and `project_id` are rejected in a connector schema (V-02, U-09).
 - Files are written as `.<name>.tmp`, fsynced, made read-only (`0440`) and renamed; the pull manifest entry (`_manifest/source=…/stream=…/account=…/pull=….json`: window, revision, `complete`, API version, content hash, rows, status, files with size and SHA-256) is committed last the same way. Only files listed in the manifest are visible; a failed pull removes its own files and `sweep()` removes crash leftovers (temporary and unlisted files). Committed files are never rewritten (V-01).
 - **Lake format (P10.06):** `lake/_format.json` names the lake's `lake_format_version` (1); the startup refuses a newer format and converts an older one after a pre-upgrade backup ([upgrade](../operations/upgrade-diagnostics.md)).
-- **No file for unchanged content (V-08):** a complete pull whose content hash (SHA-256 of the Arrow schema and the IPC serialization of the batches as delivered) equals the newest earlier complete pull of the same source, stream, account and window is recorded as `unchanged` with `same_as` and writes no file. An empty complete pull is an explicit `empty` record. An incomplete pull (`complete = false`, truncated pagination) is written but is never a baseline and never published (P1.05).
+- **No file for unchanged content (V-08):** a complete pull whose content hash (SHA-256 of the Arrow schema and the IPC serialization of the batches as delivered) equals the newest earlier complete pull of the same source, stream, account and window is recorded as `unchanged` with `same_as` and writes no file. An empty complete pull is an explicit `empty` record. An incomplete pull (`complete = false`, truncated pagination) is written but is never a baseline and never published (P1.05). **Baseline cache (P11.53):** the writer process keeps, per partition, the newest complete pull of each window (and the pull holding its data), the partition's compaction records and the lake's retention and erasure records; a pull adds its own record, and a manifest folder that changed otherwise (inode or modification time, or a compaction, retention or erasure record committed through `commit_file` in this process) is listed again and only its unseen records are parsed (a vanished record, e.g. after a restore, resets the entry). So a write no longer reads the whole manifest and costs about the same at 13,000 files as at 10; the dedupe rule is unchanged. Other processes write the lake only while the service is stopped (`offline`).
 
 ## Replacement rules (V-02)
 

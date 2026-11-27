@@ -317,3 +317,49 @@ def test_lake_coverage_counts_the_windows_of_complete_pulls_per_connection(
     assert coverage.covered_days("conn-both", "insights_daily") == {date(2026, 10, 1), date(2026, 10, 2)}
     assert coverage.covered_days("conn-any", "other_stream") == set()
     assert coverage.covered_days("conn-unknown", "insights_daily") == set()
+
+
+def test_baseline_cache_keeps_the_dedupe_without_reading_the_whole_manifest(
+    lake: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """P11.53: the same content written twice still writes no second file, also across writer instances (one
+    per pull job), and the baseline no longer reads the whole manifest per pull."""
+    clock = Clock()
+    first = LakeWriter(lake, clock=clock).write_pull(META, SCHEMA, [OCT, SEP])
+
+    def whole_manifest(_lake: Path) -> None:
+        raise AssertionError("the baseline read the whole manifest")
+
+    monkeypatch.setattr("mia.lake.writer.LakeIndex.read", whole_manifest)
+    second = LakeWriter(lake, clock=clock).write_pull(META, SCHEMA, [OCT, SEP])
+    third = LakeWriter(lake, clock=clock).write_pull(META, SCHEMA, [OCT, SEP])
+    assert (second.status, second.same_as, second.files) == ("unchanged", first.pull_id, ())
+    assert (third.status, third.same_as) == ("unchanged", first.pull_id)
+    assert len(parquet_files(lake)) == 2
+
+    changed = LakeWriter(lake, clock=clock).write_pull(META, SCHEMA, [OCT])
+    assert changed.status == "written"
+    again = LakeWriter(lake, clock=clock).write_pull(META, SCHEMA, [OCT])
+    assert (again.status, again.same_as) == ("unchanged", changed.pull_id)
+    assert len(parquet_files(lake)) == 3
+
+
+def test_baseline_cache_sees_records_written_by_others_and_a_restore(lake: Path) -> None:
+    """A pull record another writer committed is the next baseline; a lake restored to an earlier state (a
+    record vanished) resets the cache instead of deduping against a pull that is gone."""
+    import shutil
+
+    clock = Clock()
+    writer = LakeWriter(lake, clock=clock)
+    writer.write_pull(META, SCHEMA, [SEP])
+    snapshot = lake.parent / "snapshot"
+    shutil.copytree(lake, snapshot)
+    other = LakeWriter(lake, clock=clock).write_pull(META, SCHEMA, [OCT])
+    assert writer.write_pull(META, SCHEMA, [OCT]).same_as == other.pull_id
+
+    for path in lake.rglob("*"):
+        path.chmod(0o700)
+    shutil.rmtree(lake)
+    shutil.copytree(snapshot, lake)  # the restore: the OCT pulls are gone
+    restored = writer.write_pull(META, SCHEMA, [OCT])
+    assert restored.status == "written", "no baseline against a pull the restore removed"

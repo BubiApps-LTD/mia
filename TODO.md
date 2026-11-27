@@ -223,7 +223,7 @@ infra/scripts/gate verify:smoke
 - [x] **P11.51 — Connections with nothing bound are not scheduled.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1151--connections-with-nothing-bound-are-not-scheduled).
 - [x] **P11.52 — Streams that cannot have data are not scheduled.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1152--streams-that-cannot-have-data-are-not-scheduled).
 - [x] ⛓P11.34 **P11.35 — Scheduler work runs off the event loop.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1135--scheduler-work-runs-off-the-event-loop). Kritik yol.
-- [ ] **P11.53 — Lake writes stay linear as the lake grows.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1153--lake-writes-stay-linear-as-the-lake-grows). Kritik yol.
+- [x] **P11.53 — Lake writes stay linear as the lake grows.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1153--lake-writes-stay-linear-as-the-lake-grows). Kritik yol.
 - [ ] ⛓P11.33,P11.34 **P11.36 — Fair job dispatch across sources.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1136--fair-job-dispatch-across-sources).
 - [ ] ⛓P11.32 **P11.37 — Stable per-stream sync health.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1137--stable-per-stream-sync-health). Kritik yol.
 - [ ] ⛓P11.37,P11.50,P11.51 **P11.54 — The panel shows stable per-stream sync health.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1154--the-panel-shows-stable-per-stream-sync-health).

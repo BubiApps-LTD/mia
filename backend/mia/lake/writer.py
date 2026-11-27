@@ -32,6 +32,13 @@ Compaction and retention (P1.15, ``mia.lake.compaction``) and erasure (P7.09, ``
 their own records; the live files are those
 of ``LakeIndex`` (``mia.lake.manifest``), which ``visible_files`` and ``sweep`` follow.
 
+Baseline cache (P11.53): finding the baseline no longer reads the whole manifest per pull. The writer process
+keeps, per lake partition, the newest complete pull of each window, the partition's compaction records and the
+lake's retention and erasure records. A pull adds its own record to the cache; a folder that something else
+changed (its inode or modification time moved, or a compaction, retention or erasure record was committed in
+this process) is listed again and only the records not yet seen are parsed. So a write costs about the same at
+13,000 files as at 10. A record that disappeared (a restore) resets the entry. The dedupe rule is unchanged.
+
 Only the writer process calls this (T-01); writes of one stream are not concurrent.
 """
 
@@ -39,9 +46,10 @@ import hashlib
 import json
 import os
 import re
+import threading
 import uuid
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Final
@@ -52,7 +60,17 @@ import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
 from mia.lake.barrier import publishing
-from mia.lake.manifest import MANIFEST_DIR, LakeFile, LakeIndex, PullRecord, Status
+from mia.lake.manifest import (
+    MANIFEST_DIR,
+    RETENTION_DIR,
+    CompactionRecord,
+    ErasureRecord,
+    LakeFile,
+    LakeIndex,
+    PullRecord,
+    RetentionRecord,
+    Status,
+)
 from mia.lake.suppression import drop_suppressed, load_suppression
 
 PROVENANCE: Final = ("source", "stream", "account_id", "pulled_at", "pull_id")
@@ -104,7 +122,17 @@ def fsync_dir(path: Path) -> None:
 
 
 def commit_file(tmp: Path, final: Path) -> None:
-    """fsync, make read-only and rename ``tmp`` to ``final``; ``final`` must not exist (write-once)."""
+    """fsync, make read-only and rename ``tmp`` to ``final``; ``final`` must not exist (write-once).
+
+    A JSON record committed here (compaction, retention, erasure) makes the baseline cache check its folders
+    again (P11.53).
+    """
+    _commit(tmp, final)
+    if final.suffix == ".json":
+        _BASELINES.changed()
+
+
+def _commit(tmp: Path, final: Path) -> None:
     with tmp.open("rb") as fh:
         os.fsync(fh.fileno())
     os.chmod(tmp, FILE_MODE)
@@ -142,6 +170,7 @@ class LakeWriter:
         self.lake = lake
         self._clock = clock
         self._new_id = new_id
+        self._token: int | None = None  # the baseline cache's token of the running pull (P11.53)
 
     # -- reading the manifest -------------------------------------------------------------------------------
 
@@ -217,6 +246,7 @@ class LakeWriter:
             raise LakeWriteError("pulled_at must be an aware UTC datetime")
         pulled_at = pulled_at.astimezone(UTC)
         pull_id = self._new_id()
+        self._token = None
         name = f"pull={pulled_at.strftime(_STAMP)}-{pull_id}"
         out_schema = self._output_schema(schema)
 
@@ -366,8 +396,24 @@ class LakeWriter:
         """The newest earlier complete pull of the same window, if its content is identical.
 
         A pull whose rows are no longer all in the lake (deleted by retention, or thinned by ``compact
-        --versions``) is never a baseline: the new pull then writes its own file.
+        --versions``) is never a baseline: the new pull then writes its own file. Served from the baseline
+        cache (P11.53); the full manifest read is the fallback when the cache cannot decide.
         """
+        partition = self._partition(meta.source, meta.stream, meta.account_id)
+        window = (meta.window_start, meta.window_end)
+        found = _BASELINES.lookup(self.lake, partition, window)
+        if found is None:
+            return self._baseline_full(meta, content_hash)
+        newest, index, self._token = found
+        if newest is None or newest.content_hash != content_hash:
+            return None
+        lost = index.lost_rows()
+        if newest.pull_id in lost or (newest.same_as is not None and newest.same_as in lost):
+            return None
+        return newest
+
+    def _baseline_full(self, meta: PullMeta, content_hash: str) -> PullRecord | None:
+        """``_baseline`` over the whole manifest (the pre-P11.53 path)."""
         lost = self.index().lost_rows()
         same_window = [
             r
@@ -386,10 +432,195 @@ class LakeWriter:
         folder.mkdir(mode=FOLDER_MODE, parents=True, exist_ok=True)
         final = folder / f"{name}.json"
         tmp = folder / f".{final.name}.tmp"
+        before = _sig(folder)  # before the temporary file, which changes the folder too
         tmp.write_text(json.dumps(record.to_json(), sort_keys=True), encoding="utf-8")
         try:
             with publishing(self.lake.parent):  # P10.05: a backup snapshot never sees half a pull
-                commit_file(tmp, final)
+                _commit(tmp, final)
+                after = _sig(folder)
         except BaseException:
             tmp.unlink(missing_ok=True)
             raise
+        if self._token is not None:
+            _BASELINES.committed(self.lake, partition, final.name, record, self._token, before, after)
+
+
+# -- baseline cache (P11.53) ---------------------------------------------------------------------------------
+
+_Window = tuple[date | None, date | None]
+_Sig = tuple[int, int] | None
+
+
+def _order(r: PullRecord) -> tuple[datetime, str]:
+    return (r.pulled_at, r.pull_id)
+
+
+def _sig(folder: Path) -> _Sig:
+    """The folder's inode and modification time: it changes when a record is added or the folder replaced."""
+    try:
+        st = os.stat(folder)
+    except FileNotFoundError:
+        return None
+    return (st.st_ino, st.st_mtime_ns)
+
+
+def _new_records(folder: Path, seen: set[str]) -> tuple[list[tuple[str, dict[str, Any]]], bool]:
+    """The committed JSON records of ``folder`` not in ``seen``, and whether every seen one is still there.
+
+    One directory listing; only the new records are read.
+    """
+    try:
+        names = {n for n in os.listdir(folder) if n.endswith(".json") and not n.startswith(".")}
+    except FileNotFoundError:
+        names = set()
+    intact = seen <= names
+    fresh = sorted(names if not intact else names - seen)
+    return [(n, json.loads((folder / n).read_text(encoding="utf-8"))) for n in fresh], intact
+
+
+@dataclass
+class _Partition:
+    """What the baseline needs of one (source, stream, account) partition."""
+
+    sig: _Sig = None
+    epoch: int = -1
+    seen: set[str] = field(default_factory=set)
+    newest: dict[_Window, PullRecord] = field(default_factory=dict)
+    """The newest complete pull of each window."""
+    holder: dict[_Window, PullRecord] = field(default_factory=dict)
+    """The newest complete pull of each window that holds its data (status other than ``unchanged``)."""
+    compactions: list[CompactionRecord] = field(default_factory=list)
+
+    def add(self, name: str, data: dict[str, Any]) -> None:
+        if name.startswith("compact="):
+            self.compactions.append(CompactionRecord.from_json(data))
+        elif name.startswith("pull="):
+            self.add_pull(name, PullRecord.from_json(data))
+        self.seen.add(name)
+
+    def add_pull(self, name: str, r: PullRecord) -> None:
+        self.seen.add(name)
+        if not r.complete:
+            return
+        window = (r.window_start, r.window_end)
+        if (cur := self.newest.get(window)) is None or _order(r) > _order(cur):
+            self.newest[window] = r
+        if r.status != "unchanged" and ((h := self.holder.get(window)) is None or _order(r) > _order(h)):
+            self.holder[window] = r
+
+
+@dataclass
+class _Records:
+    """The lake's retention and erasure records (few; the V-01 exceptions)."""
+
+    sig: _Sig = None
+    epoch: int = -1
+    seen: set[str] = field(default_factory=set)
+    retentions: list[RetentionRecord] = field(default_factory=list)
+    erasures: list[ErasureRecord] = field(default_factory=list)
+
+    def add(self, name: str, data: dict[str, Any]) -> None:
+        if name.startswith("retention="):
+            self.retentions.append(RetentionRecord.from_json(data))
+        elif name.startswith("erasure="):
+            self.erasures.append(ErasureRecord.from_json(data))
+        self.seen.add(name)
+
+
+class _BaselineCache:
+    """Per writer process: the baseline facts of each lake partition, refreshed incrementally (P11.53).
+
+    An entry is trusted while its folder's inode and modification time are unchanged and no other record
+    (compaction, retention, erasure: anything committed through ``commit_file``) was committed in this
+    process since it was read; otherwise the folder is listed again and only the new records are parsed. A
+    record that vanished (a restore) resets the entry. A pull of this writer adds its own record without a
+    listing when nothing else changed the folder meanwhile.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._epoch = 0
+        self._partitions: dict[tuple[str, Path], _Partition] = {}
+        self._records: dict[str, _Records] = {}
+
+    def changed(self) -> None:
+        """Another record was committed: every entry is checked against its folder again."""
+        with self._lock:
+            self._epoch += 1
+
+    def lookup(
+        self, lake: Path, partition: Path, window: _Window
+    ) -> tuple[PullRecord | None, LakeIndex, int] | None:
+        """The newest complete pull of ``window``, an index that decides whether it lost rows, and a token.
+
+        The index holds that pull (and the pull holding its data), the partition's compactions and the lake's
+        retention and erasure records: exactly what ``LakeIndex.lost_rows`` reads for those pulls. None when
+        the cache cannot tell which pull holds the newest pull's data (the full read decides then).
+        """
+        root = os.path.abspath(lake)
+        with self._lock:
+            part = self._refresh(
+                self._partitions, (root, partition), lake / MANIFEST_DIR / partition, _Partition
+            )
+            records = self._refresh(self._records, root, lake / RETENTION_DIR, _Records)
+            newest = part.newest.get(window)
+            pulls: tuple[PullRecord, ...] = ()
+            if newest is not None:
+                pulls = (newest,)
+                if newest.same_as is not None:
+                    holder = part.holder.get(window)
+                    if holder is None or holder.pull_id != newest.same_as:
+                        return None
+                    pulls = (newest, holder)
+            index = LakeIndex(
+                lake,
+                pulls,
+                tuple(sorted(part.compactions, key=lambda c: (c.compacted_at, c.compaction_id))),
+                tuple(records.retentions),
+                tuple(sorted(records.erasures, key=lambda e: (e.at, e.erasure_id))),
+            )
+            return newest, index, self._epoch
+
+    def committed(
+        self,
+        lake: Path,
+        partition: Path,
+        name: str,
+        record: PullRecord,
+        token: int,
+        before: _Sig,
+        after: _Sig,
+    ) -> None:
+        """This writer committed ``record``; ``before``/``after``: the folder signature around the commit."""
+        with self._lock:
+            part = self._partitions.get((os.path.abspath(lake), partition))
+            if part is None or token != self._epoch or part.epoch != token or part.sig != before:
+                return  # something else changed the folder meanwhile: the next lookup lists it
+            part.add_pull(name, record)
+            part.sig = after
+
+    def _refresh[E: (_Partition, _Records)](
+        self, entries: dict[Any, E], key: Any, folder: Path, make: Callable[[], E]
+    ) -> E:
+        sig = _sig(folder)  # taken before the listing: a record added after it changes the signature
+        entry = entries.get(key)
+        if entry is not None and entry.sig == sig and entry.epoch == self._epoch:
+            return entry
+        if entry is None:
+            entry = make()
+        fresh, intact = _new_records(folder, entry.seen)
+        if not intact:  # a record vanished (a restore): start over
+            entry = make()
+        for name, data in fresh:
+            entry.add(name, data)
+        entry.sig, entry.epoch = sig, self._epoch
+        entries[key] = entry
+        return entry
+
+    def clear(self) -> None:
+        with self._lock:
+            self._partitions.clear()
+            self._records.clear()
+
+
+_BASELINES: Final = _BaselineCache()
