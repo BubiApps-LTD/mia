@@ -102,6 +102,32 @@ def test_runlog_history_finds_a_row_moved_by_rotation():
     assert _latest_runlog_stamp(history, 'P12.13') == '2026-11-03T09:02Z', _latest_runlog_stamp(history, 'P12.13')
 
 
+def reopened_but_checked(todo, runlog):
+    """Tasks whose newest RUNLOG row is REOPENED but whose TODO box is still checked."""
+    latest = {}
+    for line in runlog.splitlines():
+        cells = [c.strip() for c in line.strip().strip('|').split('|')]
+        if len(cells) > 3 and re.fullmatch(r'P\d+\.\d+', cells[2]):
+            latest[cells[2]] = cells[3]
+    checked = set(re.findall(r'^- \[x\][^*]*\*\*(P\d+\.\d+) ', todo, re.M))
+    return sorted(t for t, status in latest.items() if status.startswith('REOPENED') and t in checked)
+
+
+def test_a_reopened_task_is_not_checked():
+    # P11.03 review regression: the box stayed [x] although two of the task's four acceptance checks were only
+    # moved to new tasks; the correction row reopens it and the box must follow
+    problems = reopened_but_checked(_read('TODO.md'), _runlog_history(ROOT))
+    assert not problems, f'reopened in RUNLOG but checked in TODO: {problems}'
+
+
+def test_reopened_check_catches_a_checked_box():
+    head = '| UTC | Session | Task | Result | Handoff |\n|---|---|---|---|---|\n'
+    runlog = head + '| t1 | s | P9.01 | DONE | x |\n| t2 | s | P9.01 | REOPENED | x |\n| t3 | s | P9.02 | DONE | x |\n'
+    todo = '- [x] \u26d3P8.01 **P9.01 \u2014 a.**\n- [x] **P9.02 \u2014 b.**\n'
+    assert reopened_but_checked(todo, runlog) == ['P9.01'], reopened_but_checked(todo, runlog)
+    assert reopened_but_checked(todo.replace('[x] \u26d3', '[ ] \u26d3'), runlog) == []
+
+
 def test_recording_runlog_row_is_not_stamped_before_the_session():
     transcript = _read('site/recordings/demo-session.json')
     session = max(re.findall(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}', transcript))

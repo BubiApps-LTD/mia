@@ -106,6 +106,7 @@ Pilot server on this machine (compose project `mia-pilot`, key in `~/.config/mia
   - every bound connection syncs at its interval ("Sync every" if P11.45 is merged; a K4 row otherwise) and its backfill completes;
   - friction is recorded per step.
 - **Acceptance:** the checks above recorded in the RUNLOG row with numbers and times; open problems become TODO tasks.
+- **Status (reopened 2026-11-27T21:45Z):** redeployed at 21:23Z and check 1 passed (gen 755 at 21:37:29Z). Still to verify, read-only, after 2026-11-28T01:00Z and once P11.66 clears Play's stale `auth_error`: `analytics_downloads_daily`/`analytics_engagement_daily` finish `done` via the S3 segment host; each bound connection is pulled at its Sync every interval; the ASC backfill (1,050 queued at 21:38Z) and the Play backfill drain; the next `lake_maintenance` releases replaced files (the 21:25Z run deferred release over the old container's rebuild tmp). These checks were briefly split out as P11.67 and are folded back here.
 - **Touches:** U-06, ADR-0033. Docs: `docs/product/pilot-apps.md` (pilot server), `docs/operations/deployment.md` if the redeploy steps change.
 - Source: P11 pilot plan; redeploy step from the pilot sync investigation 2026-11-27 (owner report).
 
