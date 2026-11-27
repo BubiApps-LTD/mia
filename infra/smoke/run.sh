@@ -29,8 +29,16 @@ chmod 0444 "$tmp/mia_master_key"
 export MIA_IMAGE=${MIA_IMAGE:-mia:dev} MIA_MASTER_KEY_FILE="$tmp/mia_master_key"
 
 dc() { docker compose -p "$project" -f deploy/compose.yaml -f infra/smoke/compose.smoke.yaml "$@"; }
+# Full Chromium binds $TMPDIR/org.chromium.Chromium.XXXXXX/SingletonSocket and aborts (SIGABRT) when that
+# path is longer than a socket path holds (107 bytes), as under a deep worktree's TMPDIR. Playwright then
+# gets a short link to the run's own temp folder, so its files stay there and the link goes with cleanup.
+browser_tmp=$tmp browser_link=
+if [ $(( ${#tmp} + 46 )) -gt 107 ]; then
+  browser_link=$(mktemp -u /tmp/mia-pw.XXXXXX) && ln -s "$tmp" "$browser_link" && browser_tmp=$browser_link
+fi
 cleanup() {
   dc down -v --remove-orphans >/dev/null 2>&1 || echo "verify:smoke WARN — docker compose down -v failed for $project"
+  [ -z "$browser_link" ] || rm -f "$browser_link"
   rm -rf "$tmp"
 }
 trap cleanup EXIT
@@ -78,18 +86,18 @@ export COREPACK_ENABLE_DOWNLOAD_PROMPT=0
   || { tail -20 "$tmp/pnpm.log" | sed 's/^/    /'; fail "pnpm install for the wizard E2E failed"; }
 (cd panel && "${pnpm[@]}" exec playwright install chromium) >"$tmp/browser.log" 2>&1 \
   || { tail -20 "$tmp/browser.log" | sed 's/^/    /'; fail "playwright install chromium failed"; }
-(cd panel && MIA_E2E_BASE_URL="http://$addr" "${pnpm[@]}" exec playwright test --project wizard) >"$tmp/e2e.log" 2>&1 \
+(cd panel && TMPDIR="$browser_tmp" MIA_E2E_BASE_URL="http://$addr" "${pnpm[@]}" exec playwright test --project wizard) >"$tmp/e2e.log" 2>&1 \
   || { tail -60 "$tmp/e2e.log" | sed 's/^/    /'; fail "Playwright: the setup wizard did not complete in demo mode"; }
 ok "Playwright: setup wizard completed end to end in demo mode, no critical or serious axe finding"
 # P13.01: the panel CSS the container ships, drawn at DPR 1, 1.25 and 2 in both themes; every control
 # boundary ≥ 3:1 and text pair ≥ 4.5:1 as rendered pixels (panel/e2e/contrast-rendered.spec.ts, ADR-0035).
-(cd panel && MIA_E2E_BASE_URL="http://$addr" "${pnpm[@]}" exec playwright test --project contrast) >"$tmp/contrast.log" 2>&1 \
+(cd panel && TMPDIR="$browser_tmp" MIA_E2E_BASE_URL="http://$addr" "${pnpm[@]}" exec playwright test --project contrast) >"$tmp/contrast.log" 2>&1 \
   || { tail -60 "$tmp/contrast.log" | sed 's/^/    /'; fail "Playwright: a control boundary or text pair renders below its contrast minimum"; }
 ok "Playwright: rendered contrast holds at DPR 1, 1.25 and 2 in both themes"
 # P13.04: the app shell of the container's panel: every sidebar item from every signed-in page, Back,
 # project tabs and redirects, the drawer below 1024 px, axe in both themes (panel/e2e/navigation.spec.ts,
 # a page.route API fixture, so the demo data does not matter).
-(cd panel && MIA_E2E_BASE_URL="http://$addr" "${pnpm[@]}" exec playwright test --project navigation) >"$tmp/navigation.log" 2>&1 \
+(cd panel && TMPDIR="$browser_tmp" MIA_E2E_BASE_URL="http://$addr" "${pnpm[@]}" exec playwright test --project navigation) >"$tmp/navigation.log" 2>&1 \
   || { tail -60 "$tmp/navigation.log" | sed 's/^/    /'; fail "Playwright: the app shell navigation or its axe audit failed"; }
 ok "Playwright: app shell navigation works from every page, no critical or serious axe finding"
 

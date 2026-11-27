@@ -335,7 +335,8 @@ exit 0
 FAKE_PNPM = """#!/usr/bin/env bash
 echo "pnpm $* base=${MIA_E2E_BASE_URL:-}" >> "$FAKE_LOG"
 case " $* " in
-  *" playwright test "*) [ "$FAKE_FAIL" = e2e ] && { echo "1 failed: wizard"; exit 1; }; echo "1 passed" ;;
+  *" playwright test "*) [ -d "${TMPDIR:-/tmp}/" ] && echo "browser tmpdir ${TMPDIR:-/tmp}" >> "$FAKE_LOG"
+                         [ "$FAKE_FAIL" = e2e ] && { echo "1 failed: wizard"; exit 1; }; echo "1 passed" ;;
 esac
 exit 0
 """
@@ -354,14 +355,14 @@ class _Health(http.server.BaseHTTPRequestHandler):
         pass
 
 
-def _smoke(root, fail, port):
+def _smoke(root, fail, port, **extra):
     write(root, 'bin/docker', FAKE_DOCKER)
     os.chmod(os.path.join(root, 'bin', 'docker'), 0o755)
     write(root, 'bin/pnpm', FAKE_PNPM)
     os.chmod(os.path.join(root, 'bin', 'pnpm'), 0o755)
     log = os.path.join(root, f'docker-{fail or "ok"}.log')
     env = dict(os.environ, PATH=os.path.join(root, 'bin') + os.pathsep + os.environ['PATH'],
-               FAKE_LOG=log, FAKE_FAIL=fail, FAKE_PORT=str(port), MIA_SMOKE_HEALTH_TIMEOUT='3')
+               FAKE_LOG=log, FAKE_FAIL=fail, FAKE_PORT=str(port), MIA_SMOKE_HEALTH_TIMEOUT='3', **extra)
     r = subprocess.run(['bash', SMOKE], capture_output=True, text=True, env=env, timeout=60)
     calls = open(log, encoding='utf-8').read().splitlines() if os.path.exists(log) else []
     return r.returncode, r.stdout + r.stderr, calls
@@ -399,6 +400,17 @@ def test_smoke(root):
             assert code == 1 and 'verify:smoke FAIL' in out, (fail, code, out)
             last = [c for c in calls if c.startswith('compose ')][-1]
             assert ' down ' in f' {last} ' and '-v' in last.split(), (fail, calls)
+        # P11 review r1: Chromium binds $TMPDIR/org.chromium.Chromium.XXXXXX/SingletonSocket, and a socket path
+        # holds at most 107 bytes; under a long TMPDIR (a deep worktree) Playwright gets a short one that is
+        # removed afterwards.
+        deep = os.path.join(root, 'd' * 90)
+        os.makedirs(deep)
+        code, out, calls = _smoke(root, '', port, TMPDIR=deep)
+        assert code == 0 and 'verify:smoke PASS' in out, (code, out, calls)
+        browser = [c.split(' ', 2)[2] for c in calls if c.startswith('browser tmpdir ')][-3:]  # this run's
+        assert all(len(t) + len('/org.chromium.Chromium.XXXXXX/SingletonSocket') <= 107
+                                         for t in browser), browser
+        assert not any(os.path.lexists(t) for t in browser), browser
         with socket.socket() as closed:  # bound but not listening: nothing answers /healthz
             closed.bind(('127.0.0.1', 0))
             code, out, _calls = _smoke(root, '', closed.getsockname()[1])
