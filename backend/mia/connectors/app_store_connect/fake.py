@@ -21,7 +21,9 @@ there is recorded in ``segment_tokens``) and the MD5 ``checksum`` of the gzip fi
   lines (``connector:contract``) and every other report is missing.
 - ``status`` forces an HTTP error; ``redirect_host`` answers report downloads with a redirect to that host
   and points ``links.next`` at it (the contract's egress probe); ``forbidden`` answers 403 for those
-  endpoints (``salesReports``, ``financeReports``, ``customerReviews``, ``apps``); ``compress=False`` serves
+  endpoints (``salesReports``, ``financeReports``, ``customerReviews``, ``apps``); ``forbidden_for`` answers
+  403 for those endpoints of one app only (app id → endpoints; the app named by ``/v1/apps/{id}/...`` or
+  ``filter[app]``, P11.60); ``compress=False`` serves
   plain TSV (``text/tab-separated-values``), the form a recorded fixture keeps.
 - Analytics in ``docs_sample()``: MagicWeather has an ONGOING and a snapshot request with the engagement and
   downloads reports (instances processed 2026-01-06 and 2026-01-07, the latter in two segments); PocketSky
@@ -488,6 +490,7 @@ class FakeAppStoreConnectApi:
     team: FakeTeam | None = None
     public_key: ec.EllipticCurvePublicKey | None = None
     forbidden: frozenset[str] = frozenset()
+    forbidden_for: Mapping[str, frozenset[str]] = field(default_factory=dict)
     compress: bool = True
     admin: bool = True
     seen: list[str] = field(default_factory=list)
@@ -549,6 +552,10 @@ class FakeAppStoreConnectApi:
         path = parts.path
         endpoint = path.rstrip("/").rsplit("/", 1)[-1]
         if endpoint in self.forbidden:
+            return _error(403, "FORBIDDEN_ERROR", "This request is forbidden for security reasons.")
+        segments = path.split("/")
+        app = segments[3] if len(segments) > 3 and segments[2] == "apps" else q.get("filter[app]")
+        if app is not None and endpoint in self.forbidden_for.get(app, frozenset()):
             return _error(403, "FORBIDDEN_ERROR", "This request is forbidden for security reasons.")
         if path in ("/v1/salesReports", "/v1/financeReports"):
             if self.redirect_host is not None:

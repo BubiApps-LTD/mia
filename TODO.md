@@ -22,7 +22,7 @@ NOT_STARTED · IN_PROGRESS (at least one task done) · BLOCKED (only manual task
 | P8 | DONE | GitHub integration | — (P8.01–P8.11 done, phase recorded) |
 | P9 | BLOCKED | Approved write engine | P9.12 (⏸M26; P9.01–P9.11, P9.13–P9.17 done, phase recorded) |
 | P10 | BLOCKED | Remote access, OAuth, backup | P10.07 (⏸M24 public HTTPS name; P10.01–P10.06, P10.08 done, phase recorded) |
-| P11 | IN_PROGRESS | Pilot | P11.60, P11.61–P11.65 (P11 phase review fixes), P11.03 (redeploy, backfill check; then P11.59, P11.31, P11.04, P11.05, P11.07, P11.08; P11.06 ⏸M26, P11.09 ⏸M11; P11.01–P11.02, P11.10–P11.30, P11.32–P11.58 done; phase recorded after P11.44–P11.58 as incomplete: P11.03 failed in the chain, so P11.59, P11.31, P11.04, P11.05, P11.07, P11.08 did not run; K2 PASS in review round 1) |
+| P11 | IN_PROGRESS | Pilot | P11.61–P11.65 (P11 phase review fixes), P11.03 (redeploy, backfill check; then P11.59, P11.31, P11.04, P11.05, P11.07, P11.08; P11.06 ⏸M26, P11.09 ⏸M11; P11.01–P11.02, P11.10–P11.30, P11.32–P11.58, P11.60 done; phase recorded after P11.44–P11.58 as incomplete: P11.03 failed in the chain, so P11.59, P11.31, P11.04, P11.05, P11.07, P11.08 did not run; K2 PASS in review round 1) |
 | P12 | BLOCKED | Open source launch preparation | P12.12 (⏸M21 waits on the first scheduled routine run; P12.09 ⏸M20 needs a person; P12.07 ⏸M12, P12.08 ⏸M02,M08, P12.10 ⏸M07,M08,M13,M14; P12.01–P12.06, P12.11, P12.13–P12.17 done, phase recorded after P12.14, after P12.15–P12.16 and after P12.17 (decision task), K2 PASS) |
 | P13 | DONE | Panel UX round | — (P13.01–P13.35 done; G-JUDGE waived by the owner, M25 done; phase recorded) |
 
@@ -230,7 +230,7 @@ infra/scripts/gate verify:smoke
 - [x] **P11.38 — Vendor error reasons are kept.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1138--vendor-error-reasons-are-kept). Kritik yol.
 - [x] ⛓P11.37,P11.38 **P11.39 — Permanent errors hold only the affected stream.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1139--permanent-errors-hold-only-the-affected-stream). Kritik yol.
 - [x] ⛓P11.38,P11.39 **P11.40 — Google Play request fixes.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1140--google-play-request-fixes).
-- [ ] ⛓P11.39 **P11.60 — App Store Connect optional roles at pull time.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1160--app-store-connect-optional-roles-at-pull-time).
+- [x] ⛓P11.39 **P11.60 — App Store Connect optional roles at pull time.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1160--app-store-connect-optional-roles-at-pull-time).
 - [x] **P11.41 — Google Play bucket pulls only bound apps.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1141--google-play-bucket-pulls-only-bound-apps).
 - [x] **P11.42 — Google Ads change_events within the 30-day limit.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1142--google-ads-change_events-within-the-30-day-limit).
 - [x] **P11.43 — ASC Analytics segment host in the egress allowlist.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1143--asc-analytics-segment-host-in-the-egress-allowlist).
