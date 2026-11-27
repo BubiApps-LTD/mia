@@ -122,6 +122,7 @@ connections = Table(
     Column("status", Text, nullable=False),
     Column("expires_at", Text),  # ISO 8601 UTC
     Column("created_at", Text, nullable=False),
+    Column("sync_every_seconds", Integer),  # "Sync every" (ADR-0038); NULL = the 3-hour default
 )
 
 project_bindings = Table(

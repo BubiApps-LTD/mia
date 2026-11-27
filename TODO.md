@@ -235,7 +235,7 @@ infra/scripts/gate verify:smoke
 - [x] **P11.42 — Google Ads change_events within the 30-day limit.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1142--google-ads-change_events-within-the-30-day-limit).
 - [x] **P11.43 — ASC Analytics segment host in the egress allowlist.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1143--asc-analytics-segment-host-in-the-egress-allowlist).
 - [x] ⛓P11.36,P11.37,P11.39,P11.51 **P11.44 — Sync now really syncs.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1144--sync-now-really-syncs).
-- [ ] ⛓P11.34 **P11.45 — Per-connection sync interval.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1145--per-connection-sync-interval). Kritik yol.
+- [x] ⛓P11.34 **P11.45 — Per-connection sync interval.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1145--per-connection-sync-interval). Kritik yol.
 - [ ] ⛓P11.45 **P11.56 — Every stream declares its freshness floor.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1156--every-stream-declares-its-freshness-floor).
 - [ ] ⛓P11.45,P11.54 **P11.57 — "Sync every" in the panel.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1157--sync-every-in-the-panel).
 - [ ] ⛓P11.45,P11.54 **P11.55 — History import can be paused and its depth limited.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1155--history-import-can-be-paused-and-its-depth-limited). Kritik yol.

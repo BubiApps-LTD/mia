@@ -12,8 +12,10 @@
   and is never returned, listed or logged afterwards (U-08, S-01): the page only says that one is saved.
   The status becomes ``untested``, which also ends the hold of a rejected credential (J-09); the credential
   and that status commit in one transaction (P11.17-P11.18 review r2), so a failed write keeps both old.
-- ``PATCH /api/connections/{id}/streams/{stream}``: switch a stream on or off, or pull it less often
-  than the connector declares (``every`` like ``12h``; ``null`` restores the declared interval).
+- ``PATCH /api/connections/{id}``: the connection's "Sync every" (``sync_every`` like ``3h``, 1 to 24 hours;
+  ``null`` restores the 3-hour default, ADR-0038).
+- ``PATCH /api/connections/{id}/streams/{stream}``: switch a stream on or off, or give it its own interval
+  (``every`` like ``12h``, never shorter than the feed's freshness floor; ``null`` follows "Sync every").
 - ``POST /api/connections/{id}/sync``: "Sync now" (P13.18). Queues a manual-priority pull of every stream
   that is on in the scheduler's own queue (``state.sqlite``), which the in-process scheduler of this writer
   process dispatches first (T-01, U-06: no other process or service). A pull already queued or running is
@@ -66,6 +68,7 @@ from mia.scheduler.manual import (
     uses_service_account,
     waiting_part,
 )
+from mia.scheduler.model import DEFAULT_SYNC_EVERY
 from mia.state import SqliteRecordStore
 from mia.state.connections import (
     FAILING,
@@ -75,6 +78,7 @@ from mia.state.connections import (
     StreamSetting,
     SyncActivity,
     credential_record_id,
+    effective_plan,
     record_credential_fields,
     write_credential_record_id,
 )
@@ -217,6 +221,8 @@ class ConnectionSummary(_Body):
     streams_total: int
     last_sync_at: str | None
     """The newest successful pull of any of its streams (ISO 8601 UTC); ``None`` before the first one."""
+    sync_every: str = "3h"
+    """How often its streams are pulled ("Sync every", ADR-0038); a feed's floor or override can differ."""
     sync: SyncInfo
     warehouse: WarehousePublish
     """The warehouse publish state (P11.32): the same for every connection of the data folder."""
@@ -243,7 +249,8 @@ class StreamInfo(_Body):
     name: str
     enabled: bool
     every: str
-    """The effective schedule (``30m``, ``6h``, ``1d``…)."""
+    """The effective schedule (``30m``, ``6h``, ``1d``…): the override or "Sync every", never shorter than
+    the feed's freshness floor (ADR-0038)."""
     declared_every: str
     overridden: bool
     restatement_days: int
@@ -295,8 +302,14 @@ class CredentialReplace(_Body):
     """The credential's fields by name; replaces the whole saved credential."""
 
 
+class ConnectionUpdate(_Body):
+    """Only the fields sent change; ``sync_every: null`` restores the 3-hour default (ADR-0038)."""
+
+    sync_every: str | None = Field(default=None, max_length=8)
+
+
 class StreamUpdate(_Body):
-    """Only the fields sent change; ``every: null`` restores the connector's declared interval."""
+    """Only the fields sent change; ``every: null`` makes the feed follow "Sync every" again."""
 
     enabled: bool | None = None
     every: str | None = Field(default=None, max_length=8)
@@ -517,6 +530,7 @@ def _summary(
     warehouse: WarehousePublish,
     selector: str | None = None,
     unscheduled: Mapping[str, str] | None = None,
+    sync_every: timedelta = DEFAULT_SYNC_EVERY,
 ) -> ConnectionSummary:
     parts: dict[str, int] = {}
     for b in snapshot.bindings:
@@ -547,6 +561,7 @@ def _summary(
         streams_on=len(enabled),
         streams_total=len(streams),
         last_sync_at=_iso(last_sync),
+        sync_every=_every_text(sync_every),
         sync=_sync(
             c,
             credential_set=credential_set,
@@ -573,8 +588,10 @@ def _stream(
     health: StreamHealth = "never_synced",
     hold: StreamHold | None = None,
     source: str = "",
+    connection_id: str = "",
+    sync_every: timedelta = DEFAULT_SYNC_EVERY,
 ) -> StreamInfo:
-    effective = setting.every if setting.every is not None else s.schedule.every
+    effective = effective_plan(s.plan(connection_id), sync_every, setting.every).every
     return StreamInfo(
         name=s.name,
         enabled=setting.enabled,
@@ -610,6 +627,7 @@ def connection_detail(request: Request, connection_id: str) -> ConnectionDetail:
     shipped = source_connectors(request)
     unscheduled = unscheduled_streams(engine, shipped.get(c.source), spec, connection_id)
     holds = StreamHoldStore(engine).holds(connection_id)
+    sync_every = streams_store.sync_every(connection_id)
     streams = []
     for s in spec.streams if spec is not None else ():
         progress = activity.backfill.get(s.name)
@@ -630,6 +648,8 @@ def connection_detail(request: Request, connection_id: str) -> ConnectionDetail:
                 sync_activity.health.get(s.name, "never_synced"),
                 holds.get((connection_id, s.name)),
                 spec.display_name if spec is not None else c.source,
+                connection_id,
+                sync_every,
             )
         )
     return ConnectionDetail(
@@ -646,6 +666,7 @@ def connection_detail(request: Request, connection_id: str) -> ConnectionDetail:
             warehouse_publish(engine, published),
             bound_selectors(request, shipped).get(c.source),
             unscheduled,
+            sync_every,
         ),
         connector_available=spec is not None,
         user_oauth=(
@@ -724,6 +745,7 @@ async def list_connections(request: Request) -> list[ConnectionSummary]:
             warehouse,
             selectors.get(c.source),
             unscheduled_streams(engine, shipped.get(c.source), specs.get(c.source), c.connection_id),
+            streams.sync_every(c.connection_id),
         )
         for c in ordered
     ]
@@ -763,6 +785,24 @@ async def replace_credential(
     return connection_detail(request, connection_id)
 
 
+@router.patch("/{connection_id}", operation_id="updateConnection")
+async def update_connection(
+    connection_id: ConnectionId, body: ConnectionUpdate, request: Request
+) -> ConnectionDetail:
+    """Change the connection's "Sync every" (1 to 24 hours; ``null`` restores the 3-hour default)."""
+    engine = state_engine(request)
+    _connection(ProjectStore(engine).snapshot(), connection_id)
+    if "sync_every" in body.model_fields_set:
+        every = _parse_every(body.sync_every) if body.sync_every is not None else None
+        try:
+            ConnectionStreamStore(engine).set_sync_every(connection_id, every)
+        except ProjectNotFoundError as exc:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from None
+        except ProjectModelError as exc:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from None
+    return connection_detail(request, connection_id)
+
+
 @router.patch("/{connection_id}/streams/{stream}", operation_id="updateConnectionStream")
 async def update_stream(
     connection_id: ConnectionId,
@@ -770,7 +810,7 @@ async def update_stream(
     body: StreamUpdate,
     request: Request,
 ) -> ConnectionDetail:
-    """Switch a stream on or off, or change its schedule (never shorter than the declared interval)."""
+    """Switch a stream on or off, or change its schedule (never shorter than its freshness floor)."""
     engine = state_engine(request)
     c = _connection(ProjectStore(engine).snapshot(), connection_id)
     spec = connector_specs(request).get(c.source)
@@ -786,7 +826,7 @@ async def update_stream(
         ConnectionStreamStore(engine).set_stream(
             connection_id,
             stream,
-            declared_every=declared.schedule.every,
+            min_every=declared.plan(connection_id).freshness_floor(),
             enabled=body.enabled,
             every=every,
             reset_every=reset,

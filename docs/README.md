@@ -24,7 +24,7 @@ If you are asking …, read … . Every file traces back to a section of the fro
 | Rules, trust boundaries, ADR index, deferred decisions | [../ARCHITECTURE.md](../ARCHITECTURE.md) |
 | Every invariant (U, T, V, S) and how it is enforced | [architecture/invariants.md](architecture/invariants.md) |
 | Components, processes, data flows, ports, data volume | [architecture/overview.md](architecture/overview.md) |
-| Decisions and their reasons | [architecture/adr/](architecture/adr/0001-product-name-mia.md) (0001–0037) |
+| Decisions and their reasons | [architecture/adr/](architecture/adr/0001-product-name-mia.md) (0001–0038) |
 | Storage choice, layers, retention | [data/storage.md](data/storage.md) |
 | `core` tables and common columns | [data/core-tables.md](data/core-tables.md) |
 | `hist`, `link`, `meta` layers; catalog | [data/hist-layer.md](data/hist-layer.md), [data/link-layer.md](data/link-layer.md), [data/meta-layer.md](data/meta-layer.md), [data/catalog.md](data/catalog.md) |

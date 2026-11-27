@@ -8,6 +8,12 @@ repo syncs, P8.02), then starts ready jobs in queue order while each
 source's bucket allows it. Handlers are the connectors' pull entry points (P1.11); they must be
 idempotent (T-02) because a crash puts running jobs back in the queue.
 
+**Intervals (ADR-0038).** A plan's ``every`` is its effective interval (the connection's "Sync every" or
+the stream's override, never shorter than its freshness floor). ``next_due`` advances from its previous
+value by whole intervals, so it does not drift; a daily-published stream lands on its next publication
+moment (time + grace). A pull deduplicated against a still-queued pull of the stream leaves ``next_due``
+where it is, and a ``next_due`` further out than one interval (the interval was shortened) is pulled back.
+
 A source can be **held** (J-09): while ``held(source_id)`` is true (its credential was rejected), none of its
 streams is queued, its queued jobs wait and the daily gap scan leaves it out; ``next_due`` does not move, so
 the scheduled pull is due again as soon as the hold ends. On the first tick after a hold ends, the gap scan
@@ -183,14 +189,7 @@ class Scheduler:
         for plan in self._plans:
             if plan.source_id in holding:
                 continue  # stopped until the credential is renewed; next_due stays where it is
-            if self._due(plan.source_id, plan.stream, now):
-                queued += (
-                    self.queue.enqueue(
-                        JobKind.PULL, plan.source_id, plan.stream, priority=Priority.PULL, now=now
-                    )
-                    is not None
-                )
-                self.queue.set_next_due(plan.source_id, plan.stream, now + plan.every)
+            queued += self._plan_stream(plan, now)
         if self._coverage is not None and self._due(INTERNAL_SOURCE, GAP_SCAN_STREAM, now):
             queued += (
                 self.queue.enqueue(
@@ -218,6 +217,30 @@ class Scheduler:
         for planner in self._planners:
             queued += planner(self.queue, now)
         return queued
+
+    def _plan_stream(self, plan: StreamPlan, now: datetime) -> int:
+        """Queue the stream's pull when it is due and move its ``next_due`` (ADR-0038).
+
+        ``next_due`` advances from its previous value (``StreamPlan.next_due``: no drift; a daily-published
+        stream lands on its next publication moment). When the pull was deduplicated against a still-queued
+        pull of the stream, ``next_due`` stays: the waiting pull is this run. A ``next_due`` further out than
+        one interval from now (the interval was shortened since it was set) is pulled back to it."""
+        stored = self.queue.next_due(plan.source_id, plan.stream)
+        previous = from_text(stored) if stored is not None else None
+        if previous is not None and previous > now:
+            latest = plan.latest_due(now)
+            if previous > latest:
+                self.queue.set_next_due(plan.source_id, plan.stream, latest)
+            return 0
+        job_id = self.queue.enqueue(
+            JobKind.PULL, plan.source_id, plan.stream, priority=Priority.PULL, now=now
+        )
+        if job_id is None:
+            waiting = self.queue.active(JobKind.PULL, plan.source_id, plan.stream)
+            if waiting is not None and waiting.status is JobStatus.QUEUED:
+                return 0
+        self.queue.set_next_due(plan.source_id, plan.stream, plan.next_due(previous, now))
+        return int(job_id is not None)
 
     def _is_held(self, source_id: str) -> bool:
         return self._held is not None and source_id != INTERNAL_SOURCE and self._held(source_id)

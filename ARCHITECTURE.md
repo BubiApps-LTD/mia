@@ -1,6 +1,6 @@
 # ARCHITECTURE.md — MIA architecture rules, ADR index, deferred decisions
 
-> Last updated: 2026-11-27 — P11.33 · Not auto-loaded. Details: [docs/architecture/overview.md](docs/architecture/overview.md), invariants: [docs/architecture/invariants.md](docs/architecture/invariants.md).
+> Last updated: 2026-11-27 — P11.45 · Not auto-loaded. Details: [docs/architecture/overview.md](docs/architecture/overview.md), invariants: [docs/architecture/invariants.md](docs/architecture/invariants.md).
 
 ## MUST
 - Pull, store, link, serve and apply approved changes — nothing else ([philosophy](docs/product/philosophy.md)).
@@ -77,6 +77,7 @@
 | [0035](docs/architecture/adr/0035-panel-visual-language-shell-and-provider-marks.md) | Panel visual language "Instrument", app shell and sitemap, and real provider logos | D-05 |
 | [0036](docs/architecture/adr/0036-logo-precise-monogram.md) | Logo C "Precise monogram" | — |
 | [0037](docs/architecture/adr/0037-coalesced-warehouse-publishing.md) | Coalesced warehouse publishing: jobs mark the lake dirty, one publisher publishes when the queue is idle or after a 10-minute cap | D-22 |
+| [0038](docs/architecture/adr/0038-per-connection-sync-interval.md) | Per-connection "Sync every" (default 3 h, 1–24 h) over a per-stream freshness floor; no-drift `next_due` | — |
 
 ## Deferred decisions and their triggers
 Source: blueprint §23.2. A deferred decision becomes an ADR when its trigger fires.

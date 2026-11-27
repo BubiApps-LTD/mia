@@ -179,10 +179,10 @@ def test_refusals_keep_the_panels_reasons(engine: Engine, vault: Vault, spec: Co
         request_pulls(engine, vault, {}, CONN, None, NOW)
     store = ConnectionStreamStore(engine)
     for s in spec.streams:
-        store.set_stream(CONN, s.name, declared_every=s.schedule.every, enabled=False)
+        store.set_stream(CONN, s.name, min_every=s.schedule.every, enabled=False)
     with pytest.raises(SyncRefused, match="every data feed is off"):
         request_pulls(engine, vault, specs, CONN, None, NOW)
-    store.set_stream(CONN, "campaigns", declared_every=spec.streams[0].schedule.every, enabled=True)
+    store.set_stream(CONN, "campaigns", min_every=spec.streams[0].schedule.every, enabled=True)
     ProjectStore(engine).set_connection_status(CONN, "auth_error")
     with pytest.raises(SyncRefused, match="renew it first"):
         request_pulls(engine, vault, specs, CONN, None, NOW)

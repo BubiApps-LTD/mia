@@ -550,7 +550,11 @@ export interface paths {
         delete: operations["disconnectConnection"];
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * Update Connection
+         * @description Change the connection's "Sync every" (1 to 24 hours; ``null`` restores the 3-hour default).
+         */
+        patch: operations["updateConnection"];
         trace?: never;
     };
     "/api/connections/{connection_id}/credential": {
@@ -628,7 +632,7 @@ export interface paths {
         head?: never;
         /**
          * Update Stream
-         * @description Switch a stream on or off, or change its schedule (never shorter than the declared interval).
+         * @description Switch a stream on or off, or change its schedule (never shorter than its freshness floor).
          */
         patch: operations["updateConnectionStream"];
         trace?: never;
@@ -2291,6 +2295,11 @@ export interface components {
             /** Streams Total */
             streams_total: number;
             sync: components["schemas"]["SyncInfo"];
+            /**
+             * Sync Every
+             * @default 3h
+             */
+            sync_every: string;
             warehouse: components["schemas"]["WarehousePublish"];
             /** Writes Available */
             writes_available: boolean;
@@ -2306,6 +2315,14 @@ export interface components {
             ok: boolean;
             /** Status */
             status: string;
+        };
+        /**
+         * ConnectionUpdate
+         * @description Only the fields sent change; ``sync_every: null`` restores the 3-hour default (ADR-0038).
+         */
+        ConnectionUpdate: {
+            /** Sync Every */
+            sync_every?: string | null;
         };
         /**
          * CredentialField
@@ -3420,7 +3437,7 @@ export interface components {
         };
         /**
          * StreamUpdate
-         * @description Only the fields sent change; ``every: null`` restores the connector's declared interval.
+         * @description Only the fields sent change; ``every: null`` makes the feed follow "Sync every" again.
          */
         StreamUpdate: {
             /** Enabled */
@@ -4517,6 +4534,41 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectionDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    updateConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                connection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConnectionUpdate"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {

@@ -255,7 +255,7 @@ def test_a_changed_stream_setting_releases_the_hold(engine: Engine, data_dir: Pa
     pulls.on_stopped(_job(1), "egress", "EgressRefused: host")
     assert HELD not in _planned(pulls)
     store = ConnectionStreamStore(engine, clock=lambda: START + timedelta(minutes=5))
-    store.set_stream(CONNECTION, HELD, declared_every=timedelta(hours=1), every=timedelta(days=2))
+    store.set_stream(CONNECTION, HELD, min_every=timedelta(hours=1), every=timedelta(days=2))
     assert HELD in _planned(pulls)
 
 

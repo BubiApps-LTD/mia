@@ -139,6 +139,7 @@ class FakeConnections {
       ],
       streams_on: this.streams.filter((s) => s.enabled).length,
       streams_total: this.streams.length,
+      sync_every: "3h",
       last_sync_at: this.lastSyncAt,
       sync: this.sync,
       warehouse: this.warehouse,

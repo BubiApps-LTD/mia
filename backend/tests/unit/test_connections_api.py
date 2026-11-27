@@ -3,7 +3,8 @@
 """P2.05: the Connections page API.
 
 Connections with the projects they are bound to; a credential is replaced, never shown again (U-08);
-streams switched on/off and rescheduled (never more often than declared) and the scheduler follows;
+streams switched on/off and rescheduled (never below the feed's freshness floor, ADR-0038) and the
+scheduler follows; the connection's "Sync every" (P11.45);
 backfill progress, last success and recent errors from the job queue; token expiry; session + CSRF.
 """
 
@@ -111,6 +112,7 @@ def test_routes_need_a_session_and_csrf(data_dir: Path) -> None:
         assert c.get("/api/connections/conn-ex").status_code == 401
         assert c.put("/api/connections/conn-ex/credential", json={"values": {}}).status_code == 401
         assert c.patch("/api/connections/conn-ex/streams/s", json={}).status_code == 401
+        assert c.patch("/api/connections/conn-ex", json={}).status_code == 401
         assert c.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
         assert c.get("/api/connections").json() == []
         assert c.put("/api/connections/conn-ex/credential", json={"values": {}}).status_code == 403
@@ -155,9 +157,10 @@ def test_detail_shows_bindings_form_and_declared_streams(client: TestClient) -> 
     }
     insights = detail["streams"][0]
     assert insights["name"] == "insights_daily_country"
+    # a daily-published feed: "Sync every" 3h, but its freshness floor is 1 day (ADR-0038)
     assert (insights["enabled"], insights["every"], insights["declared_every"], insights["overridden"]) == (
         True,
-        "6h",
+        "1d",
         "6h",
         False,
     )
@@ -266,10 +269,11 @@ def test_streams_switch_off_and_reschedule(client: TestClient, spec: ConnectorSp
     assert off["streams"][0]["enabled"] is False
     assert off["connection"]["streams_on"] == 1
 
-    later = _patch(client, path, {"every": "12h"}).json()["streams"][0]
-    assert (later["enabled"], later["every"], later["overridden"]) == (False, "12h", True)
+    later = _patch(client, path, {"every": "2d"}).json()["streams"][0]
+    assert (later["enabled"], later["every"], later["overridden"]) == (False, "2d", True)
 
-    assert _patch(client, path, {"every": "1h"}).status_code == 422  # more often than declared
+    assert _patch(client, path, {"every": "12h"}).status_code == 422  # below the daily floor (ADR-0038)
+    assert _patch(client, path, {"every": "1h"}).status_code == 422
     assert _patch(client, path, {"every": "soon"}).status_code == 422
     assert _patch(client, path, {"enabled": None}).status_code == 422
     assert _patch(client, "/api/connections/conn-ex/streams/nope", {"enabled": True}).status_code == 404
@@ -281,13 +285,39 @@ def test_streams_switch_off_and_reschedule(client: TestClient, spec: ConnectorSp
     assert [p.stream for p in store.plans("conn-ex", declared)] == ["campaigns"]
 
     back = _patch(client, path, {"enabled": True, "every": None}).json()["streams"][0]
-    assert (back["enabled"], back["every"], back["overridden"]) == (True, "6h", False)
+    assert (back["enabled"], back["every"], back["overridden"]) == (True, "1d", False)
     plans = {p.stream: p.every for p in store.plans("conn-ex", declared)}
-    assert plans == {"insights_daily_country": timedelta(hours=6), "campaigns": timedelta(days=1)}
-    _patch(client, path, {"every": "1d"})
+    assert plans == {"insights_daily_country": timedelta(days=1), "campaigns": timedelta(days=1)}
+    _patch(client, path, {"every": "3d"})
     assert {p.stream: p.every for p in store.plans("conn-ex", declared)}[
         "insights_daily_country"
-    ] == timedelta(days=1)
+    ] == timedelta(days=3)
+
+
+def test_sync_every_is_validated_and_sets_the_intervals(client: TestClient, spec: ConnectorSpec) -> None:
+    """P11.45: PATCH /api/connections/{id} takes "Sync every" within 1-24 h (ADR-0038)."""
+    path = "/api/connections/conn-ex"
+    listed = {c["connection_id"]: c for c in client.get("/api/connections").json()}
+    assert listed["conn-ex"]["sync_every"] == "3h"  # the default while none is saved
+    for bad in ("30m", "59m", "25h", "2d", "soon"):
+        assert _patch(client, path, {"sync_every": bad}).status_code == 422, bad
+    assert _patch(client, "/api/connections/nope", {"sync_every": "3h"}).status_code == 404
+    for good, shown in (("1h", "1h"), ("24h", "1d"), ("6h", "6h")):
+        detail = _patch(client, path, {"sync_every": good})
+        assert detail.status_code == 200
+        assert detail.json()["connection"]["sync_every"] == shown
+    store = ConnectionStreamStore(client.app.state.state_engine)  # type: ignore[attr-defined]
+    assert store.sync_every("conn-ex") == timedelta(hours=6)
+    # a daily-published feed keeps its 1-day floor; an override still wins over "Sync every"
+    declared = [s.plan("conn-ex") for s in spec.streams]
+    assert {p.stream: p.every for p in store.plans("conn-ex", declared)} == {
+        "insights_daily_country": timedelta(days=1),
+        "campaigns": timedelta(days=1),
+    }
+    reset = _patch(client, path, {"sync_every": None}).json()
+    assert reset["connection"]["sync_every"] == "3h"
+    assert store.sync_every("conn-ex") == timedelta(hours=3)
+    assert _patch(client, path, {}).status_code == 200  # nothing sent, nothing changes
 
 
 def test_backfill_progress_last_success_and_recent_errors(client: TestClient) -> None:

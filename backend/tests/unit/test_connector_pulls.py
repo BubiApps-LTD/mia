@@ -230,7 +230,7 @@ def test_only_active_connections_with_a_credential_are_planned(
     for cid in ("conn-a", "conn-u", "conn-x"):
         vault.put(credential_record_id(cid), Secret('{"token": "t"}'))
     ConnectionStreamStore(engine).set_stream(
-        "conn-a", "campaigns", declared_every=SPEC.stream("campaigns").schedule.every, enabled=False
+        "conn-a", "campaigns", min_every=SPEC.stream("campaigns").schedule.every, enabled=False
     )
     pulls = _pulls(engine, data_dir, {SPEC.id: FakeConnector()})
     assert [(p.source_id, p.stream) for p in pulls.plans()] == [("conn-a", "insights_daily_country")]

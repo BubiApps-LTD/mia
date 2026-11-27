@@ -289,6 +289,7 @@ function connectionSummary(id: string): ConnectionSummary {
     projects: [],
     streams_on: 1,
     streams_total: 1,
+    sync_every: "3h",
     last_sync_at: null,
     sync: {
       activity: "idle",

@@ -2,11 +2,13 @@
 
 """What the Connections page (P2.05) keeps and reads per connection in ``state.sqlite``.
 
-- **Stream settings** (``connection_streams``): a stream of a connection can be switched off or pulled
-  less often than its connector declares. No row means the declaration applies. ``plans`` turns a
-  connector's stream declarations into the scheduler's ``StreamPlan`` list with these settings applied: a
-  switched-off stream gets no plan, an override replaces ``schedule.every``. An override is never shorter
-  than the declared interval, so the panel cannot spend more of a source's quota than the connector plans.
+- **Sync every** (``connections.sync_every_seconds``, ADR-0038): how often the connection's streams are
+  pulled, 1 to 24 hours; NULL means the default of 3 hours.
+- **Stream settings** (``connection_streams``): a stream of a connection can be switched off or given its
+  own interval. No row means "Sync every" applies. ``plans`` turns a connector's stream declarations into
+  the scheduler's ``StreamPlan`` list with these settings applied: a switched-off stream gets no plan, and
+  each plan's interval is ``max(Sync every, freshness floor)`` or the stream's override, which wins but is
+  never shorter than the floor (``StreamPlan.freshness_floor``: 1 day for a daily-published stream).
 - **Activity** (from the scheduler's ``jobs`` table, whose ``source_id`` is the connection ID: an
   account-level connection is pulled once, blueprint §3.4): backfill progress per stream, the last
   successful pull (per stream, and per connection for the list's "Last sync") and the most recent
@@ -47,7 +49,16 @@ from sqlalchemy import Engine, case, exists, func, literal, or_, select
 from sqlalchemy.dialects.sqlite import insert
 
 from mia.connectors.base.scope import NOTHING_BOUND_TEXT
-from mia.scheduler.model import JobKind, JobStatus, StreamPlan, from_text, to_text
+from mia.scheduler.model import (
+    DEFAULT_SYNC_EVERY,
+    SYNC_EVERY_MAX,
+    SYNC_EVERY_MIN,
+    JobKind,
+    JobStatus,
+    StreamPlan,
+    from_text,
+    to_text,
+)
 from mia.state.holds import StreamHoldStore
 from mia.state.projects import ProjectModelError, ProjectNotFoundError
 from mia.state.records import SqliteRecordStore, credential_record_id
@@ -72,6 +83,7 @@ __all__ = [
     "StreamSetting",
     "SyncActivity",
     "credential_record_id",
+    "effective_plan",
     "record_credential_fields",
     "record_lake_account",
     "saved_credential_fields",
@@ -142,7 +154,15 @@ def writes_enabled(engine: Engine, connection_id: str) -> bool:
 class StreamSetting:
     enabled: bool = True
     every: timedelta | None = None
-    """Schedule override; ``None`` means the connector's declared interval."""
+    """Schedule override; ``None`` means the connection's "Sync every" (ADR-0038)."""
+
+
+def effective_plan(plan: StreamPlan, sync_every: timedelta, override: timedelta | None = None) -> StreamPlan:
+    """The plan with its effective interval (ADR-0038): the stream's override, else ``Sync every``, never
+    shorter than the stream's freshness floor (which stays fixed on the returned plan)."""
+    floor = plan.freshness_floor()
+    every = max(override if override is not None else sync_every, floor)
+    return replace(plan, every=every, min_every=floor)
 
 
 @dataclass(frozen=True)
@@ -238,17 +258,41 @@ class ConnectionStreamStore:
             for r in rows
         }
 
+    def sync_every(self, connection_id: str) -> timedelta:
+        """The connection's "Sync every" (ADR-0038); the default 3 hours while none is saved."""
+        with self._engine.connect() as conn:
+            value = conn.execute(
+                select(connections.c.sync_every_seconds).where(connections.c.connection_id == connection_id)
+            ).scalar_one_or_none()
+        return timedelta(seconds=value) if value is not None else DEFAULT_SYNC_EVERY
+
+    def set_sync_every(self, connection_id: str, every: timedelta | None) -> timedelta:
+        """Save the connection's "Sync every" (1 to 24 hours); ``None`` goes back to the default."""
+        if every is not None and not SYNC_EVERY_MIN <= every <= SYNC_EVERY_MAX:
+            low, high = (int(b.total_seconds()) // 3600 for b in (SYNC_EVERY_MIN, SYNC_EVERY_MAX))
+            raise ProjectModelError(f"Sync every must be between {low} and {high} hours")
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                connections.update()
+                .where(connections.c.connection_id == connection_id)
+                .values(sync_every_seconds=int(every.total_seconds()) if every is not None else None)
+            )
+            if result.rowcount == 0:
+                raise ProjectNotFoundError(f"connection {connection_id} does not exist")
+        return every if every is not None else DEFAULT_SYNC_EVERY
+
     def set_stream(
         self,
         connection_id: str,
         stream: str,
         *,
-        declared_every: timedelta,
+        min_every: timedelta,
         enabled: bool | None = None,
         every: timedelta | None = None,
         reset_every: bool = False,
     ) -> StreamSetting:
-        """Change the given fields of one stream; ``reset_every`` goes back to the declared interval."""
+        """Change the given fields of one stream; ``reset_every`` goes back to "Sync every". An override is
+        never shorter than the stream's freshness floor ``min_every`` (ADR-0038)."""
         current = self.settings(connection_id).get(stream, StreamSetting())
         changed = current
         if enabled is not None:
@@ -256,11 +300,11 @@ class ConnectionStreamStore:
         if reset_every:
             changed = replace(changed, every=None)
         elif every is not None:
-            if every < declared_every:
+            if every < min_every:
                 raise ProjectModelError(
-                    f"the schedule cannot be shorter than the connector's interval ({_label(declared_every)})"
+                    f"the schedule cannot be shorter than this feed's freshness floor ({_label(min_every)})"
                 )
-            changed = replace(changed, every=None if every == declared_every else every)
+            changed = replace(changed, every=every)
         values = {
             "connection_id": connection_id,
             "stream": stream,
@@ -285,14 +329,16 @@ class ConnectionStreamStore:
         return changed
 
     def plans(self, connection_id: str, declared: Iterable[StreamPlan]) -> list[StreamPlan]:
-        """The scheduler's plans of a connection: switched-off streams dropped, overrides applied."""
+        """The scheduler's plans of a connection: switched-off streams dropped, each interval effective
+        (``effective_plan``: the override or "Sync every", never shorter than the floor, ADR-0038)."""
         settings = self.settings(connection_id)
+        sync_every = self.sync_every(connection_id)
         out: list[StreamPlan] = []
         for plan in declared:
             setting = settings.get(plan.stream, StreamSetting())
             if not setting.enabled:
                 continue
-            out.append(replace(plan, every=setting.every) if setting.every is not None else plan)
+            out.append(effective_plan(plan, sync_every, setting.every))
         return out
 
     # --- activity -----------------------------------------------------------------------------------------
