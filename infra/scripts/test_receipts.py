@@ -214,13 +214,45 @@ def test_runlog_stamp_check_exempts_only_a_named_corrected_row():
         runlog_rows_stamped_after_commit(blame)
 
 
+def uncorrected_exemptions(runlog, corrected=None):
+    """Exempted late rows (``CORRECTED_RUNLOG_ROWS``) missing from ``runlog``, or without a correction row."""
+    problems = []
+    for task, stamp in sorted(CORRECTED_RUNLOG_ROWS if corrected is None else corrected):
+        if f'| {stamp} |' not in runlog or f'| {task} |' not in runlog:
+            problems.append(f'exempted row {task} {stamp} is not in the RUNLOG history')
+        elif not re.search(rf'\| {re.escape(task)} \| \w+ \| Correction of the {re.escape(task)} \w+ row '
+                           rf'\(stamped {re.escape(stamp)}', runlog):
+            problems.append(f'no correction row for {task} {stamp}')
+    return problems
+
+
 def test_every_exempted_runlog_row_has_a_correction_row():
-    # P11.64 review regression: the DONE row said 2026-11-28T22:24Z, its commit 7db6475 is 2026-11-27T22:27:38Z
-    runlog = _read('RUNLOG.md')
-    for task, stamp in sorted(CORRECTED_RUNLOG_ROWS):
-        assert f'| {stamp} |' in runlog and f'| {task} |' in runlog, f'exempted row {task} {stamp} is not in RUNLOG.md'
-        assert re.search(rf'\| {re.escape(task)} \| \w+ \| Correction of the {re.escape(task)} \w+ row '
-                         rf'\(stamped {re.escape(stamp)}', runlog), f'no correction row for {task} {stamp}'
+    # P11.64 review regression: the DONE row said 2026-11-28T22:24Z, its commit 7db6475 is 2026-11-27T22:27:38Z.
+    # The rows are looked up in the whole history: rotation moves them to docs/run-log/ (P11 review r1)
+    problems = uncorrected_exemptions(_runlog_history(ROOT))
+    assert not problems, problems
+
+
+def test_exempted_row_check_survives_runlog_rotation():
+    # P11 review r1 regression: `doc_budget.py --rotate-runlog` moved the P11.64 DONE row and its correction to
+    # docs/run-log/2026-11.md and the check, reading RUNLOG.md only, reported the exempted row as missing
+    import shutil
+    import tempfile
+    from doc_budget import rotate_runlog
+    with tempfile.TemporaryDirectory() as root:
+        shutil.copy(os.path.join(ROOT, 'RUNLOG.md'), os.path.join(root, 'RUNLOG.md'))
+        archive = os.path.join(ROOT, 'docs', 'run-log')
+        if os.path.isdir(archive):
+            shutil.copytree(archive, os.path.join(root, 'docs', 'run-log'))
+        with open(os.path.join(root, 'RUNLOG.md'), 'a', encoding='utf-8') as f:
+            for n in range(40):  # newer rows push the P11.64 rows out of the kept window
+                f.write(f'| 2026-12-01T00:{n:02d}Z | s | P99.{n:02d} | DONE | {"x" * 900} |\n')
+        assert rotate_runlog(root, 30) > 0
+        history = _runlog_history(root)
+        with open(os.path.join(root, 'RUNLOG.md'), encoding='utf-8') as f:
+            assert 'Correction of the P11.64' not in f.read()
+    assert uncorrected_exemptions(history) == [], uncorrected_exemptions(history)
+    assert uncorrected_exemptions('') == ['exempted row P11.64 2026-11-28T22:24Z is not in the RUNLOG history']
 
 
 def test_recording_runlog_row_is_not_stamped_before_the_session():
