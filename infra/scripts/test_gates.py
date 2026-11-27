@@ -165,6 +165,11 @@ services:
     cap_drop: [ALL]
     ulimits:
       nofile: {soft: 65536, hard: 65536}
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
     ports:
       - "127.0.0.1:8790:8790"
     volumes:
@@ -227,6 +232,14 @@ def test_container(root):
         # P11.29: the open-file limit is required, and a low one is refused
         'ulimits nofile': _mia('    ulimits:\n      nofile: {soft: 65536, hard: 65536}\n', ''),
         'nofile soft and hard': _mia('soft: 65536, hard: 65536', 'soft: 1024, hard: 65536'),
+        # P11.48: container json-file log rotation is required
+        'logging must configure': _mia(
+            '    logging:\n      driver: json-file\n      options:\n        max-size: "10m"\n        max-file: "5"\n',
+            '',
+        ),
+        'logging driver': _mia('driver: json-file', 'driver: local'),
+        'max-size': _mia('        max-size: "10m"\n', ''),
+        'max-file': _mia('        max-file: "5"\n', ''),
     }
     for needle, text in bad.items():
         write(root, 'deploy/compose.yaml', text)

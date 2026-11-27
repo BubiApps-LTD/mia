@@ -48,7 +48,7 @@ from mia.oauth.server import OAuthTokenVerifier, protect_mcp
 from mia.oauth.server import router as oauth_router
 from mia.panel_api import router as panel_router
 from mia.panel_api import validation_error
-from mia.panel_api.logs import LogBuffer
+from mia.panel_api.logs import LogBuffer, configure_logging
 from mia.panel_api.proxy import parse_trusted_proxies, trust_proxies
 from mia.panel_api.proxy import trusted_proxies as configured_trusted_proxies
 from mia.panel_api.security import LoginRateLimiter, PanelAuth
@@ -136,6 +136,7 @@ def create_app(
     saved connections' pulls (P11.13) and the daily lake maintenance (P11.30).
     """
     install_log_redaction()  # S-01: every log record of the process is scrubbed of known secrets
+    configure_logging()  # P11.48: quiet httpx/httpcore and format stderr with UTC time, level and logger
     raise_nofile()  # P11.29: before the query worker is spawned, so it inherits the raised limit
     proxies = (
         parse_trusted_proxies(trusted_proxies)

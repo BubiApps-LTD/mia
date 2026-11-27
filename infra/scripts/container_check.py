@@ -5,7 +5,8 @@
 deploy/compose.yaml, service `mia`:
   user 10001 · read_only root · tmpfs /tmp · no-new-privileges · not privileged · every published port
   bound to 127.0.0.1 (remote access only through the HTTPS profile, S-09) · secret `mia_master_key`
-  declared and mounted · the only writable mount is /data · ulimits nofile soft and hard ≥ 65536 (P11.29).
+  declared and mounted · the only writable mount is /data · ulimits nofile soft and hard ≥ 65536 (P11.29) ·
+  logging driver `json-file` with `max-size` and `max-file` rotation options (P11.48).
 Dockerfile: multi-stage, the last stage runs as USER 10001, EXPOSE 8790.
 Remote access (P10.04, S-09, U-06): `mia` belongs to no profile and every other service declares one, so a
 plain `docker compose up` starts one container. Service `caddy` runs only under the `public` profile, with a
@@ -80,6 +81,7 @@ def check_compose(root):
         if target not in WRITABLE and not ro:
             p.append(f'{COMPOSE}: writable mount {target!r} not allowed (only /data and /tmp are writable)')
     p += check_nofile(svc)
+    p += check_logging(svc)
     if svc.get('profiles'):
         p.append(f'{COMPOSE}: `{SERVICE}` must not declare profiles: the default `up` starts it alone (U-06)')
     services = data.get('services') or {}
@@ -101,6 +103,30 @@ def check_nofile(svc):
     except (TypeError, ValueError):
         ok = False
     return [] if ok else [f'{COMPOSE}: ulimits nofile soft and hard must be at least {NOFILE_MIN} (got {nofile!r})']
+
+
+def check_logging(svc):
+    """P11.48: container logs must rotate so a host without daemon log-opts cannot fill its disk."""
+    cfg = svc.get('logging')
+    if not isinstance(cfg, dict):
+        return [f'{COMPOSE}: logging must configure json-file log rotation (max-size and max-file)']
+    p = []
+    if cfg.get('driver') != 'json-file':
+        p.append(f'{COMPOSE}: logging driver must be json-file (got {cfg.get("driver")!r})')
+    opts = cfg.get('options')
+    if not isinstance(opts, dict):
+        return p + [f'{COMPOSE}: logging options must set max-size and max-file']
+    max_size = opts.get('max-size')
+    if not isinstance(max_size, str) or not re.fullmatch(r'[1-9]\d*[kmgKMG]?', max_size.strip()):
+        p.append(f'{COMPOSE}: logging options max-size must be set (e.g. "10m", got {max_size!r})')
+    max_file = opts.get('max-file')
+    try:
+        files_ok = not isinstance(max_file, bool) and int(str(max_file).strip()) >= 1
+    except (TypeError, ValueError):
+        files_ok = False
+    if max_file is None or not files_ok:
+        p.append(f'{COMPOSE}: logging options max-file must be a positive integer (got {max_file!r})')
+    return p
 
 
 def _source(entry):
