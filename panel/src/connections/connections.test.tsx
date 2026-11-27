@@ -1,6 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { App } from "@/app";
@@ -22,6 +30,7 @@ import {
   scheduleOptions,
   scheduleText,
 } from "@/connections/feeds";
+import { SEARCH_LABEL } from "@/components/list-search";
 import { CREDENTIAL_SAVED_LINE, expiryText } from "@/connections/shared";
 import {
   cardHealth,
@@ -37,6 +46,7 @@ import {
   noSyncReason,
   syncLine,
 } from "@/connections/state";
+import { useSearchPages } from "@/hooks/use-search-pages";
 import { createAppRouter } from "@/router";
 import { expectAccessible } from "@/test/axe";
 
@@ -1182,6 +1192,171 @@ const IDLE: SyncInfo = {
   covered_through: null,
   can_sync_now: true,
 };
+
+// P11.28: the parts discovery finds are searched and paged on the connection page, and the Assign
+// dialog's picker is searchable.
+describe("searching and paging discovered parts (P11.28)", () => {
+  function manyParts(count: number): DiscoveredPartInfo[] {
+    return Array.from({ length: count }, (_, i) => {
+      const n = String(i + 1).padStart(2, "0");
+      return {
+        label: i === 4 ? "Run Club Promo" : `Studio app ${n}`,
+        selector_type: "ad_account",
+        selector_value: `act_${n}`,
+        project_id: null,
+        project_name: null,
+      };
+    });
+  }
+
+  async function openFound(server: FakeConnections) {
+    server.credential = { token: "x" };
+    renderPanel(server, "/connections/conn-ex");
+    await screen.findByRole("heading", { level: 1, name: "Example Ads (Studio)" });
+    fireEvent.click(screen.getByRole("button", { name: "Find apps and campaigns" }));
+    await screen.findByRole("table", { name: "Found with this credential" });
+  }
+
+  function foundRows(): string[] {
+    const table = screen.getByRole("table", { name: "Found with this credential" });
+    return within(table)
+      .getAllByRole("row")
+      .slice(1)
+      .map((r) => r.querySelector("td")?.textContent ?? "");
+  }
+
+  function pager() {
+    return screen.getByRole("navigation", { name: "Pages of what this credential sees" });
+  }
+
+  function search(value: string) {
+    fireEvent.change(screen.getByRole("searchbox", { name: SEARCH_LABEL }), { target: { value } });
+  }
+
+  it("always shows the search over the found parts, even for two", async () => {
+    await openFound(new FakeConnections());
+    expect(screen.getByRole("searchbox", { name: SEARCH_LABEL })).toBeInTheDocument();
+    expect(pager()).toHaveTextContent("Showing 1–2 of 2");
+    expect(within(pager()).queryByRole("button", { name: "Next" })).toBeNull();
+  });
+
+  it("filters by name or ID case-insensitively, pages and resets to page 1", async () => {
+    const server = new FakeConnections();
+    server.discovered = manyParts(25);
+    await openFound(server);
+    expect(pager()).toHaveTextContent("Showing 1–10 of 25");
+    fireEvent.click(within(pager()).getByRole("button", { name: "Next" }));
+    expect(pager()).toHaveTextContent("Showing 11–20 of 25");
+    expect(foundRows()[0]).toBe("Studio app 11 (act_11)");
+    fireEvent.click(within(pager()).getByRole("button", { name: "Previous" }));
+    expect(foundRows()[0]).toBe("Studio app 01 (act_01)");
+    fireEvent.click(within(pager()).getByRole("button", { name: "Next" }));
+
+    search("RUN club");
+    expect(foundRows()).toEqual(["Run Club Promo (act_05)"]);
+    search("Act_2");
+    expect(pager()).toHaveTextContent("Showing 1–6 of 6");
+    search("zzz");
+    expect(screen.getByText("No matches for “zzz”.")).toBeInTheDocument();
+    expect(screen.queryByRole("table", { name: "Found with this credential" })).toBeNull();
+
+    search("studio");
+    fireEvent.click(within(pager()).getByRole("button", { name: "Next" }));
+    expect(pager()).toHaveTextContent("Showing 11–20 of 24");
+    // a new discovery run goes back to page 1
+    fireEvent.click(screen.getByRole("button", { name: "Find apps and campaigns" }));
+    await waitFor(() => {
+      expect(pager()).toHaveTextContent("Showing 1–10 of 24");
+    });
+  });
+
+  it("keeps the search and the page after assigning a part from its row", async () => {
+    const server = new FakeConnections();
+    server.discovered = manyParts(25);
+    await openFound(server);
+    search("studio");
+    fireEvent.click(within(pager()).getByRole("button", { name: "Next" }));
+    fireEvent.click(screen.getByRole("button", { name: "Assign Studio app 12 (act_12)" }));
+    const dialog = await screen.findByRole("dialog", { name: "Assign to a project" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Assign" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    expect(screen.getByRole("searchbox", { name: SEARCH_LABEL })).toHaveValue("studio");
+    expect(pager()).toHaveTextContent("Showing 11–20 of 24");
+    expect(
+      within(screen.getByRole("table", { name: "Found with this credential" })).getByRole("row", {
+        name: /Studio app 12/,
+      }),
+    ).toHaveTextContent("Run Club");
+  });
+
+  it("searches the free parts in the Assign dialog's picker", async () => {
+    const server = new FakeConnections();
+    server.credential = { token: "x" };
+    server.discovered = manyParts(25);
+    renderPanel(server, "/connections/conn-ex");
+    await screen.findByRole("heading", { level: 1, name: "Example Ads (Studio)" });
+    fireEvent.click(screen.getByRole("button", { name: "Assign" }));
+    const dialog = await screen.findByRole("dialog", { name: "Assign to a project" });
+    const picker = await within(dialog).findByLabelText("What to assign");
+    expect(within(picker).getAllByRole("option")).toHaveLength(25);
+    fireEvent.change(within(dialog).getByRole("searchbox", { name: SEARCH_LABEL }), {
+      target: { value: "run club" },
+    });
+    expect(
+      within(picker)
+        .getAllByRole("option")
+        .map((o) => o.textContent),
+    ).toEqual(["Run Club Promo (act_05)"]);
+    expect(picker).toHaveValue("ad_account/act_05");
+    fireEvent.change(within(dialog).getByRole("searchbox", { name: SEARCH_LABEL }), {
+      target: { value: "nothing" },
+    });
+    expect(within(dialog).getByText("No matches for “nothing”.")).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Assign" })).toBeDisabled();
+    fireEvent.change(within(dialog).getByRole("searchbox", { name: SEARCH_LABEL }), {
+      target: { value: "ACT_05" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Assign" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    expect(server.bindingBodies).toEqual([
+      {
+        project: "p-run",
+        body: { connection_id: "conn-ex", selector_type: "ad_account", selector_value: "act_05" },
+      },
+    ]);
+  });
+
+  it("clamps the page only when the list got shorter than it", () => {
+    const texts = (s: string) => [s];
+    const { result, rerender } = renderHook(
+      ({ items }: { items: string[] }) => useSearchPages(items, texts, 1),
+      { initialProps: { items: Array.from({ length: 25 }, (_, i) => `row ${String(i)}`) } },
+    );
+    act(() => {
+      result.current.next();
+    });
+    act(() => {
+      result.current.next();
+    });
+    expect(result.current.page).toBe(2);
+    rerender({ items: Array.from({ length: 25 }, (_, i) => `changed ${String(i)}`) });
+    expect(result.current.page).toBe(2);
+    rerender({ items: Array.from({ length: 12 }, (_, i) => `row ${String(i)}`) });
+    expect(result.current.page).toBe(1);
+    expect([result.current.first, result.current.last, result.current.total]).toEqual([11, 12, 12]);
+  });
+
+  it("has no critical or serious axe findings with the search and pages", async () => {
+    const server = new FakeConnections();
+    server.discovered = manyParts(25);
+    await openFound(server);
+    await expectAccessible();
+  });
+});
 
 describe("connection state words (P13.10)", () => {
   const now = new Date("2026-10-31T12:00:00Z");

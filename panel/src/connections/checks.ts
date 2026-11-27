@@ -50,6 +50,14 @@ export function discoveredText(source: string, part: DiscoveredPartInfo): string
   return partText(source, { ...part, name });
 }
 
+/** What the search of a found part matches: name, label, ID and detail, and the text the row shows (P11.28). */
+export function discoveredSearchTexts(
+  source: string,
+  part: DiscoveredPartInfo,
+): (string | null | undefined)[] {
+  return [part.name, part.label, part.selector_value, part.detail, discoveredText(source, part)];
+}
+
 export function partKey(
   part: Pick<DiscoveredPartInfo, "selector_type" | "selector_value">,
 ): string {
@@ -104,6 +112,8 @@ export function useDiscovery(connectionId: string) {
   const [failure, setFailure] = useState<CardError | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  /** Counts finished discovery runs, so a searched list goes back to page 1 on a rerun (P11.28). */
+  const [runs, setRuns] = useState(0);
 
   async function run() {
     setError(null);
@@ -120,6 +130,7 @@ export function useDiscovery(connectionId: string) {
     }
     setParts(data.ok ? data.parts : []);
     setFailure(data.error);
+    setRuns((n) => n + 1);
   }
 
   /** Binds the part to the project; `null` on success, else the reason. */
@@ -145,7 +156,7 @@ export function useDiscovery(connectionId: string) {
     return null;
   }
 
-  return { parts, failure, error, busy, run, assign };
+  return { parts, failure, error, busy, runs, run, assign };
 }
 
 /** The projects a part of this connection may go to: any for a shared one, its owner for a project-only one. */

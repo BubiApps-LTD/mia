@@ -5,6 +5,7 @@ import { type SyntheticEvent, useEffect, useState } from "react";
 
 import type { ConnectionSummary, DiscoveredPartInfo, ProjectInfo } from "@/api/client";
 import { ErrorText, Field } from "@/components/form";
+import { ListSearch, NoMatches } from "@/components/list-search";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -14,7 +15,14 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { assignableProjects, discoveredText, type Discovery, partKey } from "@/connections/checks";
+import {
+  assignableProjects,
+  discoveredSearchTexts,
+  discoveredText,
+  type Discovery,
+  partKey,
+} from "@/connections/checks";
+import { matchesQuery } from "@/hooks/use-search-pages";
 import { SELECT_CLASS } from "@/projects/shared";
 
 /**
@@ -37,6 +45,8 @@ export function AssignDialog({
   const choices = assignableProjects(connection, projects);
   const free = (discovery.parts ?? []).filter((p) => p.project_id === null);
   const [partValue, setPartValue] = useState(initialPart === null ? "" : partKey(initialPart));
+  // P11.28: a long list of free parts is searched by name, label, ID or detail
+  const [query, setQuery] = useState("");
   const [projectId, setProjectId] = useState(choices[0]?.project_id ?? "");
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -48,7 +58,10 @@ export function AssignDialog({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const selected = free.find((p) => partKey(p) === partValue) ?? free[0];
+  const shown = free.filter((p) =>
+    matchesQuery(query, discoveredSearchTexts(connection.source, p)),
+  );
+  const selected = shown.find((p) => partKey(p) === partValue) ?? shown[0];
 
   async function submit(event: SyntheticEvent) {
     event.preventDefault();
@@ -119,17 +132,20 @@ export function AssignDialog({
             aria-label="Assign to a project"
             onSubmit={(event) => void submit(event)}
           >
+            <ListSearch query={query} onChange={setQuery} />
+            {shown.length === 0 ? <NoMatches query={query} /> : null}
             <Field label="What to assign">
               {(id) => (
                 <select
                   id={id}
                   className={SELECT_CLASS}
                   value={selected === undefined ? "" : partKey(selected)}
+                  disabled={shown.length === 0}
                   onChange={(event) => {
                     setPartValue(event.target.value);
                   }}
                 >
-                  {free.map((p) => (
+                  {shown.map((p) => (
                     <option key={partKey(p)} value={partKey(p)}>
                       {discoveredText(connection.source, p)}
                     </option>
@@ -161,7 +177,7 @@ export function AssignDialog({
               <Button type="button" variant="outline" onClick={onClose}>
                 Cancel
               </Button>
-              <Button type="submit" disabled={saving}>
+              <Button type="submit" disabled={saving || selected === undefined}>
                 Assign
               </Button>
             </DialogFooter>

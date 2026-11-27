@@ -16,6 +16,7 @@ import type { ConnectionDetail, DiscoveredPartInfo, StreamInfo } from "@/api/cli
 import { errorMessage, useApi } from "@/api/context";
 import { useConnection, useProjects, useWriteSettings } from "@/api/queries";
 import { ErrorText, Field } from "@/components/form";
+import { ListPager, ListSearch, NoMatches } from "@/components/list-search";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -51,6 +52,7 @@ import {
 import { AssignDialog } from "@/connections/assign";
 import {
   type Discovery,
+  discoveredSearchTexts,
   discoveredText,
   partText,
   useConnectionTest,
@@ -87,6 +89,7 @@ import {
   signInProvider,
   testBlockedText,
 } from "@/connections/state";
+import { useSearchPages } from "@/hooks/use-search-pages";
 import { credentialLabel } from "@/sources/field-label";
 import { ProviderMark } from "@/sources/provider-mark";
 import { isProviderId } from "@/sources/shared";
@@ -324,6 +327,12 @@ function AssignmentsSection({
   onAssign: (part: DiscoveredPartInfo | null) => void;
 }) {
   const found = discovery.parts;
+  const source = detail.connection.source;
+  const pages = useSearchPages(
+    found ?? [],
+    (part) => discoveredSearchTexts(source, part),
+    discovery.runs,
+  );
   return (
     <section className="space-y-3" aria-labelledby="connection-assignments">
       <h2 id="connection-assignments" className="text-lg font-semibold">
@@ -413,43 +422,52 @@ function AssignmentsSection({
       {found === null || discovery.failure !== null ? null : found.length === 0 ? (
         <p className="text-sm text-muted-foreground">This credential sees nothing to assign yet.</p>
       ) : (
-        <table className="w-full text-left text-sm">
-          <caption className="py-2 text-left font-medium">Found with this credential</caption>
-          <thead>
-            <tr className="border-b-2 border-border">
-              <th scope="col" className="py-2">
-                Account or app
-              </th>
-              <th scope="col">Project</th>
-            </tr>
-          </thead>
-          <tbody>
-            {found.map((part) => (
-              <tr
-                key={`${part.selector_type}/${part.selector_value}`}
-                className="border-b border-border"
-              >
-                <td className="py-2">{discoveredText(detail.connection.source, part)}</td>
-                <td>
-                  {part.project_id !== null ? (
-                    (part.project_name ?? part.project_id)
-                  ) : (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      aria-label={`Assign ${discoveredText(detail.connection.source, part)}`}
-                      onClick={() => {
-                        onAssign(part);
-                      }}
-                    >
-                      Assign
-                    </Button>
-                  )}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <div className="space-y-2">
+          <h3 className="pt-2 text-sm font-medium">Found with this credential</h3>
+          <ListSearch query={pages.query} onChange={pages.setQuery} />
+          {pages.total === 0 ? (
+            <NoMatches query={pages.query} />
+          ) : (
+            <table className="w-full text-left text-sm">
+              <caption className="sr-only">Found with this credential</caption>
+              <thead>
+                <tr className="border-b-2 border-border">
+                  <th scope="col" className="py-2">
+                    Account or app
+                  </th>
+                  <th scope="col">Project</th>
+                </tr>
+              </thead>
+              <tbody>
+                {pages.items.map((part) => (
+                  <tr
+                    key={`${part.selector_type}/${part.selector_value}`}
+                    className="border-b border-border"
+                  >
+                    <td className="py-2">{discoveredText(detail.connection.source, part)}</td>
+                    <td>
+                      {part.project_id !== null ? (
+                        (part.project_name ?? part.project_id)
+                      ) : (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          aria-label={`Assign ${discoveredText(detail.connection.source, part)}`}
+                          onClick={() => {
+                            onAssign(part);
+                          }}
+                        >
+                          Assign
+                        </Button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+          <ListPager pages={pages} label="Pages of what this credential sees" />
+        </div>
       )}
     </section>
   );

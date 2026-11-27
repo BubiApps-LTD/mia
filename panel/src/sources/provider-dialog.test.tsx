@@ -3,6 +3,7 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
+import { SEARCH_LABEL } from "@/components/list-search";
 import { credentialLabel } from "@/sources/field-label";
 import { CONNECTED_CLOSE_MS, UNCONFIRMED_SAVE } from "@/sources/provider-dialog";
 import { SourceCatalog } from "@/sources/source-catalog";
@@ -719,6 +720,122 @@ describe("provider dialog", () => {
     const again = await openTile(/^Connect Example Ads/);
     fireEvent.click(within(again).getByRole("button", { name: "Close" }));
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+});
+
+// P11.28: long discovery lists (Google Play, Google Ads, GA4) get a search box and pages in the dialog.
+describe("searching and paging found apps and campaigns (P11.28)", () => {
+  function manyParts(count: number) {
+    return Array.from({ length: count }, (_, i) => {
+      const n = String(i + 1).padStart(2, "0");
+      return {
+        selector_type: "ad_account",
+        selector_value: `act_${n}`,
+        label: i === 13 ? "Run Club Promo" : `Campaign ${n}`,
+        name: i === 13 ? "Run Club Promo" : `Campaign ${n}`,
+        detail: i === 13 ? "EUR" : "USD",
+        project_id: null,
+        project_name: null,
+      };
+    });
+  }
+
+  async function openFound(fake: FakeSources) {
+    renderCatalog(fake);
+    const dialog = await openTile(/^Manage Example Ads/);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Find apps and campaigns" }));
+    await within(dialog).findByRole("table");
+    return dialog;
+  }
+
+  function names(dialog: HTMLElement): string[] {
+    return within(within(dialog).getByRole("table"))
+      .getAllByRole("row")
+      .slice(1)
+      .map((r) => r.querySelector("td span")?.textContent ?? "");
+  }
+
+  function search(dialog: HTMLElement, value: string) {
+    fireEvent.change(within(dialog).getByRole("searchbox", { name: SEARCH_LABEL }), {
+      target: { value },
+    });
+  }
+
+  it("always shows the search, even for a short list", async () => {
+    const fake = new FakeSources();
+    fake.cards = [adsCard([connection()])];
+    const dialog = await openFound(fake);
+    expect(within(dialog).getByRole("searchbox", { name: SEARCH_LABEL })).toBeInTheDocument();
+    expect(within(dialog).getByRole("navigation")).toHaveTextContent("Showing 1–2 of 2");
+    expect(within(dialog).queryByRole("button", { name: "Next" })).toBeNull();
+  });
+
+  it("filters by name and ID case-insensitively and says when nothing matches", async () => {
+    const fake = new FakeSources();
+    fake.cards = [adsCard([connection()])];
+    fake.parts = manyParts(23);
+    const dialog = await openFound(fake);
+    search(dialog, "run CLUB");
+    expect(names(dialog)).toEqual(["Run Club Promo"]);
+    search(dialog, "ACT_07");
+    expect(names(dialog)).toEqual(["Campaign 07"]);
+    search(dialog, "eur");
+    expect(names(dialog)).toEqual(["Run Club Promo"]);
+    search(dialog, "nothing like this");
+    expect(within(dialog).queryByRole("table")).toBeNull();
+    expect(within(dialog).getByText("No matches for “nothing like this”.")).toBeInTheDocument();
+  });
+
+  it("pages ten rows at a time and goes back to page 1 on a new search or a new discovery", async () => {
+    const fake = new FakeSources();
+    fake.cards = [adsCard([connection()])];
+    fake.parts = manyParts(23);
+    const dialog = await openFound(fake);
+    const pager = within(dialog).getByRole("navigation");
+    expect(pager).toHaveTextContent("Showing 1–10 of 23");
+    expect(names(dialog)[0]).toBe("Campaign 01");
+    expect(within(pager).getByRole("button", { name: "Previous" })).toBeDisabled();
+    fireEvent.click(within(pager).getByRole("button", { name: "Next" }));
+    fireEvent.click(within(pager).getByRole("button", { name: "Next" }));
+    expect(pager).toHaveTextContent("Showing 21–23 of 23");
+    expect(names(dialog)).toEqual(["Campaign 21", "Campaign 22", "Campaign 23"]);
+    expect(within(pager).getByRole("button", { name: "Next" })).toBeDisabled();
+
+    // a new query starts on page 1
+    search(dialog, "campaign");
+    expect(within(dialog).getByRole("navigation")).toHaveTextContent("Showing 1–10 of 22");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Next" }));
+    expect(within(dialog).getByRole("navigation")).toHaveTextContent("Showing 11–20 of 22");
+
+    // rerunning discovery starts on page 1 again, the search stays
+    fireEvent.click(within(dialog).getByRole("button", { name: "Find apps and campaigns" }));
+    await waitFor(() => {
+      expect(within(dialog).getByRole("navigation")).toHaveTextContent("Showing 1–10 of 22");
+    });
+    expect(within(dialog).getByRole("searchbox", { name: SEARCH_LABEL })).toHaveValue("campaign");
+  });
+
+  it("keeps the search and the page when a part is assigned", async () => {
+    const fake = new FakeSources();
+    fake.cards = [adsCard([connection()])];
+    fake.parts = manyParts(23);
+    const dialog = await openFound(fake);
+    search(dialog, "campaign");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Next" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Add to Snap Notes: Campaign 12" }));
+    const table = within(dialog).getByRole("table");
+    expect(await within(table).findByText("This project")).toBeInTheDocument();
+    expect(within(dialog).getByRole("searchbox", { name: SEARCH_LABEL })).toHaveValue("campaign");
+    expect(within(dialog).getByRole("navigation")).toHaveTextContent("Showing 11–20 of 22");
+    expect(names(dialog)[0]).toBe("Campaign 11");
+  });
+
+  it("has no critical or serious axe findings with the search and pages", async () => {
+    const fake = new FakeSources();
+    fake.cards = [adsCard([connection()])];
+    fake.parts = manyParts(23);
+    await openFound(fake);
+    await expectAccessible();
   });
 });
 

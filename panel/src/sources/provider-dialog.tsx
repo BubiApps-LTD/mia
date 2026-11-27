@@ -22,6 +22,7 @@ import {
   useProjects,
 } from "@/api/queries";
 import { ErrorText, Field } from "@/components/form";
+import { ListPager, ListSearch, NoMatches } from "@/components/list-search";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -48,6 +49,7 @@ import { keyWorksText } from "@/connections/feeds";
 import { FailureText, StatusBadge, SyncNowButton, TestOutcome } from "@/connections/parts";
 import { expiryText } from "@/connections/shared";
 import { firstSyncText, keyState, testBlockedText } from "@/connections/state";
+import { useSearchPages } from "@/hooks/use-search-pages";
 import { formatAccountId } from "@/lib/ad-account";
 import { SELECT_CLASS, SELECTOR_LABELS, useProjectUpdate } from "@/projects/shared";
 import { credentialLabel } from "@/sources/field-label";
@@ -1152,6 +1154,9 @@ function ConnectionChecks({
   const [discoveryError, setDiscoveryError] = useState<CardError | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // P11.28: a new discovery run goes back to page 1; an assignment keeps the search and the page
+  const [runs, setRuns] = useState(0);
+  const pages = useSearchPages(parts ?? [], (part) => partSearchTexts(card.source, part), runs);
 
   async function discover() {
     setError(null);
@@ -1166,6 +1171,7 @@ function ConnectionChecks({
       return;
     }
     setParts(data.ok ? data.parts : null);
+    setRuns((n) => n + 1);
     setDiscoveryError(data.error);
     if (data.ok && data.parts.some((p) => p.project_id === projectId)) onAssigned?.();
   }
@@ -1221,58 +1227,71 @@ function ConnectionChecks({
           {card.display_name} shows nothing to this credential yet.
         </p>
       ) : (
-        <table className="w-full table-fixed text-left text-sm" aria-describedby={captionId}>
-          <caption id={captionId} className="sr-only">
-            What the {card.display_name} credential sees
-          </caption>
-          <thead>
-            <tr className="border-b border-border">
-              <th scope="col" className="py-2">
-                Name
-              </th>
-              <th scope="col" className="w-48 py-2 pl-4">
-                Project
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {parts.map((part) => {
-              const name = part.name ?? part.label;
-              return (
-                <tr
-                  key={`${part.selector_type}/${part.selector_value}`}
-                  className="border-b border-border align-middle"
-                >
-                  <td className="py-2 pr-2">
-                    <span className="block break-words">{name}</span>
-                    <span className="block text-xs text-muted-foreground" data-part-detail="">
-                      {partDetail(card.source, part)}
-                    </span>
-                  </td>
-                  <td className="py-2 pl-4">
-                    {part.project_id === projectId ? (
-                      "This project"
-                    ) : part.project_id !== null ? (
-                      (part.project_name ?? part.project_id)
-                    ) : (
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        aria-label={`Add to ${projectName}: ${name}`}
-                        onClick={() => void mark(part)}
-                      >
-                        Add to {projectName}
-                      </Button>
-                    )}
-                  </td>
+        <div className="space-y-2">
+          <ListSearch query={pages.query} onChange={pages.setQuery} />
+          {pages.total === 0 ? (
+            <NoMatches query={pages.query} />
+          ) : (
+            <table className="w-full table-fixed text-left text-sm" aria-describedby={captionId}>
+              <caption id={captionId} className="sr-only">
+                What the {card.display_name} credential sees
+              </caption>
+              <thead>
+                <tr className="border-b border-border">
+                  <th scope="col" className="py-2">
+                    Name
+                  </th>
+                  <th scope="col" className="w-48 py-2 pl-4">
+                    Project
+                  </th>
                 </tr>
-              );
-            })}
-          </tbody>
-        </table>
+              </thead>
+              <tbody>
+                {pages.items.map((part) => {
+                  const name = part.name ?? part.label;
+                  return (
+                    <tr
+                      key={`${part.selector_type}/${part.selector_value}`}
+                      className="border-b border-border align-middle"
+                    >
+                      <td className="py-2 pr-2">
+                        <span className="block break-words">{name}</span>
+                        <span className="block text-xs text-muted-foreground" data-part-detail="">
+                          {partDetail(card.source, part)}
+                        </span>
+                      </td>
+                      <td className="py-2 pl-4">
+                        {part.project_id === projectId ? (
+                          "This project"
+                        ) : part.project_id !== null ? (
+                          (part.project_name ?? part.project_id)
+                        ) : (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            aria-label={`Add to ${projectName}: ${name}`}
+                            onClick={() => void mark(part)}
+                          >
+                            Add to {projectName}
+                          </Button>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          )}
+          <ListPager pages={pages} label={`Pages of what ${card.display_name} shows`} />
+        </div>
       )}
     </div>
   );
+}
+
+/** What the search of a found part matches: its name, label, ID (raw and as shown) and detail (P11.28). */
+function partSearchTexts(source: string, part: DiscoveredPartInfo): (string | null | undefined)[] {
+  return [part.name, part.label, part.selector_value, part.detail, partDetail(source, part)];
 }
 
 /**
