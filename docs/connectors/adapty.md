@@ -1,6 +1,6 @@
 # C-02 Adapty
 
-> Last updated: 2026-11-02 — P7.14 · Source: blueprint §10.4 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-11-27 — P11.56 · Source: blueprint §10.4 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 - **Main path:** Daily (04:00 UTC) CSV export to the user's S3 or GCS bucket. Events of the previous UTC day + a separate paywall visits table.
   - Columns: `profile_id`, `customer_user_id`, `event_type`, `event_datetime`, transaction IDs, revenue/proceeds/net/tax in USD and local currency, `attribution_*`, paywall and A/B fields, IDFA/IDFV.
@@ -38,3 +38,9 @@ Code: `backend/mia/connectors/adapty/` (`connector.yaml`, `export.py`, `analytic
 - **Permission:** the optional `secret_key`. Without it, or on a 403, the pull is a `PermissionMissing` marked `optional` (only this stream stops, nothing is written). With a key the card test asks one paywall page and notes "Paywall configuration is readable" or "not readable (optional; needs …)".
 - **Rows:** one per paywall that is not deleted (a deleted paywall leaves the snapshot and its version ends): `paywall_name` = the title, `paywall_revision` NULL (not reported), `product_ids_json` = Adapty's product ids (not store ids), `config_json` (canonical JSON) = state, builder flags, web purchase URL, products with offers and remote configs (timestamps and the screenshot are left out). Archived and inactive paywalls stay, with their state.
 - **Path to `hist`:** before the first pull `hist.paywall_config` is empty; after it the rows are versions with `project_id` from the `adapty_app` binding; an unchanged snapshot writes nothing (V-08). Fixtures: the fake API's docs sample (`fake.docs_paywalls`: two live paywalls, one with remote configs and a trial offer, an archived and a deleted one). Acceptance test: `backend/tests/unit/test_paywall_configs.py`.
+
+## Freshness floors (P11.56)
+
+Each stream's `schedule.min_every` is the shortest interval it is pulled at, however short the connection's "Sync every" is ([ADR-0038](../architecture/adr/0038-per-connection-sync-interval.md), [framework](framework.md#scheduler)). Where it differs from the old `every`:
+
+- `analytics` 6 hours (was 1 day): the Analytics API serves the current day and has its own rate limit.

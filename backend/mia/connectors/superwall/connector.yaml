@@ -68,6 +68,7 @@ streams:
       scope: [account, source_date]
     schedule:
       every: 1h
+      min_every: 1h
       publication_lag_days: 0
     retention_window_days: null
     caveats: >-
@@ -86,6 +87,7 @@ streams:
       scope: [account, source_date]
     schedule:
       every: 1h
+      min_every: 1h
       publication_lag_days: 0
     retention_window_days: null
     caveats: >-
@@ -103,6 +105,7 @@ streams:
       scope: [account, source_date]
     schedule:
       every: 1h
+      min_every: 1h
       publication_lag_days: 0
     retention_window_days: null
     caveats: >-
@@ -119,6 +122,7 @@ streams:
       scope: [account]
     schedule:
       every: 1d
+      min_every: 1d
       publication_lag_days: 0
     retention_window_days: null
     caveats: >-
@@ -133,6 +137,7 @@ streams:
       mode: append
     schedule:
       every: 1d
+      min_every: 1d
       publication_lag_days: 0
     retention_window_days: null
     caveats: >-

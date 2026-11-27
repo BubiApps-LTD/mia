@@ -29,6 +29,10 @@ and that it answers ``None`` or a non-empty reason for every declared stream, gi
 connection facts (unknown, no field, and every credential field filled). The probe: a hook that takes the
 credential instead.
 
+Every stream of every registered connector declares its freshness floor ``schedule.min_every`` (P11.56,
+ADR-0038): the connector's ``connector.yaml`` next to its class must load with one on every stream. The
+probe: the same declaration with one ``min_every`` removed.
+
 The contract runs against a reference connector and client, and must catch a connector that reads only
 the first page, one that does not split windows, one that leaks raw errors and a client without an
 allowlist. P1.11/P1.12 create ``mia.connectors.base.make_client`` and ``mia.connectors.registry.CONNECTORS``
@@ -53,6 +57,7 @@ from typing import Any, Protocol
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
+import yaml
 
 from tests.gates._real import real_impl
 
@@ -418,6 +423,51 @@ async def test_contract_fails_on_a_broken_connector(
     connector: Connector, make_client: MakeClient, caught: str
 ) -> None:
     assert caught in await violations(connector, make_client)
+
+
+# --- freshness floors (P11.56) ---------------------------------------------------------------------
+
+
+def floor_violations(raw: object) -> list[str]:
+    """The ``connector.yaml`` problems about a stream's freshness floor (``schedule.min_every``)."""
+    from mia.connectors.base import SpecError, parse_spec
+
+    try:
+        parse_spec(raw, "connector.yaml")
+    except SpecError as exc:
+        return [p for p in exc.problems if ".schedule" in p]
+    return []
+
+
+def _declarations() -> dict[str, Any]:
+    connectors: Sequence[Callable[[], Connector]] | None = real_impl(
+        "mia.connectors.registry", "CONNECTORS", "connector:contract"
+    )
+    assert connectors is not None, "P1.12 creates mia.connectors.registry.CONNECTORS"
+    found: dict[str, Any] = {}
+    for factory in connectors:
+        path = Path(inspect.getfile(type(factory()))).parent / "connector.yaml"
+        found[path.parent.name] = yaml.safe_load(path.read_text(encoding="utf-8"))
+    return found
+
+
+def test_every_stream_of_every_connector_declares_its_freshness_floor() -> None:
+    declarations = _declarations()
+    assert len(declarations) >= 17
+    for connector_id, raw in declarations.items():
+        missing = [s["name"] for s in raw["streams"] if "min_every" not in (s.get("schedule") or {})]
+        assert missing == [], f"{connector_id}: no schedule.min_every on {missing}"
+    assert {cid: floor_violations(raw) for cid, raw in declarations.items()} == {
+        cid: [] for cid in declarations
+    }
+
+
+def test_a_stream_without_a_freshness_floor_fails_the_contract() -> None:
+    for connector_id, raw in _declarations().items():
+        probe = copy.deepcopy(raw)
+        del probe["streams"][-1]["schedule"]["min_every"]
+        found = floor_violations(probe)
+        assert any(p.endswith("schedule.min_every: is required") for p in found), (connector_id, found)
 
 
 # --- recorded fixtures (P1.12) ------------------------------------------------------------------------

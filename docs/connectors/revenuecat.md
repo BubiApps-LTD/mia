@@ -1,6 +1,6 @@
 # C-01 RevenueCat
 
-> Last updated: 2026-11-04 — P4.14 · Source: blueprint §10.3 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-11-27 — P11.56 · Source: blueprint §10.3 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 - **Credential:** REST API v2 secret key, project-scoped. Required permissions (read): `customer_information:customers:read`, `…:subscriptions:read`, `…:purchases:read`, `project_configuration:*:read`; optional `charts_metrics:charts:read`.
 - **Rate limits:** Customer Information 480/min, Charts & Metrics 25/min, Project Configuration 60/min.
@@ -76,3 +76,9 @@
 - **Attributes and attribution:** the attribute columns are JSON `{key: {value, updated_at_ms}}`; reserved `$` keys, attribution included, arrive in `reserved_subscriber_attributes`, but only on rows of paying customers. `core.customer_attributes` and `link.attribution_claims` stay fed by REST (every customer). On the pilot project 0 of 200 sampled customers had an attribution attribute (only `$firebaseAppInstanceId`); the real-export check moves to P4.14.
 - **REST measurements (PX v4, read-only, 2026-11-04):** about 200,000 customers, list read in 20.4 min (0.6 s a page); per-customer requests 0.348 s on average; limits 480/min (customer information), 60/min (projects), 25/min (`metrics/overview`). `expand=attributes` works on one customer, not on the list.
 - **Scan duration** (`ceil(n/100) + 3n + 2` requests): 10k → 2.9 h as built, 1.0 h at 8/s; 100k → 29.1 h / 10.5 h; 1M → 291 h / 104.5 h. The "100k < 6 h" criterion fails; the scan as built ran one request at a time (P4.21 keeps three in flight and bounds the scan, see [scan budget](#implementation-scan-budget-p421)).
+
+## Freshness floors (P11.56)
+
+Each stream's `schedule.min_every` is the shortest interval it is pulled at, however short the connection's "Sync every" is ([ADR-0038](../architecture/adr/0038-per-connection-sync-interval.md), [framework](framework.md#scheduler)). Where it differs from the old `every`:
+
+- `transactions` 1 day (was 6 hours): Scheduled Data Exports write one file a day; `charts` 6 hours (was 1 day), within the Charts rate limit. The nightly scan streams (`customers` and the four it writes) and `offerings` stay at 1 day; `webhook_events` at 1 hour.

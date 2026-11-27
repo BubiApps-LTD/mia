@@ -1,6 +1,6 @@
 # C-09 Meta Ads
 
-> Last updated: 2026-11-02 — P7.04 · Source: blueprint §10.11 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-11-27 — P11.56 · Source: blueprint §10.11 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 - **Version:** Graph/Marketing API v26.0 (2026-07-29). Versions live ~12-13 months. Version pin T-08; migration is a maintenance task outside the P phases (R-01).
 - **Credential:**
@@ -69,3 +69,9 @@
 - **Answers:** 2xx `{"success": true}` → read-back; a Graph error of a known kind (validation 4xx, permission 10/200–299 → needs `ads_management`, token 102/190, throttling 4/17/32/613/80000–80014) → `failed`, nothing applied; codes 1/2, `is_transient`, a 5xx, a malformed answer or a lost connection → `unknown` (reconciled by a live read, never resent).
 - **Not verified yet (SP-02, P4.14/P9.12):** Meta's exact error for a locked legacy Advantage+ campaign, whether an ad set under Advantage campaign budget reports its campaign's bid strategy, and whether Meta normalises a written targeting object (a normalisation would read back as unchanged countries and stay `applied`).
 - **Tests:** `tests/unit/test_meta_ads_writes.py` (fake Graph API `POST <id>`: every action type, budget levels, bid strategies, entire targeting, the hourly budget rule, Advantage+ `manual_required`, refusals, transient errors and lost responses), `scn_propose_approve_execute`; `fixture_origin: docs`.
+
+## Freshness floors (P11.56)
+
+Each stream's `schedule.min_every` is the shortest interval it is pulled at, however short the connection's "Sync every" is ([ADR-0038](../architecture/adr/0038-per-connection-sync-interval.md), [framework](framework.md#scheduler)). Where it differs from the old `every`:
+
+- `campaign_country_daily`, `conversions_daily` 3 hours (were 6 hours), within the insights throttle; `campaigns`, `adsets`, `ads`, `activities` 6 hours (were 1 day).

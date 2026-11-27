@@ -1,6 +1,6 @@
 # C-08 Google Ads
 
-> Last updated: 2026-11-25 — P4.17, P4.18 · Source: blueprint §10.10 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-11-27 — P11.56 · Source: blueprint §10.10 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 - **Version:** v26.1 (2026-10-28). Version pin T-08.
 - **Credential:**
@@ -74,3 +74,10 @@ Read-only probe of the owner's live Google Ads account (TRY, `Europe/Istanbul`) 
 - **Explorer quota (SP-09):** One steady-state sync runs 9 `searchStream` requests (3 snapshots + 5 day streams + country constants); at 4 runs/day plus daily `change_events` and attribution lookback (~40 ops/day), usage is < 2% of Explorer's 2,880 ops/day limit.
 - **`app_top_combination_view` (SP-09):** `GET /v26/googleAdsFields/app_top_combination_view` confirmed the resource exposes no metrics fields in `v26` (only `ad_group`, `ad_group_ad`, `campaign`, `customer` and date segments), so it stays out of the connector.
 - **App ad group pause (SP-09):** Read-only check confirmed App campaigns can carry multiple ad groups (85 ad groups, all `ENABLED`, up to 6 in one campaign, `ad_group.type` omitted). Live mutation (`adGroups:mutate`) is **NOT RUN** under the owner's read-only rule (U-02 / P4.19); the write spec keeps its SP-09 warning and `OPERATION_NOT_PERMITTED_FOR_CAMPAIGN_TYPE` / `OPERATION_NOT_PERMITTED_FOR_AD_GROUP_TYPE` → `manual_required` fallback until an owner-approved write tests it in P9.12/P11.06.
+
+## Freshness floors (P11.56)
+
+Each stream's `schedule.min_every` is the shortest interval it is pulled at, however short the connection's "Sync every" is ([ADR-0038](../architecture/adr/0038-per-connection-sync-interval.md), [framework](framework.md#scheduler)). Where it differs from the old `every`:
+
+- `campaigns`, `ad_groups`, `campaign_country_daily`, `conversions_daily`, `conversion_lag_daily` 3 hours (were 6 hours): Google Ads refreshes report data about every 3 hours.
+- `change_events` 6 hours (was 1 day); `conversion_actions`, `skan_daily`, `asset_perf_daily` keep 6 hours.

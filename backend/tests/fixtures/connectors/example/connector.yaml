@@ -39,6 +39,7 @@ streams:
     deep_reconcile: {every_days: 30, depth_days: 90}
     schedule:
       every: 6h
+      min_every: 1d
       publication_lag_days: 1
       publication_time: "08:00"
       publication_tz: America/Los_Angeles
@@ -50,5 +51,5 @@ streams:
     backfill_depth_days: 0
     restatement_days: 0
     replacement: {mode: keyed_upsert, scope: [campaign_id]}
-    schedule: {every: 1d}
+    schedule: {every: 1d, min_every: 1d}
     retention_window_days: null

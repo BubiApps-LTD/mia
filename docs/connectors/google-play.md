@@ -1,6 +1,6 @@
 # C-05 Google Play
 
-> Last updated: 2026-11-27 — P11.41 · Source: blueprint §10.7 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-11-27 — P11.56 · Source: blueprint §10.7 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 - **Credential:** Service account. It is invited as a user in Play Console.
   - "View app information" (Global) for aggregate reports, prices and track releases (P7.12), "View financial data" (Global) for financial reports.
@@ -73,3 +73,8 @@ Store listing experiments and custom store listings, checked on 2026-11-04 again
 - Recorded as `meta.capabilities` entries `product_page_experiment_results` and `custom_product_page_breakdown` (`unavailable`, Android) and as a caveat on `stats_store_performance` and `core.store_installs_daily`.
 - Found for P4.14 and fixed there: the real bucket is named `pubsite_prod_<number>` (no `rev_`) and the copied URI is a folder of it.
 
+## Freshness floors (P11.56)
+
+Each stream's `schedule.min_every` is the shortest interval it is pulled at, however short the connection's "Sync every" is ([ADR-0038](../architecture/adr/0038-per-connection-sync-interval.md), [framework](framework.md#scheduler)). Where it differs from the old `every`:
+
+- `reviews` 3 hours (was 6 hours); `voided_purchases`, `releases` 6 hours (were 1 day); the report bucket streams and vitals stay at 1 day (Google writes them once a day).

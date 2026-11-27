@@ -63,6 +63,7 @@ streams:
       scope: [account, source_date]
     schedule:
       every: 6h
+      min_every: 6h
       publication_lag_days: 0
     retention_window_days: 760
     caveats: >-
@@ -81,6 +82,7 @@ streams:
       scope: [account, source_date]
     schedule:
       every: 6h
+      min_every: 6h
       publication_lag_days: 0
     retention_window_days: 760
     caveats: >-
@@ -96,6 +98,7 @@ streams:
       scope: [account, source_date]
     schedule:
       every: 1d
+      min_every: 1d
       publication_lag_days: 0
     retention_window_days: 90
     caveats: >-
@@ -113,6 +116,7 @@ streams:
       scope: [account, source_date]
     schedule:
       every: 1d
+      min_every: 1d
       publication_lag_days: 0
     retention_window_days: 90
     caveats: >-
@@ -127,6 +131,7 @@ streams:
       scope: [account, source_date]
     schedule:
       every: 1d
+      min_every: 1d
       publication_lag_days: 0
     retention_window_days: 31
     caveats: >-
@@ -143,6 +148,7 @@ streams:
       scope: [account, source_date]
     schedule:
       every: 1d
+      min_every: 1d
       publication_lag_days: 0
     retention_window_days: 31
     caveats: >-
@@ -158,6 +164,7 @@ streams:
       scope: [account, source_date]
     schedule:
       every: 1d
+      min_every: 1d
       publication_lag_days: 0
     retention_window_days: 31
     caveats: >-
@@ -173,6 +180,7 @@ streams:
       scope: [account, source_date]
     schedule:
       every: 1d
+      min_every: 1d
       publication_lag_days: 0
     retention_window_days: 31
     caveats: >-
@@ -188,6 +196,7 @@ streams:
       scope: [account, source_date]
     schedule:
       every: 1d
+      min_every: 1d
       publication_lag_days: 0
     retention_window_days: 760
     caveats: >-
@@ -207,6 +216,7 @@ streams:
       mode: append
     schedule:
       every: 24h
+      min_every: 1d
       publication_lag_days: 0
     retention_window_days: null
     caveats: >-
@@ -224,6 +234,7 @@ streams:
       mode: append
     schedule:
       every: 1d
+      min_every: 1d
       publication_lag_days: 0
     retention_window_days: null
     caveats: >-

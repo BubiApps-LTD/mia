@@ -78,6 +78,7 @@ streams:
       scope: [account, source_date]
     schedule:
       every: 6h
+      min_every: 3h
       publication_lag_days: 0
     retention_window_days: null
     caveats: >-
@@ -98,6 +99,7 @@ streams:
       scope: [account, source_date]
     schedule:
       every: 6h
+      min_every: 3h
       publication_lag_days: 0
     retention_window_days: null
     caveats: >-

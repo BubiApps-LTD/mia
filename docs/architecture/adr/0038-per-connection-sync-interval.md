@@ -1,6 +1,6 @@
 # ADR-0038: Per-connection "Sync every" over a per-stream freshness floor
 
-> Last updated: 2026-11-27 — P11.45 · Status: Accepted · Amends the stream schedule of blueprint §9.2 within [ADR-0004](0004-in-process-scheduler.md) (U-06) and T-02/T-03
+> Last updated: 2026-11-27 — P11.56 · Status: Accepted · Amends the stream schedule of blueprint §9.2 within [ADR-0004](0004-in-process-scheduler.md) (U-06) and T-02/T-03
 
 ## Context
 The owner expects MIA to sync about every 3 hours, and no setting could say that. Each stream's interval came only from its `connector.yaml` `schedule.every` (1d ×56, 6h ×38, 12h ×6, 24h ×3, 1h ×5, 7d ×2, 3h ×2), and the panel's per-stream override could only make it longer. `next_due = now + every` drifted with every late tick, ignored when a daily report is published, and moved on even when the pull was deduplicated against one still waiting in the queue (pilot sync investigation, 2026-11-27).
@@ -17,6 +17,10 @@ The owner expects MIA to sync about every 3 hours, and no setting could say that
 - **More pulls:** intraday streams declared longer than 3 h are pulled every 3 h: Google Ads lag-0 streams 2× their 6 h plan and `change_events` 8× its 1 d plan; RevenueCat `transactions` 2×, its 1 d snapshots (`customers`, `subscriptions`, `purchases`, `products`, `charts`, `offerings`, `customer_attributes`) 8×; Play `reviews` 2×; ASC `customer_reviews` 2×, its 1 d catalog streams 8×; GA4 `skan_cv_schemas` 8×. A pull that is still running is never queued twice, so a long snapshot (RevenueCat `customers` ran for hours on the pilot) cannot pile up; per-source buckets (P11.36) still bound the request rate.
 - P11.56 declares `min_every` per stream from each vendor's publication cadence and quota and closes the gaps above (a weekly or slow snapshot gets a longer floor).
 
+## Declared floors (P11.56)
+- Every stream of every `connector.yaml` now declares `schedule.min_every` (required; positive, at most 30 days, at least 1 day when `publication_lag_days` ≥ 1), chosen from the source's publication cadence and quota; the derived default above remains only for plans built outside a `connector.yaml`.
+- The floors close the quota gaps listed above: daily-published reports and exports stay at 1 day (now also AppLovin MAX, the BigQuery export and RevenueCat's export `transactions`); slow snapshots (RevenueCat scan streams and `offerings`, ASC and Play catalogs, GA4 `skan_cv_schemas`) keep 1 day; Apple Ads `search_term_popularity` is weekly (7 days); ad entity snapshots and intraday reports are pulled at 3 or 6 hours, never hourly. Each connector doc lists its floors where they differ from the old `every`.
+
 ## Alternatives
 - **A global interval only:** one value cannot say that a daily report is useless to pull more than once a day, and would raise every source to the same quota.
 - **Keep the declared `every` as a floor:** the owner's 3 hours would not apply to most streams (6 h, 12 h, 1 d declarations), which is the complaint.
@@ -27,8 +31,7 @@ The owner expects MIA to sync about every 3 hours, and no setting could say that
 - Tests that relied on `now + every` for a daily-published plan now see its publication moment.
 
 ## Revisit when
-- P11.56 lands (floors declared per stream instead of derived).
 - A source's quota cannot sustain a 3-hour default, or the owner wants intervals below 1 hour.
 
 ## Enforcement
-`backend/tests/unit/test_sync_every.py` (effective intervals 3h/1d/12h, override floor, 100-tick no-drift, ASC publication moment, dedupe against a queued pull, pull-back after shortening, migration column), `backend/tests/unit/test_connections_api.py::test_sync_every_is_validated_and_sets_the_intervals` (range 1–24 h), `migrations:test`.
+`backend/tests/unit/test_sync_every.py` (effective intervals 3h/1d/12h, override floor, 100-tick no-drift, ASC publication moment, dedupe against a queued pull, pull-back after shortening, migration column), `backend/tests/unit/test_connections_api.py::test_sync_every_is_validated_and_sets_the_intervals` (range 1–24 h), `migrations:test`; floors (P11.56): `backend/tests/unit/test_freshness_floor.py` (parse, validation, every shipped stream, daily streams pulled once a day with "Sync every" 1 h) and `connector:contract` (`test_every_stream_of_every_connector_declares_its_freshness_floor`).

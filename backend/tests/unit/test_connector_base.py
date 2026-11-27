@@ -92,6 +92,7 @@ def test_stream_declaration_drives_the_scheduler_plan() -> None:
         source_id="conn-1",
         stream="insights_daily_country",
         every=timedelta(hours=6),
+        min_every=timedelta(days=1),
         max_window_days=30,
         expected_from=date(2026, 1, 1),
         retention_days=1125,

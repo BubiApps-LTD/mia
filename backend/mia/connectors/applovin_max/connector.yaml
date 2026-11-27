@@ -63,6 +63,7 @@ streams:
       scope: [account, source_date]
     schedule:
       every: 6h
+      min_every: 1d
       publication_lag_days: 1
       publication_time: "09:00"
       publication_tz: UTC
@@ -83,6 +84,7 @@ streams:
       scope: [account, source_date]
     schedule:
       every: 6h
+      min_every: 1d
       publication_lag_days: 1
       publication_time: "08:00"
       publication_tz: UTC

@@ -32,6 +32,7 @@ streams:
       scope: [account, source_date]
     schedule:
       every: 6h
+      min_every: 6h
       publication_lag_days: 0
       publication_time: "16:00"
       publication_tz: Europe/Berlin

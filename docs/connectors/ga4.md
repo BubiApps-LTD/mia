@@ -1,6 +1,6 @@
 # C-06 Firebase / GA4 (standard mode)
 
-> Last updated: 2026-11-27 — P11.33 · Source: blueprint §10.8 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-11-27 — P11.56 · Source: blueprint §10.8 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 - **Credential:** The service account is added to the property as a user; or OAuth.
 - **API:** Data API `v1beta` (runReport, runRealtimeReport); `runFunnelReport` is still **`v1alpha`**.
@@ -51,3 +51,9 @@ Question: do 20 apps × the default report set × a 14-day correction fit into t
 - **Result: criterion met by a wide margin.** 192 tokens a day = **0.1 %** of a property's 200,000 daily tokens; even the conservative bound that scales the cost linearly to 20 apps in one property is 1.9 %. One pull (96) is far below the hourly per-project budget left after the reserve (12,600). The fallback (a smaller report set, a 7-day correction) is not needed: the 14-day correction and the five default reports stay.
 - **Agent tool:** the `source_query_ga4` share (10,000 daily and 2,000 hourly tokens per property, `ToolBudget`) is kept: with the scheduled pulls it uses about 5 % of the daily quota, so the user's own GA4 use keeps the rest.
 - **Not measured:** a large property's cost (tokens grow with the rows and dimensions a query touches; the cohort report dominates) and the initial history backfill (2,190 days, about 71 windows per day report and 313 cohort windows), which the `QuotaGuard` paces across days if it ever reaches the reserve.
+
+## Freshness floors (P11.56)
+
+Each stream's `schedule.min_every` is the shortest interval it is pulled at, however short the connection's "Sync every" is ([ADR-0038](../architecture/adr/0038-per-connection-sync-interval.md), [framework](framework.md#scheduler)). Where it differs from the old `every`:
+
+- `events_daily`, `geo_daily`, `acquisition_daily`, `google_ads_daily`, `cohort_daily` 1 day (were 12 hours): one pull a day after the day is published, half of the plan's daily quota.

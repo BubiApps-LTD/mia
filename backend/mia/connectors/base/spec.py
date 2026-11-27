@@ -3,9 +3,9 @@
 """The ``connector.yaml`` schema and its validation (blueprint §9.1, T-03, T-08, U-05).
 
 Every stream **declares** its cursor type, maximum window, history depth, restatement window, replacement
-rule, schedule and retention; every connector declares its egress allowlist and rate-limit policy. The
-loader rejects a missing or unknown key, a wrong type and an inconsistent value, and lists every problem
-with its path, so a bad declaration never reaches the scheduler.
+rule, schedule (with its freshness floor ``min_every``, P11.56) and retention; every connector declares its
+egress allowlist and rate-limit policy. The loader rejects a missing or unknown key, a wrong type and an
+inconsistent value, and lists every problem with its path, so a bad declaration never reaches the scheduler.
 """
 
 import re
@@ -136,6 +136,7 @@ class DeepReconcileSpec:
 @dataclass(frozen=True, slots=True)
 class ScheduleSpec:
     every: timedelta
+    min_every: timedelta  # the freshness floor: the shortest interval the stream is ever pulled at (P11.56)
     publication_lag_days: int
     publication_time: time | None  # local publication time at the source (e.g. ASC ~08:00 PT)
     publication_tz: str | None
@@ -184,6 +185,7 @@ class StreamSpec:
             source_id=source_id,
             stream=self.name,
             every=self.schedule.every,
+            min_every=self.schedule.min_every,
             max_window_days=self.max_window_days,
             expected_from=expected_from,
             retention_days=self.retention_window_days,
@@ -226,6 +228,8 @@ _EVERY = re.compile(r"^([1-9][0-9]*)(m|h|d)$")
 _HHMM = re.compile(r"^([01][0-9]|2[0-3]):([0-5][0-9])$")
 _UNITS = {"m": "minutes", "h": "hours", "d": "days"}
 _MAX_DAYS = 36500
+MAX_FRESHNESS_FLOOR = timedelta(days=30)
+"""The longest freshness floor a stream may declare (P11.56)."""
 
 
 class _Checker:
@@ -482,7 +486,7 @@ def _schedule(c: _Checker, raw: object, path: str) -> ScheduleSpec:
         c.mapping(
             raw,
             path,
-            {"every"},
+            {"every", "min_every"},
             {"publication_lag_days", "publication_time", "publication_tz", "publication_grace"},
         )
         or {}
@@ -494,6 +498,8 @@ def _schedule(c: _Checker, raw: object, path: str) -> ScheduleSpec:
         c.fail(f"{path}.every", f"{every_text!r} must look like 30m, 6h or 1d")
     elif match is not None:
         every = timedelta(**{_UNITS[match.group(2)]: int(match.group(1))})
+    lag = c.integer(m.get("publication_lag_days", 1), f"{path}.publication_lag_days", 0, 60)
+    floor = _freshness_floor(c, m.get("min_every"), f"{path}.min_every", lag) if "min_every" in m else every
     published: time | None = None
     tz: str | None = None
     if "publication_time" in m or "publication_tz" in m:
@@ -519,13 +525,29 @@ def _schedule(c: _Checker, raw: object, path: str) -> ScheduleSpec:
                 c.fail(f"{path}.publication_grace", "a publication grace must be shorter than a day")
     return ScheduleSpec(
         every=every,
-        publication_lag_days=c.integer(
-            m.get("publication_lag_days", 1), f"{path}.publication_lag_days", 0, 60
-        ),
+        min_every=floor,
+        publication_lag_days=lag,
         publication_time=published,
         publication_tz=tz,
         publication_grace=grace,
     )
+
+
+def _freshness_floor(c: _Checker, raw: object, path: str, publication_lag_days: int) -> timedelta:
+    """``min_every`` (P11.56): from the source's publication cadence and quota; positive, at most 30 days,
+    and at least a day for a stream the source publishes once a day (``publication_lag_days`` >= 1)."""
+    text = c.text(raw, path)
+    match = _EVERY.match(text)
+    if match is None:
+        if text:
+            c.fail(path, f"{text!r} must look like 30m, 6h or 1d")
+        return timedelta(days=1)
+    floor = timedelta(**{_UNITS[match.group(2)]: int(match.group(1))})
+    if floor > MAX_FRESHNESS_FLOOR:
+        c.fail(path, "must be at most 30 days")
+    if publication_lag_days >= 1 and floor < timedelta(days=1):
+        c.fail(path, "must be at least 1d for a stream the source publishes once a day")
+    return floor
 
 
 def _replacement(c: _Checker, raw: object, path: str) -> ReplacementSpec:

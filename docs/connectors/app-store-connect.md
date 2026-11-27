@@ -1,6 +1,6 @@
 # C-04 App Store Connect
 
-> Last updated: 2026-11-25 — P4.25 · Source: blueprint §10.6 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-11-27 — P11.56 · Source: blueprint §10.6 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 - **Credential:** ES256 JWT, `aud = appstoreconnect-v1`. Most endpoints reject a token with a lifetime longer than 20 minutes; MIA generates a token on every run.
   - Creating the Analytics report request **for the first time requires the Admin role**. After that, the "Sales and Reports" or "Finance" role is enough to download.
@@ -76,3 +76,10 @@ Read-only probe of the Exampleco team with the M04 Admin key on 2026-11-04 (`bac
 - **Finance parameters (verified P4.25):** `GET /v1/financeReports` with `filter[vendorNumber]`, `filter[reportType]` (`FINANCIAL`, which MIA uses, or `FINANCE_DETAIL`), `filter[regionCode]` (`ZZ` = consolidated, MIA's choice) and `filter[reportDate]` (Apple fiscal month `YYYY-MM`); Finance or Admin role. Verified live on the Exampleco team in P4.25 once the vendor number arrived (`test_connection` read `financeReports` cleanly).
 - **Custom product pages and Product Page Optimization (SP-16):** the API lists both (`GET /v1/apps/{id}/appCustomProductPages`: name, URL, visible; `GET /v1/apps/{id}/appStoreVersionExperimentsV2`: name, state, traffic share, start and end dates, treatments). Both are readable with the Admin key, and the team has none of either. **No API or report has PPO results.** The Analytics Reports name the product page (`Page Title`: the custom product page or in-app event page name) **only in the Detailed variants**. MIA pulls the Standard ones, so `page_type` `Product page` covers the default and custom pages together. Recorded as `meta.capabilities` entries `product_page_experiment_results` and `custom_product_page_breakdown` (`unavailable`, iOS) and as caveats on the two analytics streams and the store tables. A metadata snapshot of pages and experiments followed in P4.23 ([product page metadata](#product-page-metadata-p423)).
 - **Real-account live check and recording (P4.25, 2026-11-25):** `mia dev live-check app_store_connect` passed on the Exampleco team (`salesReports`, `apps`, `financeReports`, `customerReviews`, price schedules and builds all readable; Analytics Reports skipped under the P4.19 read-only guard). Two real-account differences fixed: Apple leaves `Currency of Proceeds` blank (`" "`) on `0.00` free-download SALES lines (`check_sales_line` now allows a blank currency only when its amount is zero), and the recorder now decompresses valid `application/a-gzip` text reports into redacted plain text so `mia dev record app_store_connect` stores the redacted recording outside the repo (`~/.config/mia/account-fixtures/app_store_connect/`). Dropped the Detailed-only `Source Info`, `Campaign` and `Page Title` columns from `fake.py`'s `DOWNLOAD_COLUMNS` (closing the SP-06 fixture gap).
+
+## Freshness floors (P11.56)
+
+Each stream's `schedule.min_every` is the shortest interval it is pulled at, however short the connection's "Sync every" is ([ADR-0038](../architecture/adr/0038-per-connection-sync-interval.md), [framework](framework.md#scheduler)). Where it differs from the old `every`:
+
+- Sales and Trends (`sales_summary_daily`, `subscription_summary_daily`, `subscription_event_daily`, `subscriber_detailed_daily`) and the Analytics Reports (`analytics_engagement_daily`, `analytics_downloads_daily`) 1 day (were 6 hours): Apple publishes them once a day.
+- `customer_reviews` 3 hours (was 6 hours); `builds` 6 hours (was 1 day): a new build appears whenever one is uploaded.

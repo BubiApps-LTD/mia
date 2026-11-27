@@ -1,6 +1,6 @@
 # C-07 Firebase / BigQuery bridge (deep mode)
 
-> Last updated: 2026-10-31 — P5.06 · Source: blueprint §10.9 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-11-27 — P11.56 · Source: blueprint §10.9 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 - **Prerequisite:** BigQuery export is enabled in the user's Firebase project. Daily export is recommended; streaming export is paid and lacks attribution fields.
 - **Read path:** With the BigQuery **Storage Read API** (Arrow), `events_YYYYMMDD` is written directly to Parquet. Reads of up to 300 TiB per month are free. Column selection and simple row filters are supported.
@@ -24,3 +24,9 @@
 - **Raw layer:** one pull per daily table (`max_window_days` 1), `replace_scope` by dataset × day, restatement 3 days (D-1…D-3), schedule every 12 hours. The rows keep the export's own columns, names and nesting (`event_params`, `user_properties`, `device`, `geo`, `app_info`, `traffic_source`, `collected_traffic_source`, `publisher`, …) plus `source_date` (the table's day) and `source_tz` (the property's time zone). The kept columns are pinned (`events.EVENTS_SCHEMA`): a field an older table lacks is NULL, a field Google adds later is not stored until it is pinned, so every file has the same schema. `retention.deep_mode_months` (default 25) deletes old months of this stream.
 - **Model:** `core.firebase_events` (one row per event of the winning pull of a dataset day: the newest `source_revision`, then the newest pull, so a slower read of an older table version never replaces a newer one; `event_ts` UTC from `event_timestamp`; `params` and `user_props` as `MAP(name → typed value struct)`, the first entry winning on a repeated key; project from the `bq_dataset` binding). Untouched export columns stay in `raw.bigquery_bridge__events`.
 - **Capability entries** (`CAPABILITIES`, P5.06): `user_level_join` available, `campaign_cohort_ad_revenue` observed (only when the app logs `ad_impression` events with a value); see [meta layer](../data/meta-layer.md#metacapabilities-as-built-p506).
+
+## Freshness floors (P11.56)
+
+Each stream's `schedule.min_every` is the shortest interval it is pulled at, however short the connection's "Sync every" is ([ADR-0038](../architecture/adr/0038-per-connection-sync-interval.md), [framework](framework.md#scheduler)). Where it differs from the old `every`:
+
+- `events` 1 day (was 12 hours): the daily export writes one table a day.

@@ -70,6 +70,7 @@ streams:
       source_revision: generation
     schedule:
       every: 1d
+      min_every: 1d
       publication_lag_days: 1
     retention_window_days: null
     caveats: >-
@@ -91,6 +92,7 @@ streams:
       source_revision: generation
     schedule:
       every: 1d
+      min_every: 1d
       publication_lag_days: 1
     retention_window_days: null
     caveats: >-
@@ -111,6 +113,7 @@ streams:
       source_revision: generation
     schedule:
       every: 1d
+      min_every: 1d
       publication_lag_days: 1
     retention_window_days: null
     caveats: >-
@@ -131,6 +134,7 @@ streams:
       source_revision: generation
     schedule:
       every: 1d
+      min_every: 1d
       publication_lag_days: 1
     retention_window_days: null
     caveats: >-
@@ -152,6 +156,7 @@ streams:
       source_revision: generation
     schedule:
       every: 1d
+      min_every: 1d
       publication_lag_days: 1
     retention_window_days: null
     caveats: >-
@@ -173,6 +178,7 @@ streams:
       source_revision: generation
     schedule:
       every: 1d
+      min_every: 1d
       publication_lag_days: 1
     retention_window_days: null
     caveats: >-
@@ -193,6 +199,7 @@ streams:
       source_revision: generation
     schedule:
       every: 1d
+      min_every: 1d
       publication_lag_days: 1
     retention_window_days: null
     caveats: >-
@@ -213,6 +220,7 @@ streams:
       source_revision: generation
     schedule:
       every: 1d
+      min_every: 1d
       publication_lag_days: 1
     retention_window_days: null
     caveats: >-
@@ -232,6 +240,7 @@ streams:
       source_revision: generation
     schedule:
       every: 1d
+      min_every: 1d
       publication_lag_days: 1
     retention_window_days: null
     caveats: >-
@@ -250,6 +259,7 @@ streams:
       scope: [account, package_name, metric_set, source_date]
     schedule:
       every: 1d
+      min_every: 1d
       publication_lag_days: 2
     retention_window_days: null
     caveats: >-
@@ -268,6 +278,7 @@ streams:
       scope: [account, order_id]
     schedule:
       every: 1d
+      min_every: 6h
       publication_lag_days: 0
     retention_window_days: 30
     caveats: >-
@@ -287,6 +298,7 @@ streams:
       scope: [account, review_id]
     schedule:
       every: 6h
+      min_every: 3h
       publication_lag_days: 0
     retention_window_days: 7
     caveats: >-
@@ -302,6 +314,7 @@ streams:
       mode: append
     schedule:
       every: 1d
+      min_every: 1d
       publication_lag_days: 0
     retention_window_days: null
     caveats: >-
@@ -320,6 +333,7 @@ streams:
       mode: append
     schedule:
       every: 1d
+      min_every: 6h
       publication_lag_days: 0
     retention_window_days: null
     caveats: >-
