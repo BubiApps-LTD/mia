@@ -32,9 +32,10 @@ of hundreds of chunks ran hundreds of rebuilds. Now:
 - **A job without a lake write (P11.62).** A pull that writes no record (a window wholly older than the
   source keeps, a connector that finds nothing new) marks nothing dirty, so no publish would ever hold it.
   The pull handler marks such a job at once with the current generation (``mark_job_published_now``): the
-  published warehouse already holds everything the job has to show. Without a published generation the job
-  waits for the first publish like any other. ``JobQueue.claim`` clears the mark, so a job run again (a crash
-  between the mark and ``done``) is marked by what that run does.
+  published warehouse already holds everything the job has to show. While the lake is dirty it does not:
+  the job may stand on unpublished writes of an earlier run of it, so the next publish marks it. Without a
+  published generation the job waits for the first publish like any other. ``JobQueue.claim`` clears the
+  mark, so a job run again (a crash between the mark and ``done``) is marked by what that run does.
 - **Recovery.** On start the publisher compares the lake's newest ``pulled_at`` (manifest file names) with
   ``warehouse.published_pulled_at`` (before P11.33: the current generation's ``published_at``); a newer
   pull marks the lake dirty, so a flag lost in a crash is published once.
@@ -187,7 +188,18 @@ def mark_published_jobs(engine: Engine, generation: int, build_started: datetime
 def mark_job_published_now(engine: Engine, job_id: int) -> int | None:
     """A job that wrote no lake record (P11.62): its data is the current generation's; returns that
     generation, or ``None`` when none is published yet (the first publish marks the job). A mark already set
-    is kept."""
+    is kept.
+
+    While the lake holds writes no generation holds yet (``read_dirty``), the job is not marked: its run may
+    have found days an earlier run of it wrote before the process stopped (a backfill whose parts are
+    already in the lake), and the current generation does not hold them. The next publish marks it
+    (``mark_published_jobs``); the dirty counter is bumped so a rebuild that started before the job finished
+    does not clear the flag the job waits on (P11 review r1)."""
+    with _LOCK:
+        if _parse(get_setting(engine, DIRTY_SINCE_KEY)) is not None:
+            marks = get_setting(engine, DIRTY_MARKS_KEY)
+            set_setting(engine, DIRTY_MARKS_KEY, (marks if isinstance(marks, int) else 0) + 1)
+            return None
     current = GenerationStore(engine).current()
     if current is None:
         return None

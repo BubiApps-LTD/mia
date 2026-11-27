@@ -19,7 +19,8 @@ The app is the writer process: its scheduler runs the saved connections' pulls n
   publisher publishes the coalesced writes (P11.33), so no job waits on the warehouse refresh lock. A job
   that ends without a lake write (its window wholly older than the source keeps, a backfill chunk every
   bound part already holds, a connector that found nothing) is marked visible at once with the current
-  generation (``mark_job_published_now``, P11.62): no publish would ever follow it.
+  generation (``mark_job_published_now``, P11.62): no publish would ever follow it. While the lake holds
+  unpublished writes (an earlier run of the job may have written those days) the next publish marks it.
 - **Window.** A dated job (backfill chunk, gap fill) pulls its window. A scheduled or "Sync now" pull
   re-reads from the newest day this connection itself pulled (restatement window, ``pull_window``); a
   stream it never pulled starts at the newest published day (history comes from backfill). A

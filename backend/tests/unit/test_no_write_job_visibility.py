@@ -26,7 +26,7 @@ from mia.state import open_state, state_path
 from mia.state.generations import GenerationStore
 from mia.state.projects import ProjectStore
 from mia.state.schema import jobs
-from mia.warehouse.publisher import Publisher, mark_job_published_now, read_dirty
+from mia.warehouse.publisher import Publisher, mark_dirty, mark_job_published_now, read_dirty
 from tests.unit.test_connector_pulls import SPEC, FakeConnector
 from tests.unit.test_mcp_sync_status_jobs import FakeWorker
 from tests.unit.test_warehouse_publisher import SilentConnector
@@ -204,4 +204,52 @@ def test_a_job_claimed_again_loses_the_mark_of_an_earlier_run(engine: Engine, da
     assert mark_job_published_now(engine, job.job_id) is not None
     assert queue.recover() == 1
     assert queue.claim(job.job_id, clock())
+    assert _published_generation(engine, job.job_id) is None
+
+
+async def test_a_job_that_writes_nothing_while_the_lake_holds_unpublished_writes_waits_for_the_publish(
+    engine: Engine, data_dir: Path
+) -> None:
+    """P11 review r1: a backfill wrote its days, the process stopped before ``done`` and before a publish;
+    run again, it finds the days in the lake and writes nothing. The current generation does not hold those
+    days, so the job is not marked with it: the next publish marks it."""
+    clock = Clock()
+    refreshes = Refreshes(clock)
+    publisher = Publisher(refreshes, data_dir / "lake", clock=clock)
+    first = publisher.publish(engine)
+    clock.now += timedelta(minutes=1)
+    mark_dirty(engine, clock(), clock())  # the earlier run's lake write, not published yet
+    queue = JobQueue(engine)
+    queue.enqueue(JobKind.PULL, CONNECTION, STREAM, priority=Priority.PULL, now=clock())
+    [job] = queue.ready(clock())
+    await _run(engine, _pulls(engine, data_dir, clock, SilentConnector()), clock, job)
+
+    status, stream = _sync_status(engine, clock, job.job_id)
+    assert (status["published_generation"], status["visible"]) == (None, False)
+    assert stream["pending_publish"] is True
+    clock.now += timedelta(seconds=5)
+    published = publisher.tick(engine)
+    assert published is not None
+    assert published != first
+    status, _ = _sync_status(engine, clock, job.job_id)
+    assert (status["published_generation"], status["visible"]) == (published, True)
+
+
+def test_a_publish_already_building_does_not_clear_the_flag_a_deferred_job_waits_on(
+    engine: Engine, data_dir: Path
+) -> None:
+    """A rebuild that started before the job finished cannot mark it; the deferred mark keeps the lake
+    dirty so the publish after it does."""
+    clock = Clock()
+    Publisher(Refreshes(clock), data_dir / "lake", clock=clock).publish(engine)
+    mark_dirty(engine, clock(), clock())
+    before = read_dirty(engine)
+    assert before is not None
+    queue = JobQueue(engine)
+    queue.enqueue(JobKind.PULL, CONNECTION, STREAM, priority=Priority.PULL, now=clock())
+    [job] = queue.ready(clock())
+    assert mark_job_published_now(engine, job.job_id) is None
+    after = read_dirty(engine)
+    assert after is not None
+    assert after.marks > before.marks
     assert _published_generation(engine, job.job_id) is None
