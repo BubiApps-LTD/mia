@@ -36,6 +36,7 @@ from mia.scheduler.model import (
     GAP_SCAN_STREAM,
     INTERNAL_SOURCE,
     LAKE_MAINTENANCE_STREAM,
+    RATE_LIMITED,
     TRANSIENT_EXHAUSTED,
     Clock,
     Job,
@@ -343,7 +344,13 @@ class Scheduler:
             now = self._clock()
             if exc.penalize_source:  # a rate limit: the whole source waits; NotPublished: only this job
                 bucket.penalize(now, exc.delay.total_seconds())
-            self.queue.retry(job.job_id, now + exc.delay, f"retry later: {exc}", count_attempt=False)
+            self.queue.retry(
+                job.job_id,
+                now + exc.delay,
+                f"retry later: {exc}",
+                count_attempt=False,
+                error_kind=RATE_LIMITED if exc.penalize_source else None,  # P11.44: Sync now keeps the wait
+            )
         except StopJob as exc:
             self._stop(job, exc)
         except Exception as exc:  # any other error is transient: back off, then give up after the limit

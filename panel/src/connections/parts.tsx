@@ -32,6 +32,7 @@ import {
   type Health,
   type HealthInput,
   type HealthKind,
+  incrementalActivity,
   kindText,
   syncLine,
 } from "@/connections/state";
@@ -156,7 +157,9 @@ export function SyncLine({
 
 /**
  * "Sync now" (P13.18): asks the in-process scheduler to pull every data feed that is on right away
- * (`POST /api/connections/{id}/sync`); the connection's state then reads "queued" or "running".
+ * (`POST /api/connections/{id}/sync`); the connection's state then reads "queued" or "running". P11.44: only
+ * a scheduled or manual pull of the connection (the incremental lane) disables it; a history import running
+ * for days never does, and a pull already waiting is promoted by the backend.
  */
 // R-25: a queued sync is not "in progress" yet
 const SYNC_WORDS = { idle: "Sync now", queued: "Sync queued", running: "Syncing…" } as const;
@@ -190,7 +193,7 @@ export function SyncNowButton({
     }
     update(data);
   };
-  const { activity } = connection.sync;
+  const activity = incrementalActivity(connection.sync);
   return (
     <span className="inline-flex flex-col gap-1">
       <Button

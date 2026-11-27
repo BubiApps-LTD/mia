@@ -6,6 +6,7 @@ import {
   FolderInputIcon,
   LogInIcon,
   PlugZapIcon,
+  RefreshCwIcon,
   SearchIcon,
   TriangleAlertIcon,
 } from "lucide-react";
@@ -980,6 +981,11 @@ function StreamsSection({ detail }: { detail: ConnectionDetail }) {
                         detail.connection.sync.history?.streams?.[s.name],
                       )}
                       <FeedHint hint={feedHint(s)} />
+                      <RetryFailedParts
+                        connectionId={c.connection_id}
+                        stream={s.name}
+                        failed={detail.connection.sync.history?.streams?.[s.name]?.failed ?? 0}
+                      />
                     </TableCell>
                     <TableCell
                       className="px-3"
@@ -1251,6 +1257,56 @@ function joinNames(names: string[]): string {
 }
 
 /** How to fix a held feed (P11.39), under its state; source text is rendered as text only (S-08). */
+/**
+ * "Retry failed parts" (P11.44): next to "History import: N parts failed", queues exactly that feed's failed
+ * history parts again (`POST /api/connections/{id}/streams/{stream}/retry-history`).
+ */
+function RetryFailedParts({
+  connectionId,
+  stream,
+  failed,
+}: {
+  connectionId: string;
+  stream: string;
+  failed: number;
+}) {
+  const client = useApi();
+  const update = useConnectionUpdate();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  if (failed <= 0) return null;
+  const run = async () => {
+    setBusy(true);
+    setError(null);
+    const { data, error: refused } = await client.POST(
+      "/api/connections/{connection_id}/streams/{stream}/retry-history",
+      { params: { path: { connection_id: connectionId, stream } } },
+    );
+    setBusy(false);
+    if (data === undefined) {
+      setError(errorMessage(refused, "The failed parts could not be queued again."));
+      return;
+    }
+    update(data);
+  };
+  return (
+    <span className="mt-1 flex flex-col gap-1">
+      <Button
+        variant="outline"
+        size="sm"
+        className="w-fit"
+        disabled={busy}
+        onClick={() => void run()}
+        aria-label={`Retry failed parts: ${feedName(stream)}`}
+      >
+        <RefreshCwIcon aria-hidden="true" />
+        Retry failed parts
+      </Button>
+      {error === null ? null : <ErrorText>{error}</ErrorText>}
+    </span>
+  );
+}
+
 function FeedHint({ hint }: { hint: string | null }) {
   if (hint === null) return null;
   return (

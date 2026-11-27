@@ -16,6 +16,9 @@ GAP_SCAN_STREAM: Final = "gap_scan"
 LAKE_MAINTENANCE_STREAM: Final = "lake_maintenance"
 TRANSIENT_EXHAUSTED: Final = "transient_exhausted"
 """``jobs.error_kind`` of a job that failed after its last transient attempt (P11.39)."""
+RATE_LIMITED: Final = "rate_limited"
+"""``jobs.error_kind`` of a queued job that waits for the source's rate limit (P11.44): "Sync now" raises its
+priority but never moves its ``not_before`` ahead of the wait."""
 
 
 def utc_now() -> datetime:

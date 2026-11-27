@@ -633,6 +633,30 @@ export interface paths {
         patch: operations["updateConnectionStream"];
         trace?: never;
     };
+    "/api/connections/{connection_id}/streams/{stream}/retry-history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Retry History
+         * @description "Retry failed parts" (P11.44): queue the feed's failed history-import parts again.
+         *
+         *     Exactly the failed backfill and gap-fill windows of the feed go back to the queue, each as it was
+         *     (same window and priority, attempts start over); a window already queued or running again is left as
+         *     it is. Pulls are idempotent (T-02). Refused with 409 when the feed has no failed part.
+         */
+        post: operations["retryConnectionStreamHistory"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/connections/{connection_id}/sync": {
         parameters: {
             query?: never;
@@ -644,13 +668,15 @@ export interface paths {
         put?: never;
         /**
          * Sync Now
-         * @description "Sync now": queue a manual-priority pull of every stream that is on (P13.18).
+         * @description "Sync now": queue a manual-priority pull of every stream that is on (P13.18, P11.44).
          *
          *     The pulls go into the scheduler's queue in ``state.sqlite``; the in-process scheduler of this writer
          *     process runs them before scheduled work (T-01, U-06), and the warehouse publisher publishes them as soon
-         *     as they end (P11.33). Nothing is written to the source. A pull of a stream that is already queued or
-         *     running is not queued again. A connection whose source pulls only bound parts (a GA4 property, a
-         *     RevenueCat project) and has none bound is refused with 409: every pull would stop (P11.51).
+         *     as they end (P11.33). Nothing is written to the source. A pull of a stream that is already running is
+         *     not queued again; one already queued is promoted to manual priority and may start now, unless it waits
+         *     for the source's rate limit (``mia.scheduler.manual``, shared with MCP). A connection whose source pulls
+         *     only bound parts (a GA4 property, a RevenueCat project) and has none bound is refused with 409: every
+         *     pull would stop (P11.51).
          */
         post: operations["syncConnectionNow"];
         delete?: never;
@@ -4628,6 +4654,38 @@ export interface operations {
                 "application/json": components["schemas"]["StreamUpdate"];
             };
         };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectionDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    retryConnectionStreamHistory: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                connection_id: string;
+                stream: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             200: {

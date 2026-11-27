@@ -5,17 +5,20 @@
 from collections.abc import Collection, Iterable
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
+from typing import Literal
 
 from sqlalchemy import Engine, Row, and_, delete, func, select, update
 from sqlalchemy.dialects.sqlite import insert
 
 from mia.scheduler.model import (
+    RATE_LIMITED,
     GapStatus,
     Job,
     JobKind,
     JobStatus,
     Priority,
     chunks_newest_first,
+    from_text,
     to_text,
 )
 from mia.state.schema import gaps, jobs, stream_schedule
@@ -32,6 +35,19 @@ class GapRecord:
     source_date: date
     status: GapStatus
     reason: str
+
+
+ManualState = Literal["queued", "promoted", "already_queued", "already_running"]
+
+
+@dataclass(frozen=True, slots=True)
+class ManualEnqueue:
+    """What queueing a manual pull did (P11.44): a new job, a promoted one, or one already there."""
+
+    job_id: int
+    state: ManualState
+    waiting_until: datetime | None = None
+    """The end of the source's rate-limit wait the job keeps; ``None`` when it may start now."""
 
 
 def _job(row: Row[tuple[object, ...]]) -> Job:
@@ -101,6 +117,110 @@ class JobQueue:
             return None
         key = result.inserted_primary_key
         return int(key[0]) if key is not None else None
+
+    def enqueue_manual(self, source_id: str, stream: str, now: datetime) -> ManualEnqueue:
+        """Queue a manual pull of the stream, or promote the one already waiting (P11.44).
+
+        A queued pull of the stream (a scheduled one held to a later ``not_before``, say) gets ``MANUAL``
+        priority and ``not_before = min(not_before, now)``, so "Sync now" never silently does nothing. A
+        rate-limit wait (``error_kind`` ``rate_limited``) keeps its ``not_before`` and is reported in
+        ``waiting_until``. A running pull is left alone (``already_running``).
+        """
+        key = dedupe_key(JobKind.PULL, source_id, stream, None, None)
+        active = select(
+            jobs.c.job_id, jobs.c.status, jobs.c.priority, jobs.c.not_before, jobs.c.error_kind
+        ).where(jobs.c.dedupe_key == key, jobs.c.status.in_(_ACTIVE))
+        with self._engine.begin() as conn:
+            row = conn.execute(active).first()
+            if row is None:
+                result = conn.execute(
+                    insert(jobs)
+                    .values(
+                        kind=JobKind.PULL.value,
+                        source_id=source_id,
+                        stream=stream,
+                        priority=int(Priority.MANUAL),
+                        status=JobStatus.QUEUED.value,
+                        attempts=0,
+                        not_before=to_text(now),
+                        dedupe_key=key,
+                        created_at=to_text(now),
+                    )
+                    .on_conflict_do_nothing(
+                        index_elements=[jobs.c.dedupe_key], index_where=jobs.c.status.in_(_ACTIVE)
+                    )
+                )
+                inserted = result.inserted_primary_key if result.rowcount == 1 else None
+                if inserted is not None:
+                    return ManualEnqueue(int(inserted[0]), "queued")
+                row = conn.execute(active).first()  # another writer queued it in between
+                if row is None:  # pragma: no cover - the conflicting job ended in between
+                    raise RuntimeError("the manual pull could not be queued")
+            job_id = int(row.job_id)
+            if row.status == JobStatus.RUNNING.value:
+                return ManualEnqueue(job_id, "already_running")
+            waiting = row.error_kind == RATE_LIMITED and row.not_before > to_text(now)
+            not_before = row.not_before if waiting else min(row.not_before, to_text(now))
+            if int(row.priority) <= Priority.MANUAL and not_before == row.not_before:
+                state: ManualState = "already_queued"
+            else:
+                conn.execute(
+                    update(jobs)
+                    .where(jobs.c.job_id == job_id, jobs.c.status == JobStatus.QUEUED.value)
+                    .values(priority=int(Priority.MANUAL), not_before=not_before)
+                )
+                state = "promoted"
+            return ManualEnqueue(job_id, state, from_text(row.not_before) if waiting else None)
+
+    def retry_failed_history(self, source_id: str, stream: str, now: datetime) -> list[int]:
+        """Queue the stream's failed history parts again (backfill and gap-fill windows, P11.44).
+
+        Each failed part goes back to the queue as it was (same kind, window and priority; attempts start
+        over), so the failed count drops by exactly the parts queued again. A part whose window is already
+        queued or running again stays as it is. Returns the ids queued again.
+        """
+        history = [JobKind.BACKFILL.value, JobKind.GAP_FILL.value]
+        again = jobs.alias("again")
+        busy = (
+            select(again.c.job_id)
+            .where(again.c.dedupe_key == jobs.c.dedupe_key, again.c.status.in_(_ACTIVE))
+            .exists()
+        )
+        with self._engine.begin() as conn:
+            failed = [
+                (int(job_id), str(key))
+                for job_id, key in conn.execute(
+                    select(jobs.c.job_id, jobs.c.dedupe_key)
+                    .where(
+                        jobs.c.source_id == source_id,
+                        jobs.c.stream == stream,
+                        jobs.c.kind.in_(history),
+                        jobs.c.status == JobStatus.FAILED.value,
+                        ~busy,
+                    )
+                    .order_by(jobs.c.window_end.desc(), jobs.c.job_id.desc())
+                )
+            ]
+            ids: list[int] = []
+            seen: set[str] = set()
+            for job_id, key in failed:
+                if key in seen:
+                    continue  # one window failed twice: queue it once
+                seen.add(key)
+                conn.execute(
+                    update(jobs)
+                    .where(jobs.c.job_id == job_id)
+                    .values(
+                        status=JobStatus.QUEUED.value,
+                        not_before=to_text(now),
+                        attempts=0,
+                        started_at=None,
+                        finished_at=None,
+                        error_kind=None,
+                    )
+                )
+                ids.append(job_id)
+        return ids
 
     def enqueue_backfill(
         self, source_id: str, stream: str, *, oldest: date, newest: date, max_window_days: int, now: datetime

@@ -45,13 +45,13 @@ from mia.panel_api.auth import require_session
 from mia.panel_api.connections import (
     ConnectionDetail,
     connection_detail,
-    needs_sign_in,
     plan_first_sync,
     source_connectors,
     state_engine,
     vault_of,
 )
 from mia.panel_api.forms import CredentialField, credential_fields, validate_credential
+from mia.scheduler.manual import needs_sign_in
 from mia.state.connections import credential_record_id, record_credential_fields
 from mia.state.holds import StreamHoldStore
 from mia.state.part_names import PartNameStore

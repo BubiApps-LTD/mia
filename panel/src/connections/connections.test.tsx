@@ -90,6 +90,8 @@ class FakeConnections {
     can_sync_now: true,
   };
   syncRequests = 0;
+  /** P11.44: the feeds whose failed history parts were queued again. */
+  retryRequests: string[] = [];
   boundExtra: { project_id: string; project_name: string; selector_value: string }[] = [];
   bindingBodies: { project: string; body: unknown }[] = [];
   discovered: DiscoveredPartInfo[] = [
@@ -237,6 +239,29 @@ class FakeConnections {
     if (url.pathname === "/api/connections/conn-ex/test" && request.method === "POST") {
       this.status = "active";
       return json({ ok: true, status: "active", message: "Read 2 ad accounts.", error: null });
+    }
+    const retry = /^\/api\/connections\/conn-ex\/streams\/([\w-]+)\/retry-history$/.exec(
+      url.pathname,
+    );
+    if (retry !== null && request.method === "POST") {
+      // P11.44: exactly the feed's failed history parts go back to the queue
+      const feed = retry[1] ?? "";
+      const parts = this.sync.history?.streams?.[feed];
+      if (this.sync.history === undefined || parts === undefined || parts.failed === 0) {
+        return json({ detail: "this data feed has no failed history part to retry" }, 409);
+      }
+      this.retryRequests.push(feed);
+      const again = { ...parts, failed: 0, pending: parts.pending + parts.failed };
+      this.sync = {
+        ...this.sync,
+        history: {
+          ...this.sync.history,
+          failed: this.sync.history.failed - parts.failed,
+          pending: this.sync.history.pending + parts.failed,
+          streams: { ...this.sync.history.streams, [feed]: again },
+        },
+      };
+      return json(this.detail());
     }
     if (url.pathname === "/api/connections/conn-ex/sync" && request.method === "POST") {
       this.syncRequests += 1;
@@ -2089,5 +2114,103 @@ describe("stable per-stream sync health (P11.54)", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+// P11.44: Sync now is blocked only by a scheduled or manual pull of the connection, never by a history
+// import; "Retry failed parts" queues exactly one feed's failed history parts again.
+describe("Sync now really syncs (P11.44)", () => {
+  const importing: SyncInfo = {
+    activity: "running",
+    has_data: true,
+    feeds_total: 2,
+    feeds_done: 2,
+    feeds_failed: 0,
+    feeds_retrying: 0,
+    feeds_attention: 0,
+    awaiting_publish: false,
+    next_run_at: "2026-10-31T18:00:00Z",
+    covered_through: "2026-10-30",
+    can_sync_now: true,
+    incremental: { activity: "idle", last_success_at: "2026-10-31T11:00:00Z", next_run_at: null },
+    history: {
+      done: 30,
+      failed: 3,
+      pending: 17,
+      oldest_day: "2026-02-01",
+      finished_last_hour: 4,
+      streams: {
+        insights_daily: {
+          done: 30,
+          failed: 3,
+          pending: 17,
+          oldest_day: "2026-02-01",
+          finished_last_hour: 4,
+        },
+      },
+    },
+  };
+
+  it("the Sync now button is enabled while the history import runs", async () => {
+    const server = new FakeConnections();
+    server.credential = { token: "x" };
+    server.sync = importing;
+    renderPanel(server, "/connections/conn-ex");
+    const actions = await screen.findByRole("group", { name: "Connection actions" });
+    const button = within(actions).getByRole("button", { name: "Sync now" });
+    expect(button).toBeEnabled();
+    fireEvent.click(button);
+    await waitFor(() => {
+      expect(server.syncRequests).toBe(1);
+    });
+  });
+
+  it("a queued or running scheduled pull still disables it", async () => {
+    const server = new FakeConnections();
+    server.credential = { token: "x" };
+    server.sync = {
+      ...importing,
+      incremental: { activity: "queued", last_success_at: null, next_run_at: null },
+    };
+    renderPanel(server, "/connections/conn-ex");
+    const actions = await screen.findByRole("group", { name: "Connection actions" });
+    expect(within(actions).getByRole("button", { name: "Sync queued" })).toBeDisabled();
+  });
+
+  it("Retry failed parts re-queues exactly the failed parts of that feed", async () => {
+    const server = new FakeConnections();
+    server.credential = { token: "x" };
+    server.streams = [
+      {
+        ...stream("insights_daily", "6h", NO_BACKFILL),
+        health: "ok",
+        last_success_at: "2026-10-31T11:00:00Z",
+      },
+      {
+        ...stream("campaigns", "1d", NO_BACKFILL),
+        health: "ok",
+        last_success_at: "2026-10-31T11:00:00Z",
+      },
+    ];
+    server.sync = importing;
+    renderPanel(server, "/connections/conn-ex");
+    const table = await screen.findByRole("table", { name: "Data feeds" });
+    const insights = within(table).getByRole("row", { name: /Insights \(daily\)/ });
+    const campaigns = within(table).getByRole("row", { name: /Campaigns/ });
+    expect(insights).toHaveTextContent("History import: 3 parts failed");
+    expect(within(campaigns).queryByRole("button", { name: /Retry failed parts/ })).toBeNull();
+
+    fireEvent.click(
+      within(insights).getByRole("button", { name: "Retry failed parts: Insights (daily)" }),
+    );
+
+    await waitFor(() => {
+      expect(server.retryRequests).toEqual(["insights_daily"]);
+    });
+    await waitFor(() => {
+      expect(insights).not.toHaveTextContent("parts failed");
+    });
+    expect(within(insights).queryByRole("button", { name: /Retry failed parts/ })).toBeNull();
+    expect(server.sync.history?.pending).toBe(20);
   });
 });

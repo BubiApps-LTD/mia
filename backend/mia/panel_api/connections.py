@@ -42,7 +42,7 @@ import json
 import re
 from collections.abc import Mapping
 from datetime import UTC, date, datetime, timedelta
-from typing import Annotated, Final, Literal
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Request, status
 from pydantic import BaseModel, ConfigDict, Field
@@ -52,13 +52,20 @@ from mia.actions.catalog import PLATFORMS
 from mia.connectors.base.card import CardConnector
 from mia.connectors.base.errors import hold_hint
 from mia.connectors.base.jobs import AUTH_ERROR, DISCONNECTED
-from mia.connectors.base.plannable import ConnectionFacts, not_plannable
 from mia.connectors.base.spec import AuthType, ConnectorSpec, StreamSpec
 from mia.connectors.registry import CONNECTORS
 from mia.panel_api.auth import require_session
 from mia.panel_api.forms import CredentialField, credential_fields, validate_credential
 from mia.panel_api.publish import Published, WarehousePublish, published_view, warehouse_publish
-from mia.scheduler import JobKind, JobQueue, Priority
+from mia.scheduler import JobQueue
+from mia.scheduler.manual import (
+    SyncRefused,
+    needs_sign_in,
+    request_pulls,
+    unscheduled_streams,
+    uses_service_account,
+    waiting_part,
+)
 from mia.state import SqliteRecordStore
 from mia.state.connections import (
     FAILING,
@@ -69,7 +76,6 @@ from mia.state.connections import (
     SyncActivity,
     credential_record_id,
     record_credential_fields,
-    saved_credential_fields,
     write_credential_record_id,
 )
 from mia.state.holds import StreamHold, StreamHoldStore
@@ -382,42 +388,6 @@ def is_demo(status: str, credential_set: bool) -> bool:
     return status == "active" and not credential_set
 
 
-def _uses_service_account(vault: Vault, connection_id: str) -> bool:
-    """Whether a saved credential carries a ``service_account_json`` key (instead of OAuth user sign-in)."""
-    record = credential_record_id(connection_id)
-    if not vault.exists(record):
-        return False
-    try:
-        values = json.loads(vault.get(record).reveal())
-    except (ValueError, RuntimeError):
-        return False
-    return isinstance(values, dict) and bool(str(values.get("service_account_json") or "").strip())
-
-
-def needs_sign_in(vault: Vault, spec: ConnectorSpec | None, connection_id: str) -> bool:
-    """A saved OAuth-user credential (client ID and secret) without the token the browser sign-in adds.
-
-    Only whether the field is filled leaves this function; the value is never returned or logged (S-01).
-    """
-    field = spec.auth.sign_in_field if spec is not None else None
-    if spec is None or spec.auth.type is not AuthType.OAUTH2_USER or field is None:
-        return False
-    record = credential_record_id(connection_id)
-    if not vault.exists(record):
-        return False
-    try:
-        values = json.loads(vault.get(record).reveal())
-    except (ValueError, RuntimeError):
-        return False  # unreadable: the connection test says what is wrong
-    if isinstance(values, dict) and str(values.get("service_account_json") or "").strip():
-        return False
-    return not (isinstance(values, dict) and str(values.get(field) or "").strip())
-
-
-_PART_WORDS: Final[Mapping[str, str]] = {"ga4_property": "property", "rc_project": "project"}
-"""The word for a bound part by ``selector_type`` (P11.51); any other reads "part"."""
-
-
 def bound_selectors(
     request: Request, connectors: Mapping[str, CardConnector] | None = None
 ) -> dict[str, str]:
@@ -428,36 +398,6 @@ def bound_selectors(
         selector = getattr(connector, "bound_selector", None)
         if isinstance(selector, str):
             found[connector_id] = selector
-    return found
-
-
-def waiting_part(snapshot: ProjectSnapshot, c: Connection, selector: str | None) -> str | None:
-    """What must be bound before the connection is scheduled (P11.51), or ``None`` when nothing must."""
-    if selector is None:
-        return None
-    if any(b.connection_id == c.connection_id and b.selector_type == selector for b in snapshot.bindings):
-        return None
-    return _PART_WORDS.get(selector, "part")
-
-
-def binding_refusal(part: str) -> str:
-    """Sync now's 409 reason while nothing of the connection is bound (P11.51)."""
-    return f"MIA waits for a {part} to be bound; assign one to a project first"
-
-
-def unscheduled_streams(
-    engine: Engine, connector: object | None, spec: ConnectorSpec | None, connection_id: str
-) -> dict[str, str]:
-    """The streams of the connection its connector's ``plannable`` hook does not schedule, with the reason
-    (P11.52). Only the saved credential's filled field names are read, never a value (U-08)."""
-    if connector is None or spec is None:
-        return {}
-    facts = ConnectionFacts(connection_id, saved_credential_fields(engine, connection_id))
-    found: dict[str, str] = {}
-    for s in spec.streams:
-        reason = not_plannable(connector, s.name, facts)
-        if reason is not None:
-            found[s.name] = reason
     return found
 
 
@@ -711,7 +651,7 @@ def connection_detail(request: Request, connection_id: str) -> ConnectionDetail:
         user_oauth=(
             spec is not None
             and spec.auth.type is AuthType.OAUTH2_USER
-            and not _uses_service_account(vault_of(request), connection_id)
+            and not uses_service_account(vault_of(request), connection_id)
         ),
         credential_fields=credential_fields(spec),
         bindings=[
@@ -860,54 +800,55 @@ async def update_stream(
 
 @router.post("/{connection_id}/sync", operation_id="syncConnectionNow")
 async def sync_now(connection_id: ConnectionId, request: Request) -> ConnectionDetail:
-    """ "Sync now": queue a manual-priority pull of every stream that is on (P13.18).
+    """ "Sync now": queue a manual-priority pull of every stream that is on (P13.18, P11.44).
 
     The pulls go into the scheduler's queue in ``state.sqlite``; the in-process scheduler of this writer
     process runs them before scheduled work (T-01, U-06), and the warehouse publisher publishes them as soon
-    as they end (P11.33). Nothing is written to the source. A pull of a stream that is already queued or
-    running is not queued again. A connection whose source pulls only bound parts (a GA4 property, a
-    RevenueCat project) and has none bound is refused with 409: every pull would stop (P11.51).
+    as they end (P11.33). Nothing is written to the source. A pull of a stream that is already running is
+    not queued again; one already queued is promoted to manual priority and may start now, unless it waits
+    for the source's rate limit (``mia.scheduler.manual``, shared with MCP). A connection whose source pulls
+    only bound parts (a GA4 property, a RevenueCat project) and has none bound is refused with 409: every
+    pull would stop (P11.51).
     """
     engine = state_engine(request)
-    snapshot = ProjectStore(engine).snapshot()
-    c = _connection(snapshot, connection_id)
-    spec = connector_specs(request).get(c.source)
-    if spec is None:
-        raise HTTPException(status.HTTP_409_CONFLICT, f"MIA can't sync {c.source} yet")
-    if not vault_of(request).exists(credential_record_id(connection_id)):
-        raise HTTPException(status.HTTP_409_CONFLICT, "save a credential first")
-    if needs_sign_in(vault_of(request), spec, connection_id):
-        raise HTTPException(status.HTTP_409_CONFLICT, "sign in first; MIA syncs nothing until you do")
-    if c.status == AUTH_ERROR:
-        raise HTTPException(
-            status.HTTP_409_CONFLICT, "the source rejected the saved credential; renew it first"
+    _connection(ProjectStore(engine).snapshot(), connection_id)
+    try:
+        request_pulls(
+            engine,
+            vault_of(request),
+            connector_specs(request),
+            connection_id,
+            None,
+            datetime.now(UTC),
+            connectors=source_connectors(request),
         )
-    now = datetime.now(UTC)
-    if c.expires_at is not None and c.expires_at <= now:
-        raise HTTPException(status.HTTP_409_CONFLICT, "the credential has expired; renew it first")
-    settings = ConnectionStreamStore(engine).settings(connection_id)
-    enabled = [s.name for s in spec.streams if settings.get(s.name, StreamSetting()).enabled]
-    if not enabled:
-        raise HTTPException(status.HTTP_409_CONFLICT, "every data feed is off; switch one on first")
-    shipped = source_connectors(request)
-    part = waiting_part(snapshot, c, bound_selectors(request, shipped).get(c.source))
-    if part is not None:
-        # P11.51: every pull would stop with NothingBound; nothing is queued until a part is bound
-        raise HTTPException(status.HTTP_409_CONFLICT, binding_refusal(part))
-    # P11.52: a stream that cannot have data is not queued; nothing to sync when no other stream is on
-    unscheduled = unscheduled_streams(engine, shipped.get(c.source), spec, connection_id)
-    enabled = [s for s in enabled if s not in unscheduled]
-    if not enabled:
-        raise HTTPException(
-            status.HTTP_409_CONFLICT, "no data feed that is on can have data; MIA schedules none of them"
-        )
-    StreamHoldStore(engine).release(connection_id)  # P11.39: pressing Sync now ends the feeds' holds
-    queue = JobQueue(engine)
-    for stream in enabled:
-        queue.enqueue(JobKind.PULL, connection_id, stream, priority=Priority.MANUAL, now=now)
+    except SyncRefused as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from None
     publisher = getattr(request.app.state, "publisher", None)
     if publisher is not None:
         publisher.request()  # P11.33: published as soon as these pulls end, not at the publish cap
+    return connection_detail(request, connection_id)
+
+
+@router.post("/{connection_id}/streams/{stream}/retry-history", operation_id="retryConnectionStreamHistory")
+async def retry_history(
+    connection_id: ConnectionId,
+    stream: Annotated[str, Path(min_length=1, max_length=64)],
+    request: Request,
+) -> ConnectionDetail:
+    """ "Retry failed parts" (P11.44): queue the feed's failed history-import parts again.
+
+    Exactly the failed backfill and gap-fill windows of the feed go back to the queue, each as it was
+    (same window and priority, attempts start over); a window already queued or running again is left as
+    it is. Pulls are idempotent (T-02). Refused with 409 when the feed has no failed part.
+    """
+    engine = state_engine(request)
+    c = _connection(ProjectStore(engine).snapshot(), connection_id)
+    spec = connector_specs(request).get(c.source)
+    if spec is None or all(s.name != stream for s in spec.streams):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, f"connection {connection_id} has no stream {stream}")
+    if not JobQueue(engine).retry_failed_history(connection_id, stream, datetime.now(UTC)):
+        raise HTTPException(status.HTTP_409_CONFLICT, "this data feed has no failed history part to retry")
     return connection_detail(request, connection_id)
 
 
