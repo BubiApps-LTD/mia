@@ -15,6 +15,11 @@
   with the ``active`` status this test earned in one transaction (review r2): never a status read before
   the test ran, and never a saved key behind a failed status write. ``ok: false`` and every 4xx mean
   nothing was saved; any other failure may follow a saved key, so the panel drops the typed key then too.
+  Duplicate guard (P11.49): a new key that passed is compared, by a salted hash of its identity
+  (service-account ``client_email`` plus the ids typed in visible fields, ``mia.state.identity``), with the
+  source's connections in the same owner scope; a match answers 409 "Already connected as <name>" with that
+  connection, and nothing is saved until the owner picks "Replace key" (``connection_id``) or "Add anyway"
+  (``allow_duplicate``).
 - ``POST /api/connections/{id}/test``: the connector's ``test_connection``; a failure comes back as a
   readable reason with a link to the fix, and the connection's status follows (``auth_error`` turns the
   card red, J-09). A passed test plans the first sync of every stream that is on and has none planned
@@ -54,6 +59,7 @@ from mia.panel_api.forms import CredentialField, credential_fields, validate_cre
 from mia.scheduler.manual import needs_sign_in
 from mia.state.connections import credential_record_id, record_credential_fields
 from mia.state.holds import StreamHoldStore
+from mia.state.identity import identity_hash, same_identity, set_identity_hash
 from mia.state.part_names import PartNameStore
 from mia.state.projects import (
     SELECTOR_TYPES,
@@ -146,6 +152,22 @@ class SourceTestAndSave(_Body):
     project_id: str | None = Field(default=None, max_length=64)
     """The owner project of a project-level source, new or replaced (U-09); refused for an account one."""
     values: dict[str, str] = Field(max_length=50)
+    allow_duplicate: bool | None = None
+    """``true`` is "Add anyway" (P11.49): save a new connection though one with its identity exists."""
+
+
+class DuplicateConnection(_Body):
+    """The 409 of "Test and save" (P11.49): the key belongs to a connection that already exists."""
+
+    message: str
+    """"Already connected as <name>"."""
+    connection_id: str
+    """The existing connection "Replace key" targets."""
+    display_name: str
+
+
+class DuplicateConnectionError(_Body):
+    detail: DuplicateConnection
 
 
 class CardError(_Body):
@@ -286,6 +308,31 @@ def _replaced(
     return connection
 
 
+def _identity_parts(spec: ConnectorSpec, values: Mapping[str, str]) -> list[str]:
+    """Who a credential is, never a secret (P11.49): a service-account key's ``client_email`` (the JSON is
+    parsed here, not stored) and the values of the required visible fields that are ids, not choices."""
+    parts: list[str] = []
+    for field in credential_fields(spec):
+        value = values.get(field.name, "").strip()
+        if not value:
+            continue
+        if field.secret:
+            try:
+                parsed = json.loads(value)
+            except ValueError:
+                continue
+            email = parsed.get("client_email") if isinstance(parsed, Mapping) else None
+            if isinstance(email, str) and email.strip():
+                parts.append(f"client_email={email.strip().lower()}")
+        elif field.required and field.options is None:
+            parts.append(f"{field.name}={value}")
+    return parts
+
+
+def _identity(request: Request, spec: ConnectorSpec, values: Mapping[str, str]) -> str | None:
+    return identity_hash(state_engine(request), spec.id, _identity_parts(spec, values))
+
+
 def _timeout(spec: ConnectorSpec) -> TransientError:
     return TransientError(f"no answer from {spec.display_name} within {int(CALL_TIMEOUT_SECONDS)} seconds")
 
@@ -381,7 +428,11 @@ async def create_source_connection(
     return connection_detail(request, connection_id)
 
 
-@router.post("/sources/{source}/connect", operation_id="testAndSaveSourceConnection")
+@router.post(
+    "/sources/{source}/connect",
+    operation_id="testAndSaveSourceConnection",
+    responses={status.HTTP_409_CONFLICT: {"model": DuplicateConnectionError}},
+)
 async def test_and_save(
     source: Annotated[str, Path(min_length=1, max_length=41)], body: SourceTestAndSave, request: Request
 ) -> TestAndSaveResult:
@@ -407,6 +458,19 @@ async def test_and_save(
     except ConnectorError as exc:
         failure = exc
     else:
+        identity = _identity(request, spec, values)
+        if replaced is None and identity is not None and body.allow_duplicate is not True:
+            # P11.49: the same account connected again; nothing is saved until the owner chooses
+            match = same_identity(state_engine(request), spec.id, body.project_id, identity)
+            if match is not None:
+                raise HTTPException(
+                    status.HTTP_409_CONFLICT,
+                    DuplicateConnection(
+                        message=f"Already connected as {match.display_name}",
+                        connection_id=match.connection_id,
+                        display_name=match.display_name,
+                    ).model_dump(),
+                )
         connection_id = (
             f"{spec.id.replace('_', '-')}-{secrets.token_hex(4)}"
             if replaced is None
@@ -425,9 +489,11 @@ async def test_and_save(
                     owner_project_id=body.project_id,
                     status="active",
                     credential=credential,
+                    identity_hash=identity,
                 )
             else:
                 store.set_connection_status(connection_id, "active", credential=credential)
+                set_identity_hash(state_engine(request), connection_id, identity)
         except ProjectNotFoundError as exc:
             raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from None
         except ProjectModelError as exc:
@@ -460,6 +526,8 @@ async def test_connection(connection_id: ConnectionId, request: Request) -> Conn
     else:
         new_status = _status_after(store, connection, None)
         record_credential_fields(store.engine, connection_id, credential)  # names only (P11.52, U-08)
+        # P11.49: a connection saved before the guard gets its identity on its next passed test
+        set_identity_hash(store.engine, connection_id, _identity(request, connector.spec, credential))
         # P13.31 (R-06, V-01): a verified key gets its first sync planned right away, but only where this
         # process's scheduler pulls connectors: a plan nothing consumes would promise a sync that never
         # starts (P11.13, P13 review r1)

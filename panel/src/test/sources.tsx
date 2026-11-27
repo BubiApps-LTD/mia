@@ -167,7 +167,7 @@ export class FakeSources {
    * Routes that fail (P11.17-P11.18 review r2): a status answers with it (a 5xx in plain text, like the
    * server's own error page; a 4xx with its `detail`), `"network"` gets no answer at all.
    */
-  failures = new Map<string, { status: number; detail?: string } | "network">();
+  failures = new Map<string, { status: number; detail?: unknown } | "network">();
 
   /** Holds `route`'s answers until the returned release is called. */
   hold(route: string): () => void {

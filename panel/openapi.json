@@ -2397,6 +2397,44 @@
         "title": "DiscoveryResult",
         "type": "object"
       },
+      "DuplicateConnection": {
+        "additionalProperties": false,
+        "description": "The 409 of \"Test and save\" (P11.49): the key belongs to a connection that already exists.",
+        "properties": {
+          "connection_id": {
+            "title": "Connection Id",
+            "type": "string"
+          },
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "message",
+          "connection_id",
+          "display_name"
+        ],
+        "title": "DuplicateConnection",
+        "type": "object"
+      },
+      "DuplicateConnectionError": {
+        "additionalProperties": false,
+        "properties": {
+          "detail": {
+            "$ref": "#/components/schemas/DuplicateConnection"
+          }
+        },
+        "required": [
+          "detail"
+        ],
+        "title": "DuplicateConnectionError",
+        "type": "object"
+      },
       "EnablementRequest": {
         "additionalProperties": false,
         "properties": {
@@ -5062,6 +5100,17 @@
         "additionalProperties": false,
         "description": "The typed credential of \"Test and save\"; nothing is persisted unless the source accepts it.",
         "properties": {
+          "allow_duplicate": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Allow Duplicate"
+          },
           "connection_id": {
             "anyOf": [
               {
@@ -10528,6 +10577,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DuplicateConnectionError"
+                }
+              }
+            },
+            "description": "Conflict"
           },
           "422": {
             "content": {

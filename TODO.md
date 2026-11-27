@@ -243,7 +243,7 @@ infra/scripts/gate verify:smoke
 - [x] ⛓P11.32,P11.33,P11.44,P11.58 **P11.46 — MCP sync_request pulls data sources.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1146--mcp-sync_request-pulls-data-sources). Kritik yol.
 - [x] ⛓P11.46,P11.51,P11.52 **P11.47 — MCP sync_status tracks a requested sync.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1147--mcp-sync_status-tracks-a-requested-sync). Kritik yol.
 - [x] **P11.48 — Logging hygiene.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1148--logging-hygiene).
-- [ ] **P11.49 — Duplicate connection guard.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1149--duplicate-connection-guard). Kritik yol.
+- [x] **P11.49 — Duplicate connection guard.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1149--duplicate-connection-guard). Kritik yol.
 - [ ] ⛓P11.29,P11.30,P11.32,P11.33,P11.34,P11.36,P11.37,P11.39,P11.40,P11.42,P11.43,P11.50,P11.51,P11.54 **P11.03 — Pilot install and backfill.** Redeploy the pilot from the main checkout, then check that generations pass 754 and ASC, Play, GA4 and Ads rows reach published `meta.pulls`. Spec: [P11 tasks](docs/product/pilot-tasks.md#p1103--pilot-install-and-backfill).
 - [ ] ⛓P11.03,P11.38 **P11.59 — Google Play vitals_daily 400 on the redeployed pilot.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1159--google-play-vitals_daily-400-on-the-redeployed-pilot).
 - [ ] ⛓P11.03,P11.30,P11.41 **P11.31 — Open-month lake partitions stay bounded.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1131--open-month-lake-partitions-stay-bounded). Kritik yol.

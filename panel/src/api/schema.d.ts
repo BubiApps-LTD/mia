@@ -2482,6 +2482,22 @@ export interface components {
             /** Parts */
             parts: components["schemas"]["DiscoveredPartInfo"][];
         };
+        /**
+         * DuplicateConnection
+         * @description The 409 of "Test and save" (P11.49): the key belongs to a connection that already exists.
+         */
+        DuplicateConnection: {
+            /** Connection Id */
+            connection_id: string;
+            /** Display Name */
+            display_name: string;
+            /** Message */
+            message: string;
+        };
+        /** DuplicateConnectionError */
+        DuplicateConnectionError: {
+            detail: components["schemas"]["DuplicateConnection"];
+        };
         /** EnablementRequest */
         EnablementRequest: {
             /** Action Type */
@@ -3356,6 +3372,8 @@ export interface components {
          * @description The typed credential of "Test and save"; nothing is persisted unless the source accepts it.
          */
         SourceTestAndSave: {
+            /** Allow Duplicate */
+            allow_duplicate?: boolean | null;
             /** Connection Id */
             connection_id?: string | null;
             /** Display Name */
@@ -6571,6 +6589,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TestAndSaveResult"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DuplicateConnectionError"];
                 };
             };
             /** @description Validation Error */

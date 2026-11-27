@@ -329,6 +329,62 @@ def test_a_source_card_credential_never_comes_back_from_test_or_discovery(
     assert leaks(texts, canaries) == []
 
 
+def test_the_duplicate_guard_never_shows_the_key_or_the_client_email(
+    canaries: list[str], caplog: pytest.LogCaptureFixture, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """P11.49 (U-08): the stored identity hash, the salt, the 409 body and the logs carry neither the key
+    nor the service account's ``client_email``."""
+    import json
+    from collections.abc import Mapping
+
+    from sqlalchemy import select
+
+    from mia.connectors.base.card import ConnectionCheck, DiscoveredPart
+    from mia.connectors.base.spec import load_spec
+    from mia.panel_api.security import CSRF_HEADER, SESSION_COOKIE, csrf_token
+    from mia.state.schema import connections, settings
+
+    spec = load_spec(REPO / "backend" / "mia" / "connectors" / "ga4" / "connector.yaml")
+    email = f"{canaries[1].lower()}@gate.iam.gserviceaccount.com"
+    key = json.dumps({"type": "service_account", "private_key": canaries[2], "client_email": email})
+
+    class QuietSource:
+        def __init__(self) -> None:
+            self.spec = spec
+
+        async def test_connection(self, credential: Mapping[str, str]) -> ConnectionCheck:
+            logging.getLogger("mia.test").info("testing %s", credential["service_account_json"])
+            return ConnectionCheck(message="Reached 1 property.")
+
+        async def discover(self, credential: Mapping[str, str]) -> list[DiscoveredPart]:
+            return []
+
+    app = create_app()
+    app.state.source_connectors = {spec.id: QuietSource()}
+    caplog.set_level(logging.DEBUG)
+    texts: list[str] = []
+    with TestClient(app) as client:
+        assert (
+            client.post("/api/auth/setup", json={"password": "a panel password for the gate"}).status_code
+            == 201
+        )
+        token = client.cookies.get(SESSION_COOKIE)
+        assert token is not None
+        headers = {CSRF_HEADER: csrf_token(token)}
+        body = {"display_name": "Gate", "values": {"service_account_json": key}}
+        first = client.post("/api/sources/ga4/connect", json=body, headers=headers)
+        again = client.post("/api/sources/ga4/connect", json=body, headers=headers)
+        assert (first.status_code, again.status_code) == (200, 409)
+        texts += [first.text, again.text, client.get("/api/sources").text]
+        engine = app.state.state_engine
+        with engine.connect() as conn:
+            texts += [str(v) for v in conn.execute(select(connections.c.identity_hash)).scalars()]
+            texts += [str(v) for v in conn.execute(select(settings.c.value)).scalars()]
+    texts += [r.getMessage() for r in caplog.records]
+    texts += list(capfd.readouterr())
+    assert leaks(texts, [canaries[1], canaries[2], email]) == []
+
+
 # --- vault (P1.01) -----------------------------------------------------------------------------------
 
 

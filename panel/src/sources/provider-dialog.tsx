@@ -11,6 +11,7 @@ import type {
   ConnectionTestResult,
   CredentialField,
   DiscoveredPartInfo,
+  DuplicateConnection,
   SourceCard,
 } from "@/api/client";
 import { errorMessage, useApi } from "@/api/context";
@@ -478,6 +479,23 @@ function CredentialFields({
 type SaveOutcome =
   { kind: "saved"; connectionId: string } | { kind: "refused" } | { kind: "unknown" };
 
+/** How a "Test and save" is sent: over another connection's key, or as a new one despite a duplicate. */
+type SaveChoice = { target?: string; allowDuplicate?: boolean };
+
+/** The 409 of "Test and save" (P11.49): the key's account is already connected as another connection. */
+function duplicateOf(response: Response, refused: unknown): DuplicateConnection | null {
+  if (response.status !== 409 || typeof refused !== "object" || refused === null) return null;
+  if (!("detail" in refused)) return null;
+  const detail = refused.detail;
+  if (typeof detail !== "object" || detail === null) return null;
+  if (!("connection_id" in detail) || !("display_name" in detail) || !("message" in detail))
+    return null;
+  const { connection_id, display_name, message } = detail;
+  if (typeof connection_id !== "string" || typeof display_name !== "string") return null;
+  if (typeof message !== "string") return null;
+  return { connection_id, display_name, message };
+}
+
 /** Shown when the server did not answer whether it saved the key; the form no longer holds the key. */
 export const UNCONFIRMED_SAVE =
   "MIA could not confirm whether the key was saved, so it was cleared from the form. Check the source's status before you enter it again.";
@@ -494,7 +512,9 @@ export const UNCONFIRMED_SAVE =
  * the fields are disabled and a second submit is ignored (P11.17). Replacing a key asks first and names its
  * connection: the one Manage showed ("Replace key"), or the chosen project's own connection of a
  * project-only source; the API refuses a connection of another project (U-09). An OAuth source has nothing
- * to test before its browser sign-in, so it is saved as typed.
+ * to test before its browser sign-in, so it is saved as typed. A key whose account is already connected
+ * (P11.49, 409 "Already connected as <name>") saves nothing and keeps the typed key; the form then offers
+ * "Replace key" on that connection or "Add anyway" as a second connection.
  */
 function ConnectStep({
   card,
@@ -522,6 +542,7 @@ function ConnectStep({
   const [values, setValues] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
   const [failure, setFailure] = useState<CardError | null>(null);
+  const [duplicate, setDuplicate] = useState<DuplicateConnection | null>(null);
   const [phase, setPhase] = useState<"idle" | "testing" | "saving">("idle");
   const [confirming, setConfirming] = useState(false);
   // P11.17: state updates land after the click, so a ref is what stops a second submit in between
@@ -611,7 +632,8 @@ function ConnectStep({
   }
 
   /** "Test and save" of a key source: the API saves the key only if the source accepts it. */
-  async function testAndSave(): Promise<SaveOutcome> {
+  async function testAndSave(choice: SaveChoice): Promise<SaveOutcome> {
+    const replace = choice.target ?? target;
     const {
       data,
       error: refused,
@@ -620,11 +642,18 @@ function ConnectStep({
       params: { path: { source: card.source } },
       body: {
         values: submittedValues,
-        ...(target === null ? { display_name: name.trim() } : { connection_id: target }),
+        ...(replace === null ? { display_name: name.trim() } : { connection_id: replace }),
         ...(card.connection_level === "project" ? { project_id: ownerId } : {}),
+        ...(choice.allowDuplicate === true ? { allow_duplicate: true } : {}),
       },
     });
     if (data === undefined) {
+      const found = duplicateOf(response, refused);
+      if (found !== null) {
+        // P11.49: nothing was saved, so the key stays in its field for the owner's choice
+        setDuplicate(found);
+        return { kind: "refused" };
+      }
       return notSaved(response, refused, "The key could not be tested. Nothing was saved.");
     }
     if (!data.ok || data.connection_id === null) {
@@ -636,13 +665,13 @@ function ConnectStep({
     return { kind: "saved", connectionId: data.connection_id };
   }
 
-  async function run() {
+  async function run(choice: SaveChoice = {}) {
     running.current = true;
     setPhase(oauth ? "saving" : "testing");
     try {
       let outcome: SaveOutcome;
       try {
-        outcome = oauth ? await save() : await testAndSave();
+        outcome = oauth ? await save() : await testAndSave(choice);
       } catch {
         outcome = { kind: "unknown" }; // no answer at all: the server may still have saved the key
       }
@@ -670,6 +699,7 @@ function ConnectStep({
     if (running.current) return;
     setError(null);
     setFailure(null);
+    setDuplicate(null);
     const empty = [
       ...(askOwner && owner === "" ? ["Project"] : []),
       ...required.filter((f) => (values[f.name] ?? "").trim() === "").map((f) => f.title),
@@ -803,6 +833,44 @@ function ConnectStep({
             <FailureText error={failure} />
             <p className="text-sm">Nothing was saved; correct the key and test again.</p>
           </>
+        )}
+        {duplicate === null ? null : (
+          <div
+            role="alert"
+            className="space-y-2 rounded-md border border-border p-3 text-sm"
+            data-duplicate={duplicate.connection_id}
+          >
+            <p className="font-medium">{duplicate.message}</p>
+            <p>
+              This key reaches the same account as {duplicate.display_name}. Nothing was saved yet.
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => {
+                  if (running.current) return;
+                  const choice = { target: duplicate.connection_id };
+                  setDuplicate(null);
+                  void run(choice);
+                }}
+              >
+                Replace key
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  if (running.current) return;
+                  setDuplicate(null);
+                  void run({ allowDuplicate: true });
+                }}
+              >
+                Add anyway
+              </Button>
+            </div>
+          </div>
         )}
         <DialogFooter>
           <Button type="submit" data-phase={phase}>

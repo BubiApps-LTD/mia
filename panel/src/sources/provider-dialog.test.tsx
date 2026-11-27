@@ -278,6 +278,57 @@ describe("provider dialog", () => {
     expect(screen.getByRole("dialog")).toBeInTheDocument();
   });
 
+  // P11.49: the pilot owner connected the same GA4 account twice; the API now answers 409 with the
+  // existing connection, and the dialog offers "Replace key" on it or "Add anyway"
+  it("offers Replace key on the existing connection or Add anyway when the account is connected", async () => {
+    const fake = new FakeSources();
+    fake.tests = [{ ok: true, message: "Reached 2 ad accounts.", error: null, status: "active" }];
+    const route = "POST /api/sources/example_ads/connect";
+    fake.failures.set(route, {
+      status: 409,
+      detail: {
+        message: "Already connected as Studio ads",
+        connection_id: "conn-old",
+        display_name: "Studio ads",
+      },
+    });
+    renderCatalog(fake);
+    const dialog = await openTile(/^Connect Example Ads/);
+    fireEvent.change(screen.getByLabelText("API token"), { target: { value: "tok-same" } });
+    fireEvent.change(screen.getByLabelText("Region"), { target: { value: "eu" } });
+    click("Test and save");
+    const notice = await within(dialog).findByRole("alert");
+    expect(notice).toHaveTextContent("Already connected as Studio ads");
+    expect(within(notice).getByRole("button", { name: "Replace key" })).toBeEnabled();
+    expect(within(notice).getByRole("button", { name: "Add anyway" })).toBeEnabled();
+    // nothing was saved, so the typed key stays for the owner's choice
+    expect(screen.getByLabelText("API token")).toHaveValue("tok-same");
+    await expectAccessible(dialog);
+
+    // "Add anyway" sends the same key as a new connection that may duplicate the existing one
+    fireEvent.click(within(notice).getByRole("button", { name: "Add anyway" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("Already connected");
+    // "Replace key" sends it over the existing connection instead
+    fake.failures.delete(route);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Replace key" }));
+    await screen.findByText(/Assign what belongs to this project/);
+    expect(fake.posts()).toEqual([
+      {
+        route,
+        body: { display_name: "Example Ads", values: { token: "tok-same", region: "eu" } },
+      },
+      {
+        route,
+        body: {
+          display_name: "Example Ads",
+          values: { token: "tok-same", region: "eu" },
+          allow_duplicate: true,
+        },
+      },
+      { route, body: { connection_id: "conn-old", values: { token: "tok-same", region: "eu" } } },
+    ]);
+  });
+
   // P11.17-P11.18 review r2 (blocker, U-08): the vault saved a replaced key, then the status write failed
   // and the API answered 500; the dialog kept the saved key in the form because it cleared values only
   // after a success. Any answer but a definite refusal may follow a saved key, so the key leaves the form.

@@ -22,6 +22,8 @@
 - ``connections.credential_fields.<connection id>`` (sorted list of names): the fields of the connection's
   saved read credential that hold a value, never a value (P11.52, U-08); the scheduler's ``plannable``
   hook reads them. Written by MIA itself, never by the panel's settings.
+- ``connections.identity_salt`` (hex): the per-install salt of ``connections.identity_hash``, the duplicate
+  connection guard's fingerprint (P11.49, ``mia.state.identity``). Written by MIA itself, never by the panel.
 - ``oauth.dcr`` (bool, default ``false``): OAuth Dynamic Client Registration (RFC 7591, P10.02) at
   ``/oauth/register``; off by default (CIMD and pre-registration are the registration paths, ADR-0018).
 - ``scheduler.max_concurrency`` (int 2-32, default 6) and ``scheduler.max_background`` (int >= 1 and below

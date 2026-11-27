@@ -131,6 +131,8 @@ connections = Table(
     # history import (P11.55): paused = backfill jobs stay queued; depth NULL = the connector's declared depth
     Column("history_paused", Integer, nullable=False, server_default=text("0")),
     Column("history_depth_days", Integer),
+    # P11.49: salted SHA-256 of the credential's identity (mia.state.identity); NULL until a passed test
+    Column("identity_hash", Text),
 )
 
 project_bindings = Table(
