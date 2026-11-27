@@ -29,6 +29,12 @@ of hundreds of chunks ran hundreds of rebuilds. Now:
   none yet (``mark_published_jobs``). A job completes right after its lake write (above), so its
   ``finished_at`` is the pull-end time and the rebuild that started after it holds its data. ``sync_status``
   reads it as the job's ``visible`` flag.
+- **A job without a lake write (P11.62).** A pull that writes no record (a window wholly older than the
+  source keeps, a connector that finds nothing new) marks nothing dirty, so no publish would ever hold it.
+  The pull handler marks such a job at once with the current generation (``mark_job_published_now``): the
+  published warehouse already holds everything the job has to show. Without a published generation the job
+  waits for the first publish like any other. ``JobQueue.claim`` clears the mark, so a job run again (a crash
+  between the mark and ``done``) is marked by what that run does.
 - **Recovery.** On start the publisher compares the lake's newest ``pulled_at`` (manifest file names) with
   ``warehouse.published_pulled_at`` (before P11.33: the current generation's ``published_at``); a newer
   pull marks the lake dirty, so a flag lost in a crash is published once.
@@ -67,6 +73,7 @@ __all__ = [
     "Dirty",
     "Publisher",
     "mark_dirty",
+    "mark_job_published_now",
     "mark_published_jobs",
     "newest_lake_pull",
     "publish_cap",
@@ -175,6 +182,24 @@ def mark_published_jobs(engine: Engine, generation: int, build_started: datetime
     )
     with engine.begin() as conn:
         return int(conn.execute(stmt).rowcount or 0)
+
+
+def mark_job_published_now(engine: Engine, job_id: int) -> int | None:
+    """A job that wrote no lake record (P11.62): its data is the current generation's; returns that
+    generation, or ``None`` when none is published yet (the first publish marks the job). A mark already set
+    is kept."""
+    current = GenerationStore(engine).current()
+    if current is None:
+        return None
+    j = jobs.c
+    stmt = (
+        update(jobs)
+        .where(j.job_id == int(job_id), j.published_generation.is_(None))
+        .values(published_generation=int(current.n))
+    )
+    with engine.begin() as conn:
+        conn.execute(stmt)
+    return int(current.n)
 
 
 def publish_cap(engine: Engine) -> timedelta:

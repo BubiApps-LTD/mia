@@ -1,0 +1,207 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+
+"""Acceptance test for P11.62: a job that ends without a lake write still becomes visible.
+
+Only a committed lake record marks the lake dirty (P11.33), so a pull that writes nothing (a connector that
+finds nothing new, a window wholly older than the source keeps) would end ``done`` with no
+``published_generation``: no publish ever follows it and ``sync_status`` reported ``visible: false``,
+``pending_publish: true`` until an unrelated pull published, possibly hours later. Now the pull handler
+marks such a job at once with the current generation, without a rebuild.
+"""
+
+from collections.abc import Iterator
+from dataclasses import replace
+from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
+from typing import Any, cast
+
+import pytest
+from sqlalchemy import Engine, select
+
+from mia.connectors.pulls import ConnectionPulls
+from mia.mcp.reader import Caller, ReadService
+from mia.mcp.sandbox.runner import Worker
+from mia.scheduler import Job, JobKind, JobQueue, Priority
+from mia.state import open_state, state_path
+from mia.state.generations import GenerationStore
+from mia.state.projects import ProjectStore
+from mia.state.schema import jobs
+from mia.warehouse.publisher import Publisher, mark_job_published_now, read_dirty
+from tests.unit.test_connector_pulls import SPEC, FakeConnector
+from tests.unit.test_mcp_sync_status_jobs import FakeWorker
+from tests.unit.test_warehouse_publisher import SilentConnector
+
+NOW = datetime(2026, 11, 27, 10, 0, tzinfo=UTC)
+CONNECTION = "conn-ex"
+STREAM = "insights_daily_country"
+CALLER = Caller("tok_a", ("read", "sync"), ("prj-a",))
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.now = NOW
+
+    def __call__(self) -> datetime:
+        return self.now
+
+
+class Refreshes:
+    """A refresh that records a new generation (no DuckDB build), counted."""
+
+    def __init__(self, clock: Clock) -> None:
+        self.clock = clock
+        self.calls = 0
+
+    def __call__(self, engine: Engine) -> int:
+        self.calls += 1
+        store = GenerationStore(engine, clock=self.clock)
+        return store.record_and_switch(store.next_number(), 1).n
+
+
+class KeepsThirtyDays(FakeConnector):
+    """The example connector whose source keeps only 30 days (a dated job older than that sends nothing)."""
+
+    spec = replace(SPEC, streams=tuple(replace(s, retention_window_days=30) for s in SPEC.streams))
+
+
+@pytest.fixture
+def engine(data_dir: Path) -> Iterator[Engine]:
+    opened = open_state(state_path(data_dir))
+    projects = ProjectStore(opened)
+    projects.create_project("Project A", project_id="prj-a")
+    projects.add_connection(
+        CONNECTION, source=SPEC.id, level="project", display_name="Example", owner_project_id="prj-a"
+    )
+    yield opened
+    opened.dispose()
+
+
+def _pulls(engine: Engine, data_dir: Path, clock: Clock, connector: Any) -> ConnectionPulls:
+    return ConnectionPulls(
+        engine,
+        data_dir / "lake",
+        lambda _connection_id: {"token": "tok-1"},
+        lambda: {SPEC.id: connector},
+        clock=clock,
+    )
+
+
+async def _run(engine: Engine, pulls: ConnectionPulls, clock: Clock, job: Job) -> None:
+    """What the scheduler does with one job: claim, run the handler, mark it done."""
+    queue = JobQueue(engine)
+    assert queue.claim(job.job_id, clock())
+    await pulls.handle(job)
+    queue.complete(job.job_id, clock())
+
+
+def _sync_status(engine: Engine, clock: Clock, job_id: int) -> tuple[dict[str, Any], dict[str, Any]]:
+    worker = cast("Worker", FakeWorker())
+    reader = ReadService(lambda: engine, lambda: worker, clock=clock)
+    status = reader.sync_status(CALLER, "prj-a", job_ids=[job_id])
+    [job] = status["jobs"]
+    [stream] = [s for s in status["streams"] if s["stream"] == STREAM]
+    return dict(job), dict(stream)
+
+
+def _published_generation(engine: Engine, job_id: int) -> int | None:
+    with engine.connect() as conn:
+        value = conn.execute(select(jobs.c.published_generation).where(jobs.c.job_id == job_id)).scalar()
+    return None if value is None else int(value)
+
+
+async def test_a_pull_that_writes_nothing_is_visible_at_once_without_another_publish(
+    engine: Engine, data_dir: Path
+) -> None:
+    clock = Clock()
+    refreshes = Refreshes(clock)
+    publisher = Publisher(refreshes, data_dir / "lake", clock=clock)
+    generation = publisher.publish(engine)  # the warehouse as it stands
+    assert refreshes.calls == 1
+
+    queue = JobQueue(engine)
+    clock.now += timedelta(minutes=1)
+    queue.enqueue(JobKind.PULL, CONNECTION, STREAM, priority=Priority.MANUAL, now=clock())
+    [job] = queue.ready(clock())
+    await _run(engine, _pulls(engine, data_dir, clock, SilentConnector()), clock, job)
+
+    status, stream = _sync_status(engine, clock, job.job_id)
+    assert status["status"] == "done"
+    assert status["published_generation"] == generation
+    assert status["visible"] is True
+    assert stream["pending_publish"] is False
+    # no rebuild was needed or owed for it
+    assert read_dirty(engine) is None
+    publisher.request()
+    assert publisher.tick(engine) is None
+    assert refreshes.calls == 1
+
+
+async def test_a_window_wholly_older_than_the_source_keeps_is_visible_at_once(
+    engine: Engine, data_dir: Path
+) -> None:
+    clock = Clock()
+    generation = Publisher(Refreshes(clock), data_dir / "lake", clock=clock).publish(engine)
+    queue = JobQueue(engine)
+    old = date(2026, 9, 1)  # more than 30 days before NOW: retention_clamp leaves nothing to send
+    queue.enqueue(
+        JobKind.BACKFILL, CONNECTION, STREAM, priority=Priority.BACKFILL, now=clock(), window=(old, old)
+    )
+    [job] = queue.ready(clock())
+    KeepsThirtyDays.pulls.clear()
+    await _run(engine, _pulls(engine, data_dir, clock, KeepsThirtyDays()), clock, job)
+    assert KeepsThirtyDays.pulls == []  # nothing was sent
+
+    status, _ = _sync_status(engine, clock, job.job_id)
+    assert (status["published_generation"], status["visible"]) == (generation, True)
+
+
+async def test_a_pull_that_writes_waits_for_the_publish_that_holds_it(engine: Engine, data_dir: Path) -> None:
+    clock = Clock()
+    refreshes = Refreshes(clock)
+    publisher = Publisher(refreshes, data_dir / "lake", clock=clock)
+    publisher.publish(engine)
+    queue = JobQueue(engine)
+    clock.now += timedelta(minutes=1)
+    queue.enqueue(JobKind.PULL, CONNECTION, STREAM, priority=Priority.PULL, now=clock())
+    [job] = queue.ready(clock())
+    await _run(engine, _pulls(engine, data_dir, clock, FakeConnector()), clock, job)
+
+    status, stream = _sync_status(engine, clock, job.job_id)
+    assert (status["published_generation"], status["visible"]) == (None, False)
+    assert stream["pending_publish"] is True
+    clock.now += timedelta(seconds=5)
+    published = publisher.tick(engine)
+    assert published is not None
+    status, stream = _sync_status(engine, clock, job.job_id)
+    assert (status["published_generation"], status["visible"]) == (published, True)
+    assert stream["pending_publish"] is False
+
+
+async def test_without_a_published_generation_the_job_waits_for_the_first_publish(
+    engine: Engine, data_dir: Path
+) -> None:
+    clock = Clock()
+    queue = JobQueue(engine)
+    queue.enqueue(JobKind.PULL, CONNECTION, STREAM, priority=Priority.PULL, now=clock())
+    [job] = queue.ready(clock())
+    await _run(engine, _pulls(engine, data_dir, clock, SilentConnector()), clock, job)
+    assert _published_generation(engine, job.job_id) is None
+    assert read_dirty(engine) is None  # no rebuild is caused by a pull that wrote nothing
+
+    clock.now += timedelta(minutes=1)
+    generation = Publisher(Refreshes(clock), data_dir / "lake", clock=clock).publish(engine)
+    assert _published_generation(engine, job.job_id) == generation
+
+
+def test_a_job_claimed_again_loses_the_mark_of_an_earlier_run(engine: Engine, data_dir: Path) -> None:
+    """A crash between the mark and ``done`` puts the job back in the queue; its next run decides again."""
+    clock = Clock()
+    Publisher(Refreshes(clock), data_dir / "lake", clock=clock).publish(engine)
+    queue = JobQueue(engine)
+    queue.enqueue(JobKind.PULL, CONNECTION, STREAM, priority=Priority.PULL, now=clock())
+    [job] = queue.ready(clock())
+    assert queue.claim(job.job_id, clock())
+    assert mark_job_published_now(engine, job.job_id) is not None
+    assert queue.recover() == 1
+    assert queue.claim(job.job_id, clock())
+    assert _published_generation(engine, job.job_id) is None

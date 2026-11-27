@@ -16,7 +16,10 @@ The app is the writer process: its scheduler runs the saved connections' pulls n
   U-08), builds the connector with it and writes the stream's pull to the lake through the connector's
   ``pull_stream_to_lake``. A pull that wrote at least one lake record marks the lake dirty
   (``mia.warehouse.publisher.mark_dirty``); the job ends right after the lake write and the writer's one
-  publisher publishes the coalesced writes (P11.33), so no job waits on the warehouse refresh lock.
+  publisher publishes the coalesced writes (P11.33), so no job waits on the warehouse refresh lock. A job
+  that ends without a lake write (its window wholly older than the source keeps, a backfill chunk every
+  bound part already holds, a connector that found nothing) is marked visible at once with the current
+  generation (``mark_job_published_now``, P11.62): no publish would ever follow it.
 - **Window.** A dated job (backfill chunk, gap fill) pulls its window. A scheduled or "Sync now" pull
   re-reads from the newest day this connection itself pulled (restatement window, ``pull_window``); a
   stream it never pulled starts at the newest published day (history comes from backfill). A
@@ -120,7 +123,7 @@ from mia.state.holds import StreamHoldStore, current_basis
 from mia.state.projects import Connection, ProjectStore
 from mia.state.records import SqliteRecordStore
 from mia.state.settings import get_setting, set_setting
-from mia.warehouse.publisher import mark_dirty
+from mia.warehouse.publisher import mark_dirty, mark_job_published_now
 
 __all__ = ["PULL_KINDS", "ConnectionPulls", "named_lake_accounts", "shipped_connectors"]
 
@@ -220,6 +223,7 @@ class _RecordingWriter(LakeWriter):
         self._connection_id = connection_id
         self._now = clock
         self._pulled_at = clock()
+        self.written = 0  # lake records this job committed (P11.62)
 
     def _stamp(self) -> datetime:
         return self._pulled_at
@@ -232,6 +236,7 @@ class _RecordingWriter(LakeWriter):
             )
         record = super().write_pull(meta, schema, batches)
         mark_dirty(self._engine, self._marked(), record.pulled_at)
+        self.written += 1
         return record
 
 
@@ -625,7 +630,15 @@ class ConnectionPulls:
         return factory(dict(values), **options)
 
     async def handle(self, job: Job) -> None:
-        """Pull one stream of one connection into the lake; the publisher publishes it later (P11.33)."""
+        """Pull one stream of one connection into the lake; the publisher publishes it later (P11.33).
+
+        A pull that wrote no lake record leaves nothing to publish: the job is visible at once in the current
+        generation (P11.62)."""
+        if not await self._pull(job):
+            await anyio.to_thread.run_sync(mark_job_published_now, self._engine, job.job_id)
+
+    async def _pull(self, job: Job) -> bool:
+        """The pull of ``handle``; whether it wrote at least one lake record."""
         connection = self._connection(job.source_id)
         if connection is None:
             raise StopJob(f"connection {job.source_id} does not exist any more")
@@ -656,7 +669,7 @@ class ConnectionPulls:
                 "connection %s: %s window %s..%s is wholly older than the source keeps; not sent",
                 job.source_id, job.stream, job.window_start, job.window_end,
             )  # fmt: skip
-            return
+            return False
         start, end = window
         connector = self._build(shipped, values)
         client = make_client(spec.egress_domains, self._transport, rate_limit=spec.rate_limit)
@@ -670,7 +683,7 @@ class ConnectionPulls:
                     self._missing_parts, connector, job, selector, scope, start, end
                 )
                 if not missing:
-                    return  # every bound part already holds this chunk's days: nothing to pull
+                    return False  # every bound part already holds this chunk's days: nothing to pull
                 scope = replace(scope, bindings={**scope.bindings, selector: missing})
             extra = {"scope": scope}
         try:
@@ -679,6 +692,7 @@ class ConnectionPulls:
         except NothingBound as exc:
             raise StopJob(str(exc), kind=CONFIG_UNBOUND) from None
         # the job ends here: the lake write marked the lake dirty and the publisher publishes it (P11.33)
+        return writer.written > 0
 
     def _missing_parts(
         self, connector: Any, job: Job, selector: str, scope: PullScope, start: date, end: date

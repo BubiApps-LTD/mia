@@ -338,7 +338,12 @@ class JobQueue:
             result = conn.execute(
                 update(jobs)
                 .where(jobs.c.job_id == job_id, jobs.c.status == JobStatus.QUEUED.value)
-                .values(status=JobStatus.RUNNING.value, started_at=to_text(now), attempts=jobs.c.attempts + 1)
+                .values(
+                    status=JobStatus.RUNNING.value,
+                    started_at=to_text(now),
+                    attempts=jobs.c.attempts + 1,
+                    published_generation=None,  # this run's own lake writes decide it (P11.62)
+                )
             )
         return result.rowcount == 1
 
