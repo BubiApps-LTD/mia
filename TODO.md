@@ -250,7 +250,7 @@ infra/scripts/gate verify:smoke
 - [ ] ⛓P11.03 **P11.04 — Reconciliation test.** Script compares 30-day spend per network, store revenue and RevenueCat revenue with platform UI totals (±2% with a known-reasons list); ingestion quality, not a MIA metric.
 - [ ] ⛓P11.03 **P11.05 — Q-01…Q-08 sessions (K4).** One Claude Code session per question with provenance, the agent connected to the pilot server over MCP; MV rows for the product owner's judgment. Q-05 uses Simple Kashbok's Apple Ads data (ADR-0033 note 2026-11-05); Meta and TikTok parts are stated as unsupported in the pilot ([ADR-0033](docs/architecture/adr/0033-internal-pilot-first-and-docs-verified-connectors.md)).
 - [ ] ⏸M26 ⛓P11.03 **P11.06 — Pilot write.** One approved write applied and verified on a pilot app (closes P9.12 if still open).
-- [x] ⛓P11.03 **P11.07 — Write semantics documented.** Validation and read-back meaning per platform × action type in [action catalog](docs/writes/action-catalog.md).
+- [ ] ⛓P11.03 **P11.07 — Write semantics documented.** Validation and read-back meaning per platform × action type in [action catalog](docs/writes/action-catalog.md).
 - [ ] ⛓P11.03 **P11.08 — Friction fixes.** Fix the recorded setup friction (top 3 credential steps get extra automation, R-02) before P12.
 - [ ] ⏸M11 ⛓P11.03 **P11.09 — GitHub repos in the pilot.** Bind pilot repos with the M11 PAT and check J-06/J-08 paths on real code.
 - [x] **P11.10 — eval_agent_pack checks app and country breakdowns on their own.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1110--eval_agent_pack-checks-app-and-country-breakdowns-on-their-own).

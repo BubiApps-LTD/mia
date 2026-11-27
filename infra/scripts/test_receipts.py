@@ -128,6 +128,82 @@ def test_reopened_check_catches_a_checked_box():
     assert reopened_but_checked(todo.replace('[x] \u26d3', '[ ] \u26d3'), runlog) == []
 
 
+def checked_before_dependency(todo, archive=''):
+    """Checked tasks whose inline \u26d3 dependency is still an open box (archived tasks count as done)."""
+    box = re.compile(r'^- \[(.)\]\s*(?:\u26d3([P\d.,\s]+?)\s*)?\*\*(P\d+\.\d+) ', re.M)
+    state = {m.group(3): m.group(1) for m in box.finditer(archive)}
+    tasks = list(box.finditer(todo))
+    state.update({m.group(3): m.group(1) for m in tasks})
+    problems = []
+    for m in tasks:
+        if m.group(1) == 'x' and m.group(2):
+            for dep in re.findall(r'P\d+\.\d+', m.group(2)):
+                if state.get(dep, 'x') != 'x':
+                    problems.append(f'{m.group(3)} is checked but its dependency {dep} is open')
+    return problems
+
+
+def test_a_task_is_not_checked_before_its_dependency():
+    # P11.07 review regression: P11.07 (\u26d3P11.03) was checked one commit after P11.03 was reopened
+    archive_path = os.path.join(ROOT, 'docs', 'todo', 'archive.md')
+    archive = open(archive_path, encoding='utf-8').read() if os.path.exists(archive_path) else ''
+    problems = checked_before_dependency(_read('TODO.md'), archive)
+    assert not problems, problems
+
+
+def test_dependency_check_catches_a_checked_task_with_an_open_dependency():
+    todo = ('- [ ] **P9.01 \u2014 a.**\n- [x] \u26d3P9.01 **P9.02 \u2014 b.**\n'
+            '- [x] \u26d3P1.01,P9.03 **P9.04 \u2014 c.**\n- [x] **P9.03 \u2014 d.**\n')
+    archive = '- [x] **P1.01 \u2014 e.**\n'
+    assert checked_before_dependency(todo, archive) == ['P9.02 is checked but its dependency P9.01 is open'], \
+        checked_before_dependency(todo, archive)
+    assert checked_before_dependency(todo.replace('- [ ] **P9.01', '- [x] **P9.01'), archive) == []
+
+
+# Rows committed up to b414bf1 (2026-11-27T21:45:50Z) keep their wrong stamps (append-only, corrected by later rows)
+RUNLOG_STAMP_RATCHET = 1795815950
+
+
+def runlog_rows_stamped_after_commit(blame_porcelain, since=RUNLOG_STAMP_RATCHET):
+    """RUNLOG rows whose UTC stamp is later than the commit that added them (local time written as UTC)."""
+    import datetime
+    problems, committed = [], None
+    for line in blame_porcelain.splitlines():
+        if line.startswith('committer-time '):
+            committed = int(line.split()[1])
+        elif line.startswith('\t') and committed is not None:
+            m = re.match(r'\| (\d{4}-\d{2}-\d{2}T\d{2}:\d{2})Z? \|', line[1:])
+            if m and committed > since:
+                stamp = datetime.datetime.strptime(m.group(1), '%Y-%m-%dT%H:%M').replace(
+                    tzinfo=datetime.timezone.utc).timestamp()
+                if stamp > committed + 60:
+                    cells = [c.strip() for c in line[1:].strip().strip('|').split('|')]
+                    when = datetime.datetime.fromtimestamp(committed, datetime.timezone.utc).strftime('%Y-%m-%dT%H:%MZ')
+                    problems.append(f'{cells[2]} row stamped {m.group(1)}Z after its commit at {when}')
+    return problems
+
+
+def test_runlog_rows_are_not_stamped_after_their_commit():
+    # P11.07 review regression: the row said 2026-11-28T01:10Z, its commit was 2026-11-27T21:45:50Z (+03 as UTC)
+    import subprocess
+    try:
+        out = subprocess.run(['git', '-C', ROOT, 'blame', '--line-porcelain', 'RUNLOG.md'],
+                             capture_output=True, text=True, check=True).stdout
+    except (OSError, subprocess.CalledProcessError):
+        return  # no git history (release tarball): nothing to compare against
+    problems = runlog_rows_stamped_after_commit(out)
+    assert not problems, problems
+
+
+def test_runlog_stamp_check_catches_local_time_written_as_utc():
+    blame = ('abc 1 1 1\ncommitter-time 1795815950\n\t| 2026-11-28T01:10Z | s | P11.07 | DONE |\n'
+             'abd 2 2 1\ncommitter-time 1795815950\n\t| 2026-11-27T21:45Z | s | P11.03 | DONE |\n')
+    assert runlog_rows_stamped_after_commit(blame, since=0) == [
+        'P11.07 row stamped 2026-11-28T01:10Z after its commit at 2026-11-27T21:45Z'], \
+        runlog_rows_stamped_after_commit(blame, since=0)
+    assert runlog_rows_stamped_after_commit(blame) == []
+
+
 def test_recording_runlog_row_is_not_stamped_before_the_session():
     transcript = _read('site/recordings/demo-session.json')
     session = max(re.findall(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}', transcript))
