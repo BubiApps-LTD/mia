@@ -56,6 +56,7 @@ from mia.state.projects import (
     ProjectSnapshot,
     ProjectStore,
 )
+from mia.warehouse.publisher import Publisher
 
 __all__ = ["router"]
 
@@ -390,18 +391,20 @@ async def update_project(project_id: str, body: ProjectUpdate, request: Request)
     return _detail(store, project_id, request)
 
 
-def _refresh_after_delete(folder: Path, engine: Engine) -> None:
-    """Publish a generation without the deleted project (the writer process, T-01); a failure only logs,
-    the next warehouse run after a pull drops the project's rows as well."""
+def _refresh_after_delete(folder: Path, engine: Engine, publisher: Publisher | None = None) -> None:
+    """Publish a generation without the deleted project (the writer process, T-01) through the writer's
+    publisher (P11.33). The publish is owed until it succeeds: a failure leaves the lake dirty and the
+    publisher's loop publishes it, so the deletion never stays in the served generation (U-09)."""
     from mia.datadir import WAREHOUSE_FILE
     from mia.mcp.ga4_tool import refresh_warehouse
 
     if not (folder / WAREHOUSE_FILE).exists():
         return  # nothing is published yet, so nothing serves the project's data
+    path = publisher or Publisher(lambda e: refresh_warehouse(folder, e), folder / "lake")
     try:
-        refresh_warehouse(folder, engine)
+        path.publish(engine)
     except Exception:
-        log.exception("the warehouse run after a project deletion failed; the next run drops its data")
+        log.exception("the warehouse run after a project deletion failed; the publisher retries it")
 
 
 @router.delete("/{project_id}", operation_id="deleteProject")
@@ -421,7 +424,8 @@ async def delete_project(project_id: str, request: Request, background: Backgrou
         raise _refused(exc) from None
     folder = getattr(request.app.state, "data_dir", None)
     if isinstance(folder, Path):
-        background.add_task(_refresh_after_delete, folder, store.engine)
+        publisher = getattr(request.app.state, "publisher", None)
+        background.add_task(_refresh_after_delete, folder, store.engine, publisher)
     return ProjectDeleted(
         project_id=deleted.project_id,
         deleted_connections=list(deleted.connections),

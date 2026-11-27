@@ -3,10 +3,11 @@
 """P11.13: the app's in-process scheduler pulls the saved connections.
 
 A "Sync now" pull of a fake connector runs in the app (the credential decrypted in the writer, the pull
-written to the lake, the warehouse published) and the connection reaches "Data available"; a passed
-connection test plans the first scheduled sync and the scheduler runs it; only active connections with a
-saved credential are planned, with the panel's stream settings; a rejected credential holds the
-connection (J-09); a connector without a lake pull stops its job with a message instead of waiting.
+written to the lake, the warehouse published by the publisher, P11.33) and the connection reaches "Data
+available"; a passed connection test plans the first scheduled sync and the scheduler runs it; only active
+connections with a saved credential are planned, with the panel's stream settings; a rejected credential
+holds the connection (J-09); a connector without a lake pull stops its job with a message instead of
+waiting.
 """
 
 import time
@@ -35,6 +36,7 @@ from mia.state.generations import GenerationStore
 from mia.state.projects import ProjectStore
 from mia.state.records import SqliteRecordStore
 from mia.vault import Secret, Vault, load_master_key
+from mia.warehouse.publisher import read_dirty
 
 PASSWORD = "correct horse battery staple"  # noqa: S105 - a test password
 EXAMPLE = Path(__file__).resolve().parents[1] / "fixtures" / "connectors" / "example" / "connector.yaml"
@@ -201,9 +203,7 @@ def _vault(engine: Engine, master_key_file: Path) -> Vault:
     return Vault(load_master_key(master_key_file).key, SqliteRecordStore(engine))
 
 
-def _pulls(
-    engine: Engine, data_dir: Path, connectors: dict[str, Any], refreshed: list[int]
-) -> ConnectionPulls:
+def _pulls(engine: Engine, data_dir: Path, connectors: dict[str, Any]) -> ConnectionPulls:
     def credential(connection_id: str) -> dict[str, str]:
         if SqliteRecordStore(engine).load(credential_record_id(connection_id)) is None:
             raise LookupError(connection_id)
@@ -214,7 +214,6 @@ def _pulls(
         data_dir / "lake",
         credential,
         lambda: connectors,
-        lambda _engine: refreshed.append(1),
         clock=lambda: datetime(2026, 11, 5, 12, 0, tzinfo=UTC),
     )
 
@@ -233,7 +232,7 @@ def test_only_active_connections_with_a_credential_are_planned(
     ConnectionStreamStore(engine).set_stream(
         "conn-a", "campaigns", declared_every=SPEC.stream("campaigns").schedule.every, enabled=False
     )
-    pulls = _pulls(engine, data_dir, {SPEC.id: FakeConnector()}, [])
+    pulls = _pulls(engine, data_dir, {SPEC.id: FakeConnector()})
     assert [(p.source_id, p.stream) for p in pulls.plans()] == [("conn-a", "insights_daily_country")]
     assert set(pulls.handlers()) == {JobKind.PULL, JobKind.BACKFILL, JobKind.GAP_FILL}
 
@@ -244,8 +243,7 @@ async def test_the_scheduled_pull_rereads_from_its_own_last_day(
     store = ProjectStore(engine)
     store.add_connection("conn-a", source=SPEC.id, level="account", display_name="A")
     _vault(engine, master_key_file).put(credential_record_id("conn-a"), Secret('{"token": "t"}'))
-    refreshed: list[int] = []
-    pulls = _pulls(engine, data_dir, {SPEC.id: FakeConnector()}, refreshed)
+    pulls = _pulls(engine, data_dir, {SPEC.id: FakeConnector()})
     stream = SPEC.stream("insights_daily_country")
     newest = TODAY - timedelta(days=stream.schedule.publication_lag_days)
     queue = JobQueue(engine)
@@ -267,7 +265,9 @@ async def test_the_scheduled_pull_rereads_from_its_own_last_day(
         window,
         (date(2026, 10, 20) - timedelta(days=stream.restatement_days), newest),
     ]
-    assert refreshed == [1, 1]  # the warehouse run follows every pull
+    dirty = read_dirty(engine)  # P11.33: each pull marks the lake dirty; the publisher publishes them
+    assert dirty is not None
+    assert dirty.marks == 2
 
 
 async def test_a_rejected_credential_holds_the_connection(
@@ -276,7 +276,7 @@ async def test_a_rejected_credential_holds_the_connection(
     store = ProjectStore(engine)
     store.add_connection("conn-a", source=SPEC.id, level="account", display_name="A")
     _vault(engine, master_key_file).put(credential_record_id("conn-a"), Secret('{"token": "t"}'))
-    pulls = _pulls(engine, data_dir, {SPEC.id: FakeConnector()}, [])
+    pulls = _pulls(engine, data_dir, {SPEC.id: FakeConnector()})
     FakeConnector.reject = True
     with pytest.raises(StopJob):
         await pulls.handlers()[JobKind.PULL](
@@ -293,7 +293,7 @@ async def test_a_connector_without_a_lake_pull_stops_its_job_with_a_reason(
     store = ProjectStore(engine)
     store.add_connection("conn-a", source=SPEC.id, level="account", display_name="A")
     _vault(engine, master_key_file).put(credential_record_id("conn-a"), Secret('{"token": "t"}'))
-    pulls = _pulls(engine, data_dir, {SPEC.id: NoLakePull()}, [])
+    pulls = _pulls(engine, data_dir, {SPEC.id: NoLakePull()})
     job = Job(1, JobKind.PULL, "conn-a", "campaigns", None, None, 0, 1, JobStatus.RUNNING)
     with pytest.raises(StopJob, match="can't pull Example Ads"):
         await pulls.handle(job)

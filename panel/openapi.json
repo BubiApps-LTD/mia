@@ -7430,7 +7430,7 @@
     },
     "/api/connections/{connection_id}/sync": {
       "post": {
-        "description": "\"Sync now\": queue a manual-priority pull of every stream that is on (P13.18).\n\nThe pulls go into the scheduler's queue in ``state.sqlite``; the in-process scheduler of this writer\nprocess runs them before scheduled work (T-01, U-06). Nothing is written to the source. A pull of a\nstream that is already queued or running is not queued again.",
+        "description": "\"Sync now\": queue a manual-priority pull of every stream that is on (P13.18).\n\nThe pulls go into the scheduler's queue in ``state.sqlite``; the in-process scheduler of this writer\nprocess runs them before scheduled work (T-01, U-06), and the warehouse publisher publishes them as soon\nas they end (P11.33). Nothing is written to the source. A pull of a stream that is already queued or\nrunning is not queued again.",
         "operationId": "syncConnectionNow",
         "parameters": [
           {

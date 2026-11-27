@@ -674,8 +674,9 @@ async def sync_now(connection_id: ConnectionId, request: Request) -> ConnectionD
     """ "Sync now": queue a manual-priority pull of every stream that is on (P13.18).
 
     The pulls go into the scheduler's queue in ``state.sqlite``; the in-process scheduler of this writer
-    process runs them before scheduled work (T-01, U-06). Nothing is written to the source. A pull of a
-    stream that is already queued or running is not queued again.
+    process runs them before scheduled work (T-01, U-06), and the warehouse publisher publishes them as soon
+    as they end (P11.33). Nothing is written to the source. A pull of a stream that is already queued or
+    running is not queued again.
     """
     engine = state_engine(request)
     c = _connection(ProjectStore(engine).snapshot(), connection_id)
@@ -700,6 +701,9 @@ async def sync_now(connection_id: ConnectionId, request: Request) -> ConnectionD
     queue = JobQueue(engine)
     for stream in enabled:
         queue.enqueue(JobKind.PULL, connection_id, stream, priority=Priority.MANUAL, now=now)
+    publisher = getattr(request.app.state, "publisher", None)
+    if publisher is not None:
+        publisher.request()  # P11.33: published as soon as these pulls end, not at the publish cap
     return connection_detail(request, connection_id)
 
 

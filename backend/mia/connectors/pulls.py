@@ -13,8 +13,10 @@ The app is the writer process: its scheduler runs the saved connections' pulls n
 - **Handler.** One handler per job kind (``pull``, ``backfill``, ``gap_fill``), wrapped in
   ``credential_guard`` so a rejected credential sets ``auth_error`` and holds the connection. A job names
   the connection (``Job.source_id``); the handler decrypts its credential here, in the writer (never shown,
-  U-08), builds the connector with it, writes the stream's pull to the lake through the connector's
-  ``pull_stream_to_lake`` and then triggers the warehouse run, so the new data is published.
+  U-08), builds the connector with it and writes the stream's pull to the lake through the connector's
+  ``pull_stream_to_lake``. A pull that wrote at least one lake record marks the lake dirty
+  (``mia.warehouse.publisher.mark_dirty``); the job ends right after the lake write and the writer's one
+  publisher publishes the coalesced writes (P11.33), so no job waits on the warehouse refresh lock.
 - **Window.** A dated job (backfill chunk, gap fill) pulls its window. A scheduled or "Sync now" pull
   re-reads from the newest day this connection itself pulled (restatement window, ``pull_window``); a
   stream it never pulled starts at the newest published day (history comes from backfill). A
@@ -89,7 +91,7 @@ from mia.state.ga4 import SavedReportStore
 from mia.state.projects import Connection, ProjectStore
 from mia.state.records import SqliteRecordStore
 from mia.state.settings import get_setting, set_setting
-from mia.warehouse.publish_state import PublishDeferredError
+from mia.warehouse.publisher import mark_dirty
 
 __all__ = ["PULL_KINDS", "ConnectionPulls", "named_lake_accounts", "shipped_connectors"]
 
@@ -109,7 +111,6 @@ an untested one, and its pull then tests the credential the same way."""
 Connectors = Callable[[], Mapping[str, Any]]
 """The connector instances of this build by connector id; a pull builds a new one with the credential."""
 Credential = Callable[[str], Mapping[str, str]]
-Refresh = Callable[[Engine], object]
 
 
 def _takes(function: Callable[..., object], name: str) -> bool:
@@ -166,7 +167,8 @@ def named_lake_accounts(
 
 
 class _RecordingWriter(LakeWriter):
-    """The lake writer of one connection's job: records each pull's lake account first (KARAR review r1).
+    """The lake writer of one connection's job: records each pull's lake account first (KARAR review r1)
+    and marks the lake dirty after each committed record, so the publisher publishes it (P11.33).
 
     A connection deleted while its pull ran (its project was deleted) writes nothing more: the pull stops
     (``StopJob``) instead of committing data the deletion has already left out (KARAR review r2). The pull's
@@ -174,8 +176,17 @@ class _RecordingWriter(LakeWriter):
     cutoff (the deletion takes it while holding the state write lock) and stays out of the warehouse too.
     """
 
-    def __init__(self, lake: Path, engine: Engine, connection_id: str, clock: Clock = utc_now) -> None:
+    def __init__(
+        self,
+        lake: Path,
+        engine: Engine,
+        connection_id: str,
+        clock: Clock = utc_now,
+        *,
+        marked: Clock = utc_now,
+    ) -> None:
         super().__init__(lake, clock=self._stamp)
+        self._marked = marked  # the scheduler's clock: when the write became unpublished
         self._engine = engine
         self._connection_id = connection_id
         self._now = clock
@@ -190,7 +201,9 @@ class _RecordingWriter(LakeWriter):
             raise StopJob(
                 f"connection {self._connection_id} was deleted while its pull ran; nothing is written"
             )
-        return super().write_pull(meta, schema, batches)
+        record = super().write_pull(meta, schema, batches)
+        mark_dirty(self._engine, self._marked(), record.pulled_at)
+        return record
 
 
 class ConnectionPulls:
@@ -200,19 +213,17 @@ class ConnectionPulls:
         lake: Path,
         credential: Credential,
         connectors: Connectors,
-        refresh: Refresh,
         *,
         transport: Transport | None = None,
         clock: Clock = utc_now,
     ) -> None:
         """``credential`` decrypts a connection's credential (``LookupError`` when none is saved);
-        ``refresh`` rebuilds and publishes the warehouse (runs in a worker thread); ``transport`` replaces
-        the network in tests."""
+        ``transport`` replaces the network in tests. The warehouse is published by the writer's publisher
+        (``mia.warehouse.publisher``), never by a job."""
         self._engine = engine
         self._lake = lake
         self._credential = credential
         self._connectors = connectors
-        self._refresh = refresh
         self._transport = transport
         self._clock = clock
         self._projects = ProjectStore(engine)
@@ -400,7 +411,7 @@ class ConnectionPulls:
         return factory(dict(values))
 
     async def handle(self, job: Job) -> None:
-        """Pull one stream of one connection into the lake, then publish the warehouse."""
+        """Pull one stream of one connection into the lake; the publisher publishes it later (P11.33)."""
         connection = self._connection(job.source_id)
         if connection is None:
             raise StopJob(f"connection {job.source_id} does not exist any more")
@@ -435,23 +446,11 @@ class ConnectionPulls:
                 scope = replace(scope, bindings={**scope.bindings, selector: missing})
             extra = {"scope": scope}
         try:
-            writer = _RecordingWriter(self._lake, self._engine, job.source_id)
+            writer = _RecordingWriter(self._lake, self._engine, job.source_id, marked=self._clock)
             await pull(client, writer, job.stream, start, end, **extra)
         except NothingBound as exc:
             raise StopJob(str(exc)) from None
-        try:
-            await anyio.to_thread.run_sync(self._refresh, self._engine)
-        except PublishDeferredError as exc:
-            # P11.32: repeated identical publish failures put the rebuild on backoff; the job stays done
-            log.warning(
-                "warehouse publish after the %s pull skipped (the pull itself succeeded): %s", job.stream, exc
-            )
-        except Exception:
-            # the pull is in the lake (write-once, V-01); the next warehouse run publishes it. The refresh
-            # recorded the failure (P11.32), so the job ends done and sync_status says publishing fails.
-            log.exception(
-                "warehouse publish failed after the %s pull (the pull itself succeeded)", job.stream
-            )
+        # the job ends here: the lake write marked the lake dirty and the publisher publishes it (P11.33)
 
     def _missing_parts(
         self, connector: Any, job: Job, selector: str, scope: PullScope, start: date, end: date

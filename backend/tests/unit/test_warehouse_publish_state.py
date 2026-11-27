@@ -58,6 +58,7 @@ from mia.warehouse.publish_state import (
     classify,
     read_publish_state,
 )
+from mia.warehouse.publisher import Publisher
 
 NOW = datetime(2026, 11, 27, 0, 0, tzinfo=UTC)
 WINDOW = (date(2026, 11, 25), date(2026, 11, 26))
@@ -117,23 +118,39 @@ def engine(data_dir: Path, master_key_file: Path) -> Iterator[Engine]:
     opened.dispose()
 
 
-def _pulls(engine: Engine, data_dir: Path, backoff: PublishBackoff | None = None) -> ConnectionPulls:
-    shipped = SuperwallConnector()
-    return ConnectionPulls(
-        engine,
-        data_dir / "lake",
-        lambda _connection_id: docs_credential(),
-        lambda: {shipped.spec.id: shipped},
-        lambda e: refresh_warehouse(data_dir, e, backoff=backoff),
-        transport=FakeSuperwallApi(),
-        clock=lambda: NOW,
-    )
+class Pulls:
+    """The app's pulls and its publisher (P11.33: a pull marks the lake dirty, the publisher publishes)."""
+
+    def __init__(
+        self, engine: Engine, data_dir: Path, backoff: PublishBackoff | None = None, clock: Any = None
+    ) -> None:
+        shipped = SuperwallConnector()
+        self.engine = engine
+        self.pulls = ConnectionPulls(
+            engine,
+            data_dir / "lake",
+            lambda _connection_id: docs_credential(),
+            lambda: {shipped.spec.id: shipped},
+            transport=FakeSuperwallApi(),
+            clock=clock or (lambda: NOW),
+        )
+        self.publisher = Publisher(
+            lambda e: refresh_warehouse(data_dir, e, backoff=backoff),
+            data_dir / "lake",
+            clock=clock or (lambda: NOW),
+        )
 
 
-async def _pull_job(pulls: ConnectionPulls, job_id: int = 1) -> None:
-    """One scheduled pull; the runner marks the job ``done`` when the handler returns."""
+def _pulls(engine: Engine, data_dir: Path, backoff: PublishBackoff | None = None, clock: Any = None) -> Pulls:
+    return Pulls(engine, data_dir, backoff, clock)
+
+
+async def _pull_job(pulls: Pulls, job_id: int = 1) -> None:
+    """One scheduled pull; the runner marks the job ``done`` when the handler returns. The queue is idle
+    then, so the publisher's next tick publishes."""
     job = Job(job_id, JobKind.PULL, CONNECTION, "events", *WINDOW, Priority.PULL, 1, JobStatus.RUNNING)
-    await pulls.handlers()[JobKind.PULL](job)
+    await pulls.pulls.handlers()[JobKind.PULL](job)
+    pulls.publisher.tick(pulls.engine)
 
 
 @pytest.fixture
@@ -222,7 +239,7 @@ async def test_repeated_identical_failures_cause_at_most_three_rebuilds_in_ten_m
         "make_client",
         lambda domains, transport, rate_limit=None: make_client(domains, transport),
     )
-    pulls = _pulls(engine, data_dir, backoff)
+    pulls = _pulls(engine, data_dir, backoff, clock)
     for n in range(50):  # 50 finished jobs within 10 minutes
         await _pull_job(pulls, job_id=n + 1)
         clock.advance(11.9)

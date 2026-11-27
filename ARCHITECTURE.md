@@ -1,6 +1,6 @@
 # ARCHITECTURE.md — MIA architecture rules, ADR index, deferred decisions
 
-> Last updated: 2026-11-05 — P13 registration · Not auto-loaded. Details: [docs/architecture/overview.md](docs/architecture/overview.md), invariants: [docs/architecture/invariants.md](docs/architecture/invariants.md).
+> Last updated: 2026-11-27 — P11.33 · Not auto-loaded. Details: [docs/architecture/overview.md](docs/architecture/overview.md), invariants: [docs/architecture/invariants.md](docs/architecture/invariants.md).
 
 ## MUST
 - Pull, store, link, serve and apply approved changes — nothing else ([philosophy](docs/product/philosophy.md)).
@@ -61,7 +61,7 @@
 | [0019](docs/architecture/adr/0019-local-clone-and-ripgrep.md) | Repo reading through local shallow clones and ripgrep | D-19 |
 | [0020](docs/architecture/adr/0020-no-notifications.md) | No notifications | D-20 |
 | [0021](docs/architecture/adr/0021-project-as-main-unit.md) | The project is the main unit; account/project-level connections and bindings | D-21 |
-| [0022](docs/architecture/adr/0022-writer-worker-published-generations.md) | Writer process + query worker + read-only published generations | D-22 |
+| [0022](docs/architecture/adr/0022-writer-worker-published-generations.md) | Writer process + query worker + read-only published generations (publish trigger: [0037](docs/architecture/adr/0037-coalesced-warehouse-publishing.md)) | D-22 |
 | [0023](docs/architecture/adr/0023-honest-privacy-promise.md) | Honest privacy promise and per-field `mcp_exposure` | D-23 |
 | [0024](docs/architecture/adr/0024-blueprint-system-setup.md) | blueprint-system v3 setup — layered verification, phase workflow, root budget | — |
 | [0025](docs/architecture/adr/0025-sp01-generation-publish-and-worker-settings.md) | SP-01 result: keep generations, publish with `COPY FROM DATABASE`, worker settings order; 10 GB publish misses 30 s | — |
@@ -76,6 +76,7 @@
 | [0034](docs/architecture/adr/0034-master-key-backup-confirm-to-close.md) | Master-key backup: downloadable until confirmed, re-authentication after the first serve, closed when setup completes | — |
 | [0035](docs/architecture/adr/0035-panel-visual-language-shell-and-provider-marks.md) | Panel visual language "Instrument", app shell and sitemap, and real provider logos | D-05 |
 | [0036](docs/architecture/adr/0036-logo-precise-monogram.md) | Logo C "Precise monogram" | — |
+| [0037](docs/architecture/adr/0037-coalesced-warehouse-publishing.md) | Coalesced warehouse publishing: jobs mark the lake dirty, one publisher publishes when the queue is idle or after a 10-minute cap | D-22 |
 
 ## Deferred decisions and their triggers
 Source: blueprint §23.2. A deferred decision becomes an ADR when its trigger fires.

@@ -76,7 +76,6 @@ async def _pull_through_the_app(engine: Engine, lake: Path, connection_id: str) 
         lake,
         lambda _connection_id: docs_credential(),
         lambda: {shipped.spec.id: shipped},
-        lambda _engine: None,
         transport=FakeSuperwallApi(),
         clock=lambda: NOW,
     )
@@ -251,7 +250,6 @@ async def test_a_pull_running_when_its_project_is_deleted_writes_nothing(
         lake,
         lambda _connection_id: docs_credential(),
         lambda: {shipped.spec.id: shipped},
-        lambda _engine: None,
         transport=_DeletingApi(engine),
         clock=lambda: NOW,
     )

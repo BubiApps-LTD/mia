@@ -1,0 +1,313 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+
+"""Coalesced warehouse publishing in the writer process (P11.33, ADR-0037, T-01, U-06).
+
+Before P11.33 every pull, backfill and gap-fill job rebuilt and published the warehouse and waited for it
+behind the one refresh lock, so each job held a scheduler slot for the length of a rebuild and a backfill
+of hundreds of chunks ran hundreds of rebuilds. Now:
+
+- **Dirty flag.** A pull that writes at least one lake record marks the lake dirty in ``state.sqlite``
+  (``mark_dirty``): ``warehouse.dirty_since`` (the oldest write no generation holds yet),
+  ``warehouse.dirty_pulled_at`` (the newest ``pulled_at``) and ``warehouse.dirty_marks`` (a counter). The
+  job completes right after the lake write; it never waits on the refresh lock.
+- **One publisher.** ``Publisher.run`` is a task in the writer's lifespan next to the scheduler loop. Every
+  ``poll`` it publishes when the lake is dirty and either no ``pull``, ``backfill`` or ``gap_fill`` job is
+  ready or running (jobs of a held connection do not count), or the oldest unpublished write is older than
+  the cap (``warehouse.publish_cap_seconds``, default 10 minutes: the freshness bound). A manual request
+  (panel "Sync now", ``Publisher.request``) publishes as soon as no manual-priority pull is ready or
+  running, still coalesced with everything that landed meanwhile.
+- **One path.** Every other caller (``source_query_ga4``, the publish after a project deletion, the rebuild
+  after an upgrade) calls ``Publisher.publish``, which marks the lake dirty first (so a failed publish is
+  retried by the loop and never lost, U-09) and then rebuilds through the same refresh and its lock.
+- **Clearing.** A successful publish clears the flag only when no write marked it after the rebuild started
+  (the counter is unchanged); otherwise the flag stays and the next tick publishes the rest. It records the
+  newest lake ``pulled_at`` the rebuild saw (``warehouse.published_pulled_at``).
+- **Recovery.** On start the publisher compares the lake's newest ``pulled_at`` (manifest file names) with
+  ``warehouse.published_pulled_at`` (before P11.33: the current generation's ``published_at``); a newer
+  pull marks the lake dirty, so a flag lost in a crash is published once.
+
+A failed rebuild leaves the flag set; P11.32's publish state and backoff (``refresh_warehouse``) decide when
+the next attempt builds anything. The last good generation keeps serving (ADR-0022).
+"""
+
+import asyncio
+import contextlib
+import logging
+import threading
+from collections.abc import Callable, Collection
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Final
+
+import anyio.to_thread
+from sqlalchemy import Engine
+
+from mia.lake.manifest import MANIFEST_DIR
+from mia.scheduler.model import JobKind, JobStatus, Priority, utc_now
+from mia.scheduler.queue import JobQueue
+from mia.state.generations import GenerationStore
+from mia.state.settings import get_setting, set_setting
+from mia.warehouse.publish_state import PublishDeferredError
+
+__all__ = [
+    "CAP_KEY",
+    "DEFAULT_CAP",
+    "DIRTY_SINCE_KEY",
+    "PUBLISHED_PULLED_AT_KEY",
+    "Dirty",
+    "Publisher",
+    "mark_dirty",
+    "newest_lake_pull",
+    "publish_cap",
+    "read_dirty",
+]
+
+log = logging.getLogger(__name__)
+
+DIRTY_SINCE_KEY: Final = "warehouse.dirty_since"
+DIRTY_PULLED_AT_KEY: Final = "warehouse.dirty_pulled_at"
+DIRTY_MARKS_KEY: Final = "warehouse.dirty_marks"
+PUBLISHED_PULLED_AT_KEY: Final = "warehouse.published_pulled_at"
+CAP_KEY: Final = "warehouse.publish_cap_seconds"
+DEFAULT_CAP: Final = timedelta(minutes=10)
+"""The freshness bound: a pull is published at most this long after it was written, also while a long
+backfill keeps the queue busy."""
+DEFAULT_POLL: Final = timedelta(seconds=5)
+
+BUSY_KINDS: Final = frozenset({JobKind.PULL, JobKind.BACKFILL, JobKind.GAP_FILL})
+"""The job kinds that write a connection's data to the lake (``mia.connectors.pulls.PULL_KINDS``)."""
+
+_STAMP: Final = "%Y%m%dT%H%M%S%fZ"  # mia.lake.writer: pull=<pulled_at>-<uuid>.json
+_LOCK = threading.Lock()  # the flag's read-modify-write in this (the only writer) process
+
+Refresh = Callable[[Engine], int]
+Held = Callable[[str], bool]
+
+
+def _iso(moment: datetime) -> str:
+    return moment.astimezone(UTC).isoformat()
+
+
+def _parse(value: object) -> datetime | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone(UTC)
+    except ValueError:
+        return None
+
+
+# --- the dirty flag -----------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Dirty:
+    since: datetime
+    """The oldest write no published generation holds yet."""
+    pulled_at: datetime | None
+    marks: int
+
+
+def read_dirty(engine: Engine) -> Dirty | None:
+    """The unpublished writes of the lake, or ``None`` when the published generation holds them all."""
+    since = _parse(get_setting(engine, DIRTY_SINCE_KEY))
+    if since is None:
+        return None
+    marks = get_setting(engine, DIRTY_MARKS_KEY)
+    newest = _parse(get_setting(engine, DIRTY_PULLED_AT_KEY))
+    return Dirty(since, newest, marks if isinstance(marks, int) else 0)
+
+
+def mark_dirty(engine: Engine, now: datetime, pulled_at: datetime | None = None) -> None:
+    """Record a lake write (or an owed publish) that no generation holds yet."""
+    with _LOCK:
+        if _parse(get_setting(engine, DIRTY_SINCE_KEY)) is None:
+            set_setting(engine, DIRTY_SINCE_KEY, _iso(now))
+        if pulled_at is not None:
+            newest = _parse(get_setting(engine, DIRTY_PULLED_AT_KEY))
+            if newest is None or pulled_at > newest:
+                set_setting(engine, DIRTY_PULLED_AT_KEY, _iso(pulled_at))
+        marks = get_setting(engine, DIRTY_MARKS_KEY)
+        set_setting(engine, DIRTY_MARKS_KEY, (marks if isinstance(marks, int) else 0) + 1)
+
+
+def _published(engine: Engine, marks: int, newest: datetime | None) -> bool:
+    """After a successful publish: clear the flag unless a write marked it since ``marks`` was read."""
+    with _LOCK:
+        if newest is not None:
+            set_setting(engine, PUBLISHED_PULLED_AT_KEY, _iso(newest))
+        current = get_setting(engine, DIRTY_MARKS_KEY)
+        if (current if isinstance(current, int) else 0) != marks:
+            return False
+        for key in (DIRTY_SINCE_KEY, DIRTY_PULLED_AT_KEY):
+            set_setting(engine, key, None)
+        return True
+
+
+def publish_cap(engine: Engine) -> timedelta:
+    value = get_setting(engine, CAP_KEY)
+    if isinstance(value, int | float) and not isinstance(value, bool) and value > 0:
+        return timedelta(seconds=float(value))
+    return DEFAULT_CAP
+
+
+def newest_lake_pull(lake: Path) -> datetime | None:
+    """The newest ``pulled_at`` of the lake's pull records, read from the manifest file names."""
+    root = lake / MANIFEST_DIR
+    if not root.is_dir():
+        return None
+    newest: datetime | None = None
+    for path in root.rglob("pull=*.json"):
+        stamp = path.name.removeprefix("pull=").split("-", 1)[0]
+        try:
+            moment = datetime.strptime(stamp, _STAMP).replace(tzinfo=UTC)
+        except ValueError:
+            continue
+        if newest is None or moment > newest:
+            newest = moment
+    return newest
+
+
+# --- the publisher ------------------------------------------------------------------------------------------
+
+
+class Publisher:
+    """The writer's one warehouse publisher; ``refresh`` rebuilds and publishes (``refresh_warehouse``)."""
+
+    def __init__(
+        self,
+        refresh: Refresh,
+        lake: Path,
+        *,
+        clock: Callable[[], datetime] = utc_now,
+        held: Held | None = None,
+    ) -> None:
+        self._refresh = refresh
+        self._lake = lake
+        self._clock = clock
+        self.held = held
+        self._requested = False
+        self._wake: asyncio.Event | None = None
+        self._loop: asyncio.AbstractEventLoop | None = None
+
+    # --- callers --------------------------------------------------------------------------------------
+
+    def request(self) -> None:
+        """A manual sync: publish as soon as no manual pull is ready or running (panel "Sync now")."""
+        self._requested = True
+        loop, wake = self._loop, self._wake
+        if loop is not None and wake is not None:
+            with contextlib.suppress(RuntimeError):  # the loop has closed: nothing waits any more
+                loop.call_soon_threadsafe(wake.set)
+
+    def publish(self, engine: Engine) -> int:
+        """Publish now through the one refresh path (runs in a worker thread); returns the generation.
+
+        The publish is owed until it succeeds: a failure (or a backoff refusal) leaves the lake dirty, so
+        the publisher's loop tries again. Raises what the refresh raises."""
+        mark_dirty(engine, self._clock())
+        return self._publish(engine)
+
+    def _publish(self, engine: Engine) -> int:
+        dirty = read_dirty(engine)
+        marks = dirty.marks if dirty is not None else 0
+        newest = newest_lake_pull(self._lake)
+        generation = self._refresh(engine)
+        _published(engine, marks, newest)
+        return generation
+
+    # --- the loop -------------------------------------------------------------------------------------
+
+    def _busy(self, queue: JobQueue, now: datetime, *, manual_only: bool) -> bool:
+        def counts(priority: int) -> bool:
+            return not manual_only or priority == Priority.MANUAL
+
+        for job in queue.jobs(status=JobStatus.RUNNING):
+            if job.kind in BUSY_KINDS and counts(job.priority):
+                return True
+        excluded: set[str] = set()
+        while True:
+            batch = queue.ready(now, limit=100, exclude_sources=excluded, kinds=BUSY_KINDS)
+            if not batch:
+                return False
+            progressed = False
+            for job in batch:
+                if job.source_id in excluded:
+                    continue
+                if self.held is not None and self.held(job.source_id):
+                    excluded.add(job.source_id)  # a held connection's jobs wait; they keep nothing back
+                    progressed = True
+                    continue
+                if counts(job.priority):
+                    return True
+            if not progressed:
+                return False  # only other priorities are ready (manual_only)
+
+    def due(self, engine: Engine) -> bool:
+        """Whether the loop publishes now."""
+        now = self._clock()
+        queue = JobQueue(engine)
+        dirty = read_dirty(engine)
+        if dirty is None:
+            if self._requested and not self._busy(queue, now, manual_only=True):
+                self._requested = False  # the manual pulls wrote nothing: nothing to publish
+            return False
+        if now - dirty.since >= publish_cap(engine):
+            return True
+        if not self._busy(queue, now, manual_only=False):
+            return True
+        return self._requested and not self._busy(queue, now, manual_only=True)
+
+    def tick(self, engine: Engine) -> int | None:
+        """Publish when due; returns the published generation, else ``None``. Never raises."""
+        if not self.due(engine):
+            return None
+        self._requested = False
+        try:
+            return self._publish(engine)
+        except PublishDeferredError as exc:
+            log.debug("warehouse publish deferred: %s", exc)
+        except Exception:
+            # refresh_warehouse recorded the failure (P11.32); the lake stays dirty and the next tick retries
+            log.exception("warehouse publish failed; the pulled data stays in the lake until the next one")
+        return None
+
+    def recover(self, engine: Engine) -> bool:
+        """After a restart: mark the lake dirty when it holds a pull newer than the published one."""
+        if read_dirty(engine) is not None:
+            return False
+        newest = newest_lake_pull(self._lake)
+        if newest is None:
+            return False
+        published = _parse(get_setting(engine, PUBLISHED_PULLED_AT_KEY))
+        if published is None:
+            current = GenerationStore(engine).current()
+            published = current.published_at if current is not None else None
+        if published is not None and newest <= published:
+            return False
+        mark_dirty(engine, self._clock(), newest)
+        log.info("the lake holds a pull the published warehouse does not; it is published")
+        return True
+
+    async def run(self, engine: Engine, stop: asyncio.Event, poll: timedelta = DEFAULT_POLL) -> None:
+        """The publisher task of the writer's lifespan; returns once ``stop`` is set."""
+        self._loop = asyncio.get_running_loop()
+        self._wake = asyncio.Event()
+        try:
+            await anyio.to_thread.run_sync(self.recover, engine)
+        except Exception:
+            log.exception("checking the lake for unpublished pulls failed")
+        while not stop.is_set():
+            self._wake.clear()
+            try:
+                await anyio.to_thread.run_sync(self.tick, engine)
+            except Exception:
+                log.exception("the warehouse publisher stopped on an error; it goes on at the next tick")
+            waiters: Collection[asyncio.Task[object]] = {
+                asyncio.ensure_future(stop.wait()),
+                asyncio.ensure_future(self._wake.wait()),
+            }
+            await asyncio.wait(waiters, timeout=poll.total_seconds(), return_when=asyncio.FIRST_COMPLETED)
+            for waiter in waiters:
+                waiter.cancel()

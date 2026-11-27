@@ -389,7 +389,11 @@ def refresh_warehouse(folder: Path, engine: Engine, *, backoff: PublishBackoff |
     ``warehouse.publish_failing_since``, the classified reason and the redacted error and is raised again; a
     success clears them. While ``backoff`` (default: the writer's ``PUBLISH_BACKOFF``) holds publishing after
     repeated identical failures, nothing is built and ``PublishDeferredError`` is raised. The last good
-    generation keeps serving either way."""
+    generation keeps serving either way.
+
+    P11.33: the app calls it only through its ``mia.warehouse.publisher.Publisher`` (pull jobs mark the lake
+    dirty and never wait on it; ``source_query_ga4``, a project deletion and the rebuild after an upgrade
+    call ``Publisher.publish``)."""
     from mia.datadir import WAREHOUSE_FILE
     from mia.lake.compaction import release_replaced
     from mia.state.generations import GenerationStore

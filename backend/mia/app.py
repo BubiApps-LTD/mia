@@ -69,6 +69,7 @@ from mia.upgrade import check_for_update, models_changed, prepare_startup
 from mia.vault import MASTER_KEY_PATH_ENV, REDACTOR, Vault, install_log_redaction, load_master_key
 from mia.vault import master_key_path as configured_master_key_path
 from mia.warehouse.publish_state import PUBLISH_BACKOFF, PublishDeferredError
+from mia.warehouse.publisher import Publisher
 
 __all__ = ["MASTER_KEY_PATH_ENV", "RUN_SCHEDULER", "create_app"]
 
@@ -78,6 +79,8 @@ RUN_SCHEDULER = True
 """Whether ``create_app()`` runs the in-process scheduler by default; the test suite switches it off so no
 test reaches github.com, and a test of the wiring passes ``scheduler=True``."""
 SCHEDULER_POLL: Final = timedelta(seconds=30)
+PUBLISH_POLL: Final = timedelta(seconds=5)
+"""How often the warehouse publisher checks whether the lake has unpublished writes to publish (P11.33)."""
 RECONCILE_EVERY: Final = timedelta(minutes=5)
 BACKUP_CHECK_EVERY: Final = timedelta(hours=1)
 """How often the scheduler checks whether the daily local backup is due (P10.05)."""
@@ -187,12 +190,14 @@ def create_app(
         return sealed_values(write_credential_record_id(connection_id))
 
     app_ref: dict[str, FastAPI] = {}
+    # P11.33: the one warehouse publisher of the writer; every publish goes through it (and the refresh lock)
+    publisher = Publisher(lambda engine: refresh_warehouse(folder, engine), folder / "lake")
     ga4 = Ga4QueryService(
         lambda: app_state.get("engine"),
         reader,
         folder / "lake",
         credential,
-        lambda engine: refresh_warehouse(folder, engine),
+        publisher.publish,
     )
     # P8.02: repo sync into <data>/repos; sync_request runs one repository's sync now. The token comes from
     # the GitHub connection's vault record (U-08) and reaches git only through its scrubbed environment.
@@ -330,7 +335,7 @@ def create_app(
         # P10.06: the models changed with the upgrade; the old generation keeps serving until the rebuilt
         # one is published (the pointer switch is atomic, ADR-0022).
         try:
-            n = await anyio.to_thread.run_sync(refresh_warehouse, folder, engine)
+            n = await anyio.to_thread.run_sync(publisher.publish, engine)
             log.info("the warehouse was rebuilt with this version's models: generation %s", n)
         except PublishDeferredError as exc:
             log.warning("the background rebuild after the upgrade was skipped: %s", exc)
@@ -401,6 +406,7 @@ def create_app(
         backup_task: asyncio.Task[None] | None = None
         update_task: asyncio.Task[None] | None = None
         rebuild_task: asyncio.Task[None] | None = None
+        publish_task: asyncio.Task[None] | None = None
         # Whether this process's scheduler pulls connectors: only then does a passed connection test plan
         # the first sync (P13.31).
         app.state.pulls_connectors = False
@@ -408,15 +414,9 @@ def create_app(
             # ADR-0004: the scheduler runs in this process. It runs only the kinds it has a handler for: the
             # repo syncs (P8.02: first clone, hourly fetch, removal of clones no project binds any more) and
             # the connections' pulls (P11.13: scheduled, "Sync now", backfill and gap fill; P11.14: backfill
-            # queued on the first plan, daily gap scan), each followed by the warehouse run; the credential
+            # queued on the first plan, daily gap scan), published by the warehouse publisher; the credential
             # is decrypted here, in the writer (T-01, U-06, U-08).
-            pulls = ConnectionPulls(
-                app.state.state_engine,
-                folder / "lake",
-                credential,
-                pull_connectors,
-                lambda engine: refresh_warehouse(folder, engine),
-            )
+            pulls = ConnectionPulls(app.state.state_engine, folder / "lake", credential, pull_connectors)
             handlers: dict[JobKind, Handler] = {
                 JobKind.REPO_SYNC: repo_sync.handle,
                 **pulls.handlers(),
@@ -443,6 +443,10 @@ def create_app(
                 only_handled=True,
             )
             loop_task = asyncio.create_task(run_scheduler_loop(repo_scheduler, stop))
+            # P11.33: the pulls only mark the lake dirty; the publisher publishes the coalesced writes when
+            # the pull queue is idle, at the latest after the cap, and after a "Sync now" once its pulls end
+            publisher.held = pulls.held()
+            publish_task = asyncio.create_task(publisher.run(app.state.state_engine, stop, PUBLISH_POLL))
             backup_task = asyncio.create_task(backup_loop(stop))
             update_task = asyncio.create_task(update_check_loop(app.state.state_engine, stop))
             if models_changed(app.state.state_engine):
@@ -462,7 +466,7 @@ def create_app(
                 # Jobs still running after the wait go back to the queue on the next start (T-02).
                 with contextlib.suppress(TimeoutError, asyncio.CancelledError):
                     await asyncio.wait_for(loop_task, SCHEDULER_STOP_WAIT)
-            for task in (backup_task, update_task, rebuild_task):
+            for task in (backup_task, update_task, rebuild_task, publish_task):
                 if task is not None:
                     with contextlib.suppress(TimeoutError, asyncio.CancelledError):
                         await asyncio.wait_for(task, SCHEDULER_STOP_WAIT)
@@ -481,6 +485,9 @@ def create_app(
     )
     app_ref["app"] = app
     app.state.mcp_server = mcp_server
+    # "Sync now" asks the publisher for a publish; a project deletion publishes through it (P11.33)
+    app.state.publisher = publisher
+    app.state.ga4_query = ga4  # source_query_ga4 publishes its answer through the same publisher
     # P2.07: the panel's fixed warehouse reads (Unassigned) go through the same query worker (T-01).
     app.state.query_worker = worker
     # P2.08: the Data page reads through the MCP read service: the same compiler and sandbox (S-02, U-09).

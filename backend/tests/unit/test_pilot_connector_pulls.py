@@ -94,7 +94,6 @@ def _pulls(
         lake,
         decrypt,
         lambda: {shipped.spec.id: shipped},
-        lambda _engine: None,
         transport=transport,
         clock=lambda: now,
     )
