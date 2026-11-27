@@ -11,6 +11,7 @@ import type {
   ConnectionTestResult,
   CredentialField,
   DiscoveredPartInfo,
+  DuplicateConnection,
   SourceCard,
 } from "@/api/client";
 import { errorMessage, useApi } from "@/api/context";
@@ -22,6 +23,7 @@ import {
   useProjects,
 } from "@/api/queries";
 import { ErrorText, Field } from "@/components/form";
+import { ListPager, ListSearch, NoMatches } from "@/components/list-search";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -46,8 +48,10 @@ import { Input } from "@/components/ui/input";
 import { SignInSection } from "@/connections/connection-page";
 import { keyWorksText } from "@/connections/feeds";
 import { FailureText, StatusBadge, SyncNowButton, TestOutcome } from "@/connections/parts";
-import { expiryText } from "@/connections/shared";
+import { expiryText, useConnectionUpdate } from "@/connections/shared";
+import { SyncEveryControl } from "@/connections/sync-every";
 import { firstSyncText, keyState, testBlockedText } from "@/connections/state";
+import { useSearchPages } from "@/hooks/use-search-pages";
 import { formatAccountId } from "@/lib/ad-account";
 import { SELECT_CLASS, SELECTOR_LABELS, useProjectUpdate } from "@/projects/shared";
 import { credentialLabel } from "@/sources/field-label";
@@ -475,6 +479,23 @@ function CredentialFields({
 type SaveOutcome =
   { kind: "saved"; connectionId: string } | { kind: "refused" } | { kind: "unknown" };
 
+/** How a "Test and save" is sent: over another connection's key, or as a new one despite a duplicate. */
+type SaveChoice = { target?: string; allowDuplicate?: boolean };
+
+/** The 409 of "Test and save" (P11.49): the key's account is already connected as another connection. */
+function duplicateOf(response: Response, refused: unknown): DuplicateConnection | null {
+  if (response.status !== 409 || typeof refused !== "object" || refused === null) return null;
+  if (!("detail" in refused)) return null;
+  const detail = refused.detail;
+  if (typeof detail !== "object" || detail === null) return null;
+  if (!("connection_id" in detail) || !("display_name" in detail) || !("message" in detail))
+    return null;
+  const { connection_id, display_name, message } = detail;
+  if (typeof connection_id !== "string" || typeof display_name !== "string") return null;
+  if (typeof message !== "string") return null;
+  return { connection_id, display_name, message };
+}
+
 /** Shown when the server did not answer whether it saved the key; the form no longer holds the key. */
 export const UNCONFIRMED_SAVE =
   "MIA could not confirm whether the key was saved, so it was cleared from the form. Check the source's status before you enter it again.";
@@ -491,7 +512,9 @@ export const UNCONFIRMED_SAVE =
  * the fields are disabled and a second submit is ignored (P11.17). Replacing a key asks first and names its
  * connection: the one Manage showed ("Replace key"), or the chosen project's own connection of a
  * project-only source; the API refuses a connection of another project (U-09). An OAuth source has nothing
- * to test before its browser sign-in, so it is saved as typed.
+ * to test before its browser sign-in, so it is saved as typed. A key whose account is already connected
+ * (P11.49, 409 "Already connected as <name>") saves nothing and keeps the typed key; the form then offers
+ * "Replace key" on that connection or "Add anyway" as a second connection.
  */
 function ConnectStep({
   card,
@@ -519,6 +542,7 @@ function ConnectStep({
   const [values, setValues] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
   const [failure, setFailure] = useState<CardError | null>(null);
+  const [duplicate, setDuplicate] = useState<DuplicateConnection | null>(null);
   const [phase, setPhase] = useState<"idle" | "testing" | "saving">("idle");
   const [confirming, setConfirming] = useState(false);
   // P11.17: state updates land after the click, so a ref is what stops a second submit in between
@@ -608,7 +632,8 @@ function ConnectStep({
   }
 
   /** "Test and save" of a key source: the API saves the key only if the source accepts it. */
-  async function testAndSave(): Promise<SaveOutcome> {
+  async function testAndSave(choice: SaveChoice): Promise<SaveOutcome> {
+    const replace = choice.target ?? target;
     const {
       data,
       error: refused,
@@ -617,11 +642,18 @@ function ConnectStep({
       params: { path: { source: card.source } },
       body: {
         values: submittedValues,
-        ...(target === null ? { display_name: name.trim() } : { connection_id: target }),
+        ...(replace === null ? { display_name: name.trim() } : { connection_id: replace }),
         ...(card.connection_level === "project" ? { project_id: ownerId } : {}),
+        ...(choice.allowDuplicate === true ? { allow_duplicate: true } : {}),
       },
     });
     if (data === undefined) {
+      const found = duplicateOf(response, refused);
+      if (found !== null) {
+        // P11.49: nothing was saved, so the key stays in its field for the owner's choice
+        setDuplicate(found);
+        return { kind: "refused" };
+      }
       return notSaved(response, refused, "The key could not be tested. Nothing was saved.");
     }
     if (!data.ok || data.connection_id === null) {
@@ -633,13 +665,13 @@ function ConnectStep({
     return { kind: "saved", connectionId: data.connection_id };
   }
 
-  async function run() {
+  async function run(choice: SaveChoice = {}) {
     running.current = true;
     setPhase(oauth ? "saving" : "testing");
     try {
       let outcome: SaveOutcome;
       try {
-        outcome = oauth ? await save() : await testAndSave();
+        outcome = oauth ? await save() : await testAndSave(choice);
       } catch {
         outcome = { kind: "unknown" }; // no answer at all: the server may still have saved the key
       }
@@ -667,6 +699,7 @@ function ConnectStep({
     if (running.current) return;
     setError(null);
     setFailure(null);
+    setDuplicate(null);
     const empty = [
       ...(askOwner && owner === "" ? ["Project"] : []),
       ...required.filter((f) => (values[f.name] ?? "").trim() === "").map((f) => f.title),
@@ -800,6 +833,44 @@ function ConnectStep({
             <FailureText error={failure} />
             <p className="text-sm">Nothing was saved; correct the key and test again.</p>
           </>
+        )}
+        {duplicate === null ? null : (
+          <div
+            role="alert"
+            className="space-y-2 rounded-md border border-border p-3 text-sm"
+            data-duplicate={duplicate.connection_id}
+          >
+            <p className="font-medium">{duplicate.message}</p>
+            <p>
+              This key reaches the same account as {duplicate.display_name}. Nothing was saved yet.
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => {
+                  if (running.current) return;
+                  const choice = { target: duplicate.connection_id };
+                  setDuplicate(null);
+                  void run(choice);
+                }}
+              >
+                Replace key
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  if (running.current) return;
+                  setDuplicate(null);
+                  void run({ allowDuplicate: true });
+                }}
+              >
+                Add anyway
+              </Button>
+            </div>
+          </div>
         )}
         <DialogFooter>
           <Button type="submit" data-phase={phase}>
@@ -999,6 +1070,12 @@ function ManageView({
           )}
         </dl>
       )}
+      {current === undefined || !current.credential_set ? null : (
+        <ManageSyncEvery
+          key={`sync-every-${current.connection_id}`}
+          connectionId={current.connection_id}
+        />
+      )}
       {current === undefined ? null : projectId === null ? (
         <ConnectionTest
           connectionId={current.connection_id}
@@ -1047,6 +1124,23 @@ function ManageView({
         <Button onClick={onDone}>Done</Button>
       </DialogFooter>
     </div>
+  );
+}
+
+/**
+ * "Sync every" in Manage (P11.57): read from the connection itself (the card lists no schedule); hidden
+ * until it loads or when it cannot be read, so Manage never waits on it.
+ */
+function ManageSyncEvery({ connectionId }: { connectionId: string }) {
+  const { data } = useConnection(connectionId);
+  const update = useConnectionUpdate();
+  if (data === undefined) return null;
+  return (
+    <SyncEveryControl
+      connectionId={connectionId}
+      value={data.connection.sync_every}
+      onSaved={update}
+    />
   );
 }
 
@@ -1152,6 +1246,9 @@ function ConnectionChecks({
   const [discoveryError, setDiscoveryError] = useState<CardError | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // P11.28: a new discovery run goes back to page 1; an assignment keeps the search and the page
+  const [runs, setRuns] = useState(0);
+  const pages = useSearchPages(parts ?? [], (part) => partSearchTexts(card.source, part), runs);
 
   async function discover() {
     setError(null);
@@ -1166,6 +1263,7 @@ function ConnectionChecks({
       return;
     }
     setParts(data.ok ? data.parts : null);
+    setRuns((n) => n + 1);
     setDiscoveryError(data.error);
     if (data.ok && data.parts.some((p) => p.project_id === projectId)) onAssigned?.();
   }
@@ -1221,58 +1319,71 @@ function ConnectionChecks({
           {card.display_name} shows nothing to this credential yet.
         </p>
       ) : (
-        <table className="w-full table-fixed text-left text-sm" aria-describedby={captionId}>
-          <caption id={captionId} className="sr-only">
-            What the {card.display_name} credential sees
-          </caption>
-          <thead>
-            <tr className="border-b border-border">
-              <th scope="col" className="py-2">
-                Name
-              </th>
-              <th scope="col" className="w-48 py-2 pl-4">
-                Project
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {parts.map((part) => {
-              const name = part.name ?? part.label;
-              return (
-                <tr
-                  key={`${part.selector_type}/${part.selector_value}`}
-                  className="border-b border-border align-middle"
-                >
-                  <td className="py-2 pr-2">
-                    <span className="block break-words">{name}</span>
-                    <span className="block text-xs text-muted-foreground" data-part-detail="">
-                      {partDetail(card.source, part)}
-                    </span>
-                  </td>
-                  <td className="py-2 pl-4">
-                    {part.project_id === projectId ? (
-                      "This project"
-                    ) : part.project_id !== null ? (
-                      (part.project_name ?? part.project_id)
-                    ) : (
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        aria-label={`Add to ${projectName}: ${name}`}
-                        onClick={() => void mark(part)}
-                      >
-                        Add to {projectName}
-                      </Button>
-                    )}
-                  </td>
+        <div className="space-y-2">
+          <ListSearch query={pages.query} onChange={pages.setQuery} />
+          {pages.total === 0 ? (
+            <NoMatches query={pages.query} />
+          ) : (
+            <table className="w-full table-fixed text-left text-sm" aria-describedby={captionId}>
+              <caption id={captionId} className="sr-only">
+                What the {card.display_name} credential sees
+              </caption>
+              <thead>
+                <tr className="border-b border-border">
+                  <th scope="col" className="py-2">
+                    Name
+                  </th>
+                  <th scope="col" className="w-48 py-2 pl-4">
+                    Project
+                  </th>
                 </tr>
-              );
-            })}
-          </tbody>
-        </table>
+              </thead>
+              <tbody>
+                {pages.items.map((part) => {
+                  const name = part.name ?? part.label;
+                  return (
+                    <tr
+                      key={`${part.selector_type}/${part.selector_value}`}
+                      className="border-b border-border align-middle"
+                    >
+                      <td className="py-2 pr-2">
+                        <span className="block break-words">{name}</span>
+                        <span className="block text-xs text-muted-foreground" data-part-detail="">
+                          {partDetail(card.source, part)}
+                        </span>
+                      </td>
+                      <td className="py-2 pl-4">
+                        {part.project_id === projectId ? (
+                          "This project"
+                        ) : part.project_id !== null ? (
+                          (part.project_name ?? part.project_id)
+                        ) : (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            aria-label={`Add to ${projectName}: ${name}`}
+                            onClick={() => void mark(part)}
+                          >
+                            Add to {projectName}
+                          </Button>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          )}
+          <ListPager pages={pages} label={`Pages of what ${card.display_name} shows`} />
+        </div>
       )}
     </div>
   );
+}
+
+/** What the search of a found part matches: its name, label, ID (raw and as shown) and detail (P11.28). */
+function partSearchTexts(source: string, part: DiscoveredPartInfo): (string | null | undefined)[] {
+  return [part.name, part.label, part.selector_value, part.detail, partDetail(source, part)];
 }
 
 /**

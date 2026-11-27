@@ -18,6 +18,7 @@ import { LocalTime } from "@/components/local-time";
 /** The short permission names a token row shows (the create form says what each allows). */
 const PERMISSION_NAMES: Record<McpTokenInfo["scopes"][number], string> = {
   read: "Read data",
+  sync: "Request syncs",
   propose: "Suggest ad changes",
 };
 

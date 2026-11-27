@@ -550,7 +550,12 @@ export interface paths {
         delete: operations["disconnectConnection"];
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * Update Connection
+         * @description Change the connection's "Sync every" (1 to 24 hours; ``null`` restores the 3-hour default) and its
+         *     history import: pause or resume it, or set how many days back it reaches (P11.55).
+         */
+        patch: operations["updateConnection"];
         trace?: never;
     };
     "/api/connections/{connection_id}/credential": {
@@ -628,9 +633,33 @@ export interface paths {
         head?: never;
         /**
          * Update Stream
-         * @description Switch a stream on or off, or change its schedule (never shorter than the declared interval).
+         * @description Switch a stream on or off, or change its schedule (never shorter than its freshness floor).
          */
         patch: operations["updateConnectionStream"];
+        trace?: never;
+    };
+    "/api/connections/{connection_id}/streams/{stream}/retry-history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Retry History
+         * @description "Retry failed parts" (P11.44): queue the feed's failed history-import parts again.
+         *
+         *     Exactly the failed backfill and gap-fill windows of the feed go back to the queue, each as it was
+         *     (same window and priority, attempts start over); a window already queued or running again is left as
+         *     it is. Pulls are idempotent (T-02). Refused with 409 when the feed has no failed part.
+         */
+        post: operations["retryConnectionStreamHistory"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/connections/{connection_id}/sync": {
@@ -644,11 +673,15 @@ export interface paths {
         put?: never;
         /**
          * Sync Now
-         * @description "Sync now": queue a manual-priority pull of every stream that is on (P13.18).
+         * @description "Sync now": queue a manual-priority pull of every stream that is on (P13.18, P11.44).
          *
          *     The pulls go into the scheduler's queue in ``state.sqlite``; the in-process scheduler of this writer
-         *     process runs them before scheduled work (T-01, U-06). Nothing is written to the source. A pull of a
-         *     stream that is already queued or running is not queued again.
+         *     process runs them before scheduled work (T-01, U-06), and the warehouse publisher publishes them as soon
+         *     as they end (P11.33). Nothing is written to the source. A pull of a stream that is already running is
+         *     not queued again; one already queued is promoted to manual priority and may start now, unless it waits
+         *     for the source's rate limit (``mia.scheduler.manual``, shared with MCP). A connection whose source pulls
+         *     only bound parts (a GA4 property, a RevenueCat project) and has none bound is refused with 409: every
+         *     pull would stop (P11.51).
          */
         post: operations["syncConnectionNow"];
         delete?: never;
@@ -1727,6 +1760,10 @@ export interface components {
             license: string;
             /** Name */
             name: string;
+            /** Open File Limit */
+            open_file_limit?: number | null;
+            /** Open File Warning */
+            open_file_warning?: string | null;
             /** Published At */
             published_at: string | null;
             /** State Revision */
@@ -2237,6 +2274,18 @@ export interface components {
             display_name: string;
             /** Expires At */
             expires_at: string | null;
+            /** History Depth Days */
+            history_depth_days?: number | null;
+            /**
+             * History Depth Max
+             * @default 0
+             */
+            history_depth_max: number;
+            /**
+             * History Paused
+             * @default false
+             */
+            history_paused: boolean;
             /** Last Sync At */
             last_sync_at: string | null;
             /**
@@ -2259,6 +2308,12 @@ export interface components {
             /** Streams Total */
             streams_total: number;
             sync: components["schemas"]["SyncInfo"];
+            /**
+             * Sync Every
+             * @default 3h
+             */
+            sync_every: string;
+            warehouse: components["schemas"]["WarehousePublish"];
             /** Writes Available */
             writes_available: boolean;
             /** Writes Enabled */
@@ -2273,6 +2328,19 @@ export interface components {
             ok: boolean;
             /** Status */
             status: string;
+        };
+        /**
+         * ConnectionUpdate
+         * @description Only the fields sent change; ``sync_every: null`` restores the 3-hour default (ADR-0038) and
+         *     ``history_depth_days: null`` the declared history depth (P11.55).
+         */
+        ConnectionUpdate: {
+            /** History Depth Days */
+            history_depth_days?: number | null;
+            /** History Paused */
+            history_paused?: boolean | null;
+            /** Sync Every */
+            sync_every?: string | null;
         };
         /**
          * CredentialField
@@ -2414,6 +2482,22 @@ export interface components {
             /** Parts */
             parts: components["schemas"]["DiscoveredPartInfo"][];
         };
+        /**
+         * DuplicateConnection
+         * @description The 409 of "Test and save" (P11.49): the key belongs to a connection that already exists.
+         */
+        DuplicateConnection: {
+            /** Connection Id */
+            connection_id: string;
+            /** Display Name */
+            display_name: string;
+            /** Message */
+            message: string;
+        };
+        /** DuplicateConnectionError */
+        DuplicateConnectionError: {
+            detail: components["schemas"]["DuplicateConnection"];
+        };
         /** EnablementRequest */
         EnablementRequest: {
             /** Action Type */
@@ -2537,6 +2621,82 @@ export interface components {
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
+        };
+        /**
+         * HistoryCounts
+         * @description History-lane parts (backfill and gap fill, P11.37): queue counts only, never a metric (U-01).
+         */
+        HistoryCounts: {
+            /**
+             * Done
+             * @default 0
+             */
+            done: number;
+            /**
+             * Failed
+             * @default 0
+             */
+            failed: number;
+            /**
+             * Finished Last Hour
+             * @default 0
+             */
+            finished_last_hour: number;
+            /** Oldest Day */
+            oldest_day?: string | null;
+            /**
+             * Pending
+             * @default 0
+             */
+            pending: number;
+        };
+        /**
+         * HistoryLane
+         * @description The connection's history import: totals over the feeds, and each feed's own parts.
+         */
+        HistoryLane: {
+            /**
+             * Done
+             * @default 0
+             */
+            done: number;
+            /**
+             * Failed
+             * @default 0
+             */
+            failed: number;
+            /**
+             * Finished Last Hour
+             * @default 0
+             */
+            finished_last_hour: number;
+            /** Oldest Day */
+            oldest_day?: string | null;
+            /**
+             * Pending
+             * @default 0
+             */
+            pending: number;
+            /** Streams */
+            streams?: {
+                [key: string]: components["schemas"]["HistoryCounts"];
+            };
+        };
+        /**
+         * IncrementalLane
+         * @description The connection's scheduled and manual pulls only (P11.37): backfill never shows here.
+         */
+        IncrementalLane: {
+            /**
+             * Activity
+             * @default idle
+             * @enum {string}
+             */
+            activity: "idle" | "queued" | "running";
+            /** Last Success At */
+            last_success_at?: string | null;
+            /** Next Run At */
+            next_run_at?: string | null;
         };
         /** LimitInfo */
         LimitInfo: {
@@ -2713,7 +2873,7 @@ export interface components {
             /** Revoked At */
             revoked_at: string | null;
             /** Scopes */
-            scopes: ("read" | "propose")[];
+            scopes: ("read" | "sync" | "propose")[];
             /** Tables */
             tables: string[] | null;
             /** Token Id */
@@ -2728,7 +2888,7 @@ export interface components {
             /** Projects */
             projects?: string[] | null;
             /** Scopes */
-            scopes?: ("read" | "propose")[];
+            scopes?: ("read" | "sync" | "propose")[];
             /** Tables */
             tables?: string[] | null;
             /**
@@ -2811,7 +2971,7 @@ export interface components {
             /** Grant Id */
             grant_id: string;
             /** Scopes */
-            scopes: ("read" | "propose")[];
+            scopes: ("read" | "sync" | "propose")[];
         };
         /**
          * OAuthIssuedClient
@@ -2913,6 +3073,7 @@ export interface components {
             /** Connections */
             connections: components["schemas"]["ConnectionInfo"][];
             project: components["schemas"]["ProjectInfo"];
+            warehouse: components["schemas"]["WarehousePublish"];
         };
         /** ProjectInfo */
         ProjectInfo: {
@@ -3211,6 +3372,8 @@ export interface components {
          * @description The typed credential of "Test and save"; nothing is persisted unless the source accepts it.
          */
         SourceTestAndSave: {
+            /** Allow Duplicate */
+            allow_duplicate?: boolean | null;
             /** Connection Id */
             connection_id?: string | null;
             /** Display Name */
@@ -3279,16 +3442,43 @@ export interface components {
             backfill_depth_days: number;
             /** Declared Every */
             declared_every: string;
+            /** Effective Every */
+            effective_every: string;
             /** Enabled */
             enabled: boolean;
+            /** Error Kind */
+            error_kind?: string | null;
             /** Every */
             every: string;
+            /**
+             * Health
+             * @default never_synced
+             * @enum {string}
+             */
+            health: "ok" | "failed" | "needs_attention" | "retrying" | "never_synced";
+            /** Hint */
+            hint?: string | null;
+            /**
+             * Interval Reason
+             * @enum {string}
+             */
+            interval_reason: "sync_every" | "freshness_floor" | "override" | "publication";
             /** Last Success At */
             last_success_at: string | null;
+            /** Min Every */
+            min_every: string;
             /** Name */
             name: string;
+            /** Not Scheduled */
+            not_scheduled?: string | null;
             /** Overridden */
             overridden: boolean;
+            /** Publication Time */
+            publication_time?: string | null;
+            /** Publication Tz */
+            publication_tz?: string | null;
+            /** Reason */
+            reason?: string | null;
             /** Restatement Days */
             restatement_days: number;
             /** Retention Window Days */
@@ -3296,7 +3486,7 @@ export interface components {
         };
         /**
          * StreamUpdate
-         * @description Only the fields sent change; ``every: null`` restores the connector's declared interval.
+         * @description Only the fields sent change; ``every: null`` makes the feed follow "Sync every" again.
          */
         StreamUpdate: {
             /** Enabled */
@@ -3314,10 +3504,20 @@ export interface components {
              * @enum {string}
              */
             activity: "idle" | "queued" | "running";
+            /**
+             * Awaiting Publish
+             * @default false
+             */
+            awaiting_publish: boolean;
             /** Can Sync Now */
             can_sync_now: boolean;
             /** Covered Through */
             covered_through: string | null;
+            /**
+             * Feeds Attention
+             * @default 0
+             */
+            feeds_attention: number;
             /** Feeds Done */
             feeds_done: number;
             /**
@@ -3325,12 +3525,27 @@ export interface components {
              * @default 0
              */
             feeds_failed: number;
+            /**
+             * Feeds Retrying
+             * @default 0
+             */
+            feeds_retrying: number;
             /** Feeds Total */
             feeds_total: number;
             /** Has Data */
             has_data: boolean;
+            history?: components["schemas"]["HistoryLane"];
+            incremental?: components["schemas"]["IncrementalLane"];
             /** Next Run At */
             next_run_at: string | null;
+            /** Not Scheduled */
+            not_scheduled?: {
+                [key: string]: string;
+            };
+            /** Waiting For */
+            waiting_for?: "binding" | null;
+            /** Waiting Part */
+            waiting_part?: string | null;
         };
         /**
          * SystemInfo
@@ -3488,6 +3703,28 @@ export interface components {
             msg: string;
             /** Error Type */
             type: string;
+        };
+        /**
+         * WarehousePublish
+         * @description The warehouse's publish state (P11.32): no number here is computed from data (U-01).
+         */
+        WarehousePublish: {
+            /** Error */
+            error: string | null;
+            /** Failing */
+            failing: boolean;
+            /** Generation */
+            generation: number | null;
+            /** Last Attempt At */
+            last_attempt_at: string | null;
+            /** Last Success At */
+            last_success_at: string | null;
+            /** Publish Failing Since */
+            publish_failing_since: string | null;
+            /** Published At */
+            published_at: string | null;
+            /** Reason */
+            reason: ("open_file_limit" | "disk_full" | "model_error" | "other") | null;
         };
         /** WriteSettings */
         WriteSettings: {
@@ -4367,6 +4604,41 @@ export interface operations {
             };
         };
     };
+    updateConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                connection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConnectionUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectionDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     replaceConnectionCredential: {
         parameters: {
             query?: never;
@@ -4483,6 +4755,38 @@ export interface operations {
                 "application/json": components["schemas"]["StreamUpdate"];
             };
         };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectionDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    retryConnectionStreamHistory: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                connection_id: string;
+                stream: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             200: {
@@ -6285,6 +6589,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TestAndSaveResult"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DuplicateConnectionError"];
                 };
             };
             /** @description Validation Error */

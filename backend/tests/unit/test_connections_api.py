@@ -3,7 +3,8 @@
 """P2.05: the Connections page API.
 
 Connections with the projects they are bound to; a credential is replaced, never shown again (U-08);
-streams switched on/off and rescheduled (never more often than declared) and the scheduler follows;
+streams switched on/off and rescheduled (never below the feed's freshness floor, ADR-0038) and the
+scheduler follows; the connection's "Sync every" (P11.45); the history import's pause and depth (P11.55);
 backfill progress, last success and recent errors from the job queue; token expiry; session + CSRF.
 """
 
@@ -25,13 +26,39 @@ from mia.demo.generator import build_world, register_projects
 from mia.panel_api.security import CSRF_HEADER, SESSION_COOKIE, csrf_token
 from mia.scheduler import JobKind, JobQueue, Priority
 from mia.state import SqliteRecordStore
-from mia.state.connections import ConnectionStreamStore, credential_record_id, write_credential_record_id
+from mia.state.connections import (
+    ConnectionStreamStore,
+    credential_record_id,
+    record_lake_account,
+    write_credential_record_id,
+)
 from mia.state.projects import ProjectStore
-from mia.vault import Secret, Vault
+from mia.vault import REDACTOR, Secret, Vault
+from mia.warehouse.publish_state import record_attempt, record_failure, record_success
 
 PASSWORD = "correct horse battery staple"  # noqa: S105 - a test password
 EXAMPLE = Path(__file__).resolve().parents[1] / "fixtures" / "connectors" / "example" / "connector.yaml"
 NOW = datetime(2026, 10, 31, 12, 0, tzinfo=UTC)
+
+
+@dataclass(frozen=True)
+class _PublishedMeta:
+    """The part of ``GenerationMeta`` the connection states read (P11.50)."""
+
+    accounts: frozenset[tuple[str, str]]
+    n: int = 754
+    published_at: datetime = datetime(2026, 11, 26, 0, 22, 45, tzinfo=UTC)
+    pulls: tuple[Any, ...] = ()
+
+
+class _PublishedReader:
+    """A read service whose published generation holds pulls of ``accounts``."""
+
+    def __init__(self, accounts: set[tuple[str, str]]) -> None:
+        self.meta = _PublishedMeta(frozenset(accounts))
+
+    def generation_meta(self) -> _PublishedMeta:
+        return self.meta
 
 
 def _headers(client: TestClient) -> dict[str, str]:
@@ -85,6 +112,7 @@ def test_routes_need_a_session_and_csrf(data_dir: Path) -> None:
         assert c.get("/api/connections/conn-ex").status_code == 401
         assert c.put("/api/connections/conn-ex/credential", json={"values": {}}).status_code == 401
         assert c.patch("/api/connections/conn-ex/streams/s", json={}).status_code == 401
+        assert c.patch("/api/connections/conn-ex", json={}).status_code == 401
         assert c.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
         assert c.get("/api/connections").json() == []
         assert c.put("/api/connections/conn-ex/credential", json={"values": {}}).status_code == 403
@@ -129,9 +157,10 @@ def test_detail_shows_bindings_form_and_declared_streams(client: TestClient) -> 
     }
     insights = detail["streams"][0]
     assert insights["name"] == "insights_daily_country"
+    # a daily-published feed: "Sync every" 3h, but its freshness floor is 1 day (ADR-0038)
     assert (insights["enabled"], insights["every"], insights["declared_every"], insights["overridden"]) == (
         True,
-        "6h",
+        "1d",
         "6h",
         False,
     )
@@ -240,10 +269,11 @@ def test_streams_switch_off_and_reschedule(client: TestClient, spec: ConnectorSp
     assert off["streams"][0]["enabled"] is False
     assert off["connection"]["streams_on"] == 1
 
-    later = _patch(client, path, {"every": "12h"}).json()["streams"][0]
-    assert (later["enabled"], later["every"], later["overridden"]) == (False, "12h", True)
+    later = _patch(client, path, {"every": "2d"}).json()["streams"][0]
+    assert (later["enabled"], later["every"], later["overridden"]) == (False, "2d", True)
 
-    assert _patch(client, path, {"every": "1h"}).status_code == 422  # more often than declared
+    assert _patch(client, path, {"every": "12h"}).status_code == 422  # below the daily floor (ADR-0038)
+    assert _patch(client, path, {"every": "1h"}).status_code == 422
     assert _patch(client, path, {"every": "soon"}).status_code == 422
     assert _patch(client, path, {"enabled": None}).status_code == 422
     assert _patch(client, "/api/connections/conn-ex/streams/nope", {"enabled": True}).status_code == 404
@@ -255,13 +285,86 @@ def test_streams_switch_off_and_reschedule(client: TestClient, spec: ConnectorSp
     assert [p.stream for p in store.plans("conn-ex", declared)] == ["campaigns"]
 
     back = _patch(client, path, {"enabled": True, "every": None}).json()["streams"][0]
-    assert (back["enabled"], back["every"], back["overridden"]) == (True, "6h", False)
+    assert (back["enabled"], back["every"], back["overridden"]) == (True, "1d", False)
     plans = {p.stream: p.every for p in store.plans("conn-ex", declared)}
-    assert plans == {"insights_daily_country": timedelta(hours=6), "campaigns": timedelta(days=1)}
-    _patch(client, path, {"every": "1d"})
+    assert plans == {"insights_daily_country": timedelta(days=1), "campaigns": timedelta(days=1)}
+    _patch(client, path, {"every": "3d"})
     assert {p.stream: p.every for p in store.plans("conn-ex", declared)}[
         "insights_daily_country"
-    ] == timedelta(days=1)
+    ] == timedelta(days=3)
+
+
+def test_sync_every_is_validated_and_sets_the_intervals(client: TestClient, spec: ConnectorSpec) -> None:
+    """P11.45: PATCH /api/connections/{id} takes "Sync every" within 1-24 h (ADR-0038)."""
+    path = "/api/connections/conn-ex"
+    listed = {c["connection_id"]: c for c in client.get("/api/connections").json()}
+    assert listed["conn-ex"]["sync_every"] == "3h"  # the default while none is saved
+    for bad in ("30m", "59m", "25h", "2d", "soon"):
+        assert _patch(client, path, {"sync_every": bad}).status_code == 422, bad
+    assert _patch(client, "/api/connections/nope", {"sync_every": "3h"}).status_code == 404
+    for good, shown in (("1h", "1h"), ("24h", "1d"), ("6h", "6h")):
+        detail = _patch(client, path, {"sync_every": good})
+        assert detail.status_code == 200
+        assert detail.json()["connection"]["sync_every"] == shown
+    store = ConnectionStreamStore(client.app.state.state_engine)  # type: ignore[attr-defined]
+    assert store.sync_every("conn-ex") == timedelta(hours=6)
+    # a daily-published feed keeps its 1-day floor; an override still wins over "Sync every"
+    declared = [s.plan("conn-ex") for s in spec.streams]
+    assert {p.stream: p.every for p in store.plans("conn-ex", declared)} == {
+        "insights_daily_country": timedelta(days=1),
+        "campaigns": timedelta(days=1),
+    }
+    reset = _patch(client, path, {"sync_every": None}).json()
+    assert reset["connection"]["sync_every"] == "3h"
+    assert store.sync_every("conn-ex") == timedelta(hours=3)
+    assert _patch(client, path, {}).status_code == 200  # nothing sent, nothing changes
+
+
+def test_history_import_is_paused_and_its_depth_validated_and_applied(client: TestClient) -> None:
+    """P11.55: PATCH /api/connections/{id} pauses the history import and limits its depth (1 to the
+    connector's deepest declared history); lowering it drops the queued chunks older than it."""
+    path = "/api/connections/conn-ex"
+    engine = client.app.state.state_engine  # type: ignore[attr-defined]
+    listed = {c["connection_id"]: c for c in client.get("/api/connections").json()}
+    shown = listed["conn-ex"]
+    assert (shown["history_paused"], shown["history_depth_days"], shown["history_depth_max"]) == (
+        False,
+        None,
+        1095,
+    )
+    queue = JobQueue(engine)
+    today = datetime.now(UTC).date()
+    queue.enqueue_backfill(
+        "conn-ex",
+        "insights_daily_country",
+        oldest=today - timedelta(days=1095),
+        newest=today,
+        max_window_days=30,
+        now=datetime.now(UTC),
+    )
+    for bad in (0, 1096, -5):
+        assert _patch(client, path, {"history_depth_days": bad}).status_code == 422, bad
+    assert _patch(client, path, {"history_depth_days": "a year"}).status_code == 422
+    assert _patch(client, "/api/connections/nope", {"history_paused": True}).status_code == 404
+
+    paused = _patch(client, path, {"history_paused": True})
+    assert paused.status_code == 200
+    assert paused.json()["connection"]["history_paused"] is True
+    assert ConnectionStreamStore(engine).history_paused() == {"conn-ex"}
+
+    limited = _patch(client, path, {"history_depth_days": 90}).json()["connection"]
+    assert (limited["history_paused"], limited["history_depth_days"]) == (True, 90)
+    oldest = today - timedelta(days=90)
+    windows = [j.window_end for j in queue.jobs(kind=JobKind.BACKFILL, source_id="conn-ex")]
+    assert windows
+    assert all(end is not None and end >= oldest for end in windows)
+
+    restored = _patch(client, path, {"history_depth_days": None, "history_paused": False}).json()[
+        "connection"
+    ]
+    assert (restored["history_paused"], restored["history_depth_days"]) == (False, None)
+    starts = [j.window_start for j in queue.jobs(kind=JobKind.BACKFILL, source_id="conn-ex")]
+    assert min(s for s in starts if s is not None) == today - timedelta(days=1095)  # queued again
 
 
 def test_backfill_progress_last_success_and_recent_errors(client: TestClient) -> None:
@@ -335,6 +438,21 @@ def test_readiness_moves_from_key_verified_to_data_available(client: TestClient)
         "covered_through": None,
         "can_sync_now": False,
         "feeds_failed": 0,
+        "feeds_retrying": 0,
+        "feeds_attention": 0,
+        "awaiting_publish": False,
+        "waiting_for": None,
+        "waiting_part": None,
+        "not_scheduled": {},
+        "incremental": {"activity": "idle", "last_success_at": None, "next_run_at": None},
+        "history": {
+            "done": 0,
+            "failed": 0,
+            "pending": 0,
+            "oldest_day": None,
+            "finished_last_hour": 0,
+            "streams": {},
+        },
     }
     _put(client, "/api/connections/conn-new/credential", {"values": {"token": "t"}})
     ProjectStore(engine).set_connection_status("conn-new", "active")
@@ -356,7 +474,12 @@ def test_readiness_moves_from_key_verified_to_data_available(client: TestClient)
     queue.complete(first, NOW)
     running = _sync(client)
     assert (running["activity"], running["feeds_done"], running["feeds_total"]) == ("queued", 1, 2)
-    assert running["has_data"] is True  # a pull finished: data is there while the rest still queues
+    # P11.50: a pull finished, but nothing of it is published yet: "Synced, not yet published"
+    assert (running["has_data"], running["awaiting_publish"]) == (False, True)
+    record_lake_account(engine, "conn-new", "example_ads", "acct-1")
+    client.app.state.read_service = _PublishedReader({("example_ads", "acct-1")})  # type: ignore[attr-defined]
+    published = _sync(client)
+    assert (published["has_data"], published["awaiting_publish"]) == (True, False)
     assert queue.claim(second, NOW)
     queue.complete(second, NOW)
     done = _sync(client)
@@ -410,6 +533,9 @@ def test_covered_through_is_per_connection_and_capped_by_the_published_warehouse
     @dataclass(frozen=True)
     class Meta:
         pulls: tuple[Pulls, ...]
+        accounts: frozenset[tuple[str, str]] = frozenset(
+            {("example_ads", "acct-new"), ("example_ads", "acct-other"), ("example_ads", "acct-ex")}
+        )
 
     class Reader:
         def generation_meta(self) -> Meta:
@@ -438,6 +564,8 @@ def test_covered_through_is_per_connection_and_capped_by_the_published_warehouse
         assert queue.claim(job, NOW)
         queue.complete(job, NOW)
 
+    for connection in ("conn-other", "conn-ex"):
+        record_lake_account(engine, connection, "example_ads", f"acct-{connection.removeprefix('conn-')}")
     done("conn-other", "campaigns", (date(2026, 10, 25), date(2026, 10, 31)))
     # never pulled: the other connection's data and day are not this connection's (U-09)
     fresh = _sync(client)
@@ -446,6 +574,7 @@ def test_covered_through_is_per_connection_and_capped_by_the_published_warehouse
     other = _sync(client, "conn-other")
     assert (other["covered_through"], other["has_data"]) == ("2026-10-30", True)
     # its own pull, older than the warehouse's newest day of the source: its own day
+    record_lake_account(engine, "conn-new", "example_ads", "acct-new")
     done("conn-new", "campaigns", (date(2026, 10, 20), date(2026, 10, 28)))
     own = _sync(client)
     assert (own["covered_through"], own["has_data"]) == ("2026-10-28", True)
@@ -529,6 +658,8 @@ def test_disconnect_stops_syncing_deletes_the_credentials_and_keeps_the_data(cli
     assert done is not None
     queue.claim(done, NOW)
     queue.complete(done, NOW)
+    record_lake_account(engine, "conn-new", "example_ads", "act_9")
+    client.app.state.read_service = _PublishedReader({("example_ads", "act_9")})  # type: ignore[attr-defined]
     queue.enqueue(JobKind.PULL, "conn-new", "insights_daily_country", priority=Priority.PULL, now=NOW)
     queue.set_next_due("conn-new", "campaigns", NOW + timedelta(hours=6))
     queue.enqueue(JobKind.PULL, "conn-ex", "campaigns", priority=Priority.PULL, now=NOW)
@@ -676,3 +807,262 @@ def test_demo_connections_are_marked_and_a_saved_credential_ends_the_mark(data_d
             False,
             False,
         )
+
+
+# --- P11.50: the warehouse publish state and "Synced, not yet published" ------------------------------------
+
+
+def _done_pull(client: TestClient, connection: str, stream: str = "campaigns") -> None:
+    queue = JobQueue(client.app.state.state_engine)  # type: ignore[attr-defined]
+    job = queue.enqueue(JobKind.PULL, connection, stream, priority=Priority.PULL, now=NOW)
+    assert job is not None
+    assert queue.claim(job, NOW)
+    queue.complete(job, NOW)
+
+
+def test_connections_and_overview_return_the_publish_failure_until_a_publish(client: TestClient) -> None:
+    engine = client.app.state.state_engine  # type: ignore[attr-defined]
+    client.app.state.read_service = _PublishedReader(set())  # type: ignore[attr-defined]
+    started = datetime(2026, 11, 26, 0, 40, 31, tzinfo=UTC)
+    record_attempt(engine, started)
+    error = OSError(24, "IO Error: Too many open files: /data/lake/raw/google_play/part-1.parquet")
+    record_failure(engine, started, error)
+
+    def states() -> list[dict[str, Any]]:
+        listed = client.get("/api/connections").json()
+        overview = client.get("/api/projects/p-snap").json()
+        return [c["warehouse"] for c in listed] + [overview["warehouse"]]
+
+    for w in states():
+        assert w["failing"] is True
+        assert w["publish_failing_since"] == "2026-11-26T00:40:31Z"
+        assert w["reason"] == "open_file_limit"
+        assert "Too many open files" in w["error"]
+        assert (w["generation"], w["published_at"]) == (754, "2026-11-26T00:22:45Z")
+        assert w["last_attempt_at"] == "2026-11-26T00:40:31Z"
+
+    record_success(engine, datetime(2026, 11, 27, 6, 0, tzinfo=UTC))
+    for w in states():
+        assert w["failing"] is False
+        assert (w["publish_failing_since"], w["reason"], w["error"]) == (None, None, None)
+        assert w["last_success_at"] == "2026-11-27T06:00:00Z"
+
+
+def test_publish_error_shown_in_the_panel_is_redacted(client: TestClient) -> None:
+    engine = client.app.state.state_engine  # type: ignore[attr-defined]
+    secret = "sk-panel-publish-" + "4d8b2e6f0a"
+    REDACTOR.register(secret)
+    record_failure(engine, NOW, RuntimeError(f"rebuild failed with token={secret}"))
+    body = client.get("/api/connections").text + client.get("/api/projects/p-snap").text
+    assert "rebuild failed" in body
+    assert secret not in body
+
+
+def test_done_pulls_without_a_published_account_read_synced_not_yet_published(client: TestClient) -> None:
+    engine = client.app.state.state_engine  # type: ignore[attr-defined]
+    _fresh(client)
+    store = ProjectStore(engine)
+    store.add_connection(
+        "conn-other", source="example_ads", level="project", display_name="Other", owner_project_id="p-run"
+    )
+    record_lake_account(engine, "conn-new", "example_ads", "act_new")
+    record_lake_account(engine, "conn-other", "example_ads", "act_other")
+    _done_pull(client, "conn-new")
+    _done_pull(client, "conn-other")
+
+    # nothing published at all: both synced, neither available
+    for connection in ("conn-new", "conn-other"):
+        sync = _sync(client, connection)
+        assert (sync["has_data"], sync["awaiting_publish"]) == (False, True)
+
+    # only the other project's account is published: it never counts for conn-new (U-09)
+    client.app.state.read_service = _PublishedReader({("example_ads", "act_other")})  # type: ignore[attr-defined]
+    assert (_sync(client)["has_data"], _sync(client)["awaiting_publish"]) == (False, True)
+    other = _sync(client, "conn-other")
+    assert (other["has_data"], other["awaiting_publish"]) == (True, False)
+    # the same account id under another source is another account
+    client.app.state.read_service = _PublishedReader({("revenuecat", "act_new")})  # type: ignore[attr-defined]
+    assert _sync(client)["has_data"] is False
+
+    # after a publish that holds its own account: "Data available"
+    client.app.state.read_service = _PublishedReader({("example_ads", "act_new")})  # type: ignore[attr-defined]
+    sync = _sync(client)
+    assert (sync["has_data"], sync["awaiting_publish"]) == (True, False)
+
+
+# --- P11.37: stable per-stream sync health -----------------------------------------------------------------
+
+
+def _finish(
+    client: TestClient,
+    kind: JobKind,
+    stream: str,
+    at: datetime,
+    error: str | None = None,
+    window: tuple[date, date] | None = None,
+) -> None:
+    queue = JobQueue(client.app.state.state_engine)  # type: ignore[attr-defined]
+    priority = Priority.PULL if kind is JobKind.PULL else Priority.BACKFILL
+    job = queue.enqueue(kind, "conn-new", stream, priority=priority, now=at, window=window)
+    assert job is not None
+    assert queue.claim(job, at)
+    if error is None:
+        queue.complete(job, at)
+    else:
+        queue.fail(job, at, error)
+
+
+def _health(client: TestClient) -> dict[str, str]:
+    detail = client.get("/api/connections/conn-new").json()
+    return {s["name"]: s["health"] for s in detail["streams"]}
+
+
+A, B = "campaigns", "insights_daily_country"
+
+
+def test_a_failed_pull_stays_failed_while_another_feeds_backfill_queues_runs_and_finishes(
+    client: TestClient,
+) -> None:
+    engine = client.app.state.state_engine  # type: ignore[attr-defined]
+    _fresh(client)
+    queue = JobQueue(engine)
+    _finish(client, JobKind.PULL, A, NOW, "400 rejected")
+    _finish(client, JobKind.PULL, B, NOW)
+    seen: list[tuple[int, str]] = []
+
+    def observe() -> None:
+        seen.append((_sync(client)["feeds_failed"], _health(client)[A]))
+
+    observe()
+    chunk = queue.enqueue(
+        JobKind.BACKFILL, "conn-new", B, priority=Priority.BACKFILL, now=NOW,
+        window=(date(2026, 9, 1), date(2026, 9, 30)),
+    )  # fmt: skip
+    assert chunk is not None
+    observe()  # queued
+    assert queue.claim(chunk, NOW)
+    observe()  # running
+    queue.complete(chunk, NOW + timedelta(minutes=5))
+    observe()  # finished
+    assert seen == [(1, "failed")] * 4
+    assert _health(client)[B] == "ok"
+
+
+def test_a_backfill_success_after_a_failed_pull_leaves_the_feed_failed(client: TestClient) -> None:
+    """The Play vitals case: the daily pull failed, later backfill parts succeeded."""
+    _fresh(client)
+    _finish(client, JobKind.PULL, A, NOW, "400 rejected")
+    _finish(
+        client, JobKind.BACKFILL, A, NOW + timedelta(hours=1), window=(date(2026, 9, 1), date(2026, 9, 30))
+    )
+    assert _health(client)[A] == "failed"
+    assert _sync(client)["feeds_failed"] == 1
+
+
+def test_a_backfill_failure_after_a_good_pull_is_history_only(client: TestClient) -> None:
+    """The Google Ads change_events case: pull OK, a backfill chunk failed later."""
+    _fresh(client)
+    _finish(client, JobKind.PULL, A, NOW)
+    _finish(client, JobKind.BACKFILL, A, NOW + timedelta(minutes=7), "400 too old",
+            window=(date(2026, 1, 1), date(2026, 1, 30)))  # fmt: skip
+    sync = _sync(client)
+    assert _health(client)[A] == "ok"
+    assert sync["feeds_failed"] == 0
+    assert sync["history"]["failed"] == 1
+    assert sync["history"]["streams"][A]["failed"] == 1
+
+
+def test_a_gap_fill_for_today_after_a_good_pull_changes_nothing(client: TestClient) -> None:
+    _fresh(client)
+    _finish(client, JobKind.PULL, A, NOW)
+    before = (_health(client), _sync(client)["feeds_failed"], _sync(client)["incremental"])
+    _finish(
+        client,
+        JobKind.GAP_FILL,
+        A,
+        NOW + timedelta(hours=12),
+        window=(date(2026, 10, 31), date(2026, 10, 31)),
+    )
+    assert (_health(client), _sync(client)["feeds_failed"], _sync(client)["incremental"]) == before
+
+
+def test_more_than_ten_failed_backfill_parts_leave_feeds_failed_unchanged(client: TestClient) -> None:
+    _fresh(client)
+    _finish(client, JobKind.PULL, A, NOW, "400 rejected")
+    _finish(client, JobKind.PULL, B, NOW)
+    for i in range(12):
+        day = date(2026, 1, 1) + timedelta(days=i)
+        _finish(client, JobKind.BACKFILL, B, NOW + timedelta(minutes=i + 1), "400", window=(day, day))
+    sync = _sync(client)
+    assert sync["feeds_failed"] == 1
+    assert _health(client) == {A: "failed", B: "ok"}
+    assert sync["history"]["failed"] == 12
+
+
+def test_health_reads_retrying_never_synced_and_the_lanes(client: TestClient) -> None:
+    engine = client.app.state.state_engine  # type: ignore[attr-defined]
+    _fresh(client)
+    queue = JobQueue(engine)
+    assert _health(client) == {A: "never_synced", B: "never_synced"}
+    _finish(client, JobKind.PULL, A, NOW, "500 upstream")
+    _finish(client, JobKind.PULL, B, NOW + timedelta(minutes=1))
+    recent = datetime.now(UTC) - timedelta(minutes=10)  # the panel reads the last hour by the real clock
+    _finish(client, JobKind.BACKFILL, B, recent, window=(date(2026, 3, 1), date(2026, 3, 31)))
+    _finish(
+        client, JobKind.BACKFILL, B, NOW - timedelta(hours=3), window=(date(2026, 2, 1), date(2026, 2, 28))
+    )
+    chunk = queue.enqueue(
+        JobKind.BACKFILL, "conn-new", B, priority=Priority.BACKFILL, now=NOW,
+        window=(date(2026, 1, 1), date(2026, 1, 31)),
+    )  # fmt: skip
+    assert chunk is not None
+    assert queue.claim(chunk, NOW)
+    queue.set_next_due("conn-new", A, NOW + timedelta(minutes=20))
+    sync = _sync(client)
+    # a running backfill chunk is the history lane, not the incremental one
+    assert sync["incremental"] == {
+        "activity": "idle",
+        "last_success_at": "2026-10-31T12:01:00Z",
+        "next_run_at": "2026-10-31T12:20:00Z",
+    }
+    history = {k: v for k, v in sync["history"].items() if k != "streams"}
+    assert history == {
+        "done": 2,
+        "failed": 0,
+        "pending": 1,
+        "oldest_day": "2026-02-01",
+        "finished_last_hour": 1,
+    }
+    retry = queue.enqueue(JobKind.PULL, "conn-new", A, priority=Priority.MANUAL, now=NOW)
+    assert retry is not None
+    assert _health(client)[A] == "retrying"
+    sync = _sync(client)
+    assert (sync["feeds_failed"], sync["incremental"]["activity"]) == (1, "queued")
+    assert queue.claim(retry, NOW)
+    queue.complete(retry, NOW + timedelta(minutes=2))
+    assert _health(client)[A] == "ok"
+    assert _sync(client)["feeds_failed"] == 0
+
+
+# --- P11.54: the panel tells a retry of the failed feed itself from a failure ------------------------------
+
+
+def test_feeds_retrying_counts_only_a_failed_feed_whose_own_pull_is_queued_again(client: TestClient) -> None:
+    engine = client.app.state.state_engine  # type: ignore[attr-defined]
+    _fresh(client)
+    queue = JobQueue(engine)
+    _finish(client, JobKind.PULL, A, NOW, "500 upstream")
+    _finish(client, JobKind.PULL, B, NOW)
+    chunk = queue.enqueue(
+        JobKind.BACKFILL, "conn-new", B, priority=Priority.BACKFILL, now=NOW,
+        window=(date(2026, 1, 1), date(2026, 1, 31)),
+    )  # fmt: skip
+    assert chunk is not None
+    assert queue.claim(chunk, NOW)
+    sync = _sync(client)
+    # another feed's backfill running is not a retry of the failed feed
+    assert (sync["feeds_failed"], sync["feeds_retrying"], sync["feeds_attention"]) == (1, 0, 0)
+    retry = queue.enqueue(JobKind.PULL, "conn-new", A, priority=Priority.MANUAL, now=NOW)
+    assert retry is not None
+    sync = _sync(client)
+    assert (sync["feeds_failed"], sync["feeds_retrying"]) == (1, 1)

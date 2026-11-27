@@ -31,7 +31,7 @@ from mia.state.settings import oauth_dcr_enabled, public_url, set_oauth_dcr_enab
 
 __all__ = ["router"]
 
-Scope = Literal["read", "propose"]
+Scope = Literal["read", "sync", "propose"]
 
 
 class _Body(BaseModel):

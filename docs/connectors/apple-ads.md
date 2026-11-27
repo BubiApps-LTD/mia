@@ -1,6 +1,6 @@
 # C-10 Apple Ads
 
-> Last updated: 2026-11-08 — P11.27 · Source: blueprint §10.12 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-11-27 — P11.56 · Source: blueprint §10.12 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 - **Version: Apple Ads Platform API 1.0** (`https://api.ads.apple.com/v1/`). Released in August 2026. It replaces Campaign Management API v5; **v5 shuts down on 2027-01-26. MIA uses only the Platform API (D-14).**
 - **Credential:**
@@ -60,3 +60,9 @@
 
 From the documentation only, because the Apple Ads credentials are part of M22. In Apple's Campaign Management documentation, an ad names its creative (`creativeId`, `creativeType` `CUSTOM_PRODUCT_PAGE` or `DEFAULT_PRODUCT_PAGE`, at most one custom product page per ad group). The creative points to a product page (`ProductPageDetail`: id, name, deep link). MIA's entity snapshots stop at campaigns, ad groups and keywords, so ads and creatives are not pulled. The Platform API 1.0 paths and a real account check belong to SP-10 (P4.18).
 
+## Freshness floors (P11.56)
+
+Each stream's `schedule.min_every` is the shortest interval it is pulled at, however short the connection's "Sync every" is ([ADR-0038](../architecture/adr/0038-per-connection-sync-interval.md), [framework](framework.md#scheduler)). Where it differs from the old `every`:
+
+- `campaign_country_daily` 3 hours (was 6 hours); `campaigns`, `adgroups`, `keywords` 3 hours (were 1 day): an edit made outside MIA shows up the same day.
+- `search_terms_daily`, `audit_history` 6 hours (were 1 day); `search_term_popularity` 7 days (was 1 day): Apple publishes popularity once a week.

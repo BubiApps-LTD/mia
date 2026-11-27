@@ -65,7 +65,6 @@ def _pulls(engine: Engine, lake: Path, credential: dict[str, str] | None = None)
         lake,
         lambda _connection_id: values,
         lambda: {shipped.spec.id: shipped},
-        lambda _engine: None,
         transport=FakeAppleAdsApi(accounts=[docs_sample()]),
         clock=lambda: NOW,
     )

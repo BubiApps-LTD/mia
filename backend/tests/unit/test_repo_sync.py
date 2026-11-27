@@ -3,8 +3,8 @@
 """P8.02: repo sync into ``<data>/repos`` (ADR-0019, docs/integrations/github.md).
 
 A bound repository is cloned shallow and blob-less, deepened to ``log_depth`` commits (default 500) for
-``repo_log``, fetched hourly by the scheduler and at once by ``sync_request`` (``propose`` scope, one
-project, U-09). A failed fetch keeps the last good clone; an unbound repository's clone is removed. The
+``repo_log``, fetched hourly by the scheduler and at once by ``sync_request`` (``sync`` or ``propose`` scope,
+one project, U-09). A failed fetch keeps the last good clone; an unbound repository's clone is removed. The
 remote is a local bare repository: tests allow the ``file`` protocol, production allows only https to
 github.com (the policy itself is probed in ``egress:test``).
 """
@@ -45,6 +45,7 @@ NOTES_PRJ = "prj-notes"
 OTHER_PRJ = "prj-other"
 PROPOSER = Caller("tok-notes", ("read", "propose"), (NOTES_PRJ,))
 READER = Caller("tok-read", ("read",), (NOTES_PRJ,))
+SYNCER = Caller("tok-sync", ("sync",), (NOTES_PRJ,))
 EVERYONE = Caller("tok-all", ("read", "propose"), None)
 
 
@@ -331,7 +332,8 @@ def test_the_app_runs_the_repo_sync_planner_and_handler(data_dir: Path) -> None:
     )
     stale = data_dir / "repos" / "acme" / "mono"
     (stale / ".git").mkdir(parents=True)
-    # a kind the app's scheduler has no handler for waits for the process that handles it (only_handled)
+    # since P11.30 the app handles every job kind, lake maintenance included: a queued one is run, not
+    # left waiting or failed with "no handler"
     other = JobQueue(engine).enqueue(
         JobKind.LAKE_MAINTENANCE, "conn-x", "stream", priority=Priority.MAINTENANCE, now=T0
     )
@@ -351,8 +353,9 @@ def test_the_app_runs_the_repo_sync_planner_and_handler(data_dir: Path) -> None:
         assert "no token" in (record.error or "")
         assert RepoSyncStore(client.app.state.state_engine).get(MONO) is None  # type: ignore[attr-defined]
         assert not stale.exists()
-        [waiting] = queue.jobs(kind=JobKind.LAKE_MAINTENANCE)
-        assert (waiting.job_id, waiting.status) == (other, JobStatus.QUEUED)
+        [stray] = [j for j in queue.jobs(kind=JobKind.LAKE_MAINTENANCE) if j.source_id == "conn-x"]
+        assert stray.job_id == other
+        assert stray.status is not JobStatus.FAILED
 
 
 # --- sync_request -----------------------------------------------------------------------------------------
@@ -395,7 +398,7 @@ def test_a_failed_sync_request_fails_its_job_with_the_error(site: Site) -> None:
     assert JobQueue(site.engine).error_of(failed[0].job_id)
 
 
-async def test_the_sync_request_tool_needs_propose_and_one_project(site: Site) -> None:
+async def test_the_sync_request_tool_needs_sync_or_propose_and_one_project(site: Site) -> None:
     server = build_server(None, None, None, None, SyncRequestService(site.sync()))
     tools = {t.name: t for t in await server.list_tools()}
     assert TOOL in tools
@@ -404,7 +407,7 @@ async def test_the_sync_request_tool_needs_propose_and_one_project(site: Site) -
     tool = tools[TOOL].model_dump(mode="json", by_alias=True)
     for schema in (tool["inputSchema"], tool["outputSchema"]):
         Draft202012Validator.check_schema(schema)
-    assert tool["inputSchema"]["required"] == ["project", "repo"]
+    assert tool["inputSchema"]["required"] == ["project"]
     assert tool["outputSchema"]["required"][0] == "provenance"
     hints = SYNC_HINTS.model_dump(by_alias=True, exclude_none=True)
     assert hints == {
@@ -426,7 +429,8 @@ async def test_the_sync_request_tool_needs_propose_and_one_project(site: Site) -
             auth_context_var.reset(marker)
 
     refusals = [
-        (READER, {"project": NOTES_PRJ, "repo": NOTES}, "no propose scope"),
+        (READER, {"project": NOTES_PRJ, "repo": NOTES}, "no sync scope"),
+        (SYNCER, {"project": "portfolio", "repo": NOTES}, "one project"),
         (PROPOSER, {"project": "portfolio", "repo": NOTES}, "one project"),
         (EVERYONE, {"project": "portfolio", "repo": NOTES}, "one project"),
         (PROPOSER, {"project": OTHER_PRJ, "repo": MONO}, "may not use that project"),
@@ -449,6 +453,12 @@ async def test_the_sync_request_tool_needs_propose_and_one_project(site: Site) -
     assert data["repo"]["commits"] == 5
     assert data["repo"]["log_depth"] == 5
     assert answer.content[0].text.lstrip("{ \n").startswith('"provenance": "provenance: ')
+
+    # ADR-0039: a sync-only token may sync too (least privilege; it cannot propose)
+    synced = await call(SYNCER, {"project": NOTES_PRJ, "repo": NOTES, "log_depth": 3})
+    assert not synced.is_error
+    assert synced.structured_content["repo"]["status"] == "ok"
+    assert synced.structured_content["repo"]["log_depth"] == 3
 
 
 async def test_git_error_text_reaches_the_agent_on_one_line(site: Site) -> None:

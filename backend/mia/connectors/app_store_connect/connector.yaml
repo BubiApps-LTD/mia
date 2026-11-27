@@ -58,9 +58,11 @@ auth:
       url: https://appstoreconnect.apple.com/itc/payments_and_financial_reports
 egress_domains:
   - api.appstoreconnect.apple.com
-  # Analytics Reports segments are pre-signed download URLs on Apple hosts; the exact host name is
-  # confirmed by the live check (SP-06). The API token is never sent to them.
+  # Analytics Reports segments are pre-signed download URLs; the API token is never sent to them.
   - "*.apple.com"
+  # Apple's pre-signed Analytics Reports segment host observed on the pilot (SP-06 outcome, P11.43).
+  # Listed exactly, never *.amazonaws.com (U-05); another region is added only when it is seen.
+  - asp-us-west-2.s3.us-west-2.amazonaws.com
 rate_limit:
   # 3,500 requests per rolling hour per API key; the X-Rate-Limit header reports the remaining budget.
   requests_per_second: 2
@@ -81,8 +83,11 @@ streams:
       scope: [account, source_date]
     schedule:
       every: 6h
+      min_every: 1d
       publication_lag_days: 1
       publication_time: "08:00"
+      # Apple targets ~08:00 PT; a file missing before 12:00 PT the next day is "not published yet"
+      publication_grace: 4h
       publication_tz: America/Los_Angeles
     retention_window_days: 365
     caveats: >-
@@ -99,8 +104,11 @@ streams:
       scope: [account, source_date]
     schedule:
       every: 6h
+      min_every: 1d
       publication_lag_days: 1
       publication_time: "08:00"
+      # Apple targets ~08:00 PT; a file missing before 12:00 PT the next day is "not published yet"
+      publication_grace: 4h
       publication_tz: America/Los_Angeles
     retention_window_days: 365
     caveats: >-
@@ -116,8 +124,11 @@ streams:
       scope: [account, source_date]
     schedule:
       every: 6h
+      min_every: 1d
       publication_lag_days: 1
       publication_time: "08:00"
+      # Apple targets ~08:00 PT; a file missing before 12:00 PT the next day is "not published yet"
+      publication_grace: 4h
       publication_tz: America/Los_Angeles
     retention_window_days: 365
     caveats: >-
@@ -133,8 +144,11 @@ streams:
       scope: [account, source_date]
     schedule:
       every: 6h
+      min_every: 1d
       publication_lag_days: 1
       publication_time: "08:00"
+      # Apple targets ~08:00 PT; a file missing before 12:00 PT the next day is "not published yet"
+      publication_grace: 4h
       publication_tz: America/Los_Angeles
     retention_window_days: 365
     caveats: >-
@@ -150,6 +164,7 @@ streams:
       scope: [account, source_date]
     schedule:
       every: 1d
+      min_every: 1d
       publication_lag_days: 35
     retention_window_days: null
     caveats: >-
@@ -169,6 +184,7 @@ streams:
       source_revision: processing_date
     schedule:
       every: 6h
+      min_every: 1d
       publication_lag_days: 2
     retention_window_days: 35
     caveats: >-
@@ -193,6 +209,7 @@ streams:
       source_revision: processing_date
     schedule:
       every: 6h
+      min_every: 1d
       publication_lag_days: 2
     retention_window_days: 35
     caveats: >-
@@ -214,6 +231,7 @@ streams:
       scope: [account, review_id]
     schedule:
       every: 6h
+      min_every: 3h
       publication_lag_days: 0
     deep_reconcile:
       every_days: 30
@@ -233,6 +251,7 @@ streams:
       scope: [account]
     schedule:
       every: 1d
+      min_every: 1d
       publication_lag_days: 0
     retention_window_days: null
     caveats: >-
@@ -247,6 +266,7 @@ streams:
       mode: append
     schedule:
       every: 1d
+      min_every: 1d
       publication_lag_days: 0
     retention_window_days: null
     caveats: >-
@@ -264,6 +284,7 @@ streams:
       mode: append
     schedule:
       every: 1d
+      min_every: 6h
       publication_lag_days: 0
     retention_window_days: null
     caveats: >-
@@ -281,6 +302,7 @@ streams:
       mode: append
     schedule:
       every: 1d
+      min_every: 1d
       publication_lag_days: 0
     retention_window_days: null
     caveats: >-
@@ -297,6 +319,7 @@ streams:
       mode: append
     schedule:
       every: 1d
+      min_every: 1d
       publication_lag_days: 0
     retention_window_days: null
     caveats: >-

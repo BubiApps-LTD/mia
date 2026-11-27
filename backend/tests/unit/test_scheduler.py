@@ -327,7 +327,8 @@ async def test_running_jobs_are_requeued_after_a_crash(tmp_path: Path) -> None:
 
 async def test_streams_are_pulled_when_next_due_arrives(queue: JobQueue) -> None:
     clock, rec = Clock(), Recorder()
-    plan = StreamPlan("asc", "sales", every=timedelta(hours=6), max_window_days=30)
+    # an intraday stream (lag 0); a daily-published one waits for its publication (ADR-0038)
+    plan = StreamPlan("asc", "sales", every=timedelta(hours=6), max_window_days=30, publication_lag_days=0)
     sched = scheduler(queue, clock, rec, plans=[plan])
     await sched.run_once()
     await sched.run_once()

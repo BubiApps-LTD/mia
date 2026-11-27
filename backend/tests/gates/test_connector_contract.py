@@ -23,6 +23,16 @@ reads its source without a date filter, so it has no windows to split: its pull 
 ``total`` rows its fake API serves over several pages, once each; the version, idempotency, error-kind and
 egress checks are the same. The probe: a full-snapshot connector that reads only the first page.
 
+A connector may declare ``plannable(stream, connection)`` (P11.52): the reason a stream cannot have data
+for a connection, or ``None``. The contract checks its signature (exactly ``stream`` and ``connection``)
+and that it answers ``None`` or a non-empty reason for every declared stream, given only non-secret
+connection facts (unknown, no field, and every credential field filled). The probe: a hook that takes the
+credential instead.
+
+Every stream of every registered connector declares its freshness floor ``schedule.min_every`` (P11.56,
+ADR-0038): the connector's ``connector.yaml`` next to its class must load with one on every stream. The
+probe: the same declaration with one ``min_every`` removed.
+
 The contract runs against a reference connector and client, and must catch a connector that reads only
 the first page, one that does not split windows, one that leaks raw errors and a client without an
 allowlist. P1.11/P1.12 create ``mia.connectors.base.make_client`` and ``mia.connectors.registry.CONNECTORS``
@@ -35,6 +45,7 @@ the live fake API (pagination and idempotency through the replay transport).
 """
 
 import copy
+import inspect
 import itertools
 import json
 import os
@@ -46,6 +57,7 @@ from typing import Any, Protocol
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
+import yaml
 
 from tests.gates._real import real_impl
 
@@ -185,6 +197,39 @@ async def violations(connector: Connector, make_client: MakeClient) -> list[str]
             found.append(f"egress refusal raised {type(exc).__name__}")
     if any("attacker" in url for url in evil.seen):
         found.append("transport reached a host outside egress_domains")
+    found += plannable_violations(connector)
+    return found
+
+
+@dataclass(frozen=True)
+class Facts:
+    """The reference ``ConnectionFacts`` until ``mia.connectors.base.ConnectionFacts`` exists (P11.52)."""
+
+    connection_id: str
+    credential_fields: frozenset[str] | None = None
+
+    def has(self, name: str) -> bool | None:
+        return None if self.credential_fields is None else name in self.credential_fields
+
+
+def plannable_violations(connector: object) -> list[str]:
+    """The ``plannable(stream, connection)`` hook's signature and answers (P11.52); none without a hook."""
+    hook = getattr(connector, "plannable", None)
+    if hook is None:
+        return []
+    if list(inspect.signature(hook).parameters) != ["stream", "connection"]:
+        return ["plannable is not plannable(stream, connection)"]
+    facts: Any = real_impl("mia.connectors.base", "ConnectionFacts", "connector:contract") or Facts
+    spec = getattr(connector, "spec", None)
+    streams = [s.name for s in getattr(spec, "streams", ())] or ["any"]
+    auth = getattr(getattr(spec, "auth", None), "credential_schema", None) or {}
+    every = frozenset(auth.get("properties", {})) if hasattr(auth, "get") else frozenset()
+    found: list[str] = []
+    for known in (None, frozenset(), every):
+        for stream in streams:
+            reason = hook(stream, facts("contract", known))
+            if reason is not None and not (isinstance(reason, str) and reason.strip()):
+                found.append(f"plannable({stream!r}) answered {reason!r}, not None or a reason")
     return found
 
 
@@ -266,6 +311,11 @@ class FakeConnector:
 
 class FirstPageOnly(FakeConnector):
     follow_pages = False
+
+
+class CredentialPlannable(FakeConnector):
+    def plannable(self, stream: str, credential: dict[str, str]) -> str | None:
+        return None if credential.get("export_bucket") else "no bucket"
 
 
 class NoWindowSplit(FakeConnector):
@@ -366,12 +416,58 @@ async def test_real_connectors_meet_the_contract() -> None:
         (NoWindowSplit(), reference_client, "window longer than max_window_days"),
         (RawErrors(), reference_client, "HTTP 401 raised RuntimeError, expected AuthError"),
         (FakeConnector(), open_client, "transport reached a host outside egress_domains"),
+        (CredentialPlannable(), reference_client, "plannable is not plannable(stream, connection)"),
     ],
 )
 async def test_contract_fails_on_a_broken_connector(
     connector: Connector, make_client: MakeClient, caught: str
 ) -> None:
     assert caught in await violations(connector, make_client)
+
+
+# --- freshness floors (P11.56) ---------------------------------------------------------------------
+
+
+def floor_violations(raw: object) -> list[str]:
+    """The ``connector.yaml`` problems about a stream's freshness floor (``schedule.min_every``)."""
+    from mia.connectors.base import SpecError, parse_spec
+
+    try:
+        parse_spec(raw, "connector.yaml")
+    except SpecError as exc:
+        return [p for p in exc.problems if ".schedule" in p]
+    return []
+
+
+def _declarations() -> dict[str, Any]:
+    connectors: Sequence[Callable[[], Connector]] | None = real_impl(
+        "mia.connectors.registry", "CONNECTORS", "connector:contract"
+    )
+    assert connectors is not None, "P1.12 creates mia.connectors.registry.CONNECTORS"
+    found: dict[str, Any] = {}
+    for factory in connectors:
+        path = Path(inspect.getfile(type(factory()))).parent / "connector.yaml"
+        found[path.parent.name] = yaml.safe_load(path.read_text(encoding="utf-8"))
+    return found
+
+
+def test_every_stream_of_every_connector_declares_its_freshness_floor() -> None:
+    declarations = _declarations()
+    assert len(declarations) >= 17
+    for connector_id, raw in declarations.items():
+        missing = [s["name"] for s in raw["streams"] if "min_every" not in (s.get("schedule") or {})]
+        assert missing == [], f"{connector_id}: no schedule.min_every on {missing}"
+    assert {cid: floor_violations(raw) for cid, raw in declarations.items()} == {
+        cid: [] for cid in declarations
+    }
+
+
+def test_a_stream_without_a_freshness_floor_fails_the_contract() -> None:
+    for connector_id, raw in _declarations().items():
+        probe = copy.deepcopy(raw)
+        del probe["streams"][-1]["schedule"]["min_every"]
+        found = floor_violations(probe)
+        assert any(p.endswith("schedule.min_every: is required") for p in found), (connector_id, found)
 
 
 # --- recorded fixtures (P1.12) ------------------------------------------------------------------------

@@ -33,7 +33,7 @@ from mia.connectors.pulls import ConnectionPulls
 from mia.connectors.revenuecat import RevenueCatConnector
 from mia.connectors.revenuecat.fake import FakeRevenueCatApi
 from mia.lake.manifest import LakeIndex
-from mia.scheduler import Job, JobKind, JobQueue, JobStatus, Priority, Scheduler, StopJob
+from mia.scheduler import Job, JobKind, JobQueue, JobStatus, Priority, RetryLater, Scheduler, StopJob
 from mia.state import open_state, state_path
 from mia.state.connections import credential_record_id
 from mia.state.ga4 import SavedReportStore
@@ -94,7 +94,6 @@ def _pulls(
         lake,
         decrypt,
         lambda: {shipped.spec.id: shipped},
-        lambda _engine: None,
         transport=transport,
         clock=lambda: now,
     )
@@ -105,10 +104,19 @@ def _job(connection_id: str, stream: str, window: tuple[date, date] | None) -> J
     return Job(1, JobKind.PULL, connection_id, stream, start, end, Priority.PULL, 1, JobStatus.RUNNING)
 
 
-async def _pull_every_stream(pulls: ConnectionPulls, shipped: Any, connection_id: str) -> None:
+async def _pull_every_stream(
+    pulls: ConnectionPulls, shipped: Any, connection_id: str, unpublished: frozenset[str] = frozenset()
+) -> None:
+    """Pull each declared stream at ``NOW``; a stream in ``unpublished`` has nothing published yet at ``NOW``
+    (the connector runs on the pulls' clock) and waits for it."""
     for declared in shipped.spec.streams:
         dated = declared.cursor is Cursor.DATE_WINDOW
-        await pulls.handlers()[JobKind.PULL](_job(connection_id, declared.name, WINDOW if dated else None))
+        job = _job(connection_id, declared.name, WINDOW if dated else None)
+        if declared.name in unpublished:
+            with pytest.raises(RetryLater, match="not published yet"):
+                await pulls.handlers()[JobKind.PULL](job)
+        else:
+            await pulls.handlers()[JobKind.PULL](job)
 
 
 def _pulled(lake: Path, source: str) -> dict[str, set[str]]:
@@ -167,7 +175,8 @@ async def test_app_store_connect_pulls_every_stream_of_the_team(
     api = asc_fake.FakeAppStoreConnectApi(team=team, public_key=key.public_key())
     shipped = AppStoreConnectConnector()
     pulls = _pulls(engine, lake, shipped, asc_fake.docs_credential(key), api)
-    await _pull_every_stream(pulls, shipped, "conn-asc")
+    # on 2026-01-10 the January financial report is not published yet: that pull waits for it
+    await _pull_every_stream(pulls, shipped, "conn-asc", unpublished=frozenset({"finance_monthly"}))
     pulled = _pulled(lake, "app_store_connect")
     assert set(pulled) >= {s.name for s in shipped.spec.streams if s.name != "finance_monthly"}
     assert set().union(*pulled.values()) == {asc_fake.DOCS_VENDOR}
@@ -180,7 +189,8 @@ async def test_app_store_connect_pulls_every_stream_of_the_team(
 async def test_google_play_pulls_every_stream_of_the_developer_account(
     engine: Engine, data_dir: Path, master_key_file: Path
 ) -> None:
-    _connect(engine, master_key_file, "conn-play", "google_play")
+    # P11.41: the bucket pulls read only bound apps' files (and account-wide files)
+    _connect(engine, master_key_file, "conn-play", "google_play", (("store_app", play_fake.MAGIC_WEATHER),))
     lake = data_dir / "lake"
     key = play_fake.docs_key()
     api = play_fake.FakeGooglePlayApi(developer=play_fake.docs_sample(), public_key=key.public_key())
@@ -295,24 +305,30 @@ async def test_the_gap_scan_reads_only_the_connections_own_days(
     pulls_2 = _pulls(engine, lake, shipped, ads_fake.docs_credential("9998887776"), api)
     assert pulls_2.covered_days("conn-ads-2", stream) == set()
 
-    # the app's scheduler runs the daily gap scan for its connections and queues the missing days
+    # the app's scheduler runs the daily gap scan for its connections and queues the missing days; ten
+    # days on, so the missing days are older than the restatement window the scheduled pull re-reads
+    later = NOW + timedelta(days=10)
     scheduler = Scheduler(
         JobQueue(engine),
         pulls.handlers(),
         plans=pulls.plans,
         coverage=pulls,
         only_handled=True,
-        clock=lambda: NOW,
+        clock=lambda: later,
     )
     scheduler.enqueue_due()
     assert [j.kind for j in JobQueue(engine).jobs(kind=JobKind.GAP_SCAN)] == [JobKind.GAP_SCAN]
     assert scheduler.dispatch() >= 1  # the gap scan is dispatched by the only-handled app scheduler
     await _drain(scheduler)
     fills = JobQueue(engine).jobs(kind=JobKind.GAP_FILL)
-    newest = NOW.date() - timedelta(days=shipped.spec.stream(stream).schedule.publication_lag_days)
-    assert any(
-        j.stream == stream and j.window_start == date(2026, 1, 8) and j.window_end == newest for j in fills
-    )
+    declared = shipped.spec.stream(stream)
+    # P11.34: never today, and the next scheduled pull re-reads the restatement window itself
+    published = later.date() - timedelta(days=declared.schedule.publication_lag_days)
+    newest = min(later.date() - timedelta(days=1), published - timedelta(days=declared.restatement_days + 1))
+    windows = [(j.window_start, j.window_end) for j in fills if j.stream == stream]
+    assert windows  # the connection's own missing days were queued
+    assert min(s for s, _ in windows if s is not None) >= date(2026, 1, 8)  # its own 01-05..07 are held
+    assert max(e for _, e in windows if e is not None) == newest
 
 
 async def _drain(scheduler: Scheduler) -> None:

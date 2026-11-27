@@ -276,19 +276,25 @@ class PanelAuth:
         """First launch only (wizard step 2); refused once an admin exists."""
         check_password_policy(password)
         stamp = _iso(self.now())
+        # The slow argon2id hash runs before the transaction, and the transaction writes first: a read before
+        # the write would hold a snapshot that a commit of another connection (the scheduler's planning
+        # thread, P11.35) makes stale, and SQLite refuses its upgrade at once with "database is locked".
+        password_hash = _HASHER.hash(password)
         with self.engine.begin() as conn:
-            if conn.execute(select(panel_admin.c.admin_id)).first() is not None:
-                raise AuthError("the admin password is already set")
-            conn.execute(
-                insert(panel_admin).values(
+            inserted = conn.execute(
+                insert(panel_admin)
+                .prefix_with("OR IGNORE")
+                .values(
                     admin_id=1,
-                    password_hash=_HASHER.hash(password),
+                    password_hash=password_hash,
                     totp_enabled=0,
                     totp_last_step=None,
                     created_at=stamp,
                     updated_at=stamp,
                 )
             )
+            if inserted.rowcount != 1:
+                raise AuthError("the admin password is already set")
 
     def check_password(self, password: str) -> str | None:
         """argon2id check; returns the credential version verified (the stored hash), ``None`` on a miss.

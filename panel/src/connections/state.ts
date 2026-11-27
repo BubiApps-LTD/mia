@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import type { ConnectionSummary, SourceCard, SyncInfo, UnassignedList } from "@/api/client";
+import type {
+  ConnectionSummary,
+  SourceCard,
+  SyncInfo,
+  UnassignedList,
+  WarehousePublish,
+} from "@/api/client";
 import { formatUtc } from "@/connections/shared";
 import { connectionsState, LEVEL_TEXT } from "@/sources/shared";
 
@@ -8,13 +14,18 @@ import { connectionsState, LEVEL_TEXT } from "@/sources/shared";
  * How a connection's status reads: one icon kind and words, never colour alone (P13.25, R-13: one
  * status model for every screen). The credential state (no credential, needs sign-in, key not tested,
  * rejected, expiring) comes first; an accepted key then reads its data state (P13.18): Key verified →
- * First sync queued → Syncing → Data available, or Sync failed while a data feed's newest pull failed
- * (P13.25). There is no bare "Connected".
+ * First sync queued → Syncing → Data available, or Sync failed while a data feed's newest scheduled or
+ * manual pull failed (P13.25, P11.54), Retrying while every failed feed's own pull runs or waits again,
+ * or "Waits for a property to be assigned" while nothing of a bound-part source is assigned (P11.51).
+ * There is no bare "Connected".
  */
 export type HealthKind =
   | "demo"
   | "failed"
+  | "retrying"
+  | "binding"
   | "data"
+  | "unpublished"
   | "syncing"
   | "queued"
   | "verified"
@@ -32,9 +43,21 @@ export const STATUS_WORDS = {
   queued: "First sync queued",
   syncing: "Syncing",
   data: "Data available",
+  unpublished: "Synced, not yet published",
   failed: "Sync failed",
+  retrying: "Retrying",
   demo: "Demo data",
 } as const;
+
+/** The classified reason of a failed publish (P11.32) in words. */
+export const PUBLISH_REASON_TEXT: Readonly<
+  Record<NonNullable<WarehousePublish["reason"]>, string>
+> = {
+  open_file_limit: "too many open files",
+  disk_full: "the disk is full",
+  model_error: "a warehouse model failed",
+  other: "the warehouse rebuild failed",
+};
 
 /** Why Test is off before an OAuth sign-in (P13.31): the page and the provider dialog say the same. */
 export function testBlockedText(source: string): string {
@@ -118,13 +141,35 @@ export function keyState(
 }
 
 /**
- * The data state of an accepted key: a data feed's newest pull failed and no retry runs ("Sync failed",
- * P13.25), data arrived, a sync runs, the first sync is queued (a job waits or the scheduler has set its
- * time), or none of these yet ("Key verified": nothing promises a start).
+ * The data state of an accepted key (P11.54 order): a data feed's newest scheduled or manual pull failed
+ * ("Sync failed", P13.25; "Retrying" while every failed feed's own pull is queued or running again),
+ * nothing is assigned yet (P11.51), the first sync (queued, running, not yet published), data arrived,
+ * or none of these yet ("Key verified": nothing promises a start). A backfill or gap-fill part never
+ * changes it, and another feed's job never hides a failure. Feeds a permanent error holds (P11.39) add
+ * "· 1 feed needs attention" to the words.
  */
 export function dataState(sync: SyncInfo): Health {
-  if (syncFailed(sync)) return { kind: "failed", text: STATUS_WORDS.failed };
+  const state = baseDataState(sync);
+  const held = sync.feeds_attention;
+  // `> 0` also reads a summary without the count (an older server) as none
+  if (!(held > 0) || state.kind === "binding") return state;
+  return {
+    kind: state.kind,
+    text: `${state.text} · ${String(held)} ${held === 1 ? "feed needs" : "feeds need"} attention`,
+  };
+}
+
+function baseDataState(sync: SyncInfo): Health {
+  if (syncFailed(sync)) {
+    return sync.feeds_retrying >= sync.feeds_failed
+      ? { kind: "retrying", text: STATUS_WORDS.retrying }
+      : { kind: "failed", text: STATUS_WORDS.failed };
+  }
+  // P11.51: nothing of the connection is bound, so nothing is scheduled until a part is assigned
+  if (sync.waiting_for === "binding") return { kind: "binding", text: bindingText(sync) };
   if (sync.has_data) return { kind: "data", text: STATUS_WORDS.data };
+  // P11.50: pulled, but the warehouse has not published it, so agents do not see it yet
+  if (sync.awaiting_publish) return { kind: "unpublished", text: STATUS_WORDS.unpublished };
   if (sync.activity === "running") return { kind: "syncing", text: STATUS_WORDS.syncing };
   if (sync.activity === "queued" || sync.next_run_at !== null) {
     return { kind: "queued", text: STATUS_WORDS.queued };
@@ -132,9 +177,46 @@ export function dataState(sync: SyncInfo): Health {
   return { kind: "verified", text: STATUS_WORDS.verified };
 }
 
-/** A data feed's newest pull failed and no pull of the connection runs now (a retry reads "Syncing"). */
+/**
+ * "Waits for a property to be assigned" (P11.51, the panel glossary's word for a binding): the source
+ * pulls only the parts assigned to a project (a GA4 property, a RevenueCat project) and none of this
+ * connection is; the page's Assign action fixes it.
+ */
+export function bindingText(sync: Pick<SyncInfo, "waiting_part">): string {
+  return `Waits for a ${sync.waiting_part ?? "part"} to be assigned`;
+}
+
+/**
+ * A data feed's newest scheduled or manual pull failed (P11.54): whatever else of the connection runs,
+ * a backfill chunk included, the failure stands until that feed's own pull succeeds.
+ */
 export function syncFailed(sync: SyncInfo): boolean {
-  return sync.feeds_failed > 0 && sync.activity !== "running";
+  return sync.feeds_failed > 0;
+}
+
+/** The incremental lane's activity (P11.37): scheduled and manual pulls only, never a backfill chunk. */
+export function incrementalActivity(sync: SyncInfo): SyncInfo["activity"] {
+  return sync.incremental?.activity ?? sync.activity;
+}
+
+/** The next scheduled pull (P11.54: "Next sync" is a time, never "Syncing now"). */
+export function nextScheduled(sync: SyncInfo): string | null {
+  return sync.incremental?.next_run_at ?? sync.next_run_at;
+}
+
+/**
+ * The history import's progress (P11.54, from P11.37's history lane): "Importing history: 120 of 400
+ * parts (30%)", with "· 3 parts failed" when some failed; `null` once nothing is left to import. Queue
+ * counts only, never a metric (U-01).
+ */
+export function historyLine(sync: SyncInfo): string | null {
+  const h = sync.history;
+  if (h === undefined || h.pending <= 0) return null;
+  const total = h.done + h.failed + h.pending;
+  const percent = Math.floor((h.done / total) * 100);
+  const failed =
+    h.failed > 0 ? ` · ${String(h.failed)} ${h.failed === 1 ? "part" : "parts"} failed` : "";
+  return `Importing history: ${String(h.done)} of ${String(total)} parts (${String(percent)}%)${failed}`;
 }
 
 /**
@@ -158,6 +240,8 @@ export function noSyncReason(
       return "Waits for a key test";
     case "attention":
       return "Waits for a working key";
+    case "binding":
+      return health.text;
     default:
       break;
   }
@@ -172,12 +256,15 @@ const HEALTH_RANK: Readonly<Record<HealthKind, number>> = {
   needs_sign_in: 2,
   untested: 3,
   failed: 4,
-  data: 5,
-  demo: 6,
-  syncing: 7,
-  queued: 8,
-  verified: 9,
-  no_credential: 10,
+  retrying: 5,
+  binding: 6,
+  data: 7,
+  unpublished: 8,
+  demo: 9,
+  syncing: 10,
+  queued: 11,
+  verified: 12,
+  no_credential: 13,
 };
 
 /**
@@ -282,12 +369,25 @@ export function syncLine(
   if (health.kind === "needs_sign_in") {
     return { text: `Syncs after ${signInProvider(c.source)} sign-in` };
   }
-  if (!["failed", "data", "syncing", "queued", "verified", "expiring"].includes(health.kind)) {
+  if (
+    ![
+      "failed",
+      "retrying",
+      "data",
+      "unpublished",
+      "syncing",
+      "queued",
+      "verified",
+      "expiring",
+    ].includes(health.kind)
+  ) {
     return null;
   }
   const { sync } = c;
   const next = sync.next_run_at === null ? null : nextRunText(sync.next_run_at, now);
-  if (!sync.has_data && syncFailed(sync)) {
+  // P11.50: a pull that finished but is not published yet is past the first sync too
+  const pulled = sync.has_data || sync.awaiting_publish;
+  if (!pulled && syncFailed(sync)) {
     // P13.25: the badge says "Sync failed"; the line says how much failed and when MIA tries again
     const failed = `First sync failed for ${String(sync.feeds_failed)} of ${String(sync.feeds_total)} data ${sync.feeds_total === 1 ? "feed" : "feeds"}`;
     if (sync.activity === "queued") return { text: `${failed} · retry queued` };
@@ -296,7 +396,7 @@ export function syncLine(
     }
     return { text: failed };
   }
-  if (!sync.has_data) {
+  if (!pulled) {
     if (sync.activity === "running") {
       return {
         text: `Syncing… ${String(sync.feeds_done)} of ${String(sync.feeds_total)} data ${sync.feeds_total === 1 ? "feed" : "feeds"}`,
@@ -312,19 +412,25 @@ export function syncLine(
       text: sync.feeds_total === 0 ? "Paused: every data feed is off" : "Waiting for first sync",
     };
   }
+  // P11.54: past the first sync the line follows the incremental lane only; a backfill chunk that
+  // starts or stops never changes it ("Importing history" is its own line on the connection page)
+  const lane = incrementalActivity(sync);
+  const scheduled = nextScheduled(sync);
+  const upcoming = scheduled === null ? null : nextRunText(scheduled, now);
+  const last = sync.incremental?.last_success_at ?? c.last_sync_at;
   const parts: string[] = [];
   if (sync.covered_through !== null) parts.push(`Data through ${dayText(sync.covered_through)}`);
-  if (c.last_sync_at !== null) parts.push(`last sync ${lastSyncText(c.last_sync_at, now)}`);
+  if (last !== null) parts.push(`last sync ${lastSyncText(last, now)}`);
   if (syncFailed(sync)) {
     parts.push(
       `${String(sync.feeds_failed)} data ${sync.feeds_failed === 1 ? "feed" : "feeds"} failed`,
     );
   }
-  if (sync.activity === "running") parts.push("syncing now");
-  else if (sync.activity === "queued") parts.push("sync queued");
-  else if (next !== null) parts.push(`next sync ${next.text}`);
+  if (lane === "running") parts.push("syncing now");
+  else if (lane === "queued") parts.push("sync queued");
+  else if (upcoming !== null) parts.push(`next sync ${upcoming.text}`);
   const text = parts.join(" · ");
-  const title = sync.activity === "idle" && next !== null ? next.title : undefined;
+  const title = lane === "idle" && upcoming !== null ? upcoming.title : undefined;
   return {
     text: text.charAt(0).toUpperCase() + text.slice(1),
     ...withTitle(title),
@@ -337,10 +443,11 @@ export function syncLine(
  */
 export function firstSyncText(sync: SyncInfo | undefined, now: Date = new Date()): string {
   if (sync === undefined) return "Checking when the first sync starts…";
-  if (!sync.has_data && syncFailed(sync)) {
+  if (!sync.has_data && !sync.awaiting_publish && syncFailed(sync)) {
     return "The first sync failed: open the connection to see why, or use Sync now to try again.";
   }
   if (sync.has_data) return "Its data is available.";
+  if (sync.awaiting_publish) return "Its data has synced and is not published to agents yet.";
   if (sync.activity === "running") return "The first sync is running.";
   if (sync.activity === "queued") return "The first sync is queued and starts in a moment.";
   if (sync.next_run_at === null) {
@@ -362,7 +469,9 @@ export function firstSyncLine(
 ): string | null {
   const health = connectionHealth(c, now);
   if (health.kind === "needs_sign_in") return `Syncs after ${signInProvider(c.source)} sign-in`;
-  if (health.kind === "failed") return c.sync.has_data ? null : "First sync failed";
+  if (health.kind === "failed") {
+    return c.sync.has_data || c.sync.awaiting_publish ? null : "First sync failed";
+  }
   if (!["queued", "syncing", "verified"].includes(health.kind)) return null;
   if (c.sync.activity === "running") return "First sync running";
   if (c.sync.activity === "queued") return "First sync starts in a moment";

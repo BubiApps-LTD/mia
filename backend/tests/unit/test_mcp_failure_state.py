@@ -1,11 +1,12 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""A stream's failure state follows job completion order, not enqueue order (J-09, P4 review r1).
+"""A stream's failure state follows its incremental lane in completion order (J-09, P4 review r1, P11.37).
 
-The scheduler runs jobs by priority, so a later-enqueued pull can finish before an earlier backfill of the
-same stream. ``sync_status`` and ``mia_overview`` judge the stream by the job that finished last
+The scheduler runs jobs by priority, so a later-enqueued pull can finish before an earlier one.
+``sync_status`` and ``mia_overview`` judge the stream by the scheduled or manual pull that finished last
 (``finished_at``, then ``job_id`` on a tie): a failure after an earlier success stays reported, and a success
-after an earlier failure clears it.
+after an earlier failure clears it. Backfill and gap-fill parts are the stream's history: they never fail
+the stream and never clear a pull failure (P11.37).
 """
 
 from collections.abc import Iterator
@@ -37,7 +38,9 @@ def engine(data_dir: Path) -> Iterator[Engine]:
         engine.dispose()
 
 
-def _job(engine: Engine, job_id: int, kind: str, status: str, finished: datetime, error: str | None) -> None:
+def _job(
+    engine: Engine, job_id: int, kind: str, status: str, finished: datetime | None, error: str | None
+) -> None:
     with engine.begin() as conn:
         conn.execute(
             insert(jobs).values(
@@ -52,7 +55,7 @@ def _job(engine: Engine, job_id: int, kind: str, status: str, finished: datetime
                 dedupe_key=f"{kind}:{job_id}",
                 created_at=to_text(T0),
                 started_at=to_text(T0),
-                finished_at=to_text(finished),
+                finished_at=None if finished is None else to_text(finished),
                 error=error,
             )
         )
@@ -65,29 +68,62 @@ def _state(engine: Engine) -> tuple[dict[str, Any], dict[str, Any]]:
     return overview, stream
 
 
-def test_a_failure_finishing_after_an_earlier_enqueued_success_stays_reported(engine: Engine) -> None:
-    # backfill job 1 is enqueued first; the higher-priority pull job 2 finishes first, then job 1 fails
-    _job(engine, 1, "backfill", "failed", T0 + timedelta(minutes=5), "the source refused the window")
+def test_a_pull_failure_finishing_after_an_earlier_enqueued_success_stays_reported(engine: Engine) -> None:
+    # pull job 1 is enqueued first; the manual pull job 2 finishes first, then job 1 fails
+    _job(engine, 1, "pull", "failed", T0 + timedelta(minutes=5), "the source refused the window")
     _job(engine, 2, "pull", "done", T0 + timedelta(minutes=1), None)
     overview, stream = _state(engine)
     assert stream["last_error"] == "the source refused the window"
+    assert stream["health"] == "failed"
     assert overview["failed_jobs"] == 1
-    assert f"stream {SOURCE}/{STREAM}: last job failed" in overview["warnings"]
+    assert f"stream {SOURCE}/{STREAM}: last pull failed" in overview["warnings"]
 
 
 def test_a_success_finishing_after_an_earlier_enqueued_failure_clears_it(engine: Engine) -> None:
     _job(engine, 1, "pull", "done", T0 + timedelta(minutes=5), None)
-    _job(engine, 2, "backfill", "failed", T0 + timedelta(minutes=1), "the source refused the window")
+    _job(engine, 2, "pull", "failed", T0 + timedelta(minutes=1), "the source refused the window")
     overview, stream = _state(engine)
     assert stream["last_error"] is None
+    assert stream["health"] == "ok"
     assert overview["failed_jobs"] == 0
-    assert stream["jobs"] == {"pull_done": 1, "backfill_failed": 1}
+    assert stream["jobs"] == {"pull_done": 1, "pull_failed": 1}
 
 
 def test_a_tie_on_finished_at_is_broken_by_job_id(engine: Engine) -> None:
     same = T0 + timedelta(minutes=2)
     _job(engine, 1, "pull", "done", same, None)
-    _job(engine, 2, "backfill", "failed", same, "the source refused the window")
+    _job(engine, 2, "pull", "failed", same, "the source refused the window")
     overview, stream = _state(engine)
     assert stream["last_error"] == "the source refused the window"
+    assert overview["failed_jobs"] == 1
+
+
+def test_a_backfill_failure_after_a_pull_success_is_history_not_the_stream_health(engine: Engine) -> None:
+    """P11.37: the change-events case: pull OK, a backfill chunk fails later, the stream stays OK."""
+    _job(engine, 1, "pull", "done", T0 + timedelta(minutes=1), None)
+    _job(engine, 2, "backfill", "failed", T0 + timedelta(minutes=5), "the source refused the window")
+    overview, stream = _state(engine)
+    assert (stream["health"], stream["last_error"]) == ("ok", None)
+    assert stream["history"] == {"done": 0, "failed": 1, "pending": 0}
+    assert overview["failed_jobs"] == 0
+    assert not [w for w in overview["warnings"] if "failed" in w]
+
+
+def test_history_successes_after_a_pull_failure_never_clear_it(engine: Engine) -> None:
+    """P11.37: the vitals case: the daily pull fails, later backfill parts and a gap fill succeed."""
+    _job(engine, 1, "pull", "failed", T0 + timedelta(minutes=1), "HTTP 400")
+    _job(engine, 2, "backfill", "done", T0 + timedelta(minutes=5), None)
+    _job(engine, 3, "gap_fill", "done", T0 + timedelta(minutes=6), None)
+    _job(engine, 4, "backfill", "queued", None, None)
+    overview, stream = _state(engine)
+    assert (stream["health"], stream["last_error"]) == ("failed", "HTTP 400")
+    assert stream["history"] == {"done": 2, "failed": 0, "pending": 1}
+    assert overview["failed_jobs"] == 1
+
+
+def test_a_queued_pull_of_a_failed_stream_reads_retrying(engine: Engine) -> None:
+    _job(engine, 1, "pull", "failed", T0 + timedelta(minutes=1), "HTTP 500")
+    _job(engine, 2, "pull", "queued", None, None)
+    overview, stream = _state(engine)
+    assert stream["health"] == "retrying"
     assert overview["failed_jobs"] == 1

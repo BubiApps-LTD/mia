@@ -22,7 +22,7 @@ NOT_STARTED · IN_PROGRESS (at least one task done) · BLOCKED (only manual task
 | P8 | DONE | GitHub integration | — (P8.01–P8.11 done, phase recorded) |
 | P9 | BLOCKED | Approved write engine | P9.12 (⏸M26; P9.01–P9.11, P9.13–P9.17 done, phase recorded) |
 | P10 | BLOCKED | Remote access, OAuth, backup | P10.07 (⏸M24 public HTTPS name; P10.01–P10.06, P10.08 done, phase recorded) |
-| P11 | IN_PROGRESS | Pilot | P11.28, P11.29–P11.58 (pilot sync fixes in TODO order), P11.03 (redeploy, backfill check; then P11.59, P11.31, P11.04, P11.05, P11.07, P11.08; P11.06 ⏸M26, P11.09 ⏸M11; P11.01–P11.02, P11.10–P11.27 done, K2 PASS) |
+| P11 | IN_PROGRESS | Pilot | P11.60, P11.61–P11.65 (P11 phase review fixes), P11.03 (redeploy, backfill check; then P11.59, P11.31, P11.04, P11.05, P11.07, P11.08; P11.06 ⏸M26, P11.09 ⏸M11; P11.01–P11.02, P11.10–P11.30, P11.32–P11.58 done; phase recorded after P11.44–P11.58 as incomplete: P11.03 failed in the chain, so P11.59, P11.31, P11.04, P11.05, P11.07, P11.08 did not run; K2 PASS in review round 1) |
 | P12 | BLOCKED | Open source launch preparation | P12.12 (⏸M21 waits on the first scheduled routine run; P12.09 ⏸M20 needs a person; P12.07 ⏸M12, P12.08 ⏸M02,M08, P12.10 ⏸M07,M08,M13,M14; P12.01–P12.06, P12.11, P12.13–P12.17 done, phase recorded after P12.14, after P12.15–P12.16 and after P12.17 (decision task), K2 PASS) |
 | P13 | DONE | Panel UX round | — (P13.01–P13.35 done; G-JUDGE waived by the owner, M25 done; phase recorded) |
 
@@ -213,36 +213,37 @@ infra/scripts/gate verify:smoke
 ### Tasks
 - [x] **P11.01 — Pilot app proposal.** List BubiApps apps that use RevenueCat and Firebase and have ad spend; propose 2–3 (at least one iOS + Android, at least one with ad revenue) for M06.
 - [x] **P11.02 — eval_agent_pack.** A fixed agent answers Q-01…Q-08 over MCP on demo data; an external evaluator compares numbers with the known truths; expected refusals on unsupported questions. Kritik yol.
-- [ ] **P11.28 — Search and pagination in "Find apps and campaigns" discovery lists.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1128--search-and-pagination-in-find-apps-and-campaigns-discovery-lists).
-- [ ] **P11.29 — Raise the open-file limit for the writer and the query worker.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1129--raise-the-open-file-limit-for-the-writer-and-the-query-worker). Kritik yol.
-- [ ] **P11.30 — Lake maintenance runs in the service.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1130--lake-maintenance-runs-in-the-service). Kritik yol.
-- [ ] **P11.32 — Honest warehouse publish state.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1132--honest-warehouse-publish-state). Kritik yol.
-- [ ] ⛓P11.32 **P11.50 — The panel shows the warehouse publish state.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1150--the-panel-shows-the-warehouse-publish-state).
-- [ ] ⛓P11.32 **P11.33 — Coalesced warehouse publishing.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1133--coalesced-warehouse-publishing). Kritik yol.
-- [ ] **P11.34 — A not-yet-published report freezes only its own job.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1134--a-not-yet-published-report-freezes-only-its-own-job).
-- [ ] **P11.51 — Connections with nothing bound are not scheduled.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1151--connections-with-nothing-bound-are-not-scheduled).
-- [ ] **P11.52 — Streams that cannot have data are not scheduled.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1152--streams-that-cannot-have-data-are-not-scheduled).
-- [ ] ⛓P11.34 **P11.35 — Scheduler work runs off the event loop.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1135--scheduler-work-runs-off-the-event-loop). Kritik yol.
-- [ ] **P11.53 — Lake writes stay linear as the lake grows.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1153--lake-writes-stay-linear-as-the-lake-grows). Kritik yol.
-- [ ] ⛓P11.33,P11.34 **P11.36 — Fair job dispatch across sources.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1136--fair-job-dispatch-across-sources).
-- [ ] ⛓P11.32 **P11.37 — Stable per-stream sync health.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1137--stable-per-stream-sync-health). Kritik yol.
-- [ ] ⛓P11.37,P11.50,P11.51 **P11.54 — The panel shows stable per-stream sync health.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1154--the-panel-shows-stable-per-stream-sync-health).
-- [ ] **P11.38 — Vendor error reasons are kept.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1138--vendor-error-reasons-are-kept). Kritik yol.
-- [ ] ⛓P11.37,P11.38 **P11.39 — Permanent errors hold only the affected stream.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1139--permanent-errors-hold-only-the-affected-stream). Kritik yol.
-- [ ] ⛓P11.38,P11.39 **P11.40 — Google Play request fixes.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1140--google-play-request-fixes).
-- [ ] **P11.41 — Google Play bucket pulls only bound apps.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1141--google-play-bucket-pulls-only-bound-apps).
-- [ ] **P11.42 — Google Ads change_events within the 30-day limit.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1142--google-ads-change_events-within-the-30-day-limit).
-- [ ] **P11.43 — ASC Analytics segment host in the egress allowlist.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1143--asc-analytics-segment-host-in-the-egress-allowlist).
-- [ ] ⛓P11.36,P11.37,P11.39,P11.51 **P11.44 — Sync now really syncs.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1144--sync-now-really-syncs).
-- [ ] ⛓P11.34 **P11.45 — Per-connection sync interval.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1145--per-connection-sync-interval). Kritik yol.
-- [ ] ⛓P11.45 **P11.56 — Every stream declares its freshness floor.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1156--every-stream-declares-its-freshness-floor).
-- [ ] ⛓P11.45,P11.54 **P11.57 — "Sync every" in the panel.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1157--sync-every-in-the-panel).
-- [ ] ⛓P11.45,P11.54 **P11.55 — History import can be paused and its depth limited.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1155--history-import-can-be-paused-and-its-depth-limited). Kritik yol.
-- [ ] **P11.58 — An MCP token scope for sync.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1158--an-mcp-token-scope-for-sync). Kritik yol.
-- [ ] ⛓P11.32,P11.33,P11.44,P11.58 **P11.46 — MCP sync_request pulls data sources.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1146--mcp-sync_request-pulls-data-sources). Kritik yol.
-- [ ] ⛓P11.46,P11.51,P11.52 **P11.47 — MCP sync_status tracks a requested sync.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1147--mcp-sync_status-tracks-a-requested-sync). Kritik yol.
-- [ ] **P11.48 — Logging hygiene.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1148--logging-hygiene).
-- [ ] **P11.49 — Duplicate connection guard.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1149--duplicate-connection-guard). Kritik yol.
+- [x] **P11.28 — Search and pagination in "Find apps and campaigns" discovery lists.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1128--search-and-pagination-in-find-apps-and-campaigns-discovery-lists).
+- [x] **P11.29 — Raise the open-file limit for the writer and the query worker.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1129--raise-the-open-file-limit-for-the-writer-and-the-query-worker). Kritik yol.
+- [x] **P11.30 — Lake maintenance runs in the service.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1130--lake-maintenance-runs-in-the-service). Kritik yol.
+- [x] **P11.32 — Honest warehouse publish state.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1132--honest-warehouse-publish-state). Kritik yol.
+- [x] ⛓P11.32 **P11.50 — The panel shows the warehouse publish state.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1150--the-panel-shows-the-warehouse-publish-state).
+- [x] ⛓P11.32 **P11.33 — Coalesced warehouse publishing.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1133--coalesced-warehouse-publishing). Kritik yol.
+- [x] **P11.34 — A not-yet-published report freezes only its own job.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1134--a-not-yet-published-report-freezes-only-its-own-job).
+- [x] **P11.51 — Connections with nothing bound are not scheduled.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1151--connections-with-nothing-bound-are-not-scheduled).
+- [x] **P11.52 — Streams that cannot have data are not scheduled.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1152--streams-that-cannot-have-data-are-not-scheduled).
+- [x] ⛓P11.34 **P11.35 — Scheduler work runs off the event loop.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1135--scheduler-work-runs-off-the-event-loop). Kritik yol.
+- [x] **P11.53 — Lake writes stay linear as the lake grows.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1153--lake-writes-stay-linear-as-the-lake-grows). Kritik yol.
+- [x] ⛓P11.33,P11.34 **P11.36 — Fair job dispatch across sources.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1136--fair-job-dispatch-across-sources).
+- [x] ⛓P11.32 **P11.37 — Stable per-stream sync health.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1137--stable-per-stream-sync-health). Kritik yol.
+- [x] ⛓P11.37,P11.50,P11.51 **P11.54 — The panel shows stable per-stream sync health.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1154--the-panel-shows-stable-per-stream-sync-health).
+- [x] **P11.38 — Vendor error reasons are kept.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1138--vendor-error-reasons-are-kept). Kritik yol.
+- [x] ⛓P11.37,P11.38 **P11.39 — Permanent errors hold only the affected stream.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1139--permanent-errors-hold-only-the-affected-stream). Kritik yol.
+- [x] ⛓P11.38,P11.39 **P11.40 — Google Play request fixes.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1140--google-play-request-fixes).
+- [ ] ⛓P11.39 **P11.60 — App Store Connect optional roles at pull time.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1160--app-store-connect-optional-roles-at-pull-time).
+- [x] **P11.41 — Google Play bucket pulls only bound apps.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1141--google-play-bucket-pulls-only-bound-apps).
+- [x] **P11.42 — Google Ads change_events within the 30-day limit.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1142--google-ads-change_events-within-the-30-day-limit).
+- [x] **P11.43 — ASC Analytics segment host in the egress allowlist.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1143--asc-analytics-segment-host-in-the-egress-allowlist).
+- [x] ⛓P11.36,P11.37,P11.39,P11.51 **P11.44 — Sync now really syncs.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1144--sync-now-really-syncs).
+- [x] ⛓P11.34 **P11.45 — Per-connection sync interval.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1145--per-connection-sync-interval). Kritik yol.
+- [x] ⛓P11.45 **P11.56 — Every stream declares its freshness floor.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1156--every-stream-declares-its-freshness-floor).
+- [x] ⛓P11.45,P11.54 **P11.57 — "Sync every" in the panel.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1157--sync-every-in-the-panel).
+- [x] ⛓P11.45,P11.54 **P11.55 — History import can be paused and its depth limited.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1155--history-import-can-be-paused-and-its-depth-limited). Kritik yol.
+- [x] **P11.58 — An MCP token scope for sync.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1158--an-mcp-token-scope-for-sync). Kritik yol.
+- [x] ⛓P11.32,P11.33,P11.44,P11.58 **P11.46 — MCP sync_request pulls data sources.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1146--mcp-sync_request-pulls-data-sources). Kritik yol.
+- [x] ⛓P11.46,P11.51,P11.52 **P11.47 — MCP sync_status tracks a requested sync.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1147--mcp-sync_status-tracks-a-requested-sync). Kritik yol.
+- [x] **P11.48 — Logging hygiene.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1148--logging-hygiene).
+- [x] **P11.49 — Duplicate connection guard.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1149--duplicate-connection-guard). Kritik yol.
 - [ ] ⛓P11.29,P11.30,P11.32,P11.33,P11.34,P11.36,P11.37,P11.39,P11.40,P11.42,P11.43,P11.50,P11.51,P11.54 **P11.03 — Pilot install and backfill.** Redeploy the pilot from the main checkout, then check that generations pass 754 and ASC, Play, GA4 and Ads rows reach published `meta.pulls`. Spec: [P11 tasks](docs/product/pilot-tasks.md#p1103--pilot-install-and-backfill).
 - [ ] ⛓P11.03,P11.38 **P11.59 — Google Play vitals_daily 400 on the redeployed pilot.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1159--google-play-vitals_daily-400-on-the-redeployed-pilot).
 - [ ] ⛓P11.03,P11.30,P11.41 **P11.31 — Open-month lake partitions stay bounded.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1131--open-month-lake-partitions-stay-bounded). Kritik yol.
@@ -270,6 +271,11 @@ infra/scripts/gate verify:smoke
 - [x] **P11.16 — RUNLOG row with missing cells breaks gates:test.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1116--runlog-row-with-missing-cells-breaks-gatestest).
 - [x] **P11.17 — Connect dialog: one click, a visible result, then it closes.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1117--connect-dialog-one-click-a-visible-result-then-it-closes).
 - [x] **P11.18 — "Save and exit" leaves the wizard, not the session.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1118--save-and-exit-leaves-the-wizard-not-the-session).
+- [ ] **P11.61 — sync_status does not count a NothingBound pull as a failed feed.** MCP `_state_rows` (`backend/mia/mcp/reader.py:1384`) has no `NOTHING_BOUND_TEXT` filter, unlike the panel's stream health (`state/connections.py`, P11.51): a GA4 or RevenueCat connection whose newest finished pull failed with "no property of this connection is bound to a project yet" and is now unscheduled while it waits for a binding is reported by `sync_status` and `mia_overview` as `health: failed` with `last_error` and the warning "last pull failed", while the panel shows it as waiting (U-03 honest freshness). Apply the same filter (report the stream as waiting for a binding); regression test with an old NothingBound failed job on an unbound connection. Kritik yol. Kaynak: P11 faz review.
+- [ ] **P11.62 — A job that ends without a lake write still becomes visible.** Only `_RecordingWriter.write_pull` calls `mark_dirty` (`backend/mia/warehouse/publisher.py:160`), so a pull that writes no record (the `retention_clamp` early return in `ConnectionPulls.handle`, the Google Ads `change_window` None return, connectors returning `[]`) ends `done` with `published_generation` NULL; `Publisher.due()` stays False, `Publisher.request()` does nothing, and `sync_status(job_ids=[...])` reports `visible: false`, `pending_publish: true` until an unrelated pull publishes, possibly hours later. Mark such jobs published at once against the current generation (or mark the lake dirty); regression test: a zero-record pull reports `visible: true` without another publish. Kritik yol. Kaynak: P11 faz review.
+- [ ] **P11.63 — PATCH /api/connections/{id} validates every field before saving any.** `backend/mia/panel_api/connections.py:868` runs `_update_history` (saving `history_paused` and the queue changes of a depth change) before `_parse_every`/`set_sync_every`, so `{"history_paused": true, "sync_every": "48h"}` answers 422 yet leaves history import paused. Validate `sync_every`, `history_paused` and `history_depth_days` first, then save them together; regression test: the 422 request leaves the connection unchanged. Kritik yol. Kaynak: P11 faz review.
+- [ ] **P11.64 — sync_request does not point a sync-only token at sync_status.** `backend/mia/mcp/sync_tool.py:575` always returns `poll_with: sync_status(project=..., job_ids=[...])`, but ADR-0039 gives `sync` no read access and `ReadService._scope` calls `require_read()`, so a token with scopes `["sync"]` is pointed at a call that fails with "this token has no read scope". Return `poll_with: null` with a note that polling needs the `read` scope when the caller lacks it; regression test for a sync-only and a sync+read token. Kritik yol. Kaynak: P11 faz review.
+- [ ] **P11.65 — Smoke run measures the Chromium socket path in bytes.** `infra/smoke/run.sh:36` (P11 review r1 short TMPDIR fix) compares the `mktemp` path length in characters, so under a UTF-8 locale a TMPDIR of `/tmp/` plus 35 `ğ` gives a 55-character, 101-byte path that is not shortened; Chromium's socket path reaches 135 bytes, over the 107-byte limit, and the wizard smoke aborts with SIGABRT. Measure bytes (`LC_ALL=C` or `wc -c`) and test the multibyte case. Kaynak: P11 faz review.
 
 ### Kabul kriterleri
 - Reconciliation within tolerance; `eval_agent_pack` passes.

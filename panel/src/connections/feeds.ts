@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import type { ConnectionSummary, ErrorInfo, StreamInfo } from "@/api/client";
+import type { ConnectionSummary, HistoryCounts, StreamInfo } from "@/api/client";
 import { signInProvider } from "@/connections/state";
 
 /**
@@ -87,18 +87,84 @@ export function scheduleText(every: string): string {
   return n === 7 ? "Weekly" : `Every ${String(n)} days`;
 }
 
-/** The schedules a feed can take: its own interval and the common longer ones (never more often). */
-const COMMON = ["1h", "6h", "12h", "1d", "7d"] as const;
+/**
+ * The schedules a feed can take of its own (P11.57, ADR-0038): the common ones at or above its freshness
+ * floor `min_every`, plus a saved override. Following "Sync every" is a separate choice.
+ */
+const COMMON = ["1h", "3h", "6h", "12h", "1d", "7d"] as const;
 
-export function scheduleOptions(stream: Pick<StreamInfo, "every" | "declared_every">): string[] {
-  const floor = everySeconds(stream.declared_every) ?? 0;
+export function scheduleOptions(stream: Pick<StreamInfo, "every" | "min_every">): string[] {
+  const floor = everySeconds(stream.min_every) ?? 0;
   const seen = new Map<number, string>();
-  for (const every of [stream.declared_every, ...COMMON, stream.every]) {
+  for (const every of [stream.min_every, ...COMMON, stream.every]) {
     const seconds = everySeconds(every);
     if (seconds === null || seconds < floor || seen.has(seconds)) continue;
     seen.set(seconds, every);
   }
   return [...seen.entries()].sort((a, b) => a[0] - b[0]).map(([, every]) => every);
+}
+
+/** "Sync every" bounds (ADR-0038): whole hours from 1 to 24. */
+export const SYNC_EVERY_MIN_HOURS = 1;
+export const SYNC_EVERY_MAX_HOURS = 24;
+
+/** "3h" → 3, "1d" → 24; `null` for a value that is not whole hours. */
+export function syncEveryHours(every: string): number | null {
+  const seconds = everySeconds(every);
+  return seconds === null || seconds % 3600 !== 0 ? null : seconds / 3600;
+}
+
+/** "3h" → "3 hours", "1h" → "1 hour", "1d" → "24 hours": "Sync every" in a sentence. */
+export function hoursText(every: string): string {
+  const hours = syncEveryHours(every);
+  if (hours === null) return scheduleText(every).toLowerCase();
+  return hours === 1 ? "1 hour" : `${String(hours)} hours`;
+}
+
+/** "America/Los_Angeles" → "PST" (or "PDT"), the short name the browser knows; the zone id otherwise. */
+export function zoneText(zone: string, now: Date = new Date()): string {
+  try {
+    const part = new Intl.DateTimeFormat("en-US", { timeZone: zone, timeZoneName: "short" })
+      .formatToParts(now)
+      .find((p) => p.type === "timeZoneName");
+    return part?.value ?? zone;
+  } catch {
+    return zone;
+  }
+}
+
+/**
+ * A feed's effective schedule and why (P11.57, ADR-0038): "Every 3 hours" following "Sync every", longer
+ * because of the feed's freshness floor, its own setting, or once a day after the source publishes it.
+ */
+export function intervalText(
+  stream: Pick<
+    StreamInfo,
+    "effective_every" | "interval_reason" | "min_every" | "publication_time" | "publication_tz"
+  >,
+  syncEvery: string,
+  now: Date = new Date(),
+): { schedule: string; reason: string } {
+  const time = stream.publication_time ?? null;
+  const after =
+    time === null ? "" : ` after ${time} ${zoneText(stream.publication_tz ?? "UTC", now)}`;
+  const schedule = `${scheduleText(stream.effective_every)}${after}`;
+  switch (stream.interval_reason) {
+    case "override":
+      return { schedule, reason: "Set for this feed" };
+    case "publication":
+      return {
+        schedule,
+        reason: `Sync every is ${hoursText(syncEvery)}, but the source publishes this feed once a day`,
+      };
+    case "freshness_floor":
+      return {
+        schedule,
+        reason: `Sync every is ${hoursText(syncEvery)}, but MIA pulls this feed at most ${scheduleText(stream.min_every).toLowerCase()}`,
+      };
+    case "sync_every":
+      return { schedule, reason: "Follows Sync every" };
+  }
 }
 
 /** The history a feed imports on its first sync; `null` when it imports none (the line is hidden). */
@@ -119,26 +185,48 @@ export function refreshText(stream: StreamInfo): string | null {
 }
 
 /**
- * A feed's state in the table (P13.25, R-05): the same words as the header, per feed. Off, waits for
- * the sign-in, failed, syncing now or queued (the job queue's per-feed state), importing its history,
- * waiting for its first sync, or synced.
+ * A data feed row: P11.39 fills a held feed's `reason` and `hint` (a permanent error, "Grant 'View
+ * financial data' in Play Console"); until the API carries them they are absent.
+ */
+export type FeedRow = StreamInfo & { reason?: string | null; hint?: string | null };
+
+/**
+ * A feed's state in the table (P13.25, R-05; P11.54): the same words and the same rule as the header,
+ * per feed. Off, waits for the sign-in, needs attention (with the reason), failed or retrying (from the
+ * feed's `health`: its newest scheduled or manual pull, never a backfill part and never a window of
+ * recent errors), syncing now, not scheduled (P11.52), importing its history, queued, waiting for its
+ * first sync, or synced; plus "History import: N parts failed" when history parts failed.
  */
 export function feedStatus(
-  stream: StreamInfo,
-  errors: readonly ErrorInfo[],
+  stream: FeedRow,
   connection?: Pick<ConnectionSummary, "needs_sign_in" | "source">,
+  history?: HistoryCounts,
 ): string {
   if (!stream.enabled) return "Off";
   if (connection?.needs_sign_in === true)
     return `Waits for ${signInProvider(connection.source)} sign-in`;
+  const state = feedState(stream);
+  const failed = history?.failed ?? 0;
+  if (failed <= 0) return state;
+  return `${state} · History import: ${String(failed)} ${failed === 1 ? "part" : "parts"} failed`;
+}
+
+function feedState(stream: FeedRow): string {
+  switch (stream.health) {
+    case "needs_attention":
+      return stream.reason == null || stream.reason === ""
+        ? "Needs attention"
+        : `Needs attention: ${stream.reason}`;
+    case "failed":
+      return "Sync failed";
+    case "retrying":
+      return "Retrying";
+    default:
+      break;
+  }
   if (stream.activity === "running") return "Syncing…";
-  const failed = errors.find(
-    (e) =>
-      e.stream === stream.name &&
-      e.failed_at !== null &&
-      (stream.last_success_at === null || e.failed_at > stream.last_success_at),
-  );
-  if (failed !== undefined) return "Sync failed";
+  // P11.52: a feed that cannot have data for this connection is never scheduled; say why
+  if (stream.not_scheduled != null) return `Not scheduled: ${stream.not_scheduled}`;
   const b = stream.backfill;
   if (b.pending > 0) {
     return `Importing history (${String(b.done)} of ${String(b.total)} parts)`;
@@ -148,6 +236,12 @@ export function feedStatus(
   }
   if (stream.last_success_at === null) return "Waiting for first sync";
   return "Synced";
+}
+
+/** How to fix a feed a permanent error holds (P11.39), shown under its state; `null` otherwise. */
+export function feedHint(stream: FeedRow): string | null {
+  if (!stream.enabled || stream.health !== "needs_attention") return null;
+  return stream.hint == null || stream.hint === "" ? null : stream.hint;
 }
 
 /** What kind of pull failed, in words (the job kinds of the scheduler). */

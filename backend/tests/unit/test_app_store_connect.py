@@ -43,6 +43,7 @@ from mia.connectors.app_store_connect.analytics import (
 from mia.connectors.app_store_connect.fake import (
     DOCS_VENDOR,
     DOWNLOAD_COLUMNS,
+    S3_SEGMENT_HOST,
     SEGMENT_HOST,
     FakeAppStoreConnectApi,
     FakeTeam,
@@ -109,8 +110,8 @@ def test_declaration_is_an_account_level_es256_store_source() -> None:
         ConnectionLevel.ACCOUNT,
         API_VERSION,
     )
-    # analytics segments are pre-signed downloads on Apple hosts (SP-06 confirms the exact name)
-    assert spec.egress_domains == frozenset({"api.appstoreconnect.apple.com", "*.apple.com"})
+    # analytics segments are pre-signed downloads; the S3 host is the one observed on the pilot (P11.43)
+    assert spec.egress_domains == frozenset({"api.appstoreconnect.apple.com", "*.apple.com", S3_SEGMENT_HOST})
     assert spec.auth.credential_schema["required"] == ["issuer_id", "key_id", "private_key", "vendor_number"]
     assert spec.auth.credential_schema["properties"]["private_key"]["format"] == "textarea"
     assert spec.auth.notice
@@ -267,7 +268,8 @@ async def test_a_missing_file_is_empty_after_publication_and_not_published_befor
             make_client(connector.egress_domains, api), SALES_SUMMARY, date(2026, 1, 6),
             connector._tokens_for(None), DOCS_VENDOR,
         )  # fmt: skip
-    assert caught.value.retry_after == timedelta(hours=5)  # until 12:00 PT
+    # published at 12:00 PT (5 h away), but asked again within the hour so a late file is seen soon (P11.34)
+    assert caught.value.retry_after == timedelta(hours=1)
     connector, api = setup(now=datetime(2026, 1, 20, tzinfo=UTC))
     with pytest.raises(NotPublished):  # the January fiscal month is not out before March
         await connector.fetch_report(
@@ -442,6 +444,33 @@ async def test_a_conflict_on_create_reads_the_existing_request() -> None:
     await connector._create_request(client, connector._tokens_for(None), MW, ONGOING)
     assert api.posts == [{"app": MW, "accessType": ONGOING}]
     assert len(docs_sample().analytics_requests[MW]) == len(api.team.analytics_requests[MW])  # type: ignore[union-attr]
+
+
+async def test_segments_on_the_observed_s3_host_download_without_a_token(tmp_path: Path) -> None:
+    # P11.43: the pilot's segment URLs point to Apple's pre-signed S3 host
+    connector, api = setup(segment_host=S3_SEGMENT_HOST)
+    assert S3_SEGMENT_HOST in connector.egress_domains
+    writer = LakeWriter(tmp_path / "lake", clock=Clock())
+    client = make_client(connector.egress_domains, api)
+    result = await connector.pull_analytics_to_lake(client, writer, MW)
+    assert [r.status for r in result.records] == ["written"] * 4
+    downloads = [i for i, u in enumerate(api.seen) if urlsplit(u).hostname == S3_SEGMENT_HOST]
+    assert len(downloads) == 5  # two engagement instances, two downloads instances (one in two segments)
+    assert api.segment_tokens == []
+    assert all(k.lower() != "authorization" for i in downloads for k in api.headers_seen[i])
+
+
+async def test_a_segment_on_the_s3_host_with_a_wrong_checksum_is_refused(tmp_path: Path) -> None:
+    connector, api = setup(segment_host=S3_SEGMENT_HOST)
+    items = api._segment_items
+
+    def wrong_checksum(instance_id: str) -> list[dict[str, Any]]:
+        return [{**i, "attributes": {**i["attributes"], "checksum": "0" * 32}} for i in items(instance_id)]
+
+    api._segment_items = wrong_checksum  # type: ignore[method-assign]
+    client = make_client(connector.egress_domains, api)
+    with pytest.raises(BadResponse, match="does not match its checksum"):
+        await connector.pull_analytics_to_lake(client, LakeWriter(tmp_path / "lake", clock=Clock()), MW)
 
 
 async def test_each_daily_instance_is_one_pull_revised_by_its_processing_date(tmp_path: Path) -> None:

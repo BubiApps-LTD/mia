@@ -2,8 +2,8 @@
 
 """Acceptance test for P3.02: MCP bearer tokens (S-03, ADR-0018, ADR-0027, docs/mcp/server.md).
 
-- ``TokenStore`` creates tokens with scopes ``read``/``propose`` and an optional project restriction, lists
-  and revokes them; only the SHA-256 is stored, the token is returned once and never listed (U-08);
+- ``TokenStore`` creates tokens with scopes ``read``/``sync``/``propose`` and an optional project restriction,
+  lists and revokes them; only the SHA-256 is stored, the token is returned once and never listed (U-08);
 - the app's default verifier admits exactly the active tokens of ``state.sqlite``: a revoked token gets 401
   on the next request of the running server;
 - an unauthenticated request gets 401 in every configuration: no tokens, tokens present, revoked token,
@@ -121,6 +121,13 @@ def test_only_the_hash_is_stored_and_the_token_is_never_listed(engine: Engine, d
     assert [i.token_id for i in listed] == [issued.info.token_id]
     assert issued.token not in repr(listed)
     assert hash_token(issued.token) not in repr(listed)
+
+
+def test_a_token_can_hold_the_sync_scope_alone(engine: Engine) -> None:
+    """ADR-0039 (P11.58): ``sync`` is a scope of its own, stored in canonical order."""
+    store = TokenStore(engine)
+    assert store.create("agent", scopes=["sync"]).info.scopes == ("sync",)
+    assert store.create("all", scopes=["propose", "sync", "read"]).info.scopes == ("read", "sync", "propose")
 
 
 def test_tokens_are_unique_per_creation(engine: Engine) -> None:

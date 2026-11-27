@@ -551,9 +551,11 @@ class ProjectStore:
         status: str = "active",
         expires_at: datetime | None = None,
         credential: SealedRecord | None = None,
+        identity_hash: str | None = None,
     ) -> str:
         """Add a connection; with ``credential`` (its sealed key) the row and the key commit together, and a
-        key the vault's fence refuses (``VaultError``) leaves no row behind."""
+        key the vault's fence refuses (``VaultError``) leaves no row behind. ``identity_hash`` is the tested
+        credential's salted identity (P11.49, ``mia.state.identity``)."""
         _identifier(connection_id, "connection_id")
         _check(_SOURCE.fullmatch(source) is not None, f"source must match {_SOURCE.pattern}")
         _check(level in LEVELS, f"level must be one of {', '.join(LEVELS)}")
@@ -570,6 +572,7 @@ class ProjectStore:
             "status": _label(status, "the connection status"),
             "expires_at": _iso(expires_at) if expires_at is not None else None,
             "created_at": _iso(self._clock()),
+            "identity_hash": identity_hash,
         }
         _check_credential(connection_id, credential)
         try:

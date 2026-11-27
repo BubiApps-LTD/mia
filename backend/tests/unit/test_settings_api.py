@@ -11,6 +11,7 @@ the version and the license. Every route needs a session, and every change the C
 
 import logging
 import os
+import resource
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -100,7 +101,20 @@ def test_defaults(client: TestClient, data_dir: Path, master_key_file: Path) -> 
         "published_at": None,
         "lake_format_version": 1,
         "last_upgrade": None,
+        "open_file_limit": resource.getrlimit(resource.RLIMIT_NOFILE)[0],
+        "open_file_warning": None,
     }
+
+
+def test_about_warns_when_the_hard_open_file_limit_is_low(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # P11.29: below a hard nofile of 65,536 a lake of many pull files may not open; About says so.
+    monkeypatch.setattr(resource, "getrlimit", lambda _kind: (4096, 4096))
+    about = client.get("/api/settings").json()["about"]
+    assert about["open_file_limit"] == 4096
+    assert "open-file limit of this server is 4096" in about["open_file_warning"]
+    assert "ulimits" in about["open_file_warning"]
 
 
 def test_the_key_material_never_appears(client: TestClient, master_key_file: Path) -> None:

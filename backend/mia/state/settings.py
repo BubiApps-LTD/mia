@@ -19,8 +19,17 @@
   whose history backfill the app's pulls queued (P11 review r1); written by MIA itself, never by the panel.
 - ``pulls.backfill_owed.<connection id>`` (stream → ``[start, end, job id]``): backfill chunks that ran while
   a part was bound and are queued again once that run ends (P11 review r2); written by MIA itself.
+- ``connections.credential_fields.<connection id>`` (sorted list of names): the fields of the connection's
+  saved read credential that hold a value, never a value (P11.52, U-08); the scheduler's ``plannable``
+  hook reads them. Written by MIA itself, never by the panel's settings.
+- ``connections.identity_salt`` (hex): the per-install salt of ``connections.identity_hash``, the duplicate
+  connection guard's fingerprint (P11.49, ``mia.state.identity``). Written by MIA itself, never by the panel.
 - ``oauth.dcr`` (bool, default ``false``): OAuth Dynamic Client Registration (RFC 7591, P10.02) at
   ``/oauth/register``; off by default (CIMD and pre-registration are the registration paths, ADR-0018).
+- ``scheduler.max_concurrency`` (int 2-32, default 6) and ``scheduler.max_background`` (int >= 1 and below
+  ``max_concurrency``, default 4): how many jobs the writer's scheduler runs at once, and how many of them may
+  be above priority PULL (gap fills, maintenance, backfill), so the rest stay free for "Sync now" and
+  scheduled pulls (P11.36). Not in the panel; an invalid stored pair falls back to the defaults.
 - ``repos.read_deny`` (list of glob patterns, default empty): the owner's additions to the repo read deny list
   (P8.03, S-04). They extend the built-in list in ``mia.repos.read``; they can never remove an entry from it.
 
@@ -257,3 +266,28 @@ def set_read_deny(engine: Engine, patterns: object) -> list[str]:
     value = normalize_read_deny(patterns)
     set_setting(engine, READ_DENY_KEY, value)
     return value
+
+
+MAX_CONCURRENCY_KEY: Final = "scheduler.max_concurrency"
+MAX_BACKGROUND_KEY: Final = "scheduler.max_background"
+DEFAULT_MAX_CONCURRENCY: Final = 6
+DEFAULT_MAX_BACKGROUND: Final = 4
+
+
+def dispatch_limits(engine: Engine) -> tuple[int, int]:
+    """``(max_concurrency, max_background)`` of the scheduler (P11.36); the defaults unless a valid pair is
+    stored (at least one slot always stays free for the incremental lane)."""
+    total = get_setting(engine, MAX_CONCURRENCY_KEY)
+    background = get_setting(engine, MAX_BACKGROUND_KEY)
+    total = DEFAULT_MAX_CONCURRENCY if total is None else total
+    background = DEFAULT_MAX_BACKGROUND if background is None else background
+    if (
+        isinstance(total, bool)
+        or isinstance(background, bool)
+        or not isinstance(total, int)
+        or not isinstance(background, int)
+        or not 2 <= total <= 32
+        or not 1 <= background < total
+    ):
+        return DEFAULT_MAX_CONCURRENCY, DEFAULT_MAX_BACKGROUND
+    return total, background

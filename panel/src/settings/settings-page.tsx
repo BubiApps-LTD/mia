@@ -985,6 +985,16 @@ function AboutSection({ state }: { state: SettingsState }) {
   const about = state.about;
   return (
     <Section title="About">
+      {/* P11.29: a low open-file limit makes a lake of many pull files fail to open */}
+      {about.open_file_warning ? (
+        <Alert variant="warning" role="note">
+          <TriangleAlert aria-hidden="true" />
+          <AlertTitle>The open-file limit of this server is low.</AlertTitle>
+          <AlertDescription>
+            <p>{about.open_file_warning}</p>
+          </AlertDescription>
+        </Alert>
+      ) : null}
       <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-sm">
         <dt className="text-muted-foreground">Version</dt>
         <dd>
@@ -1015,6 +1025,10 @@ function AboutSection({ state }: { state: SettingsState }) {
           <dd className="font-mono">{String(about.lake_format_version)}</dd>
           <dt className="text-muted-foreground">Last upgrade</dt>
           <dd>{about.last_upgrade ?? "none"}</dd>
+          <dt className="text-muted-foreground">Open-file limit</dt>
+          <dd className="font-mono">
+            {about.open_file_limit == null ? "unlimited" : String(about.open_file_limit)}
+          </dd>
           <dt className="text-muted-foreground">Published snapshot</dt>
           <dd className="font-mono">
             {about.generation === null ? "none" : String(about.generation)}

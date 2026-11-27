@@ -47,6 +47,11 @@ const CONNECTION = {
   projects: [],
   streams_on: 1,
   streams_total: 1,
+  // P11.45/P11.55: the connection's "Sync every" and history import controls
+  sync_every: "3h",
+  history_paused: false,
+  history_depth_days: null,
+  history_depth_max: 730,
   last_sync_at: null,
   sync: {
     activity: "idle",
@@ -54,9 +59,23 @@ const CONNECTION = {
     feeds_total: 1,
     feeds_done: 0,
     feeds_failed: 0,
+    feeds_retrying: 0,
+    feeds_attention: 0,
+    awaiting_publish: false,
     next_run_at: null,
     covered_through: null,
     can_sync_now: false,
+  },
+  // P11.50: the warehouse publish state while publishing works (no banner)
+  warehouse: {
+    failing: false,
+    last_attempt_at: null,
+    last_success_at: null,
+    publish_failing_since: null,
+    reason: null,
+    error: null,
+    generation: null,
+    published_at: null,
   },
 };
 
@@ -96,6 +115,12 @@ const API: Record<string, unknown> = {
         enabled: true,
         every: "6h",
         declared_every: "6h",
+        // P11.54/P11.57: the feed's health, and its effective interval with the reason for it
+        min_every: "6h",
+        effective_every: "6h",
+        interval_reason: "freshness_floor",
+        activity: "idle",
+        health: "failed",
         overridden: false,
         restatement_days: 7,
         backfill_depth_days: 730,

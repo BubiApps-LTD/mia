@@ -1,6 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { App } from "@/app";
@@ -14,14 +22,19 @@ import {
   setCsrfToken,
   type StreamInfo,
   type SyncInfo,
+  type WarehousePublish,
 } from "@/api/client";
 import {
   feedName,
   feedStatus,
+  intervalText,
   keyWorksText,
   scheduleOptions,
   scheduleText,
+  zoneText,
 } from "@/connections/feeds";
+import { SYNC_EVERY_HINT, SYNC_EVERY_RANGE_ERROR } from "@/connections/sync-every";
+import { SEARCH_LABEL } from "@/components/list-search";
 import { CREDENTIAL_SAVED_LINE, expiryText } from "@/connections/shared";
 import {
   cardHealth,
@@ -32,13 +45,21 @@ import {
   dayText,
   firstSyncLine,
   firstSyncText,
+  historyLine,
   lastSyncText,
   nextRunText,
   noSyncReason,
   syncLine,
 } from "@/connections/state";
+import { useSearchPages } from "@/hooks/use-search-pages";
 import { createAppRouter } from "@/router";
+import {
+  HISTORY_PAUSED_TEXT,
+  historyDepthHint,
+  historyDepthRangeError,
+} from "@/connections/history-text";
 import { expectAccessible } from "@/test/axe";
+import { PUBLISH_FAILING, PUBLISHING_OK } from "@/test/warehouse";
 
 const SECRET = "panel-test-credential-value";
 
@@ -61,6 +82,7 @@ class FakeConnections {
   status = "active";
   expiresAt: string | null = "2026-12-01T00:00:00Z";
   lastSyncAt: string | null = "2026-10-31T11:00:00Z";
+  warehouse: WarehousePublish = PUBLISHING_OK;
   /** P13.18: the connection's data state; "Sync now" moves it to `queued`. */
   sync: SyncInfo = {
     activity: "idle",
@@ -68,11 +90,23 @@ class FakeConnections {
     feeds_total: 2,
     feeds_done: 2,
     feeds_failed: 0,
+    feeds_retrying: 0,
+    feeds_attention: 0,
+    awaiting_publish: false,
     next_run_at: "2026-10-31T18:00:00Z",
     covered_through: "2026-10-30",
     can_sync_now: true,
   };
   syncRequests = 0;
+  /** P11.57: the connection's "Sync every" and the bodies its PATCH received. */
+  syncEvery = "3h";
+  syncEveryBodies: (string | null)[] = [];
+  /** P11.55: the history import controls and the bodies their PATCH received. */
+  historyPaused = false;
+  historyDepth: number | null = null;
+  historyBodies: unknown[] = [];
+  /** P11.44: the feeds whose failed history parts were queued again. */
+  retryRequests: string[] = [];
   boundExtra: { project_id: string; project_name: string; selector_value: string }[] = [];
   bindingBodies: { project: string; body: unknown }[] = [];
   discovered: DiscoveredPartInfo[] = [
@@ -92,7 +126,11 @@ class FakeConnections {
     },
   ];
   streams: StreamInfo[] = [
-    stream("insights_daily", "6h", { total: 4, done: 2, failed: 1, pending: 1 }),
+    // its newest scheduled pull failed (the fake's error below); P11.54 reads the feed's health
+    {
+      ...stream("insights_daily", "6h", { total: 4, done: 2, failed: 1, pending: 1 }),
+      health: "failed",
+    },
     stream("campaigns", "1d", { total: 0, done: 0, failed: 0, pending: 0 }),
   ];
 
@@ -116,8 +154,13 @@ class FakeConnections {
       ],
       streams_on: this.streams.filter((s) => s.enabled).length,
       streams_total: this.streams.length,
+      sync_every: this.syncEvery,
+      history_paused: this.historyPaused,
+      history_depth_days: this.historyDepth,
+      history_depth_max: 1095,
       last_sync_at: this.lastSyncAt,
       sync: this.sync,
+      warehouse: this.warehouse,
     };
   }
 
@@ -216,6 +259,29 @@ class FakeConnections {
       this.status = "active";
       return json({ ok: true, status: "active", message: "Read 2 ad accounts.", error: null });
     }
+    const retry = /^\/api\/connections\/conn-ex\/streams\/([\w-]+)\/retry-history$/.exec(
+      url.pathname,
+    );
+    if (retry !== null && request.method === "POST") {
+      // P11.44: exactly the feed's failed history parts go back to the queue
+      const feed = retry[1] ?? "";
+      const parts = this.sync.history?.streams?.[feed];
+      if (this.sync.history === undefined || parts === undefined || parts.failed === 0) {
+        return json({ detail: "this data feed has no failed history part to retry" }, 409);
+      }
+      this.retryRequests.push(feed);
+      const again = { ...parts, failed: 0, pending: parts.pending + parts.failed };
+      this.sync = {
+        ...this.sync,
+        history: {
+          ...this.sync.history,
+          failed: this.sync.history.failed - parts.failed,
+          pending: this.sync.history.pending + parts.failed,
+          streams: { ...this.sync.history.streams, [feed]: again },
+        },
+      };
+      return json(this.detail());
+    }
     if (url.pathname === "/api/connections/conn-ex/sync" && request.method === "POST") {
       this.syncRequests += 1;
       this.sync = { ...this.sync, activity: "queued" };
@@ -243,6 +309,36 @@ class FakeConnections {
       this.writeCredential = null;
       this.status = "disconnected";
       this.sync = { ...this.sync, activity: "idle", next_run_at: null, can_sync_now: false };
+      return json(this.detail());
+    }
+    if (
+      url.pathname === "/api/connections/conn-ex" &&
+      request.method === "PATCH" &&
+      typeof body === "object" &&
+      body !== null &&
+      !("sync_every" in body)
+    ) {
+      // P11.55: pause and depth (1 to the declared 1,095 days), like the API
+      this.historyBodies.push(body);
+      const sent = body as { history_paused?: boolean; history_depth_days?: number | null };
+      if (sent.history_depth_days !== undefined && sent.history_depth_days !== null) {
+        if (sent.history_depth_days < 1 || sent.history_depth_days > 1095) {
+          return json({ detail: "History depth must be between 1 and 1095 days" }, 422);
+        }
+        this.historyDepth = sent.history_depth_days;
+      }
+      if (sent.history_paused !== undefined) this.historyPaused = sent.history_paused;
+      return json(this.detail());
+    }
+    if (url.pathname === "/api/connections/conn-ex" && request.method === "PATCH") {
+      // P11.57: "Sync every" is 1 to 24 hours, like the API (ADR-0038)
+      const sent = (body as { sync_every?: string | null }).sync_every;
+      this.syncEveryBodies.push(sent ?? null);
+      const hours = sent === undefined || sent === null ? 3 : Number(/^(\d+)h$/.exec(sent)?.[1]);
+      if (!(hours >= 1 && hours <= 24)) {
+        return json({ detail: "Sync every must be between 1 and 24 hours" }, 422);
+      }
+      this.syncEvery = hours === 24 ? "1d" : `${String(hours)}h`;
       return json(this.detail());
     }
     if (url.pathname === "/api/connections/conn-ex") return json(this.detail());
@@ -299,8 +395,11 @@ class FakeConnections {
       }
       if (change.enabled !== undefined) target.enabled = change.enabled;
       if (change.every !== undefined) {
-        target.every = change.every ?? target.declared_every;
-        target.overridden = change.every !== null && change.every !== target.declared_every;
+        // P11.57: null follows "Sync every" again (here the feed's floor, longer than 3h)
+        target.every = change.every ?? target.min_every;
+        target.effective_every = target.every;
+        target.overridden = change.every !== null;
+        target.interval_reason = change.every === null ? "freshness_floor" : "override";
       }
       return json(this.detail());
     }
@@ -346,6 +445,12 @@ function stream(name: string, every: string, backfill: StreamInfo["backfill"]): 
     name,
     enabled: true,
     every,
+    effective_every: every,
+    // a 3h "Sync every" under a longer floor: the feed's own floor sets its interval (ADR-0038)
+    interval_reason: "freshness_floor",
+    min_every: every,
+    publication_time: null,
+    publication_tz: null,
     declared_every: every,
     overridden: false,
     restatement_days: 28,
@@ -354,6 +459,7 @@ function stream(name: string, every: string, backfill: StreamInfo["backfill"]): 
     last_success_at: null,
     backfill,
     activity: "idle",
+    health: "never_synced",
   };
 }
 
@@ -573,7 +679,13 @@ describe("connections", () => {
       within(schedule)
         .getAllByRole("option")
         .map((o) => o.textContent),
-    ).toEqual(["Every 6 hours (default)", "Every 12 hours", "Daily", "Weekly"]);
+    ).toEqual([
+      "Follow Sync every (default)",
+      "Every 6 hours",
+      "Every 12 hours",
+      "Daily",
+      "Weekly",
+    ]);
     fireEvent.change(schedule, { target: { value: "12h" } });
     fireEvent.change(within(form).getByLabelText("Schedule of Campaigns"), {
       target: { value: "7d" },
@@ -594,11 +706,149 @@ describe("connections", () => {
     // back to the default: the API gets null, not the interval
     fireEvent.click(screen.getByRole("button", { name: "Edit schedules" }));
     fireEvent.change(screen.getByLabelText("Schedule of Insights (daily)"), {
-      target: { value: "6h" },
+      target: { value: "" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => {
       expect(insights).toHaveTextContent("Every 6 hours");
+    });
+  });
+
+  // P11.57: "Sync every" on the connection page, and each feed's effective interval with why
+  it("saves Sync every within 1 to 24 hours and refuses outside it", async () => {
+    const server = new FakeConnections();
+    renderPanel(server, "/connections/conn-ex");
+    const form = await screen.findByRole("form", { name: "Sync every" });
+    const field = within(form).getByLabelText("Sync every (hours)");
+    expect(field).toHaveValue(3);
+    expect(field).toHaveAccessibleDescription(SYNC_EVERY_HINT);
+    const save = within(form).getByRole("button", { name: "Save interval" });
+    for (const bad of ["0", "25", "2.5", ""]) {
+      fireEvent.change(field, { target: { value: bad } });
+      fireEvent.click(save);
+      expect(await within(form).findByRole("alert")).toHaveTextContent(SYNC_EVERY_RANGE_ERROR);
+    }
+    expect(server.syncEveryBodies).toEqual([]); // refused here, never sent
+    for (const [hours, saved] of [
+      ["1", "1h"],
+      ["24", "1d"],
+      ["6", "6h"],
+    ] as const) {
+      fireEvent.change(field, { target: { value: hours } });
+      fireEvent.click(save);
+      await waitFor(() => {
+        expect(server.syncEvery).toBe(saved);
+      });
+      expect(within(form).queryByRole("alert")).toBeNull();
+    }
+    expect(server.syncEveryBodies).toEqual(["1h", "24h", "6h"]);
+    await expectAccessible();
+  });
+
+  // P11.55: the history import can be paused and its depth limited, next to the "Importing history" line
+  it("pauses the history import and saves its depth within the declared range", async () => {
+    const server = new FakeConnections();
+    server.sync = {
+      ...server.sync,
+      history: { done: 120, failed: 0, pending: 280, finished_last_hour: 0 },
+    };
+    renderPanel(server, "/connections/conn-ex");
+    const section = await screen.findByRole("region", { name: "History import" });
+    expect(section).toHaveTextContent("Importing history: 120 of 400 parts (30%)");
+    fireEvent.click(within(section).getByRole("button", { name: "Pause history import" }));
+    await waitFor(() => {
+      expect(server.historyPaused).toBe(true);
+    });
+    expect(await within(section).findByText(HISTORY_PAUSED_TEXT)).toBeInTheDocument();
+    const form = within(section).getByRole("form", { name: "History depth" });
+    const field = within(form).getByLabelText("History depth (days)");
+    expect(field).toHaveValue(1095);
+    expect(field).toHaveAccessibleDescription(historyDepthHint(1095));
+    const save = within(form).getByRole("button", { name: "Save depth" });
+    for (const bad of ["0", "1096", "2.5", ""]) {
+      fireEvent.change(field, { target: { value: bad } });
+      fireEvent.click(save);
+      expect(await within(section).findByRole("alert")).toHaveTextContent(
+        historyDepthRangeError(1095),
+      );
+    }
+    expect(server.historyBodies).toEqual([{ history_paused: true }]); // refused here, never sent
+    fireEvent.change(field, { target: { value: "90" } });
+    fireEvent.click(save);
+    await waitFor(() => {
+      expect(server.historyDepth).toBe(90);
+    });
+    expect(within(section).queryByRole("alert")).toBeNull();
+    fireEvent.click(within(section).getByRole("button", { name: "Resume history import" }));
+    await waitFor(() => {
+      expect(server.historyPaused).toBe(false);
+    });
+    expect(server.historyBodies).toEqual([
+      { history_paused: true },
+      { history_depth_days: 90 },
+      { history_paused: false },
+    ]);
+    await expectAccessible();
+  });
+
+  it("shows each feed's effective interval and why", async () => {
+    const server = new FakeConnections();
+    server.streams = [
+      {
+        ...stream("sales_daily", "1d", NO_BACKFILL),
+        interval_reason: "publication",
+        publication_time: "12:00",
+        publication_tz: "UTC",
+      },
+      { ...stream("audiences", "12h", NO_BACKFILL), interval_reason: "freshness_floor" },
+      {
+        ...stream("events", "3h", NO_BACKFILL),
+        min_every: "1h",
+        interval_reason: "sync_every",
+      },
+      {
+        ...stream("campaigns", "2d", NO_BACKFILL),
+        min_every: "1d",
+        overridden: true,
+        interval_reason: "override",
+      },
+    ];
+    renderPanel(server, "/connections/conn-ex");
+    const table = await screen.findByRole("table", { name: "Data feeds" });
+    const cell = (feed: RegExp) =>
+      within(table).getByRole("row", { name: feed }).querySelector("[data-feed-interval]")
+        ?.textContent;
+    expect(cell(/Sales \(daily\)/)).toBe(
+      "Daily after 12:00 UTCSync every is 3 hours, but the source publishes this feed once a day",
+    );
+    expect(cell(/Audiences/)).toBe(
+      "Every 12 hoursSync every is 3 hours, but MIA pulls this feed at most every 12 hours",
+    );
+    expect(cell(/Events/)).toBe("Every 3 hoursFollows Sync every");
+    expect(cell(/Campaigns/)).toBe("Every 2 daysSet for this feed");
+    await expectAccessible();
+  });
+
+  it("names the publication time zone the way the browser shows it", () => {
+    const winter = new Date("2026-01-15T12:00:00Z");
+    expect(zoneText("America/Los_Angeles", winter)).toBe("PST");
+    expect(zoneText("UTC", winter)).toBe("UTC");
+    expect(zoneText("Not/AZone", winter)).toBe("Not/AZone");
+    expect(
+      intervalText(
+        {
+          effective_every: "1d",
+          interval_reason: "publication",
+          min_every: "1d",
+          publication_time: "12:00",
+          publication_tz: "America/Los_Angeles",
+        },
+        "1d",
+        winter,
+      ),
+    ).toEqual({
+      schedule: "Daily after 12:00 PST",
+      reason: "Sync every is 24 hours, but the source publishes this feed once a day",
     });
   });
 
@@ -745,12 +995,7 @@ describe("connections", () => {
     expect(scheduleText("30m")).toBe("Every 30 minutes");
     expect(scheduleText("3d")).toBe("Every 3 days");
     // never more often than the connector declares; a saved override stays selectable
-    expect(scheduleOptions({ every: "2d", declared_every: "12h" })).toEqual([
-      "12h",
-      "1d",
-      "2d",
-      "7d",
-    ]);
+    expect(scheduleOptions({ every: "2d", min_every: "12h" })).toEqual(["12h", "1d", "2d", "7d"]);
   });
 
   // P13.22 (V-33): a passed "Test and save" says what the key reads, inline, not only in a toast
@@ -808,6 +1053,9 @@ describe("sign in with the user's own OAuth client (P4.08)", () => {
       feeds_total: 2,
       feeds_done: 0,
       feeds_failed: 0,
+      feeds_retrying: 0,
+      feeds_attention: 0,
+      awaiting_publish: false,
       next_run_at: null,
       covered_through: null,
       can_sync_now: false,
@@ -999,6 +1247,35 @@ describe("enable writes (P9.05, D-13)", () => {
   });
 });
 
+describe("warehouse publish state (P11.50)", () => {
+  it("shows the publish banner with its time and reason on Connections, axe clean", async () => {
+    const server = new FakeConnections();
+    server.credential = { token: "x" };
+    server.expiresAt = null;
+    server.warehouse = PUBLISH_FAILING;
+    server.sync = { ...server.sync, has_data: false, awaiting_publish: true };
+    renderPanel(server, "/connections");
+    const banner = await screen.findByTestId("publish-banner");
+    expect(banner).toHaveTextContent("New data has not been published since");
+    expect(banner).toHaveTextContent("too many open files");
+    expect(banner).toHaveTextContent("Agents see data as of");
+    expect(
+      within(banner)
+        .getAllByText((_, el) => el?.tagName === "TIME")
+        .map((t) => t.getAttribute("datetime")),
+    ).toEqual(["2026-11-26T00:40:31Z", "2026-11-26T00:22:45Z"]);
+    expect(await screen.findByText("Synced, not yet published")).toBeInTheDocument();
+    expect(screen.queryByText("Data available")).toBeNull();
+    await expectAccessible();
+  });
+
+  it("shows no banner while publishing works", async () => {
+    renderPanel(new FakeConnections(), "/connections");
+    await screen.findByRole("table", { name: "Saved connections" });
+    expect(screen.queryByTestId("publish-banner")).toBeNull();
+  });
+});
+
 describe("connections accessibility (P2.10)", () => {
   it("has no critical or serious axe findings on the list and a connection page", async () => {
     const view = renderPanel(new FakeConnections(), "/connections");
@@ -1178,10 +1455,178 @@ const IDLE: SyncInfo = {
   feeds_total: 2,
   feeds_done: 0,
   feeds_failed: 0,
+  feeds_retrying: 0,
+  feeds_attention: 0,
+  awaiting_publish: false,
   next_run_at: null,
   covered_through: null,
   can_sync_now: true,
 };
+
+// P11.28: the parts discovery finds are searched and paged on the connection page, and the Assign
+// dialog's picker is searchable.
+describe("searching and paging discovered parts (P11.28)", () => {
+  function manyParts(count: number): DiscoveredPartInfo[] {
+    return Array.from({ length: count }, (_, i) => {
+      const n = String(i + 1).padStart(2, "0");
+      return {
+        label: i === 4 ? "Run Club Promo" : `Studio app ${n}`,
+        selector_type: "ad_account",
+        selector_value: `act_${n}`,
+        project_id: null,
+        project_name: null,
+      };
+    });
+  }
+
+  async function openFound(server: FakeConnections) {
+    server.credential = { token: "x" };
+    renderPanel(server, "/connections/conn-ex");
+    await screen.findByRole("heading", { level: 1, name: "Example Ads (Studio)" });
+    fireEvent.click(screen.getByRole("button", { name: "Find apps and campaigns" }));
+    await screen.findByRole("table", { name: "Found with this credential" });
+  }
+
+  function foundRows(): string[] {
+    const table = screen.getByRole("table", { name: "Found with this credential" });
+    return within(table)
+      .getAllByRole("row")
+      .slice(1)
+      .map((r) => r.querySelector("td")?.textContent ?? "");
+  }
+
+  function pager() {
+    return screen.getByRole("navigation", { name: "Pages of what this credential sees" });
+  }
+
+  function search(value: string) {
+    fireEvent.change(screen.getByRole("searchbox", { name: SEARCH_LABEL }), { target: { value } });
+  }
+
+  it("always shows the search over the found parts, even for two", async () => {
+    await openFound(new FakeConnections());
+    expect(screen.getByRole("searchbox", { name: SEARCH_LABEL })).toBeInTheDocument();
+    expect(pager()).toHaveTextContent("Showing 1–2 of 2");
+    expect(within(pager()).queryByRole("button", { name: "Next" })).toBeNull();
+  });
+
+  it("filters by name or ID case-insensitively, pages and resets to page 1", async () => {
+    const server = new FakeConnections();
+    server.discovered = manyParts(25);
+    await openFound(server);
+    expect(pager()).toHaveTextContent("Showing 1–10 of 25");
+    fireEvent.click(within(pager()).getByRole("button", { name: "Next" }));
+    expect(pager()).toHaveTextContent("Showing 11–20 of 25");
+    expect(foundRows()[0]).toBe("Studio app 11 (act_11)");
+    fireEvent.click(within(pager()).getByRole("button", { name: "Previous" }));
+    expect(foundRows()[0]).toBe("Studio app 01 (act_01)");
+    fireEvent.click(within(pager()).getByRole("button", { name: "Next" }));
+
+    search("RUN club");
+    expect(foundRows()).toEqual(["Run Club Promo (act_05)"]);
+    search("Act_2");
+    expect(pager()).toHaveTextContent("Showing 1–6 of 6");
+    search("zzz");
+    expect(screen.getByText("No matches for “zzz”.")).toBeInTheDocument();
+    expect(screen.queryByRole("table", { name: "Found with this credential" })).toBeNull();
+
+    search("studio");
+    fireEvent.click(within(pager()).getByRole("button", { name: "Next" }));
+    expect(pager()).toHaveTextContent("Showing 11–20 of 24");
+    // a new discovery run goes back to page 1
+    fireEvent.click(screen.getByRole("button", { name: "Find apps and campaigns" }));
+    await waitFor(() => {
+      expect(pager()).toHaveTextContent("Showing 1–10 of 24");
+    });
+  });
+
+  it("keeps the search and the page after assigning a part from its row", async () => {
+    const server = new FakeConnections();
+    server.discovered = manyParts(25);
+    await openFound(server);
+    search("studio");
+    fireEvent.click(within(pager()).getByRole("button", { name: "Next" }));
+    fireEvent.click(screen.getByRole("button", { name: "Assign Studio app 12 (act_12)" }));
+    const dialog = await screen.findByRole("dialog", { name: "Assign to a project" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Assign" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    expect(screen.getByRole("searchbox", { name: SEARCH_LABEL })).toHaveValue("studio");
+    expect(pager()).toHaveTextContent("Showing 11–20 of 24");
+    expect(
+      within(screen.getByRole("table", { name: "Found with this credential" })).getByRole("row", {
+        name: /Studio app 12/,
+      }),
+    ).toHaveTextContent("Run Club");
+  });
+
+  it("searches the free parts in the Assign dialog's picker", async () => {
+    const server = new FakeConnections();
+    server.credential = { token: "x" };
+    server.discovered = manyParts(25);
+    renderPanel(server, "/connections/conn-ex");
+    await screen.findByRole("heading", { level: 1, name: "Example Ads (Studio)" });
+    fireEvent.click(screen.getByRole("button", { name: "Assign" }));
+    const dialog = await screen.findByRole("dialog", { name: "Assign to a project" });
+    const picker = await within(dialog).findByLabelText("What to assign");
+    expect(within(picker).getAllByRole("option")).toHaveLength(25);
+    fireEvent.change(within(dialog).getByRole("searchbox", { name: SEARCH_LABEL }), {
+      target: { value: "run club" },
+    });
+    expect(
+      within(picker)
+        .getAllByRole("option")
+        .map((o) => o.textContent),
+    ).toEqual(["Run Club Promo (act_05)"]);
+    expect(picker).toHaveValue("ad_account/act_05");
+    fireEvent.change(within(dialog).getByRole("searchbox", { name: SEARCH_LABEL }), {
+      target: { value: "nothing" },
+    });
+    expect(within(dialog).getByText("No matches for “nothing”.")).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Assign" })).toBeDisabled();
+    fireEvent.change(within(dialog).getByRole("searchbox", { name: SEARCH_LABEL }), {
+      target: { value: "ACT_05" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Assign" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    expect(server.bindingBodies).toEqual([
+      {
+        project: "p-run",
+        body: { connection_id: "conn-ex", selector_type: "ad_account", selector_value: "act_05" },
+      },
+    ]);
+  });
+
+  it("clamps the page only when the list got shorter than it", () => {
+    const texts = (s: string) => [s];
+    const { result, rerender } = renderHook(
+      ({ items }: { items: string[] }) => useSearchPages(items, texts, 1),
+      { initialProps: { items: Array.from({ length: 25 }, (_, i) => `row ${String(i)}`) } },
+    );
+    act(() => {
+      result.current.next();
+    });
+    act(() => {
+      result.current.next();
+    });
+    expect(result.current.page).toBe(2);
+    rerender({ items: Array.from({ length: 25 }, (_, i) => `changed ${String(i)}`) });
+    expect(result.current.page).toBe(2);
+    rerender({ items: Array.from({ length: 12 }, (_, i) => `row ${String(i)}`) });
+    expect(result.current.page).toBe(1);
+    expect([result.current.first, result.current.last, result.current.total]).toEqual([11, 12, 12]);
+  });
+
+  it("has no critical or serious axe findings with the search and pages", async () => {
+    const server = new FakeConnections();
+    server.discovered = manyParts(25);
+    await openFound(server);
+    await expectAccessible();
+  });
+});
 
 describe("connection state words (P13.10)", () => {
   const now = new Date("2026-10-31T12:00:00Z");
@@ -1342,6 +1787,9 @@ describe("data readiness (P13.18)", () => {
         has_data: true,
         feeds_done: 2,
         feeds_failed: 0,
+        feeds_retrying: 0,
+        feeds_attention: 0,
+        awaiting_publish: false,
         covered_through: "2026-10-30",
         next_run_at: "2026-10-31T15:00:00Z",
       },
@@ -1452,17 +1900,25 @@ describe("one source state everywhere (P13.25)", () => {
 
   it("names each feed's own state, so the rows agree with the header (R-05)", () => {
     const base = stream("customers", "6h", NO_BACKFILL);
-    expect(feedStatus({ ...base, activity: "running" }, [])).toBe("Syncing…");
-    expect(feedStatus({ ...base, activity: "queued" }, [])).toBe("First sync queued");
+    expect(feedStatus({ ...base, activity: "running" })).toBe("Syncing…");
+    expect(feedStatus({ ...base, activity: "queued" })).toBe("First sync queued");
     expect(
-      feedStatus({ ...base, activity: "queued", last_success_at: "2026-10-31T11:00:00Z" }, []),
+      feedStatus({ ...base, activity: "queued", last_success_at: "2026-10-31T11:00:00Z" }),
     ).toBe("Sync queued");
-    expect(feedStatus(base, [])).toBe("Waiting for first sync");
-    expect(feedStatus({ ...base, last_success_at: "2026-10-31T11:00:00Z" }, [])).toBe("Synced");
-    expect(feedStatus({ ...base, enabled: false, activity: "running" }, [])).toBe("Off");
-    expect(feedStatus(base, [], { needs_sign_in: true, source: "tiktok_ads" })).toBe(
+    expect(feedStatus(base)).toBe("Waiting for first sync");
+    expect(feedStatus({ ...base, last_success_at: "2026-10-31T11:00:00Z" })).toBe("Synced");
+    expect(feedStatus({ ...base, enabled: false, activity: "running" })).toBe("Off");
+    expect(feedStatus(base, { needs_sign_in: true, source: "tiktok_ads" })).toBe(
       "Waits for TikTok sign-in",
     );
+  });
+
+  it("reads Not scheduled with the reason for a feed that cannot have data (P11.52)", () => {
+    const base = stream("transactions", "6h", NO_BACKFILL);
+    const reason = "no export bucket is configured; the nightly customers scan reads the purchases";
+    expect(feedStatus({ ...base, not_scheduled: reason })).toBe(`Not scheduled: ${reason}`);
+    expect(feedStatus({ ...base, not_scheduled: reason, enabled: false })).toBe("Off");
+    expect(feedStatus({ ...base, not_scheduled: null })).toBe("Waiting for first sync");
   });
 
   it("says why there is no next sync instead of 'Not scheduled' (R-02)", () => {
@@ -1508,10 +1964,14 @@ describe("one source state everywhere (P13.25)", () => {
     // with data too: a failed feed is never "Data available"
     const stale = { ...c, sync: { ...IDLE, has_data: true, feeds_done: 1, feeds_failed: 1 } };
     expect(connectionHealth(stale, now)).toEqual(failed);
-    // a retry that runs reads Syncing; a credential problem still comes first
-    expect(connectionHealth({ ...c, sync: { ...c.sync, activity: "running" } }, now).kind).toBe(
-      "syncing",
-    );
+    // P11.54: another feed's job running or queued never hides the failure; only a retry of the
+    // failed feed itself reads Retrying. A credential problem still comes first.
+    for (const activity of ["running", "queued"] as const) {
+      expect(connectionHealth({ ...c, sync: { ...c.sync, activity } }, now)).toEqual(failed);
+    }
+    expect(
+      connectionHealth({ ...c, sync: { ...c.sync, activity: "running", feeds_retrying: 1 } }, now),
+    ).toEqual({ kind: "retrying", text: "Retrying" });
     expect(connectionHealth({ ...c, status: "auth_error" }, now).kind).toBe("attention");
     expect(connectionHealth({ ...c, status: "untested" }, now).kind).toBe("untested");
     // a source's combined state names the failure before another connection's data
@@ -1588,5 +2048,366 @@ describe("one source state everywhere (P13.25)", () => {
     });
     expect(rc).not.toHaveTextContent("Not assigned");
     expect(within(table).getByRole("row", { name: /Spare Ads/ })).toHaveTextContent("Not assigned");
+  });
+});
+
+// P11.51: a GA4 or RevenueCat connection with nothing bound is not scheduled; it waits for a binding
+describe("waiting for a binding (P11.51)", () => {
+  const now = new Date("2026-11-27T12:00:00Z");
+  const WAITING: SyncInfo = {
+    ...IDLE,
+    can_sync_now: false,
+    waiting_for: "binding",
+    waiting_part: "property",
+  };
+
+  it("reads Waits for a property to be assigned, never Sync failed", () => {
+    const waiting = { kind: "binding", text: "Waits for a property to be assigned" };
+    expect(dataState(WAITING)).toEqual(waiting);
+    expect(dataState({ ...WAITING, waiting_part: "project" }).text).toBe(
+      "Waits for a project to be assigned",
+    );
+    const c = {
+      source: "ga4",
+      display_name: "Google Analytics",
+      status: "active",
+      expires_at: null,
+      credential_set: true,
+      needs_sign_in: false,
+      demo: false,
+      last_sync_at: null,
+      sync: WAITING,
+    };
+    expect(connectionHealth(c, now)).toEqual(waiting);
+    expect(noSyncReason(c, now)).toBe("Waits for a property to be assigned");
+    expect(syncLine(c, now)).toBeNull(); // the badge says it; no "Waiting for first sync"
+    // a real failure still comes first; the binding wait comes before another connection's data
+    expect(dataState({ ...WAITING, feeds_failed: 1 }).kind).toBe("failed");
+    const fine = { ...c, sync: { ...IDLE, has_data: true, feeds_done: 2 } };
+    expect(combinedHealth([fine, c], now)).toEqual(waiting);
+  });
+
+  it("shows the wait with the Assign action on the connection page", async () => {
+    const server = new FakeConnections();
+    server.credential = { token: "x" };
+    server.expiresAt = null;
+    server.sync = WAITING;
+    renderPanel(server, "/connections/conn-ex");
+    const actions = await screen.findByRole("group", { name: "Connection actions" });
+    expect(within(actions).getByRole("button", { name: "Assign" })).toBeInTheDocument();
+    const header = actions.closest("header");
+    expect(header).not.toBeNull();
+    expect(header).toHaveTextContent("Waits for a property to be assigned");
+    expect(header).not.toHaveTextContent("Sync failed");
+    expect(within(actions).getByRole("button", { name: "Sync now" })).toBeDisabled();
+    await expectAccessible();
+  });
+});
+
+// P11.54: the panel reads P11.37's per-stream health and lanes, so the badge no longer flips as
+// backfill chunks start and stop while the same feeds keep failing.
+describe("stable per-stream sync health (P11.54)", () => {
+  const now = new Date("2026-11-27T12:00:00Z");
+  const HISTORY = {
+    done: 120,
+    failed: 0,
+    pending: 280,
+    oldest_day: "2024-01-01",
+    finished_last_hour: 12,
+    streams: {},
+  };
+  const base = {
+    source: "google_ads",
+    display_name: "Google Ads",
+    status: "active",
+    expires_at: null,
+    credential_set: true,
+    needs_sign_in: false,
+    demo: false,
+    last_sync_at: "2026-11-27T11:00:00Z",
+    sync: { ...IDLE, has_data: true, feeds_done: 2, covered_through: "2026-11-26" },
+  };
+
+  it("a failed feed reads Sync failed while another feed's job runs or queues; its own retry reads Retrying", () => {
+    const failed = { kind: "failed", text: "Sync failed" };
+    const lane = { activity: "idle" as const, last_success_at: null, next_run_at: null };
+    for (const activity of ["idle", "running", "queued"] as const) {
+      const sync = { ...base.sync, feeds_failed: 1, activity, history: HISTORY, incremental: lane };
+      const c = { ...base, sync };
+      expect(connectionHealth(c, now)).toEqual(failed);
+      // the summary keeps "1 data feed failed" while other feeds run; no "syncing now" from backfill
+      expect(syncLine(c, now)?.text).toMatch(/1 data feed failed/);
+      expect(syncLine(c, now)?.text).not.toMatch(/syncing now/);
+    }
+    // the pilot sequence: idle → B's backfill running → idle, with A failed throughout
+    const seen = (["idle", "running", "idle"] as const).map(
+      (activity) =>
+        connectionHealth({ ...base, sync: { ...base.sync, feeds_failed: 1, activity } }, now).text,
+    );
+    expect(seen).toEqual(["Sync failed", "Sync failed", "Sync failed"]);
+    const retry = {
+      ...base,
+      sync: {
+        ...base.sync,
+        feeds_failed: 1,
+        feeds_retrying: 1,
+        activity: "running" as const,
+        incremental: { activity: "running" as const, last_success_at: null, next_run_at: null },
+      },
+    };
+    expect(connectionHealth(retry, now)).toEqual({ kind: "retrying", text: "Retrying" });
+    expect(syncLine(retry, now)?.text).toMatch(/1 data feed failed · syncing now$/);
+    // one feed retried and another failed: the connection still reads Sync failed
+    expect(connectionHealth({ ...retry, sync: { ...retry.sync, feeds_failed: 2 } }, now).kind).toBe(
+      "failed",
+    );
+    expect(feedStatus({ ...stream("campaigns", "6h", NO_BACKFILL), health: "retrying" })).toBe(
+      "Retrying",
+    );
+    // a feed whose newest pull failed reads failed even while its backfill chunk runs
+    expect(
+      feedStatus({
+        ...stream("campaigns", "6h", NO_BACKFILL),
+        health: "failed",
+        activity: "running",
+      }),
+    ).toBe("Sync failed");
+  });
+
+  it("the Importing history line counts parts from the history lane", () => {
+    expect(historyLine({ ...IDLE, history: HISTORY })).toBe(
+      "Importing history: 120 of 400 parts (30%)",
+    );
+    expect(historyLine({ ...IDLE, history: { ...HISTORY, failed: 3, pending: 277 } })).toBe(
+      "Importing history: 120 of 400 parts (30%) · 3 parts failed",
+    );
+    expect(historyLine({ ...IDLE, history: { ...HISTORY, pending: 0 } })).toBeNull();
+    expect(historyLine(IDLE)).toBeNull();
+  });
+
+  it("the feed table and the badge agree with more than 10 failed backfill parts", async () => {
+    const server = new FakeConnections();
+    server.credential = { token: "x" };
+    server.expiresAt = null;
+    server.streams = [
+      {
+        ...stream("insights_daily", "6h", NO_BACKFILL),
+        health: "ok",
+        last_success_at: "2026-10-31T11:00:00Z",
+      },
+      {
+        ...stream("campaigns", "1d", NO_BACKFILL),
+        health: "ok",
+        last_success_at: "2026-10-31T11:00:00Z",
+      },
+    ];
+    server.errors = Array.from({ length: 12 }, (_, i) => ({
+      stream: "insights_daily",
+      kind: "backfill",
+      window_start: `2026-01-${String(i + 1).padStart(2, "0")}`,
+      window_end: `2026-01-${String(i + 1).padStart(2, "0")}`,
+      failed_at: "2026-10-31T12:05:00Z",
+      error: "400 too old",
+    }));
+    server.sync = {
+      ...server.sync,
+      history: {
+        done: 30,
+        failed: 12,
+        pending: 8,
+        oldest_day: "2026-02-01",
+        finished_last_hour: 4,
+        streams: {
+          insights_daily: {
+            done: 30,
+            failed: 12,
+            pending: 8,
+            oldest_day: "2026-02-01",
+            finished_last_hour: 4,
+          },
+        },
+      },
+    };
+    renderPanel(server, "/connections/conn-ex");
+    const table = await screen.findByRole("table", { name: "Data feeds" });
+    const insights = within(table).getByRole("row", { name: /Insights \(daily\)/ });
+    expect(insights).toHaveTextContent("Synced · History import: 12 parts failed");
+    expect(table).not.toHaveTextContent("Sync failed");
+    const header = (await screen.findByRole("group", { name: "Connection actions" })).closest(
+      "header",
+    );
+    expect(header).toHaveTextContent("Data available");
+    expect(header).not.toHaveTextContent("Sync failed");
+    expect(
+      screen.getByText("Importing history: 30 of 50 parts (60%) · 12 parts failed"),
+    ).toBeInTheDocument();
+  });
+
+  it("a held feed shows its reason and hint while the badge reads Data available · 1 feed needs attention", async () => {
+    expect(dataState({ ...base.sync, feeds_attention: 1 })).toEqual({
+      kind: "data",
+      text: "Data available · 1 feed needs attention",
+    });
+    expect(dataState({ ...base.sync, feeds_attention: 2 }).text).toBe(
+      "Data available · 2 feeds need attention",
+    );
+    const server = new FakeConnections();
+    server.credential = { token: "x" };
+    server.expiresAt = null;
+    server.streams = [
+      {
+        ...stream("insights_daily", "6h", NO_BACKFILL),
+        health: "needs_attention",
+        last_success_at: "2026-10-31T11:00:00Z",
+        // P11.39 fills these; the panel renders them as text only (S-08)
+        ...{
+          reason: "Play Console denied <b>financial</b> data",
+          hint: "Grant 'View financial data' in Play Console",
+        },
+      },
+      {
+        ...stream("campaigns", "1d", NO_BACKFILL),
+        health: "ok",
+        last_success_at: "2026-10-31T11:00:00Z",
+      },
+    ];
+    server.errors = [];
+    server.sync = { ...server.sync, feeds_attention: 1 };
+    renderPanel(server, "/connections/conn-ex");
+    const table = await screen.findByRole("table", { name: "Data feeds" });
+    const insights = within(table).getByRole("row", { name: /Insights \(daily\)/ });
+    expect(insights).toHaveTextContent(
+      "Needs attention: Play Console denied <b>financial</b> data",
+    );
+    expect(insights).toHaveTextContent("Grant 'View financial data' in Play Console");
+    expect(insights.querySelector("b")).toBeNull();
+    const header = (await screen.findByRole("group", { name: "Connection actions" })).closest(
+      "header",
+    );
+    expect(header).toHaveTextContent("Data available · 1 feed needs attention");
+    await expectAccessible();
+  });
+
+  it("Next sync is the next scheduled time and Last sync the newest incremental success", async () => {
+    vi.useFakeTimers({ now: new Date("2026-10-31T12:00:00Z"), toFake: ["Date"] });
+    try {
+      const server = new FakeConnections();
+      server.credential = { token: "x" };
+      server.expiresAt = null;
+      server.sync = {
+        ...server.sync,
+        activity: "running", // a backfill chunk
+        incremental: {
+          activity: "idle",
+          last_success_at: "2026-10-31T11:30:00Z",
+          next_run_at: "2026-10-31T18:00:00Z",
+        },
+      };
+      renderPanel(server, "/connections/conn-ex");
+      const summary = await screen.findByLabelText("Status summary");
+      expect(summary).not.toHaveTextContent("Syncing now");
+      expect(summary).toHaveTextContent(/Next sync.*\(in about 6 h\)/);
+      expect(summary).toHaveTextContent("Last sync30 min ago");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+// P11.44: Sync now is blocked only by a scheduled or manual pull of the connection, never by a history
+// import; "Retry failed parts" queues exactly one feed's failed history parts again.
+describe("Sync now really syncs (P11.44)", () => {
+  const importing: SyncInfo = {
+    activity: "running",
+    has_data: true,
+    feeds_total: 2,
+    feeds_done: 2,
+    feeds_failed: 0,
+    feeds_retrying: 0,
+    feeds_attention: 0,
+    awaiting_publish: false,
+    next_run_at: "2026-10-31T18:00:00Z",
+    covered_through: "2026-10-30",
+    can_sync_now: true,
+    incremental: { activity: "idle", last_success_at: "2026-10-31T11:00:00Z", next_run_at: null },
+    history: {
+      done: 30,
+      failed: 3,
+      pending: 17,
+      oldest_day: "2026-02-01",
+      finished_last_hour: 4,
+      streams: {
+        insights_daily: {
+          done: 30,
+          failed: 3,
+          pending: 17,
+          oldest_day: "2026-02-01",
+          finished_last_hour: 4,
+        },
+      },
+    },
+  };
+
+  it("the Sync now button is enabled while the history import runs", async () => {
+    const server = new FakeConnections();
+    server.credential = { token: "x" };
+    server.sync = importing;
+    renderPanel(server, "/connections/conn-ex");
+    const actions = await screen.findByRole("group", { name: "Connection actions" });
+    const button = within(actions).getByRole("button", { name: "Sync now" });
+    expect(button).toBeEnabled();
+    fireEvent.click(button);
+    await waitFor(() => {
+      expect(server.syncRequests).toBe(1);
+    });
+  });
+
+  it("a queued or running scheduled pull still disables it", async () => {
+    const server = new FakeConnections();
+    server.credential = { token: "x" };
+    server.sync = {
+      ...importing,
+      incremental: { activity: "queued", last_success_at: null, next_run_at: null },
+    };
+    renderPanel(server, "/connections/conn-ex");
+    const actions = await screen.findByRole("group", { name: "Connection actions" });
+    expect(within(actions).getByRole("button", { name: "Sync queued" })).toBeDisabled();
+  });
+
+  it("Retry failed parts re-queues exactly the failed parts of that feed", async () => {
+    const server = new FakeConnections();
+    server.credential = { token: "x" };
+    server.streams = [
+      {
+        ...stream("insights_daily", "6h", NO_BACKFILL),
+        health: "ok",
+        last_success_at: "2026-10-31T11:00:00Z",
+      },
+      {
+        ...stream("campaigns", "1d", NO_BACKFILL),
+        health: "ok",
+        last_success_at: "2026-10-31T11:00:00Z",
+      },
+    ];
+    server.sync = importing;
+    renderPanel(server, "/connections/conn-ex");
+    const table = await screen.findByRole("table", { name: "Data feeds" });
+    const insights = within(table).getByRole("row", { name: /Insights \(daily\)/ });
+    const campaigns = within(table).getByRole("row", { name: /Campaigns/ });
+    expect(insights).toHaveTextContent("History import: 3 parts failed");
+    expect(within(campaigns).queryByRole("button", { name: /Retry failed parts/ })).toBeNull();
+
+    fireEvent.click(
+      within(insights).getByRole("button", { name: "Retry failed parts: Insights (daily)" }),
+    );
+
+    await waitFor(() => {
+      expect(server.retryRequests).toEqual(["insights_daily"]);
+    });
+    await waitFor(() => {
+      expect(insights).not.toHaveTextContent("parts failed");
+    });
+    expect(within(insights).queryByRole("button", { name: /Retry failed parts/ })).toBeNull();
+    expect(server.sync.history?.pending).toBe(20);
   });
 });

@@ -12,8 +12,8 @@ gzip TSV file (``application/a-gzip``) or HTTP 404 ``NOT_FOUND`` when there is n
 Analytics Reports: ``GET /v1/apps/{id}/analyticsReportRequests``, ``POST /v1/analyticsReportRequests``
 (HTTP 409 when an active ONGOING request exists, 403 without ``admin``), ``.../reports`` filtered by
 ``filter[category]``, ``.../instances`` filtered by ``filter[granularity]``, ``.../segments`` with a
-pre-signed ``url`` on ``SEGMENT_HOST`` (served without a token; a token sent there is recorded in
-``segment_tokens``) and the MD5 ``checksum`` of the gzip file.
+pre-signed ``url`` on ``segment_host`` (default ``SEGMENT_HOST``; served without a token; a token sent
+there is recorded in ``segment_tokens``) and the MD5 ``checksum`` of the gzip file.
 
 - ``docs_sample()``: the committed fixture's team (``fixture_origin: docs``): vendor 85012345, two apps,
   SALES files for 2026-01-05 and 2026-01-07 (none on 01-06), one file of each subscription report, the
@@ -70,6 +70,8 @@ DOCS_KEY_ID: Final = "2X9R4HXF34"
 MAX_LIFETIME: Final = 20 * 60
 SEGMENT_HOST: Final = "analytics-segments.apple.com"
 """Where the fake's pre-signed segment URLs point (any host under the declared ``*.apple.com``)."""
+S3_SEGMENT_HOST: Final = "asp-us-west-2.s3.us-west-2.amazonaws.com"
+"""Apple's pre-signed segment host observed on the pilot (P11.43); pass it as ``segment_host``."""
 ENGAGEMENT_NAME: Final = "App Store Discovery and Engagement Standard"
 DOWNLOADS_NAME: Final = "App Downloads Standard"
 ENGAGEMENT_COLUMNS: Final = (
@@ -490,6 +492,7 @@ class FakeAppStoreConnectApi:
     admin: bool = True
     seen: list[str] = field(default_factory=list)
     posts: list[dict[str, Any]] = field(default_factory=list)
+    segment_host: str = SEGMENT_HOST
     segment_tokens: list[str] = field(default_factory=list)
     headers_seen: list[dict[str, str]] = field(default_factory=list)
     tokens_seen: list[dict[str, Any]] = field(default_factory=list)
@@ -537,7 +540,7 @@ class FakeAppStoreConnectApi:
         self.headers_seen.append(dict(request.headers))
         if self.status != 200:
             return Response(self.status, b"fake error", {"Content-Type": "text/plain"})
-        if urlsplit(url).hostname == SEGMENT_HOST:
+        if urlsplit(url).hostname == self.segment_host:
             return self._segment(request)
         if not self._authorized(request.headers):
             return _error(401, "NOT_AUTHORIZED", "Authentication credentials are missing or invalid.")
@@ -755,7 +758,7 @@ class FakeAppStoreConnectApi:
                 "attributes": {
                     "checksum": hashlib.md5(self._gzip(text)).hexdigest(),  # noqa: S324 - Apple's checksum
                     "sizeInBytes": len(self._gzip(text)),
-                    "url": f"https://{SEGMENT_HOST}/{instance_id}/{n}.csv.gz?sig=presigned",
+                    "url": f"https://{self.segment_host}/{instance_id}/{n}.csv.gz?sig=presigned",
                 },
             }
             for n, text in enumerate(instance["segments"])

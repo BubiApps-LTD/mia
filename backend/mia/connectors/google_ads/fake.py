@@ -40,11 +40,12 @@ import copy
 import hashlib
 import json
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from typing import Any, Final
 from urllib.parse import parse_qs, urlsplit
+from zoneinfo import ZoneInfo
 
 from mia.connectors.base.http import Request, Response
 from mia.connectors.google_ads.connector import API_VERSION, DOCS_TOKEN
@@ -395,6 +396,9 @@ class FakeGoogleAdsApi:
     answer_after_apply: int | None = None
     """Apply the mutate, then answer this HTTP status (the response is lost to the caller)."""
     mutations: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
+    now: Callable[[], datetime] | None = None
+    """The fake's clock: when set, a ``change_event`` lower bound older than 30 days before it (in the
+    account's time zone) is refused with HTTP 400, as Google does (P11.42)."""
 
     @staticmethod
     def window_of(url: str) -> tuple[str, str] | None:
@@ -443,7 +447,10 @@ class FakeGoogleAdsApi:
             return _error(403, "PERMISSION_DENIED", "The caller does not have permission")
         query = str(json.loads(request.content or b"{}").get("query", ""))
         self.queries.append(query)
-        results = self._answer(account, query)
+        try:
+            results = self._answer(account, query)
+        except _Refused as exc:
+            return _failure(400, exc.code, exc.message)
         request_id = f"fake-{len(self.queries)}"
         batches = [
             {"results": results[i : i + BATCH], "requestId": request_id}
@@ -509,7 +516,7 @@ class FakeGoogleAdsApi:
                           "customer.currency_code": account.currency, "customer.time_zone": account.time_zone,
                           "customer.manager": account.manager})]  # fmt: skip
         if account is not None and resource == "change_event" and fields == CHANGE_EVENT_FIELDS:
-            return self._changes(account, query)
+            return self._changes(account, query, self.now)
         live = _BY_ID.search(query)
         if account is not None and resource == "campaign_criterion":
             return self._live(account.flat(CAMPAIGN_CRITERIA), "campaign.id", query, fields)
@@ -544,11 +551,20 @@ class FakeGoogleAdsApi:
         return [nest({f: r[f] for f in fields if f in r}) for r in found]
 
     @staticmethod
-    def _changes(account: FakeAccount, query: str) -> list[dict[str, Any]]:
+    def _changes(
+        account: FakeAccount, query: str, now: Callable[[], datetime] | None = None
+    ) -> list[dict[str, Any]]:
         bounds, limit = _CHANGE_BOUNDS.search(query), _LIMIT.search(query)
         if bounds is None or limit is None or "ORDER BY change_event.change_date_time" not in query:
             raise AssertionError("a change_event query needs its time bounds, ORDER BY and LIMIT")
         since, until = (datetime.fromisoformat(b) for b in bounds.groups())
+        if now is not None:
+            local = now().astimezone(ZoneInfo(account.time_zone)).replace(tzinfo=None)
+            if since < local - timedelta(days=30):
+                raise _Refused(
+                    "START_DATE_TOO_OLD",  # ChangeEventError.START_DATE_TOO_OLD
+                    "change_event.change_date_time must be within the past 30 days",
+                )
         rows = sorted(account.rows.get(CHANGE_EVENTS, []), key=lambda r: _moment(r))
         return [nest(r) for r in rows if since <= _moment(r) < until][: int(limit.group(1))]
 

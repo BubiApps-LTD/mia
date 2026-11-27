@@ -10,14 +10,14 @@ and keeps the ``Host`` header), and CIMD documents come from a fixture network b
    answers ``401`` with ``resource_metadata``, the client discovers RFC 9728 and RFC 8414 metadata, uses its
    Client ID Metadata Document as ``client_id``, sends the owner to the consent page (the panel password),
    checks ``state`` and the RFC 9207 ``iss``, exchanges the code with PKCE and the RFC 8707 resource and
-   calls tools with the token it got (``read propose``: what the metadata offers).
+   calls tools with the token it got (``read sync propose``: what the metadata offers).
 2. A client pre-registered in the panel asks for ``read`` only, by hand over HTTP (confidential client).
 3. The SDK grant is refreshed down to ``read``.
 
-A read-only token reads the demo data, but **every** tool that is not read-only (the propose scope's tools,
-checked against ``tools/list``) is refused with nothing changed: no proposal, no sync job. The token with the
-propose scope gets past that check. No approve or execute tool is ever listed (U-02). Revoking the grant in
-the panel ends the remote client's access.
+A read-only token reads the demo data, but **every** tool that is not read-only (the propose and sync
+scopes' tools, checked against ``tools/list``) is refused with nothing changed: no proposal, no sync job.
+The token with the propose scope gets past that check. No approve or execute tool is ever listed (U-02).
+Revoking the grant in the panel ends the remote client's access.
 """
 
 import base64
@@ -79,6 +79,12 @@ AGENT_DOC: dict[str, Any] = {
 CONNECTOR_REDIRECT = "https://connector.example.test/oauth/callback"
 
 NO_PROPOSE = "no propose scope"
+# The refusal a read-only token gets per write tool (sync_request needs sync or propose, ADR-0039).
+NO_SCOPE: dict[str, str] = {
+    "actions_propose": NO_PROPOSE,
+    "actions_cancel": NO_PROPOSE,
+    "sync_request": "no sync scope",
+}
 # A well-formed call per tool that is not read-only; the set is checked against tools/list, so a new write
 # tool fails this scenario until it is covered here.
 WRITE_CALLS: dict[str, dict[str, Any]] = {
@@ -241,12 +247,13 @@ def _bearer(port: int, token: str) -> httpx2.AsyncClient:
 
 
 def _counts(data_dir: Path) -> dict[str, int]:
-    """The rows a write tool would leave: proposals, actions and repository sync jobs."""
+    """The rows a write tool would leave: proposals, actions, repository syncs and queued jobs."""
     db = sqlite3.connect(data_dir / "state.sqlite")
     try:
         tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
-        watched = sorted(t for t in tables if t.startswith(("action", "repo_sync")))
+        watched = sorted(t for t in tables if t.startswith(("action", "repo_sync")) or t == "jobs")
         assert any(t.startswith("action") for t in watched), tables
+        assert "jobs" in watched, tables
         return {t: int(db.execute(f'SELECT count(*) FROM "{t}"').fetchone()[0]) for t in watched}  # noqa: S608
     finally:
         db.close()
@@ -273,7 +280,11 @@ async def _read_only_session(port: int, token: str, data_dir: Path) -> set[str]:
         for name, arguments in WRITE_CALLS.items():
             refused = await client.call_tool(name, arguments)
             assert refused.is_error, f"{name} ran with a read-only token"
-            assert NO_PROPOSE in _text(refused), (name, _text(refused))
+            assert NO_SCOPE[name] in _text(refused), (name, _text(refused))
+        # P11.46: data-source mode of sync_request is also refused to a read-only token and creates no job
+        source_refused = await client.call_tool("sync_request", {"project": PUZZLE, "source": "google_ads"})
+        assert source_refused.is_error, "sync_request(source=...) ran with a read-only token"
+        assert NO_SCOPE["sync_request"] in _text(source_refused), _text(source_refused)
         assert _counts(data_dir) == before  # nothing reached the proposal store or the sync queue
     return writes
 
@@ -325,7 +336,7 @@ async def test_remote_client_flow_and_read_only_tokens_never_reach_write_tools(
     assert storage.client.client_id == AGENT_ID
     assert storage.tokens is not None
     assert storage.tokens.access_token.startswith(ACCESS_PREFIX)
-    assert storage.tokens.scope == "read propose"
+    assert storage.tokens.scope == "read sync propose"
     assert storage.tokens.refresh_token
 
     async with owner.web() as web:
@@ -355,7 +366,7 @@ async def test_remote_client_flow_and_read_only_tokens_never_reach_write_tools(
                 "grant_type": "refresh_token",
                 "refresh_token": refreshed["refresh_token"],
                 "client_id": AGENT_ID,
-                "scope": "read propose",
+                "scope": "read sync propose",
                 "resource": RESOURCE,
             },
         )

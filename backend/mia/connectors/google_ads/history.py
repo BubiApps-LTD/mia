@@ -12,6 +12,11 @@
   compact JSON; NULL when the resource does not carry it). A change without changed fields is one row with
   a NULL field. Changes of a campaign that is not an App campaign are dropped; account-level changes (no
   campaign, e.g. an asset) are kept.
+- **The 30-day limit (P11.42):** a window is clamped when it is read, in the account's time zone: it starts
+  at the first account day that lies wholly after local now - 30 days + 10 minutes (a partly served day is
+  left out, so its newer pull never replaces it with fewer changes) and ends at local now (today up to now
+  stays in the scheduled pull, and a day after local today is never asked for). The pull records the
+  clamped window; a window wholly outside is not read at all.
 - **Attribution lookback:** the longest ``click_through_lookback_window_days`` of the account's conversion
   actions that are not removed, at most Google's 90 days; the declared value when no action reports one.
 """
@@ -30,6 +35,10 @@ from mia.connectors.google_ads.gaql import as_json, last_id, pick, required, sch
 CHANGE_EVENTS_STREAM: Final = "change_events"
 CHANGE_EVENT_LIMIT: Final = 10_000
 """Google's largest ``LIMIT`` of a ``change_event`` query."""
+CHANGE_EVENT_RETENTION: Final = timedelta(days=30)
+"""How far back Google serves ``change_event``: a lower bound older than this is refused with HTTP 400."""
+CHANGE_EVENT_MARGIN: Final = timedelta(minutes=10)
+"""Kept clear of the 30-day edge, so a query sent a few minutes after it is built is still inside it."""
 MAX_LOOKBACK_DAYS: Final = 90
 """Google's longest click-through conversion window."""
 
@@ -195,6 +204,32 @@ def sort_rows(rows: list[Row]) -> list[Row]:
 
 def window_end(last: date) -> datetime:
     return day_start(last + timedelta(days=1))
+
+
+def local_now(now: datetime, tz_name: str) -> datetime:
+    """The aware moment ``now`` as the account's naive local time (``change_date_time``'s frame)."""
+    return now.astimezone(zone(tz_name)).replace(tzinfo=None)
+
+
+def change_window(start: date, end: date, now: datetime, tz_name: str) -> tuple[date, date] | None:
+    """The account days of ``[start, end]`` Google still serves in full at ``now``, up to local today;
+    None when none is left (P11.42).
+
+    The edge is local now - 30 days + 10 minutes, counted on the wall clock and in elapsed time (a DST change
+    inside the 30 days moves them an hour apart), whichever is later. A window that starts after local today
+    (a UTC date ahead of the account's, west of UTC) starts at local today, so today's changes are read."""
+    now_local = local_now(now, tz_name)
+    elapsed = local_now(now - CHANGE_EVENT_RETENTION + CHANGE_EVENT_MARGIN, tz_name)
+    oldest = max(now_local - CHANGE_EVENT_RETENTION + CHANGE_EVENT_MARGIN, elapsed)
+    first_full = oldest.date() if oldest == day_start(oldest.date()) else oldest.date() + timedelta(days=1)
+    today = now_local.date()
+    first, last = max(min(start, today), first_full), min(end, today)
+    return (first, last) if first <= last else None
+
+
+def change_bounds(first: date, last: date, now_local: datetime) -> tuple[datetime, datetime]:
+    """The GAQL bounds of the clamped account days ``[first, last]``: never after local now."""
+    return day_start(first), min(window_end(last), now_local)
 
 
 def lookback_days(actions: Sequence[Mapping[str, Any]], declared: int) -> int:

@@ -311,3 +311,40 @@ def test_lake_file_count_is_bounded_and_the_lake_opens_fast(bench: Bench) -> Non
     assert rows[0] > 0
     bench.results.update(lake_open_s=round(open_s, 3), lake_month_groups=bench.month_groups)
     assert open_s < LAKE_OPEN_LIMIT_S, f"lake open took {open_s:.2f}s"
+
+
+LINEAR_WRITES = 5000
+LINEAR_SAMPLE = 250  # writes timed at the start and at the end
+LINEAR_FACTOR = 2.0
+
+
+def test_lake_writes_stay_linear_as_the_lake_grows(tmp_path: Path) -> None:
+    """P11.53: N = 5,000 one-row pulls of one stream (one window each, as a backfill writes them): the time
+    per write at the end stays within 2x of the start, because the baseline no longer reads the manifest."""
+    import pyarrow as pa
+
+    from mia.lake.writer import LakeWriter, PullMeta
+
+    fields: list[pa.Field[pa.DataType]] = [
+        pa.field("source_date", pa.date32()),
+        pa.field("installs", pa.int64()),
+    ]
+    schema = pa.schema(fields)
+    lake = tmp_path / "lake"
+    first = date(2012, 1, 1)
+    timings: list[float] = []
+    for i in range(LINEAR_WRITES):
+        day = date.fromordinal(first.toordinal() + i)
+        meta = PullMeta("google_play", "stats_installs", "linear-bench", window_start=day, window_end=day)
+        batch = pa.RecordBatch.from_pylist([{"source_date": day, "installs": i}], schema=schema)
+        t0 = time.perf_counter()
+        LakeWriter(lake).write_pull(meta, schema, [batch])  # one writer per pull job, as the scheduler runs
+        timings.append(time.perf_counter() - t0)
+    start = statistics.median(timings[:LINEAR_SAMPLE])
+    end = statistics.median(timings[-LINEAR_SAMPLE:])
+    print("perf:bench " + json.dumps({"lake_writes": LINEAR_WRITES, "write_start_ms": round(start * 1000, 2),
+                                      "write_end_ms": round(end * 1000, 2)}))  # fmt: skip
+    assert len(LakeIndex.read(lake).live_files()) == LINEAR_WRITES
+    assert end <= LINEAR_FACTOR * start, (
+        f"a write took {end * 1000:.1f} ms at the end, {start * 1000:.1f} at the start"
+    )

@@ -16,7 +16,12 @@
 - **Vitals** (Play Developer Reporting API ``v1beta1``, ``vitals.py``): daily crash rate, ANR rate and slow
   start rate per app as Google computes them → ``core.store_vitals_daily`` (vendor_computed).
 - **Voided purchases** (Android Publisher API ``v3``): the last 30 days, pulled daily with a 30-day overlap
-  (``keyed_upsert`` on the order id); raw only.
+  (``keyed_upsert`` on the order id); raw only. The request stays inside the API's range (P11.40):
+  ``startTime`` no older than now - 30 days (plus 5 minutes of margin), ``endTime`` never in the future.
+- **Optional permissions (P11.40):** a 403 on a permission the connection test treats as optional (financial
+  data, reviews, monetization, track releases) is an optional ``PermissionMissing``: the stream stops, the
+  connection keeps its status. A per-app stream skips only the app that failed (an optional 403 or a
+  ``RequestRejected``), writes the other apps and then stops naming the skipped apps.
 - **Reviews** (Android Publisher API ``v3``): the reviews of the last 7 days the API returns
   (``keyed_upsert`` on the review id) → ``core.store_reviews``; the bucket's review files are the primary
   source for older reviews.
@@ -34,7 +39,7 @@
 import json
 import os
 import re
-from collections.abc import AsyncIterator, Callable, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Collection, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
@@ -48,9 +53,11 @@ import pyarrow as pa
 from mia.connectors.base import (
     AuthError,
     BadResponse,
+    ConnectorError,
     ConnectorSpec,
     HttpClient,
     PermissionMissing,
+    RequestRejected,
     Transport,
     load_spec,
     make_client,
@@ -103,6 +110,8 @@ STORAGE_API_VERSION: Final = "v1"
 """Cloud Storage JSON API version (the report bucket)."""
 
 SOURCE: Final = "google_play"
+APP_SELECTOR: Final = "store_app"
+"""The binding selector of one Play app (its package name)."""
 PUBLISHER_HOST: Final = "androidpublisher.googleapis.com"
 REPORTING_HOST: Final = "playdeveloperreporting.googleapis.com"
 STORAGE_HOST: Final = "storage.googleapis.com"
@@ -115,6 +124,7 @@ REVIEWS_STREAM: Final = "reviews"
 VITALS_STREAM: Final = "vitals_daily"
 VOIDED_DAYS: Final = 30
 """The API returns voided purchases of the last 30 days; every pull reads all of them again."""
+VOIDED_DAYS_SPAN: Final = timedelta(days=VOIDED_DAYS)
 VOIDED_PAGE: Final = 1000
 REVIEWS_PAGE: Final = 100
 APPS_PAGE: Final = 1000
@@ -136,6 +146,18 @@ PERMISSION_RELEASES: Final = (
     "'View app information' permission (Global) in Play Console; reading tracks opens an edit, which Play "
     "may also refuse without 'Release apps to testing tracks'"
 )
+
+OPTIONAL_PERMISSIONS: Final[frozenset[str]] = frozenset(
+    {PERMISSION_FINANCE, PERMISSION_REVIEWS, PERMISSION_MONETIZATION, PERMISSION_RELEASES}
+)
+"""Permissions the connection test reports as optional (P11.40): a 403 on one at pull time stops only its
+stream (``PermissionMissing(optional=True)``), never the connection (J-09)."""
+FINANCE_STREAMS: Final[frozenset[str]] = frozenset({"sales_reports", "earnings_reports"})
+"""Bucket families read with the 'View financial data' permission."""
+VOIDED_MARGIN: Final = timedelta(minutes=5)
+"""How far inside the API's 30-day limit a voided purchases request starts (clock skew, request time)."""
+SKIPPED_SHOWN: Final = 10
+"""How many skipped apps a stopped per-app stream names in its reason."""
 
 ENV_KEY_FILE: Final = "MIA_PLAY_SERVICE_ACCOUNT_FILE"
 ENV_BUCKET: Final = "MIA_PLAY_BUCKET"
@@ -309,6 +331,37 @@ def parse_review(item: object, package: str) -> Row:
     }
 
 
+def _skippable(error: ConnectorError) -> bool:
+    """Whether a per-app stream skips the app that raised ``error`` and reads the others (P11.40)."""
+    if isinstance(error, PermissionMissing):
+        return error.optional
+    return isinstance(error, RequestRejected)
+
+
+def _skipped(stream: str, skipped: Sequence[tuple[str, ConnectorError]], total: int) -> ConnectorError:
+    """The error a per-app stream stops with after reading every app it could: the skipped apps and the
+    first reason. An optional permission wins over a rejected request, so the stream's hold names what the
+    owner can grant (P11.39); the connection is never put on ``auth_error``."""
+    apps = ", ".join(p for p, _ in skipped[:SKIPPED_SHOWN])
+    more = f" and {len(skipped) - SKIPPED_SHOWN} more" if len(skipped) > SKIPPED_SHOWN else ""
+    ordered = sorted(skipped, key=lambda item: not isinstance(item[1], PermissionMissing))
+    package, first = ordered[0]
+    text = f"{stream}: {len(skipped)} of {total} app(s) skipped ({apps}{more}); {package}: {first}"
+    if isinstance(first, RequestRejected):
+        return RequestRejected(text, first.status, first.body, first.headers)
+    permission = first.permission if isinstance(first, PermissionMissing) else None
+    return PermissionMissing(text, permission=permission, optional=True)
+
+
+def _ms_of(span: timedelta) -> int:
+    return int(span.total_seconds() * 1000)
+
+
+def _day_of(epoch_ms: int) -> date:
+    """The UTC day of an epoch-ms instant."""
+    return datetime.fromtimestamp(epoch_ms / 1000, tz=UTC).date()
+
+
 def _epoch_ms(day: date) -> int:
     return int(datetime.combine(day, time(0), tzinfo=UTC).timestamp() * 1000)
 
@@ -367,6 +420,11 @@ class GooglePlayConnector:
     CAPABILITIES: Sequence[Mapping[str, str]] = CAPABILITIES
     personal_fields: frozenset[str] = frozenset({"authorName", "purchaseToken"})
     """Recorded fixtures pseudonymise reviewer names and purchase tokens."""
+    listing_selector: str = APP_SELECTOR
+    """P11.41: the scheduler's bucket pulls download only the per-app report files of packages bound to a
+    project through this connection (``store_app``); a newly bound package gets one history pull of every
+    ``file_listing`` stream (``ConnectionPulls._queue_listing_backfill``). Account-wide files (sales,
+    earnings, subscription statistics) carry no package and are always read."""
 
     def __init__(
         self,
@@ -446,13 +504,18 @@ class GooglePlayConnector:
     @staticmethod
     @asynccontextmanager
     async def _needs(permission: str) -> AsyncIterator[None]:
-        """Re-raise a 403 as ``PermissionMissing`` naming the permission the call needs."""
+        """Re-raise a 403 as ``PermissionMissing`` naming the permission the call needs; one of the
+        ``OPTIONAL_PERMISSIONS`` is ``optional``, so it never puts the connection on ``auth_error``."""
         try:
             yield
         except PermissionMissing as exc:
             if exc.permission is not None:
                 raise
-            raise PermissionMissing(f"{exc} (needs the {permission})", permission=permission) from None
+            raise PermissionMissing(
+                f"{exc} (needs the {permission})",
+                permission=permission,
+                optional=permission in OPTIONAL_PERMISSIONS,
+            ) from None
 
     async def _get(
         self,
@@ -508,11 +571,7 @@ class GooglePlayConnector:
         """The text of exactly the listed generation of ``obj``."""
         url = f"{STORAGE_URL}/b/{quote(bucket, safe='')}/o/{quote(obj.name, safe='')}"
         headers = {"Authorization": await tokens.bearer(client)}
-        permission = (
-            PERMISSION_FINANCE
-            if obj.family.stream in ("sales_reports", "earnings_reports")
-            else (PERMISSION_BUCKET)
-        )
+        permission = PERMISSION_FINANCE if obj.family.stream in FINANCE_STREAMS else PERMISSION_BUCKET
         async with self._needs(permission):
             response = await client.request(
                 "GET", url, params={"alt": "media", "generation": obj.generation}, headers=headers
@@ -525,9 +584,13 @@ class GooglePlayConnector:
         writer: LakeWriter,
         families: Sequence[BucketFamily] = BUCKET_FAMILIES,
         seen: Cursor | None = None,
+        packages: Collection[str] | None = None,
     ) -> BucketResult:
         """One pull per object whose generation changed since ``seen`` and whose content is new (V-08).
 
+        With ``packages`` (P11.41), an object whose name carries a package outside it is neither downloaded
+        nor moved in the cursor, so binding the package later downloads its files; an object that names no
+        package (an account-wide report) is always read. ``None`` reads every package.
         An object with a new generation but the MD5 already read is not downloaded; its cursor moves on.
         The pull's window is the file's month and its ``source_revision`` ``<object>@<generation>``, so it
         replaces the older generation of the same object, even when it has no data line (V-02). Only the
@@ -538,11 +601,14 @@ class GooglePlayConnector:
         records: list[PullRecord] = []
         downloaded: list[str] = []
         for family in families:
-            listed = await self.list_objects(client, tokens, bucket, family.prefix)
+            permission = PERMISSION_FINANCE if family.stream in FINANCE_STREAMS else PERMISSION_BUCKET
+            listed = await self.list_objects(client, tokens, bucket, family.prefix, permission=permission)
             for name, generation, md5 in sorted(listed):
                 obj = classify(name, generation, md5, family)
                 if obj is None:
                     continue
+                if packages is not None and obj.package is not None and obj.package not in packages:
+                    continue  # P11.41: an app no project binds; its lake files stay as they are (U-04)
                 before = cursor.get(name)
                 if before is not None and (before[0] == generation or (md5 is not None and before[1] == md5)):
                     cursor[name] = (generation, md5)
@@ -636,13 +702,22 @@ class GooglePlayConnector:
     # --- voided purchases --------------------------------------------------------------------------------
 
     async def voided_purchases(
-        self, client: HttpClient, tokens: AccessTokens, package: str, start: date, end: date
+        self,
+        client: HttpClient,
+        tokens: AccessTokens,
+        package: str,
+        start: date,
+        end: date,
+        *,
+        times: tuple[int, int] | None = None,
     ) -> list[Row]:
-        """Voided one-time purchases and subscriptions voided in ``[start, end]`` (UTC days), every page."""
+        """Voided one-time purchases and subscriptions voided in ``[start, end]`` (UTC days), every page;
+        ``times`` (epoch ms, both inclusive) replaces the days' bounds when given."""
         url = f"{PUBLISHER_URL}/applications/{quote(package, safe='')}/purchases/voidedpurchases"
+        first, last = times or (_epoch_ms(start), _epoch_ms(end + timedelta(days=1)) - 1)
         params = {
-            "startTime": str(_epoch_ms(start)),
-            "endTime": str(_epoch_ms(end + timedelta(days=1)) - 1),
+            "startTime": str(first),
+            "endTime": str(last),
             "maxResults": str(VOIDED_PAGE),
             "type": "1",
         }
@@ -659,14 +734,29 @@ class GooglePlayConnector:
                 return rows
             params = {**params, "token": str(following)}
 
+    def voided_range(self, today: date | None = None) -> tuple[int, int]:
+        """The epoch-ms range a voided purchases pull asks for: ``today`` and the 30 days before it, clamped
+        to what the API accepts (P11.40): ``startTime`` no older than now - 30 days (plus ``VOIDED_MARGIN``),
+        ``endTime`` not after now."""
+        now = self._now().astimezone(UTC)
+        end = today or now.date()
+        now_ms = int(now.timestamp() * 1000)
+        oldest = now_ms - _ms_of(VOIDED_DAYS_SPAN - VOIDED_MARGIN)
+        first = max(_epoch_ms(end - timedelta(days=VOIDED_DAYS)), oldest)
+        last = min(_epoch_ms(end + timedelta(days=1)) - 1, now_ms)
+        return first, last
+
     async def pull_voided_to_lake(
         self, client: HttpClient, writer: LakeWriter, package: str, today: date | None = None
     ) -> PullRecord:
         """The last 30 days of voided purchases as one pull (keyed_upsert on the order id): every daily
-        run reads the whole 30 days again, so a late void inside the overlap is never missed."""
-        end = today or self._now().astimezone(UTC).date()
-        start = end - timedelta(days=VOIDED_DAYS)
-        rows = await self.voided_purchases(client, self._tokens_for(None), package, start, end)
+        run reads the whole 30 days again, so a late void inside the overlap is never missed. The pull's
+        window is the clamped range's UTC days (``voided_range``)."""
+        first, last = self.voided_range(today)
+        start, end = _day_of(first), _day_of(last)
+        rows = await self.voided_purchases(
+            client, self._tokens_for(None), package, start, end, times=(first, last)
+        )
         rows.sort(key=lambda r: (r["source_date"], r["order_id"]))
         meta = PullMeta(
             source=SOURCE,
@@ -828,28 +918,62 @@ class GooglePlayConnector:
     ) -> PullRecord:
         """The prices of every app the service account sees (or of ``packages``) as one full-snapshot pull,
         written only after the last page read (V-02); an unchanged snapshot writes nothing (V-08). Only the
-        writer process calls this (T-01)."""
-        tokens = self._tokens_for(None)
-        rows: list[Row] = []
-        for package in await self._packages(client, tokens, packages):
-            rows += await self.base_plan_prices(client, tokens, package)
-        return self._write_snapshot(writer, BASE_PLAN_PRICES_STREAM, BASE_PLAN_PRICES_SCHEMA,
-                                    sorted(rows, key=price_key))  # fmt: skip
+        writer process calls this (T-01). An app that fails is skipped (``_write_snapshot``)."""
+        return await self._snapshot(
+            client, writer, packages, self.base_plan_prices, BASE_PLAN_PRICES_STREAM, BASE_PLAN_PRICES_SCHEMA,
+            price_key,
+        )  # fmt: skip
 
     async def pull_releases_to_lake(
         self, client: HttpClient, writer: LakeWriter, packages: Sequence[str] | None = None
     ) -> PullRecord:
         """The track releases of every app (or of ``packages``) as one full-snapshot pull (V-02, V-08)."""
+        return await self._snapshot(
+            client, writer, packages, self.releases, RELEASES_STREAM, RELEASES_SCHEMA, release_key
+        )
+
+    async def _snapshot(
+        self,
+        client: HttpClient,
+        writer: LakeWriter,
+        packages: Sequence[str] | None,
+        read: Callable[[HttpClient, AccessTokens, str], Any],
+        stream: str,
+        schema: pa.Schema,
+        key: Callable[[Row], Any],
+    ) -> PullRecord:
+        """One full snapshot of ``stream`` over every app (P11.40: per-app isolation).
+
+        An app whose read fails with an optional ``PermissionMissing`` or a ``RequestRejected`` is skipped and
+        the other apps are read. A snapshot that skipped an app is written ``complete = false``: it is kept in
+        the lake but never published, because the app's absence would read as "its rows ended" in the
+        ``hist`` versions (V-02). Then the pull stops naming the skipped apps (``_skipped``); when every app
+        failed nothing is written."""
         tokens = self._tokens_for(None)
+        names = await self._packages(client, tokens, packages)
         rows: list[Row] = []
-        for package in await self._packages(client, tokens, packages):
-            rows += await self.releases(client, tokens, package)
-        return self._write_snapshot(writer, RELEASES_STREAM, RELEASES_SCHEMA, sorted(rows, key=release_key))
+        skipped: list[tuple[str, ConnectorError]] = []
+        for package in names:
+            try:
+                rows += await read(client, tokens, package)
+            except (PermissionMissing, RequestRejected) as exc:
+                if not _skippable(exc):
+                    raise
+                skipped.append((package, exc))
+        if skipped and len(skipped) == len(names):
+            raise _skipped(stream, skipped, len(names))
+        record = self._write_snapshot(writer, stream, schema, sorted(rows, key=key), complete=not skipped)
+        if skipped:
+            raise _skipped(stream, skipped, len(names))
+        return record
 
     def _write_snapshot(
-        self, writer: LakeWriter, stream: str, schema: pa.Schema, rows: list[Row]
+        self, writer: LakeWriter, stream: str, schema: pa.Schema, rows: list[Row], *, complete: bool = True
     ) -> PullRecord:
-        meta = PullMeta(source=SOURCE, stream=stream, account_id=self.account_id(), api_version=API_VERSION)
+        meta = PullMeta(
+            source=SOURCE, stream=stream, account_id=self.account_id(), api_version=API_VERSION,
+            complete=complete,
+        )  # fmt: skip
         batches = [pa.RecordBatch.from_pylist(rows, schema=schema)] if rows else []
         return writer.write_pull(meta, schema, batches)
 
@@ -890,15 +1014,17 @@ class GooglePlayConnector:
         """The scheduler's pull of one declared stream of the developer account.
 
         A bucket family downloads the objects whose generation the lake does not hold yet (the window is not
-        used: the listing names every file); vitals read ``[start, end]``, voided purchases their last 30
-        days and reviews their last 7 days, for every app the service account sees; prices and releases are
-        full snapshots. Only the writer process calls this (T-01).
+        used: the listing names every file), of the packages ``scope`` binds (P11.41; account-wide files
+        and a call without ``scope`` read every package); vitals read ``[start, end]``, voided purchases
+        their last 30 days and reviews their last 7 days, for every app the service account sees; prices and
+        releases are full snapshots. Only the writer process calls this (T-01).
         """
         families = {f.stream: f for f in BUCKET_FAMILIES}
         if stream in families:
             family = families[stream]
             seen = self.bucket_cursor(writer, family)
-            return (await self.pull_bucket_to_lake(client, writer, (family,), seen)).records
+            packages = scope.bound(APP_SELECTOR) if scope is not None else None
+            return (await self.pull_bucket_to_lake(client, writer, (family,), seen, packages)).records
         if stream == BASE_PLAN_PRICES_STREAM:
             return [await self.pull_base_plan_prices_to_lake(client, writer)]
         if stream == RELEASES_STREAM:
@@ -906,13 +1032,23 @@ class GooglePlayConnector:
         if stream not in (VITALS_STREAM, VOIDED_STREAM, REVIEWS_STREAM):
             raise KeyError(f"{SOURCE} has no stream {stream!r}")
         records: list[PullRecord] = []
-        for package in await self._packages(client, self._tokens_for(None), None):
-            if stream == VITALS_STREAM:
-                records += await self.pull_vitals_to_lake(client, writer, package, start, end)
-            elif stream == VOIDED_STREAM:
-                records.append(await self.pull_voided_to_lake(client, writer, package))
-            else:
-                records.append(await self.pull_reviews_to_lake(client, writer, package))
+        names = await self._packages(client, self._tokens_for(None), None)
+        skipped: list[tuple[str, ConnectorError]] = []
+        for package in names:
+            # P11.40: one app's optional 403 or rejected request skips only that app
+            try:
+                if stream == VITALS_STREAM:
+                    records += await self.pull_vitals_to_lake(client, writer, package, start, end)
+                elif stream == VOIDED_STREAM:
+                    records.append(await self.pull_voided_to_lake(client, writer, package))
+                else:
+                    records.append(await self.pull_reviews_to_lake(client, writer, package))
+            except (PermissionMissing, RequestRejected) as exc:
+                if not _skippable(exc):
+                    raise
+                skipped.append((package, exc))
+        if skipped:
+            raise _skipped(stream, skipped, len(names))
         return records
 
     # --- source card ----------------------------------------------------------------------------------
@@ -945,7 +1081,7 @@ class GooglePlayConnector:
         self.bucket(credential)
         return [
             DiscoveredPart(
-                selector_type="store_app",
+                selector_type=APP_SELECTOR,
                 selector_value=str(app["package_name"]),
                 label=f"{app['display_name'] or app['package_name']} ({app['package_name']})",
             )

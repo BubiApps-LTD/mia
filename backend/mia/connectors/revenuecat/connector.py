@@ -66,6 +66,7 @@ import pyarrow as pa
 from mia.connectors.base import (
     AuthError,
     BadResponse,
+    ConnectionFacts,
     ConnectorSpec,
     HttpClient,
     PermissionMissing,
@@ -1015,6 +1016,24 @@ class RevenueCatConnector:
     """The day stream the daily gap scan checks: a ``charts`` pull covers exactly the days of its window."""
     bound_selector: str = PROJECT_SELECTOR
     """Every pull reads the connection's bound RevenueCat projects: history is backfilled per project."""
+
+    def plannable(self, stream: str, connection: ConnectionFacts) -> str | None:
+        """Why ``stream`` is not scheduled for ``connection`` (P11.52), or ``None`` when it is.
+
+        The four scan sub-streams are written by the ``customers`` scan and pull nothing themselves;
+        ``webhook_events`` arrive only by webhook and this MIA mounts no webhook route; ``transactions``
+        read only the export bucket, so a credential without an export provider pulls nothing. Only the
+        filled credential field names are read (U-08); while they are unknown ``transactions`` is planned.
+        """
+        if stream in STREAMS[1:]:
+            return "written by the nightly customers scan"
+        if stream == WEBHOOK_STREAM:
+            if connection.has("webhook_authorization") is False:
+                return "no webhook authorization value is saved and webhook events are never pulled"
+            return "webhook events arrive only by webhook and this MIA has no RevenueCat webhook route"
+        if stream == EXPORT_STREAM and connection.has("export_provider") is False:
+            return "no export bucket is configured; the nightly customers scan reads the purchases"
+        return None
 
     def lake_accounts(self, scope: PullScope) -> tuple[str, ...]:
         """The lake accounts this connection's pulls write: its bound RevenueCat projects."""

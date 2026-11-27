@@ -58,7 +58,6 @@ def _pulls(engine: Engine, lake: Path, api: FakeSuperwallApi) -> ConnectionPulls
         lake,
         lambda _connection_id: docs_credential(),
         lambda: {shipped.spec.id: shipped},
-        lambda _engine: None,
         transport=api,
         clock=lambda: NOW,
     )

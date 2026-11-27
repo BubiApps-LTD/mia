@@ -178,12 +178,13 @@ def site(tmp_path_factory: pytest.TempPathFactory) -> Iterator[dict[str, str]]:
         )
         now = datetime.now(UTC).isoformat()
         with engine.begin() as conn:  # a failed pull whose error message carries source text
-            conn.execute(
+            planted_job = conn.execute(
                 insert(jobs).values(
                     kind="pull", source_id=source, stream="planted", priority=1, status="failed", attempts=1,
                     not_before=now, dedupe_key="planted", created_at=now, finished_at=now, error=JOB_ERROR,
                 )
-            )  # fmt: skip
+            ).inserted_primary_key  # fmt: skip
+        assert planted_job is not None
         tokens = TokenStore(engine)
         revoked = tokens.create("revoked")
         tokens.revoke(revoked.info.token_id)
@@ -191,7 +192,9 @@ def site(tmp_path_factory: pytest.TempPathFactory) -> Iterator[dict[str, str]]:
             "all": tokens.create("all").token,
             "puzzle": tokens.create("puzzle", projects=[PUZZLE]).token,
             "proposer": tokens.create("proposer", scopes=["read", "propose"], projects=[PUZZLE]).token,
+            "syncer": tokens.create("syncer", scopes=["sync"], projects=[PUZZLE]).token,
             "revoked": revoked.token,
+            "planted_job": str(planted_job[0]),
         }
     finally:
         engine.dispose()
@@ -452,6 +455,32 @@ async def test_proposal_tools_answer_with_provenance_and_refuse_what_they_cannot
     assert _ok((await _calls(site, "all", [("actions_list", {"project": PUZZLE})]))[0])["proposals"] == []
 
 
+async def test_the_sync_scope_allows_sync_request_only(site: dict[str, str]) -> None:
+    """ADR-0039 (P11.58): ``sync`` reaches ``sync_request`` and nothing else; ``read`` reaches neither."""
+    action = {"source": "tiktok_ads", "entity": "campaign/1", "action_type": "set_status", "params": {}}
+    sync = ("sync_request", {"project": PUZZLE, "repo": "acme/not-bound"})
+    syncer = await _calls(
+        site,
+        "syncer",
+        [
+            sync,
+            ("actions_propose", {"project": PUZZLE, "actions": [action], "rationale": "test"}),
+            ("actions_cancel", {"project": PUZZLE, "proposal_id": "prop_missing"}),
+            ("project_overview", {"project": PUZZLE}),
+        ],
+    )
+    assert all(r.is_error for r in syncer)
+    assert "scope" not in _text(syncer[0])  # past the scope check: the repository is simply not bound
+    assert "no propose scope" in _text(syncer[1])
+    assert "no propose scope" in _text(syncer[2])
+    assert "no read scope" in _text(syncer[3])
+    reader = await _calls(site, "all", [sync])
+    assert reader[0].is_error
+    assert "no sync scope" in _text(reader[0])
+    proposer = await _calls(site, "proposer", [sync])
+    assert "scope" not in _text(proposer[0])  # propose implies sync
+
+
 # --- injection set (S-08) ----------------------------------------------------------------------------------
 
 
@@ -513,10 +542,26 @@ async def test_source_text_in_json_tools_is_marked(site: dict[str, str]) -> None
     assert bare["untrusted"]["fields"] == []
 
     sync = _ok(status)
-    assert sync["untrusted"]["fields"] == ["streams[].last_error"]
+    assert sync["untrusted"]["fields"] == [  # P11.39, P11.47
+        "streams[].last_error",
+        "streams[].hold.reason",
+        "streams[].will_not_sync",
+        "jobs[].error",
+        "jobs[].waiting_for",
+    ]
     planted = next(s for s in sync["streams"] if s["stream"] == "planted")
     assert planted["last_error"] == escape(JOB_ERROR)
     _assert_not_forged(_text(status))
+    # P11.47: a tracked job's error is the same escaped, marked source text (cut to 100 characters)
+    tracked = (
+        await _calls(
+            site, "puzzle", [("sync_status", {"project": PUZZLE, "job_ids": [int(site["planted_job"])]})]
+        )
+    )[0]
+    [job] = _ok(tracked)["jobs"]
+    assert (job["status"], job["visible"]) == ("failed", False)
+    assert escape(JOB_ERROR).startswith(job["error"].removesuffix("..."))  # escaped; cut while polling
+    _assert_not_forged(_text(tracked))
     for name in ("mia_overview", "project_overview"):
         args = {"project": PUZZLE} if name == "project_overview" else {}
         result = (await _calls(site, "puzzle", [(name, args)]))[0]

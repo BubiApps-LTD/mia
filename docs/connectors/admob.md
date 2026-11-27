@@ -1,6 +1,6 @@
 # C-12 AdMob
 
-> Last updated: 2026-10-31 — P5.06 · Source: blueprint §10.14 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-11-27 — P11.56 · Source: blueprint §10.14 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 - **Credential:** OAuth2 only. Service accounts are not supported (officially: SP-13). Scopes `admob.readonly` and `admob.report`. If the OAuth client is in "Testing" mode, the refresh token can expire in 7 days; the guide recommends the "In production" publishing status.
 - **Reports:**
@@ -19,3 +19,9 @@
 - **Restatement:** 30 days re-read on every pull; `replace_scope` by account day. Backfill depth 1,095 days; rate limit 1 request/s, 300/hour (conservative; AdMob does not publish a per-user quota).
 - **Model:** `core.ad_revenue_daily` (column `report` = `network` / `mediation`; the two overlap and are never added). `project_id` comes from the `ad_unit` bindings (manual over automatic; a conflict has none); discovery offers every ad unit as an `ad_unit` part labelled with its app.
 - **Capability entry:** `CAPABILITIES` (`campaign_cohort_ad_revenue` = `unavailable`, with the reason and the API reference as evidence) for `meta.capabilities` (built in P5.06, [meta layer](../data/meta-layer.md#metacapabilities-as-built-p506)); the card notice, the connection test and the catalog pitfalls say the same.
+
+## Freshness floors (P11.56)
+
+Each stream's `schedule.min_every` is the shortest interval it is pulled at, however short the connection's "Sync every" is ([ADR-0038](../architecture/adr/0038-per-connection-sync-interval.md), [framework](framework.md#scheduler)). Where it differs from the old `every`:
+
+- `network_daily`, `mediation_daily` 3 hours (were 6 hours): AdMob updates the current day's estimates during the day.

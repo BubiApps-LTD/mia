@@ -41,7 +41,7 @@ import os
 from collections.abc import AsyncGenerator, AsyncIterator, Callable, Mapping, Sequence
 from contextlib import aclosing, asynccontextmanager
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Final
 from urllib.parse import quote, urljoin
@@ -129,8 +129,10 @@ REVIEWS_STREAM: Final = "customer_reviews"
 APPS_STREAM: Final = "apps"
 PAGE_LIMIT: Final = 200
 """Items asked per list page (the API's maximum)."""
-PUBLISHED_GRACE: Final = time(12, 0)
-"""A daily report missing before 12:00 PT of the next day is not published yet (Apple targets ~08:00)."""
+NOT_PUBLISHED_RECHECK: Final = timedelta(hours=1)
+"""A daily report Apple has not published yet is asked for again at least this often, so a late file is
+picked up soon after it appears (P11.34). Its publication moment (08:00 PT + 4 h grace = 12:00 PT the next
+day) is declared once, in connector.yaml (``publication_time`` + ``publication_grace``)."""
 FINANCE_GRACE_MONTHS: Final = 2
 """A fiscal month's report missing before the start of the second month after it is not published yet."""
 
@@ -474,7 +476,8 @@ class AppStoreConnectConnector:
             year, month = label.year, label.month + FINANCE_GRACE_MONTHS
             year, month = year + (month - 1) // 12, (month - 1) % 12 + 1
             return datetime(year, month, 1, tzinfo=ZoneInfo(REPORT_TZ))
-        return datetime.combine(label + timedelta(days=1), PUBLISHED_GRACE, tzinfo=ZoneInfo(REPORT_TZ))
+        # one source of truth with the scheduler: the stream's declared publication time plus grace
+        return self.spec.stream(kind.stream).schedule.published_at(label)
 
     async def fetch_report(
         self, client: HttpClient, kind: ReportKind, label: date, tokens: TokenSource, vendor: str
@@ -508,7 +511,8 @@ class AppStoreConnectConnector:
             moment = self._now()
             if moment < until:
                 raise NotPublished(
-                    f"{kind.report_type} {period} is not published yet", retry_after=until - moment
+                    f"{kind.report_type} {period} is not published yet",
+                    retry_after=min(until - moment, NOT_PUBLISHED_RECHECK),
                 ) from None
             return []  # no file: no sales (or no subscriptions) that day
         where = f"{kind.report_type} {period}"

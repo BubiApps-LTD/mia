@@ -48,7 +48,7 @@ Connect it on the Google Play card of the project's **Sources** tab (or the setu
 | `subscriptions_financial` | 36500 days | 0 days | not limited |
 | `subscription_cancellations` | 36500 days | 0 days | not limited |
 | `vitals_daily` | 365 days | 7 days | not limited |
-| `voided_purchases` | 30 days | 30 days | 30 days |
+| `voided_purchases` | 0 days | 0 days | 30 days |
 | `reviews` | 7 days | 7 days | 7 days |
 | `base_plan_prices` | 0 days | 0 days | not limited |
 | `releases` | 0 days | 0 days | not limited |

@@ -6,6 +6,7 @@ import {
   FolderInputIcon,
   LogInIcon,
   PlugZapIcon,
+  RefreshCwIcon,
   SearchIcon,
   TriangleAlertIcon,
 } from "lucide-react";
@@ -16,6 +17,7 @@ import type { ConnectionDetail, DiscoveredPartInfo, StreamInfo } from "@/api/cli
 import { errorMessage, useApi } from "@/api/context";
 import { useConnection, useProjects, useWriteSettings } from "@/api/queries";
 import { ErrorText, Field } from "@/components/form";
+import { ListPager, ListSearch, NoMatches } from "@/components/list-search";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -49,8 +51,12 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { AssignDialog } from "@/connections/assign";
+import { HistoryImportControls } from "@/connections/history-import";
+import { showsHistoryControls } from "@/connections/history-text";
+import { SyncEveryControl } from "@/connections/sync-every";
 import {
   type Discovery,
+  discoveredSearchTexts,
   discoveredText,
   partText,
   useConnectionTest,
@@ -65,9 +71,11 @@ import {
   TestOutcome,
 } from "@/connections/parts";
 import {
+  feedHint,
   feedName,
   feedStatus,
   historyText,
+  intervalText,
   pullKindText,
   refreshText,
   scheduleOptions,
@@ -80,13 +88,17 @@ import {
   useConnectionUpdate,
 } from "@/connections/shared";
 import {
+  historyLine,
+  incrementalActivity,
   lastSyncText,
   newestFeedSync,
   nextRunText,
+  nextScheduled,
   noSyncReason,
   signInProvider,
   testBlockedText,
 } from "@/connections/state";
+import { useSearchPages } from "@/hooks/use-search-pages";
 import { credentialLabel } from "@/sources/field-label";
 import { ProviderMark } from "@/sources/provider-mark";
 import { isProviderId } from "@/sources/shared";
@@ -183,6 +195,7 @@ function ConnectionView({ detail }: { detail: ConnectionDetail }) {
           </div>
         </div>
         <StatusSummary detail={detail} />
+        <HistoryImport detail={detail} />
         {testBlocked ? (
           <p id="connection-test-blocked" className="text-sm text-muted-foreground">
             {testBlockedText(c.source)}
@@ -237,10 +250,15 @@ function ConnectionView({ detail }: { detail: ConnectionDetail }) {
  */
 function StatusSummary({ detail }: { detail: ConnectionDetail }) {
   const c = detail.connection;
-  const next = c.sync.next_run_at === null ? null : nextRunText(c.sync.next_run_at);
+  // P11.54: "Next sync" is the next scheduled pull's time; a running backfill chunk never replaces it
+  const scheduled = nextScheduled(c.sync);
+  const next = scheduled === null ? null : nextRunText(scheduled);
+  const lane = incrementalActivity(c.sync);
   const failures = detail.errors.length;
-  // P13.31: "Last sync" is the newest one the data feed rows below show, so the two always agree
-  const lastSync = newestFeedSync(detail.streams) ?? c.last_sync_at;
+  // P11.54: "Last sync" is the newest successful scheduled or manual pull (the incremental lane);
+  // before the lane reports one, the newest the data feed rows show (P13.31)
+  const lastSync =
+    c.sync.incremental?.last_success_at ?? newestFeedSync(detail.streams) ?? c.last_sync_at;
   const items: { term: string; value: string; title?: string }[] = [
     // P13.31: before an OAuth sign-in the key itself is not the point; "Never expires" misled
     c.needs_sign_in
@@ -261,13 +279,13 @@ function StatusSummary({ detail }: { detail: ConnectionDetail }) {
     {
       term: "Next sync",
       value:
-        c.sync.activity === "running"
-          ? "Syncing now"
-          : c.sync.activity === "queued"
-            ? "Queued"
-            : next === null
-              ? (noSyncReason(c) ?? "Not planned yet")
-              : next.text,
+        next !== null
+          ? next.text
+          : lane === "running"
+            ? "Syncing now"
+            : lane === "queued"
+              ? "Queued"
+              : (noSyncReason(c) ?? "Not planned yet"),
       ...(next?.title === undefined ? {} : { title: next.title }),
     },
   ];
@@ -293,6 +311,29 @@ function StatusSummary({ detail }: { detail: ConnectionDetail }) {
         </div>
       ))}
     </dl>
+  );
+}
+
+/**
+ * The history import on its own line (P11.54): "Importing history: 120 of 400 parts (30%)" from the
+ * history lane, so backfill progress never moves the status badge; the line is hidden once nothing is
+ * left. Next to it, the history import controls (P11.55): pause or resume, and the history depth.
+ */
+function HistoryImport({ detail }: { detail: ConnectionDetail }) {
+  const update = useConnectionUpdate();
+  const c = detail.connection;
+  const line = historyLine(c.sync);
+  const controls = detail.connector_available && showsHistoryControls(c);
+  if (line === null && !controls) return null;
+  return (
+    <section className="space-y-2" aria-label="History import">
+      {line === null ? null : (
+        <p className="text-sm text-muted-foreground" data-history-import="">
+          {line}
+        </p>
+      )}
+      {controls ? <HistoryImportControls connection={c} onSaved={update} /> : null}
+    </section>
   );
 }
 
@@ -324,6 +365,12 @@ function AssignmentsSection({
   onAssign: (part: DiscoveredPartInfo | null) => void;
 }) {
   const found = discovery.parts;
+  const source = detail.connection.source;
+  const pages = useSearchPages(
+    found ?? [],
+    (part) => discoveredSearchTexts(source, part),
+    discovery.runs,
+  );
   return (
     <section className="space-y-3" aria-labelledby="connection-assignments">
       <h2 id="connection-assignments" className="text-lg font-semibold">
@@ -413,43 +460,52 @@ function AssignmentsSection({
       {found === null || discovery.failure !== null ? null : found.length === 0 ? (
         <p className="text-sm text-muted-foreground">This credential sees nothing to assign yet.</p>
       ) : (
-        <table className="w-full text-left text-sm">
-          <caption className="py-2 text-left font-medium">Found with this credential</caption>
-          <thead>
-            <tr className="border-b-2 border-border">
-              <th scope="col" className="py-2">
-                Account or app
-              </th>
-              <th scope="col">Project</th>
-            </tr>
-          </thead>
-          <tbody>
-            {found.map((part) => (
-              <tr
-                key={`${part.selector_type}/${part.selector_value}`}
-                className="border-b border-border"
-              >
-                <td className="py-2">{discoveredText(detail.connection.source, part)}</td>
-                <td>
-                  {part.project_id !== null ? (
-                    (part.project_name ?? part.project_id)
-                  ) : (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      aria-label={`Assign ${discoveredText(detail.connection.source, part)}`}
-                      onClick={() => {
-                        onAssign(part);
-                      }}
-                    >
-                      Assign
-                    </Button>
-                  )}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <div className="space-y-2">
+          <h3 className="pt-2 text-sm font-medium">Found with this credential</h3>
+          <ListSearch query={pages.query} onChange={pages.setQuery} />
+          {pages.total === 0 ? (
+            <NoMatches query={pages.query} />
+          ) : (
+            <table className="w-full text-left text-sm">
+              <caption className="sr-only">Found with this credential</caption>
+              <thead>
+                <tr className="border-b-2 border-border">
+                  <th scope="col" className="py-2">
+                    Account or app
+                  </th>
+                  <th scope="col">Project</th>
+                </tr>
+              </thead>
+              <tbody>
+                {pages.items.map((part) => (
+                  <tr
+                    key={`${part.selector_type}/${part.selector_value}`}
+                    className="border-b border-border"
+                  >
+                    <td className="py-2">{discoveredText(detail.connection.source, part)}</td>
+                    <td>
+                      {part.project_id !== null ? (
+                        (part.project_name ?? part.project_id)
+                      ) : (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          aria-label={`Assign ${discoveredText(detail.connection.source, part)}`}
+                          onClick={() => {
+                            onAssign(part);
+                          }}
+                        >
+                          Assign
+                        </Button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+          <ListPager pages={pages} label="Pages of what this credential sees" />
+        </div>
       )}
     </section>
   );
@@ -898,6 +954,9 @@ function StreamsSection({ detail }: { detail: ConnectionDetail }) {
       <p className="text-sm text-muted-foreground">
         What MIA pulls from {c.display_name} and how often.
       </p>
+      {detail.connector_available ? (
+        <SyncEveryControl connectionId={c.connection_id} value={c.sync_every} onSaved={update} />
+      ) : null}
       {detail.streams.length === 0 ? (
         <p className="text-muted-foreground">
           {detail.connector_available
@@ -932,7 +991,17 @@ function StreamsSection({ detail }: { detail: ConnectionDetail }) {
                       />
                     </TableCell>
                     <TableCell className="px-3" data-feed-status="">
-                      {feedStatus(s, detail.errors, detail.connection)}
+                      {feedStatus(
+                        s,
+                        detail.connection,
+                        detail.connection.sync.history?.streams?.[s.name],
+                      )}
+                      <FeedHint hint={feedHint(s)} />
+                      <RetryFailedParts
+                        connectionId={c.connection_id}
+                        stream={s.name}
+                        failed={detail.connection.sync.history?.streams?.[s.name]?.failed ?? 0}
+                      />
                     </TableCell>
                     <TableCell
                       className="px-3"
@@ -942,7 +1011,9 @@ function StreamsSection({ detail }: { detail: ConnectionDetail }) {
                     >
                       {lastSyncText(s.last_success_at)}
                     </TableCell>
-                    <TableCell className="px-3">{scheduleText(s.every)}</TableCell>
+                    <TableCell className="px-3" data-feed-interval="">
+                      <FeedInterval stream={s} syncEvery={c.sync_every} />
+                    </TableCell>
                   </TableRow>
                 ))}
               </TableBody>
@@ -984,9 +1055,23 @@ function StreamsSection({ detail }: { detail: ConnectionDetail }) {
   );
 }
 
+/** A feed's effective schedule and, under it, why (P11.57): Sync every, its floor, its own, publication. */
+function FeedInterval({ stream, syncEvery }: { stream: StreamInfo; syncEvery: string }) {
+  const { schedule, reason } = intervalText(stream, syncEvery);
+  return (
+    <>
+      <span className="block">{schedule}</span>
+      <span className="block text-sm text-muted-foreground">{reason}</span>
+    </>
+  );
+}
+
+const FOLLOW = "";
+
 /**
  * Every feed's schedule as one select and its history settings in words (zero-day lines hidden), saved
- * together with one Save. The default schedule is the connector's own interval; never more often.
+ * together with one Save. The default follows the connection's "Sync every"; a feed's own schedule is
+ * never shorter than its freshness floor (ADR-0038).
  */
 function ScheduleForm({
   streams,
@@ -997,8 +1082,10 @@ function ScheduleForm({
   onSave: (changes: [string, string | null][]) => Promise<void>;
   onCancel: () => void;
 }) {
+  // "" follows "Sync every" (no override); any other value is the feed's own schedule (ADR-0038)
+  const initial = (s: StreamInfo) => (s.overridden ? s.every : FOLLOW);
   const [chosen, setChosen] = useState<Record<string, string>>(() =>
-    Object.fromEntries(streams.map((s) => [s.name, s.every])),
+    Object.fromEntries(streams.map((s) => [s.name, initial(s)])),
   );
   const [busy, setBusy] = useState(false);
   return (
@@ -1009,10 +1096,10 @@ function ScheduleForm({
       onSubmit={(event) => {
         event.preventDefault();
         const changes: [string, string | null][] = streams
-          .filter((s) => chosen[s.name] !== undefined && chosen[s.name] !== s.every)
+          .filter((s) => chosen[s.name] !== undefined && chosen[s.name] !== initial(s))
           .map((s) => {
-            const every = chosen[s.name] ?? s.every;
-            return [s.name, every === s.declared_every ? null : every];
+            const every = chosen[s.name] ?? FOLLOW;
+            return [s.name, every === FOLLOW ? null : every];
           });
         setBusy(true);
         void onSave(changes).finally(() => {
@@ -1030,15 +1117,17 @@ function ScheduleForm({
                 {(id) => (
                   <NativeSelect
                     id={id}
-                    value={chosen[s.name] ?? s.every}
+                    value={chosen[s.name] ?? initial(s)}
                     onChange={(event) => {
                       setChosen({ ...chosen, [s.name]: event.target.value });
                     }}
                   >
+                    <NativeSelectOption value={FOLLOW}>
+                      Follow Sync every (default)
+                    </NativeSelectOption>
                     {scheduleOptions(s).map((every) => (
                       <NativeSelectOption key={every} value={every}>
                         {scheduleText(every)}
-                        {every === s.declared_every ? " (default)" : ""}
                       </NativeSelectOption>
                     ))}
                   </NativeSelect>
@@ -1201,4 +1290,64 @@ function DangerZone({ detail }: { detail: ConnectionDetail }) {
 function joinNames(names: string[]): string {
   if (names.length <= 1) return names.join("");
   return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1] ?? ""}`;
+}
+
+/** How to fix a held feed (P11.39), under its state; source text is rendered as text only (S-08). */
+/**
+ * "Retry failed parts" (P11.44): next to "History import: N parts failed", queues exactly that feed's failed
+ * history parts again (`POST /api/connections/{id}/streams/{stream}/retry-history`).
+ */
+function RetryFailedParts({
+  connectionId,
+  stream,
+  failed,
+}: {
+  connectionId: string;
+  stream: string;
+  failed: number;
+}) {
+  const client = useApi();
+  const update = useConnectionUpdate();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  if (failed <= 0) return null;
+  const run = async () => {
+    setBusy(true);
+    setError(null);
+    const { data, error: refused } = await client.POST(
+      "/api/connections/{connection_id}/streams/{stream}/retry-history",
+      { params: { path: { connection_id: connectionId, stream } } },
+    );
+    setBusy(false);
+    if (data === undefined) {
+      setError(errorMessage(refused, "The failed parts could not be queued again."));
+      return;
+    }
+    update(data);
+  };
+  return (
+    <span className="mt-1 flex flex-col gap-1">
+      <Button
+        variant="outline"
+        size="sm"
+        className="w-fit"
+        disabled={busy}
+        onClick={() => void run()}
+        aria-label={`Retry failed parts: ${feedName(stream)}`}
+      >
+        <RefreshCwIcon aria-hidden="true" />
+        Retry failed parts
+      </Button>
+      {error === null ? null : <ErrorText>{error}</ErrorText>}
+    </span>
+  );
+}
+
+function FeedHint({ hint }: { hint: string | null }) {
+  if (hint === null) return null;
+  return (
+    <span className="block text-xs text-muted-foreground" data-feed-hint="">
+      {hint}
+    </span>
+  );
 }

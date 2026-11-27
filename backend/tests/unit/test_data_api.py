@@ -189,3 +189,12 @@ def test_freshness_shows_each_stream_and_meta_gaps(demo: TestClient) -> None:
     portfolio = demo.get("/api/data/freshness").json()
     assert {g["source"] for g in portfolio["gaps"]} == {"google_ads", "appsflyer"}
     assert demo.get("/api/data/freshness", params={"project": "prj-nope"}).status_code == 400
+
+
+def test_generation_meta_lists_the_published_lake_accounts(demo: TestClient) -> None:
+    """P11.50: "Data available" reads the (source, account) pairs of the published ``meta.pulls``."""
+    meta = demo.app.state.read_service.generation_meta()  # type: ignore[attr-defined]
+    assert meta is not None
+    assert meta.accounts
+    assert {source for source, _ in meta.accounts} == {p.source for p in meta.pulls}
+    assert all(isinstance(account, str) and account for _, account in meta.accounts)

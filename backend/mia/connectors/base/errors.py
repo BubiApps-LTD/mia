@@ -8,11 +8,27 @@ A connector never lets a raw HTTP or library error escape: the base client raise
 
 from collections.abc import Mapping
 from datetime import timedelta
+from typing import Final
 
 from mia.scheduler.runner import RetryLater, StopJob
 
 DEFAULT_RATE_LIMIT_WAIT = timedelta(seconds=60)
 DEFAULT_NOT_PUBLISHED_WAIT = timedelta(hours=1)
+REQUEST_REJECTED_RETRY = timedelta(hours=1)
+"""A single ``RequestRejected`` is retried once after this delay before the stream is held (P11.39)."""
+
+# ``jobs.error_kind`` values (P11.39); ``transient_exhausted`` is set by the scheduler itself
+PERMISSION: Final = "permission"
+CONFIG_UNBOUND: Final = "config_unbound"
+EGRESS: Final = "egress"
+REQUEST_REJECTED: Final = "request_rejected"
+AUTH: Final = "auth"
+UNKNOWN_STREAM: Final = "unknown_stream"
+HOLDING_KINDS: Final[frozenset[str]] = frozenset(
+    {PERMISSION, CONFIG_UNBOUND, EGRESS, REQUEST_REJECTED, UNKNOWN_STREAM}
+)
+"""Error kinds that put only the affected stream on a "Needs attention" hold. ``auth`` holds the whole
+connection (``auth_error``, J-09) and ``transient_exhausted`` is not permanent, so neither holds a stream."""
 
 
 class ConnectorError(Exception):
@@ -90,17 +106,59 @@ class RequestRejected(ConnectorError):  # noqa: N818 - shared error kind name
         self.headers: Mapping[str, str] = dict(headers or {})
 
 
+def error_kind(error: ConnectorError) -> str | None:
+    """The ``jobs.error_kind`` of a permanent connector error, ``None`` for one that is retried.
+
+    The same classes the source card's ``readable_error`` tells apart (``ReadableError.kind``), so the
+    panel's card and the job queue share one taxonomy (P11.39)."""
+    if isinstance(error, PermissionMissing):
+        return PERMISSION
+    if isinstance(error, AuthError):
+        return AUTH
+    if isinstance(error, EgressRefused):
+        return EGRESS
+    if isinstance(error, RequestRejected):
+        return REQUEST_REJECTED
+    if isinstance(error, UnknownStream):
+        return UNKNOWN_STREAM
+    return None
+
+
+def hold_hint(kind: str, source: str) -> str:
+    """The fix hint of a stream held for ``kind`` (P11.39); ``source`` is the connector's display name."""
+    hints = {
+        PERMISSION: f"Grant the permission named in the reason in {source}, then press Test.",
+        CONFIG_UNBOUND: "Bind a part of this connection to a project, or switch this feed off.",
+        EGRESS: "This MIA version calls a host this connector may not reach; update MIA or report it.",
+        REQUEST_REJECTED: (
+            f"{source} refused the request twice. Check the reason, then press Sync now; "
+            "update MIA if it repeats."
+        ),
+        UNKNOWN_STREAM: "This MIA version cannot read this feed; update MIA.",
+    }
+    return hints.get(kind, "Check the reason, then press Test or Sync now.")
+
+
 def job_signal(error: ConnectorError) -> Exception:
     """What the scheduler does with a job that ended in ``error``.
 
-    Rate limits and unpublished reports wait without using an attempt (``RetryLater``); credential,
-    permission, egress, request and unknown-stream errors fail at once (``StopJob``); transient errors are
+    Rate limits and unpublished reports wait without using an attempt (``RetryLater``; a rate limit holds
+    back the whole source, an unpublished report only its own job); credential,
+    permission, egress, request and unknown-stream errors fail at once (``StopJob`` with their
+    ``error_kind``; a request error is re-queued once first); transient errors are
     re-raised as they are, so the scheduler's backoff applies.
     """
     if isinstance(error, RateLimited):
         return RetryLater(error.retry_after or DEFAULT_RATE_LIMIT_WAIT, f"rate limited: {error}")
     if isinstance(error, NotPublished):
-        return RetryLater(error.retry_after or DEFAULT_NOT_PUBLISHED_WAIT, f"not published yet: {error}")
+        # only this job waits: the source's other streams and days stay dispatchable (P11.34)
+        return RetryLater(
+            error.retry_after or DEFAULT_NOT_PUBLISHED_WAIT,
+            f"not published yet: {error}",
+            penalize_source=False,
+        )
     if isinstance(error, AuthError | EgressRefused | RequestRejected | UnknownStream):
-        return StopJob(f"{type(error).__name__}: {error}")
+        # P11.39: one RequestRejected is retried once before the stream is held
+        retry = REQUEST_REJECTED_RETRY if isinstance(error, RequestRejected) else None
+        return StopJob(f"{type(error).__name__}: {error}", kind=error_kind(error), retry_once=retry)
     return error

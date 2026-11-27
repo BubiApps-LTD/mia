@@ -30,12 +30,14 @@ from mia.actions.proposals import ProposalService
 from mia.actions.recovery import recover
 from mia.backup import daily_backup
 from mia.connectors.base.live import LiveEntity
+from mia.connectors.base.spec import ConnectorSpec
 from mia.connectors.pulls import ConnectionPulls, named_lake_accounts, shipped_connectors
 from mia.connectors.registry import connector_by_id
 from mia.datadir import service_lock
+from mia.lake.maintenance import close_windows, maintenance_handler
 from mia.mcp.action_tools import ActionToolService
 from mia.mcp.audit import AuditLog
-from mia.mcp.ga4_tool import Ga4QueryService, refresh_warehouse
+from mia.mcp.ga4_tool import REFRESH_LOCK, Ga4QueryService, refresh_warehouse
 from mia.mcp.reader import ReadService, generation_path
 from mia.mcp.repo_tools import RepoToolService
 from mia.mcp.server import MCP_PATH, apply_public_url, build_server, mount_app
@@ -46,7 +48,7 @@ from mia.oauth.server import OAuthTokenVerifier, protect_mcp
 from mia.oauth.server import router as oauth_router
 from mia.panel_api import router as panel_router
 from mia.panel_api import validation_error
-from mia.panel_api.logs import LogBuffer
+from mia.panel_api.logs import LogBuffer, configure_logging
 from mia.panel_api.proxy import parse_trusted_proxies, trust_proxies
 from mia.panel_api.proxy import trusted_proxies as configured_trusted_proxies
 from mia.panel_api.security import LoginRateLimiter, PanelAuth
@@ -55,17 +57,20 @@ from mia.panel_api.spa import mount_spa
 from mia.panel_api.spa import panel_dir as configured_panel_dir
 from mia.repos import REPO_BUCKET, RepoSync
 from mia.repos.read import RepoReader
-from mia.scheduler import Handler, JobKind, JobQueue, Scheduler, StreamPlan
+from mia.runtime import raise_nofile
+from mia.scheduler import BucketPolicy, Handler, Job, JobKind, JobQueue, Scheduler, StreamPlan
 from mia.state import data_dir as configured_data_dir
 from mia.state import open_state, state_path
 from mia.state.connections import credential_record_id, write_credential_record_id
 from mia.state.records import SqliteRecordStore
-from mia.state.settings import public_url, read_deny
+from mia.state.settings import dispatch_limits, public_url, read_deny
 from mia.state.setup import mark_master_key_generated
 from mia.supervisor import QueryWorkerSupervisor
 from mia.upgrade import check_for_update, models_changed, prepare_startup
 from mia.vault import MASTER_KEY_PATH_ENV, REDACTOR, Vault, install_log_redaction, load_master_key
 from mia.vault import master_key_path as configured_master_key_path
+from mia.warehouse.publish_state import PUBLISH_BACKOFF, PublishDeferredError
+from mia.warehouse.publisher import Publisher
 
 __all__ = ["MASTER_KEY_PATH_ENV", "RUN_SCHEDULER", "create_app"]
 
@@ -75,6 +80,8 @@ RUN_SCHEDULER = True
 """Whether ``create_app()`` runs the in-process scheduler by default; the test suite switches it off so no
 test reaches github.com, and a test of the wiring passes ``scheduler=True``."""
 SCHEDULER_POLL: Final = timedelta(seconds=30)
+PUBLISH_POLL: Final = timedelta(seconds=5)
+"""How often the warehouse publisher checks whether the lake has unpublished writes to publish (P11.33)."""
 RECONCILE_EVERY: Final = timedelta(minutes=5)
 BACKUP_CHECK_EVERY: Final = timedelta(hours=1)
 """How often the scheduler checks whether the daily local backup is due (P10.05)."""
@@ -84,6 +91,29 @@ service looks every ``BACKUP_CHECK_EVERY`` whether the last answer is that old."
 """How often actions of unknown outcome are reconciled with a live read (P9.03); also once on startup."""
 APPROVAL_KEY_RECORD: Final = "writes.approval_key"
 SCHEDULER_STOP_WAIT: Final = 30.0  # seconds a stopping app waits for running jobs (T-02: the rest re-run)
+
+
+def _resets_publish_backoff(handle: Handler) -> Handler:
+    """A lake maintenance run can remove the cause of a failing publish (for example too many files), so the
+    next rebuild is tried at once (P11.32)."""
+
+    async def run(job: Job) -> None:
+        try:
+            await handle(job)
+        finally:
+            PUBLISH_BACKOFF.reset()
+
+    return run
+
+
+def dispatch_policy(pulls: ConnectionPulls) -> Callable[[str, JobKind], BucketPolicy]:
+    """The scheduler's job-dispatch policy (P11.36): ``REPO_BUCKET`` for repo syncs only; every other job of
+    a connection follows its connector's ``dispatch`` policy (``CONNECTOR_DISPATCH`` by default)."""
+
+    def policy(source_id: str, kind: JobKind) -> BucketPolicy:
+        return REPO_BUCKET if kind is JobKind.REPO_SYNC else pulls.dispatch_policy(source_id)
+
+    return policy
 
 
 def create_app(
@@ -103,9 +133,11 @@ def create_app(
     ``trusted_proxies`` (default ``$MIA_TRUSTED_PROXIES``, empty) lists the reverse proxies whose forwarded
     client address and scheme are honoured (P2.15); a malformed entry stops startup. ``scheduler`` (default
     ``RUN_SCHEDULER``) runs the in-process scheduler (ADR-0004) with the hourly repo syncs (P8.02) and the
-    saved connections' pulls (P11.13).
+    saved connections' pulls (P11.13) and the daily lake maintenance (P11.30).
     """
     install_log_redaction()  # S-01: every log record of the process is scrubbed of known secrets
+    configure_logging()  # P11.48: quiet httpx/httpcore and format stderr with UTC time, level and logger
+    raise_nofile()  # P11.29: before the query worker is spawned, so it inherits the raised limit
     proxies = (
         parse_trusted_proxies(trusted_proxies)
         if trusted_proxies is not None
@@ -170,12 +202,14 @@ def create_app(
         return sealed_values(write_credential_record_id(connection_id))
 
     app_ref: dict[str, FastAPI] = {}
+    # P11.33: the one warehouse publisher of the writer; every publish goes through it (and the refresh lock)
+    publisher = Publisher(lambda engine: refresh_warehouse(folder, engine), folder / "lake")
     ga4 = Ga4QueryService(
         lambda: app_state.get("engine"),
         reader,
         folder / "lake",
         credential,
-        lambda engine: refresh_warehouse(folder, engine),
+        publisher.publish,
     )
     # P8.02: repo sync into <data>/repos; sync_request runs one repository's sync now. The token comes from
     # the GitHub connection's vault record (U-08) and reaches git only through its scrubbed environment.
@@ -313,9 +347,12 @@ def create_app(
         # P10.06: the models changed with the upgrade; the old generation keeps serving until the rebuilt
         # one is published (the pointer switch is atomic, ADR-0022).
         try:
-            n = await anyio.to_thread.run_sync(refresh_warehouse, folder, engine)
+            n = await anyio.to_thread.run_sync(publisher.publish, engine)
             log.info("the warehouse was rebuilt with this version's models: generation %s", n)
+        except PublishDeferredError as exc:
+            log.warning("the background rebuild after the upgrade was skipped: %s", exc)
         except Exception:
+            # P11.32: refresh_warehouse recorded the failure (sync_status and the panel say publishing fails)
             log.exception("the background rebuild after the upgrade failed; the old generation keeps serving")
 
     async def reconcile_loop(stop: asyncio.Event) -> None:
@@ -326,12 +363,37 @@ def create_app(
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(stop.wait(), RECONCILE_EVERY.total_seconds())
 
+    def sync_vault() -> Vault | None:
+        engine = app_state.get("engine")
+        key = getattr(getattr(app_ref.get("app"), "state", None), "master_key", None)
+        if engine is None or key is None:
+            return None
+        return Vault(key.key, SqliteRecordStore(engine))
+
+    def sync_specs() -> dict[str, ConnectorSpec]:
+        configured = getattr(getattr(app_ref.get("app"), "state", None), "connector_specs", None)
+        if configured is not None:
+            return dict(configured)
+        return {
+            cid: spec
+            for cid, c in pull_connectors().items()
+            if isinstance(spec := getattr(c, "spec", None), ConnectorSpec)
+        }
+
+    # P11.47: sync_status names the streams that never sync (binding wait, no-op stream) from these
+    reader.configure_sources(sync_specs, pull_connectors)
     mcp_server = build_server(
         verifier,
         reader,
         audit,
         ga4,
-        SyncRequestService(repo_sync),
+        SyncRequestService(
+            repo_sync,
+            vault=sync_vault,
+            specs=sync_specs,
+            connectors=pull_connectors,
+            publisher=publisher,
+        ),
         RepoToolService(repo_reader),
         ActionToolService(proposals, reader),
     )
@@ -381,6 +443,7 @@ def create_app(
         backup_task: asyncio.Task[None] | None = None
         update_task: asyncio.Task[None] | None = None
         rebuild_task: asyncio.Task[None] | None = None
+        publish_task: asyncio.Task[None] | None = None
         # Whether this process's scheduler pulls connectors: only then does a passed connection test plan
         # the first sync (P13.31).
         app.state.pulls_connectors = False
@@ -388,17 +451,25 @@ def create_app(
             # ADR-0004: the scheduler runs in this process. It runs only the kinds it has a handler for: the
             # repo syncs (P8.02: first clone, hourly fetch, removal of clones no project binds any more) and
             # the connections' pulls (P11.13: scheduled, "Sync now", backfill and gap fill; P11.14: backfill
-            # queued on the first plan, daily gap scan), each followed by the warehouse run; the credential
+            # queued on the first plan, daily gap scan), published by the warehouse publisher; the credential
             # is decrypted here, in the writer (T-01, U-06, U-08).
-            pulls = ConnectionPulls(
-                app.state.state_engine,
-                folder / "lake",
-                credential,
-                pull_connectors,
-                lambda engine: refresh_warehouse(folder, engine),
-            )
-            handlers: dict[JobKind, Handler] = {JobKind.REPO_SYNC: repo_sync.handle, **pulls.handlers()}
+            pulls = ConnectionPulls(app.state.state_engine, folder / "lake", credential, pull_connectors)
+            handlers: dict[JobKind, Handler] = {
+                JobKind.REPO_SYNC: repo_sync.handle,
+                **pulls.handlers(),
+                # P11.30 (V-08): daily compaction, retention and release of replaced files, under the
+                # warehouse refresh lock; queued on the first tick and then once a day
+                JobKind.LAKE_MAINTENANCE: _resets_publish_backoff(
+                    maintenance_handler(
+                        folder / "lake",
+                        app.state.state_engine,
+                        close_after_days=lambda: close_windows(pull_connectors().values()),
+                        lock=REFRESH_LOCK,
+                    )
+                ),
+            }
             app.state.pulls_connectors = JobKind.PULL in handlers
+            max_concurrency, max_background = dispatch_limits(app.state.state_engine)
             repo_scheduler = Scheduler(
                 JobQueue(app.state.state_engine),
                 handlers,
@@ -406,10 +477,20 @@ def create_app(
                 coverage=pulls,  # P11.14: the daily gap scan of each connection's own days
                 held=pulls.held(),
                 planners=[plan_repo_syncs],
-                default_bucket=REPO_BUCKET,
+                # P11.36: a connection's jobs follow its connector's dispatch policy; repo syncs keep theirs
+                policy=dispatch_policy(pulls),
+                max_concurrency=max_concurrency,
+                max_background=max_background,
                 only_handled=True,
+                stopped=pulls.on_stopped,  # P11.39: a permanent error holds only the affected stream
+                history_paused=pulls.history_paused(),  # P11.55: a paused history import's chunks wait
             )
             loop_task = asyncio.create_task(run_scheduler_loop(repo_scheduler, stop))
+            # P11.33: the pulls only mark the lake dirty; the publisher publishes the coalesced writes when
+            # the pull queue is idle, at the latest after the cap, and after a "Sync now" once its pulls end
+            publisher.held = pulls.held()
+            publisher.history_paused = pulls.history_paused()
+            publish_task = asyncio.create_task(publisher.run(app.state.state_engine, stop, PUBLISH_POLL))
             backup_task = asyncio.create_task(backup_loop(stop))
             update_task = asyncio.create_task(update_check_loop(app.state.state_engine, stop))
             if models_changed(app.state.state_engine):
@@ -429,7 +510,7 @@ def create_app(
                 # Jobs still running after the wait go back to the queue on the next start (T-02).
                 with contextlib.suppress(TimeoutError, asyncio.CancelledError):
                     await asyncio.wait_for(loop_task, SCHEDULER_STOP_WAIT)
-            for task in (backup_task, update_task, rebuild_task):
+            for task in (backup_task, update_task, rebuild_task, publish_task):
                 if task is not None:
                     with contextlib.suppress(TimeoutError, asyncio.CancelledError):
                         await asyncio.wait_for(task, SCHEDULER_STOP_WAIT)
@@ -448,6 +529,9 @@ def create_app(
     )
     app_ref["app"] = app
     app.state.mcp_server = mcp_server
+    # "Sync now" asks the publisher for a publish; a project deletion publishes through it (P11.33)
+    app.state.publisher = publisher
+    app.state.ga4_query = ga4  # source_query_ga4 publishes its answer through the same publisher
     # P2.07: the panel's fixed warehouse reads (Unassigned) go through the same query worker (T-01).
     app.state.query_worker = worker
     # P2.08: the Data page reads through the MCP read service: the same compiler and sandbox (S-02, U-09).

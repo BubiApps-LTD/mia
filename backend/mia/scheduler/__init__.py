@@ -7,7 +7,7 @@ oldest at low priority and a daily gap scan that re-queues missing days or recor
 """
 
 from mia.scheduler.buckets import BucketPolicy, SourceBucket
-from mia.scheduler.gaps import Coverage, ScanResult, scan_all, scan_stream
+from mia.scheduler.gaps import Coverage, ScanResult, scan_all, scan_coverage, scan_stream
 from mia.scheduler.model import (
     GapStatus,
     Job,
@@ -41,5 +41,6 @@ __all__ = [
     "backoff",
     "chunks_newest_first",
     "scan_all",
+    "scan_coverage",
     "scan_stream",
 ]

@@ -75,13 +75,14 @@ from mia.connectors.google_ads.history import (
     CHANGE_EVENT_LIMIT,
     CHANGE_EVENTS_SCHEMA,
     CHANGE_EVENTS_STREAM,
+    change_bounds,
     change_event_query,
     change_rows,
-    day_start,
+    change_window,
     local_moment,
+    local_now,
     lookback_days,
     sort_rows,
-    window_end,
 )
 from mia.connectors.google_ads.live import (
     EntityNotFoundError,
@@ -422,8 +423,13 @@ class GoogleAdsConnector:
         ``change_event_limit``, each continued from the last change time of a full page."""
         tokens, customer, login = self._session()
         tz_name = await self.time_zone(client)
+        now = self._now()
+        now_local = local_now(now, tz_name)
+        clamped = change_window(start, end, now, tz_name)
+        if clamped is None:
+            return []  # wholly outside Google's 30 days (or after local today): nothing to ask for
         campaigns = await self.app_campaigns(client)
-        since, until = day_start(start), window_end(end)
+        since, until = change_bounds(*clamped, now_local)
         seen: dict[str, list[Row]] = {}
         while True:
             query = change_event_query(since, until, self.change_event_limit)
@@ -449,8 +455,14 @@ class GoogleAdsConnector:
         """One pull per window chunk of ``[start, end]`` of the change history: each replaces the account
         days of its window in full (V-02). Google keeps 30 days: pull at least daily (V-06)."""
         window = self.spec.stream(CHANGE_EVENTS_STREAM).max_window_days
+        # P11.42: clamp at execution time in the account's time zone, so a window built from the UTC date at
+        # enqueue (or one that waited in the queue) never starts beyond Google's 30 days; the clamped window
+        # is what the pull records
+        clamped = change_window(start, end, self._now(), await self.time_zone(client))
+        if clamped is None:
+            return []
         records = []
-        for first, last in split_window(start, end, window):
+        for first, last in split_window(*clamped, window):
             rows = await self.read_change_events(client, first, last)
             meta = PullMeta(
                 source=SOURCE,

@@ -392,7 +392,10 @@ async def test_sync_status_and_entity_history(site: dict[str, str]) -> None:
     status = ok(await call(site, "puzzle", "sync_status", project=PUZZLE))
     assert status["scope"] == PUZZLE
     assert status["streams"]
-    assert all(s["last_pull"] for s in status["streams"])
+    # P11.47: a stream MIA never pulls is listed with its reason and no pulls; every other one was pulled
+    assert all(s["last_pull"] for s in status["streams"] if s["will_not_sync"] is None)
+    never = {s["stream"]: s["will_not_sync"] for s in status["streams"] if s["will_not_sync"]}
+    assert never["webhook_events"].startswith("not scheduled: ")
     sources = {s["source"] for s in status["streams"]}
     assert "revenuecat" in sources
     only = ok(await call(site, "all", "sync_status", project="portfolio", source="meta_ads"))

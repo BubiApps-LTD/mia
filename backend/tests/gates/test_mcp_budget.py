@@ -17,6 +17,7 @@ that puts provenance last. Since P3.06 they also run against the real ``mia.mcp.
 import math
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 
 import pytest
 
@@ -141,3 +142,40 @@ def test_real_renderer_stays_in_budget() -> None:
 )
 def test_checks_fail_on_a_broken_renderer(probe: Render, caught: str) -> None:
     assert caught in violations(probe)
+
+
+def test_fifty_tracked_jobs_fit_the_default_budget(tmp_path: Path) -> None:
+    """P11.47: ``sync_status`` with the most ``job_ids`` (50 failed jobs of 50 streams with long errors)
+    stays within the maximum budget (about 20,000 tokens): a tracked job's error is cut, and only the
+    tracked jobs' streams are listed."""
+    import json
+    from datetime import UTC, datetime
+
+    from mia.mcp.reader import MAX_JOB_IDS, Caller, ReadService
+    from mia.scheduler import JobKind, JobQueue, Priority
+    from mia.state import open_state
+    from mia.state.projects import ProjectStore
+
+    now = datetime(2026, 11, 27, 10, 0, tzinfo=UTC)
+    engine = open_state(tmp_path / "state.sqlite")
+    try:
+        projects = ProjectStore(engine)
+        projects.create_project("Project A", project_id="prj-a")
+        projects.add_connection(
+            "conn-a", source="meta_ads", level="project", display_name="A", owner_project_id="prj-a"
+        )
+        queue = JobQueue(engine)
+        ids = []
+        for i in range(MAX_JOB_IDS):
+            job_id = queue.enqueue(
+                JobKind.PULL, "conn-a", f"stream_{i:02d}", priority=Priority.MANUAL, now=now
+            )
+            assert job_id is not None
+            queue.fail(job_id, now, "HTTP 400: " + "x" * 2_000)
+            ids.append(job_id)
+        reader = ReadService(lambda: engine, lambda: None, clock=lambda: now)
+        status = reader.sync_status(Caller("tok", ("read",), ("prj-a",)), "prj-a", job_ids=ids)
+        assert len(status["jobs"]) == MAX_JOB_IDS
+        assert tokens(json.dumps(status)) <= MAX_BUDGET
+    finally:
+        engine.dispose()

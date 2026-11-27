@@ -31,6 +31,7 @@ from mia.connectors.base.http import (
     make_client,
 )
 from mia.connectors.base.live import EntityNotFoundError, LiveEntity
+from mia.connectors.base.plannable import ConnectionFacts, not_plannable
 from mia.connectors.base.ratelimit import RequestBucket
 from mia.connectors.base.retry import RETRY_TABLE, Outcome, RetryRule, classify, requested_wait
 from mia.connectors.base.spec import (
@@ -62,6 +63,7 @@ __all__ = [
     "AuthType",
     "BadResponse",
     "Category",
+    "ConnectionFacts",
     "ConnectionLevel",
     "ConnectorError",
     "ConnectorSpec",
@@ -97,6 +99,7 @@ __all__ = [
     "job_signal",
     "load_spec",
     "make_client",
+    "not_plannable",
     "parse_spec",
     "pull_window",
     "requested_wait",

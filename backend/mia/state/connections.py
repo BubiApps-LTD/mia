@@ -2,11 +2,17 @@
 
 """What the Connections page (P2.05) keeps and reads per connection in ``state.sqlite``.
 
-- **Stream settings** (``connection_streams``): a stream of a connection can be switched off or pulled
-  less often than its connector declares. No row means the declaration applies. ``plans`` turns a
-  connector's stream declarations into the scheduler's ``StreamPlan`` list with these settings applied: a
-  switched-off stream gets no plan, an override replaces ``schedule.every``. An override is never shorter
-  than the declared interval, so the panel cannot spend more of a source's quota than the connector plans.
+- **Sync every** (``connections.sync_every_seconds``, ADR-0038): how often the connection's streams are
+  pulled, 1 to 24 hours; NULL means the default of 3 hours.
+- **History import** (``connections.history_paused`` and ``history_depth_days``, P11.55): the owner can pause
+  the connection's history import (its backfill chunks stay queued and the dispatcher skips them) and limit
+  how many days back it reaches (NULL: the connector's declared depth; never deeper than that).
+- **Stream settings** (``connection_streams``): a stream of a connection can be switched off or given its
+  own interval. No row means "Sync every" applies. ``plans`` turns a connector's stream declarations into
+  the scheduler's ``StreamPlan`` list with these settings applied: a switched-off stream gets no plan, and
+  each plan's interval is ``max(Sync every, freshness floor)`` or the stream's override, which wins but is
+  never shorter than the floor (``StreamPlan.freshness_floor``: 1 day for a daily-published stream).
+  ``interval_reason`` and ``publication_moment`` say why, for the panel (P11.57).
 - **Activity** (from the scheduler's ``jobs`` table, whose ``source_id`` is the connection ID: an
   account-level connection is pulled once, blueprint §3.4): backfill progress per stream, the last
   successful pull (per stream, and per connection for the list's "Last sync") and the most recent
@@ -15,12 +21,24 @@
   pull and each stream's ``next_due`` from the scheduler's ``stream_schedule``. The panel turns this into
   the data-readiness line (key verified, first sync queued or running, data available); nothing here is a
   business metric (U-01).
+- **Stream health** (P11.37): two lanes per stream. The incremental lane is the stream's scheduled or
+  manual ``pull`` jobs only; its newest finished pull gives the stream's one health (``ok``, ``failed``,
+  ``retrying`` while a pull of the same stream is queued or running after a failure, ``never_synced``;
+  ``needs_attention`` while a permanent error holds the stream, P11.39, ``mia.state.holds``). Backfill and
+  gap-fill parts form the history lane (done, failed, pending, oldest day reached, parts finished in the
+  last hour): a history success never clears a pull failure and a history failure never fails the stream,
+  so the health does not flip while backfill chunks start and stop.
 - **Credential record**: the vault record ID of a connection's credential. The value is only ever
   replaced, never read back for display (U-08).
 - **Write credential record** (D-13, P9.05): an ad network connection's write-scoped credential is a
   separate vault record, created only by the panel's "Enable writes" step and removed by "Disable writes".
   Its existence is what "writes are enabled for the connection" means; proposals and the approval engine
   check it, and only the dispatcher reads its value.
+- **Credential fields** (P11.52, ``settings`` key ``connections.credential_fields.<connection id>``): the
+  names of the saved read credential's fields that hold a value, never a value (U-08). Written when the
+  credential is saved and when a pull reads it; the scheduler hands them to a connector's ``plannable``
+  hook, so a stream that cannot have data (RevenueCat ``transactions`` without an export bucket) is not
+  scheduled without decrypting the credential.
 - **Lake accounts** (``connection_lake_accounts``, KARAR review r1): the lake accounts a connection's pulls
   wrote (``record_lake_account``, from the app's pull handler). Deleting a project leaves its own
   connections' accounts out of the warehouse (``mia.state.project_deletion``).
@@ -34,7 +52,19 @@ from typing import Final, Literal
 from sqlalchemy import Engine, case, exists, func, literal, or_, select
 from sqlalchemy.dialects.sqlite import insert
 
-from mia.scheduler.model import JobKind, JobStatus, StreamPlan, from_text
+from mia.connectors.base.scope import NOTHING_BOUND_TEXT
+from mia.scheduler.model import (
+    DAILY_FLOOR,
+    DEFAULT_SYNC_EVERY,
+    SYNC_EVERY_MAX,
+    SYNC_EVERY_MIN,
+    JobKind,
+    JobStatus,
+    StreamPlan,
+    from_text,
+    to_text,
+)
+from mia.state.holds import StreamHoldStore
 from mia.state.projects import ProjectModelError, ProjectNotFoundError
 from mia.state.records import SqliteRecordStore, credential_record_id
 from mia.state.schema import (
@@ -44,17 +74,28 @@ from mia.state.schema import (
     jobs,
     stream_schedule,
 )
+from mia.state.settings import get_setting, set_setting
 
 __all__ = [
+    "FAILING",
     "RECENT_ERRORS",
     "BackfillProgress",
     "ConnectionActivity",
     "ConnectionStreamStore",
+    "HistoryProgress",
+    "HistorySettings",
+    "IntervalReason",
     "JobFailure",
+    "StreamHealth",
     "StreamSetting",
     "SyncActivity",
     "credential_record_id",
+    "effective_plan",
+    "interval_reason",
+    "publication_moment",
+    "record_credential_fields",
     "record_lake_account",
+    "saved_credential_fields",
     "write_credential_record_id",
     "writes_enabled",
 ]
@@ -62,11 +103,36 @@ __all__ = [
 RECENT_ERRORS: Final = 10
 _DATA_PULLS: Final = (JobKind.PULL, JobKind.BACKFILL, JobKind.GAP_FILL)
 """Job kinds that write a source's data to the lake (not gap scans, maintenance or repo syncs)."""
+_HISTORY: Final = (JobKind.BACKFILL, JobKind.GAP_FILL)
+"""The history lane (P11.37): parts of the past, never the stream's health."""
+
+StreamHealth = Literal["ok", "failed", "needs_attention", "retrying", "never_synced"]
+"""A stream's one health from its incremental lane (scheduled or manual pulls only, P11.37)."""
+FAILING: Final[frozenset[str]] = frozenset({"failed", "retrying"})
+"""Healths whose newest finished pull failed: they count as a failed feed."""
 
 
 def write_credential_record_id(connection_id: str) -> str:
     """The vault record of the connection's write-scoped credential (D-13); absent until "Enable writes"."""
     return f"connection_write.{connection_id}"
+
+
+CREDENTIAL_FIELDS_KEY: Final = "connections.credential_fields."
+"""``settings`` key prefix (``+ connection id``): a connection's filled credential field names (P11.52)."""
+
+
+def record_credential_fields(engine: Engine, connection_id: str, values: Mapping[str, object]) -> None:
+    """Note which fields of the connection's saved read credential hold a value (names only, U-08)."""
+    names = sorted(str(k) for k, v in values.items() if v is not None and str(v).strip())
+    key = CREDENTIAL_FIELDS_KEY + connection_id
+    if get_setting(engine, key) != names:
+        set_setting(engine, key, names)
+
+
+def saved_credential_fields(engine: Engine, connection_id: str) -> frozenset[str] | None:
+    """The filled field names of the connection's saved credential; ``None`` when not recorded yet."""
+    stored = get_setting(engine, CREDENTIAL_FIELDS_KEY + connection_id)
+    return frozenset(str(n) for n in stored) if isinstance(stored, list) else None
 
 
 def record_lake_account(engine: Engine, connection_id: str, source: str, account_id: str) -> bool:
@@ -97,7 +163,61 @@ def writes_enabled(engine: Engine, connection_id: str) -> bool:
 class StreamSetting:
     enabled: bool = True
     every: timedelta | None = None
-    """Schedule override; ``None`` means the connector's declared interval."""
+    """Schedule override; ``None`` means the connection's "Sync every" (ADR-0038)."""
+
+
+def effective_plan(plan: StreamPlan, sync_every: timedelta, override: timedelta | None = None) -> StreamPlan:
+    """The plan with its effective interval (ADR-0038): the stream's override, else ``Sync every``, never
+    shorter than the stream's freshness floor (which stays fixed on the returned plan)."""
+    floor = plan.freshness_floor()
+    every = max(override if override is not None else sync_every, floor)
+    return replace(plan, every=every, min_every=floor)
+
+
+@dataclass(frozen=True)
+class HistorySettings:
+    """A connection's history import controls (P11.55)."""
+
+    paused: bool = False
+    """Its backfill chunks stay queued; scheduled pulls, gap fills and "Sync now" are unaffected."""
+    depth_days: int | None = None
+    """How many days back the import reaches; ``None`` means each stream's declared depth."""
+
+    def depth_for(self, declared_days: int) -> int:
+        """A stream's effective history depth: its declared depth, limited by the connection's."""
+        return declared_days if self.depth_days is None else min(declared_days, self.depth_days)
+
+
+IntervalReason = Literal["sync_every", "freshness_floor", "override", "publication"]
+"""Why a stream's effective interval is what it is (P11.57): the connection's "Sync every", the stream's
+freshness floor, its own override, or its once-a-day publication time."""
+
+
+def interval_reason(
+    plan: StreamPlan, sync_every: timedelta, override: timedelta | None = None
+) -> IntervalReason:
+    """Why ``effective_plan(plan, sync_every, override).every`` is that interval (P11.57, ADR-0038).
+
+    An override at or above the floor wins (``override``); otherwise a daily-published stream pulled once a
+    day lands after its publication moment (``publication``); an intraday stream follows "Sync every"
+    unless its floor is longer (``freshness_floor``), as does a daily stream whose floor exceeds a day."""
+    floor = plan.freshness_floor()
+    if override is not None and override >= floor:
+        return "override"
+    effective = max(sync_every, floor)
+    if plan.publishes_daily:
+        return "publication" if effective <= DAILY_FLOOR else "freshness_floor"
+    return "sync_every" if sync_every >= floor else "freshness_floor"
+
+
+def publication_moment(plan: StreamPlan) -> tuple[str, str] | None:
+    """A daily-published stream's local pull moment (publication time + grace, ``HH:MM``) and its IANA
+    time zone; ``None`` for an intraday stream. Midnight UTC when the source declares no time (ADR-0038)."""
+    if not plan.publishes_daily:
+        return None
+    start = plan.publication_time.hour * 60 + plan.publication_time.minute if plan.publication_time else 0
+    minutes = (start + int(plan.publication_grace.total_seconds()) // 60) % (24 * 60)
+    return f"{minutes // 60:02d}:{minutes % 60:02d}", plan.publication_tz or "UTC"
 
 
 @dataclass(frozen=True)
@@ -108,6 +228,19 @@ class BackfillProgress:
     done: int = 0
     failed: int = 0
     pending: int = 0  # queued or running
+
+
+@dataclass(frozen=True)
+class HistoryProgress:
+    """A stream's history lane (backfill and gap-fill parts, P11.37): queue counts only, never a metric."""
+
+    done: int = 0
+    failed: int = 0
+    pending: int = 0  # queued or running
+    oldest_day: date | None = None
+    """The oldest ``window_start`` of a finished successful part."""
+    finished_last_hour: int = 0
+    """Parts that finished (done or failed) in the hour before the read."""
 
 
 @dataclass(frozen=True)
@@ -139,7 +272,15 @@ class SyncActivity:
     ``meta.pulls`` is keyed by source and vendor account, not by connection, so the warehouse alone
     cannot say which connection a day came from (U-09)."""
     failed_streams: frozenset[str] = frozenset()
-    """Streams whose newest finished data pull failed: no successful pull after it (P13.25, "Sync failed")."""
+    """Streams whose newest finished incremental pull failed (health ``failed`` or ``retrying``, P11.37)."""
+    health: Mapping[str, StreamHealth] = field(default_factory=dict)
+    """Per stream, its health from the incremental lane; a stream missing here is ``never_synced``."""
+    incremental: Mapping[str, Literal["queued", "running"]] = field(default_factory=dict)
+    """Per stream with a scheduled or manual pull queued: ``running`` while one runs, else ``queued``."""
+    last_pull_success: Mapping[str, datetime] = field(default_factory=dict)
+    """Per stream, the newest finished successful scheduled or manual pull."""
+    history: Mapping[str, HistoryProgress] = field(default_factory=dict)
+    """Per stream, its backfill and gap-fill parts."""
 
 
 @dataclass(frozen=True)
@@ -172,17 +313,92 @@ class ConnectionStreamStore:
             for r in rows
         }
 
+    def sync_every(self, connection_id: str) -> timedelta:
+        """The connection's "Sync every" (ADR-0038); the default 3 hours while none is saved."""
+        with self._engine.connect() as conn:
+            value = conn.execute(
+                select(connections.c.sync_every_seconds).where(connections.c.connection_id == connection_id)
+            ).scalar_one_or_none()
+        return timedelta(seconds=value) if value is not None else DEFAULT_SYNC_EVERY
+
+    def set_sync_every(self, connection_id: str, every: timedelta | None) -> timedelta:
+        """Save the connection's "Sync every" (1 to 24 hours); ``None`` goes back to the default."""
+        if every is not None and not SYNC_EVERY_MIN <= every <= SYNC_EVERY_MAX:
+            low, high = (int(b.total_seconds()) // 3600 for b in (SYNC_EVERY_MIN, SYNC_EVERY_MAX))
+            raise ProjectModelError(f"Sync every must be between {low} and {high} hours")
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                connections.update()
+                .where(connections.c.connection_id == connection_id)
+                .values(sync_every_seconds=int(every.total_seconds()) if every is not None else None)
+            )
+            if result.rowcount == 0:
+                raise ProjectNotFoundError(f"connection {connection_id} does not exist")
+        return every if every is not None else DEFAULT_SYNC_EVERY
+
+    def history(self, connection_id: str) -> HistorySettings:
+        """The connection's history import controls (P11.55); the defaults for an unknown connection."""
+        with self._engine.connect() as conn:
+            row = conn.execute(
+                select(connections.c.history_paused, connections.c.history_depth_days).where(
+                    connections.c.connection_id == connection_id
+                )
+            ).first()
+        if row is None:
+            return HistorySettings()
+        return HistorySettings(bool(row.history_paused), row.history_depth_days)
+
+    def history_paused(self) -> frozenset[str]:
+        """The connections whose history import is paused (the dispatcher's ``history_paused``, P11.55)."""
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                select(connections.c.connection_id).where(connections.c.history_paused != 0)
+            ).scalars()
+            return frozenset(str(r) for r in rows)
+
+    def set_history(
+        self,
+        connection_id: str,
+        *,
+        max_depth_days: int,
+        paused: bool | None = None,
+        depth_days: int | None = None,
+        reset_depth: bool = False,
+    ) -> HistorySettings:
+        """Change the given history controls (P11.55). ``depth_days`` is 1 to ``max_depth_days`` (the
+        connector's deepest declared history); ``reset_depth`` goes back to the declared depth."""
+        if depth_days is not None and not reset_depth and not 1 <= depth_days <= max_depth_days:
+            if max_depth_days < 1:
+                raise ProjectModelError("this source imports no history, so its depth cannot be set")
+            raise ProjectModelError(f"History depth must be between 1 and {max_depth_days} days")
+        values: dict[str, object] = {}
+        if paused is not None:
+            values["history_paused"] = int(paused)
+        if reset_depth:
+            values["history_depth_days"] = None
+        elif depth_days is not None:
+            values["history_depth_days"] = depth_days
+        if values:
+            with self._engine.begin() as conn:
+                result = conn.execute(
+                    connections.update().where(connections.c.connection_id == connection_id).values(values)
+                )
+                if result.rowcount == 0:
+                    raise ProjectNotFoundError(f"connection {connection_id} does not exist")
+        return self.history(connection_id)
+
     def set_stream(
         self,
         connection_id: str,
         stream: str,
         *,
-        declared_every: timedelta,
+        min_every: timedelta,
         enabled: bool | None = None,
         every: timedelta | None = None,
         reset_every: bool = False,
     ) -> StreamSetting:
-        """Change the given fields of one stream; ``reset_every`` goes back to the declared interval."""
+        """Change the given fields of one stream; ``reset_every`` goes back to "Sync every". An override is
+        never shorter than the stream's freshness floor ``min_every`` (ADR-0038)."""
         current = self.settings(connection_id).get(stream, StreamSetting())
         changed = current
         if enabled is not None:
@@ -190,11 +406,11 @@ class ConnectionStreamStore:
         if reset_every:
             changed = replace(changed, every=None)
         elif every is not None:
-            if every < declared_every:
+            if every < min_every:
                 raise ProjectModelError(
-                    f"the schedule cannot be shorter than the connector's interval ({_label(declared_every)})"
+                    f"the schedule cannot be shorter than this feed's freshness floor ({_label(min_every)})"
                 )
-            changed = replace(changed, every=None if every == declared_every else every)
+            changed = replace(changed, every=every)
         values = {
             "connection_id": connection_id,
             "stream": stream,
@@ -219,17 +435,31 @@ class ConnectionStreamStore:
         return changed
 
     def plans(self, connection_id: str, declared: Iterable[StreamPlan]) -> list[StreamPlan]:
-        """The scheduler's plans of a connection: switched-off streams dropped, overrides applied."""
+        """The scheduler's plans of a connection: switched-off streams dropped, each interval effective
+        (``effective_plan``: the override or "Sync every", never shorter than the floor, ADR-0038)."""
         settings = self.settings(connection_id)
+        sync_every = self.sync_every(connection_id)
         out: list[StreamPlan] = []
         for plan in declared:
             setting = settings.get(plan.stream, StreamSetting())
             if not setting.enabled:
                 continue
-            out.append(replace(plan, every=setting.every) if setting.every is not None else plan)
+            out.append(effective_plan(plan, sync_every, setting.every))
         return out
 
     # --- activity -----------------------------------------------------------------------------------------
+
+    def lake_accounts(self) -> dict[str, frozenset[tuple[str, str]]]:
+        """Per connection, the (source, lake account) pairs its pulls wrote (``connection_lake_accounts``).
+
+        The panel's "Data available" needs one of them in the published ``meta.pulls`` (P11.50): an
+        account of another connection, even of the same source, never counts (U-09)."""
+        la = connection_lake_accounts.c
+        out: dict[str, set[tuple[str, str]]] = {}
+        with self._engine.connect() as conn:
+            for r in conn.execute(select(la.connection_id, la.source, la.account_id)):
+                out.setdefault(r.connection_id, set()).add((r.source, r.account_id))
+        return {k: frozenset(v) for k, v in out.items()}
 
     def last_syncs(self) -> dict[str, datetime]:
         """The newest finished successful pull of every connection that has one (the list's "Last sync")."""
@@ -293,26 +523,97 @@ class ConnectionStreamStore:
                 )
                 .group_by(j.source_id)
             ).all()
-            finished_rows = conn.execute(
-                select(j.source_id, j.stream, j.status, func.max(j.finished_at))
+            ranked = (
+                select(
+                    j.source_id,
+                    j.stream,
+                    j.status,
+                    j.finished_at,
+                    func.row_number()
+                    .over(
+                        partition_by=[j.source_id, j.stream],
+                        order_by=[j.finished_at.desc(), j.job_id.desc()],
+                    )
+                    .label("rank"),
+                )
                 .where(
                     j.status.in_([JobStatus.DONE.value, JobStatus.FAILED.value]),
-                    j.kind.in_([k.value for k in _DATA_PULLS]),
+                    j.kind == JobKind.PULL.value,
+                    j.finished_at.is_not(None),
+                    # P11.51: a pull that stopped only because nothing was bound is not a failed feed
+                    ~(
+                        (j.status == JobStatus.FAILED.value)
+                        & func.coalesce(j.error, "").contains(NOTHING_BOUND_TEXT)
+                    ),
+                )
+                .subquery()
+            )
+            newest_rows = conn.execute(
+                select(ranked.c.source_id, ranked.c.stream, ranked.c.status).where(ranked.c.rank == 1)
+            ).all()
+            pull_success_rows = conn.execute(
+                select(j.source_id, j.stream, func.max(j.finished_at))
+                .where(
+                    j.status == JobStatus.DONE.value,
+                    j.kind == JobKind.PULL.value,
                     j.finished_at.is_not(None),
                 )
-                .group_by(j.source_id, j.stream, j.status)
+                .group_by(j.source_id, j.stream)
+            ).all()
+            active_pull_rows = conn.execute(
+                select(j.source_id, j.stream, j.status)
+                .where(
+                    j.kind == JobKind.PULL.value,
+                    j.status.in_([JobStatus.QUEUED.value, JobStatus.RUNNING.value]),
+                )
+                .distinct()
+            ).all()
+            hour_ago = to_text(self._clock() - timedelta(hours=1))
+            finished = j.status.in_([JobStatus.DONE.value, JobStatus.FAILED.value])
+            history_rows = conn.execute(
+                select(
+                    j.source_id,
+                    j.stream,
+                    func.sum(case((j.status == JobStatus.DONE.value, 1), else_=0)),
+                    func.sum(case((j.status == JobStatus.FAILED.value, 1), else_=0)),
+                    func.sum(case((finished, 0), else_=1)),
+                    func.min(case((j.status == JobStatus.DONE.value, j.window_start), else_=None)),
+                    func.sum(case((finished & (j.finished_at >= hour_ago), 1), else_=0)),
+                )
+                .where(j.kind.in_([k.value for k in _HISTORY]))
+                .group_by(j.source_id, j.stream)
             ).all()
         pulled = {sid: date.fromisoformat(end) for sid, end in window_rows}
-        # per stream, the newest finished success and failure; a failure newer than any success is "failed"
-        newest: dict[tuple[str, str], dict[str, str]] = {}
-        for source_id, stream, status, finished in finished_rows:
-            newest.setdefault((source_id, stream), {})[status] = finished
+        incremental: dict[str, dict[str, Literal["queued", "running"]]] = {}
+        for source_id, stream, status in active_pull_rows:
+            lane = incremental.setdefault(source_id, {})
+            if status == JobStatus.RUNNING.value or stream not in lane:
+                lane[stream] = "running" if status == JobStatus.RUNNING.value else "queued"
+        # the stream's health is its newest finished scheduled or manual pull only (P11.37)
+        health: dict[str, dict[str, StreamHealth]] = {}
         failed: dict[str, set[str]] = {}
-        for (source_id, stream), by_status in newest.items():
-            lost = by_status.get(JobStatus.FAILED.value)
-            won = by_status.get(JobStatus.DONE.value)
-            if lost is not None and (won is None or from_text(lost) > from_text(won)):
+        for source_id, stream, status in newest_rows:
+            state: StreamHealth = "ok"
+            if status == JobStatus.FAILED.value:
+                state = "retrying" if stream in incremental.get(source_id, {}) else "failed"
                 failed.setdefault(source_id, set()).add(stream)
+            health.setdefault(source_id, {})[stream] = state
+        # P11.39: a held stream needs attention; it is not a failed feed
+        for source_id, stream in StreamHoldStore(self._engine).holds():
+            health.setdefault(source_id, {})[stream] = "needs_attention"
+            failed.get(source_id, set()).discard(stream)
+        pull_success: dict[str, dict[str, datetime]] = {}
+        for source_id, stream, at in pull_success_rows:
+            pull_success.setdefault(source_id, {})[stream] = from_text(at)
+        history: dict[str, dict[str, HistoryProgress]] = {}
+        for source_id, stream, h_done, h_failed, h_pending, oldest, recent in history_rows:
+            history.setdefault(source_id, {})[stream] = HistoryProgress(
+                done=int(h_done or 0),
+                failed=int(h_failed or 0),
+                pending=int(h_pending or 0),
+                oldest_day=date.fromisoformat(oldest) if oldest is not None else None,
+                finished_last_hour=int(recent or 0),
+            )
         counts: dict[str, dict[str, int]] = {}
         done: dict[str, set[str]] = {}
         per_stream: dict[str, dict[str, Literal["queued", "running"]]] = {}
@@ -337,8 +638,12 @@ class ConnectionStreamStore:
                 next_due=due.get(sid, {}),
                 pulled_through=pulled.get(sid),
                 failed_streams=frozenset(failed.get(sid, ())),
+                health=health.get(sid, {}),
+                incremental=incremental.get(sid, {}),
+                last_pull_success=pull_success.get(sid, {}),
+                history=history.get(sid, {}),
             )
-            for sid in {*counts, *done, *due, *pulled, *failed}
+            for sid in {*counts, *done, *due, *pulled, *health, *history}
         }
 
     def activity(self, connection_id: str, *, recent_errors: int = RECENT_ERRORS) -> ConnectionActivity:

@@ -61,6 +61,16 @@ jobs = Table(
     Column("started_at", Text),
     Column("finished_at", Text),
     Column("error", Text),  # redacted (S-01)
+    # the reason of the last retry, kept when the job later ends done (revision 0024, P11.38); redacted
+    Column("last_retry_error", Text),
+    # the kind of a permanent error (revision 0025, P11.39): permission / config_unbound / egress /
+    # request_rejected / auth / transient_exhausted / unknown_stream; NULL for a job without one
+    Column("error_kind", Text),
+    # who requested a manual job (revision 0028, P11.46): panel / mcp:<token_id> / oauth:<client>; else NULL
+    Column("requested_by", Text),
+    # the generation that published a done pull/backfill/gap-fill job's data (revision 0029, P11.47): set by
+    # the warehouse publisher for every done job that finished before the publish's build started; else NULL
+    Column("published_generation", Integer),
     Index("ix_jobs_ready", "status", "priority", "not_before"),
     Index(
         "ux_jobs_active_dedupe",
@@ -117,6 +127,12 @@ connections = Table(
     Column("status", Text, nullable=False),
     Column("expires_at", Text),  # ISO 8601 UTC
     Column("created_at", Text, nullable=False),
+    Column("sync_every_seconds", Integer),  # "Sync every" (ADR-0038); NULL = the 3-hour default
+    # history import (P11.55): paused = backfill jobs stay queued; depth NULL = the connector's declared depth
+    Column("history_paused", Integer, nullable=False, server_default=text("0")),
+    Column("history_depth_days", Integer),
+    # P11.49: salted SHA-256 of the credential's identity (mia.state.identity); NULL until a passed test
+    Column("identity_hash", Text),
 )
 
 project_bindings = Table(
@@ -268,6 +284,11 @@ connection_streams = Table(
     Column("enabled", Integer, nullable=False),  # 1 = pulled, 0 = switched off
     Column("every_seconds", Integer),  # schedule override; NULL = the declared ``schedule.every``
     Column("updated_at", Text, nullable=False),  # ISO 8601 UTC
+    # a "Needs attention" hold after a permanent error (revision 0025, P11.39); NULL = not held
+    Column("hold_kind", Text),  # the job's error_kind
+    Column("hold_reason", Text),  # redacted (S-01), untrusted source text (S-08)
+    Column("held_at", Text),  # ISO 8601 UTC
+    Column("hold_basis", Text),  # JSON: what the hold was decided against; a change releases it
     CheckConstraint("enabled IN (0, 1)", name="ck_connection_streams_enabled_bool"),
     CheckConstraint(
         "every_seconds IS NULL OR every_seconds > 0", name="ck_connection_streams_every_positive"

@@ -9,17 +9,23 @@
    blowups) must be rejected by the sandbox pre-check ``mia.mcp.sandbox.precheck`` (P3.04;
    ``test_real_sandbox_rejects_the_corpus`` turns red if it is missing or lets one through). The corpus is
    also proven against deliberately weak pre-checks.
+3. P11.29: a query worker started at a soft ``nofile`` of 512 scans 3,000 pull files of one raw stream after
+   its ``raise_nofile()``; without it the error names the server's open-file limit.
 """
 
 import importlib
 import importlib.util
+import json
 import re
+import subprocess
+import sys
 from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 
 import mia
+from tests._many_pulls import BACKEND, RAW_VIEW, soft_nofile, write_many_pulls
 from tests.gates._imports import banned_imports, plant
 
 MIA_ROOT = Path(mia.__file__).resolve().parent
@@ -193,3 +199,53 @@ def test_corpus_fails_on_a_keyword_blocklist() -> None:
     through = set(accepted(keyword_blocklist))
     assert {"two_statements", "upper_case_func", "commented_func", "read_text", "infinite_cte"} <= through
     assert "copy_to" not in through
+
+
+# --- 3. the open-file limit (P11.29) ----------------------------------------------------------------
+
+
+def _worker_answers(argv: list[str], generation: Path, sql: str) -> dict[str, object]:
+    """Start a worker at soft nofile 512, open ``generation``, run ``sql``; the query's reply."""
+    proc = subprocess.Popen(  # noqa: S603 - our own interpreter and module
+        argv,
+        preexec_fn=soft_nofile(512),
+        cwd=BACKEND,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        requests = [{"op": "open", "generation": str(generation)}, {"op": "query", "id": 1, "sql": sql}]
+        out, _ = proc.communicate("".join(json.dumps(r) + "\n" for r in requests), timeout=300)
+    finally:
+        proc.kill()
+    replies: list[dict[str, object]] = [json.loads(line) for line in out.splitlines() if line.strip()]
+    assert [r["event"] for r in replies[:2]] == ["ready", "opened"], replies
+    return replies[-1]
+
+
+def test_worker_reads_many_pull_files_after_raising_the_open_file_limit(tmp_path: Path) -> None:
+    from mia.mcp.reader import _query_error
+    from mia.runtime import raise_nofile
+    from mia.supervisor import QueryError
+    from mia.warehouse import rebuild_warehouse
+    from mia.warehouse.graph import build_graph
+    from mia.warehouse.worker import BuildLimits
+
+    lake, spill = tmp_path / "lake", tmp_path / "spill"
+    spill.mkdir()
+    write_many_pulls(lake, 3_000)
+    raise_nofile()  # the generation is built at this process's limit; only the worker runs at 512
+    generation = rebuild_warehouse(
+        lake, tmp_path / "gen.duckdb", build_graph([]), limits=BuildLimits(threads=2)
+    ).path
+    sql = f"SELECT count(*) FROM {RAW_VIEW}"  # noqa: S608 - a constant name
+    worker = [sys.executable, "-m", "mia.warehouse.worker", "--lake", str(lake), "--tmp", str(spill)]
+    reply = _worker_answers([*worker, "--threads", "2"], generation, sql)
+    assert (reply["event"], reply.get("rows")) == ("result", [[3_000]]), reply
+    # Without raise_nofile() the query fails, and the agent is told it is the server's open-file limit.
+    bare = [sys.executable, "-m", "tests._many_pulls", "serve", str(lake), str(spill)]
+    reply = _worker_answers(bare, generation, sql)
+    assert (reply["event"], reply.get("error")) == ("error", "OpenFileLimit"), reply
+    message = _query_error(QueryError(str(reply["error"]), str(reply["message"])))
+    assert "the lake has more files than this server's open-file limit allows" in message

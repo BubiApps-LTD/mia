@@ -23,7 +23,11 @@ from dataclasses import dataclass, field
 
 from mia.connectors.base.errors import ConnectorError
 
-__all__ = ["NothingBound", "PullScope"]
+__all__ = ["NOTHING_BOUND_TEXT", "NothingBound", "PullScope"]
+
+NOTHING_BOUND_TEXT = "of this connection is bound to a project yet"
+"""The words every ``NothingBound`` reason holds: a failed job whose stored error has them stopped only
+because nothing was bound, so it is not counted as a failed feed (P11.51)."""
 
 
 def _no_reports(_property_id: str) -> Sequence[str]:
@@ -47,7 +51,5 @@ class PullScope:
         """The bound values of ``selector_type``; ``NothingBound`` naming ``what`` when none is bound."""
         values = self.bound(selector_type)
         if not values:
-            raise NothingBound(
-                f"no {what} of this connection is bound to a project yet: bind it on the connection's page"
-            )
+            raise NothingBound(f"no {what} {NOTHING_BOUND_TEXT}: bind it on the connection's page")
         return values

@@ -13,8 +13,10 @@ The app is the writer process: its scheduler runs the saved connections' pulls n
 - **Handler.** One handler per job kind (``pull``, ``backfill``, ``gap_fill``), wrapped in
   ``credential_guard`` so a rejected credential sets ``auth_error`` and holds the connection. A job names
   the connection (``Job.source_id``); the handler decrypts its credential here, in the writer (never shown,
-  U-08), builds the connector with it, writes the stream's pull to the lake through the connector's
-  ``pull_stream_to_lake`` and then triggers the warehouse run, so the new data is published.
+  U-08), builds the connector with it and writes the stream's pull to the lake through the connector's
+  ``pull_stream_to_lake``. A pull that wrote at least one lake record marks the lake dirty
+  (``mia.warehouse.publisher.mark_dirty``); the job ends right after the lake write and the writer's one
+  publisher publishes the coalesced writes (P11.33), so no job waits on the warehouse refresh lock.
 - **Window.** A dated job (backfill chunk, gap fill) pulls its window. A scheduled or "Sync now" pull
   re-reads from the newest day this connection itself pulled (restatement window, ``pull_window``); a
   stream it never pulled starts at the newest published day (history comes from backfill). A
@@ -26,26 +28,45 @@ The app is the writer process: its scheduler runs the saved connections' pulls n
   A connector that takes ``transport`` is built with the pulls' transport (tests drive the fake APIs).
 - **Backfill (P11.14).** The first time a connection is planned (it passed its connection test), every
   ``date_window`` stream that is on and declares a history gets its backfill queued once
-  (``JobQueue.enqueue_backfill``: ``[today - backfill_depth_days, today - publication lag]`` in
-  ``max_window_days`` chunks, newest first, at the lowest priority), so the newest days arrive first.
-  A connector whose pulls read bound parts (``bound_selector``: RevenueCat projects, GA4 properties) is
+  (``JobQueue.enqueue_backfill``: ``[today - depth, today - publication lag]``, where depth is the
+  declared ``backfill_depth_days`` limited by the connection's "History depth" (P11.55), in
+  ``max_window_days`` chunks, newest first, at the lowest priority), so the newest days arrive first. A
+  connector whose pulls read bound parts (``bound_selector``: RevenueCat projects, GA4 properties) is
   backfilled per part (P11 review r1): nothing is queued while no part is bound (the chunks would only stop
-  with ``NothingBound``), and every part bound later gets the history queued again. The parts whose backfill
-  was queued are kept in the ``settings`` key ``pulls.backfilled.<connection id>`` (stream → parts), so an
-  app restart queues nothing twice. A backfill chunk of a gap-scanned stream reads only the bound parts
-  whose lake days miss its window; when none does, it pulls nothing. A chunk already running when a part is
-  bound read its scope before the binding and deduplicates the new part's chunk of that window, so the window
-  is owed (``settings`` key ``pulls.backfill_owed.<connection id>``) and queued again once that run ends
-  (P11 review r2).
+  with ``NothingBound``), and every part bound later gets the history queued again. While nothing of such a
+  connection is bound it is not planned at all (P11.51): no scheduled pull, no ``next_due``, no gap scan. The
+  parts whose backfill was queued are kept in the ``settings`` key ``pulls.backfilled.<connection id>``
+  (stream → parts), so an app restart queues nothing twice. A backfill chunk of a gap-scanned stream reads
+  only the bound parts whose lake days miss its window; when none does, it pulls nothing. A chunk already
+  running when a part is bound read its scope before the binding and deduplicates the new part's chunk of that
+  window, so the window is owed (``settings`` key ``pulls.backfill_owed.<connection id>``) and queued again
+  once that run ends (P11 review r2).
+- **Bound file listings (P11.41).** A connector with a ``listing_selector`` (Google Play ``store_app``)
+  downloads only the bound parts' report files; account-wide files are always read and the connection is
+  planned with nothing bound. Every part bound later gets one history pull of each ``file_listing`` stream
+  (``_queue_listing_backfill``), recorded in ``pulls.backfilled.<connection id>`` like the part backfill.
+- **Unplannable streams (P11.52).** A stream the connector's ``plannable(stream, connection)`` hook names a
+  reason for cannot have data for the connection (RevenueCat ``transactions`` without an export bucket): it
+  is not planned and its queued jobs and schedule row are dropped once. The hook reads ``ConnectionFacts``:
+  the saved credential's filled field names, which every pull records (``record_credential_fields``).
 - **Gap scan (P11.14).** ``ConnectionPulls`` is the scheduler's ``Coverage``: a stream the connector lists in
   ``gap_streams`` is covered on the days the lake holds for this connection's own accounts
   (``lake_accounts(scope)``, every one of them, ``LakeCoverage``); other streams (snapshots, file listings,
-  report instances) are not gap-scanned. A connection without an account in the lake has no coverage.
+  report instances) are not gap-scanned. A connection without an account in the lake has no coverage. One
+  scan asks ``for_scan()``, which reads the lake index once and shares it across the scan's streams (P11.35).
 - **Lake accounts (KARAR review r1).** Every pull the handler writes records its lake account for the
   connection (``record_lake_account``) before the file is written, so deleting a project can leave its own
   connections' accounts out of the warehouse. A pull whose connection was deleted while it ran stops without
   writing (KARAR review r2). ``named_lake_accounts`` gives the accounts a connection's credential and bound
   parts name, so deleting a project also finds the accounts its connections pulled before revision 0023.
+
+- **Stream holds (P11.39).** A pull that fails with a permanent error kind (``HOLDING_KINDS``: a missing
+  permission, nothing bound, a refused egress host, a request rejected twice, a feed this version cannot
+  read) puts only that stream on a "Needs attention" hold (``on_stopped``, the scheduler's ``stopped``
+  hook; ``mia.state.holds``): its queued jobs and schedule row are dropped, and ``plans()`` leaves it out,
+  so it gets no scheduled pull and no gap fill. ``plans()`` releases a hold whose basis changed (a new
+  credential, a changed binding set or stream setting, another MIA version); Test and Sync now release the
+  connection's holds in the panel. A released stream's history backfill is queued again.
 
 A connector without ``pull_stream_to_lake`` cannot be pulled by this version: its job stops at once with a
 message the panel shows ("Sync failed"), instead of waiting in the queue for a pull that never starts.
@@ -63,15 +84,18 @@ import anyio.to_thread
 import pyarrow as pa
 from sqlalchemy import Engine
 
-from mia.connectors.base.errors import ConnectorError
+from mia import __version__
+from mia.connectors.base.errors import CONFIG_UNBOUND, HOLDING_KINDS, UNKNOWN_STREAM, ConnectorError
 from mia.connectors.base.http import Transport, make_client
 from mia.connectors.base.jobs import credential_guard, credential_hold
+from mia.connectors.base.plannable import ConnectionFacts, not_plannable
 from mia.connectors.base.scope import NothingBound, PullScope
-from mia.connectors.base.spec import ConnectorSpec, Cursor, StreamSpec
+from mia.connectors.base.spec import CONNECTOR_DISPATCH, ConnectorSpec, Cursor, StreamSpec
 from mia.connectors.base.windows import pull_window
 from mia.lake.coverage import ConnectionLake, LakeCoverage
-from mia.lake.manifest import PullRecord
+from mia.lake.manifest import LakeIndex, PullRecord
 from mia.lake.writer import LakeWriter, PullMeta
+from mia.scheduler.buckets import BucketPolicy
 from mia.scheduler.model import (
     Clock,
     Job,
@@ -84,11 +108,19 @@ from mia.scheduler.model import (
 )
 from mia.scheduler.queue import JobQueue, day_range
 from mia.scheduler.runner import Handler, StopJob
-from mia.state.connections import ConnectionStreamStore, credential_record_id, record_lake_account
+from mia.state.connections import (
+    ConnectionStreamStore,
+    credential_record_id,
+    record_credential_fields,
+    record_lake_account,
+    saved_credential_fields,
+)
 from mia.state.ga4 import SavedReportStore
+from mia.state.holds import StreamHoldStore, current_basis
 from mia.state.projects import Connection, ProjectStore
 from mia.state.records import SqliteRecordStore
 from mia.state.settings import get_setting, set_setting
+from mia.warehouse.publisher import mark_dirty
 
 __all__ = ["PULL_KINDS", "ConnectionPulls", "named_lake_accounts", "shipped_connectors"]
 
@@ -108,7 +140,6 @@ an untested one, and its pull then tests the credential the same way."""
 Connectors = Callable[[], Mapping[str, Any]]
 """The connector instances of this build by connector id; a pull builds a new one with the credential."""
 Credential = Callable[[str], Mapping[str, str]]
-Refresh = Callable[[Engine], object]
 
 
 def _takes(function: Callable[..., object], name: str) -> bool:
@@ -165,7 +196,8 @@ def named_lake_accounts(
 
 
 class _RecordingWriter(LakeWriter):
-    """The lake writer of one connection's job: records each pull's lake account first (KARAR review r1).
+    """The lake writer of one connection's job: records each pull's lake account first (KARAR review r1)
+    and marks the lake dirty after each committed record, so the publisher publishes it (P11.33).
 
     A connection deleted while its pull ran (its project was deleted) writes nothing more: the pull stops
     (``StopJob``) instead of committing data the deletion has already left out (KARAR review r2). The pull's
@@ -173,8 +205,17 @@ class _RecordingWriter(LakeWriter):
     cutoff (the deletion takes it while holding the state write lock) and stays out of the warehouse too.
     """
 
-    def __init__(self, lake: Path, engine: Engine, connection_id: str, clock: Clock = utc_now) -> None:
+    def __init__(
+        self,
+        lake: Path,
+        engine: Engine,
+        connection_id: str,
+        clock: Clock = utc_now,
+        *,
+        marked: Clock = utc_now,
+    ) -> None:
         super().__init__(lake, clock=self._stamp)
+        self._marked = marked  # the scheduler's clock: when the write became unpublished
         self._engine = engine
         self._connection_id = connection_id
         self._now = clock
@@ -189,7 +230,9 @@ class _RecordingWriter(LakeWriter):
             raise StopJob(
                 f"connection {self._connection_id} was deleted while its pull ran; nothing is written"
             )
-        return super().write_pull(meta, schema, batches)
+        record = super().write_pull(meta, schema, batches)
+        mark_dirty(self._engine, self._marked(), record.pulled_at)
+        return record
 
 
 class ConnectionPulls:
@@ -199,48 +242,154 @@ class ConnectionPulls:
         lake: Path,
         credential: Credential,
         connectors: Connectors,
-        refresh: Refresh,
         *,
         transport: Transport | None = None,
         clock: Clock = utc_now,
     ) -> None:
         """``credential`` decrypts a connection's credential (``LookupError`` when none is saved);
-        ``refresh`` rebuilds and publishes the warehouse (runs in a worker thread); ``transport`` replaces
-        the network in tests."""
+        ``transport`` replaces the network in tests. The warehouse is published by the writer's publisher
+        (``mia.warehouse.publisher``), never by a job."""
         self._engine = engine
         self._lake = lake
         self._credential = credential
         self._connectors = connectors
-        self._refresh = refresh
         self._transport = transport
         self._clock = clock
         self._projects = ProjectStore(engine)
         self._streams = ConnectionStreamStore(engine)
         self._queue = JobQueue(engine)
         self._backfilled: set[tuple[str, str]] = set()  # streams whose backfill is known to be queued
+        self._waiting: set[str] = set()  # connections with nothing bound whose queue was dropped (P11.51)
+        self._unplannable: set[tuple[str, str]] = set()  # streams that cannot have data, dropped (P11.52)
+        self._holds = StreamHoldStore(engine)
+        self._held: set[tuple[str, str]] = set()  # streams held at the last plan (P11.39)
+        self._version = __version__
 
     # --- planning ---------------------------------------------------------------------------------------
 
     def plans(self) -> list[StreamPlan]:
-        """The scheduler's stream plans of every pullable connection, asked once per tick."""
+        """The scheduler's stream plans of every pullable connection, asked once per tick.
+
+        A connector whose pulls read bound parts (``bound_selector``) is not planned while nothing of the
+        connection is bound (P11.51): every pull would only stop with ``NothingBound``. It gets no
+        scheduled pull, no ``next_due`` and no gap scan; its queued jobs and schedule are dropped once
+        (``_wait_for_binding``). After the first binding the next tick plans its streams again (no
+        ``next_due``: due at once) and the part backfill queues the history once.
+
+        A stream its connector's ``plannable`` hook names a reason for (P11.52: it cannot have data, such
+        as RevenueCat ``transactions`` without an export bucket) is not planned either; its queued jobs and
+        schedule row are dropped once (``_drop_unplannable``). The hook reads non-secret connection facts
+        only (the filled credential field names, never a value: U-08).
+        """
         shipped = self._connectors()
         records = SqliteRecordStore(self._engine)
+        snapshot = self._projects.snapshot()
+        bound = {(b.connection_id, b.selector_type) for b in snapshot.bindings}
+        held = self._current_holds()
         out: list[StreamPlan] = []
-        for c in self._projects.snapshot().connections:
+        for c in snapshot.connections:
             connector = shipped.get(c.source)
             if connector is None or c.status != PLANNED_STATUS:
                 continue
             if records.load(credential_record_id(c.connection_id)) is None:
                 continue  # the demo's connections: their data is in the lake, nothing to pull
-            spec: ConnectorSpec = connector.spec
-            planned = self._streams.plans(c.connection_id, [s.plan(c.connection_id) for s in spec.streams])
             selector = getattr(connector, "bound_selector", None)
+            if selector is not None and (c.connection_id, selector) not in bound:
+                self._wait_for_binding(c.connection_id)
+                continue
+            self._waiting.discard(c.connection_id)
+            spec: ConnectorSpec = connector.spec
+            facts = ConnectionFacts(c.connection_id, saved_credential_fields(self._engine, c.connection_id))
+            plannable = [s for s in spec.streams if self._plannable(connector, s.name, facts)]
+            planned = self._streams.plans(c.connection_id, [s.plan(c.connection_id) for s in plannable])
+            planned = [p for p in planned if (c.connection_id, p.stream) not in held]  # P11.39
             if getattr(connector, "pull_stream_to_lake", None) is not None and selector is not None:
                 self._queue_part_backfill(c.connection_id, spec, planned, selector)
             elif getattr(connector, "pull_stream_to_lake", None) is not None:
                 self._queue_backfill(c.connection_id, spec, planned)
+                listing = getattr(connector, "listing_selector", None)
+                if listing is not None:
+                    parts = {
+                        b.selector_value
+                        for b in snapshot.bindings
+                        if (b.connection_id, b.selector_type) == (c.connection_id, listing)
+                    }
+                    self._queue_listing_backfill(c.connection_id, spec, planned, parts)
             out += planned
         return out
+
+    def _current_holds(self) -> set[tuple[str, str]]:
+        """The held streams now: a hold whose basis changed is released here, and a stream released since
+        the last plan (here, or by Test or Sync now) gets its history backfill queued again (P11.39)."""
+        holds = self._holds.holds()
+        bases: dict[str, dict[str, Any]] = {}
+        held: set[tuple[str, str]] = set()
+        for key, hold in holds.items():
+            basis = bases.get(hold.connection_id)
+            if basis is None:
+                basis = bases[hold.connection_id] = current_basis(
+                    self._engine, hold.connection_id, self._version
+                )
+            if self._holds.lapsed(hold, basis):
+                self._holds.release(hold.connection_id, hold.stream)
+                log.info("connection %s: the hold of %s lapsed (its basis changed)", *key)
+                continue
+            held.add(key)
+        for connection_id, stream in self._held - held:
+            self._forget_backfill(connection_id, stream)
+        self._held = held
+        return held
+
+    def _forget_backfill(self, connection_id: str, stream: str) -> None:
+        """A released stream's history chunks were dropped with its hold: queue them again on this plan."""
+        self._backfilled.discard((connection_id, stream))
+        key = BACKFILLED_KEY + connection_id
+        stored = get_setting(self._engine, key)
+        if isinstance(stored, dict) and stream in stored:
+            set_setting(self._engine, key, {k: v for k, v in stored.items() if k != stream})
+
+    def on_stopped(self, job: Job, kind: str, reason: str) -> None:
+        """The scheduler's ``stopped`` hook: a permanent error holds only the job's stream (P11.39)."""
+        if kind not in HOLDING_KINDS or job.kind not in PULL_KINDS:
+            return
+        if self._connection(job.source_id) is None:
+            return  # deleted while it ran: nothing to hold
+        self._holds.hold(
+            job.source_id,
+            job.stream,
+            kind=kind,
+            reason=reason,
+            basis=current_basis(self._engine, job.source_id, self._version),
+            now=self._clock(),
+        )
+        self._queue.stop_stream(job.source_id, job.stream)
+        self._held.add((job.source_id, job.stream))
+        log.warning("connection %s: %s held for %s", job.source_id, job.stream, kind)
+
+    def _plannable(self, connector: Any, stream: str, facts: ConnectionFacts) -> bool:
+        """Whether ``stream`` can have data for the connection; else its queue and schedule go once."""
+        key = (facts.connection_id, stream)
+        if not_plannable(connector, stream, facts) is None:
+            self._unplannable.discard(key)
+            return True
+        if key not in self._unplannable:
+            self._queue.stop_stream(facts.connection_id, stream)
+            self._unplannable.add(key)
+        return False
+
+    def _wait_for_binding(self, connection_id: str) -> None:
+        """Drop the queued jobs and the stream schedule of a connection with nothing bound, once per run.
+
+        A running job finishes. The parts whose history was queued are forgotten too: nothing is bound,
+        so a part bound again later gets its history queued again (its chunks read only the days it
+        misses)."""
+        if connection_id in self._waiting:
+            return
+        self._queue.stop_source(connection_id)
+        key = BACKFILLED_KEY + connection_id
+        if get_setting(self._engine, key):
+            set_setting(self._engine, key, {})
+        self._waiting.add(connection_id)
 
     def _queue_backfill(self, connection_id: str, spec: ConnectorSpec, planned: list[StreamPlan]) -> None:
         """Queue the history backfill of each planned ``date_window`` stream once (newest chunk first)."""
@@ -253,7 +402,9 @@ class ConnectionPulls:
         ]
         if not wanted:
             return
-        queued = {(j.source_id, j.stream) for j in self._queue.jobs(kind=JobKind.BACKFILL)}
+        queued = {
+            (j.source_id, j.stream) for j in self._queue.jobs(kind=JobKind.BACKFILL, source_id=connection_id)
+        }
         for declared in wanted:
             self._backfilled.add((connection_id, declared.name))
             if (connection_id, declared.name) in queued:
@@ -273,15 +424,20 @@ class ConnectionPulls:
         owed_key = BACKFILL_OWED_KEY + connection_id
         stored_owed = get_setting(self._engine, owed_key)
         owed: dict[str, list[list[Any]]] = dict(stored_owed) if isinstance(stored_owed, dict) else {}
-        backfills = self._queue.jobs(kind=JobKind.BACKFILL)  # read after ``bound``: see ``_owed_windows``
+        todo = [
+            declared
+            for declared in (spec.stream(p.stream) for p in planned)
+            if declared.cursor is Cursor.DATE_WINDOW
+            and declared.backfill_depth_days > 0
+            and not bound <= set(done.get(declared.name, ()))  # else every bound part's history is queued
+        ]
+        if not todo and not any(owed.values()):
+            return  # the steady state of every tick: no backfill row is read (P11.35)
+        # only this connection's rows, read after ``bound``: see ``_requeue_owed``
+        backfills = self._queue.jobs(kind=JobKind.BACKFILL, source_id=connection_id)
         changed = self._requeue_owed(connection_id, owed, {j.job_id: j for j in backfills})
-        for plan in planned:
-            declared = spec.stream(plan.stream)
-            if declared.cursor is not Cursor.DATE_WINDOW or declared.backfill_depth_days <= 0:
-                continue
+        for declared in todo:
             had = set(done.get(declared.name, ()))
-            if bound <= had:
-                continue  # every bound part's history is queued already
             # the chunks read every bound part; a part that holds a chunk's days is skipped when it runs
             windows = self._enqueue_history(connection_id, declared)
             running = {
@@ -297,6 +453,43 @@ class ConnectionPulls:
         if changed:
             set_setting(self._engine, owed_key, {k: v for k, v in owed.items() if v})
             set_setting(self._engine, key, done)
+
+    def _queue_listing_backfill(
+        self, connection_id: str, spec: ConnectorSpec, planned: list[StreamPlan], bound: set[str]
+    ) -> None:
+        """Queue one history pull of each planned ``file_listing`` stream when a part is newly bound (P11.41).
+
+        A connector with a ``listing_selector`` (Google Play: ``store_app``) lists every file but downloads
+        only the bound parts' files whose generation the lake does not hold, so one pull now fetches a new
+        part's whole history; the parts already covered are kept in ``pulls.backfilled.<connection id>``
+        (stream -> parts), so a restart queues nothing twice. A history pull of the same day already active
+        deduplicates it; the next scheduled pull then downloads the new part's files the same way."""
+        if not bound:
+            return
+        key = BACKFILLED_KEY + connection_id
+        stored = get_setting(self._engine, key)
+        done: dict[str, list[str]] = dict(stored) if isinstance(stored, dict) else {}
+        todo = [
+            declared
+            for declared in (spec.stream(p.stream) for p in planned)
+            if declared.cursor is Cursor.FILE_LISTING
+            and declared.backfill_depth_days > 0
+            and not bound <= set(done.get(declared.name, ()))
+        ]
+        if not todo:
+            return  # the steady state of every tick: one settings read
+        now = self._clock()
+        for declared in todo:
+            self._queue.enqueue(
+                JobKind.BACKFILL,
+                connection_id,
+                declared.name,
+                priority=Priority.BACKFILL,
+                now=now,
+                window=(now.date(), now.date()),
+            )
+            done[declared.name] = sorted(set(done.get(declared.name, ())) | bound)
+        set_setting(self._engine, key, done)
 
     def _requeue_owed(
         self, connection_id: str, owed: dict[str, list[list[Any]]], by_id: Mapping[int, Job]
@@ -331,7 +524,9 @@ class ConnectionPulls:
         now = self._clock()
         today = now.date()
         newest = today - timedelta(days=declared.schedule.publication_lag_days)
-        oldest = today - timedelta(days=declared.backfill_depth_days)
+        # P11.55: the connection's history depth limits the declared one
+        depth = self._streams.history(connection_id).depth_for(declared.backfill_depth_days)
+        oldest = today - timedelta(days=depth)
         if oldest > newest:
             return []
         self._queue.enqueue_backfill(
@@ -343,6 +538,18 @@ class ConnectionPulls:
             now=now,
         )
         return chunks_newest_first(oldest, newest, declared.max_window_days)
+
+    def dispatch_policy(self, connection_id: str) -> BucketPolicy:
+        """The job-dispatch policy of a connection (P11.36): its connector's ``dispatch`` declaration, or
+        ``CONNECTOR_DISPATCH`` for an unknown connection or connector. Never derived from ``rate_limit``."""
+        connection = self._connection(connection_id)
+        shipped = self._connectors().get(connection.source) if connection is not None else None
+        spec = getattr(shipped, "spec", None)
+        return spec.dispatch if isinstance(spec, ConnectorSpec) else CONNECTOR_DISPATCH
+
+    def history_paused(self) -> Callable[[], frozenset[str]]:
+        """The dispatcher's ``history_paused``: connections whose history import is paused (P11.55)."""
+        return self._streams.history_paused
 
     def held(self) -> Callable[[str], bool]:
         """The scheduler's ``held`` predicate: rejected or disconnected connections wait (J-09)."""
@@ -357,6 +564,17 @@ class ConnectionPulls:
     def covered_days(self, source_id: str, stream: str) -> set[date]:
         """The scheduler's ``Coverage``: the days of ``stream`` the lake holds for this connection's own
         accounts; empty for a stream its connector does not gap-scan or a connection without an account."""
+        return self.covered_days_from(source_id, stream, None)
+
+    def for_scan(self) -> "_ScanCoverage":
+        """The coverage of one gap scan: the lake index is read once, at the first stream that needs it,
+        and shared by the scan's other streams (P11.35)."""
+        return _ScanCoverage(self, self._lake)
+
+    def covered_days_from(
+        self, source_id: str, stream: str, index: Callable[[], LakeIndex] | None
+    ) -> set[date]:
+        """``covered_days`` over the lake index ``index()`` gives (``None``: read the manifest now)."""
         connection = self._connection(source_id)
         shipped = self._connectors().get(connection.source) if connection is not None else None
         if connection is None or shipped is None or stream not in getattr(shipped, "gap_streams", ()):
@@ -370,7 +588,8 @@ class ConnectionPulls:
         if not accounts:
             return set()
         lake = {source_id: ConnectionLake(shipped.spec.id, accounts)}
-        return LakeCoverage(self._lake, lake).covered_days(source_id, stream)
+        shared = index() if index is not None else None
+        return LakeCoverage(self._lake, lake, index=shared).covered_days(source_id, stream)
 
     # --- running ----------------------------------------------------------------------------------------
 
@@ -392,32 +611,53 @@ class ConnectionPulls:
         return PullScope({k: tuple(sorted(v)) for k, v in bound.items()}, scheduled)
 
     def _build(self, shipped: Any, values: Mapping[str, str]) -> Any:
-        """A new connector of ``shipped``'s kind holding the credential (and the pulls' transport)."""
+        """A new connector of ``shipped``'s kind holding the credential (and the pulls' transport and clock).
+
+        The connector gets the pulls' clock: the window the pulls clamp to the source's retention is clamped
+        again by a connector that needs its own time zone (Google Ads ``change_events``), and both must agree
+        on now."""
         factory = type(shipped)
+        options: dict[str, Any] = {}
         if self._transport is not None and _takes(factory, "transport"):
-            return factory(dict(values), transport=self._transport)
-        return factory(dict(values))
+            options["transport"] = self._transport
+        if _takes(factory, "now"):
+            options["now"] = self._clock
+        return factory(dict(values), **options)
 
     async def handle(self, job: Job) -> None:
-        """Pull one stream of one connection into the lake, then publish the warehouse."""
+        """Pull one stream of one connection into the lake; the publisher publishes it later (P11.33)."""
         connection = self._connection(job.source_id)
         if connection is None:
             raise StopJob(f"connection {job.source_id} does not exist any more")
         shipped = self._connectors().get(connection.source)
         if shipped is None:
-            raise StopJob(f"this version of MIA has no {connection.source} connector")
+            raise StopJob(f"this version of MIA has no {connection.source} connector", kind=UNKNOWN_STREAM)
         spec: ConnectorSpec = shipped.spec
         try:
             declared = spec.stream(job.stream)
         except KeyError:
-            raise StopJob(f"{spec.display_name} has no data feed {job.stream!r} in this version") from None
+            raise StopJob(
+                f"{spec.display_name} has no data feed {job.stream!r} in this version", kind=UNKNOWN_STREAM
+            ) from None
         if getattr(shipped, "pull_stream_to_lake", None) is None:
-            raise StopJob(f"MIA can't pull {spec.display_name} data on a schedule in this version yet")
+            raise StopJob(
+                f"MIA can't pull {spec.display_name} data on a schedule in this version yet",
+                kind=UNKNOWN_STREAM,
+            )
         try:
             values = await anyio.to_thread.run_sync(self._credential, job.source_id)
         except LookupError:
             raise StopJob("no credential is saved for this connection") from None
-        start, end = self._window(job, declared)
+        # P11.52: the filled field names (never a value), so the planner needs no credential read
+        await anyio.to_thread.run_sync(record_credential_fields, self._engine, job.source_id, values)
+        window = self._window(job, declared)
+        if window is None:
+            log.info(
+                "connection %s: %s window %s..%s is wholly older than the source keeps; not sent",
+                job.source_id, job.stream, job.window_start, job.window_end,
+            )  # fmt: skip
+            return
+        start, end = window
         connector = self._build(shipped, values)
         client = make_client(spec.egress_domains, self._transport, rate_limit=spec.rate_limit)
         pull: Callable[..., Awaitable[object]] = connector.pull_stream_to_lake
@@ -434,15 +674,11 @@ class ConnectionPulls:
                 scope = replace(scope, bindings={**scope.bindings, selector: missing})
             extra = {"scope": scope}
         try:
-            writer = _RecordingWriter(self._lake, self._engine, job.source_id)
+            writer = _RecordingWriter(self._lake, self._engine, job.source_id, marked=self._clock)
             await pull(client, writer, job.stream, start, end, **extra)
         except NothingBound as exc:
-            raise StopJob(str(exc)) from None
-        try:
-            await anyio.to_thread.run_sync(self._refresh, self._engine)
-        except Exception:
-            # the pull is in the lake (write-once, V-01); the next pull's warehouse run publishes it
-            log.exception("publishing the warehouse after the %s pull failed", job.stream)
+            raise StopJob(str(exc), kind=CONFIG_UNBOUND) from None
+        # the job ends here: the lake write marked the lake dirty and the publisher publishes it (P11.33)
 
     def _missing_parts(
         self, connector: Any, job: Job, selector: str, scope: PullScope, start: date, end: date
@@ -466,21 +702,61 @@ class ConnectionPulls:
                 missing.append(part)
         return tuple(missing)
 
-    def _window(self, job: Job, declared: StreamSpec) -> tuple[date, date]:
+    def _window(self, job: Job, declared: StreamSpec) -> tuple[date, date] | None:
+        """The job's window, clamped at execution time to the days the source still keeps (a backfill or gap
+        fill built on an earlier day, or one that waited in the queue); None when none is left (P11.42)."""
+        start, end = self._job_window(job, declared)
+        return retention_clamp(start, end, declared.retention_window_days, self._clock())
+
+    def _job_window(self, job: Job, declared: StreamSpec) -> tuple[date, date]:
         if job.window_start is not None and job.window_end is not None:
             return job.window_start, job.window_end
-        today = self._clock().date()
+        now = self._clock()
         if declared.cursor is Cursor.FULL_SNAPSHOT:
-            return today, today  # a snapshot is taken now; its day is today's
+            return now.date(), now.date()  # a snapshot is taken now; its day is today's
         lag = declared.schedule.publication_lag_days
+        # "today - lag" in the stream's publication time zone, after its publication time plus grace (P11.34):
+        # an ASC pull at 00:26Z (16:26 PT) ends at the last Pacific day Apple has published
+        newest = declared.schedule.newest_published_day(now)
         last = self._streams.last_pulled_day(job.source_id, job.stream, publication_lag_days=lag)
         window = pull_window(
             last,
             restatement_days=declared.restatement_days,
             backfill_depth_days=declared.backfill_depth_days,
-            today=today,
+            today=newest + timedelta(days=lag),
             publication_lag_days=lag,
         )
         # a history shorter than the publication lag leaves no day to re-read: pull the newest published one
-        newest = today - timedelta(days=lag)
         return window if window is not None else (newest, newest)
+
+
+def retention_clamp(
+    start: date, end: date, retention_days: int | None, now: datetime
+) -> tuple[date, date] | None:
+    """``[start, end]`` without the days older than ``now`` - ``retention_days`` (UTC dates, the depth the
+    history was queued with): a job that waited in the queue, or was built on an earlier day, never asks a
+    source for days it no longer keeps (P11.42). None when every day is older; a source without a retention
+    window keeps the window as is. A connector clamps further in its own time zone when its source needs it
+    (Google Ads ``change_events``)."""
+    if retention_days is None:
+        return start, end
+    oldest = (now - timedelta(days=retention_days)).date()
+    first = max(start, oldest)
+    return (first, end) if first <= end else None
+
+
+class _ScanCoverage:
+    """One gap scan's ``Coverage`` over ``ConnectionPulls``: one ``LakeIndex.read`` for all its streams."""
+
+    def __init__(self, pulls: ConnectionPulls, lake: Path) -> None:
+        self._pulls = pulls
+        self._lake = lake
+        self._index: LakeIndex | None = None
+
+    def _read(self) -> LakeIndex:
+        if self._index is None:
+            self._index = LakeIndex.read(self._lake)
+        return self._index
+
+    def covered_days(self, source_id: str, stream: str) -> set[date]:
+        return self._pulls.covered_days_from(source_id, stream, self._read)

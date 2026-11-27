@@ -35,7 +35,7 @@ import hashlib
 import io
 import json
 import zipfile
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, Final
@@ -404,6 +404,23 @@ def _unb64(part: str) -> bytes:
     return base64.urlsafe_b64decode(part + "=" * (-len(part) % 4))
 
 
+VOIDED_LIMIT_MS: Final = 30 * 24 * 3600 * 1000
+"""The Android Publisher voided purchases API serves at most the last 30 days."""
+
+
+def _invalid(message: str) -> Response:
+    """Google's HTTP 400 body (``INVALID_ARGUMENT`` with a reason) for a refused request."""
+    body = {
+        "error": {
+            "code": 400,
+            "message": message,
+            "status": "INVALID_ARGUMENT",
+            "errors": [{"reason": "invalid", "message": message}],
+        }
+    }
+    return Response(400, body, JSON)
+
+
 def _error(status: int, message: str, reason: str = "") -> Response:
     body = {"error": {"code": status, "message": message, "errors": [{"reason": reason or message}]}}
     return Response(status, body, JSON)
@@ -418,6 +435,14 @@ class FakeGooglePlayApi:
     forbidden: frozenset[str] = frozenset()
     """Bucket prefixes (``sales/``) or API names (``reviews``, ``voidedpurchases``, ``apps``, ``vitals``)
     answered with HTTP 403."""
+    forbidden_for: Mapping[str, frozenset[str]] = field(default_factory=dict)
+    """Package → API names (``edits``, ``reviews``, ``voidedpurchases``, ``monetization``, ``vitals``)
+    answered with HTTP 403 for that app only (P11.40)."""
+    rejected_for: frozenset[str] = frozenset()
+    """Packages whose per-app Android Publisher and Reporting calls answer HTTP 400 (P11.40)."""
+    now: Callable[[], datetime] | None = None
+    """The clock of the voided purchases limits: when set, ``startTime`` older than now - 30 days or
+    ``endTime`` after now answers HTTP 400, as Google does (P11.40)."""
     revoked: bool = False
     seen: list[str] = field(default_factory=list)
     headers_seen: list[dict[str, str]] = field(default_factory=list)
@@ -545,9 +570,11 @@ class FakeGooglePlayApi:
                 body["nextPageToken"] = str(offset + size)
             return Response(200, body, JSON)
         if path.startswith("/v1beta1/apps/") and path.endswith(":query") and request.method == "POST":
-            if "vitals" in self.forbidden:
-                return _error(403, "The caller does not have permission", "forbidden")
             package, action = path.split("/")[3], path.split("/")[4]
+            if "vitals" in self.forbidden or "vitals" in self.forbidden_for.get(package, frozenset()):
+                return _error(403, "The caller does not have permission", "forbidden")
+            if package in self.rejected_for:
+                return _invalid(f"Request contains an invalid argument for {package}.")
             metric_set = action.removesuffix(":query")
             query = json.loads(request.content or b"{}")
             self.queries.append({"package": package, "metric_set": metric_set, **query})
@@ -571,6 +598,9 @@ class FakeGooglePlayApi:
         package = segments[4]
         rest = segments[5:]
         dev = self.developer
+        if package in self.rejected_for:
+            return _invalid(f"Request contains an invalid argument for {package}.")
+        denied = self.forbidden | self.forbidden_for.get(package, frozenset())
         listings = {
             ("subscriptions",): ("subscriptions", dev.subscriptions if dev else {}),
             ("subscriptions", "-", "basePlans", "-", "offers"): (
@@ -580,7 +610,7 @@ class FakeGooglePlayApi:
             ("oneTimeProducts",): ("oneTimeProducts", dev.one_time_products if dev else {}),
         }
         if tuple(rest) in listings and method == "GET":
-            if "monetization" in self.forbidden:
+            if "monetization" in denied:
                 return _error(403, "The current user has insufficient permissions.", "permissionDenied")
             key, source = listings[tuple(rest)]
             items = source.get(package, [])
@@ -592,12 +622,17 @@ class FakeGooglePlayApi:
                 body["nextPageToken"] = str(offset + size)
             return Response(200, body, JSON)
         if rest[0] == "edits":
+            if "edits" in denied:
+                return _error(403, "The current user has insufficient permissions.", "permissionDenied")
             return self._edits(method, package, rest[1:])
         if path.endswith("/purchases/voidedpurchases"):
-            if "voidedpurchases" in self.forbidden:
+            if "voidedpurchases" in denied:
                 return _error(403, "The current user has insufficient permissions.", "permissionDenied")
             first = int(q["startTime"])
             last = int(q["endTime"])
+            refused = self._voided_limits(first, last)
+            if refused is not None:
+                return refused
             if self.developer is None:
                 items = self._contract_voided(first, last)
                 limit = min(int(q.get("maxResults", "1000")), CONTRACT_PAGE)
@@ -609,7 +644,7 @@ class FakeGooglePlayApi:
                 limit = int(q.get("maxResults", "1000"))
             return self._paged("voidedPurchases", items, limit, q)
         if path.endswith("/reviews"):
-            if "reviews" in self.forbidden:
+            if "reviews" in denied:
                 return _error(403, "The current user has insufficient permissions.", "permissionDenied")
             items = (self.developer.reviews if self.developer else {}).get(package, [])
             return self._paged("reviews", items, int(q.get("maxResults", "100")), q)
@@ -632,6 +667,17 @@ class FakeGooglePlayApi:
             del self.open_edits[rest[0]]
             return Response(204, b"", {})
         return _error(404, "Not Found")
+
+    def _voided_limits(self, first: int, last: int) -> Response | None:
+        """HTTP 400 for a voided purchases range outside the last 30 days, as Google answers it."""
+        if self.now is None:
+            return None
+        now_ms = int(self.now().timestamp() * 1000)
+        if first < now_ms - VOIDED_LIMIT_MS:
+            return _invalid("startTime can be at most 30 days in the past.")
+        if last > now_ms:
+            return _invalid("endTime cannot be in the future.")
+        return None
 
     @staticmethod
     def _contract_voided(first: int, last: int) -> list[dict[str, Any]]:

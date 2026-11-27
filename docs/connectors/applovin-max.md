@@ -1,6 +1,6 @@
 # C-13 AppLovin MAX
 
-> Last updated: 2026-11-04 — P5.10 · Source: blueprint §10.15 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-11-27 — P11.56 · Source: blueprint §10.15 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 - **Revenue Reporting API:** `GET https://r.applovin.com/maxReport?api_key=…`
   - Columns: `day`, `hour`, `application`, `package_name`, `platform`, `country`, `ad_format`, `network`, `max_ad_unit_id`, `impressions`, `estimated_revenue`, `ecpm`…
@@ -21,3 +21,9 @@
 - **Model:** `core.ad_revenue_daily` (report `max`; country upper case; clicks, requests and warnings NULL) and `core.user_ad_revenue` (`advertising_id` and `idfv` are `ad_id`, hashed for agents; `user_id` `pseudonymous_id`). `project_id` comes from the `applovin_max` `ad_unit` bindings (manual over automatic; a conflict has none); discovery offers every MAX ad unit with revenue in the last 7 days, labelled with its app. A MAX network row (e.g. `ADMOB_BIDDING`) can be the same revenue an AdMob report holds: sources are never added.
 - **Account fixture and live check (P5.10):** `<account fixture folder>/applovin_max/2026-11-01_2026-11-01.json` (owner's machine only, never committed) (`fixture_origin: account`) is `mia dev record applovin_max --start 2026-11-01 --secret-env MIA_APPLOVIN_REPORT_KEY` against the owner's account: the `revenue_daily` request of one day (2,595 rows; one day keeps the file near 1 MB). `mia dev live-check applovin_max` was `ok` (7,730 rows for 2026-10-31…11-02). Found: small `ecpm` values come in scientific notation (`5.0E-4`, read as decimals); the User-Level CSV link is on `storage.googleapis.com`, which the allowlist refused, so every `user_revenue_daily` pull failed until P5.10 (a read-only probe of two apps on 2026-11-01 parsed 326 and 117 rows). The live check reads `pull` (Revenue Reporting) only; the User-Level path is covered by the fake (now in the real link and column form) and `tests/unit/test_account_fixtures_wave2.py`. The `docs` fixture stays the fake's output.
 - **Capability entries** (`CAPABILITIES`, P5.06): `user_level_join` and `campaign_cohort_ad_revenue` available (per-user ad revenue; by campaign or cohort only joined with an attribution source); see [meta layer](../data/meta-layer.md#metacapabilities-as-built-p506).
+
+## Freshness floors (P11.56)
+
+Each stream's `schedule.min_every` is the shortest interval it is pulled at, however short the connection's "Sync every" is ([ADR-0038](../architecture/adr/0038-per-connection-sync-interval.md), [framework](framework.md#scheduler)). Where it differs from the old `every`:
+
+- `revenue_daily`, `user_revenue_daily` 1 day (were 6 hours): MAX publishes the previous UTC day once a day.

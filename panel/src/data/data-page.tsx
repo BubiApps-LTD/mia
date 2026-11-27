@@ -12,6 +12,7 @@ import {
   useDataTable,
   useTablePreview,
 } from "@/api/queries";
+import { PublishBanner } from "@/components/publish-banner";
 import { QueryFallback } from "@/components/states";
 import { ErrorText } from "@/components/form";
 import { Button } from "@/components/ui/button";
@@ -551,6 +552,7 @@ export function DataPage() {
         Browse tables, check how fresh each source is, and run read-only SQL: exactly what your
         agent sees.
       </p>
+      <PublishBanner warehouse={connections.data?.[0]?.warehouse} />
       <QueryFallback query={catalog} label="the data catalog" />
       {data === undefined ? null : data.generation === null ? (
         <NoDataYet connections={connections.data} />

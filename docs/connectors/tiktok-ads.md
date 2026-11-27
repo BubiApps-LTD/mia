@@ -1,6 +1,6 @@
 # C-11 TikTok Ads
 
-> Last updated: 2026-10-31 — P9.09
+> Last updated: 2026-11-27 — P11.56
 
 - **Version:** API for Business v1.3 (`business-api.tiktok.com/open_api/v1.3/`).
 - **Important constraint (R-03):** TikTok does not accept individual developers. A verified company-domain email address and a company website are required. Each MIA user opens their own developer app; review takes 2-3 business days. The panel states this clearly on the source card. SP-11 for BubiApps.
@@ -39,3 +39,9 @@
 - **Answers:** code 0 → read-back; 40100 (throttled), 40001 (permission), 401xx (token) and any other 4xxxx code → `failed`, nothing applied; a 5xxxx code, an HTTP 5xx, an answer without TikTok's envelope or a lost response → `unknown` (reconciled by a live read, never resent).
 - **Unverified until SP-11/K4 (P9.12):** the exact update bodies, whether `adgroup/update/` accepts a partial body, the `tool/region/` parameters and answer.
 - Acceptance: `backend/tests/unit/test_tiktok_ads_writes.py`; the TikTok part of `scn_propose_approve_execute`.
+
+## Freshness floors (P11.56)
+
+Each stream's `schedule.min_every` is the shortest interval it is pulled at, however short the connection's "Sync every" is ([ADR-0038](../architecture/adr/0038-per-connection-sync-interval.md), [framework](framework.md#scheduler)). Where it differs from the old `every`:
+
+- `campaign_country_daily`, `adgroup_country_daily`, `ad_country_daily` 3 hours (were 6 hours); `campaigns`, `adgroups` 6 hours (were 1 day).

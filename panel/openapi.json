@@ -42,6 +42,28 @@
             "title": "Name",
             "type": "string"
           },
+          "open_file_limit": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Open File Limit"
+          },
+          "open_file_warning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Open File Warning"
+          },
           "published_at": {
             "anyOf": [
               {
@@ -1677,6 +1699,27 @@
             ],
             "title": "Expires At"
           },
+          "history_depth_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "History Depth Days"
+          },
+          "history_depth_max": {
+            "default": 0,
+            "title": "History Depth Max",
+            "type": "integer"
+          },
+          "history_paused": {
+            "default": false,
+            "title": "History Paused",
+            "type": "boolean"
+          },
           "last_sync_at": {
             "anyOf": [
               {
@@ -1737,6 +1780,14 @@
           "sync": {
             "$ref": "#/components/schemas/SyncInfo"
           },
+          "sync_every": {
+            "default": "3h",
+            "title": "Sync Every",
+            "type": "string"
+          },
+          "warehouse": {
+            "$ref": "#/components/schemas/WarehousePublish"
+          },
           "writes_available": {
             "title": "Writes Available",
             "type": "boolean"
@@ -1763,7 +1814,8 @@
           "streams_on",
           "streams_total",
           "last_sync_at",
-          "sync"
+          "sync",
+          "warehouse"
         ],
         "title": "ConnectionSummary",
         "type": "object"
@@ -1808,6 +1860,48 @@
           "status"
         ],
         "title": "ConnectionTestResult",
+        "type": "object"
+      },
+      "ConnectionUpdate": {
+        "additionalProperties": false,
+        "description": "Only the fields sent change; ``sync_every: null`` restores the 3-hour default (ADR-0038) and\n``history_depth_days: null`` the declared history depth (P11.55).",
+        "properties": {
+          "history_depth_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "History Depth Days"
+          },
+          "history_paused": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "History Paused"
+          },
+          "sync_every": {
+            "anyOf": [
+              {
+                "maxLength": 8,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sync Every"
+          }
+        },
+        "title": "ConnectionUpdate",
         "type": "object"
       },
       "CredentialField": {
@@ -2303,6 +2397,44 @@
         "title": "DiscoveryResult",
         "type": "object"
       },
+      "DuplicateConnection": {
+        "additionalProperties": false,
+        "description": "The 409 of \"Test and save\" (P11.49): the key belongs to a connection that already exists.",
+        "properties": {
+          "connection_id": {
+            "title": "Connection Id",
+            "type": "string"
+          },
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "message",
+          "connection_id",
+          "display_name"
+        ],
+        "title": "DuplicateConnection",
+        "type": "object"
+      },
+      "DuplicateConnectionError": {
+        "additionalProperties": false,
+        "properties": {
+          "detail": {
+            "$ref": "#/components/schemas/DuplicateConnection"
+          }
+        },
+        "required": [
+          "detail"
+        ],
+        "title": "DuplicateConnectionError",
+        "type": "object"
+      },
       "EnablementRequest": {
         "additionalProperties": false,
         "properties": {
@@ -2679,6 +2811,131 @@
           }
         },
         "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "HistoryCounts": {
+        "additionalProperties": false,
+        "description": "History-lane parts (backfill and gap fill, P11.37): queue counts only, never a metric (U-01).",
+        "properties": {
+          "done": {
+            "default": 0,
+            "title": "Done",
+            "type": "integer"
+          },
+          "failed": {
+            "default": 0,
+            "title": "Failed",
+            "type": "integer"
+          },
+          "finished_last_hour": {
+            "default": 0,
+            "title": "Finished Last Hour",
+            "type": "integer"
+          },
+          "oldest_day": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oldest Day"
+          },
+          "pending": {
+            "default": 0,
+            "title": "Pending",
+            "type": "integer"
+          }
+        },
+        "title": "HistoryCounts",
+        "type": "object"
+      },
+      "HistoryLane": {
+        "additionalProperties": false,
+        "description": "The connection's history import: totals over the feeds, and each feed's own parts.",
+        "properties": {
+          "done": {
+            "default": 0,
+            "title": "Done",
+            "type": "integer"
+          },
+          "failed": {
+            "default": 0,
+            "title": "Failed",
+            "type": "integer"
+          },
+          "finished_last_hour": {
+            "default": 0,
+            "title": "Finished Last Hour",
+            "type": "integer"
+          },
+          "oldest_day": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oldest Day"
+          },
+          "pending": {
+            "default": 0,
+            "title": "Pending",
+            "type": "integer"
+          },
+          "streams": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/HistoryCounts"
+            },
+            "title": "Streams",
+            "type": "object"
+          }
+        },
+        "title": "HistoryLane",
+        "type": "object"
+      },
+      "IncrementalLane": {
+        "additionalProperties": false,
+        "description": "The connection's scheduled and manual pulls only (P11.37): backfill never shows here.",
+        "properties": {
+          "activity": {
+            "default": "idle",
+            "enum": [
+              "idle",
+              "queued",
+              "running"
+            ],
+            "title": "Activity",
+            "type": "string"
+          },
+          "last_success_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Success At"
+          },
+          "next_run_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Run At"
+          }
+        },
+        "title": "IncrementalLane",
         "type": "object"
       },
       "LimitInfo": {
@@ -3230,6 +3487,7 @@
             "items": {
               "enum": [
                 "read",
+                "sync",
                 "propose"
               ],
               "type": "string"
@@ -3302,11 +3560,12 @@
             "items": {
               "enum": [
                 "read",
+                "sync",
                 "propose"
               ],
               "type": "string"
             },
-            "maxItems": 2,
+            "maxItems": 3,
             "minItems": 1,
             "title": "Scopes",
             "type": "array"
@@ -3537,6 +3796,7 @@
             "items": {
               "enum": [
                 "read",
+                "sync",
                 "propose"
               ],
               "type": "string"
@@ -3871,12 +4131,16 @@
           },
           "project": {
             "$ref": "#/components/schemas/ProjectInfo"
+          },
+          "warehouse": {
+            "$ref": "#/components/schemas/WarehousePublish"
           }
         },
         "required": [
           "project",
           "bindings",
-          "connections"
+          "connections",
+          "warehouse"
         ],
         "title": "ProjectDetail",
         "type": "object"
@@ -4836,6 +5100,17 @@
         "additionalProperties": false,
         "description": "The typed credential of \"Test and save\"; nothing is persisted unless the source accepts it.",
         "properties": {
+          "allow_duplicate": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Allow Duplicate"
+          },
           "connection_id": {
             "anyOf": [
               {
@@ -5074,12 +5349,60 @@
             "title": "Declared Every",
             "type": "string"
           },
+          "effective_every": {
+            "title": "Effective Every",
+            "type": "string"
+          },
           "enabled": {
             "title": "Enabled",
             "type": "boolean"
           },
+          "error_kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Kind"
+          },
           "every": {
             "title": "Every",
+            "type": "string"
+          },
+          "health": {
+            "default": "never_synced",
+            "enum": [
+              "ok",
+              "failed",
+              "needs_attention",
+              "retrying",
+              "never_synced"
+            ],
+            "title": "Health",
+            "type": "string"
+          },
+          "hint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hint"
+          },
+          "interval_reason": {
+            "enum": [
+              "sync_every",
+              "freshness_floor",
+              "override",
+              "publication"
+            ],
+            "title": "Interval Reason",
             "type": "string"
           },
           "last_success_at": {
@@ -5093,13 +5416,61 @@
             ],
             "title": "Last Success At"
           },
+          "min_every": {
+            "title": "Min Every",
+            "type": "string"
+          },
           "name": {
             "title": "Name",
             "type": "string"
           },
+          "not_scheduled": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Not Scheduled"
+          },
           "overridden": {
             "title": "Overridden",
             "type": "boolean"
+          },
+          "publication_time": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Publication Time"
+          },
+          "publication_tz": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Publication Tz"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
           },
           "restatement_days": {
             "title": "Restatement Days",
@@ -5121,6 +5492,9 @@
           "name",
           "enabled",
           "every",
+          "effective_every",
+          "interval_reason",
+          "min_every",
           "declared_every",
           "overridden",
           "restatement_days",
@@ -5135,7 +5509,7 @@
       },
       "StreamUpdate": {
         "additionalProperties": false,
-        "description": "Only the fields sent change; ``every: null`` restores the connector's declared interval.",
+        "description": "Only the fields sent change; ``every: null`` makes the feed follow \"Sync every\" again.",
         "properties": {
           "enabled": {
             "anyOf": [
@@ -5177,6 +5551,11 @@
             "title": "Activity",
             "type": "string"
           },
+          "awaiting_publish": {
+            "default": false,
+            "title": "Awaiting Publish",
+            "type": "boolean"
+          },
           "can_sync_now": {
             "title": "Can Sync Now",
             "type": "boolean"
@@ -5192,6 +5571,11 @@
             ],
             "title": "Covered Through"
           },
+          "feeds_attention": {
+            "default": 0,
+            "title": "Feeds Attention",
+            "type": "integer"
+          },
           "feeds_done": {
             "title": "Feeds Done",
             "type": "integer"
@@ -5201,6 +5585,11 @@
             "title": "Feeds Failed",
             "type": "integer"
           },
+          "feeds_retrying": {
+            "default": 0,
+            "title": "Feeds Retrying",
+            "type": "integer"
+          },
           "feeds_total": {
             "title": "Feeds Total",
             "type": "integer"
@@ -5208,6 +5597,12 @@
           "has_data": {
             "title": "Has Data",
             "type": "boolean"
+          },
+          "history": {
+            "$ref": "#/components/schemas/HistoryLane"
+          },
+          "incremental": {
+            "$ref": "#/components/schemas/IncrementalLane"
           },
           "next_run_at": {
             "anyOf": [
@@ -5219,6 +5614,36 @@
               }
             ],
             "title": "Next Run At"
+          },
+          "not_scheduled": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Not Scheduled",
+            "type": "object"
+          },
+          "waiting_for": {
+            "anyOf": [
+              {
+                "const": "binding",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Waiting For"
+          },
+          "waiting_part": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Waiting Part"
           }
         },
         "required": [
@@ -5807,6 +6232,111 @@
           "type"
         ],
         "title": "ValidationError",
+        "type": "object"
+      },
+      "WarehousePublish": {
+        "additionalProperties": false,
+        "description": "The warehouse's publish state (P11.32): no number here is computed from data (U-01).",
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "failing": {
+            "title": "Failing",
+            "type": "boolean"
+          },
+          "generation": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Generation"
+          },
+          "last_attempt_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Attempt At"
+          },
+          "last_success_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Success At"
+          },
+          "publish_failing_since": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Publish Failing Since"
+          },
+          "published_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published At"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "open_file_limit",
+                  "disk_full",
+                  "model_error",
+                  "other"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "failing",
+          "last_attempt_at",
+          "last_success_at",
+          "publish_failing_since",
+          "reason",
+          "error",
+          "generation",
+          "published_at"
+        ],
+        "title": "WarehousePublish",
         "type": "object"
       },
       "WriteSettings": {
@@ -7061,6 +7591,60 @@
           "panel",
           "connections"
         ]
+      },
+      "patch": {
+        "description": "Change the connection's \"Sync every\" (1 to 24 hours; ``null`` restores the 3-hour default) and its\nhistory import: pause or resume it, or set how many days back it reaches (P11.55).",
+        "operationId": "updateConnection",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connection_id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "minLength": 1,
+              "title": "Connection Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConnectionUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Connection",
+        "tags": [
+          "panel",
+          "connections"
+        ]
       }
     },
     "/api/connections/{connection_id}/credential": {
@@ -7223,7 +7807,7 @@
     },
     "/api/connections/{connection_id}/streams/{stream}": {
       "patch": {
-        "description": "Switch a stream on or off, or change its schedule (never shorter than the declared interval).",
+        "description": "Switch a stream on or off, or change its schedule (never shorter than its freshness floor).",
         "operationId": "updateConnectionStream",
         "parameters": [
           {
@@ -7288,9 +7872,66 @@
         ]
       }
     },
+    "/api/connections/{connection_id}/streams/{stream}/retry-history": {
+      "post": {
+        "description": "\"Retry failed parts\" (P11.44): queue the feed's failed history-import parts again.\n\nExactly the failed backfill and gap-fill windows of the feed go back to the queue, each as it was\n(same window and priority, attempts start over); a window already queued or running again is left as\nit is. Pulls are idempotent (T-02). Refused with 409 when the feed has no failed part.",
+        "operationId": "retryConnectionStreamHistory",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connection_id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "minLength": 1,
+              "title": "Connection Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "stream",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "minLength": 1,
+              "title": "Stream",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Retry History",
+        "tags": [
+          "panel",
+          "connections"
+        ]
+      }
+    },
     "/api/connections/{connection_id}/sync": {
       "post": {
-        "description": "\"Sync now\": queue a manual-priority pull of every stream that is on (P13.18).\n\nThe pulls go into the scheduler's queue in ``state.sqlite``; the in-process scheduler of this writer\nprocess runs them before scheduled work (T-01, U-06). Nothing is written to the source. A pull of a\nstream that is already queued or running is not queued again.",
+        "description": "\"Sync now\": queue a manual-priority pull of every stream that is on (P13.18, P11.44).\n\nThe pulls go into the scheduler's queue in ``state.sqlite``; the in-process scheduler of this writer\nprocess runs them before scheduled work (T-01, U-06), and the warehouse publisher publishes them as soon\nas they end (P11.33). Nothing is written to the source. A pull of a stream that is already running is\nnot queued again; one already queued is promoted to manual priority and may start now, unless it waits\nfor the source's rate limit (``mia.scheduler.manual``, shared with MCP). A connection whose source pulls\nonly bound parts (a GA4 property, a RevenueCat project) and has none bound is refused with 409: every\npull would stop (P11.51).",
         "operationId": "syncConnectionNow",
         "parameters": [
           {
@@ -9936,6 +10577,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DuplicateConnectionError"
+                }
+              }
+            },
+            "description": "Conflict"
           },
           "422": {
             "content": {

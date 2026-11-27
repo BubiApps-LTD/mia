@@ -584,7 +584,7 @@ async def register(request: Request) -> Response:
                 raise GrantError("invalid_scope", "scope must be a string")
             parse_scopes(scope)
         except GrantError:
-            return _registration_error("invalid_client_metadata", "scope: read, propose")
+            return _registration_error("invalid_client_metadata", "scope: " + ", ".join(SCOPES))
     try:
         client, secret = await anyio.to_thread.run_sync(
             lambda: ClientRegistry(engine).register(

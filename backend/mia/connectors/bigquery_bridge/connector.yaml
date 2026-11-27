@@ -81,6 +81,7 @@ streams:
       source_revision: last_modified_time
     schedule:
       every: 12h
+      min_every: 1d
       publication_lag_days: 1
     retention_window_days: null
     caveats: >-

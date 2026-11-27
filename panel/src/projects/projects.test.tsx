@@ -16,6 +16,7 @@ import {
   getCsrfToken,
   type GitHubConnectionInfo,
   type ProjectDetail,
+  type WarehousePublish,
   type ProjectInfo,
   type ProjectRepoCreate,
   type ProjectRepoInfo,
@@ -24,10 +25,12 @@ import {
 import { createAppRouter } from "@/router";
 import { expectAccessible } from "@/test/axe";
 import { adsCard, connection as cardConnection, revenueCard } from "@/test/sources";
+import { PUBLISH_FAILING, PUBLISHING_OK } from "@/test/warehouse";
 
 /** An in-memory stand-in for the P2.04 projects API (one shared account connection, one project-level). */
 class FakeProjects {
   projects: ProjectInfo[] = [];
+  warehouse: WarehousePublish = PUBLISHING_OK;
   bindings = new Map<string, BindingInfo[]>();
   connections: (ConnectionInfo & { owner: string | null })[] = [
     {
@@ -49,6 +52,8 @@ class FakeProjects {
   ];
   requests: string[] = [];
   patches: AppUpdate[] = [];
+  /** Changes to every connection's sync state (P11.54). */
+  syncChange: Partial<ConnectionSummary["sync"]> = {};
   github: GitHubConnectionInfo[] = [
     {
       connection_id: "github-1",
@@ -91,6 +96,7 @@ class FakeProjects {
           display_name: c.display_name,
           status: c.status,
         })),
+      warehouse: this.warehouse,
     };
   }
 
@@ -112,6 +118,9 @@ class FakeProjects {
       writes_enabled: false,
       streams_on: 1,
       streams_total: 1,
+      sync_every: "3h",
+      history_paused: false,
+      history_depth_max: 0,
       projects: this.projects
         .map((p) => ({
           project_id: p.project_id,
@@ -127,10 +136,15 @@ class FakeProjects {
         feeds_total: 1,
         feeds_done: 0,
         feeds_failed: 0,
+        feeds_retrying: 0,
+        feeds_attention: 0,
+        awaiting_publish: false,
         next_run_at: null,
         covered_through: null,
         can_sync_now: true,
+        ...this.syncChange,
       },
+      warehouse: PUBLISHING_OK,
     }));
   }
 
@@ -643,6 +657,55 @@ describe("projects", () => {
   it("shows a missing project as an error", async () => {
     renderPanel(new FakeProjects(), "/projects/p-9");
     expect(await screen.findByRole("alert")).toHaveTextContent("project p-9 does not exist");
+  });
+});
+
+describe("stable sync health on Projects (P11.54)", () => {
+  it("a failed feed stays Sync failed on the project card while another feed's backfill runs", async () => {
+    const server = new FakeProjects();
+    server.add("Snap Notes").apps.push({
+      app_id: "a-1",
+      name: "Snap Notes",
+      platform: "ios",
+      bundle_id: "com.example.snap",
+      package_name: null,
+      apple_adam_id: null,
+      connection_id: null,
+    });
+    server.syncChange = { has_data: true, feeds_done: 1, feeds_failed: 1, activity: "running" };
+    renderPanel(server, "/");
+    const cards = await screen.findByRole("list", { name: "Projects" });
+    await waitFor(() => {
+      expect(cards).toHaveTextContent("RevenueCat: sync failed");
+    });
+    // the failed feed's own pull runs again: Retrying, still a problem to look at
+    cleanup();
+    server.syncChange = { ...server.syncChange, feeds_retrying: 1 };
+    renderPanel(server, "/");
+    const again = await screen.findByRole("list", { name: "Projects" });
+    await waitFor(() => {
+      expect(again).toHaveTextContent("RevenueCat: retrying");
+    });
+  });
+});
+
+describe("warehouse publish banner on Overview (P11.50)", () => {
+  it("shows the time and the reason while publishing fails, and nothing after a publish", async () => {
+    const server = new FakeProjects();
+    server.add("Snap Notes", ["notes"]);
+    server.warehouse = PUBLISH_FAILING;
+    renderPanel(server, "/projects/p-1");
+    const banner = await screen.findByTestId("publish-banner");
+    expect(banner).toHaveTextContent("New data has not been published since");
+    expect(banner).toHaveTextContent("too many open files");
+    expect(banner.querySelector("time")?.getAttribute("datetime")).toBe("2026-11-26T00:40:31Z");
+    await expectAccessible();
+    cleanup();
+
+    server.warehouse = PUBLISHING_OK;
+    renderPanel(server, "/projects/p-1");
+    await screen.findByRole("heading", { level: 1, name: "Snap Notes" });
+    expect(screen.queryByTestId("publish-banner")).toBeNull();
   });
 });
 

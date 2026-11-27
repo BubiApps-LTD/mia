@@ -414,16 +414,23 @@ async def test_missed_day_recovery(tmp_path: Path, engine: Engine) -> None:
         api.today = moment.date()
         await scheduler.run_once()
 
-    # day 1: the scheduled pulls and the gap fills of the connection date hold every published day
+    # day 1: the scheduled pulls and the gap fills of the connection date hold every published day but the
+    # restatement window, which is left to the next scheduled pull (P11.34); a daily-published stream is
+    # pulled again at its next publication moment, not 6 hours later (ADR-0038, P11.45)
     await day(T0)
-    for stream in (REVENUE_STREAM, USER_STREAM):
-        assert _missing(coverage, stream, CONNECTED, date(2026, 1, 31)) == []
+    await day(T0 + timedelta(hours=6))
+    restated = spec.stream(REVENUE_STREAM).restatement_days
+    assert _missing(coverage, REVENUE_STREAM, CONNECTED, date(2026, 1, 31)) == [
+        date(2026, 1, 31) - timedelta(days=n) for n in range(restated, 0, -1)
+    ]
+    assert _missing(coverage, USER_STREAM, CONNECTED, date(2026, 1, 31)) == []
 
     # AppLovin cannot serve the User-Level report of 02-01 for three days: the other days are written
     api.outage = {date(2026, 2, 1)}
     for n in range(1, 4):
         await day(T0 + timedelta(days=n))
     assert _missing(coverage, USER_STREAM, CONNECTED, date(2026, 2, 3)) == [date(2026, 2, 1)]
+    assert _missing(coverage, REVENUE_STREAM, CONNECTED, date(2026, 2, 3)) == []  # restatement window re-read
     gap = next(g for g in queue.gaps("conn-max", USER_STREAM) if g.source_date == date(2026, 2, 1))
     assert gap.status is GapStatus.OPEN  # still held by AppLovin: re-queued every day
     assert len([j for j in queue.jobs(kind=JobKind.GAP_FILL) if j.window_start == date(2026, 2, 1)]) >= 2

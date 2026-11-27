@@ -5,17 +5,20 @@
 from collections.abc import Collection, Iterable
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
+from typing import Literal
 
-from sqlalchemy import Engine, Row, and_, delete, func, select, update
+from sqlalchemy import ColumnElement, Engine, Row, and_, delete, func, select, update
 from sqlalchemy.dialects.sqlite import insert
 
 from mia.scheduler.model import (
+    RATE_LIMITED,
     GapStatus,
     Job,
     JobKind,
     JobStatus,
     Priority,
     chunks_newest_first,
+    from_text,
     to_text,
 )
 from mia.state.schema import gaps, jobs, stream_schedule
@@ -32,6 +35,19 @@ class GapRecord:
     source_date: date
     status: GapStatus
     reason: str
+
+
+ManualState = Literal["queued", "promoted", "already_queued", "already_running"]
+
+
+@dataclass(frozen=True, slots=True)
+class ManualEnqueue:
+    """What queueing a manual pull did (P11.44): a new job, a promoted one, or one already there."""
+
+    job_id: int
+    state: ManualState
+    waiting_until: datetime | None = None
+    """The end of the source's rate-limit wait the job keeps; ``None`` when it may start now."""
 
 
 def _job(row: Row[tuple[object, ...]]) -> Job:
@@ -70,6 +86,7 @@ class JobQueue:
         now: datetime,
         window: tuple[date, date] | None = None,
         not_before: datetime | None = None,
+        requested_by: str | None = None,
     ) -> int | None:
         """Queue a job; an identical queued or running job makes this a no-op (returns ``None``)."""
         start, end = window if window is not None else (None, None)
@@ -89,6 +106,7 @@ class JobQueue:
                 not_before=to_text(not_before or now),
                 dedupe_key=dedupe_key(kind, source_id, stream, start, end),
                 created_at=to_text(now),
+                requested_by=requested_by,
             )
             .on_conflict_do_nothing(
                 index_elements=[jobs.c.dedupe_key],
@@ -101,6 +119,117 @@ class JobQueue:
             return None
         key = result.inserted_primary_key
         return int(key[0]) if key is not None else None
+
+    def enqueue_manual(
+        self, source_id: str, stream: str, now: datetime, *, requested_by: str | None = None
+    ) -> ManualEnqueue:
+        """Queue a manual pull of the stream, or promote the one already waiting (P11.44, P11.46).
+
+        A queued pull of the stream (a scheduled one held to a later ``not_before``, say) gets ``MANUAL``
+        priority and ``not_before = min(not_before, now)``, so "Sync now" never silently does nothing. A
+        rate-limit wait (``error_kind`` ``rate_limited``) keeps its ``not_before`` and is reported in
+        ``waiting_until``. A running pull is left alone (``already_running``). ``requested_by`` records the
+        initiator (``panel``, ``mcp:<token_id>``, ``oauth:<client>``) when inserting or promoting.
+        """
+        key = dedupe_key(JobKind.PULL, source_id, stream, None, None)
+        active = select(
+            jobs.c.job_id, jobs.c.status, jobs.c.priority, jobs.c.not_before, jobs.c.error_kind
+        ).where(jobs.c.dedupe_key == key, jobs.c.status.in_(_ACTIVE))
+        with self._engine.begin() as conn:
+            row = conn.execute(active).first()
+            if row is None:
+                result = conn.execute(
+                    insert(jobs)
+                    .values(
+                        kind=JobKind.PULL.value,
+                        source_id=source_id,
+                        stream=stream,
+                        priority=int(Priority.MANUAL),
+                        status=JobStatus.QUEUED.value,
+                        attempts=0,
+                        not_before=to_text(now),
+                        dedupe_key=key,
+                        created_at=to_text(now),
+                        requested_by=requested_by,
+                    )
+                    .on_conflict_do_nothing(
+                        index_elements=[jobs.c.dedupe_key], index_where=jobs.c.status.in_(_ACTIVE)
+                    )
+                )
+                inserted = result.inserted_primary_key if result.rowcount == 1 else None
+                if inserted is not None:
+                    return ManualEnqueue(int(inserted[0]), "queued")
+                row = conn.execute(active).first()  # another writer queued it in between
+                if row is None:  # pragma: no cover - the conflicting job ended in between
+                    raise RuntimeError("the manual pull could not be queued")
+            job_id = int(row.job_id)
+            if row.status == JobStatus.RUNNING.value:
+                return ManualEnqueue(job_id, "already_running")
+            waiting = row.error_kind == RATE_LIMITED and row.not_before > to_text(now)
+            not_before = row.not_before if waiting else min(row.not_before, to_text(now))
+            if int(row.priority) <= Priority.MANUAL and not_before == row.not_before:
+                state: ManualState = "already_queued"
+            else:
+                values: dict[str, object] = {"priority": int(Priority.MANUAL), "not_before": not_before}
+                if requested_by is not None:
+                    values["requested_by"] = requested_by
+                conn.execute(
+                    update(jobs)
+                    .where(jobs.c.job_id == job_id, jobs.c.status == JobStatus.QUEUED.value)
+                    .values(**values)
+                )
+                state = "promoted"
+            return ManualEnqueue(job_id, state, from_text(row.not_before) if waiting else None)
+
+    def retry_failed_history(self, source_id: str, stream: str, now: datetime) -> list[int]:
+        """Queue the stream's failed history parts again (backfill and gap-fill windows, P11.44).
+
+        Each failed part goes back to the queue as it was (same kind, window and priority; attempts start
+        over), so the failed count drops by exactly the parts queued again. A part whose window is already
+        queued or running again stays as it is. Returns the ids queued again.
+        """
+        history = [JobKind.BACKFILL.value, JobKind.GAP_FILL.value]
+        again = jobs.alias("again")
+        busy = (
+            select(again.c.job_id)
+            .where(again.c.dedupe_key == jobs.c.dedupe_key, again.c.status.in_(_ACTIVE))
+            .exists()
+        )
+        with self._engine.begin() as conn:
+            failed = [
+                (int(job_id), str(key))
+                for job_id, key in conn.execute(
+                    select(jobs.c.job_id, jobs.c.dedupe_key)
+                    .where(
+                        jobs.c.source_id == source_id,
+                        jobs.c.stream == stream,
+                        jobs.c.kind.in_(history),
+                        jobs.c.status == JobStatus.FAILED.value,
+                        ~busy,
+                    )
+                    .order_by(jobs.c.window_end.desc(), jobs.c.job_id.desc())
+                )
+            ]
+            ids: list[int] = []
+            seen: set[str] = set()
+            for job_id, key in failed:
+                if key in seen:
+                    continue  # one window failed twice: queue it once
+                seen.add(key)
+                conn.execute(
+                    update(jobs)
+                    .where(jobs.c.job_id == job_id)
+                    .values(
+                        status=JobStatus.QUEUED.value,
+                        not_before=to_text(now),
+                        attempts=0,
+                        started_at=None,
+                        finished_at=None,
+                        error_kind=None,
+                    )
+                )
+                ids.append(job_id)
+        return ids
 
     def enqueue_backfill(
         self, source_id: str, stream: str, *, oldest: date, newest: date, max_window_days: int, now: datetime
@@ -124,12 +253,14 @@ class JobQueue:
         *,
         exclude_sources: Collection[str] = (),
         kinds: Collection[JobKind] | None = None,
+        skip_backfill_of: Collection[str] = (),
     ) -> list[Job]:
         """Queued jobs whose time has come, in dispatch order, leaving out ``exclude_sources``.
 
         Priority first; within a priority the newest window first (backfill runs newest → oldest), then
         the order of arrival. The dispatcher excludes sources whose bucket is closed, so a long queue of a
-        paused source cannot fill the page and hide other sources' jobs. ``kinds`` keeps only those kinds.
+        paused source cannot fill the page and hide other sources' jobs. ``kinds`` keeps only those kinds;
+        ``skip_backfill_of`` leaves out the backfill jobs of those sources (a paused history import, P11.55).
         """
         query = (
             select(jobs)
@@ -138,6 +269,7 @@ class JobQueue:
                 jobs.c.not_before <= to_text(now),
                 jobs.c.source_id.not_in(list(exclude_sources)),
                 *([jobs.c.kind.in_([k.value for k in kinds])] if kinds is not None else []),
+                *_not_paused_backfill(skip_backfill_of),
             )
             .order_by(
                 jobs.c.priority,
@@ -150,6 +282,57 @@ class JobQueue:
         with self._engine.connect() as conn:
             return [_job(r) for r in conn.execute(query)]
 
+    def ready_by_source(
+        self,
+        now: datetime,
+        *,
+        incremental: bool,
+        per_source: int = 8,
+        limit: int = 500,
+        exclude_sources: Collection[str] = (),
+        kinds: Collection[JobKind] | None = None,
+        skip_backfill_of: Collection[str] = (),
+    ) -> list[tuple[Job, int]]:
+        """The ready jobs of one lane, at most ``per_source`` per source and priority, with their rank.
+
+        The rank is the job's place in its source's dispatch order within its priority (1 = next: the newest
+        window first, then the order of arrival), so the dispatcher can take one job of each source in turn
+        (P11.36: round-robin by source within a priority). ``incremental`` keeps priority ≤ ``PULL`` ("Sync
+        now" and scheduled pulls), otherwise the rest (gap fills, maintenance, backfill). The page is ordered
+        by priority, then rank; the dispatcher orders the sources within one rank. ``skip_backfill_of``
+        leaves out the backfill jobs of those sources (P11.55: their history import is paused; the jobs stay
+        queued, and the sources' other jobs are ready as usual).
+        """
+        lane = jobs.c.priority <= int(Priority.PULL) if incremental else jobs.c.priority > int(Priority.PULL)
+        rank = (
+            func.row_number()
+            .over(
+                partition_by=[jobs.c.source_id, jobs.c.priority],
+                order_by=[jobs.c.window_end.is_(None), jobs.c.window_end.desc(), jobs.c.job_id],
+            )
+            .label("rank")
+        )
+        ranked = (
+            select(jobs, rank)
+            .where(
+                jobs.c.status == JobStatus.QUEUED.value,
+                jobs.c.not_before <= to_text(now),
+                jobs.c.source_id.not_in(list(exclude_sources)),
+                lane,
+                *([jobs.c.kind.in_([k.value for k in kinds])] if kinds is not None else []),
+                *_not_paused_backfill(skip_backfill_of),
+            )
+            .subquery()
+        )
+        query = (
+            select(ranked)
+            .where(ranked.c.rank <= per_source)
+            .order_by(ranked.c.priority, ranked.c.rank, ranked.c.job_id)
+            .limit(limit)
+        )
+        with self._engine.connect() as conn:
+            return [(_job(r), int(r._mapping["rank"])) for r in conn.execute(query)]
+
     def claim(self, job_id: int, now: datetime) -> bool:
         with self._engine.begin() as conn:
             result = conn.execute(
@@ -160,25 +343,45 @@ class JobQueue:
         return result.rowcount == 1
 
     def complete(self, job_id: int, now: datetime) -> None:
-        self._finish(job_id, JobStatus.DONE, now, None)
+        self._finish(job_id, JobStatus.DONE, now, None, None)
 
-    def fail(self, job_id: int, now: datetime, error: str) -> None:
-        self._finish(job_id, JobStatus.FAILED, now, error)
+    def fail(self, job_id: int, now: datetime, error: str, *, error_kind: str | None = None) -> None:
+        """Fail a job; ``error_kind`` classifies a permanent error (P11.39), ``None`` when none applies."""
+        self._finish(job_id, JobStatus.FAILED, now, error, error_kind)
 
-    def _finish(self, job_id: int, status: JobStatus, now: datetime, error: str | None) -> None:
+    def _finish(
+        self, job_id: int, status: JobStatus, now: datetime, error: str | None, error_kind: str | None
+    ) -> None:
         with self._engine.begin() as conn:
             conn.execute(
                 update(jobs)
                 .where(jobs.c.job_id == job_id)
-                .values(status=status.value, finished_at=to_text(now), error=_clean(error))
+                .values(
+                    status=status.value, finished_at=to_text(now), error=_clean(error), error_kind=error_kind
+                )
             )
 
-    def retry(self, job_id: int, not_before: datetime, error: str, *, count_attempt: bool = True) -> None:
-        """Put a running job back in the queue; a rate-limit wait does not use up an attempt."""
+    def retry(
+        self,
+        job_id: int,
+        not_before: datetime,
+        error: str,
+        *,
+        count_attempt: bool = True,
+        error_kind: str | None = None,
+    ) -> None:
+        """Put a running job back in the queue; a rate-limit wait does not use up an attempt.
+
+        The reason is also kept as ``last_retry_error``, which a later ``done`` does not clear (P11.38).
+        ``error_kind`` marks a permanent error that is retried once (P11.39); any other retry clears it.
+        """
+        clean = _clean(error)
         values: dict[str, object] = {
             "status": JobStatus.QUEUED.value,
             "not_before": to_text(not_before),
-            "error": _clean(error),
+            "error": clean,
+            "last_retry_error": clean,
+            "error_kind": error_kind,
             "started_at": None,
         }
         if not count_attempt:
@@ -207,8 +410,12 @@ class JobQueue:
             rows = conn.execute(select(jobs.c.status, func.count()).group_by(jobs.c.status))
             return {str(s): int(n) for s, n in rows}
 
-    def jobs(self, *, kind: JobKind | None = None, status: JobStatus | None = None) -> list[Job]:
+    def jobs(
+        self, *, kind: JobKind | None = None, status: JobStatus | None = None, source_id: str | None = None
+    ) -> list[Job]:
         query = select(jobs).order_by(jobs.c.job_id)
+        if source_id is not None:
+            query = query.where(jobs.c.source_id == source_id)
         if kind is not None:
             query = query.where(jobs.c.kind == kind.value)
         if status is not None:
@@ -224,10 +431,54 @@ class JobQueue:
             row = conn.execute(query).first()
         return None if row is None else _job(row)
 
+    def active_windows(self, source_id: str, stream: str) -> list[tuple[JobKind, date | None, date | None]]:
+        """Kind and window of each queued or running job of the stream (``None``: chosen when it runs)."""
+        query = select(jobs.c.kind, jobs.c.window_start, jobs.c.window_end).where(
+            jobs.c.source_id == source_id, jobs.c.stream == stream, jobs.c.status.in_(_ACTIVE)
+        )
+        with self._engine.connect() as conn:
+            return [
+                (
+                    JobKind(kind),
+                    date.fromisoformat(start) if start else None,
+                    date.fromisoformat(end) if end else None,
+                )
+                for kind, start, end in conn.execute(query)
+            ]
+
     def error_of(self, job_id: int) -> str | None:
         with self._engine.connect() as conn:
             value = conn.execute(select(jobs.c.error).where(jobs.c.job_id == job_id)).scalar_one_or_none()
         return None if value is None else str(value)
+
+    def error_kind_of(self, job_id: int) -> str | None:
+        """The job's ``error_kind`` (P11.39): its permanent error's kind, or the kind it is retried for."""
+        with self._engine.connect() as conn:
+            value = conn.execute(
+                select(jobs.c.error_kind).where(jobs.c.job_id == job_id)
+            ).scalar_one_or_none()
+        return None if value is None else str(value)
+
+    def last_retry_error_of(self, job_id: int) -> str | None:
+        """The reason of the job's last retry (``None`` when it never went back to the queue)."""
+        with self._engine.connect() as conn:
+            value = conn.execute(
+                select(jobs.c.last_retry_error).where(jobs.c.job_id == job_id)
+            ).scalar_one_or_none()
+        return None if value is None else str(value)
+
+    def requested_by_of(self, job_id: int) -> str | None:
+        """Who requested the job (``panel``, ``mcp:<token_id>``, ``oauth:<client>`` or ``None``)."""
+        with self._engine.connect() as conn:
+            value = conn.execute(
+                select(jobs.c.requested_by).where(jobs.c.job_id == job_id)
+            ).scalar_one_or_none()
+        return None if value is None else str(value)
+
+    def set_requested_by(self, job_id: int, requested_by: str) -> None:
+        """Record who took over an already-queued job (e.g. a manual repo sync)."""
+        with self._engine.begin() as conn:
+            conn.execute(update(jobs).where(jobs.c.job_id == job_id).values(requested_by=requested_by))
 
     def stop_source(self, source_id: str) -> int:
         """Drop a source's queued jobs and its stream schedule (a disconnected connection, P13.19).
@@ -240,6 +491,42 @@ class JobQueue:
                 delete(jobs).where(jobs.c.source_id == source_id, jobs.c.status == JobStatus.QUEUED.value)
             )
             conn.execute(delete(stream_schedule).where(stream_schedule.c.source_id == source_id))
+        return int(result.rowcount)
+
+    def stop_stream(self, source_id: str, stream: str) -> int:
+        """Drop one stream's queued jobs and schedule row: a stream that cannot have data (P11.52).
+
+        A running job finishes; finished and failed jobs stay. Returns how many queued jobs were dropped.
+        """
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                delete(jobs).where(
+                    jobs.c.source_id == source_id,
+                    jobs.c.stream == stream,
+                    jobs.c.status == JobStatus.QUEUED.value,
+                )
+            )
+            conn.execute(
+                delete(stream_schedule).where(
+                    stream_schedule.c.source_id == source_id, stream_schedule.c.stream == stream
+                )
+            )
+        return int(result.rowcount)
+
+    def drop_queued_backfill_before(self, source_id: str, stream: str, oldest: date) -> int:
+        """Drop the stream's queued backfill chunks that end before ``oldest`` (a lowered history depth,
+        P11.55). A chunk that reaches ``oldest`` or later stays; running, done and failed rows stay, and so
+        do the lake files they wrote (U-04). Returns how many were dropped."""
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                delete(jobs).where(
+                    jobs.c.source_id == source_id,
+                    jobs.c.stream == stream,
+                    jobs.c.kind == JobKind.BACKFILL.value,
+                    jobs.c.status == JobStatus.QUEUED.value,
+                    jobs.c.window_end < oldest.isoformat(),
+                )
+            )
         return int(result.rowcount)
 
     # --- stream schedule -------------------------------------------------------------------------------
@@ -328,6 +615,13 @@ def _clean(error: str | None) -> str | None:
     if error is None:
         return None
     return REDACTOR.redact(error)[:MAX_ERROR_CHARS]
+
+
+def _not_paused_backfill(sources: Collection[str]) -> list[ColumnElement[bool]]:
+    """The filter that leaves out the backfill jobs of ``sources`` (paused history imports, P11.55)."""
+    if not sources:
+        return []
+    return [~and_(jobs.c.kind == JobKind.BACKFILL.value, jobs.c.source_id.in_(list(sources)))]
 
 
 def day_range(start: date, end: date) -> list[date]:

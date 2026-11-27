@@ -5,7 +5,8 @@
 - ``GET /api/projects``: every project with its apps (the home page cards).
 - ``POST /api/projects``: a new project (name, aliases, description, reporting currency hint).
 - ``GET /api/projects/{id}``: one project with its apps, its source bindings and the connections it may use
-  (account-level connections and its own project-level ones; never a credential, U-08).
+  (account-level connections and its own project-level ones; never a credential, U-08), and the warehouse
+  publish state (``warehouse``, P11.50) for the Overview's banner.
 - ``PATCH /api/projects/{id}``: edit the name, aliases, description or currency hint.
 - ``DELETE /api/projects/{id}``: delete the project and every row that belongs to it (P12.17, KR9,
   ``mia.state.project_deletion``); raw lake files stay (U-04) and a warehouse run starts in the background,
@@ -39,6 +40,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import Engine
 
 from mia.panel_api.auth import require_session
+from mia.panel_api.publish import WarehousePublish, published_view, warehouse_publish
 from mia.state.part_names import PartName, PartNameStore
 from mia.state.project_deletion import delete_project as delete_project_rows
 from mia.state.projects import (
@@ -54,6 +56,7 @@ from mia.state.projects import (
     ProjectSnapshot,
     ProjectStore,
 )
+from mia.warehouse.publisher import Publisher
 
 __all__ = ["router"]
 
@@ -127,6 +130,8 @@ class ProjectDetail(_Body):
     bindings: list[BindingInfo]
     connections: list[ConnectionInfo]
     """Connections this project may use: account-level ones and its own project-level ones."""
+    warehouse: WarehousePublish
+    """The warehouse publish state (P11.32, P11.50): the Overview's banner while publishing fails."""
 
 
 class ProjectDeleted(_Body):
@@ -272,7 +277,7 @@ def _connection(c: Connection) -> ConnectionInfo:
     )
 
 
-def _detail(store: ProjectStore, project_id: str) -> ProjectDetail:
+def _detail(store: ProjectStore, project_id: str, request: Request) -> ProjectDetail:
     snapshot = store.snapshot()
     project = snapshot.project(project_id)
     if project is None:
@@ -286,6 +291,7 @@ def _detail(store: ProjectStore, project_id: str) -> ProjectDetail:
             for c in snapshot.connections
             if c.level == "account" or c.owner_project_id == project_id
         ],
+        warehouse=warehouse_publish(store.engine, published_view(request)),
     )
 
 
@@ -350,13 +356,13 @@ async def create_project(body: ProjectCreate, request: Request) -> ProjectDetail
         )
     except ProjectModelError as exc:
         raise _refused(exc) from None
-    return _detail(store, project_id)
+    return _detail(store, project_id, request)
 
 
 @router.get("/{project_id}", operation_id="getProject")
 async def get_project(project_id: str, request: Request) -> ProjectDetail:
     """The project with its apps, source bindings and the connections it may use."""
-    return _detail(_store(request), project_id)
+    return _detail(_store(request), project_id, request)
 
 
 @router.patch("/{project_id}", operation_id="updateProject")
@@ -382,21 +388,23 @@ async def update_project(project_id: str, body: ProjectUpdate, request: Request)
         )
     except ProjectModelError as exc:
         raise _refused(exc) from None
-    return _detail(store, project_id)
+    return _detail(store, project_id, request)
 
 
-def _refresh_after_delete(folder: Path, engine: Engine) -> None:
-    """Publish a generation without the deleted project (the writer process, T-01); a failure only logs,
-    the next warehouse run after a pull drops the project's rows as well."""
+def _refresh_after_delete(folder: Path, engine: Engine, publisher: Publisher | None = None) -> None:
+    """Publish a generation without the deleted project (the writer process, T-01) through the writer's
+    publisher (P11.33). The publish is owed until it succeeds: a failure leaves the lake dirty and the
+    publisher's loop publishes it, so the deletion never stays in the served generation (U-09)."""
     from mia.datadir import WAREHOUSE_FILE
     from mia.mcp.ga4_tool import refresh_warehouse
 
     if not (folder / WAREHOUSE_FILE).exists():
         return  # nothing is published yet, so nothing serves the project's data
+    path = publisher or Publisher(lambda e: refresh_warehouse(folder, e), folder / "lake")
     try:
-        refresh_warehouse(folder, engine)
+        path.publish(engine)
     except Exception:
-        log.exception("the warehouse run after a project deletion failed; the next run drops its data")
+        log.exception("the warehouse run after a project deletion failed; the publisher retries it")
 
 
 @router.delete("/{project_id}", operation_id="deleteProject")
@@ -416,7 +424,8 @@ async def delete_project(project_id: str, request: Request, background: Backgrou
         raise _refused(exc) from None
     folder = getattr(request.app.state, "data_dir", None)
     if isinstance(folder, Path):
-        background.add_task(_refresh_after_delete, folder, store.engine)
+        publisher = getattr(request.app.state, "publisher", None)
+        background.add_task(_refresh_after_delete, folder, store.engine, publisher)
     return ProjectDeleted(
         project_id=deleted.project_id,
         deleted_connections=list(deleted.connections),
@@ -440,7 +449,7 @@ async def add_app(project_id: str, body: AppCreate, request: Request) -> Project
         )
     except ProjectModelError as exc:
         raise _refused(exc) from None
-    return _detail(store, project_id)
+    return _detail(store, project_id, request)
 
 
 @router.patch("/{project_id}/apps/{app_id}", operation_id="updateProjectApp")
@@ -463,7 +472,7 @@ async def update_app(project_id: str, app_id: str, body: AppUpdate, request: Req
         )
     except ProjectModelError as exc:
         raise _refused(exc) from None
-    return _detail(store, project_id)
+    return _detail(store, project_id, request)
 
 
 @router.get(
@@ -487,7 +496,7 @@ async def remove_app(project_id: str, app_id: str, request: Request) -> ProjectD
         store.remove_app(project_id, app_id)
     except ProjectModelError as exc:
         raise _refused(exc) from None
-    return _detail(store, project_id)
+    return _detail(store, project_id, request)
 
 
 @router.post("/{project_id}/bindings", operation_id="addProjectBinding", status_code=status.HTTP_201_CREATED)
@@ -498,7 +507,7 @@ async def add_binding(project_id: str, body: BindingCreate, request: Request) ->
         store.bind(project_id, body.connection_id, body.selector_type, body.selector_value, method="manual")
     except ProjectModelError as exc:
         raise _refused(exc) from None
-    return _detail(store, project_id)
+    return _detail(store, project_id, request)
 
 
 @router.delete("/{project_id}/bindings", operation_id="removeProjectBinding")
@@ -513,7 +522,7 @@ async def remove_binding(
     store = _store(request)
     if not store.unbind(project_id, connection_id, selector_type, selector_value):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "the project has no such binding")
-    return _detail(store, project_id)
+    return _detail(store, project_id, request)
 
 
 @router.get("/{project_id}/cv-schemas", operation_id="listCvSchemas")

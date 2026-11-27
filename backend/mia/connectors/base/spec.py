@@ -3,15 +3,15 @@
 """The ``connector.yaml`` schema and its validation (blueprint §9.1, T-03, T-08, U-05).
 
 Every stream **declares** its cursor type, maximum window, history depth, restatement window, replacement
-rule, schedule and retention; every connector declares its egress allowlist and rate-limit policy. The
-loader rejects a missing or unknown key, a wrong type and an inconsistent value, and lists every problem
-with its path, so a bad declaration never reaches the scheduler.
+rule, schedule (with its freshness floor ``min_every``, P11.56) and retention; every connector declares its
+egress allowlist and rate-limit policy. The loader rejects a missing or unknown key, a wrong type and an
+inconsistent value, and lists every problem with its path, so a bad declaration never reaches the scheduler.
 """
 
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date, time, timedelta
+from datetime import date, datetime, time, timedelta
 from enum import StrEnum
 from pathlib import Path
 from typing import Any
@@ -19,7 +19,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import yaml
 
-from mia.scheduler.model import INTERNAL_SOURCE, StreamPlan
+from mia.scheduler.buckets import BucketPolicy
+from mia.scheduler.model import INTERNAL_SOURCE, StreamPlan, newest_published_day, published_at
 
 
 class SpecError(ValueError):
@@ -112,6 +113,13 @@ class RateLimitSpec:
     max_inline_wait: timedelta  # longer waits end the job with RetryLater instead of sleeping
 
 
+CONNECTOR_DISPATCH = BucketPolicy(capacity=6.0, refill_per_second=6.0 / 60.0, max_concurrent=2)
+"""The documented default job-dispatch policy of a connection (P11.36): a burst of 6 job starts, then 6 a
+minute, and at most 2 running jobs per lane (incremental, background). It limits job **starts** only; the
+request rate inside a job is ``rate_limit`` (``make_client``) and is never derived into this policy. A
+``connector.yaml`` may override it with ``dispatch``."""
+
+
 @dataclass(frozen=True, slots=True)
 class ReplacementSpec:
     mode: ReplacementMode
@@ -128,9 +136,33 @@ class DeepReconcileSpec:
 @dataclass(frozen=True, slots=True)
 class ScheduleSpec:
     every: timedelta
+    min_every: timedelta  # the freshness floor: the shortest interval the stream is ever pulled at (P11.56)
     publication_lag_days: int
     publication_time: time | None  # local publication time at the source (e.g. ASC ~08:00 PT)
     publication_tz: str | None
+    publication_grace: timedelta = timedelta(
+        0
+    )  # how late after publication_time a file still counts as on time
+
+    def published_at(self, day: date) -> datetime:
+        """When ``day`` counts as published (``day + lag`` at publication time + grace, in its zone)."""
+        return published_at(
+            day,
+            lag_days=self.publication_lag_days,
+            publication_time=self.publication_time,
+            publication_tz=self.publication_tz,
+            grace=self.publication_grace,
+        )
+
+    def newest_published_day(self, now: datetime) -> date:
+        """The newest day published at ``now`` (P11.34: counted in the publication time zone)."""
+        return newest_published_day(
+            now,
+            lag_days=self.publication_lag_days,
+            publication_time=self.publication_time,
+            publication_tz=self.publication_tz,
+            grace=self.publication_grace,
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -153,10 +185,15 @@ class StreamSpec:
             source_id=source_id,
             stream=self.name,
             every=self.schedule.every,
+            min_every=self.schedule.min_every,
             max_window_days=self.max_window_days,
             expected_from=expected_from,
             retention_days=self.retention_window_days,
             publication_lag_days=self.schedule.publication_lag_days,
+            publication_time=self.schedule.publication_time,
+            publication_tz=self.schedule.publication_tz,
+            publication_grace=self.schedule.publication_grace,
+            restatement_days=self.restatement_days,
         )
 
 
@@ -172,6 +209,7 @@ class ConnectorSpec:
     egress_domains: frozenset[str]
     rate_limit: RateLimitSpec
     streams: tuple[StreamSpec, ...]
+    dispatch: BucketPolicy = CONNECTOR_DISPATCH  # job starts and running jobs per connection (P11.36)
 
     def stream(self, name: str) -> StreamSpec:
         for stream in self.streams:
@@ -190,6 +228,8 @@ _EVERY = re.compile(r"^([1-9][0-9]*)(m|h|d)$")
 _HHMM = re.compile(r"^([01][0-9]|2[0-3]):([0-5][0-9])$")
 _UNITS = {"m": "minutes", "h": "hours", "d": "days"}
 _MAX_DAYS = 36500
+MAX_FRESHNESS_FLOOR = timedelta(days=30)
+"""The longest freshness floor a stream may declare (P11.56)."""
 
 
 class _Checker:
@@ -423,8 +463,34 @@ def _rate_limit(c: _Checker, raw: object) -> RateLimitSpec:
     )
 
 
+def _dispatch(c: _Checker, raw: object) -> BucketPolicy:
+    """``dispatch`` (optional): the connection's job-start policy, defaulting to ``CONNECTOR_DISPATCH``."""
+    if raw is None:
+        return CONNECTOR_DISPATCH
+    m = c.mapping(raw, "dispatch", set(), {"burst", "starts_per_minute", "max_concurrent"}) or {}
+    default = CONNECTOR_DISPATCH
+    burst = c.integer(m.get("burst", int(default.capacity)), "dispatch.burst", 1, 100)
+    per_minute = c.number(
+        m.get("starts_per_minute", default.refill_per_second * 60), "dispatch.starts_per_minute"
+    )
+    if per_minute > 600:
+        c.fail("dispatch.starts_per_minute", "must be at most 600")
+    concurrent = c.integer(m.get("max_concurrent", default.max_concurrent), "dispatch.max_concurrent", 1, 16)
+    if c.problems:
+        return default
+    return BucketPolicy(capacity=float(burst), refill_per_second=per_minute / 60.0, max_concurrent=concurrent)
+
+
 def _schedule(c: _Checker, raw: object, path: str) -> ScheduleSpec:
-    m = c.mapping(raw, path, {"every"}, {"publication_lag_days", "publication_time", "publication_tz"}) or {}
+    m = (
+        c.mapping(
+            raw,
+            path,
+            {"every", "min_every"},
+            {"publication_lag_days", "publication_time", "publication_tz", "publication_grace"},
+        )
+        or {}
+    )
     every_text = c.text(m.get("every"), f"{path}.every")
     match = _EVERY.match(every_text)
     every = timedelta(hours=6)
@@ -432,6 +498,8 @@ def _schedule(c: _Checker, raw: object, path: str) -> ScheduleSpec:
         c.fail(f"{path}.every", f"{every_text!r} must look like 30m, 6h or 1d")
     elif match is not None:
         every = timedelta(**{_UNITS[match.group(2)]: int(match.group(1))})
+    lag = c.integer(m.get("publication_lag_days", 1), f"{path}.publication_lag_days", 0, 60)
+    floor = _freshness_floor(c, m.get("min_every"), f"{path}.min_every", lag) if "min_every" in m else every
     published: time | None = None
     tz: str | None = None
     if "publication_time" in m or "publication_tz" in m:
@@ -443,14 +511,43 @@ def _schedule(c: _Checker, raw: object, path: str) -> ScheduleSpec:
             ZoneInfo(tz)
         except (ZoneInfoNotFoundError, ValueError):
             c.fail(f"{path}.publication_tz", f"{tz!r} is not an IANA time zone")
+    grace = timedelta(0)
+    if "publication_grace" in m:
+        grace_text = c.text(m.get("publication_grace"), f"{path}.publication_grace")
+        grace_match = _EVERY.match(grace_text)
+        if "publication_time" not in m:
+            c.fail(f"{path}.publication_grace", "a publication grace needs a publication_time")
+        if grace_match is None or grace_match.group(2) == "d":
+            c.fail(f"{path}.publication_grace", f"{grace_text!r} must look like 30m or 4h")
+        else:
+            grace = timedelta(**{_UNITS[grace_match.group(2)]: int(grace_match.group(1))})
+            if grace >= timedelta(days=1):
+                c.fail(f"{path}.publication_grace", "a publication grace must be shorter than a day")
     return ScheduleSpec(
         every=every,
-        publication_lag_days=c.integer(
-            m.get("publication_lag_days", 1), f"{path}.publication_lag_days", 0, 60
-        ),
+        min_every=floor,
+        publication_lag_days=lag,
         publication_time=published,
         publication_tz=tz,
+        publication_grace=grace,
     )
+
+
+def _freshness_floor(c: _Checker, raw: object, path: str, publication_lag_days: int) -> timedelta:
+    """``min_every`` (P11.56): from the source's publication cadence and quota; positive, at most 30 days,
+    and at least a day for a stream the source publishes once a day (``publication_lag_days`` >= 1)."""
+    text = c.text(raw, path)
+    match = _EVERY.match(text)
+    if match is None:
+        if text:
+            c.fail(path, f"{text!r} must look like 30m, 6h or 1d")
+        return timedelta(days=1)
+    floor = timedelta(**{_UNITS[match.group(2)]: int(match.group(1))})
+    if floor > MAX_FRESHNESS_FLOOR:
+        c.fail(path, "must be at most 30 days")
+    if publication_lag_days >= 1 and floor < timedelta(days=1):
+        c.fail(path, "must be at least 1d for a stream the source publishes once a day")
+    return floor
 
 
 def _replacement(c: _Checker, raw: object, path: str) -> ReplacementSpec:
@@ -535,7 +632,7 @@ _TOP_REQUIRED = {
 def parse_spec(raw: object, source: str = "connector.yaml", api_version: str | None = None) -> ConnectorSpec:
     """Validate a parsed declaration; ``api_version`` is the connector's T-08 constant to cross-check."""
     c = _Checker()
-    m = c.mapping(raw, "connector", _TOP_REQUIRED) or {}
+    m = c.mapping(raw, "connector", _TOP_REQUIRED, {"dispatch"}) or {}
     connector_id = c.text(m.get("id"), "id", _ID)
     if connector_id in {INTERNAL_SOURCE, "base", "registry"}:
         c.fail("id", f"{connector_id!r} is reserved")
@@ -566,6 +663,7 @@ def parse_spec(raw: object, source: str = "connector.yaml", api_version: str | N
         egress_domains=frozenset(domains),
         rate_limit=_rate_limit(c, m.get("rate_limit")),
         streams=tuple(streams),
+        dispatch=_dispatch(c, m.get("dispatch")),
     )
     if c.problems:
         raise SpecError(source, list(dict.fromkeys(c.problems)))
