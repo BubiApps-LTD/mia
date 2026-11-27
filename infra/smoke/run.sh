@@ -32,8 +32,9 @@ dc() { docker compose -p "$project" -f deploy/compose.yaml -f infra/smoke/compos
 # Full Chromium binds $TMPDIR/org.chromium.Chromium.XXXXXX/SingletonSocket and aborts (SIGABRT) when that
 # path is longer than a socket path holds (107 bytes), as under a deep worktree's TMPDIR. Playwright then
 # gets a short link to the run's own temp folder, so its files stay there and the link goes with cleanup.
+# The limit is in bytes: ${#tmp} counts characters under a UTF-8 locale, so measure with `wc -c` (P11.65).
 browser_tmp=$tmp browser_link=
-if [ $(( ${#tmp} + 46 )) -gt 107 ]; then
+if [ $(( $(printf '%s' "$tmp" | LC_ALL=C wc -c) + 46 )) -gt 107 ]; then
   browser_link=$(mktemp -u /tmp/mia-pw.XXXXXX) && ln -s "$tmp" "$browser_link" && browser_tmp=$browser_link
 fi
 cleanup() {
