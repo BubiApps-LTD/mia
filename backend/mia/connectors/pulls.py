@@ -636,7 +636,14 @@ class ConnectionPulls:
             raise StopJob("no credential is saved for this connection") from None
         # P11.52: the filled field names (never a value), so the planner needs no credential read
         await anyio.to_thread.run_sync(record_credential_fields, self._engine, job.source_id, values)
-        start, end = self._window(job, declared)
+        window = self._window(job, declared)
+        if window is None:
+            log.info(
+                "connection %s: %s window %s..%s is wholly older than the source keeps; not sent",
+                job.source_id, job.stream, job.window_start, job.window_end,
+            )  # fmt: skip
+            return
+        start, end = window
         connector = self._build(shipped, values)
         client = make_client(spec.egress_domains, self._transport, rate_limit=spec.rate_limit)
         pull: Callable[..., Awaitable[object]] = connector.pull_stream_to_lake
@@ -681,7 +688,13 @@ class ConnectionPulls:
                 missing.append(part)
         return tuple(missing)
 
-    def _window(self, job: Job, declared: StreamSpec) -> tuple[date, date]:
+    def _window(self, job: Job, declared: StreamSpec) -> tuple[date, date] | None:
+        """The job's window, clamped at execution time to the days the source still keeps (a backfill or gap
+        fill built on an earlier day, or one that waited in the queue); None when none is left (P11.42)."""
+        start, end = self._job_window(job, declared)
+        return retention_clamp(start, end, declared.retention_window_days, self._clock())
+
+    def _job_window(self, job: Job, declared: StreamSpec) -> tuple[date, date]:
         if job.window_start is not None and job.window_end is not None:
             return job.window_start, job.window_end
         now = self._clock()
@@ -701,6 +714,21 @@ class ConnectionPulls:
         )
         # a history shorter than the publication lag leaves no day to re-read: pull the newest published one
         return window if window is not None else (newest, newest)
+
+
+def retention_clamp(
+    start: date, end: date, retention_days: int | None, now: datetime
+) -> tuple[date, date] | None:
+    """``[start, end]`` without the days older than ``now`` - ``retention_days`` (UTC dates, the depth the
+    history was queued with): a job that waited in the queue, or was built on an earlier day, never asks a
+    source for days it no longer keeps (P11.42). None when every day is older; a source without a retention
+    window keeps the window as is. A connector clamps further in its own time zone when its source needs it
+    (Google Ads ``change_events``)."""
+    if retention_days is None:
+        return start, end
+    oldest = (now - timedelta(days=retention_days)).date()
+    first = max(start, oldest)
+    return (first, end) if first <= end else None
 
 
 class _ScanCoverage:

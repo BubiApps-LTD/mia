@@ -211,17 +211,17 @@ def test_an_asc_pull_after_utc_midnight_ends_at_the_last_published_pacific_day(
 ) -> None:
     # 2026-11-27T00:26Z is 16:26 PT on 11-26: 11-25 is the newest Pacific day Apple has published
     pulls = _pulls(engine, tmp_path, datetime(2026, 11, 27, 0, 26, tzinfo=UTC))
-    assert pulls._window(_pull_job(ASC_SALES.name), ASC_SALES) == (date(2026, 11, 25), date(2026, 11, 25))
+    assert pulls._job_window(_pull_job(ASC_SALES.name), ASC_SALES) == (date(2026, 11, 25), date(2026, 11, 25))
     # 13:00 PT on 11-27: 11-26 is out
     pulls = _pulls(engine, tmp_path, datetime(2026, 11, 27, 21, 0, tzinfo=UTC))
-    assert pulls._window(_pull_job(ASC_SALES.name), ASC_SALES)[1] == date(2026, 11, 26)
+    assert pulls._job_window(_pull_job(ASC_SALES.name), ASC_SALES)[1] == date(2026, 11, 26)
 
 
 def test_a_lag_0_scheduled_pull_still_requests_today(engine: Engine, tmp_path: Path) -> None:
     stream = GoogleAdsConnector().spec.stream("campaign_country_daily")
     assert stream.schedule.publication_lag_days == 0
     pulls = _pulls(engine, tmp_path, datetime(2026, 11, 27, 10, 0, tzinfo=UTC))
-    assert pulls._window(_pull_job(stream.name), stream) == (date(2026, 11, 27), date(2026, 11, 27))
+    assert pulls._job_window(_pull_job(stream.name), stream) == (date(2026, 11, 27), date(2026, 11, 27))
 
 
 async def test_an_asc_404_before_noon_pacific_is_not_published_and_writes_no_empty_day(

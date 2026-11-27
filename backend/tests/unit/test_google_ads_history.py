@@ -142,14 +142,19 @@ async def test_more_changes_at_one_moment_than_a_page_holds_is_a_bad_response() 
 async def test_change_events_pull_replaces_each_window_even_when_empty(tmp_path: Path) -> None:
     connector, _, client = setup()
     writer = LakeWriter(tmp_path, clock=Clock())
+    [empty] = await connector.pull_change_events_to_lake(
+        client, writer, date(2025, 12, 20), date(2025, 12, 30)
+    )
+    assert (empty.window_start, empty.window_end, empty.rows) == (date(2025, 12, 20), date(2025, 12, 30), 0)
+    # P11.42: a window reaching beyond Google's 30 days starts at the first whole account day inside them
+    # (NOW is 13:00 on 2026-01-10 in New York: 2025-12-11 13:10 is the edge)
     records = await connector.pull_change_events_to_lake(client, writer, date(2025, 12, 1), date(2026, 1, 7))
     assert [(r.window_start, r.window_end, r.rows) for r in records] == [
-        (date(2025, 12, 1), date(2025, 12, 30), 0),
-        (date(2025, 12, 31), date(2026, 1, 7), 6),
+        (date(2025, 12, 12), date(2026, 1, 7), 6)
     ]
-    table = pq.read_table(records[1].files[0].absolute(tmp_path))
+    table = pq.read_table(records[0].files[0].absolute(tmp_path))
     assert str(table.schema.field("effective_at").type) == "timestamp[us, tz=UTC]"
-    [again] = await connector.pull_change_events_to_lake(client, writer, date(2025, 12, 31), date(2026, 1, 7))
+    [again] = await connector.pull_change_events_to_lake(client, writer, date(2025, 12, 12), date(2026, 1, 7))
     assert again.status == "unchanged"  # V-08
 
 
