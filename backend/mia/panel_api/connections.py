@@ -828,22 +828,37 @@ async def replace_credential(
     return connection_detail(request, connection_id)
 
 
-def _update_history(request: Request, c: Connection, body: ConnectionUpdate) -> None:
-    """Save the history controls sent; a changed depth drops or queues backfill chunks (P11.55)."""
+@router.patch("/{connection_id}", operation_id="updateConnection")
+async def update_connection(
+    connection_id: ConnectionId, body: ConnectionUpdate, request: Request
+) -> ConnectionDetail:
+    """Change the connection's "Sync every" (1 to 24 hours; ``null`` restores the 3-hour default) and its
+    history import: pause or resume it, or set how many days back it reaches (P11.55).
+
+    Every field sent is validated before any is saved, and all are saved in one transaction (P11.63): a
+    422 leaves the connection, and its queued history chunks, as they were. A changed depth then drops or
+    queues backfill chunks.
+    """
     engine = state_engine(request)
+    c = _connection(ProjectStore(engine).snapshot(), connection_id)
+    fields = body.model_fields_set
     spec = connector_specs(request).get(c.source)
-    store = ConnectionStreamStore(engine)
-    before = store.history(c.connection_id)
-    depth_sent = "history_depth_days" in body.model_fields_set
+    depth_sent = "history_depth_days" in fields
     if depth_sent and spec is None:
         raise HTTPException(
             status.HTTP_409_CONFLICT, f"the connector for {c.source} has not shipped yet; no history to limit"
         )
+    every_sent = "sync_every" in fields
+    every = _parse_every(body.sync_every) if every_sent and body.sync_every is not None else None
+    store = ConnectionStreamStore(engine)
+    before = store.history(connection_id)
     try:
-        after = store.set_history(
-            c.connection_id,
+        after = store.update_settings(
+            connection_id,
             max_depth_days=max_history_depth(spec) if spec is not None else 0,
-            paused=body.history_paused if "history_paused" in body.model_fields_set else None,
+            sync_every=every,
+            sync_every_sent=every_sent,
+            paused=body.history_paused if "history_paused" in fields else None,
             depth_days=body.history_depth_days if depth_sent else None,
             reset_depth=depth_sent and body.history_depth_days is None,
         )
@@ -852,28 +867,7 @@ def _update_history(request: Request, c: Connection, body: ConnectionUpdate) -> 
     except ProjectModelError as exc:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from None
     if spec is not None and after.depth_days != before.depth_days:
-        apply_history_depth(engine, c.connection_id, spec, before, after, datetime.now(UTC))
-
-
-@router.patch("/{connection_id}", operation_id="updateConnection")
-async def update_connection(
-    connection_id: ConnectionId, body: ConnectionUpdate, request: Request
-) -> ConnectionDetail:
-    """Change the connection's "Sync every" (1 to 24 hours; ``null`` restores the 3-hour default) and its
-    history import: pause or resume it, or set how many days back it reaches (P11.55)."""
-    engine = state_engine(request)
-    c = _connection(ProjectStore(engine).snapshot(), connection_id)
-    fields = body.model_fields_set
-    if "history_paused" in fields or "history_depth_days" in fields:
-        _update_history(request, c, body)
-    if "sync_every" in body.model_fields_set:
-        every = _parse_every(body.sync_every) if body.sync_every is not None else None
-        try:
-            ConnectionStreamStore(engine).set_sync_every(connection_id, every)
-        except ProjectNotFoundError as exc:
-            raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from None
-        except ProjectModelError as exc:
-            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from None
+        apply_history_depth(engine, connection_id, spec, before, after, datetime.now(UTC))
     return connection_detail(request, connection_id)
 
 
