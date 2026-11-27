@@ -169,6 +169,7 @@ async def test_prices_without_the_monetization_permission_write_nothing(tmp_path
     with pytest.raises(PermissionMissing) as caught:
         await connector.pull_base_plan_prices_to_lake(client, writer)
     assert caught.value.permission == PERMISSION_MONETIZATION
+    assert caught.value.optional  # optional at the connection test, so optional at pull time (P11.40)
     assert "View app information" in PERMISSION_MONETIZATION
     assert not list((tmp_path / "lake").rglob("*.parquet"))
 
@@ -231,6 +232,7 @@ async def test_releases_without_permission_to_open_an_edit_name_it() -> None:
     with pytest.raises(PermissionMissing) as caught:
         await connector.releases(client, connector._tokens_for(None), MAGIC_WEATHER)
     assert caught.value.permission == PERMISSION_RELEASES
+    assert caught.value.optional
 
 
 def test_a_release_names_its_commit_never() -> None:

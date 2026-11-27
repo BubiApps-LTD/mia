@@ -261,8 +261,8 @@ streams:
   - name: voided_purchases
     cursor: date_window
     max_window_days: 30
-    backfill_depth_days: 30
-    restatement_days: 30
+    backfill_depth_days: 0
+    restatement_days: 0
     replacement:
       mode: keyed_upsert
       scope: [account, order_id]
@@ -273,7 +273,10 @@ streams:
     caveats: >-
       Voided one-time purchases and subscriptions (refunds, chargebacks, revocations) of the last 30 days,
       the only span the API serves; every daily pull reads all 30 days again, so a void is never missed and
-      the newest observation of an order wins. Needs the View financial data permission. Raw only.
+      the newest observation of an order wins. The request stays inside the API's range: startTime no
+      older than now - 30 days (5 minutes of margin), endTime not after now. No history backfill: every
+      daily pull already reads the whole 30 days (P11.40). Needs the View financial data permission
+      (optional: a 403 skips the app and stops only this feed). Raw only.
   - name: reviews
     cursor: updated_since
     max_window_days: 7

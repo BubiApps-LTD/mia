@@ -1,4 +1,4 @@
-# P11 pilot task specs (P11.10–P11.59)
+# P11 pilot task specs (P11.10–P11.60)
 
 > Last updated: 2026-11-27 — P11.03, P11.29–P11.59
 > Source: P11 tasks in [TODO](../../TODO.md); kept here so TODO stays within its budget.
@@ -611,3 +611,12 @@ The scheduled `vitals_daily` pull got 400 on `crashRateMetricSet:query` (2026-11
   - Either a test reproducing the captured (redacted) 400 body maps it to the chosen handling and one package's error leaves the other package's rows written, or the non-reproduction is recorded with three pull dates.
 - **Touches:** T-07/T-08, U-01 (vendor-computed vitals stay raw), S-01 (the recorded body is redacted). Docs: `docs/connectors/google-play.md`.
 - Source: pilot sync investigation 2026-11-27 (owner report).
+
+## P11.60 — App Store Connect optional roles at pull time.
+
+Found by the P11.40 audit (optional at the connection test, non-optional at pull time). `test_connection` (`app_store_connect/connector.py:1089-1130`) reports the Finance role, the Customer Support role and the App Manager role as optional, but at pull time `_needs` (`connector.py:462-469`) raises a non-optional `PermissionMissing` for `ROLE_FINANCE` (finance reports, `:501`), `ROLE_REVIEWS` (customer reviews, `:642`) and `ROLE_APP_MANAGER` (prices, subscriptions, builds, `:843-988`), so a key that passes Test without one of these roles puts the whole connection on `auth_error` at the next pull of that stream (`connectors/base/jobs.py`). RevenueCat (Charts, export bucket, offerings), Adapty (Analytics, paywalls) and Superwall (configuration) already raise `optional=True`; Google Play is fixed in P11.40.
+
+- **Change:** every role the connection test marks optional raises `PermissionMissing(..., optional=True)` at pull time, with a per-app skip where the call is per app (as Google Play does since P11.40); the connection stays `active` and P11.39 holds only the stream. The Sales role (sales reports) stays required.
+- **Acceptance:** fake-API tests: a 403 on finance reports, on customer reviews and on an App Manager read each leaves the connection `active`; one app's 403 writes the other apps.
+- **Touches:** J-09, U-09, T-07. Docs: `docs/connectors/app-store-connect.md`.
+- Source: P11.40 audit (2026-11-27).

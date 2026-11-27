@@ -142,11 +142,12 @@ def test_declaration_is_an_account_level_service_account_store_source() -> None:
         )
         assert "generation" in stream.caveats
     voided = spec.stream("voided_purchases")
-    assert (voided.max_window_days, voided.restatement_days, voided.replacement.mode) == (
-        30,
-        30,
-        ReplacementMode.KEYED_UPSERT,
-    )
+    assert (
+        voided.max_window_days,
+        voided.restatement_days,
+        voided.backfill_depth_days,
+        voided.replacement.mode,
+    ) == (30, 0, 0, ReplacementMode.KEYED_UPSERT)  # every daily pull reads all 30 days (P11.40)
     assert "vendor_computed" in spec.stream("vitals_daily").caveats
 
 
@@ -363,10 +364,17 @@ async def test_each_object_generation_is_one_pull_and_only_changed_content_is_do
 
 
 async def test_an_unreadable_bucket_prefix_names_the_permission(tmp_path: Path) -> None:
+    connector, api = setup(forbidden=frozenset({"stats/"}))
+    client = make_client(connector.egress_domains, api)
+    with pytest.raises(PermissionMissing, match="report bucket") as caught:
+        await connector.pull_bucket_to_lake(client, LakeWriter(tmp_path, clock=Clock()))
+    assert not caught.value.optional  # the bucket itself is the connection's core permission
+    # the financial reports need 'View financial data', which is optional (P11.40)
     connector, api = setup(forbidden=frozenset({"sales/"}))
     client = make_client(connector.egress_domains, api)
-    with pytest.raises(PermissionMissing, match="report bucket"):
+    with pytest.raises(PermissionMissing, match="View financial data") as caught:
         await connector.pull_bucket_to_lake(client, LakeWriter(tmp_path, clock=Clock()))
+    assert caught.value.optional
 
 
 # --- vitals ------------------------------------------------------------------------------------------------
