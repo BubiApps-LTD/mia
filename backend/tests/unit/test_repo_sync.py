@@ -331,7 +331,8 @@ def test_the_app_runs_the_repo_sync_planner_and_handler(data_dir: Path) -> None:
     )
     stale = data_dir / "repos" / "acme" / "mono"
     (stale / ".git").mkdir(parents=True)
-    # a kind the app's scheduler has no handler for waits for the process that handles it (only_handled)
+    # since P11.30 the app handles every job kind, lake maintenance included: a queued one is run, not
+    # left waiting or failed with "no handler"
     other = JobQueue(engine).enqueue(
         JobKind.LAKE_MAINTENANCE, "conn-x", "stream", priority=Priority.MAINTENANCE, now=T0
     )
@@ -351,8 +352,9 @@ def test_the_app_runs_the_repo_sync_planner_and_handler(data_dir: Path) -> None:
         assert "no token" in (record.error or "")
         assert RepoSyncStore(client.app.state.state_engine).get(MONO) is None  # type: ignore[attr-defined]
         assert not stale.exists()
-        [waiting] = queue.jobs(kind=JobKind.LAKE_MAINTENANCE)
-        assert (waiting.job_id, waiting.status) == (other, JobStatus.QUEUED)
+        [stray] = [j for j in queue.jobs(kind=JobKind.LAKE_MAINTENANCE) if j.source_id == "conn-x"]
+        assert stray.job_id == other
+        assert stray.status is not JobStatus.FAILED
 
 
 # --- sync_request -----------------------------------------------------------------------------------------

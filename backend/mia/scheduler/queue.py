@@ -207,8 +207,12 @@ class JobQueue:
             rows = conn.execute(select(jobs.c.status, func.count()).group_by(jobs.c.status))
             return {str(s): int(n) for s, n in rows}
 
-    def jobs(self, *, kind: JobKind | None = None, status: JobStatus | None = None) -> list[Job]:
+    def jobs(
+        self, *, kind: JobKind | None = None, status: JobStatus | None = None, source_id: str | None = None
+    ) -> list[Job]:
         query = select(jobs).order_by(jobs.c.job_id)
+        if source_id is not None:
+            query = query.where(jobs.c.source_id == source_id)
         if kind is not None:
             query = query.where(jobs.c.kind == kind.value)
         if status is not None:

@@ -1,6 +1,6 @@
 # Connector framework
 
-> Last updated: 2026-11-27 — P11.33 · Source: blueprint §9.1, §9.2, §9.3, §9.4 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-11-27 — P11.35 · Source: blueprint §9.1, §9.2, §9.3, §9.4 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Contract
 
@@ -73,6 +73,7 @@ Implementation: `backend/mia/scheduler/` (P1.10; ADR-0004). The queue is the `jo
 - **Backfill:** split into `max_window` chunks and queued at the lowest priority, newest chunk first.
 - **Retries:** any other error is transient: exponential backoff from 30 s plus jitter, failed after 5 attempts. `StopJob` (credential error, missing permission) fails at once. The stored error text passes the vault redactor (S-01). Jobs left `running` by a crash go back to the queue at startup (T-02 makes the re-run safe).
 - **Daily gap scan (V-06):** compares the covered days of every stream with the expected days (`expected_from` or the oldest covered day, up to `StreamPlan.newest_expected_day`: the newest published day by the same publication rule as the pull window, and never today itself, so a lag-0 stream's open today is not missing; P11.34). A missing day that an active (queued or running) pull, backfill or gap fill of the stream already covers, or that the stream's next scheduled pull re-reads (the newest published day and, once the stream holds data, its `restatement_days` before it, for a stream with a `next_due`), is neither recorded nor re-queued. A missing day still inside the source's `retention_window` is recorded as an `open` gap and re-queued as a gap-fill job; one older than the window becomes a `permanent` gap, which never reopens. Covered days close their open gaps. The records live in the `gaps` table of `state.sqlite` and are what `meta.gaps` publishes.
+- **Off the event loop (P11.35):** the scheduler's loop also serves the panel, `/mcp` and `/healthz`, so `Scheduler.run` and `run_once` call `enqueue_due` (the plans, the planners and the hold-resume scan) in a worker thread (`anyio.to_thread.run_sync`), and the daily gap scan job runs `scan_all` there too, on a snapshot of the plans. `dispatch` stays on the loop (it starts the job tasks); the next tick plans only after `enqueue_due` returned. One scan takes its coverage once (`scan_coverage`: a coverage's `for_scan()` when it has one): `ConnectionPulls.for_scan()` reads `LakeIndex` once at the first stream that needs it and shares it with the scan's other streams (`LakeCoverage(..., index=)`), so the covered days are the ones the scan's start saw. The part backfill reads no backfill row on a tick where every bound part's history is queued and nothing is owed, and otherwise only the connection's own rows (`JobQueue.jobs(source_id=)`).
 
 ## Errors and retries
 

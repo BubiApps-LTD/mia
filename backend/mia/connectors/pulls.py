@@ -47,7 +47,8 @@ The app is the writer process: its scheduler runs the saved connections' pulls n
 - **Gap scan (P11.14).** ``ConnectionPulls`` is the scheduler's ``Coverage``: a stream the connector lists in
   ``gap_streams`` is covered on the days the lake holds for this connection's own accounts
   (``lake_accounts(scope)``, every one of them, ``LakeCoverage``); other streams (snapshots, file listings,
-  report instances) are not gap-scanned. A connection without an account in the lake has no coverage.
+  report instances) are not gap-scanned. A connection without an account in the lake has no coverage. One
+  scan asks ``for_scan()``, which reads the lake index once and shares it across the scan's streams (P11.35).
 - **Lake accounts (KARAR review r1).** Every pull the handler writes records its lake account for the
   connection (``record_lake_account``) before the file is written, so deleting a project can leave its own
   connections' accounts out of the warehouse. A pull whose connection was deleted while it ran stops without
@@ -78,7 +79,7 @@ from mia.connectors.base.scope import NothingBound, PullScope
 from mia.connectors.base.spec import ConnectorSpec, Cursor, StreamSpec
 from mia.connectors.base.windows import pull_window
 from mia.lake.coverage import ConnectionLake, LakeCoverage
-from mia.lake.manifest import PullRecord
+from mia.lake.manifest import LakeIndex, PullRecord
 from mia.lake.writer import LakeWriter, PullMeta
 from mia.scheduler.model import (
     Clock,
@@ -324,7 +325,9 @@ class ConnectionPulls:
         ]
         if not wanted:
             return
-        queued = {(j.source_id, j.stream) for j in self._queue.jobs(kind=JobKind.BACKFILL)}
+        queued = {
+            (j.source_id, j.stream) for j in self._queue.jobs(kind=JobKind.BACKFILL, source_id=connection_id)
+        }
         for declared in wanted:
             self._backfilled.add((connection_id, declared.name))
             if (connection_id, declared.name) in queued:
@@ -344,15 +347,20 @@ class ConnectionPulls:
         owed_key = BACKFILL_OWED_KEY + connection_id
         stored_owed = get_setting(self._engine, owed_key)
         owed: dict[str, list[list[Any]]] = dict(stored_owed) if isinstance(stored_owed, dict) else {}
-        backfills = self._queue.jobs(kind=JobKind.BACKFILL)  # read after ``bound``: see ``_owed_windows``
+        todo = [
+            declared
+            for declared in (spec.stream(p.stream) for p in planned)
+            if declared.cursor is Cursor.DATE_WINDOW
+            and declared.backfill_depth_days > 0
+            and not bound <= set(done.get(declared.name, ()))  # else every bound part's history is queued
+        ]
+        if not todo and not any(owed.values()):
+            return  # the steady state of every tick: no backfill row is read (P11.35)
+        # only this connection's rows, read after ``bound``: see ``_requeue_owed``
+        backfills = self._queue.jobs(kind=JobKind.BACKFILL, source_id=connection_id)
         changed = self._requeue_owed(connection_id, owed, {j.job_id: j for j in backfills})
-        for plan in planned:
-            declared = spec.stream(plan.stream)
-            if declared.cursor is not Cursor.DATE_WINDOW or declared.backfill_depth_days <= 0:
-                continue
+        for declared in todo:
             had = set(done.get(declared.name, ()))
-            if bound <= had:
-                continue  # every bound part's history is queued already
             # the chunks read every bound part; a part that holds a chunk's days is skipped when it runs
             windows = self._enqueue_history(connection_id, declared)
             running = {
@@ -428,6 +436,17 @@ class ConnectionPulls:
     def covered_days(self, source_id: str, stream: str) -> set[date]:
         """The scheduler's ``Coverage``: the days of ``stream`` the lake holds for this connection's own
         accounts; empty for a stream its connector does not gap-scan or a connection without an account."""
+        return self.covered_days_from(source_id, stream, None)
+
+    def for_scan(self) -> "_ScanCoverage":
+        """The coverage of one gap scan: the lake index is read once, at the first stream that needs it,
+        and shared by the scan's other streams (P11.35)."""
+        return _ScanCoverage(self, self._lake)
+
+    def covered_days_from(
+        self, source_id: str, stream: str, index: Callable[[], LakeIndex] | None
+    ) -> set[date]:
+        """``covered_days`` over the lake index ``index()`` gives (``None``: read the manifest now)."""
         connection = self._connection(source_id)
         shipped = self._connectors().get(connection.source) if connection is not None else None
         if connection is None or shipped is None or stream not in getattr(shipped, "gap_streams", ()):
@@ -441,7 +460,8 @@ class ConnectionPulls:
         if not accounts:
             return set()
         lake = {source_id: ConnectionLake(shipped.spec.id, accounts)}
-        return LakeCoverage(self._lake, lake).covered_days(source_id, stream)
+        shared = index() if index is not None else None
+        return LakeCoverage(self._lake, lake, index=shared).covered_days(source_id, stream)
 
     # --- running ----------------------------------------------------------------------------------------
 
@@ -555,3 +575,20 @@ class ConnectionPulls:
         )
         # a history shorter than the publication lag leaves no day to re-read: pull the newest published one
         return window if window is not None else (newest, newest)
+
+
+class _ScanCoverage:
+    """One gap scan's ``Coverage`` over ``ConnectionPulls``: one ``LakeIndex.read`` for all its streams."""
+
+    def __init__(self, pulls: ConnectionPulls, lake: Path) -> None:
+        self._pulls = pulls
+        self._lake = lake
+        self._index: LakeIndex | None = None
+
+    def _read(self) -> LakeIndex:
+        if self._index is None:
+            self._index = LakeIndex.read(self._lake)
+        return self._index
+
+    def covered_days(self, source_id: str, stream: str) -> set[date]:
+        return self._pulls.covered_days_from(source_id, stream, self._read)

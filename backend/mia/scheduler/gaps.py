@@ -5,6 +5,9 @@
 A missing day the source still holds is recorded as an ``open`` gap and re-queued as a ``gap_fill`` job;
 once the source's retention window has passed it, the day is recorded as a ``permanent`` gap. Covered days
 close their open gaps. The scan counts days only; it computes no metric (U-01).
+
+A coverage may offer ``for_scan()``: one scan then asks the coverage it returns for every stream, so the
+lake's manifest is read once per scan instead of once per stream (P11.35, ``scan_coverage``).
 """
 
 from collections.abc import Sequence
@@ -23,6 +26,16 @@ class Coverage(Protocol):
     """Which ``source_date`` values a stream holds (fed from ``meta.coverage``)."""
 
     def covered_days(self, source_id: str, stream: str) -> set[date]: ...
+
+
+def scan_coverage(coverage: Coverage) -> Coverage:
+    """The coverage one scan asks for all its streams: ``coverage.for_scan()`` when it offers one (it reads
+    the lake index once and shares it, P11.35), else ``coverage`` itself."""
+    for_scan = getattr(coverage, "for_scan", None)
+    if callable(for_scan):
+        scanned: Coverage = for_scan()
+        return scanned
+    return coverage
 
 
 @dataclass(frozen=True, slots=True)
@@ -78,7 +91,9 @@ def scan_stream(plan: StreamPlan, coverage: Coverage, queue: JobQueue, now: date
 def scan_all(
     plans: Sequence[StreamPlan], coverage: Coverage, queue: JobQueue, now: datetime
 ) -> dict[tuple[str, str], ScanResult]:
-    return {(p.source_id, p.stream): scan_stream(p, coverage, queue, now) for p in plans}
+    """Scan every plan; the coverage is taken once for the whole scan (``scan_coverage``)."""
+    shared = scan_coverage(coverage)
+    return {(p.source_id, p.stream): scan_stream(p, shared, queue, now) for p in plans}
 
 
 def _pending_days(plan: StreamPlan, queue: JobQueue, now: datetime, *, pulled_before: bool) -> set[date]:

@@ -12,6 +12,13 @@ A source can be **held** (J-09): while ``held(source_id)`` is true (its credenti
 streams is queued, its queued jobs wait and the daily gap scan leaves it out; ``next_due`` does not move, so
 the scheduled pull is due again as soon as the hold ends. On the first tick after a hold ends, the gap scan
 runs for that source at once, so the days missed while it was held are re-queued as gap fills.
+
+**Off the event loop (P11.35).** The loop also serves the panel, ``/mcp`` and ``/healthz``, so the blocking
+work of a tick runs in a worker thread (``anyio.to_thread.run_sync``): ``enqueue_due`` (the plans, the
+planners and the hold-resume scan) and the daily gap scan (``scan_all``). Each scan takes its coverage once
+(``scan_coverage``), so the lake index is read once per scan. ``dispatch`` stays on the loop (it starts the
+job tasks) and reads only the queue's ready page. ``run`` awaits ``enqueue_due`` before it dispatches, so two
+ticks never plan at once; a gap scan runs on its own snapshot of the plans.
 """
 
 import asyncio
@@ -21,8 +28,10 @@ import secrets
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from datetime import datetime, timedelta
 
+import anyio.to_thread
+
 from mia.scheduler.buckets import BucketPolicy, SourceBucket
-from mia.scheduler.gaps import Coverage, scan_all, scan_stream
+from mia.scheduler.gaps import Coverage, scan_all, scan_coverage, scan_stream
 from mia.scheduler.model import (
     GAP_SCAN_STREAM,
     INTERNAL_SOURCE,
@@ -121,7 +130,10 @@ class Scheduler:
     # --- planning --------------------------------------------------------------------------------------
 
     def enqueue_due(self) -> int:
-        """Queue a pull for every stream whose ``next_due`` arrived, the gap scan and lake maintenance."""
+        """Queue a pull for every stream whose ``next_due`` arrived, the gap scan and lake maintenance.
+
+        Blocking (state reads, the plans, a hold-resume scan): ``run`` and ``run_once`` call it in a worker
+        thread (P11.35)."""
         now = self._clock()
         queued = 0
         if self._plan_source is not None:
@@ -174,9 +186,10 @@ class Scheduler:
         holding = {s for s in {p.source_id for p in self._plans} if self._is_held(s)}
         resumed = self._holding - holding
         if resumed and self._coverage is not None:
+            coverage = scan_coverage(self._coverage)  # one lake index read for the whole scan (P11.35)
             for plan in self._plans:
                 if plan.source_id in resumed:
-                    scan_stream(plan, self._coverage, self.queue, now)
+                    scan_stream(plan, coverage, self.queue, now)
         self._holding = holding
         return holding
 
@@ -238,8 +251,8 @@ class Scheduler:
         try:
             if job.kind is JobKind.GAP_SCAN:
                 if self._coverage is not None:
-                    plans = [p for p in self._plans if not self._is_held(p.source_id)]
-                    scan_all(plans, self._coverage, self.queue, self._clock())
+                    # off the loop (P11.35); on a snapshot of the plans, which the next tick may replace
+                    await anyio.to_thread.run_sync(self._gap_scan, list(self._plans), self._coverage)
             else:
                 handler = self._handlers.get(job.kind)
                 if handler is None:
@@ -259,6 +272,10 @@ class Scheduler:
         finally:
             bucket.finish()
 
+    def _gap_scan(self, plans: Sequence[StreamPlan], coverage: Coverage) -> None:
+        """The daily gap scan of every plan whose source is not held (blocking: runs in a worker thread)."""
+        scan_all([p for p in plans if not self._is_held(p.source_id)], coverage, self.queue, self._clock())
+
     def _transient(self, job: Job, exc: Exception) -> None:
         now = self._clock()
         attempt = job.attempts
@@ -273,7 +290,7 @@ class Scheduler:
 
     async def run_once(self) -> int:
         """Queue due work, then run until nothing more can start now; returns the number of jobs run."""
-        self.enqueue_due()
+        await anyio.to_thread.run_sync(self.enqueue_due)
         ran = 0
         while True:
             ran += self.dispatch()
@@ -284,7 +301,7 @@ class Scheduler:
     async def run(self, stop: asyncio.Event, poll: timedelta = timedelta(seconds=5)) -> None:
         """The long-running loop of the writer process; returns after ``stop`` is set and jobs finish."""
         while not stop.is_set():
-            self.enqueue_due()
+            await anyio.to_thread.run_sync(self.enqueue_due)  # off the loop (P11.35)
             self.dispatch()
             stopper: asyncio.Task[object] = asyncio.ensure_future(stop.wait())
             waiters: set[asyncio.Task[object] | asyncio.Task[None]] = {*self._tasks, stopper}
