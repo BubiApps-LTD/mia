@@ -611,11 +611,18 @@ class ConnectionPulls:
         return PullScope({k: tuple(sorted(v)) for k, v in bound.items()}, scheduled)
 
     def _build(self, shipped: Any, values: Mapping[str, str]) -> Any:
-        """A new connector of ``shipped``'s kind holding the credential (and the pulls' transport)."""
+        """A new connector of ``shipped``'s kind holding the credential (and the pulls' transport and clock).
+
+        The connector gets the pulls' clock: the window the pulls clamp to the source's retention is clamped
+        again by a connector that needs its own time zone (Google Ads ``change_events``), and both must agree
+        on now."""
         factory = type(shipped)
+        options: dict[str, Any] = {}
         if self._transport is not None and _takes(factory, "transport"):
-            return factory(dict(values), transport=self._transport)
-        return factory(dict(values))
+            options["transport"] = self._transport
+        if _takes(factory, "now"):
+            options["now"] = self._clock
+        return factory(dict(values), **options)
 
     async def handle(self, job: Job) -> None:
         """Pull one stream of one connection into the lake; the publisher publishes it later (P11.33)."""

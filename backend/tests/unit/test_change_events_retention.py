@@ -231,3 +231,51 @@ async def test_a_backfill_older_than_the_retention_window_is_clamped_not_sent(
     # every day is older: nothing is sent and the job ends
     await handle(_backfill(date(2026, 10, 1), date(2026, 10, 20)))
     assert len(_Recording.calls) == 1
+
+
+class _Clocked(_Recording):
+    """A connector that takes a clock: it records the moment it sees when it pulls."""
+
+    seen: ClassVar[list[datetime]] = []
+
+    def __init__(self, credential: dict[str, str] | None = None, *, now: Any = None) -> None:
+        self._now = now or (lambda: datetime.now(UTC))
+
+    async def pull_stream_to_lake(
+        self, client: Any, writer: Any, stream: str, start: date, end: date
+    ) -> None:
+        _Clocked.seen.append(self._now())
+
+
+async def test_the_connector_clamps_with_the_pulls_clock(engine: Engine, tmp_path: Path) -> None:
+    """P11 review r1: the pulls clamp the window with their clock and the connector clamps it again in the
+    account's time zone (Google Ads ``change_events``): both must use one clock, or a window valid for the
+    pulls is wholly outside Google's 30 days for the connector and nothing is read."""
+    _Clocked.seen.clear()
+    pulls = ConnectionPulls(
+        engine,
+        tmp_path / "lake",
+        lambda _: {},
+        lambda: {_Clocked.spec.id: _Clocked()},
+        clock=lambda: PILOT_FAILURE,
+    )
+    await pulls.handlers()[JobKind.BACKFILL](_backfill(date(2026, 11, 1), date(2026, 11, 18)))
+    assert _Clocked.seen == [PILOT_FAILURE]
+
+
+async def test_a_change_events_pull_on_the_pulls_clock_reads_its_window(
+    engine: Engine, tmp_path: Path
+) -> None:
+    """The real connector under a pulls clock far from the wall clock still sends its change_event query."""
+    now = datetime(2026, 1, 10, 18, 0, tzinfo=UTC)
+    api = FakeGoogleAdsApi(accounts=[docs_sample()])
+    pulls = ConnectionPulls(
+        engine,
+        tmp_path / "lake",
+        lambda _: docs_credential(),
+        lambda: {_Recording.spec.id: GoogleAdsConnector()},
+        transport=api,
+        clock=lambda: now,
+    )
+    await pulls.handlers()[JobKind.BACKFILL](_backfill(date(2026, 1, 1), date(2026, 1, 9)))
+    assert any("FROM change_event" in q for q in api.queries)
