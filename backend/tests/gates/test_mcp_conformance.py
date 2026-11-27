@@ -513,7 +513,7 @@ async def test_source_text_in_json_tools_is_marked(site: dict[str, str]) -> None
     assert bare["untrusted"]["fields"] == []
 
     sync = _ok(status)
-    assert sync["untrusted"]["fields"] == ["streams[].last_error"]
+    assert sync["untrusted"]["fields"] == ["streams[].last_error", "streams[].hold.reason"]  # P11.39
     planted = next(s for s in sync["streams"] if s["stream"] == "planted")
     assert planted["last_error"] == escape(JOB_ERROR)
     _assert_not_forged(_text(status))

@@ -50,6 +50,7 @@ from mia.mcp.sandbox.runner import QuerySandbox, Worker
 from mia.mcp.tokens import MiaAccessToken
 from mia.mcp.untrusted import escape, field_mark
 from mia.state.generations import Generation, GenerationStore
+from mia.state.holds import StreamHoldStore
 from mia.state.projects import ProjectSnapshot, ProjectStore
 from mia.state.schema import gaps, jobs, stream_schedule
 from mia.state.settings import mcp_hash_key
@@ -985,6 +986,8 @@ class ReadService:
                 "gaps": {},
                 "health": "never_synced",
                 "history": {"done": 0, "failed": 0, "pending": 0},
+                "error_kind": None,
+                "hold": None,
             }
         for (sid, stream), info in state["streams"].items():
             if source is not None and sid != source:
@@ -994,12 +997,12 @@ class ReadService:
                 {"source": sid, "stream": stream, "pulls": 0, "last_pull": None, "last_complete_pull": None,
                  "last_status": None, "covered_through": None, "truncated_pulls": 0,
                  "next_due": None, "jobs": {}, "last_error": None, "gaps": {}, "health": "never_synced",
-                 "history": {"done": 0, "failed": 0, "pending": 0}},
+                 "history": {"done": 0, "failed": 0, "pending": 0}, "error_kind": None, "hold": None},
             )  # fmt: skip
             entry.update(info)
         return {
             "provenance": self._state_provenance(generation),
-            "untrusted": field_mark(["streams[].last_error"]),
+            "untrusted": field_mark(["streams[].last_error", "streams[].hold.reason"]),
             "scope": PORTFOLIO if scope.portfolio else scope.project,
             "streams": [streams[k] for k in sorted(streams)],
             "warehouse": self._warehouse(generation),
@@ -1030,6 +1033,8 @@ class ReadService:
                     "gaps": {},
                     "health": "never_synced",
                     "history": {"done": 0, "failed": 0, "pending": 0},
+                    "error_kind": None,
+                    "hold": None,
                 },
             )
 
@@ -1062,14 +1067,24 @@ class ReadService:
                     retrying.add((r.source_id, r.stream))
                 elif r.status == "failed":
                     e["last_error"] = None if r.error is None else escape(str(r.error))
+                    e["error_kind"] = r.error_kind
                     e["health"] = "failed"
                     failing[(r.source_id, r.stream)] = failing.get((r.source_id, r.stream), 0) + 1
                 elif r.status == "done":
                     e["last_error"] = None
+                    e["error_kind"] = None
                     e["health"] = "ok"
                     failing.pop((r.source_id, r.stream), None)
             for again in retrying & set(failing):
                 streams[again]["health"] = "retrying"
+            # P11.39: a permanent error holds only its stream; it needs attention and is not a failed feed
+            for (sid, stream), hold in StreamHoldStore(self._engine()).holds().items():
+                if not visible(sid):
+                    continue
+                e = entry(sid, stream)
+                e["health"] = "needs_attention"
+                e["hold"] = {"kind": hold.kind, "reason": escape(hold.reason), "held_at": hold.held_at}
+                failing.pop((sid, stream), None)
             for r in conn.execute(select(gaps).order_by(gaps.c.source_date)).all():
                 if not visible(r.source_id):
                     continue

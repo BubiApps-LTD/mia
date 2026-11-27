@@ -455,6 +455,7 @@ def create_app(
                 max_concurrency=max_concurrency,
                 max_background=max_background,
                 only_handled=True,
+                stopped=pulls.on_stopped,  # P11.39: a permanent error holds only the affected stream
             )
             loop_task = asyncio.create_task(run_scheduler_loop(repo_scheduler, stop))
             # P11.33: the pulls only mark the lake dirty; the publisher publishes the coalesced writes when

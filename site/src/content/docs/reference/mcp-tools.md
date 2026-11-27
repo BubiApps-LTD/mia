@@ -5867,6 +5867,30 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
   },
   "outputSchema": {
     "$defs": {
+      "StreamHoldInfo": {
+        "properties": {
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "reason": {
+            "description": "The stored error text (untrusted source text).",
+            "title": "Reason",
+            "type": "string"
+          },
+          "held_at": {
+            "title": "Held At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "reason",
+          "held_at"
+        ],
+        "title": "StreamHoldInfo",
+        "type": "object"
+      },
       "SyncStream": {
         "properties": {
           "source": {
@@ -5984,6 +6008,31 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
             "description": "Backfill and gap-fill parts: done, failed and pending (queued or running).",
             "title": "History",
             "type": "object"
+          },
+          "error_kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The kind of the newest failed scheduled or manual pull's permanent error: permission, config_unbound, egress, request_rejected, auth, transient_exhausted or unknown_stream.",
+            "title": "Error Kind"
+          },
+          "hold": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/StreamHoldInfo"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Set while a permanent error holds the stream (health needs_attention): no scheduled pull and no gap fill until the owner fixes it."
           }
         },
         "required": [

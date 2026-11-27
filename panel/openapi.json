@@ -5233,6 +5233,17 @@
             "title": "Enabled",
             "type": "boolean"
           },
+          "error_kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Kind"
+          },
           "every": {
             "title": "Every",
             "type": "string"
@@ -5248,6 +5259,17 @@
             ],
             "title": "Health",
             "type": "string"
+          },
+          "hint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hint"
           },
           "last_success_at": {
             "anyOf": [
@@ -5278,6 +5300,17 @@
           "overridden": {
             "title": "Overridden",
             "type": "boolean"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
           },
           "restatement_days": {
             "title": "Restatement Days",

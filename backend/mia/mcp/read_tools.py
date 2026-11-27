@@ -109,6 +109,12 @@ class Stream(BaseModel):
     truncated_pulls: int
 
 
+class StreamHoldInfo(BaseModel):
+    kind: str
+    reason: str = Field(description="The stored error text (untrusted source text).")
+    held_at: str
+
+
 class SyncStream(Stream):
     next_due: str | None
     jobs: dict[str, int]
@@ -120,6 +126,16 @@ class SyncStream(Stream):
     )
     history: dict[str, int] = Field(
         description="Backfill and gap-fill parts: done, failed and pending (queued or running)."
+    )
+    error_kind: str | None = Field(
+        default=None,
+        description="The kind of the newest failed scheduled or manual pull's permanent error: permission, "
+        "config_unbound, egress, request_rejected, auth, transient_exhausted or unknown_stream.",
+    )
+    hold: StreamHoldInfo | None = Field(
+        default=None,
+        description="Set while a permanent error holds the stream (health needs_attention): no scheduled "
+        "pull and no gap fill until the owner fixes it.",
     )
 
 

@@ -207,23 +207,37 @@ class JobQueue:
         return result.rowcount == 1
 
     def complete(self, job_id: int, now: datetime) -> None:
-        self._finish(job_id, JobStatus.DONE, now, None)
+        self._finish(job_id, JobStatus.DONE, now, None, None)
 
-    def fail(self, job_id: int, now: datetime, error: str) -> None:
-        self._finish(job_id, JobStatus.FAILED, now, error)
+    def fail(self, job_id: int, now: datetime, error: str, *, error_kind: str | None = None) -> None:
+        """Fail a job; ``error_kind`` classifies a permanent error (P11.39), ``None`` when none applies."""
+        self._finish(job_id, JobStatus.FAILED, now, error, error_kind)
 
-    def _finish(self, job_id: int, status: JobStatus, now: datetime, error: str | None) -> None:
+    def _finish(
+        self, job_id: int, status: JobStatus, now: datetime, error: str | None, error_kind: str | None
+    ) -> None:
         with self._engine.begin() as conn:
             conn.execute(
                 update(jobs)
                 .where(jobs.c.job_id == job_id)
-                .values(status=status.value, finished_at=to_text(now), error=_clean(error))
+                .values(
+                    status=status.value, finished_at=to_text(now), error=_clean(error), error_kind=error_kind
+                )
             )
 
-    def retry(self, job_id: int, not_before: datetime, error: str, *, count_attempt: bool = True) -> None:
+    def retry(
+        self,
+        job_id: int,
+        not_before: datetime,
+        error: str,
+        *,
+        count_attempt: bool = True,
+        error_kind: str | None = None,
+    ) -> None:
         """Put a running job back in the queue; a rate-limit wait does not use up an attempt.
 
         The reason is also kept as ``last_retry_error``, which a later ``done`` does not clear (P11.38).
+        ``error_kind`` marks a permanent error that is retried once (P11.39); any other retry clears it.
         """
         clean = _clean(error)
         values: dict[str, object] = {
@@ -231,6 +245,7 @@ class JobQueue:
             "not_before": to_text(not_before),
             "error": clean,
             "last_retry_error": clean,
+            "error_kind": error_kind,
             "started_at": None,
         }
         if not count_attempt:
@@ -298,6 +313,14 @@ class JobQueue:
     def error_of(self, job_id: int) -> str | None:
         with self._engine.connect() as conn:
             value = conn.execute(select(jobs.c.error).where(jobs.c.job_id == job_id)).scalar_one_or_none()
+        return None if value is None else str(value)
+
+    def error_kind_of(self, job_id: int) -> str | None:
+        """The job's ``error_kind`` (P11.39): its permanent error's kind, or the kind it is retried for."""
+        with self._engine.connect() as conn:
+            value = conn.execute(
+                select(jobs.c.error_kind).where(jobs.c.job_id == job_id)
+            ).scalar_one_or_none()
         return None if value is None else str(value)
 
     def last_retry_error_of(self, job_id: int) -> str | None:

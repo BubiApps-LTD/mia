@@ -50,6 +50,7 @@ from sqlalchemy import Engine
 
 from mia.actions.catalog import PLATFORMS
 from mia.connectors.base.card import CardConnector
+from mia.connectors.base.errors import hold_hint
 from mia.connectors.base.jobs import AUTH_ERROR, DISCONNECTED
 from mia.connectors.base.plannable import ConnectionFacts, not_plannable
 from mia.connectors.base.spec import AuthType, ConnectorSpec, StreamSpec
@@ -71,6 +72,7 @@ from mia.state.connections import (
     saved_credential_fields,
     write_credential_record_id,
 )
+from mia.state.holds import StreamHold, StreamHoldStore
 from mia.state.part_names import PartNameStore
 from mia.state.projects import (
     Connection,
@@ -250,6 +252,13 @@ class StreamInfo(_Body):
     not_scheduled: str | None = None
     """Why this feed is never scheduled: it cannot have data for this connection (P11.52), shown as
     "Not scheduled: <reason>"; ``None`` when it is scheduled."""
+    error_kind: str | None = None
+    """While a permanent error holds the feed (health ``needs_attention``, P11.39): its kind
+    (``permission``, ``config_unbound``, ``egress``, ``request_rejected``, ``unknown_stream``)."""
+    reason: str | None = None
+    """The held feed's error as the scheduler stored it (redacted, S-01; untrusted source text, S-08)."""
+    hint: str | None = None
+    """How to fix the held feed; Test or Sync now also releases the hold."""
 
 
 class ErrorInfo(_Body):
@@ -622,6 +631,8 @@ def _stream(
     activity: Literal["idle", "queued", "running"] = "idle",
     not_scheduled: str | None = None,
     health: StreamHealth = "never_synced",
+    hold: StreamHold | None = None,
+    source: str = "",
 ) -> StreamInfo:
     effective = setting.every if setting.every is not None else s.schedule.every
     return StreamInfo(
@@ -638,6 +649,9 @@ def _stream(
         activity=activity,
         health=health,
         not_scheduled=not_scheduled,
+        error_kind=hold.kind if hold is not None else None,
+        reason=hold.reason if hold is not None else None,
+        hint=hold_hint(hold.kind, source) if hold is not None else None,
     )
 
 
@@ -655,6 +669,7 @@ def connection_detail(request: Request, connection_id: str) -> ConnectionDetail:
     published = published_view(request)
     shipped = source_connectors(request)
     unscheduled = unscheduled_streams(engine, shipped.get(c.source), spec, connection_id)
+    holds = StreamHoldStore(engine).holds(connection_id)
     streams = []
     for s in spec.streams if spec is not None else ():
         progress = activity.backfill.get(s.name)
@@ -673,6 +688,8 @@ def connection_detail(request: Request, connection_id: str) -> ConnectionDetail:
                 sync_activity.streams.get(s.name, "idle"),
                 unscheduled.get(s.name),
                 sync_activity.health.get(s.name, "never_synced"),
+                holds.get((connection_id, s.name)),
+                spec.display_name if spec is not None else c.source,
             )
         )
     return ConnectionDetail(
@@ -884,6 +901,7 @@ async def sync_now(connection_id: ConnectionId, request: Request) -> ConnectionD
         raise HTTPException(
             status.HTTP_409_CONFLICT, "no data feed that is on can have data; MIA schedules none of them"
         )
+    StreamHoldStore(engine).release(connection_id)  # P11.39: pressing Sync now ends the feeds' holds
     queue = JobQueue(engine)
     for stream in enabled:
         queue.enqueue(JobKind.PULL, connection_id, stream, priority=Priority.MANUAL, now=now)

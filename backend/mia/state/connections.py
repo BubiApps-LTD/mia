@@ -18,10 +18,10 @@
 - **Stream health** (P11.37): two lanes per stream. The incremental lane is the stream's scheduled or
   manual ``pull`` jobs only; its newest finished pull gives the stream's one health (``ok``, ``failed``,
   ``retrying`` while a pull of the same stream is queued or running after a failure, ``never_synced``;
-  ``needs_attention`` is filled by P11.39). Backfill and gap-fill parts form the history lane (done,
-  failed, pending, oldest day reached, parts finished in the last hour): a history success never clears a
-  pull failure and a history failure never fails the stream, so the health does not flip while backfill
-  chunks start and stop.
+  ``needs_attention`` while a permanent error holds the stream, P11.39, ``mia.state.holds``). Backfill and
+  gap-fill parts form the history lane (done, failed, pending, oldest day reached, parts finished in the
+  last hour): a history success never clears a pull failure and a history failure never fails the stream,
+  so the health does not flip while backfill chunks start and stop.
 - **Credential record**: the vault record ID of a connection's credential. The value is only ever
   replaced, never read back for display (U-08).
 - **Write credential record** (D-13, P9.05): an ad network connection's write-scoped credential is a
@@ -48,6 +48,7 @@ from sqlalchemy.dialects.sqlite import insert
 
 from mia.connectors.base.scope import NOTHING_BOUND_TEXT
 from mia.scheduler.model import JobKind, JobStatus, StreamPlan, from_text, to_text
+from mia.state.holds import StreamHoldStore
 from mia.state.projects import ProjectModelError, ProjectNotFoundError
 from mia.state.records import SqliteRecordStore, credential_record_id
 from mia.state.schema import (
@@ -445,6 +446,10 @@ class ConnectionStreamStore:
                 state = "retrying" if stream in incremental.get(source_id, {}) else "failed"
                 failed.setdefault(source_id, set()).add(stream)
             health.setdefault(source_id, {})[stream] = state
+        # P11.39: a held stream needs attention; it is not a failed feed
+        for source_id, stream in StreamHoldStore(self._engine).holds():
+            health.setdefault(source_id, {})[stream] = "needs_attention"
+            failed.get(source_id, set()).discard(stream)
         pull_success: dict[str, dict[str, datetime]] = {}
         for source_id, stream, at in pull_success_rows:
             pull_success.setdefault(source_id, {})[stream] = from_text(at)

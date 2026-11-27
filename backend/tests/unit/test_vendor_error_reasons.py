@@ -94,7 +94,7 @@ def queue(engine: Engine) -> JobQueue:
 async def test_a_google_400_keeps_its_reason_on_the_job_without_secrets(queue: JobQueue) -> None:
     REDACTOR.register(BEARER_CANARY)
     try:
-        api = client(Response(400, google_ads_400()))
+        api = client(Response(400, google_ads_400()), Response(400, google_ads_400()))  # retried once
 
         async def pull(job: Job) -> None:
             try:
@@ -106,7 +106,14 @@ async def test_a_google_400_keeps_its_reason_on_the_job_without_secrets(queue: J
             JobKind.BACKFILL, "google_ads", "change_events", priority=Priority.BACKFILL, now=T0
         )
         assert job_id is not None
-        await Scheduler(queue, {JobKind.BACKFILL: pull}, clock=Clock(), default_bucket=UNLIMITED).run_once()
+        clock = Clock()
+        scheduler = Scheduler(queue, {JobKind.BACKFILL: pull}, clock=clock, default_bucket=UNLIMITED)
+        await scheduler.run_once()
+        # P11.39: the first rejection is retried once, with the reason kept for the retry
+        assert [j.job_id for j in queue.jobs(status=JobStatus.QUEUED)] == [job_id]
+        assert (queue.last_retry_error_of(job_id) or "").startswith("stopped, retrying once: RequestRejected")
+        clock.now += timedelta(hours=1, seconds=1)
+        await scheduler.run_once()
         assert [j.job_id for j in queue.jobs(status=JobStatus.FAILED)] == [job_id]
         error = queue.error_of(job_id) or ""
         assert error.startswith("stopped: RequestRejected: HTTP 400 from googleads.googleapis.com: ")

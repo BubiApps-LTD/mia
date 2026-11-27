@@ -14,6 +14,8 @@ Clock = Callable[[], datetime]
 INTERNAL_SOURCE: Final = "mia"
 GAP_SCAN_STREAM: Final = "gap_scan"
 LAKE_MAINTENANCE_STREAM: Final = "lake_maintenance"
+TRANSIENT_EXHAUSTED: Final = "transient_exhausted"
+"""``jobs.error_kind`` of a job that failed after its last transient attempt (P11.39)."""
 
 
 def utc_now() -> datetime:

@@ -3365,6 +3365,8 @@ export interface components {
             declared_every: string;
             /** Enabled */
             enabled: boolean;
+            /** Error Kind */
+            error_kind?: string | null;
             /** Every */
             every: string;
             /**
@@ -3373,6 +3375,8 @@ export interface components {
              * @enum {string}
              */
             health: "ok" | "failed" | "needs_attention" | "retrying" | "never_synced";
+            /** Hint */
+            hint?: string | null;
             /** Last Success At */
             last_success_at: string | null;
             /** Name */
@@ -3381,6 +3385,8 @@ export interface components {
             not_scheduled?: string | null;
             /** Overridden */
             overridden: boolean;
+            /** Reason */
+            reason?: string | null;
             /** Restatement Days */
             restatement_days: number;
             /** Retention Window Days */

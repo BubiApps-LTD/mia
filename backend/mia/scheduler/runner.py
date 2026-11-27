@@ -36,6 +36,7 @@ from mia.scheduler.model import (
     GAP_SCAN_STREAM,
     INTERNAL_SOURCE,
     LAKE_MAINTENANCE_STREAM,
+    TRANSIENT_EXHAUSTED,
     Clock,
     Job,
     JobKind,
@@ -52,6 +53,9 @@ log = logging.getLogger(__name__)
 
 Handler = Callable[[Job], Awaitable[None]]
 Held = Callable[[str], bool]
+Stopped = Callable[[Job, str, str], None]
+"""Called after a job failed with a ``StopJob`` that names a kind: (job, error kind, reason) (P11.39: the
+pulls put the stream on a "Needs attention" hold)."""
 Policy = Callable[[str, JobKind], BucketPolicy]
 """The dispatch policy of a source's jobs of one kind (P11.36: a connection's connector policy; repo syncs
 keep ``REPO_BUCKET``). Asked once per source and kind; jobs whose policies differ get separate buckets."""
@@ -84,7 +88,20 @@ class RetryLater(Exception):  # noqa: N818 - a control signal, not an error
 
 
 class StopJob(Exception):  # noqa: N818 - a control signal, not an error
-    """A permanent failure (credential error, missing permission): fail now without retrying."""
+    """A permanent failure (credential error, missing permission): fail now without retrying.
+
+    ``kind`` is the job's ``error_kind`` (P11.39: ``permission``, ``config_unbound``, ``egress``,
+    ``request_rejected``, ``auth``, ``unknown_stream``; ``None`` when no kind applies). ``retry_once``: the
+    job goes back to the queue once after this delay before it fails (a single ``RequestRejected`` is not
+    proof of a permanent error); the second stop of the same kind fails it.
+    """
+
+    def __init__(
+        self, message: str = "", *, kind: str | None = None, retry_once: timedelta | None = None
+    ) -> None:
+        super().__init__(message)
+        self.kind = kind
+        self.retry_once = retry_once
 
 
 class Scheduler:
@@ -106,6 +123,7 @@ class Scheduler:
         held: Held | None = None,
         planners: Sequence[Planner] = (),
         only_handled: bool = False,
+        stopped: Stopped | None = None,
     ) -> None:
         """``only_handled`` dispatches and recovers only the kinds in ``handlers`` (the app's scheduler, which
         runs the repo syncs, P8.02), plus the built-in gap scan when a ``coverage`` is given (P11.14): other
@@ -144,6 +162,7 @@ class Scheduler:
         self._held = held
         self._holding: set[str] = set()  # plan sources held at the last tick
         self._planners = list(planners)
+        self._stopped = stopped
         # the built-in gap scan is handled whenever there is a coverage to scan (P11.14)
         handled = {*self._handlers, *((JobKind.GAP_SCAN,) if coverage is not None else ())}
         self._kinds: frozenset[JobKind] | None = frozenset(handled) if only_handled else None
@@ -326,13 +345,40 @@ class Scheduler:
                 bucket.penalize(now, exc.delay.total_seconds())
             self.queue.retry(job.job_id, now + exc.delay, f"retry later: {exc}", count_attempt=False)
         except StopJob as exc:
-            self.queue.fail(job.job_id, self._clock(), f"stopped: {exc}")
+            self._stop(job, exc)
         except Exception as exc:  # any other error is transient: back off, then give up after the limit
             self._transient(job, exc)
         else:
             self.queue.complete(job.job_id, self._clock())
         finally:
             bucket.finish(incremental=is_incremental(job))
+
+    def _stop(self, job: Job, exc: StopJob) -> None:
+        """Fail the job with its kind, or re-queue it once first (``retry_once``, P11.39)."""
+        now = self._clock()
+        if exc.retry_once is not None and self.queue.error_kind_of(job.job_id) != exc.kind:
+            log.warning(
+                "job %s (%s/%s) stopped (%s), retrying once: %s",
+                job.job_id,
+                job.source_id,
+                job.stream,
+                exc.kind,
+                REDACTOR.redact(str(exc))[:MAX_ERROR_CHARS],
+            )
+            self.queue.retry(
+                job.job_id,
+                now + exc.retry_once,
+                f"stopped, retrying once: {exc}",
+                count_attempt=False,
+                error_kind=exc.kind,
+            )
+            return
+        self.queue.fail(job.job_id, now, f"stopped: {exc}", error_kind=exc.kind)
+        if exc.kind is not None and self._stopped is not None:
+            try:
+                self._stopped(job, exc.kind, str(exc))
+            except Exception:  # a failed hold never breaks the scheduler; the job is already failed
+                log.exception("job %s (%s/%s): the stop hook failed", job.job_id, job.source_id, job.stream)
 
     def _gap_scan(self, plans: Sequence[StreamPlan], coverage: Coverage) -> None:
         """The daily gap scan of every plan whose source is not held (blocking: runs in a worker thread)."""
@@ -343,7 +389,7 @@ class Scheduler:
         attempt = job.attempts
         error = f"{type(exc).__name__}: {exc}"
         if attempt >= self._max_attempts:
-            self.queue.fail(job.job_id, now, error)
+            self.queue.fail(job.job_id, now, error, error_kind=TRANSIENT_EXHAUSTED)
             log.warning(
                 "job %s (%s/%s) failed after %s attempts: %s",
                 job.job_id,

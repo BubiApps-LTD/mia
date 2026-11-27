@@ -55,6 +55,14 @@ The app is the writer process: its scheduler runs the saved connections' pulls n
   writing (KARAR review r2). ``named_lake_accounts`` gives the accounts a connection's credential and bound
   parts name, so deleting a project also finds the accounts its connections pulled before revision 0023.
 
+- **Stream holds (P11.39).** A pull that fails with a permanent error kind (``HOLDING_KINDS``: a missing
+  permission, nothing bound, a refused egress host, a request rejected twice, a feed this version cannot
+  read) puts only that stream on a "Needs attention" hold (``on_stopped``, the scheduler's ``stopped``
+  hook; ``mia.state.holds``): its queued jobs and schedule row are dropped, and ``plans()`` leaves it out,
+  so it gets no scheduled pull and no gap fill. ``plans()`` releases a hold whose basis changed (a new
+  credential, a changed binding set or stream setting, another MIA version); Test and Sync now release the
+  connection's holds in the panel. A released stream's history backfill is queued again.
+
 A connector without ``pull_stream_to_lake`` cannot be pulled by this version: its job stops at once with a
 message the panel shows ("Sync failed"), instead of waiting in the queue for a pull that never starts.
 """
@@ -71,7 +79,8 @@ import anyio.to_thread
 import pyarrow as pa
 from sqlalchemy import Engine
 
-from mia.connectors.base.errors import ConnectorError
+from mia import __version__
+from mia.connectors.base.errors import CONFIG_UNBOUND, HOLDING_KINDS, UNKNOWN_STREAM, ConnectorError
 from mia.connectors.base.http import Transport, make_client
 from mia.connectors.base.jobs import credential_guard, credential_hold
 from mia.connectors.base.plannable import ConnectionFacts, not_plannable
@@ -102,6 +111,7 @@ from mia.state.connections import (
     saved_credential_fields,
 )
 from mia.state.ga4 import SavedReportStore
+from mia.state.holds import StreamHoldStore, current_basis
 from mia.state.projects import Connection, ProjectStore
 from mia.state.records import SqliteRecordStore
 from mia.state.settings import get_setting, set_setting
@@ -246,6 +256,9 @@ class ConnectionPulls:
         self._backfilled: set[tuple[str, str]] = set()  # streams whose backfill is known to be queued
         self._waiting: set[str] = set()  # connections with nothing bound whose queue was dropped (P11.51)
         self._unplannable: set[tuple[str, str]] = set()  # streams that cannot have data, dropped (P11.52)
+        self._holds = StreamHoldStore(engine)
+        self._held: set[tuple[str, str]] = set()  # streams held at the last plan (P11.39)
+        self._version = __version__
 
     # --- planning ---------------------------------------------------------------------------------------
 
@@ -267,6 +280,7 @@ class ConnectionPulls:
         records = SqliteRecordStore(self._engine)
         snapshot = self._projects.snapshot()
         bound = {(b.connection_id, b.selector_type) for b in snapshot.bindings}
+        held = self._current_holds()
         out: list[StreamPlan] = []
         for c in snapshot.connections:
             connector = shipped.get(c.source)
@@ -283,12 +297,61 @@ class ConnectionPulls:
             facts = ConnectionFacts(c.connection_id, saved_credential_fields(self._engine, c.connection_id))
             plannable = [s for s in spec.streams if self._plannable(connector, s.name, facts)]
             planned = self._streams.plans(c.connection_id, [s.plan(c.connection_id) for s in plannable])
+            planned = [p for p in planned if (c.connection_id, p.stream) not in held]  # P11.39
             if getattr(connector, "pull_stream_to_lake", None) is not None and selector is not None:
                 self._queue_part_backfill(c.connection_id, spec, planned, selector)
             elif getattr(connector, "pull_stream_to_lake", None) is not None:
                 self._queue_backfill(c.connection_id, spec, planned)
             out += planned
         return out
+
+    def _current_holds(self) -> set[tuple[str, str]]:
+        """The held streams now: a hold whose basis changed is released here, and a stream released since
+        the last plan (here, or by Test or Sync now) gets its history backfill queued again (P11.39)."""
+        holds = self._holds.holds()
+        bases: dict[str, dict[str, Any]] = {}
+        held: set[tuple[str, str]] = set()
+        for key, hold in holds.items():
+            basis = bases.get(hold.connection_id)
+            if basis is None:
+                basis = bases[hold.connection_id] = current_basis(
+                    self._engine, hold.connection_id, self._version
+                )
+            if self._holds.lapsed(hold, basis):
+                self._holds.release(hold.connection_id, hold.stream)
+                log.info("connection %s: the hold of %s lapsed (its basis changed)", *key)
+                continue
+            held.add(key)
+        for connection_id, stream in self._held - held:
+            self._forget_backfill(connection_id, stream)
+        self._held = held
+        return held
+
+    def _forget_backfill(self, connection_id: str, stream: str) -> None:
+        """A released stream's history chunks were dropped with its hold: queue them again on this plan."""
+        self._backfilled.discard((connection_id, stream))
+        key = BACKFILLED_KEY + connection_id
+        stored = get_setting(self._engine, key)
+        if isinstance(stored, dict) and stream in stored:
+            set_setting(self._engine, key, {k: v for k, v in stored.items() if k != stream})
+
+    def on_stopped(self, job: Job, kind: str, reason: str) -> None:
+        """The scheduler's ``stopped`` hook: a permanent error holds only the job's stream (P11.39)."""
+        if kind not in HOLDING_KINDS or job.kind not in PULL_KINDS:
+            return
+        if self._connection(job.source_id) is None:
+            return  # deleted while it ran: nothing to hold
+        self._holds.hold(
+            job.source_id,
+            job.stream,
+            kind=kind,
+            reason=reason,
+            basis=current_basis(self._engine, job.source_id, self._version),
+            now=self._clock(),
+        )
+        self._queue.stop_stream(job.source_id, job.stream)
+        self._held.add((job.source_id, job.stream))
+        log.warning("connection %s: %s held for %s", job.source_id, job.stream, kind)
 
     def _plannable(self, connector: Any, stream: str, facts: ConnectionFacts) -> bool:
         """Whether ``stream`` can have data for the connection; else its queue and schedule go once."""
@@ -505,14 +568,19 @@ class ConnectionPulls:
             raise StopJob(f"connection {job.source_id} does not exist any more")
         shipped = self._connectors().get(connection.source)
         if shipped is None:
-            raise StopJob(f"this version of MIA has no {connection.source} connector")
+            raise StopJob(f"this version of MIA has no {connection.source} connector", kind=UNKNOWN_STREAM)
         spec: ConnectorSpec = shipped.spec
         try:
             declared = spec.stream(job.stream)
         except KeyError:
-            raise StopJob(f"{spec.display_name} has no data feed {job.stream!r} in this version") from None
+            raise StopJob(
+                f"{spec.display_name} has no data feed {job.stream!r} in this version", kind=UNKNOWN_STREAM
+            ) from None
         if getattr(shipped, "pull_stream_to_lake", None) is None:
-            raise StopJob(f"MIA can't pull {spec.display_name} data on a schedule in this version yet")
+            raise StopJob(
+                f"MIA can't pull {spec.display_name} data on a schedule in this version yet",
+                kind=UNKNOWN_STREAM,
+            )
         try:
             values = await anyio.to_thread.run_sync(self._credential, job.source_id)
         except LookupError:
@@ -539,7 +607,7 @@ class ConnectionPulls:
             writer = _RecordingWriter(self._lake, self._engine, job.source_id, marked=self._clock)
             await pull(client, writer, job.stream, start, end, **extra)
         except NothingBound as exc:
-            raise StopJob(str(exc)) from None
+            raise StopJob(str(exc), kind=CONFIG_UNBOUND) from None
         # the job ends here: the lake write marked the lake dirty and the publisher publishes it (P11.33)
 
     def _missing_parts(

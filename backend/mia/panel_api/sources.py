@@ -53,6 +53,7 @@ from mia.panel_api.connections import (
 )
 from mia.panel_api.forms import CredentialField, credential_fields, validate_credential
 from mia.state.connections import credential_record_id, record_credential_fields
+from mia.state.holds import StreamHoldStore
 from mia.state.part_names import PartNameStore
 from mia.state.projects import (
     SELECTOR_TYPES,
@@ -449,6 +450,7 @@ async def test_connection(connection_id: ConnectionId, request: Request) -> Conn
     connection = _connection(store, connection_id)
     connector = _card_connector(request, connection.source)
     credential = _credential(request, connection)
+    StreamHoldStore(store.engine).release(connection_id)  # P11.39: pressing Test ends the feeds' holds
     try:
         check = await asyncio.wait_for(connector.test_connection(credential), CALL_TIMEOUT_SECONDS)
     except TimeoutError:
