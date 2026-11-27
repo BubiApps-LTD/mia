@@ -25,7 +25,7 @@ from mcp.types import CallToolResult, TextContent, ToolAnnotations
 from pydantic import BaseModel, Field
 
 from mia.mcp.budget import Page
-from mia.mcp.reader import Caller, ReadError, ReadService
+from mia.mcp.reader import MAX_JOB_IDS, Caller, ReadError, ReadService
 from mia.mcp.untrusted import NOTICE
 
 READ_TOOLS: Final = (
@@ -136,6 +136,60 @@ class SyncStream(Stream):
         default=None,
         description="Set while a permanent error holds the stream (health needs_attention): no scheduled "
         "pull and no gap fill until the owner fixes it.",
+    )
+    last_pulled_at: str | None = Field(
+        default=None, description="When the newest finished pull of this stream wrote to MIA's lake, UTC."
+    )
+    last_published_at: str | None = Field(
+        default=None,
+        description="The newest pull of this stream in the published warehouse generation (this project's "
+        "own accounts only), UTC.",
+    )
+    pending_publish: bool = Field(
+        default=False,
+        description="A finished pull's data is in the lake but not yet in the published generation.",
+    )
+    visible_to_queries: bool = Field(
+        default=False, description="The published generation holds data of this stream for this scope."
+    )
+    will_not_sync: str | None = Field(
+        default=None,
+        description="Why MIA never pulls this stream as it stands (held, waiting for a binding, cannot have "
+        "data, or switched off); null when it is scheduled. May hold source text (untrusted).",
+    )
+    typical_seconds: int | None = Field(
+        default=None, description="Typical run time of this stream's recent finished pulls, in seconds."
+    )
+
+
+class JobState(BaseModel):
+    """One requested job (``sync_status`` with ``job_ids``, P11.47); ``not_found`` carries no detail."""
+
+    job_id: int
+    status: str = Field(
+        description="queued, running, done, failed, or not_found (unknown or not this project)."
+    )
+    connection_id: str | None = None
+    source: str | None = None
+    stream: str | None = None
+    kind: str | None = Field(default=None, description="pull, backfill or gap_fill.")
+    priority: int | None = Field(default=None, description="Lower runs first; 0 is a manual request.")
+    created_at: str | None = None
+    started_at: str | None = None
+    finished_at: str | None = None
+    attempts: int | None = None
+    not_before: str | None = None
+    error: str | None = Field(default=None, description="The job's last error (untrusted source text).")
+    waiting_for: str | None = Field(
+        default=None,
+        description="Why a queued job has not started: 'source slot', 'retry after <t>', 'rate limit until "
+        "<t>' or 'source held: <reason>'; null unless queued.",
+    )
+    published_generation: int | None = Field(
+        default=None, description="The warehouse generation that first held this job's data."
+    )
+    visible: bool = Field(
+        default=False, description="The job's data is in the current published generation (queries see it)."
     )
 
 
@@ -273,6 +327,9 @@ class WarehouseState(BaseModel):
 class SyncStatus(_Out):
     scope: str | None
     streams: list[SyncStream]
+    jobs: list[JobState] | None = Field(
+        default=None, description="The jobs asked for with job_ids, in that order; null when none were asked."
+    )
     warehouse: WarehouseState
     warnings: list[str]
 
@@ -441,13 +498,23 @@ def register_read_tools(server: MCPServer, service: ReadService) -> None:
     @tool(
         "sync_status",
         "Sync status",
-        "Per source and stream: last pulls, covered window, schedule, jobs, last error and gaps.",
+        "Per source and stream: last pulls, covered window, schedule, jobs, last error, gaps, publish state "
+        "and why a stream never syncs; with job_ids, the state of those jobs (e.g. from sync_request) and "
+        "whether their data is visible to queries yet.",
     )
     async def sync_status(
         project: Project,
         source: Annotated[str | None, Field(default=None, description="Connector id, e.g. meta_ads.")] = None,
+        job_ids: Annotated[
+            list[int] | None,
+            Field(
+                default=None,
+                max_length=MAX_JOB_IDS,
+                description="Job IDs to track (at most 50), e.g. those sync_request returned.",
+            ),
+        ] = None,
     ) -> SyncStatus:
-        return SyncStatus.model_validate(await call(service.sync_status, project, source))
+        return SyncStatus.model_validate(await call(service.sync_status, project, source, job_ids))
 
     @tool(
         "entity_history",

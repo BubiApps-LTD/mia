@@ -23,6 +23,12 @@ of hundreds of chunks ran hundreds of rebuilds. Now:
 - **Clearing.** A successful publish clears the flag only when no write marked it after the rebuild started
   (the counter is unchanged); otherwise the flag stays and the next tick publishes the rest. It records the
   newest lake ``pulled_at`` the rebuild saw (``warehouse.published_pulled_at``).
+- **Job visibility (P11.47).** Before each rebuild the publisher records its build start
+  (``warehouse.build_started_at``); after a successful publish it sets ``jobs.published_generation`` to the
+  new generation on every ``done`` pull, backfill and gap-fill job that finished before that moment and has
+  none yet (``mark_published_jobs``). A job completes right after its lake write (above), so its
+  ``finished_at`` is the pull-end time and the rebuild that started after it holds its data. ``sync_status``
+  reads it as the job's ``visible`` flag.
 - **Recovery.** On start the publisher compares the lake's newest ``pulled_at`` (manifest file names) with
   ``warehouse.published_pulled_at`` (before P11.33: the current generation's ``published_at``); a newer
   pull marks the lake dirty, so a flag lost in a crash is published once.
@@ -42,16 +48,18 @@ from pathlib import Path
 from typing import Final
 
 import anyio.to_thread
-from sqlalchemy import Engine
+from sqlalchemy import Engine, update
 
 from mia.lake.manifest import MANIFEST_DIR
-from mia.scheduler.model import JobKind, JobStatus, Priority, utc_now
+from mia.scheduler.model import JobKind, JobStatus, Priority, to_text, utc_now
 from mia.scheduler.queue import JobQueue
 from mia.state.generations import GenerationStore
+from mia.state.schema import jobs
 from mia.state.settings import get_setting, set_setting
 from mia.warehouse.publish_state import PublishDeferredError
 
 __all__ = [
+    "BUILD_STARTED_KEY",
     "CAP_KEY",
     "DEFAULT_CAP",
     "DIRTY_SINCE_KEY",
@@ -59,6 +67,7 @@ __all__ = [
     "Dirty",
     "Publisher",
     "mark_dirty",
+    "mark_published_jobs",
     "newest_lake_pull",
     "publish_cap",
     "read_dirty",
@@ -70,6 +79,8 @@ DIRTY_SINCE_KEY: Final = "warehouse.dirty_since"
 DIRTY_PULLED_AT_KEY: Final = "warehouse.dirty_pulled_at"
 DIRTY_MARKS_KEY: Final = "warehouse.dirty_marks"
 PUBLISHED_PULLED_AT_KEY: Final = "warehouse.published_pulled_at"
+BUILD_STARTED_KEY: Final = "warehouse.build_started_at"
+"""When the newest rebuild started (P11.47): jobs that finished before it are in its generation."""
 CAP_KEY: Final = "warehouse.publish_cap_seconds"
 DEFAULT_CAP: Final = timedelta(minutes=10)
 """The freshness bound: a pull is published at most this long after it was written, also while a long
@@ -146,6 +157,26 @@ def _published(engine: Engine, marks: int, newest: datetime | None) -> bool:
         return True
 
 
+def mark_published_jobs(engine: Engine, generation: int, build_started: datetime) -> int:
+    """After a successful publish: every ``done`` lake-writing job that finished at or before the rebuild's
+    start (a job completes after its lake write) is in ``generation`` (P11.47). Jobs already marked keep the
+    generation that first held them."""
+    j = jobs.c
+    stmt = (
+        update(jobs)
+        .where(
+            j.status == JobStatus.DONE.value,
+            j.kind.in_(sorted(k.value for k in BUSY_KINDS)),
+            j.published_generation.is_(None),
+            j.finished_at.is_not(None),
+            j.finished_at <= to_text(build_started),
+        )
+        .values(published_generation=int(generation))
+    )
+    with engine.begin() as conn:
+        return int(conn.execute(stmt).rowcount or 0)
+
+
 def publish_cap(engine: Engine) -> timedelta:
     value = get_setting(engine, CAP_KEY)
     if isinstance(value, int | float) and not isinstance(value, bool) and value > 0:
@@ -216,8 +247,11 @@ class Publisher:
         dirty = read_dirty(engine)
         marks = dirty.marks if dirty is not None else 0
         newest = newest_lake_pull(self._lake)
+        started = self._clock()
+        set_setting(engine, BUILD_STARTED_KEY, _iso(started))
         generation = self._refresh(engine)
         _published(engine, marks, newest)
+        mark_published_jobs(engine, generation, started)
         return generation
 
     # --- the loop -------------------------------------------------------------------------------------

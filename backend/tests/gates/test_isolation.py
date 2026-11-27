@@ -298,3 +298,59 @@ def test_shared_play_connection_errors_never_leak_foreign_package(tmp_path: Path
         assert "pkg.b" not in json.dumps(status)
     finally:
         engine.dispose()
+
+
+def test_sync_status_tracks_only_the_projects_own_jobs_and_accounts(tmp_path: Path) -> None:
+    """P11.47 (U-09): an A-scoped token gets ``not_found`` for B's job ids, and with two connections of the
+    same connector (one per project) A's ``pulls`` and ``last_pull`` are A's own, never B's."""
+    import json
+    from datetime import UTC, datetime, timedelta
+    from typing import cast
+
+    from mia.mcp.reader import Caller, ReadService
+    from mia.mcp.sandbox.runner import Worker
+    from mia.scheduler import JobKind, JobQueue, Priority
+    from mia.state import open_state
+    from mia.state.connections import record_lake_account
+    from mia.state.generations import GenerationStore
+    from mia.state.projects import ProjectStore
+    from tests.unit.test_mcp_sync_status_jobs import FakeWorker
+
+    now = datetime(2026, 11, 27, 10, 0, tzinfo=UTC)
+    engine = open_state(Path(tmp_path) / "state.sqlite")
+    try:
+        projects = ProjectStore(engine)
+        for p in ("a", "b"):
+            projects.create_project(f"Project {p}", project_id=f"prj-{p}")
+            projects.add_connection(
+                f"conn-meta-{p}",
+                source="meta_ads",
+                level="project",
+                display_name=p,
+                owner_project_id=f"prj-{p}",
+            )
+            record_lake_account(engine, f"conn-meta-{p}", "meta_ads", f"act_{p}")
+        GenerationStore(engine).record_and_switch(1, 1)
+        queue = JobQueue(engine)
+        b_job = queue.enqueue(JobKind.PULL, "conn-meta-b", "ads", priority=Priority.MANUAL, now=now)
+        assert b_job is not None
+        queue.fail(b_job, now, "HTTP 400 for act_b secret-b-campaign")
+        worker = FakeWorker(
+            [
+                ("meta_ads", "ads", "act_a", 2, now - timedelta(hours=6)),
+                ("meta_ads", "ads", "act_b", 9, now - timedelta(hours=1)),
+            ]
+        )
+        reader = ReadService(lambda: engine, lambda: cast("Worker", worker), clock=lambda: now)
+        caller_a = Caller("tok_a", ("read",), ("prj-a",))
+        polled = reader.sync_status(caller_a, "prj-a", job_ids=[b_job])
+        assert polled["jobs"] == [{"job_id": b_job, "status": "not_found"}]
+        status = reader.sync_status(caller_a, "prj-a")
+        [ads] = [s for s in status["streams"] if s["source"] == "meta_ads"]
+        assert (ads["pulls"], ads["last_pull"]) == (2, "2026-11-27T04:00:00Z")
+        for result in (polled, status):
+            text = json.dumps(result)
+            assert "conn-meta-b" not in text
+            assert "secret-b-campaign" not in text
+    finally:
+        engine.dispose()

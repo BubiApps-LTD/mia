@@ -75,6 +75,7 @@ from mia.demo.truths import (
 )
 from mia.lake import LakeWriter, PullMeta, PullRecord
 from mia.lake.compaction import VersionRule
+from mia.state.connections import record_lake_account
 from mia.state.projects import ProjectStore
 
 DEFAULT_START: Final = date(2025, 10, 1)
@@ -972,6 +973,23 @@ def register_projects(store: ProjectStore, world: DemoWorld) -> int:
     for cid, source, level, name, owner in connections:
         if cid not in have_connections:
             store.add_connection(cid, source=source, level=level, display_name=name, owner_project_id=owner)
+    # the lake accounts each demo connection's pulls write, as the pull handler records them for real pulls
+    # (``connection_lake_accounts``): a project's sync_status counts only its own accounts (P11.47, U-09)
+    owners = {(a.source, a.account_id): a.connection_id for a in identity.ad_accounts}
+    owners |= {(s.source, s.account_id): s.connection_id for s in world.store_accounts}
+    owners |= {
+        (REVENUE_SOURCE, rc_id): f"conn-revenuecat-{pid.removeprefix('prj-')}"
+        for pid, rc_id in world.rc_projects.items()
+    }
+    by_source: dict[str, list[str]] = defaultdict(list)
+    for cid, source, *_ in connections:
+        by_source[source].append(cid)
+    for source, account_id in sorted({(p.meta.source, p.meta.account_id) for p in world.pulls}):
+        owner = owners.get((source, account_id))
+        if owner is None and len(by_source.get(source, ())) == 1:
+            owner = by_source[source][0]
+        if owner is not None:
+            record_lake_account(store.engine, owner, source, account_id)
 
     by_key = identity.apps_by_source_key()
     bindings = [(b.project_id, b.connection_id, b.selector_type, b.selector_value) for b in identity.bindings]

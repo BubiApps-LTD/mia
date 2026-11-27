@@ -68,6 +68,9 @@ jobs = Table(
     Column("error_kind", Text),
     # who requested a manual job (revision 0028, P11.46): panel / mcp:<token_id> / oauth:<client>; else NULL
     Column("requested_by", Text),
+    # the generation that published a done pull/backfill/gap-fill job's data (revision 0029, P11.47): set by
+    # the warehouse publisher for every done job that finished before the publish's build started; else NULL
+    Column("published_generation", Integer),
     Index("ix_jobs_ready", "status", "priority", "not_before"),
     Index(
         "ux_jobs_active_dedupe",

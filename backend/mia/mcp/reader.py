@@ -49,6 +49,8 @@ from mia.mcp.sandbox.precheck import AS_OF_SCHEMA, DIALECT, SCHEMAS, SandboxReje
 from mia.mcp.sandbox.runner import QuerySandbox, Worker
 from mia.mcp.tokens import MiaAccessToken
 from mia.mcp.untrusted import escape, field_mark, scrub_foreign_parts
+from mia.scheduler.model import RATE_LIMITED
+from mia.state.connections import ConnectionStreamStore, StreamSetting
 from mia.state.generations import Generation, GenerationStore
 from mia.state.holds import StreamHoldStore
 from mia.state.part_names import PartNameStore
@@ -101,14 +103,24 @@ _CATALOG_COLUMNS_SQL: Final = (
     "additivity, pii_class, mcp_exposure FROM meta.columns ORDER BY dataset, ordinal"
 )
 _PULLS_SQL: Final = (
-    "SELECT source, stream, count(*) AS pulls, epoch_ms(max(pulled_at)) AS last_pull_ms, "
+    "SELECT source, stream, CAST(account_id AS VARCHAR) AS account_id, count(*) AS pulls, "
+    "epoch_ms(max(pulled_at)) AS last_pull_ms, "
     "epoch_ms(max(pulled_at) FILTER (WHERE complete)) AS last_complete_ms, "
     "arg_max(status, pulled_at) AS last_status, "
     "CAST(max(window_end) FILTER (WHERE complete) AS VARCHAR) AS covered_through, "
     "count(*) FILTER (WHERE NOT complete) AS truncated "
-    "FROM meta.pulls GROUP BY source, stream ORDER BY source, stream"
+    "FROM meta.pulls GROUP BY source, stream, account_id ORDER BY source, stream, account_id"
 )
-_PULLED_ACCOUNTS_SQL: Final = "SELECT DISTINCT source, account_id FROM meta.pulls ORDER BY source, account_id"
+"""Per lake account (P11.47): a project's ``sync_status`` counts only its own connections' accounts (U-09)."""
+_PULL_KINDS: Final = ("pull", "backfill", "gap_fill")
+"""Job kinds that write a connection's data to the lake (``mia.warehouse.publisher.BUSY_KINDS``)."""
+MAX_JOB_IDS: Final = 50
+"""Most job IDs one ``sync_status`` call tracks (P11.47)."""
+JOB_ERROR_CHARS: Final = 100
+"""With ``job_ids``, a job's error and its stream's error texts are cut to this many characters, so 50 tracked
+jobs fit the token budget; a call without ``job_ids`` keeps the whole text."""
+TYPICAL_JOBS: Final = 10
+"""Recent finished pulls of a stream whose median run time is its ``typical_seconds`` hint (P11.47)."""
 
 
 class ReadError(Exception):
@@ -210,6 +222,36 @@ class StreamPulls:
     last_status: str | None
     covered_through: str | None
     truncated: int
+    account_id: str | None = None
+    """The lake account of a per-account row (``GenerationMeta.account_pulls``); ``None`` when merged."""
+
+
+def merge_pulls(rows: Iterable[StreamPulls]) -> list[StreamPulls]:
+    """Per-account pull summaries merged per ``(source, stream)`` (the newest pull's status wins)."""
+    groups: dict[tuple[str, str], list[StreamPulls]] = {}
+    for r in rows:
+        groups.setdefault((r.source, r.stream), []).append(r)
+    out: list[StreamPulls] = []
+    for (source, stream), group in sorted(groups.items()):
+        newest = max(
+            group, key=lambda r: (r.last_pull is not None, r.last_pull or datetime.min.replace(tzinfo=UTC))
+        )
+        last = [r.last_pull for r in group if r.last_pull is not None]
+        complete = [r.last_complete for r in group if r.last_complete is not None]
+        covered = [r.covered_through for r in group if r.covered_through is not None]
+        out.append(
+            StreamPulls(
+                source,
+                stream,
+                sum(r.pulls for r in group),
+                max(last) if last else None,
+                max(complete) if complete else None,
+                newest.last_status,
+                max(covered) if covered else None,
+                sum(r.truncated for r in group),
+            )
+        )
+    return out
 
 
 @dataclass(frozen=True)
@@ -226,6 +268,8 @@ class GenerationMeta:
     accounts: frozenset[tuple[str, str]] = frozenset()
     """Every (source, lake account) with a pull in ``meta.pulls`` of this generation (the panel's "Data
     available" reads it per connection, P11.50); never served to an agent."""
+    account_pulls: tuple[StreamPulls, ...] = ()
+    """``pulls`` per lake account (P11.47): a project scope merges only its own accounts' rows (U-09)."""
 
 
 def _ms(value: object) -> datetime | None:
@@ -346,6 +390,15 @@ class ReadService:
         self._version = version
         self._meta = _MetaCache()
         self._hash_key: str | None = None
+        self._specs: Callable[[], Mapping[str, Any]] | None = None
+        self._connectors: Callable[[], Mapping[str, object]] | None = None
+
+    def configure_sources(
+        self, specs: Callable[[], Mapping[str, Any]], connectors: Callable[[], Mapping[str, object]]
+    ) -> None:
+        """The connector specs and connectors ``sync_status`` asks which streams never sync (P11.47)."""
+        self._specs = specs
+        self._connectors = connectors
 
     # --- plumbing ----------------------------------------------------------------------------------------
 
@@ -416,18 +469,21 @@ class ReadService:
         relations = Relations.from_columns(
             {k: [c for c, _ in v] for k, v in columns.items()}, exposure, as_of
         )
-        pulls: list[StreamPulls] = []
+        account_pulls: list[StreamPulls] = []
         accounts: set[tuple[str, str]] = set()
         if "meta.pulls" in columns:
-            for r in self._run(_PULLED_ACCOUNTS_SQL, max_rows=MAX_ROWS)[1]:
-                accounts.add((str(r[0]), str(r[1])))
             for r in self._run(_PULLS_SQL, max_rows=MAX_ROWS)[1]:
-                pulls.append(
+                account = None if r[2] is None else str(r[2])
+                if account is not None:
+                    accounts.add((str(r[0]), account))
+                account_pulls.append(
                     StreamPulls(
-                        str(r[0]), str(r[1]), int(r[2]), _ms(r[3]), _ms(r[4]),
-                        None if r[5] is None else str(r[5]), None if r[6] is None else str(r[6]), int(r[7]),
+                        str(r[0]), str(r[1]), int(r[3]), _ms(r[4]), _ms(r[5]),
+                        None if r[6] is None else str(r[6]), None if r[7] is None else str(r[7]), int(r[8]),
+                        account,
                     )
                 )  # fmt: skip
+        pulls = merge_pulls(account_pulls)
         return GenerationMeta(
             generation.n,
             generation.published_at,
@@ -437,6 +493,7 @@ class ReadService:
             {k: tuple(v) for k, v in catalog_columns.items()},
             tuple(pulls),
             frozenset(accounts),
+            tuple(account_pulls),
         )
 
     # --- scope -------------------------------------------------------------------------------------------
@@ -976,14 +1033,31 @@ class ReadService:
 
     # --- tools: sync state -------------------------------------------------------------------------------
 
-    def sync_status(self, caller: Caller, project: str, source: str | None = None) -> dict[str, Any]:
+    def sync_status(
+        self,
+        caller: Caller,
+        project: str,
+        source: str | None = None,
+        job_ids: Sequence[int] | None = None,
+    ) -> dict[str, Any]:
         snapshot = self._snapshot()
         scope = self._scope(caller, project, snapshot)
+        if job_ids is not None and len(job_ids) > MAX_JOB_IDS:
+            raise ReadError(f"at most {MAX_JOB_IDS} job_ids per sync_status call")
         sources = self._scope_sources(caller, snapshot, scope)
-        connection_ids = None if scope.portfolio else self._project_sources(snapshot, {str(scope.project)})[1]
+        project_id = None if scope.portfolio else scope.project
+        connection_ids = None if project_id is None else self._project_sources(snapshot, {str(project_id)})[1]
         generation = self._generation()
         meta = self.generation_meta() if generation is not None else None
-        pulls = [] if meta is None else [p for p in meta.pulls if sources is None or p.source in sources]
+        owned = self._own_accounts(snapshot, connection_ids)
+        if meta is None:
+            pulls: list[StreamPulls] = []
+        elif owned is None:
+            pulls = [p for p in meta.pulls if sources is None or p.source in sources]
+        else:
+            # U-09 (P11.47): only the lake accounts of the project's own connections count, never another
+            # project's separate connection of the same connector
+            pulls = merge_pulls(p for p in meta.account_pulls if owned.holds(p.source, p.account_id))
         if source is not None:
             pulls = [p for p in pulls if p.source == source]
         state = self._state_rows(
@@ -991,40 +1065,248 @@ class ReadService:
             connection_ids,
             detail=True,
             snapshot=snapshot,
-            project_id=None if scope.portfolio else scope.project,
+            project_id=project_id,
         )
         streams: dict[tuple[str, str], dict[str, Any]] = {}
         for p in pulls:
             streams[(p.source, p.stream)] = {
                 **self._stream(p),
-                "next_due": None,
-                "jobs": {},
-                "last_error": None,
-                "gaps": {},
-                "health": "never_synced",
-                "history": {"done": 0, "failed": 0, "pending": 0},
-                "error_kind": None,
-                "hold": None,
+                **_state_defaults(),
+                "last_published_at": _iso(p.last_pull),
+                "visible_to_queries": p.pulls > 0,
             }
+        progress = self._stream_progress(connection_ids, snapshot, generation, meta)
         for (sid, stream), info in state["streams"].items():
-            if source is not None and sid != source:
+            if source is not None and sid != source and self._source_of(snapshot, sid) != source:
                 continue
-            entry = streams.setdefault(
-                (sid, stream),
-                {"source": sid, "stream": stream, "pulls": 0, "last_pull": None, "last_complete_pull": None,
-                 "last_status": None, "covered_through": None, "truncated_pulls": 0,
-                 "next_due": None, "jobs": {}, "last_error": None, "gaps": {}, "health": "never_synced",
-                 "history": {"done": 0, "failed": 0, "pending": 0}, "error_kind": None, "hold": None},
-            )  # fmt: skip
+            entry = streams.setdefault((sid, stream), {**_empty_stream(sid, stream), **_state_defaults()})
             entry.update(info)
+            entry.update(progress.get((sid, stream), {}))
+        for (sid, stream), reason in self._will_not_sync(snapshot, connection_ids, state["streams"]).items():
+            if source is not None and sid != source and self._source_of(snapshot, sid) != source:
+                continue
+            entry = streams.setdefault((sid, stream), {**_empty_stream(sid, stream), **_state_defaults()})
+            entry["will_not_sync"] = reason
+        rows: list[dict[str, Any]] = [streams[k] for k in sorted(streams)]
+        tracked: list[dict[str, Any]] | None = None
+        if job_ids is not None:
+            tracked = self._job_states(job_ids, sources, connection_ids, snapshot, project_id, generation)
+            # a poll stays small: only the streams of the tracked jobs (their visibility and publish state)
+            keys = {(j["connection_id"], j["stream"]) for j in tracked if j["status"] != "not_found"}
+            keys |= {(j["source"], j["stream"]) for j in tracked if j["status"] != "not_found"}
+            rows = [e for e in rows if (e["source"], e["stream"]) in keys]
+            for e in rows:  # the whole text stays in a call without job_ids
+                for name in ("last_error", "will_not_sync"):
+                    if e.get(name) is not None:
+                        e[name] = _clip(str(e[name]), JOB_ERROR_CHARS)
+                if e.get("hold") is not None:
+                    e["hold"] = {**e["hold"], "reason": _clip(str(e["hold"]["reason"]), JOB_ERROR_CHARS)}
         return {
             "provenance": self._state_provenance(generation),
-            "untrusted": field_mark(["streams[].last_error", "streams[].hold.reason"]),
+            "untrusted": field_mark(
+                [
+                    "streams[].last_error",
+                    "streams[].hold.reason",
+                    "streams[].will_not_sync",
+                    "jobs[].error",
+                    "jobs[].waiting_for",
+                ]
+            ),
             "scope": PORTFOLIO if scope.portfolio else scope.project,
-            "streams": [streams[k] for k in sorted(streams)],
+            "streams": rows,
+            "jobs": tracked,
             "warehouse": self._warehouse(generation),
             "warnings": self._publish_warnings(generation),
         }
+
+    # --- sync_status: requested jobs and stream progress (P11.47) ------------------------------------------
+
+    @staticmethod
+    def _source_of(snapshot: ProjectSnapshot, source_id: str) -> str:
+        """The connector of a jobs/schedule ``source_id`` (a connection ID, else already a connector)."""
+        c = next((c for c in snapshot.connections if c.connection_id == source_id), None)
+        return source_id if c is None else c.source
+
+    def _own_accounts(
+        self, snapshot: ProjectSnapshot, connection_ids: set[str] | None
+    ) -> "OwnAccounts | None":
+        """The lake accounts of ``connection_ids`` (``None`` = every account: portfolio scope)."""
+        if connection_ids is None:
+            return None
+        recorded = ConnectionStreamStore(self._engine()).lake_accounts()
+        return OwnAccounts.of(snapshot, connection_ids, recorded)
+
+    def _stream_progress(
+        self,
+        connection_ids: set[str] | None,
+        snapshot: ProjectSnapshot,
+        generation: Generation | None,
+        meta: GenerationMeta | None,
+    ) -> dict[tuple[str, str], dict[str, Any]]:
+        """Per (connection, stream): last lake write, published state and a typical run time."""
+        recorded = ConnectionStreamStore(self._engine()).lake_accounts()
+        current = None if generation is None else generation.n
+        out: dict[tuple[str, str], dict[str, Any]] = {}
+        durations: dict[tuple[str, str], list[float]] = {}
+        j = jobs.c
+        stmt = (
+            select(j.source_id, j.stream, j.kind, j.started_at, j.finished_at, j.published_generation)
+            .where(j.status == "done", j.kind.in_(_PULL_KINDS), j.finished_at.is_not(None))
+            .order_by(j.finished_at, j.job_id)
+        )
+        if connection_ids is not None:
+            stmt = stmt.where(j.source_id.in_(sorted(connection_ids)))
+        with self._engine().connect() as conn:
+            rows = conn.execute(stmt).all()
+        for r in rows:
+            e = out.setdefault((r.source_id, r.stream), {"last_pulled_at": None, "pending_publish": False})
+            finished = _when(r.finished_at)
+            e["last_pulled_at"] = _iso(finished)
+            published = r.published_generation
+            if published is None or current is None or int(published) > current:
+                e["pending_publish"] = True
+            started = _when(r.started_at)
+            if r.kind == "pull" and started is not None and finished is not None:
+                durations.setdefault((r.source_id, r.stream), []).append((finished - started).total_seconds())
+        for key, seconds in durations.items():
+            recent = sorted(seconds[-TYPICAL_JOBS:])
+            out[key]["typical_seconds"] = round(recent[len(recent) // 2])
+        for (sid, stream), e in out.items():
+            source = self._source_of(snapshot, sid)
+            own = OwnAccounts.of(snapshot, {sid}, recorded) if source != sid else None
+            last = [
+                p.last_pull
+                for p in (() if meta is None else meta.account_pulls)
+                if p.source == source
+                and p.stream == stream
+                and p.last_pull is not None
+                and (own is None or own.holds(p.source, p.account_id))
+            ]
+            e["last_published_at"] = _iso(max(last)) if last else None
+            e["visible_to_queries"] = bool(last)
+        return out
+
+    def _will_not_sync(
+        self,
+        snapshot: ProjectSnapshot,
+        connection_ids: set[str] | None,
+        state_streams: Mapping[tuple[str, str], Mapping[str, Any]],
+    ) -> dict[tuple[str, str], str]:
+        """Streams the scheduler never pulls, with why: a hold (P11.39), a binding wait (P11.51), a stream
+        that cannot have data (P11.52) or a data feed switched off."""
+        from mia.scheduler.manual import binding_refusal, unscheduled_streams, waiting_part
+
+        engine = self._engine()
+        specs = self._specs() if self._specs is not None else {}
+        connectors = self._connectors() if self._connectors is not None else {}
+        store = ConnectionStreamStore(engine)
+        out: dict[tuple[str, str], str] = {}
+        for c in snapshot.connections:
+            if connection_ids is not None and c.connection_id not in connection_ids:
+                continue
+            spec = specs.get(c.source)
+            connector = connectors.get(c.source)
+            settings = store.settings(c.connection_id)
+            names = [s.name for s in spec.streams] if spec is not None else []
+            names += [stream for stream in sorted(settings) if stream not in names]
+            names += [
+                stream for sid, stream in state_streams if sid == c.connection_id and stream not in names
+            ]
+            selector = getattr(connector, "bound_selector", None)
+            part = waiting_part(snapshot, c, selector if isinstance(selector, str) else None)
+            unscheduled = unscheduled_streams(engine, connector, spec, c.connection_id)
+            for stream in names:
+                hold = state_streams.get((c.connection_id, stream), {}).get("hold")
+                if hold is not None:
+                    reason = f"held ({hold['kind']}): {hold['reason']}"
+                elif not settings.get(stream, _ENABLED).enabled:
+                    reason = "the data feed is off"
+                elif part is not None:
+                    reason = binding_refusal(part)
+                elif stream in unscheduled:
+                    reason = f"not scheduled: {escape(unscheduled[stream])}"
+                else:
+                    continue
+                out[(c.connection_id, stream)] = reason
+        return out
+
+    def _job_states(
+        self,
+        job_ids: Sequence[int],
+        sources: set[str] | None,
+        connection_ids: set[str] | None,
+        snapshot: ProjectSnapshot,
+        project_id: str | None,
+        generation: Generation | None,
+    ) -> list[dict[str, Any]]:
+        """The requested jobs; another project's job (or an unknown ID) is ``not_found`` with no detail."""
+        wanted = list(dict.fromkeys(int(i) for i in job_ids))
+        if not wanted:
+            return []
+        engine = self._engine()
+        with engine.connect() as conn:
+            rows = {
+                int(r.job_id): r for r in conn.execute(select(jobs).where(jobs.c.job_id.in_(wanted))).all()
+            }
+        holds = StreamHoldStore(engine).holds()
+        part_names = PartNameStore(engine).all() if project_id is not None else None
+        current = None if generation is None else generation.n
+        now = self._clock()
+
+        def clean(raw: str) -> str:
+            text = (
+                scrub_foreign_parts(raw, snapshot, project_id, part_names) if project_id is not None else raw
+            )
+            return escape(text)
+
+        out: list[dict[str, Any]] = []
+        for job_id in wanted:
+            r = rows.get(job_id)
+            # the same visibility as the stream rows (``_state_rows``): the scope's connections and sources
+            if r is None or (
+                connection_ids is not None
+                and r.source_id not in connection_ids
+                and r.source_id not in (sources or set())
+            ):
+                out.append({"job_id": job_id, "status": "not_found"})
+                continue
+            connection = next((c for c in snapshot.connections if c.connection_id == r.source_id), None)
+            not_before = _when(r.not_before)
+            waiting: str | None = None
+            if r.status == "queued":
+                hold = holds.get((r.source_id, r.stream))
+                if hold is not None:
+                    waiting = f"source held: {clean(hold.reason)}"
+                elif connection is not None and connection.status == AUTH_ERROR:
+                    waiting = "source held: the source rejected the saved credential"
+                elif r.error_kind == RATE_LIMITED and not_before is not None and not_before > now:
+                    waiting = f"rate limit until {_iso(not_before)}"
+                elif not_before is not None and not_before > now:
+                    waiting = f"retry after {_iso(not_before)}"
+                else:
+                    waiting = "source slot"
+            published = None if r.published_generation is None else int(r.published_generation)
+            out.append(
+                {
+                    "job_id": job_id,
+                    "connection_id": r.source_id,
+                    "source": r.source_id if connection is None else connection.source,
+                    "stream": r.stream,
+                    "kind": r.kind,
+                    "priority": int(r.priority),
+                    "status": r.status,
+                    "created_at": _iso(_when(r.created_at)),
+                    "started_at": _iso(_when(r.started_at)),
+                    "finished_at": _iso(_when(r.finished_at)),
+                    "attempts": int(r.attempts),
+                    "not_before": _iso(not_before),
+                    "error": None if r.error is None else _clip(clean(str(r.error)), JOB_ERROR_CHARS),
+                    "waiting_for": waiting,
+                    "published_generation": published,
+                    "visible": published is not None and current is not None and published <= current,
+                }
+            )
+        return out
 
     # --- helpers -----------------------------------------------------------------------------------------
 
@@ -1233,6 +1515,89 @@ class ReadService:
         return (
             f"provenance: catalog of warehouse generation {meta.n} published {_iso(meta.published_at)} "
             "(meta.datasets, meta.columns, meta.pulls)"
+        )
+
+
+_ENABLED: Final = StreamSetting()
+
+
+def _when(value: object) -> datetime | None:
+    """A ``state.sqlite`` scheduler time (``mia.scheduler.model.to_text``), or ``None``."""
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone(UTC)
+    except ValueError:
+        return None
+
+
+def _clip(text: str, limit: int) -> str:
+    return text if len(text) <= limit else text[: limit - 3] + "..."
+
+
+def _state_defaults() -> dict[str, Any]:
+    return {
+        "next_due": None,
+        "jobs": {},
+        "last_error": None,
+        "gaps": {},
+        "health": "never_synced",
+        "history": {"done": 0, "failed": 0, "pending": 0},
+        "error_kind": None,
+        "hold": None,
+        "last_pulled_at": None,
+        "last_published_at": None,
+        "pending_publish": False,
+        "visible_to_queries": False,
+        "will_not_sync": None,
+        "typical_seconds": None,
+    }
+
+
+def _empty_stream(source: str, stream: str) -> dict[str, Any]:
+    return {
+        "source": source,
+        "stream": stream,
+        "pulls": 0,
+        "last_pull": None,
+        "last_complete_pull": None,
+        "last_status": None,
+        "covered_through": None,
+        "truncated_pulls": 0,
+    }
+
+
+@dataclass(frozen=True)
+class OwnAccounts:
+    """The lake accounts a set of connections wrote (``connection_lake_accounts``, P11.47, U-09).
+
+    A connection with no recorded account (pulls before revision 0023) owns every account of its connector
+    only while it is that connector's one connection: no other project can own one of them then."""
+
+    accounts: frozenset[tuple[str, str]]
+    whole_sources: frozenset[str]
+
+    @classmethod
+    def of(
+        cls,
+        snapshot: ProjectSnapshot,
+        connection_ids: Collection[str],
+        recorded: Mapping[str, frozenset[tuple[str, str]]],
+    ) -> "OwnAccounts":
+        accounts: set[tuple[str, str]] = set()
+        whole: set[str] = set()
+        for c in snapshot.connections:
+            if c.connection_id not in connection_ids:
+                continue
+            mine = recorded.get(c.connection_id, frozenset())
+            accounts |= mine
+            if not mine and sum(1 for o in snapshot.connections if o.source == c.source) == 1:
+                whole.add(c.source)
+        return cls(frozenset(accounts), frozenset(whole))
+
+    def holds(self, source: str, account_id: str | None) -> bool:
+        return source in self.whole_sources or (
+            account_id is not None and (source, account_id) in self.accounts
         )
 
 

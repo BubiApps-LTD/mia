@@ -379,6 +379,8 @@ def create_app(
             if isinstance(spec := getattr(c, "spec", None), ConnectorSpec)
         }
 
+    # P11.47: sync_status names the streams that never sync (binding wait, no-op stream) from these
+    reader.configure_sources(sync_specs, pull_connectors)
     mcp_server = build_server(
         verifier,
         reader,
